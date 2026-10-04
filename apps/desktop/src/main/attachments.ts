@@ -65,6 +65,19 @@ export function attachmentPreview(dir: string, id: string): string | null {
   return image.isEmpty() ? null : fit(image, PREVIEW_EDGE).toDataURL();
 }
 
+/** The stored image at full size, keeping its format (so GIFs stay animated). */
+export async function attachmentImage(dir: string, id: string): Promise<string | null> {
+  const file = storedFile(dir, id);
+  const mediaType = mediaTypeOf(id);
+  if (mediaType.startsWith("image/")) {
+    const bytes = await readFile(file).catch(() => null);
+    return bytes && `data:${mediaType};base64,${bytes.toString("base64")}`;
+  }
+  // Pasted images may be stored without an extension; let Electron sniff them.
+  const image = nativeImage.createFromPath(file);
+  return image.isEmpty() ? null : image.toDataURL();
+}
+
 function storedFile(dir: string, id: string): string {
   if (basename(id) !== id) throw new Error("Invalid attachment.");
   return join(dir, id);

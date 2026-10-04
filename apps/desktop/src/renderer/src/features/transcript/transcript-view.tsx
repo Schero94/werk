@@ -1,7 +1,7 @@
 import type { Attachment } from "@rokura/protocol";
 import type { ModelPricing } from "@shared/types";
 import { CircleAlertIcon, SquareIcon } from "lucide-react";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { AttachmentChip } from "@/components/attachment-chip";
 import { CostTag } from "@/components/cost-tag";
 import { ChevronRightIcon, ForkIcon } from "@/components/icons";
@@ -276,5 +276,6 @@ function SentAttachment({ threadId, attachment }: { threadId: string; attachment
       live = false;
     };
   }, [threadId, attachment]);
-  return <AttachmentChip name={attachment.name} preview={preview} />;
+  const full = useCallback(() => window.rokura.attachmentImage(threadId, attachment.id), [threadId, attachment.id]);
+  return <AttachmentChip name={attachment.name} preview={preview} full={full} />;
 }

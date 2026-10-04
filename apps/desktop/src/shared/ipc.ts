@@ -88,6 +88,8 @@ export const invokes = {
   sendMessage: returns()(z.tuple([MessageInput])),
   /** A small data URL of an attached image in a thread, or null when it can't be shown. */
   attachmentPreview: returns<string | null>()(z.tuple([Id, Attachment.shape.id])),
+  /** The full-size data URL of an attached image in a thread, or null when it can't be shown. */
+  attachmentImage: returns<string | null>()(z.tuple([Id, Attachment.shape.id])),
   /** The system prompt, tool definitions and messages the model works from in a thread. */
   getThreadContext: returns<ThreadContext>()(z.tuple([Id])),
   /** A subagent's own transcript in a thread, or null when it wasn't saved. */

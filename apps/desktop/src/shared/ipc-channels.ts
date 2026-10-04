@@ -30,6 +30,7 @@ export const invokeChannels = {
   send: "session:send",
   sendMessage: "session:send-message",
   attachmentPreview: "attachment:preview",
+  attachmentImage: "attachment:image",
   getThreadContext: "thread:context",
   getAgentTranscript: "thread:agent",
   getFileDiff: "thread:file-diff",

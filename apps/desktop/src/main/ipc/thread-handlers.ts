@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import type { Attachment } from "@rokura/protocol";
 import type { GitState } from "../../shared/types";
 import type { AppContext } from "../app-context";
-import { attachmentPreview, saveAttachment } from "../attachments";
+import { attachmentImage, attachmentPreview, saveAttachment } from "../attachments";
 import { forkThreadData } from "../fork";
 import type { Handlers } from "./register";
 
@@ -21,6 +21,7 @@ type ThreadHandlers = Pick<
   | "send"
   | "sendMessage"
   | "attachmentPreview"
+  | "attachmentImage"
   | "getThreadContext"
   | "getAgentTranscript"
   | "getFileDiff"
@@ -194,6 +195,11 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     attachmentPreview(threadId, id) {
       if (!store.thread(threadId)) return null;
       return attachmentPreview(store.attachmentsDir(threadId), id);
+    },
+
+    async attachmentImage(threadId, id) {
+      if (!store.thread(threadId)) return null;
+      return attachmentImage(store.attachmentsDir(threadId), id);
     },
   };
 
