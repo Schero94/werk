@@ -3,6 +3,8 @@ import {
   ArrowUpIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
   GitCommitHorizontalIcon,
   LoaderIcon,
   SparklesIcon,
@@ -52,6 +54,16 @@ export function ChangesPage({
   const [draft, setDraft] = useState<(Draft & { path: string }) | null>(null);
   const tree = useMemo(() => buildTree(changes), [changes]);
   const { additions, deletions } = totalStats(changes, diffs);
+  // Files the user folded by hand. Viewed files are folded regardless, so "expand all" leaves them closed.
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const allViewed = changes.every((c) => viewed.has(c.path));
+  const allCollapsed = changes.every((c) => collapsed.has(c.path) || viewed.has(c.path));
+  const toggleCollapsed = (path: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(path)) next.add(path);
+      return next;
+    });
 
   return (
     <div className="min-h-full text-[14px] text-ink">
@@ -64,6 +76,16 @@ export function ChangesPage({
         <span className="ml-auto text-[12px] text-muted-ink">
           {viewed.size} / {changes.length} files viewed
         </span>
+        <button
+          type="button"
+          className={GH_BUTTON}
+          disabled={changes.length === 0 || allViewed}
+          title={allCollapsed ? "Expand all files" : "Collapse all files"}
+          onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(changes.map((c) => c.path)))}
+        >
+          {allCollapsed ? <ChevronsUpDownIcon size={14} /> : <ChevronsDownUpIcon size={14} />}
+          {allCollapsed ? "Expand all" : "Collapse all"}
+        </button>
         <CommitMenu changes={changes} git={git} running={running} onAskAgent={onAskAgent} />
         <ReviewMenu count={comments.length} running={running} onSend={onSend} />
       </div>
@@ -81,6 +103,8 @@ export function ChangesPage({
               diff={diffs.get(change.path)}
               change={change}
               viewed={viewed.has(change.path)}
+              collapsed={collapsed.has(change.path)}
+              onToggleCollapsed={() => toggleCollapsed(change.path)}
               onToggleViewed={() => onToggleViewed(change.path)}
               comments={comments.filter((c) => c.path === change.path)}
               reviewing={comments.length > 0}
@@ -135,6 +159,8 @@ function FileCard({
   diff,
   change,
   viewed,
+  collapsed,
+  onToggleCollapsed,
   onToggleViewed,
   comments,
   reviewing,
@@ -148,6 +174,8 @@ function FileCard({
   diff: LoadedDiff | undefined;
   change: FileChange;
   viewed: boolean;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
   onToggleViewed: () => void;
   comments: ReviewComment[];
   reviewing: boolean;
@@ -157,7 +185,6 @@ function FileCard({
   onAddComment: (text: string) => void;
   onDeleteComment: (id: string) => void;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
   const open = !collapsed && !viewed;
   const { dir, name } = split(change.path);
 
@@ -179,7 +206,7 @@ function FileCard({
           <button
             type="button"
             className="cursor-pointer rounded p-1 text-muted-ink hover:bg-surface-card"
-            onClick={() => (viewed ? onToggleViewed() : setCollapsed((c) => !c))}
+            onClick={() => (viewed ? onToggleViewed() : onToggleCollapsed())}
             title={open ? "Collapse file" : "Expand file"}
           >
             {open ? <ChevronDownIcon size={16} /> : <ChevronRightIcon size={16} />}
