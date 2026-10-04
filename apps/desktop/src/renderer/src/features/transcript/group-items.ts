@@ -148,15 +148,26 @@ export const APP_TOOL_LABELS: Record<string, string> = {
   [APP_TOOLS.settings]: "checked settings",
 };
 
-/** One piece of a group's summary; MCP calls carry their server so it can show its logo. */
-export type LabelPart = { text: string; mcp?: { server: string; tool: string; count: number } };
+/**
+ * One piece of a group's summary. MCP calls are merged per server so its logo shows once,
+ * with the distinct tools it ran (humanized) and how many calls that was in total.
+ */
+export type LabelPart = { text: string; mcp?: { server: string; tools: string[]; count: number } };
 
 export function activityLabel(items: ActivityItem[]): LabelPart[] {
   const counts = new Map<string, number>();
-  for (const i of items) if (i.kind === "tool") counts.set(i.tool, (counts.get(i.tool) ?? 0) + 1);
+  const servers = new Map<string, { tools: Set<string>; count: number }>();
+  for (const i of items) {
+    if (i.kind !== "tool") continue;
+    const mcp = parseMcpToolName(i.tool);
+    if (mcp) {
+      const s = servers.get(mcp.server) ?? { tools: new Set<string>(), count: 0 };
+      s.tools.add(mcp.tool.replace(/_/g, " "));
+      s.count++;
+      servers.set(mcp.server, s);
+    } else counts.set(i.tool, (counts.get(i.tool) ?? 0) + 1);
+  }
   const parts = [...counts].map(([tool, n]): LabelPart => {
-    const mcp = parseMcpToolName(tool);
-    if (mcp) return { text: `${mcp.server} ${mcp.tool}`, mcp: { ...mcp, count: n } };
     if (tool in APP_TOOL_LABELS) return { text: APP_TOOL_LABELS[tool]! };
     if (tool === LOAD_SKILL) {
       const names = new Set(items.flatMap((i) => (i.kind === "tool" && i.tool === tool ? [skillName(i.input)] : [])));
@@ -165,6 +176,10 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
     const [verb, noun] = TOOL_VERBS[tool] ?? [tool.replace(/_/g, " "), "time"];
     return { text: `${verb} ${n} ${noun}${n === 1 ? "" : "s"}` };
   });
+  // Built-in work reads first ("Ran 7 commands"), then one entry per MCP server.
+  for (const [server, s] of servers) {
+    parts.push({ text: server, mcp: { server, tools: [...s.tools], count: s.count } });
+  }
   if (parts.length === 0) return [{ text: "Reviewed changes" }];
   const first = parts[0]!;
   if (!first.mcp) parts[0] = { text: first.text.charAt(0).toUpperCase() + first.text.slice(1) };

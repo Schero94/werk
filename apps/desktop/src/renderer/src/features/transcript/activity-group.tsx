@@ -17,30 +17,33 @@ export function ActivityGroup({ items }: { items: ActivityItem[] }) {
           size={12}
           className="shrink-0 transition-transform duration-(--duration-fast) ease-(--ease-out) group-open/activity:rotate-90"
         />
-        <span className="inline-flex min-w-0 items-center gap-1.5">
+        <span className="inline-flex min-w-0 items-center gap-1.5 overflow-hidden">
           {activityLabel(items).map((part, i) => (
-            <span key={part.text} className="inline-flex items-center gap-1.5">
-              {i > 0 && <span className="-ml-1.5">,</span>}
+            <span key={part.text} className="inline-flex min-w-0 shrink-0 items-center gap-1.5 last:shrink">
+              {i > 0 && <Dot />}
               {part.mcp ? (
                 <>
                   <McpLogo server={part.mcp.server} />
-                  <span>
-                    <span className="text-muted-ink">{part.mcp.server}</span> {part.mcp.tool}
-                    {part.mcp.count > 1 && <span className="ml-1 tabular-nums opacity-70">×{part.mcp.count}</span>}
+                  <span className="truncate" title={part.mcp.tools.join(", ")}>
+                    <span className="text-muted-ink capitalize">{part.mcp.server}</span>{" "}
+                    {mcpSummary(part.mcp.tools, part.mcp.count)}
                   </span>
                 </>
               ) : (
-                part.text
+                <span className="truncate">{part.text}</span>
               )}
             </span>
           ))}
         </span>
         {running ? (
-          <span className="inline-flex items-center type-caption text-muted-soft">
+          <span className="inline-flex shrink-0 items-center type-caption text-muted-soft">
             <SpinnerIcon size={11} />
           </span>
         ) : failed > 0 ? (
-          <span className="inline-flex items-center type-caption text-error-ink">{failed} failed</span>
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-error-ink">
+            <Dot />
+            {failed} failed
+          </span>
         ) : null}
       </summary>
       <div className="mt-0.5 mb-1 ml-[11px] border-l border-hairline pl-2">
@@ -50,6 +53,21 @@ export function ActivityGroup({ items }: { items: ActivityItem[] }) {
       </div>
     </details>
   );
+}
+
+function Dot() {
+  return (
+    <span aria-hidden className="opacity-50">
+      ·
+    </span>
+  );
+}
+
+/** "get issue", "get issue ×3", "get diff, get issue", or "3 calls" once there are too many tools to list. */
+function mcpSummary(tools: string[], count: number): string {
+  if (tools.length === 1) return count > 1 ? `${tools[0]} ×${count}` : tools[0]!;
+  if (tools.length === 2 && count === 2) return tools.join(", ");
+  return `${count} calls`;
 }
 
 export function ResolvedApproval({ item }: { item: Extract<Item, { kind: "approval" }> }) {
