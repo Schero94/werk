@@ -51,6 +51,11 @@ export class ThreadRegistry {
     return this.live.get(id)?.status ?? "idle";
   }
 
+  /** Whether the thread's session is running a turn. */
+  running(id: string): boolean {
+    return this.live.get(id)?.session?.running ?? false;
+  }
+
   events(id: string): CoreEvent[] {
     return this.get(id).events;
   }

@@ -16,7 +16,7 @@ import {
   useFileDiffs,
   useGitState,
 } from "@/features/changes";
-import { Composer, ComposerControls, ComposerDock, useAttachments, useFileDrop } from "@/features/composer";
+import { Composer, ComposerControls, ComposerDock, QueueBar, useAttachments, useFileDrop } from "@/features/composer";
 import { ContextPage, ContextPanel, ContextToggle, textOf, useThreadContext } from "@/features/context-meter";
 import { NewThread, StartError, Welcome } from "@/features/home";
 import { McpIconsContext, useMcpIcons } from "@/features/mcp";
@@ -68,7 +68,20 @@ export function App() {
   const attachments = useAttachments();
   const drop = useFileDrop(attachments.add);
 
-  const { settings, setSettings, workspace, session, transcript, send, answer, stop, fork } = useAppState({
+  const {
+    settings,
+    setSettings,
+    workspace,
+    session,
+    transcript,
+    queued,
+    send,
+    queue,
+    actOnQueued,
+    answer,
+    stop,
+    fork,
+  } = useAppState({
     onSettingsLoaded: (s) => {
       if (s.models.every((m) => m.keySource === "missing")) setShowSettings(true);
     },
@@ -165,6 +178,8 @@ export function App() {
       running={transcript.running}
       attachments={attachments}
       onSend={(text, files) => void send(text, files)}
+      // A blank thread has no turn to wait for, so only a real one queues.
+      onQueue={session.threadId ? (text, files) => void queue(text, files) : undefined}
       onStop={stop}
       left={
         <ComposerControls
@@ -179,6 +194,11 @@ export function App() {
       }
       above={
         <>
+          <QueueBar
+            queued={queued}
+            running={transcript.running}
+            onAction={(id, action) => void actOnQueued(id, action)}
+          />
           <ChangesBar
             changes={changes}
             diffs={diffs}

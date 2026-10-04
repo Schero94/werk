@@ -9,14 +9,12 @@ import {
   SparklesIcon,
 } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { TAB_ACTION as ACTION, ComposerTab, TAB_ACTION_PRIMARY } from "@/components/composer-tab";
 import { commitRequest } from "@/lib/commit-message";
 import { cn } from "@/lib/utils";
 import type { FileChange } from "./file-changes";
 import { type LoadedDiff, totalStats } from "./use-file-diffs";
 import type { GitActions } from "./use-git-state";
-
-const ACTION =
-  "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-muted-ink transition-colors hover:bg-surface-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-50";
 
 /**
  * A strip above the composer summing up the thread's file changes; opens the diff view, commits the changed
@@ -52,10 +50,7 @@ export function ChangesBar({
   };
 
   return (
-    // A tab as wide as the composer, tucked under its top edge: the extra bottom padding runs beneath the composer,
-    // which covers it. The negative margin is that padding plus the composer stack's 8px gap, so the gap doesn't
-    // show as extra space under the row. Same corner radius as the composer, so their sides run on as one.
-    <div className="-mb-[26px] flex flex-col rounded-t-[16px] border border-hairline bg-surface pb-[18px] type-caption text-ink">
+    <ComposerTab>
       <div className="flex items-center gap-1.5 py-1 pr-2 pl-4">
         {changes.length > 0 ? (
           <button
@@ -84,7 +79,7 @@ export function ChangesBar({
         {canCommit && message === null && (
           <button
             type="button"
-            className={cn(ACTION, "bg-ink font-medium text-surface hover:bg-ink/85 hover:text-surface")}
+            className={cn(ACTION, TAB_ACTION_PRIMARY)}
             disabled={busy !== null}
             onClick={() => setMessage("")}
           >
@@ -143,6 +138,6 @@ export function ChangesBar({
       {git.error && (
         <p className="border-t border-hairline px-3 py-1.5 whitespace-pre-wrap text-error-ink">{git.error}</p>
       )}
-    </div>
+    </ComposerTab>
   );
 }

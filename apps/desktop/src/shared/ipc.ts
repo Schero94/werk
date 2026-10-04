@@ -30,6 +30,7 @@ import type {
   FileDiff,
   GitState,
   ProviderSummary,
+  QueuedMessage,
   SessionInfo,
   ThreadContext,
   UsageReport,
@@ -86,6 +87,13 @@ export const invokes = {
   /** Approvals and cancels. Messages go through `sendMessage`, which stores their attachments first. */
   send: returns()(z.tuple([ClientMsg])),
   sendMessage: returns()(z.tuple([MessageInput])),
+  /** Queues a message for the open thread, to go out when its running turn finishes; sent at once if it's idle. */
+  queueMessage: returns()(z.tuple([MessageInput])),
+  /**
+   * Acts on a queued message of a thread: `send` stops the running turn and sends it as the next one, `steer` hands it
+   * to the running turn without stopping it, `remove` drops it.
+   */
+  queuedMessage: returns()(z.tuple([Id, Id, z.enum(["send", "steer", "remove"])])),
   /** A small data URL of an attached image in a thread, or null when it can't be shown. */
   attachmentPreview: returns<string | null>()(z.tuple([Id, Attachment.shape.id])),
   /** The full-size data URL of an attached image in a thread, or null when it can't be shown. */
@@ -119,6 +127,8 @@ export interface Pushes {
   event: CoreEvent;
   sessionChanged: SessionInfo;
   workspaceChanged: Workspace;
+  /** A thread's queued messages changed. */
+  queueChanged: { threadId: string; queued: QueuedMessage[] };
   /** Settings changed, from any client or the agent. */
   settingsChanged: AppSettings;
   /** A server's state changed, or catalog results arrived; MCP views and catalogs should be fetched again. */

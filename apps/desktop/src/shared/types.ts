@@ -1,4 +1,12 @@
-import type { AdapterId, CoreEvent, ModelReasoning, SettingsView, StepUsage } from "@rokura/protocol";
+import type {
+  AdapterId,
+  Attachment,
+  CoreEvent,
+  MessageIntent,
+  ModelReasoning,
+  SettingsView,
+  StepUsage,
+} from "@rokura/protocol";
 
 export type { CredentialSummary, ModelKeySource, ModelReasoning, ModelSummary } from "@rokura/protocol";
 
@@ -83,6 +91,8 @@ export interface Workspace {
 export interface ContextMessage {
   role: "user" | "assistant" | "tool" | "system";
   content: string | { type: string; [key: string]: unknown }[];
+  /** Carries the `STEERED` mark on messages the user steered a running turn with. */
+  providerOptions?: Record<string, unknown>;
 }
 
 /** Everything the model was sent for a thread: the preamble every request starts with, then the conversation. */
@@ -182,4 +192,17 @@ export interface SessionInfo {
   errorSource: "project" | "settings" | null;
   /** The thread's events so far, for rebuilding its transcript. */
   events: CoreEvent[];
+  /** Messages waiting for the thread's running turn to finish. */
+  queued: QueuedMessage[];
+}
+
+/** A message the user sent while the agent was working, waiting to go out as the next turn. */
+export interface QueuedMessage {
+  id: string;
+  text: string;
+  /** Already saved with the thread, so they're ready when the message goes out. */
+  attachments: Attachment[];
+  intent?: MessageIntent;
+  /** Handed to the running turn to steer it; it leaves the queue once the agent takes it in. */
+  steering: boolean;
 }

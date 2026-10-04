@@ -143,6 +143,7 @@ function GroupedItem({
               </div>
             )
           )}
+          {item.steered && <span className="px-1.5 type-caption text-muted-soft">Steered while working</span>}
         </div>
       );
     }

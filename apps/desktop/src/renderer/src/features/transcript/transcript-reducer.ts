@@ -37,6 +37,8 @@ export type Item =
       attachments: Attachment[];
       /** Set when the app wrote the message for the user, e.g. asking the agent to commit. */
       intent?: MessageIntent;
+      /** Sent to steer a running turn, so it's part of that turn rather than the start of one. */
+      steered?: boolean;
     }
   | { kind: "assistant"; id: string; text: string }
   | {
@@ -144,6 +146,22 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
             threadId: e.sessionId,
             attachments: e.attachments ?? [],
             intent: e.intent,
+          },
+        ],
+      };
+
+    case "turn.steered":
+      return {
+        ...state,
+        items: [
+          ...state.items,
+          {
+            kind: "user",
+            id: localId(),
+            text: e.text,
+            threadId: e.sessionId,
+            attachments: e.attachments ?? [],
+            steered: true,
           },
         ],
       };

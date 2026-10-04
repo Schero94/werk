@@ -7,6 +7,7 @@ import {
   type CoreEventInput,
   type MessageIntent,
   type PendingAction,
+  STEERED,
   type TurnStatus,
   type Usage,
 } from "@rokura/protocol";
@@ -114,6 +115,8 @@ export class Session {
   private promptSizes: PromptSizes | undefined;
   private toolsStale = false;
   private abort: AbortController | undefined;
+  /** Messages the user steered the running turn with, waiting for the agent's next step. */
+  private readonly steers: { text: string; attachments: Attachment[] }[] = [];
   private seq: number;
   /** How much of `messages` the last checkpoint covered. */
   private checkpointed: number;
@@ -174,6 +177,18 @@ export class Session {
   /** Loads the extra tools and their prompt sections again when the next turn starts, e.g. after MCP servers changed. */
   reloadTools(): void {
     this.toolsStale = true;
+  }
+
+  /**
+   * Adds a message to the running turn without stopping it: the model gets it before its next call, once the current
+   * calls are done. Returns false when no turn is running. Messages the turn ends before taking are dropped; the
+   * `turn.steered` event says which ones it took.
+   */
+  steer(text: string, attachments: Attachment[] = []): boolean {
+    if (!this.running) return false;
+    if (attachments.length && !this.opts.readAttachment) throw new Error("This session can't receive attachments");
+    this.steers.push({ text, attachments });
+    return true;
   }
 
   cancel(): void {
@@ -260,12 +275,17 @@ export class Session {
       for (let step = 0; step < this.opts.maxSteps; step++) {
         const calls = await this.modelStep(abort.signal, usage);
         this.checkpoint();
-        if (calls.length === 0) return finish("completed");
+        if (calls.length === 0) {
+          // The user steered while the agent was giving its final reply: it answers that before finishing.
+          if (await this.takeSteers()) continue;
+          return finish("completed");
+        }
         await this.runTools(calls, abort.signal, usage, pending);
         const order = new Map(calls.map((c, i) => [c.toolCallId, i]));
         pending.sort((a, b) => (order.get(a.toolCallId) ?? 0) - (order.get(b.toolCallId) ?? 0));
         this.messages.push({ role: "tool", content: pending.splice(0) });
         this.checkpoint();
+        await this.takeSteers();
       }
       return finish("step-limit");
     } catch (err) {
@@ -276,7 +296,29 @@ export class Session {
       return abort.signal.aborted ? finish("cancelled") : finish("failed", errorMessage(err));
     } finally {
       this.abort = undefined;
+      this.steers.length = 0;
     }
+  }
+
+  /** Adds the messages the user steered with to the conversation, between two steps. False when there were none. */
+  private async takeSteers(): Promise<boolean> {
+    if (this.steers.length === 0) return false;
+    const read = this.opts.readAttachment;
+    const inputs = this.opts.modelInputs ?? { image: true, pdf: false };
+    while (this.steers.length) {
+      const { text, attachments } = this.steers[0]!;
+      const content = read ? await userContent(text, attachments, read, inputs) : text;
+      this.steers.shift();
+      this.emit({
+        type: "turn.steered",
+        at: Date.now(),
+        text,
+        ...(attachments.length ? { attachments } : {}),
+      });
+      this.messages.push({ role: "user", content, providerOptions: STEERED });
+    }
+    this.checkpoint();
+    return true;
   }
 
   /** One model call. Streams text to the client and returns the tool calls the model made. */

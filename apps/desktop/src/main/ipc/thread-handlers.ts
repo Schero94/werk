@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { Attachment } from "@rokura/protocol";
+import type { AttachmentInput } from "../../shared/inputs";
 import type { GitState } from "../../shared/types";
 import type { AppContext } from "../app-context";
 import { attachmentImage, attachmentPreview, saveAttachment } from "../attachments";
@@ -20,6 +21,8 @@ type ThreadHandlers = Pick<
   | "getSession"
   | "send"
   | "sendMessage"
+  | "queueMessage"
+  | "queuedMessage"
   | "attachmentPreview"
   | "attachmentImage"
   | "getThreadContext"
@@ -55,6 +58,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       if (!meta) return;
       const wasActive = store.activeThreadId === id;
       ctx.threads.discard(id);
+      ctx.queue.clear(id);
       store.deleteThread(id);
       if (wasActive) ctx.activate(meta.projectId, null);
       else ctx.broadcastWorkspace();
@@ -108,17 +112,10 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         const title = text.trim() || attachments.map((a) => ("path" in a ? basename(a.path) : a.name)).join(", ");
         threadId = store.createThread(projectId, title, settings.modelFor(null)?.id).id;
       }
-      const session = ctx.threads.session(threadId);
-      if (session.running) throw new Error("The agent is still working.");
-      // Picking an archived thread back up brings it back.
-      if (store.thread(threadId)?.archivedAt) {
-        store.updateThread(threadId, { archivedAt: undefined });
-        ctx.broadcastWorkspace();
-      }
+      if (ctx.threads.running(threadId)) throw new Error("The agent is still working.");
       let saved: Attachment[];
       try {
-        const dir = store.attachmentsDir(threadId);
-        saved = attachments.map((a) => saveAttachment(dir, a));
+        saved = saveAttachments(threadId, attachments);
       } catch (err) {
         if (created) {
           ctx.threads.discard(threadId);
@@ -127,7 +124,22 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         throw err;
       }
       if (created) ctx.activate(store.activeProjectId, threadId);
-      run(session.handle({ type: "session.message", text, attachments: saved, ...(intent ? { intent } : {}) }));
+      ctx.startTurn(threadId, { text, attachments: saved, ...(intent ? { intent } : {}) });
+    },
+
+    queueMessage({ text, attachments, intent }) {
+      const threadId = store.activeThreadId;
+      // Only a thread with a turn running has anything to wait for, so a blank one never queues.
+      if (!threadId) throw new Error("There is no thread to queue the message in.");
+      const saved = saveAttachments(threadId, attachments);
+      ctx.queue.add(threadId, { text, attachments: saved, ...(intent ? { intent } : {}) });
+    },
+
+    queuedMessage(threadId, id, action) {
+      if (!store.thread(threadId)) throw new Error("Thread not found.");
+      if (action === "send") ctx.queue.sendNow(threadId, id);
+      else if (action === "steer") ctx.queue.steer(threadId, id);
+      else ctx.queue.remove(threadId, id);
     },
 
     async getThreadContext(threadId) {
@@ -202,6 +214,11 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return attachmentImage(store.attachmentsDir(threadId), id);
     },
   };
+
+  function saveAttachments(threadId: string, inputs: AttachmentInput[]): Attachment[] {
+    const dir = store.attachmentsDir(threadId);
+    return inputs.map((a) => saveAttachment(dir, a));
+  }
 
   function threadFolders(threadId: string): Folder[] {
     const meta = store.thread(threadId);

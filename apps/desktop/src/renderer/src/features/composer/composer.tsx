@@ -24,6 +24,7 @@ export function Composer({
   running,
   attachments,
   onSend,
+  onQueue,
   onStop,
   left,
   above,
@@ -35,6 +36,8 @@ export function Composer({
   /** Files to send with the message; the composer adds pasted and picked files to them. */
   attachments: Attachments;
   onSend: (text: string, attachments: PendingAttachment[]) => void;
+  /** Takes a message sent while the agent works, to go out after it; without it, sending waits for the agent. */
+  onQueue?: (text: string, attachments: PendingAttachment[]) => void;
   onStop: () => void;
   /** Controls in the bottom-left of the composer, e.g. model and policy. */
   left?: React.ReactNode;
@@ -48,9 +51,11 @@ export function Composer({
   const [text, setText] = useState("");
   const picker = useRef<HTMLInputElement>(null);
   const canSend = Boolean(text.trim() || attachments.items.length);
+  const queueing = running && onQueue !== undefined;
   const submit = () => {
-    if (!canSend || running || disabled) return;
-    onSend(text.trim(), attachments.items);
+    if (!canSend || disabled || (running && !onQueue)) return;
+    if (running) onQueue?.(text.trim(), attachments.items);
+    else onSend(text.trim(), attachments.items);
     setText("");
     attachments.clear();
   };
@@ -83,7 +88,15 @@ export function Composer({
           value={text}
           autoFocus={!docked}
           disabled={disabled}
-          placeholder={disabled ? "Starting the agent…" : docked ? "Describe a task…" : "What should we work on?"}
+          placeholder={
+            disabled
+              ? "Starting the agent…"
+              : queueing
+                ? "Queue a message for when the agent is done…"
+                : docked
+                  ? "Describe a task…"
+                  : "What should we work on?"
+          }
           rows={2}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
@@ -125,11 +138,8 @@ export function Composer({
           </div>
           <div className="flex min-w-0 items-center gap-2">
             {right}
-            {running ? (
-              <Button size="icon-sm" className="rounded-full" onClick={onStop} title="Stop">
-                <StopIcon size={18} />
-              </Button>
-            ) : (
+            {/* While the agent works, typing something brings back the send button, which queues it. */}
+            {(!running || (queueing && canSend)) && (
               <Button
                 size="icon-sm"
                 className={cn(
@@ -141,9 +151,14 @@ export function Composer({
                 )}
                 onClick={submit}
                 disabled={disabled || !canSend}
-                title="Send (Enter)"
+                title={running ? "Queue (Enter)" : "Send (Enter)"}
               >
                 <ArrowUpIcon />
+              </Button>
+            )}
+            {running && (
+              <Button size="icon-sm" className="rounded-full" onClick={onStop} title="Stop">
+                <StopIcon size={18} />
               </Button>
             )}
           </div>

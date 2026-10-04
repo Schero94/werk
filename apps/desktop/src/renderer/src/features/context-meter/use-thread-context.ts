@@ -1,3 +1,4 @@
+import { isSteered } from "@rokura/protocol";
 import type { ContextMessage, ThreadContext } from "@shared/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -12,11 +13,14 @@ export interface Turn {
   steps: Step[];
 }
 
-/** Each user message starts a turn; each assistant message after it is one model call. */
+/**
+ * Each user message starts a turn, except one the user steered a running turn with; each assistant message after it is
+ * one model call.
+ */
 export function turnsOf(messages: ContextMessage[]): Turn[] {
   const turns: Turn[] = [];
   messages.forEach((m, i) => {
-    if (m.role === "user") turns.push({ user: i, steps: [] });
+    if (m.role === "user" && !isSteered(m)) turns.push({ user: i, steps: [] });
     else if (m.role === "assistant") turns.at(-1)?.steps.push({ reply: i });
   });
   return turns;

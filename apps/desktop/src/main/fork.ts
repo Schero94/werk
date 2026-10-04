@@ -1,4 +1,4 @@
-import type { CoreEvent } from "@rokura/protocol";
+import { type CoreEvent, isSteered } from "@rokura/protocol";
 import type { History, ThreadData } from "./stores/workspace-store";
 
 /**
@@ -17,9 +17,12 @@ function forkEvents(events: readonly CoreEvent[], turns: number, forkId: string)
   return events.slice(0, end + 1).map((e) => ({ ...structuredClone(e), sessionId: forkId }));
 }
 
-/** Each turn adds exactly one user message, so the history is cut before the next turn's. */
+/**
+ * Each turn starts with exactly one user message, so the history is cut before the next turn's. Messages the user steered
+ * a turn with belong to that turn.
+ */
 function forkHistory(history: History, events: readonly CoreEvent[], turns: number): History {
-  const userIndexes = history.flatMap((m, i) => (m.role === "user" ? [i] : []));
+  const userIndexes = history.flatMap((m, i) => (m.role === "user" && !isSteered(m) ? [i] : []));
   const started = events.filter((e) => e.type === "turn.started").length;
   // A turn that failed before its message reached the model leaves no user message, so turns can't be matched up.
   if (userIndexes.length !== started) throw new Error("This thread's history can't be matched to its messages.");

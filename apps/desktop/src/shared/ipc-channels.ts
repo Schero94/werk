@@ -29,6 +29,8 @@ export const invokeChannels = {
   getSession: "session:get",
   send: "session:send",
   sendMessage: "session:send-message",
+  queueMessage: "session:queue-message",
+  queuedMessage: "session:queued-message",
   attachmentPreview: "attachment:preview",
   attachmentImage: "attachment:image",
   getThreadContext: "thread:context",
@@ -49,6 +51,7 @@ export const pushChannels = {
   event: "session:event",
   sessionChanged: "session:changed",
   workspaceChanged: "workspace:changed",
+  queueChanged: "session:queue-changed",
   settingsChanged: "settings:changed",
   mcpChanged: "mcp:changed",
 } as const;

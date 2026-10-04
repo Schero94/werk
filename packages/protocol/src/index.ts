@@ -143,6 +143,17 @@ export const CoreEvent = z.discriminatedUnion("type", [
     attachments: z.array(Attachment).optional(),
     intent: MessageIntent.optional(),
   }),
+  /**
+   * The user steered the running turn: their message joined the conversation between two of the agent's steps, without
+   * starting a new turn. Its history message is marked with `STEERED`.
+   */
+  z.object({
+    ...base,
+    type: z.literal("turn.steered"),
+    at: z.number().int().nonnegative(),
+    text: z.string(),
+    attachments: z.array(Attachment).optional(),
+  }),
   z.object({ ...base, type: z.literal("assistant.delta"), text: z.string() }),
   z.object({
     ...base,
@@ -246,6 +257,18 @@ export type AgentEvent = Extract<CoreEvent, { type: `agent.${string}` }>;
 
 /** An agent event as a tool reports it, before the session adds its own call's id. */
 export type AgentEventInput = DistributiveOmit<AgentEvent, "sessionId" | "seq" | "callId">;
+
+/**
+ * Provider options that mark a user message added to a running turn by steering, so it isn't counted as a turn of its
+ * own. Providers only read their own key, so the model never sees it.
+ */
+export const STEERED = { rokura: { steered: true } } as const;
+
+/** Whether a history message is one the user steered a running turn with, rather than one that started a turn. */
+export function isSteered(message: { role: string; providerOptions?: unknown }): boolean {
+  const options = message.providerOptions as { rokura?: { steered?: unknown } } | undefined;
+  return message.role === "user" && options?.rokura?.steered === true;
+}
 
 /** The tool that hands a task to a subagent. */
 export const SPAWN_AGENT = "spawn_agent";

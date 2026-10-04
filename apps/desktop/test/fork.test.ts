@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CoreEvent } from "@rokura/protocol";
+import { type CoreEvent, STEERED } from "@rokura/protocol";
 import { forkThreadData } from "../src/main/fork.ts";
 import type { History } from "../src/main/stores/workspace-store.ts";
 import { threadUsage } from "../src/main/usage.ts";
@@ -45,6 +45,19 @@ test("a fork keeps the turns up to the chosen point, renamed to the new thread",
   );
   // The source is left alone.
   assert.equal(events[0]!.sessionId, "src");
+});
+
+test("a message the user steered a turn with stays in that turn", () => {
+  const steered: History = [
+    ...history.slice(0, 3),
+    { role: "user", content: "use tabs", providerOptions: STEERED },
+    ...history.slice(3),
+  ];
+  const fork = forkThreadData({ history: steered, events }, 1, "new");
+  assert.deepEqual(
+    fork.history.map((m) => m.role),
+    ["user", "assistant", "tool", "user", "assistant"],
+  );
 });
 
 test("forking after the last turn copies the whole thread", () => {

@@ -17,6 +17,7 @@ import type { ModelPricing, SessionInfo, Workspace } from "../shared/types";
 import { sandboxMounts } from "./artifacts";
 import { invalidateSessions } from "./ipc/mcp-handlers";
 import { applySettings } from "./ipc/settings-handlers";
+import { MessageQueue, type OutgoingMessage } from "./message-queue";
 import { ProjectError, resolveRuntime } from "./runtime";
 import type { SettingsStore } from "./stores/settings-store";
 import type { WorkspaceStore } from "./stores/workspace-store";
@@ -28,6 +29,8 @@ export class AppContext {
   /** The bundled catalog until models.dev has been fetched or read from cache. */
   catalog: Catalog = snapshotCatalog();
   readonly threads: ThreadRegistry;
+  /** Messages sent while a thread's agent was working. */
+  readonly queue: MessageQueue;
   /** One for the app, so a global server runs once for every project. */
   readonly mcp: McpService;
   /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */
@@ -78,7 +81,10 @@ export class AppContext {
           appTools({ mcp: { service: this.mcp, project, onChanged }, settings: { host: this.settingsHost, threadId } }),
         );
       },
-      onEvent: (event) => window.push("event", event),
+      onEvent: (event) => {
+        window.push("event", event);
+        this.queue.onEvent(event);
+      },
       onTurnFinished: (threadId) => {
         // Unread unless the user is looking at it right now; the renderer chimes when a thread turns unread.
         if (!this.isWatching(threadId)) store.updateThread(threadId, { unread: true });
@@ -88,6 +94,28 @@ export class AppContext {
         if (store.activeThreadId === threadId) this.broadcastSession();
       },
     });
+    this.queue = new MessageQueue({
+      running: (threadId) => this.threads.running(threadId),
+      start: (threadId, message) => this.startTurn(threadId, message),
+      steer: (threadId, { text, attachments }) => this.threads.session(threadId).steer(text, attachments),
+      cancel: (threadId) => this.threads.session(threadId).cancel(),
+      onChanged: (threadId, queued) => window.push("queueChanged", { threadId, queued }),
+    });
+  }
+
+  /** Starts a turn in the thread with a message whose attachments are already saved with it. */
+  startTurn(threadId: string, { text, attachments, intent }: OutgoingMessage): void {
+    const session = this.threads.session(threadId);
+    if (session.running) throw new Error("The agent is still working.");
+    // Picking an archived thread back up brings it back.
+    if (this.store.thread(threadId)?.archivedAt) {
+      this.store.updateThread(threadId, { archivedAt: undefined });
+      this.broadcastWorkspace();
+    }
+    session
+      .handle({ type: "session.message", text, attachments, ...(intent ? { intent } : {}) })
+      // Turns can run for minutes, so callers don't wait for them; progress arrives as events.
+      .catch((err: Error) => console.error("Session error:", err));
   }
 
   runtime(projectId: string, threadId: string | null) {
@@ -140,6 +168,7 @@ export class AppContext {
       error: null,
       errorSource: null,
       events: threadId ? this.threads.events(threadId) : [],
+      queued: threadId ? this.queue.list(threadId) : [],
     };
     if (!projectId) return info;
     try {

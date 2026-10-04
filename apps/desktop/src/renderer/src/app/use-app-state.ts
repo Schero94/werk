@@ -1,5 +1,5 @@
 import type { MessageIntent } from "@rokura/protocol";
-import type { AppSettings, SessionInfo, Workspace } from "@shared/types";
+import type { AppSettings, QueuedMessage, SessionInfo, Workspace } from "@shared/types";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { type PendingAttachment, toAttachmentInputs } from "@/features/composer";
 import { type Answer, emptyTranscript, reduce } from "@/features/transcript";
@@ -19,6 +19,7 @@ export function useAppState(callbacks: Callbacks) {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [transcript, dispatch] = useReducer(reduce, emptyTranscript);
+  const [queued, setQueued] = useState<QueuedMessage[]>([]);
   const latest = useRef(callbacks);
   latest.current = callbacks;
   // Background threads keep streaming events; only the open thread's belong in the transcript.
@@ -35,6 +36,7 @@ export function useAppState(callbacks: Callbacks) {
       openThread.current = info.threadId;
       openProject.current = info.projectId;
       setSession(info);
+      setQueued(info.queued);
       dispatch({ type: "load", events: info.events });
       latest.current.onSessionShown(info, !first && navigated);
     };
@@ -53,6 +55,9 @@ export function useAppState(callbacks: Callbacks) {
     const offSession = window.rokura.onSessionChanged((info) =>
       showSession(info, info.threadId !== openThread.current || info.projectId !== openProject.current),
     );
+    const offQueue = window.rokura.onQueueChanged(({ threadId, queued }) => {
+      if (threadId === openThread.current) setQueued(queued);
+    });
     const offWorkspace = window.rokura.onWorkspaceChanged((next) => {
       // Main marks a finished turn unread only when the user wasn't watching it; that's when to chime.
       const before = new Map(lastWorkspace.current?.threads.map((t) => [t.id, t]));
@@ -68,6 +73,7 @@ export function useAppState(callbacks: Callbacks) {
     return () => {
       offEvent();
       offSession();
+      offQueue();
       offWorkspace();
       offSettings();
     };
@@ -80,6 +86,26 @@ export function useAppState(callbacks: Callbacks) {
         attachments: await toAttachmentInputs(attachments),
         ...(intent ? { intent } : {}),
       });
+    } catch (err) {
+      dispatch({ type: "error", text: ipcErrorMessage(err) });
+    }
+  }, []);
+
+  /** Queues a message for when the running turn finishes. */
+  const queue = useCallback(async (text: string, attachments: PendingAttachment[]) => {
+    try {
+      await window.rokura.queueMessage({ text, attachments: await toAttachmentInputs(attachments) });
+    } catch (err) {
+      dispatch({ type: "error", text: ipcErrorMessage(err) });
+    }
+  }, []);
+
+  /** Sends a queued message now, steers the running turn with it, or drops it. */
+  const actOnQueued = useCallback(async (id: string, action: "send" | "steer" | "remove") => {
+    const threadId = openThread.current;
+    if (!threadId) return;
+    try {
+      await window.rokura.queuedMessage(threadId, id, action);
     } catch (err) {
       dispatch({ type: "error", text: ipcErrorMessage(err) });
     }
@@ -108,5 +134,18 @@ export function useAppState(callbacks: Callbacks) {
     }
   }, []);
 
-  return { settings, setSettings, workspace, session, transcript, send, answer, stop, fork };
+  return {
+    settings,
+    setSettings,
+    workspace,
+    session,
+    transcript,
+    queued,
+    send,
+    queue,
+    actOnQueued,
+    answer,
+    stop,
+    fork,
+  };
 }

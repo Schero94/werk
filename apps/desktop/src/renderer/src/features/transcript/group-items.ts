@@ -38,12 +38,14 @@ export type Grouped =
 export function groupItems(items: Item[]): Grouped[] {
   const out: Grouped[] = [];
   let turn: Item[] = [];
-  let turnsLeft = items.filter((i) => i.kind === "user").length;
+  // A message that steered a turn is part of that turn's work, so it folds with it.
+  const startsTurn = (i: Item) => i.kind === "user" && !i.steered;
+  let turnsLeft = items.filter(startsTurn).length;
   let finished = 0;
   for (const item of items) {
-    if (item.kind === "user") {
+    if (startsTurn(item)) {
       turnsLeft--;
-      out.push(...groupActivity(turn), item);
+      out.push(...groupActivity(turn), item as Grouped);
       turn = [];
     } else if (item.kind === "turn-end") {
       finished++;

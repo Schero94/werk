@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import type { CoreEvent } from "@rokura/protocol";
+import { type CoreEvent, isSteered } from "@rokura/protocol";
 import { LocalSandbox } from "@rokura/sandbox";
 import { simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
@@ -134,6 +134,52 @@ test("read-only policy blocks writes without asking", async () => {
 
   assert.throws(() => readFileSync(path.join(dir, "hello.txt")));
   assert.ok(!events.some((e) => e.type === "approval.request"));
+});
+
+test("a steered message joins the running turn after the current calls, without starting a new turn", async () => {
+  const { model, events, session } = setup([toolCallStep("list_files", {}), textStep("Using tabs.")], "approve");
+  let steered = false;
+  const push = events.push.bind(events);
+  events.push = (...e: CoreEvent[]) => {
+    for (const x of e) if (x.type === "tool.started") steered = session.steer("use tabs");
+    return push(...e);
+  };
+
+  await session.handle({ type: "session.message", text: "format it" });
+
+  assert.ok(steered);
+  assert.equal(model.doStreamCalls.length, 2);
+  const types = events.map((e) => e.type);
+  assert.equal(types.filter((t) => t === "turn.started").length, 1);
+  assert.ok(types.indexOf("turn.steered") > types.indexOf("tool.finished"));
+  assert.match(JSON.stringify(model.doStreamCalls[1]?.prompt), /use tabs/);
+  const users = session.history.filter((m) => m.role === "user");
+  assert.equal(users.length, 2);
+  assert.ok(isSteered(users[1]!) && !isSteered(users[0]!));
+  const finished = events.at(-1);
+  assert.equal(finished?.type === "turn.finished" && finished.status, "completed");
+});
+
+test("steering during the final reply makes the agent answer it before the turn finishes", async () => {
+  const { model, events, session } = setup([textStep("Done."), textStep("Also done.")], "approve");
+  const push = events.push.bind(events);
+  events.push = (...e: CoreEvent[]) => {
+    for (const x of e) if (x.type === "assistant.delta" && x.text === "Done.") session.steer("one more thing");
+    return push(...e);
+  };
+
+  await session.handle({ type: "session.message", text: "go" });
+
+  assert.equal(model.doStreamCalls.length, 2);
+  assert.match(JSON.stringify(model.doStreamCalls[1]?.prompt), /one more thing/);
+  const finished = events.at(-1);
+  assert.equal(finished?.type === "turn.finished" && finished.status, "completed");
+});
+
+test("steering an idle session does nothing", () => {
+  const { session } = setup([], "approve");
+  assert.equal(session.steer("hello"), false);
+  assert.equal(session.history.length, 0);
 });
 
 function twoFolders() {
