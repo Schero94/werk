@@ -138,6 +138,7 @@ export class WorkspaceStore {
       id: randomUUID(),
       name: input.name.trim() || artifacts[0]?.name || "Untitled",
       artifacts,
+      ...(input.icon && { icon: input.icon }),
       createdAt: Date.now(),
     };
     this.data.projects.push(project);
@@ -154,6 +155,8 @@ export class WorkspaceStore {
     const changed = JSON.stringify(artifacts) !== JSON.stringify(project.artifacts);
     project.name = input.name.trim() || artifacts[0]?.name || project.name;
     project.artifacts = artifacts;
+    if (input.icon) project.icon = input.icon;
+    else if (input.icon === null) delete project.icon;
     this.save();
     return changed;
   }

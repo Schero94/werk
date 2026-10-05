@@ -119,6 +119,10 @@ export const invokes = {
   /** The skills found on disk for a project, or the global ones without `projectId`. Read-only. */
   skills: returns<SkillsView>()(z.tuple([SkillsQuery])),
   openSkill: returns()(z.tuple([SkillOpen])),
+  /** Where a path the agent mentioned is in the open project, or null when it isn't an existing file there. */
+  findFile: returns<{ absolute: string; relative: string } | null>()(z.tuple([z.string().min(1).max(4096)])),
+  /** Opens a file of the open project: shown in Finder, in the default browser, or in its default app. */
+  openFile: returns()(z.tuple([z.string().min(1).max(4096), z.enum(["reveal", "browser", "default"])])),
   /** Token use across every thread, by day, with each thread's prices. */
   getUsage: returns<UsageReport>()(none),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;

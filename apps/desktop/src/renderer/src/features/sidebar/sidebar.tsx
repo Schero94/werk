@@ -5,7 +5,6 @@ import { useState } from "react";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
-  FolderIcon,
   MoreIcon,
   PencilIcon,
   PlusIcon,
@@ -22,7 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { PROJECT_TABS, type ProjectTabId } from "@/features/projects";
+import { PROJECT_TABS, ProjectGlyph, type ProjectTabId } from "@/features/projects";
 import { SETTINGS_TABS, type SettingsTabId } from "@/features/settings";
 import { relativeTime } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
@@ -271,7 +270,7 @@ export function Sidebar({
                       open && "rotate-90",
                     )}
                   />
-                  <FolderIcon size={13} className={cn("shrink-0", active ? "text-ink" : "text-muted-ink")} />
+                  <ProjectGlyph icon={project.icon} size={14} className={active ? "text-ink" : "text-muted-ink"} />
                   <SidebarLabel>{project.name}</SidebarLabel>
                   {project.artifacts.length > 1 && (
                     <SidebarMeta title={`${project.artifacts.length} artifacts`}>

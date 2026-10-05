@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { loadCatalog } from "@rokura/core";
 import { app, BrowserWindow } from "electron";
 import { AppContext } from "./app-context";
+import { fileHandlers } from "./ipc/file-handlers";
 import { mcpHandlers } from "./ipc/mcp-handlers";
 import { projectHandlers } from "./ipc/project-handlers";
 import { registerHandlers } from "./ipc/register";
@@ -39,6 +40,7 @@ app.whenReady().then(() => {
       ...threadHandlers(context),
       ...mcpHandlers(context),
       ...skillHandlers(context),
+      ...fileHandlers(context),
       ...usageHandlers(context),
     },
     window.isTrustedSender,

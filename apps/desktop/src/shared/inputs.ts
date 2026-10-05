@@ -1,5 +1,6 @@
 import { ApprovalPolicy, MAX_ATTACHMENTS, MessageIntent, NetworkAccess } from "@rokura/protocol";
 import { z } from "zod";
+import { MAX_PROJECT_IMAGE_CHARS, PROJECT_COLORS } from "./types";
 
 export { AddModelInput, CredentialInput, CredentialUpdate, ModelUpdate } from "@rokura/protocol";
 
@@ -56,8 +57,20 @@ export const MessageInput = z
   .refine((m) => m.text.trim() || m.attachments.length, "A message needs text or an attachment.");
 export type MessageInput = z.infer<typeof MessageInput>;
 
+export const ProjectIconInput = z.strictObject({
+  glyph: z.string().trim().min(1).max(32),
+  color: z.enum(PROJECT_COLORS),
+  image: z
+    .string()
+    .max(MAX_PROJECT_IMAGE_CHARS)
+    .regex(/^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+=*$/, "Not a supported image.")
+    .optional(),
+});
+
 export const ProjectInput = z.strictObject({
   name: text(200),
   artifacts: z.array(ArtifactInput).max(100),
+  /** Omitted keeps the current icon; null goes back to the default. */
+  icon: ProjectIconInput.nullable().optional(),
 });
 export type ProjectInput = z.infer<typeof ProjectInput>;

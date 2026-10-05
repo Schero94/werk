@@ -2,9 +2,9 @@ import type { Project } from "@shared/types";
 import { ChartColumnIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 import { CostTag } from "@/components/cost-tag";
-import { ChevronRightIcon, ComposeIcon, FolderIcon, SettingsIcon, SidebarIcon } from "@/components/icons";
+import { ChevronRightIcon, ComposeIcon, SettingsIcon, SidebarIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { artifactDetail, PROJECT_TABS, type ProjectTabId } from "@/features/projects";
+import { artifactDetail, PROJECT_TABS, ProjectGlyph, type ProjectTabId } from "@/features/projects";
 import { SETTINGS_TABS, type SettingsTabId } from "@/features/settings";
 import { cn } from "@/lib/utils";
 
@@ -13,7 +13,7 @@ export function Titlebar({
   sidebarOpen,
   settingsTab,
   projectTab,
-  projectSettingsName,
+  projectSettings,
   project,
   threadTitle,
   showingContext = false,
@@ -32,7 +32,8 @@ export function Titlebar({
   settingsTab: SettingsTabId | null;
   /** The project section being shown, or null outside project editing. */
   projectTab: ProjectTabId | null;
-  projectSettingsName: string | undefined;
+  /** The project being edited, if any. */
+  projectSettings: Project | undefined;
   project: Project | undefined;
   threadTitle: string | undefined;
   /** The thread's context page is open, so the breadcrumb gains a "Context" step. */
@@ -85,8 +86,8 @@ export function Titlebar({
       ) : projectTab ? (
         <Breadcrumb>
           <span className={BREADCRUMB_ITEM}>
-            <FolderIcon size={14} />
-            <BreadcrumbText>{projectSettingsName}</BreadcrumbText>
+            <ProjectGlyph icon={projectSettings?.icon} size={14} />
+            <BreadcrumbText>{projectSettings?.name}</BreadcrumbText>
           </span>
           <BreadcrumbSeparator />
           <BreadcrumbCurrent>{PROJECT_TABS.find((t) => t.id === projectTab)?.label}</BreadcrumbCurrent>
@@ -103,7 +104,7 @@ export function Titlebar({
               onClick={onNewThread}
               title={project.artifacts.map(artifactDetail).join("\n")}
             >
-              <FolderIcon size={14} />
+              <ProjectGlyph icon={project.icon} size={14} />
               <BreadcrumbText>{project.name}</BreadcrumbText>
             </button>
             <BreadcrumbSeparator />

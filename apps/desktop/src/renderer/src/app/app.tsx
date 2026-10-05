@@ -323,7 +323,7 @@ export function App() {
           sidebarOpen={sidebarOpen}
           settingsTab={showSettings ? settingsTab : null}
           projectTab={editingProject ? projectTab : null}
-          projectSettingsName={editingProject?.name}
+          projectSettings={editingProject ?? undefined}
           project={project}
           threadTitle={thread?.title}
           showingContext={showingContextPage}

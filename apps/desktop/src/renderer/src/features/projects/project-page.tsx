@@ -1,10 +1,10 @@
 import type { ArtifactInput } from "@shared/inputs";
-import type { Project, ThreadSummary } from "@shared/types";
+import type { Project, ProjectIcon, ThreadSummary } from "@shared/types";
 import { CircleAlertIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { EmptyStateButton } from "@/components/empty-state";
 import { Field, FieldLabel } from "@/components/field";
-import { ChevronDownIcon, FolderIcon, PencilIcon, PlusIcon, TrashIcon, XIcon } from "@/components/icons";
+import { ChevronDownIcon, FolderIcon, PlusIcon, TrashIcon, XIcon } from "@/components/icons";
 import { InfoHint } from "@/components/info-hint";
 import { ItemDetail, ItemIcon, ItemMain, ItemName, ItemRow, ItemText } from "@/components/item-row";
 import { Page, PageActions, PageBody, PageDescription, PageForm, PageHeader, PageTitle } from "@/components/page";
@@ -28,6 +28,7 @@ import { McpPanel } from "@/features/mcp";
 import { SkillsPanel } from "@/features/skills";
 import { ipcErrorMessage } from "@/lib/ipc-error";
 import { ADDABLE_KINDS, ArtifactIcon, artifactDetail, draftName } from "./artifacts";
+import { ProjectIconPicker } from "./project-icon";
 import { PROJECT_TABS, type ProjectTabId } from "./project-tabs";
 import { ThreadList } from "./thread-list";
 
@@ -53,6 +54,7 @@ export function ProjectPage({
   onClose: () => void;
 }) {
   const [name, setName] = useState(project?.name ?? "");
+  const [icon, setIcon] = useState<ProjectIcon | null>(project?.icon ?? null);
   const [drafts, setDrafts] = useState<Draft[]>(
     project?.artifacts.map((a) => ({
       input: { id: a.id, kind: a.kind, path: a.path },
@@ -74,7 +76,7 @@ export function ProjectPage({
   const save = async () => {
     if (!firstFolder) return setError("Add at least one folder.");
     try {
-      const input = { name: name.trim(), artifacts: drafts.map((d) => d.input) };
+      const input = { name: name.trim(), artifacts: drafts.map((d) => d.input), icon };
       if (project) await window.rokura.updateProject(project.id, input);
       else await window.rokura.createProject(input);
       onClose();
@@ -93,13 +95,16 @@ export function ProjectPage({
     <>
       <Field>
         <FieldLabel htmlFor="project-name">Name</FieldLabel>
-        <Input
-          id="project-name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder={drafts[0]?.name ?? "My project"}
-          autoFocus={!project}
-        />
+        <div className="flex items-center gap-2">
+          <ProjectIconPicker value={icon} onChange={setIcon} />
+          <Input
+            id="project-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={drafts[0]?.name ?? "My project"}
+            autoFocus={!project}
+          />
+        </div>
       </Field>
 
       <Field>
@@ -179,15 +184,13 @@ export function ProjectPage({
             <PageForm onSubmit={onSubmit}>
               <SettingsGroup>
                 <SettingsGroupHead>
-                  <SettingsGroupTitle>Name</SettingsGroupTitle>
+                  <SettingsGroupTitle>Name and icon</SettingsGroupTitle>
                   <InfoHint>Shown in the sidebar and the title bar.</InfoHint>
                 </SettingsGroupHead>
                 <SettingsCard>
                   <ItemRow className="hover:bg-transparent">
                     <ItemMain>
-                      <ItemIcon>
-                        <PencilIcon size={16} />
-                      </ItemIcon>
+                      <ProjectIconPicker value={icon} onChange={setIcon} />
                       <Input
                         id="project-name"
                         value={name}

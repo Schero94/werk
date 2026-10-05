@@ -3,6 +3,7 @@ import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown"
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
 import { CodeBlock, languageFor } from "./code-block";
+import { FileLink, hrefPath, looksLikePath } from "./file-link";
 
 /** Renders `tag` with `classes`, keeping any class react-markdown adds (task lists, footnotes). */
 function styled<T extends keyof JSX.IntrinsicElements>(tag: T, classes: string) {
@@ -17,17 +18,28 @@ const CELL = "border-b border-hairline-soft px-3 py-1.5 text-left";
 
 const components: Components = {
   // Opening in a new window routes the link through the main process, which hands it to the system browser.
-  a: ({ node: _node, className, ...props }) => (
-    <a
-      className={cn(
-        "text-ink underline decoration-link-underline underline-offset-3 hover:decoration-current",
-        className,
-      )}
-      {...props}
-      target="_blank"
-      rel="noreferrer"
-    />
-  ),
+  // A link to a local file gets the file menu instead; one that isn't in the project is left as plain text.
+  a: ({ node: _node, className, ...props }) => {
+    const path = hrefPath(props.href);
+    if (path) {
+      return (
+        <FileLink path={path} fallback={<span className={className}>{props.children}</span>} className="text-ink">
+          {props.children}
+        </FileLink>
+      );
+    }
+    return (
+      <a
+        className={cn(
+          "text-ink underline decoration-link-underline underline-offset-3 hover:decoration-current",
+          className,
+        )}
+        {...props}
+        target="_blank"
+        rel="noreferrer"
+      />
+    );
+  },
   // Fenced blocks render their own <pre> in CodeBlock.
   pre: ({ children }) => <>{children}</>,
   code: ({ node: _node, className, children, ...props }) => {
@@ -35,7 +47,7 @@ const components: Components = {
     const tag = /language-([\w+-]+)/.exec(className ?? "")?.[1];
     // Fenced blocks always end in a newline; inline code never contains one.
     if (!tag && !text.includes("\n")) {
-      return (
+      const code = (
         <code
           className={cn(
             "rounded-(--radius-xs) bg-surface-card px-[5px] py-px font-mono text-[0.86em] text-ink",
@@ -45,6 +57,13 @@ const components: Components = {
         >
           {children}
         </code>
+      );
+      // A file path the agent mentions can be opened, once it's found in the project.
+      if (!looksLikePath(text)) return code;
+      return (
+        <FileLink path={text} fallback={code} className="rounded-(--radius-xs) hover:[&>code]:bg-surface-strong">
+          {code}
+        </FileLink>
       );
     }
     return <CodeBlock className={BLOCK} code={text.replace(/\n$/, "")} language={languageFor(tag)} />;

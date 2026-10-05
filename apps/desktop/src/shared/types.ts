@@ -56,11 +56,28 @@ export interface FolderArtifact extends ArtifactBase {
 export type Artifact = FolderArtifact;
 export type ArtifactKind = Artifact["kind"];
 
+export const PROJECT_COLORS = ["gray", "blue", "purple", "pink", "red", "orange", "yellow", "green", "teal"] as const;
+export type ProjectColor = (typeof PROJECT_COLORS)[number];
+
+/** An uploaded project icon is kept inline in workspace.json, so it stays small: about 150 KB once decoded. */
+export const MAX_PROJECT_IMAGE_CHARS = 200_000;
+
+/** How a project is shown in the sidebar and title bar. */
+export interface ProjectIcon {
+  /** An id from the renderer's icon set, or an emoji. */
+  glyph: string;
+  color: ProjectColor;
+  /** An uploaded image as a data URL (PNG, JPEG, WebP, GIF or SVG); shown instead of the glyph when set. */
+  image?: string;
+}
+
 export interface Project {
   id: string;
   name: string;
   /** In order; the first folder is where shell commands run by default. */
   artifacts: Artifact[];
+  /** Absent until the user picks one; the default stack icon is shown instead. */
+  icon?: ProjectIcon;
   createdAt: number;
 }
 

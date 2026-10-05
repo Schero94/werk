@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { basename, isAbsolute, relative, resolve } from "node:path";
+import { basename, relative } from "node:path";
 import { promisify } from "node:util";
 import { generateThreadTitle, minimalReasoning, resolveModel, titleModelConfig } from "@rokura/core";
 import type { Attachment } from "@rokura/protocol";
@@ -9,6 +9,7 @@ import type { GitState } from "../../shared/types";
 import type { AppContext } from "../app-context";
 import { attachmentImage, attachmentPreview, saveAttachment } from "../attachments";
 import { forkThreadData } from "../fork";
+import { locateFile } from "../locate-file";
 import type { Handlers } from "./register";
 
 type ThreadHandlers = Pick<
@@ -349,26 +350,6 @@ function run(turn: Promise<void>): void {
 }
 
 const exec = promisify(execFile);
-
-/** Finds a path the agent used, absolute, "folder-name/rest" or relative to the first folder, inside a project folder. */
-function locateFile(
-  folders: { name: string; path: string }[],
-  path: string,
-): { root: string; absolute: string } | null {
-  const candidates: { root: string; absolute: string }[] = [];
-  if (isAbsolute(path)) {
-    for (const f of folders) candidates.push({ root: f.path, absolute: resolve(path) });
-  } else {
-    const [head, ...rest] = path.split(/[\\/]/);
-    for (const f of folders) if (f.name === head) candidates.push({ root: f.path, absolute: resolve(f.path, ...rest) });
-    for (const f of folders) candidates.push({ root: f.path, absolute: resolve(f.path, path) });
-  }
-  const inside = candidates.filter(({ root, absolute }) => {
-    const rel = relative(root, absolute);
-    return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
-  });
-  return inside.find((c) => existsSync(c.absolute)) ?? inside[0] ?? null;
-}
 
 /** The file's contents at HEAD, or "" when git doesn't know it. */
 async function gitHead(root: string, absolute: string): Promise<string> {

@@ -43,6 +43,8 @@ export const invokeChannels = {
   mcpCatalog: "mcp:catalog",
   skills: "skills:list",
   openSkill: "skills:open",
+  findFile: "file:find",
+  openFile: "file:open",
   getUsage: "usage:get",
 } as const;
 

@@ -28,6 +28,15 @@ export const FolderIcon = (p: IconProps) => (
   </Svg>
 );
 
+/** Three rounded squares stacked back to front: a project with no icon picked yet. */
+export const StackIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="3" y="9" width="12" height="12" rx="2.5" />
+    <path d="M6 9v-.5A2.5 2.5 0 0 1 8.5 6h7A2.5 2.5 0 0 1 18 8.5v7a2.5 2.5 0 0 1-2.5 2.5H15" />
+    <path d="M9 6v-.5A2.5 2.5 0 0 1 11.5 3h7A2.5 2.5 0 0 1 21 5.5v7a2.5 2.5 0 0 1-2.5 2.5H18" />
+  </Svg>
+);
+
 export const FileIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
