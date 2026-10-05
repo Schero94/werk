@@ -33,7 +33,7 @@ function SidebarTop({ className, ...props }: ComponentProps<"div">) {
         )}
         {...props}
       />
-      <div className="flex shrink-0 items-center gap-2 px-4 pb-2 select-none [-webkit-app-region:drag]">
+      <div className="flex shrink-0 items-center gap-2 px-4 pb-6 select-none [-webkit-app-region:drag]">
         <span className="flex size-7 shrink-0 items-center justify-center rounded-(--radius-sm) bg-accent-3">
           <Mascot size={20} animated={false} />
         </span>
