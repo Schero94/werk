@@ -82,6 +82,10 @@ export const SettingsView = z.object({
   models: z.array(ModelSummary),
   /** The model new threads start with: whichever was picked last. */
   defaultModelId: z.string().nullable(),
+  /** The model for quick background jobs such as titling threads; null picks the thread provider's small model. */
+  smallModelId: z.string().nullable(),
+  /** The model subagents run on; null runs them on the thread's own model. */
+  subagentModelId: z.string().nullable(),
 });
 export type SettingsView = z.infer<typeof SettingsView>;
 

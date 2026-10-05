@@ -36,3 +36,18 @@ export function resolveRuntime(
     sandbox: new LocalSandbox({ mounts, allowNetwork: settings.network }),
   };
 }
+
+/** The model the user picked for subagents, ready to call, or undefined to run them on the thread's model. */
+export function resolveSubagentModel(settings: SettingsStore) {
+  const config = settings.subagentModel;
+  if (!config) return undefined;
+  const { config: connected, keys, env } = settings.connection(config.id)!;
+  try {
+    const { model, providerOptions } = resolveModel(connected, keys, env);
+    return { model, modelName: config.name, providerOptions };
+  } catch (err) {
+    // A subagent model without a key shouldn't stop the thread itself from running.
+    console.warn(`Subagents fall back to the thread's model: ${(err as Error).message}`);
+    return undefined;
+  }
+}

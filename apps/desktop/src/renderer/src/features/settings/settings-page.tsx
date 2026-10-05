@@ -32,7 +32,9 @@ export function SettingsPage({
           <PageDescription>{current.blurb}</PageDescription>
         </PageHeader>
 
-        {tab === "models" && <ModelsTab settings={settings} onModels={onModels} onCredentials={onCredentials} />}
+        {tab === "models" && (
+          <ModelsTab settings={settings} onModels={onModels} onCredentials={onCredentials} onSave={onSave} />
+        )}
         {tab === "agent" && <AgentTab settings={settings} onSave={onSave} />}
         {tab === "mcp" && <McpPanel projectId={null} />}
         {tab === "skills" && <SkillsPanel projectId={null} />}

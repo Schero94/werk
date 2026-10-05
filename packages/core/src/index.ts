@@ -50,6 +50,14 @@ export {
   type ResolvedModel,
 } from "./models/model-config.ts";
 export { resolveModel } from "./models/resolve-model.ts";
+export {
+  cleanTitle,
+  generateThreadTitle,
+  MAX_TITLE_LENGTH,
+  minimalReasoning,
+  TITLE_MODELS,
+  titleModelConfig,
+} from "./models/thread-title.ts";
 export { type Decision, decideApp, decideExec, decideMcp, decideWrite } from "./policy/approval-policy.ts";
 export type { AttachmentReader, ModelInputs } from "./session/attachments.ts";
 export {

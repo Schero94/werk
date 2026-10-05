@@ -118,6 +118,8 @@ function memoryHost() {
     credentials: [],
     models: [model("claude-sonnet-5-5", "Claude Sonnet 5.5"), model("claude-opus-4-5", "Claude Opus 4.5")],
     defaultModelId: "anthropic/claude-sonnet-5-5",
+    smallModelId: null,
+    subagentModelId: null,
   };
   const keys = new Map<string, string>();
   const threads = new Map<string, string>();

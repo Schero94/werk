@@ -17,8 +17,10 @@ import { Button } from "@/components/ui/button";
 import { ipcErrorMessage } from "@/lib/ipc-error";
 import { AddCredentialDialog } from "./add-credential-dialog";
 import { AddModelDialog } from "./add-model-dialog";
+import type { Save } from "./agent-tab";
 import { CredentialRow } from "./credential-row";
 import { ModelRow } from "./model-row";
+import { TaskModels } from "./task-models";
 
 export interface CredentialActions {
   add: (input: CredentialInput) => Promise<void>;
@@ -36,10 +38,12 @@ export function ModelsTab({
   settings,
   onModels,
   onCredentials,
+  onSave,
 }: {
   settings: AppSettings;
   onModels: ModelActions;
   onCredentials: CredentialActions;
+  onSave: Save;
 }) {
   const [adding, setAdding] = useState(false);
   const [addingCredential, setAddingCredential] = useState(false);
@@ -111,6 +115,8 @@ export function ModelsTab({
           )}
         </SettingsCard>
       </SettingsGroup>
+
+      <TaskModels settings={settings} onSave={(update) => run(() => onSave(update))} />
 
       {error && (
         <Alert variant="destructive">

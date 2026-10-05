@@ -444,6 +444,11 @@ function formatView(view: SettingsView, current: ModelSummary | undefined, inThr
       .join(", ")}.`,
   ];
   if (current) lines.push(`${inThread ? "This thread runs on" : "New threads start with"}: ${current.name}`);
+  const nameOf = (id: string | null) => view.models.find((m) => m.id === id)?.name;
+  lines.push(
+    `Small model (thread titles): ${nameOf(view.smallModelId) ?? "automatic, the thread provider's small model"}. Changed in Settings > Models.`,
+    `Subagent model: ${nameOf(view.subagentModelId) ?? "automatic, the thread's own model"}. Changed in Settings > Models.`,
+  );
   lines.push("Enabled models:");
   for (const m of view.models) {
     const effort = m.reasoning ? ` · effort ${m.effort} (${m.reasoning.levels.join(", ")})` : "";

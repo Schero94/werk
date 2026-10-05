@@ -18,6 +18,9 @@ export const SettingsUpdate = z.strictObject({
   policy: ApprovalPolicy.optional(),
   network: NetworkAccess.optional(),
   defaultModelId: Id.optional(),
+  /** null goes back to choosing automatically. */
+  smallModelId: Id.nullable().optional(),
+  subagentModelId: Id.nullable().optional(),
 });
 export type SettingsUpdate = z.infer<typeof SettingsUpdate>;
 

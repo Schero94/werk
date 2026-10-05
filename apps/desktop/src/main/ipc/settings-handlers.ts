@@ -82,9 +82,10 @@ export function settingsHandlers(ctx: AppContext): SettingsHandlers {
 
     settings: apply,
 
-    updateSettings({ policy, network, defaultModelId }) {
-      if (network !== undefined) {
-        settings.update({ network });
+    updateSettings({ policy, network, defaultModelId, smallModelId, subagentModelId }) {
+      if (network !== undefined || smallModelId !== undefined || subagentModelId !== undefined) {
+        settings.update({ network, smallModelId, subagentModelId });
+        // Sessions build their subagent tool, and its model, when they're created.
         ctx.threads.invalidateAll();
         ctx.broadcastSession();
         ctx.broadcastSettings();

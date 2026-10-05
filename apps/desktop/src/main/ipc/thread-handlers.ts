@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
+import { generateThreadTitle, minimalReasoning, resolveModel, titleModelConfig } from "@rokura/core";
 import type { Attachment } from "@rokura/protocol";
 import type { AttachmentInput } from "../../shared/inputs";
 import type { GitState } from "../../shared/types";
@@ -125,6 +126,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       }
       if (created) ctx.activate(store.activeProjectId, threadId);
       ctx.startTurn(threadId, { text, attachments: saved, ...(intent ? { intent } : {}) });
+      if (created && text.trim()) void retitle(threadId, text);
     },
 
     queueMessage({ text, attachments, intent }) {
@@ -214,6 +216,34 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return attachmentImage(store.attachmentsDir(threadId), id);
     },
   };
+
+  /**
+   * Replaces a new thread's title, its first message cut short, with one a small model writes.
+   * Best effort: on any failure the thread keeps the title it has.
+   */
+  async function retitle(threadId: string, message: string): Promise<void> {
+    const before = store.thread(threadId)?.title;
+    try {
+      // The small model the user picked, else the thread provider's own small model.
+      const chosen = settings.smallModel;
+      const config = chosen ?? settings.modelFor(store.thread(threadId)?.modelId);
+      const connection = config && settings.connection(config.id);
+      if (!connection) return;
+      const titleConfig = chosen
+        ? minimalReasoning(connection.config)
+        : titleModelConfig(ctx.catalog, connection.config);
+      const { model, providerOptions } = resolveModel(titleConfig, connection.keys, connection.env);
+      const title = await generateThreadTitle({ model, providerOptions, message });
+      // The user may have renamed or deleted the thread while the model worked.
+      store.refresh();
+      const meta = store.thread(threadId);
+      if (!title || !meta || meta.title !== before) return;
+      store.updateThread(threadId, { title });
+      ctx.broadcastWorkspace();
+    } catch (err) {
+      console.error("Thread title error:", err);
+    }
+  }
 
   function saveAttachments(threadId: string, inputs: AttachmentInput[]): Attachment[] {
     const dir = store.attachmentsDir(threadId);

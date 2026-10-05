@@ -52,6 +52,9 @@ interface StoredSettings {
   credentials: StoredCredential[];
   models: ModelConfig[];
   defaultModelId: string | null;
+  /** Absent or null: chosen automatically. */
+  smallModelId?: string | null;
+  subagentModelId?: string | null;
   /** Values for `${NAME}` in MCP server configs, encrypted like API keys. */
   mcpSecrets?: Record<string, string>;
   /** OAuth registrations and tokens for MCP servers, by server URL, encrypted like API keys. */
@@ -111,6 +114,16 @@ export class SettingsStore {
     return this.data.defaultModelId;
   }
 
+  /** The model the user picked for quick background jobs, if it's still enabled. */
+  get smallModel(): ModelConfig | undefined {
+    return this.model(this.data.smallModelId);
+  }
+
+  /** The model the user picked for subagents, if it's still enabled. */
+  get subagentModel(): ModelConfig | undefined {
+    return this.model(this.data.subagentModelId);
+  }
+
   get models(): readonly ModelConfig[] {
     return this.data.models;
   }
@@ -160,6 +173,12 @@ export class SettingsStore {
     if (u.policy !== undefined) this.data.policy = u.policy;
     if (u.network !== undefined) this.data.network = u.network;
     if (u.defaultModelId !== undefined && this.model(u.defaultModelId)) this.data.defaultModelId = u.defaultModelId;
+    for (const key of ["smallModelId", "subagentModelId"] as const) {
+      const id = u[key];
+      if (id === undefined) continue;
+      if (id !== null && !this.model(id)) throw new Error("Model not found.");
+      this.data[key] = id;
+    }
     this.save();
   }
 
@@ -296,6 +315,8 @@ export class SettingsStore {
     this.refresh();
     this.data.models = this.data.models.filter((m) => m.id !== id);
     if (this.data.defaultModelId === id) this.data.defaultModelId = this.data.models[0]?.id ?? null;
+    if (this.data.smallModelId === id) this.data.smallModelId = null;
+    if (this.data.subagentModelId === id) this.data.subagentModelId = null;
     this.save();
   }
 
@@ -362,7 +383,15 @@ export class SettingsStore {
         keySource: !found ? "missing" : found.source === "env" ? "env" : "credential",
       };
     });
-    return { policy: this.data.policy, network: this.network, credentials, models, defaultModelId: this.data.defaultModelId };
+    return {
+      policy: this.data.policy,
+      network: this.network,
+      credentials,
+      models,
+      defaultModelId: this.data.defaultModelId,
+      smallModelId: this.smallModel?.id ?? null,
+      subagentModelId: this.subagentModel?.id ?? null,
+    };
   }
 
   /** Brings older settings up to the credential model. */

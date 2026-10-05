@@ -18,7 +18,7 @@ import { sandboxMounts } from "./artifacts";
 import { invalidateSessions } from "./ipc/mcp-handlers";
 import { applySettings } from "./ipc/settings-handlers";
 import { MessageQueue, type OutgoingMessage } from "./message-queue";
-import { ProjectError, resolveRuntime } from "./runtime";
+import { ProjectError, resolveRuntime, resolveSubagentModel } from "./runtime";
 import type { SettingsStore } from "./stores/settings-store";
 import type { WorkspaceStore } from "./stores/workspace-store";
 import { ThreadRegistry } from "./thread-registry";
@@ -64,14 +64,16 @@ export class AppContext {
         const project = this.mcpProject(projectId) ?? { id: projectId, dirs: [] };
         const onChanged = (req: McpRequest) => invalidateSessions(this, req, project);
         const [skills, mcp] = await Promise.all([skillsForSession(project.dirs), this.mcp.forSession(project)]);
-        // Subagents run on the thread's model, and save their progress with the thread so they can be resumed.
-        const { model, modelName, providerOptions, sandbox } = this.runtime(projectId, threadId);
+        // Subagents run on the model picked for them, else the thread's, and save their progress with the thread
+        // so they can be resumed.
+        const runtime = this.runtime(projectId, threadId);
+        const { model, modelName, providerOptions } = resolveSubagentModel(settings) ?? runtime;
         return mergeExtraTools(
           agentTools({
             model,
             modelName,
             providerOptions,
-            sandbox,
+            sandbox: runtime.sandbox,
             store: store.agentStore(threadId),
             parentId: threadId,
           }),
