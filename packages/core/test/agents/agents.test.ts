@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { CoreEvent } from "@rokura/protocol";
 import { MockLanguageModelV4 } from "ai/test";
-import { type AgentRecord, agentTools, MemoryAgentStore, Session } from "../../src/index.ts";
+import { AGENT_TYPES, type AgentRecord, agentTools, MemoryAgentStore, Session } from "../../src/index.ts";
 import { callsStep, tempSandbox, textStep } from "../helpers.ts";
 
 function setup(steps: ReturnType<typeof textStep>[], store = new MemoryAgentStore()) {
@@ -124,7 +124,7 @@ test("a subagent that runs out of steps says how to resume it", async () => {
   const { model, session } = setup(
     [
       spawn("call-1", { task: "Look around" }),
-      ...Array.from({ length: 40 }, (_, i) => callsStep(["list_files", {}, `sub-${i}`])),
+      ...Array.from({ length: AGENT_TYPES.explore!.maxSteps }, (_, i) => callsStep(["list_files", {}, `sub-${i}`])),
       textStep("Done."),
     ],
     store,

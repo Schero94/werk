@@ -43,7 +43,7 @@ export const AGENT_TYPES: Record<string, AgentType> = {
 - Your final message is all the main agent gets, so make it the report: lead with the answer, cite places as path:line instead of pasting long code, and say what you couldn't find or aren't sure of. Keep it under about 400 words unless the task asks for more.`,
     },
     tools: pick("read_file", "list_files", "search", "run_command"),
-    maxSteps: 40,
+    maxSteps: 100,
   },
 };
 
