@@ -210,3 +210,29 @@ test("a saved key can't be redirected, substituted or sent in the clear", async 
   // And keys are never written to disk unencrypted.
   assert.ok(!readFileSync(file, "utf8").includes("secret"));
 });
+
+test("small and subagent models are picked from enabled ones and reset when removed", async () => {
+  const { SettingsStore, catalog } = await load();
+  writeFileSync(file, JSON.stringify({ version: 3, policy: "ask", credentials: [], models: [], defaultModelId: null }));
+  const store = new SettingsStore();
+  store.addModels(
+    [
+      { kind: "catalog", providerId: "openai", modelId: "gpt-5.5" },
+      { kind: "catalog", providerId: "openai", modelId: "gpt-5-mini" },
+    ],
+    catalog,
+  );
+  assert.equal(store.toPublic(catalog).smallModelId, null);
+  assert.equal(store.toPublic(catalog).subagentModelId, null);
+
+  store.update({ smallModelId: "openai/gpt-5-mini", subagentModelId: "openai/gpt-5.5" });
+  assert.equal(store.smallModel?.id, "openai/gpt-5-mini");
+  assert.equal(store.toPublic(catalog).subagentModelId, "openai/gpt-5.5");
+  assert.throws(() => store.update({ smallModelId: "openai/nope" }), /not found/);
+
+  store.update({ subagentModelId: null });
+  assert.equal(store.subagentModel, undefined);
+
+  store.removeModel("openai/gpt-5-mini");
+  assert.equal(store.toPublic(catalog).smallModelId, null);
+});
