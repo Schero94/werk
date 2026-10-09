@@ -33,7 +33,7 @@ import { ThreadRow } from "./thread-row";
 
 const THREAD_LIMIT = 5;
 /** The current branch's icon badge: the theme's lavender accent, the same as the project icon, with a white icon. */
-const CURRENT_MARK = "bg-accent-3 text-white";
+const CURRENT_MARK = "text-[color-mix(in_oklab,var(--color-accent-3),var(--color-ink)_40%)] [&_svg]:stroke-[2.5]";
 /** Electron prefixes errors thrown in main; the message after it is the one meant for the user. */
 const cleanError = (err: unknown) =>
   (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");

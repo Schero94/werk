@@ -95,7 +95,39 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
   const result = (
     message: string,
     parts: Partial<WorktreeResult> & { warnings?: string[]; conflicts?: string[] } = {},
-  ): WorktreeResult => ({ message, warnings: [], conflicts: [], worktreeId: null, undo: null, ...parts });
+  ): WorktreeResult => ({
+    message,
+    warnings: [],
+    conflicts: [],
+    worktreeId: null,
+    undo: null,
+    blocked: null,
+    ...parts,
+  });
+
+  /** Removes a worktree and its branch (if merged), then settles its threads. Callers hold the project's lock. */
+  async function closeWorktree(
+    projectId: string,
+    worktreeId: string,
+    input: { threads: string; force: boolean },
+  ): Promise<{ warnings: string[]; conflicts: string[] }> {
+    const p = project(projectId);
+    const w = worktree(p, worktreeId);
+    assertIdle(projectId, [worktreeId]);
+    const removed = await wt.removeWorktrees(w.repos, { deleteBranch: true, force: input.force });
+    const threads = threadsIn(projectId, worktreeId);
+    const activeThread = store.activeThreadId;
+    if (input.threads === "archive") {
+      const now = Date.now();
+      for (const t of threads) store.updateThread(t.id, { archivedAt: now });
+    }
+    store.removeWorktree(projectId, worktreeId);
+    if (input.threads === "archive" && threads.some((t) => t.id === activeThread)) {
+      ctx.activate(projectId, null);
+    }
+    changed(threads.map((t) => t.id));
+    return removed;
+  }
 
   return {
     async getWorktreeStatus(projectId): Promise<WorktreeStatus> {
@@ -177,37 +209,46 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       });
     },
 
-    mergeWorktree(projectId, worktreeId) {
+    mergeWorktree(projectId, worktreeId, input) {
       return exclusive(projectId, async () => {
         const w = worktree(project(projectId), worktreeId);
         assertIdle(projectId, [null, worktreeId]);
-        const report = await wt.mergeWorktrees(w.repos);
+        let report: Awaited<ReturnType<typeof wt.mergeWorktrees>>;
+        try {
+          report = await wt.mergeWorktrees(w.repos, input);
+        } catch (err) {
+          // Not a failure: the user is asked, and agrees by running it again.
+          if (err instanceof wt.MergeBlockedError) {
+            return result(err.message, { blocked: { commit: err.commit, switchTo: err.switchTo } });
+          }
+          throw err;
+        }
+        changed(threadsIn(projectId, null).map((t) => t.id));
         if (report.conflicts.length) {
           return result("The merge hit conflicts. Resolve them in the main checkout, or ask the agent to.", report);
         }
-        changed(threadsIn(projectId, null).map((t) => t.id));
         const target = report.target ?? "the default branch";
-        return result(report.merged ? `Merged into ${target}.` : `${target} already has everything.`, report);
+        const message = report.merged ? `Merged into ${target}.` : `${target} already has everything.`;
+        // Everything is in the target now, so the worktree is done: close it, and its threads carry on in the current branch.
+        try {
+          const removed = await closeWorktree(projectId, worktreeId, { threads: "current", force: false });
+          return result(`${message} Closed the worktree.`, {
+            warnings: [...report.warnings, ...removed.warnings],
+            conflicts: [],
+          });
+        } catch (err) {
+          const why = err instanceof Error ? err.message : String(err);
+          return result(message, {
+            ...report,
+            warnings: [...report.warnings, `The worktree was left open: ${why}`],
+          });
+        }
       });
     },
 
     removeWorktree(projectId, worktreeId, input) {
       return exclusive(projectId, async () => {
-        const p = project(projectId);
-        const w = worktree(p, worktreeId);
-        assertIdle(projectId, [worktreeId]);
-        const removed = await wt.removeWorktrees(w.repos, { deleteBranch: true, force: input.force });
-        const threads = threadsIn(projectId, worktreeId);
-        const activeThread = store.activeThreadId;
-        if (input.threads === "archive") {
-          const now = Date.now();
-          for (const t of threads) store.updateThread(t.id, { archivedAt: now });
-        }
-        store.removeWorktree(projectId, worktreeId);
-        if (input.threads === "archive" && threads.some((t) => t.id === activeThread)) {
-          ctx.activate(projectId, null);
-        }
-        changed(threads.map((t) => t.id));
+        const removed = await closeWorktree(projectId, worktreeId, input);
         return result("Removed the worktree.", removed);
       });
     },
