@@ -10,7 +10,7 @@ import type {
 import { ArrowLeftRightIcon, GitBranchIcon, GitForkIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRightIcon, MoreIcon, PlusIcon, TrashIcon } from "@/components/icons";
+import { ChevronRightIcon, MoreIcon, PlusIcon, SpinnerIcon, TrashIcon } from "@/components/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -230,7 +230,19 @@ export function ProjectThreads({
 
   return (
     <div className="mt-0.5 space-y-1">
-      {busy && settled.current ? settled.current : groups.map((g) => g.node)}
+      <div className="relative space-y-1" aria-busy={busy}>
+        {busy && settled.current ? settled.current : groups.map((g) => g.node)}
+        {busy && (
+          // A frosted layer over the groups: they stay readable but can't be clicked while the move runs.
+          <div
+            role="status"
+            aria-label="Working"
+            className="absolute -inset-0.5 z-10 flex cursor-progress items-center justify-center rounded-(--radius-sm) bg-surface-card/40 backdrop-blur-[3px] backdrop-saturate-150"
+          >
+            <SpinnerIcon size={16} className="text-muted-ink" />
+          </div>
+        )}
+      </div>
 
       {naming && (
         <NameWorktree
@@ -242,7 +254,6 @@ export function ProjectThreads({
         />
       )}
 
-      {busy && <p className="px-2 py-1 type-small text-muted-ink">Working…</p>}
       {notice && (
         <NoticeCard
           notice={notice}
