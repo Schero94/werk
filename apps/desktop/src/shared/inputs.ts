@@ -97,13 +97,6 @@ export const CreateWorktreeInput = z.strictObject({
 });
 export type CreateWorktreeInput = z.infer<typeof CreateWorktreeInput>;
 
-export const LandWorktreeInput = z.strictObject({
-  strategy: MergeStrategy,
-  /** Remove the worktree after landing, moving its threads to the current branch. */
-  remove: z.boolean(),
-});
-export type LandWorktreeInput = z.infer<typeof LandWorktreeInput>;
-
 export const RemoveWorktreeInput = z.strictObject({
   /** What happens to the worktree's threads. */
   threads: z.enum(["archive", "current"]),

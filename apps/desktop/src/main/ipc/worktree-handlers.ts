@@ -11,7 +11,7 @@ import type { Handlers } from "./register";
 
 type WorktreeHandlers = Pick<
   Handlers,
-  "getWorktreeStatus" | "createWorktree" | "swapWorktree" | "syncWorktree" | "landWorktree" | "removeWorktree"
+  "getWorktreeStatus" | "createWorktree" | "swapWorktree" | "syncWorktree" | "removeWorktree"
 >;
 
 export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
@@ -151,27 +151,6 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         }
         const message = report.updated ? "Brought the base branch in." : "Already up to date.";
         return result(report.warnings.length && !report.updated ? "Nothing was updated." : message, report);
-      });
-    },
-
-    landWorktree(projectId, worktreeId, input) {
-      return exclusive(projectId, async () => {
-        const p = project(projectId);
-        const w = worktree(p, worktreeId);
-        assertIdle(projectId, [worktreeId, null]);
-        const landed = await wt.landWorktrees(w.repos, input.strategy);
-        if (landed.conflicts.length) {
-          return result("Bringing the base branch in hit conflicts. Resolve them, then land again.", landed);
-        }
-        const into = w.repos.map((r) => r.baseBranch).join(", ");
-        if (!input.remove) return result(landed.landed ? `Landed into ${into}.` : "Nothing to land.", landed);
-        const threadIds = threadsIn(projectId, worktreeId).map((t) => t.id);
-        const removed = await wt.removeWorktrees(w.repos, { deleteBranch: true, force: false });
-        store.removeWorktree(projectId, worktreeId);
-        changed(threadIds);
-        return result(`Landed into ${into} and removed the worktree.`, {
-          warnings: [...landed.warnings, ...removed.warnings],
-        });
       });
     },
 

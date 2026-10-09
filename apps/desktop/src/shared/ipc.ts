@@ -18,7 +18,6 @@ import {
   CredentialInput,
   CredentialUpdate,
   Id,
-  LandWorktreeInput,
   MergeStrategy,
   MessageInput,
   ModelUpdate,
@@ -132,8 +131,6 @@ export const invokes = {
   swapWorktree: returns<WorktreeResult>()(z.tuple([Id, Id])),
   /** Brings a worktree's base branch into it. */
   syncWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, MergeStrategy])),
-  /** Brings a worktree's committed work into its base branch. */
-  landWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, LandWorktreeInput])),
   /** Removes a worktree and its checkout; its branch stays unless it was merged into its base. */
   removeWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, RemoveWorktreeInput])),
   /** Any MCP request, as every client sends it; returns the view for the request's project, or the global one. */

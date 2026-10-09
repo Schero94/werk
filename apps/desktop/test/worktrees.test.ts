@@ -6,14 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { sandboxMounts, worktreeProblem } from "../src/main/artifacts.ts";
 import { currentBranch, git, listWorktrees } from "../src/main/git.ts";
-import {
-  branchStatus,
-  createWorktrees,
-  landWorktrees,
-  removeWorktrees,
-  swapWorktrees,
-  syncWorktrees,
-} from "../src/main/worktrees.ts";
+import { branchStatus, createWorktrees, removeWorktrees, swapWorktrees, syncWorktrees } from "../src/main/worktrees.ts";
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -82,42 +75,6 @@ test("a conflict aborts when work is stashed, and is left to resolve when the wo
   const clean = await syncWorktrees([r!], "merge");
   assert.deepEqual(clean.conflicts, ["app/a.txt"]);
   assert.match(sh(r!.path, "status", "--porcelain"), /^UU a\.txt/m);
-});
-
-test("landing fast-forwards the base wherever it is checked out, and refuses uncommitted work", async () => {
-  const { root, dir } = repo();
-  const [r] = await createWorktrees([root], dir("l"), "feat");
-  commit(r!.path, "x.txt", "x\n");
-  writeFileSync(path.join(r!.path, "wip.txt"), "wip");
-  await assert.rejects(landWorktrees([r!], "merge"), /Commit them first/);
-  execFileSync("rm", [path.join(r!.path, "wip.txt")]);
-
-  // main is checked out in the main checkout: advanced there.
-  const landed = await landWorktrees([r!], "merge");
-  assert.equal(landed.landed, 1);
-  assert.ok(existsSync(path.join(root, "x.txt")));
-
-  // When the base isn't checked out anywhere, its ref is moved.
-  sh(root, "checkout", "-q", "--detach");
-  commit(r!.path, "y.txt", "y\n");
-  assert.equal((await landWorktrees([r!], "merge")).landed, 1);
-  assert.equal(sh(root, "rev-parse", "main"), sh(r!.path, "rev-parse", "HEAD"));
-});
-
-test("landing updates a behind branch first, and stops at conflicts", async () => {
-  const { root, dir } = repo();
-  const [r] = await createWorktrees([root], dir("b"), "feat");
-  commit(r!.path, "mine.txt", "mine\n");
-  commit(root, "theirs.txt", "theirs\n");
-  assert.equal((await landWorktrees([r!], "merge")).landed, 1);
-  assert.ok(existsSync(path.join(root, "mine.txt")) && existsSync(path.join(root, "theirs.txt")));
-
-  const [c] = await createWorktrees([root], dir("b2"), "feat2");
-  commit(c!.path, "a.txt", "mine\n");
-  commit(root, "a.txt", "theirs\n");
-  const stopped = await landWorktrees([c!], "merge");
-  assert.equal(stopped.landed, 0);
-  assert.deepEqual(stopped.conflicts, ["app/a.txt"]);
 });
 
 test("removing keeps unmerged branches and refuses dirty worktrees without force", async () => {

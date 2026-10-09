@@ -12,7 +12,6 @@ import {
   defaultBranch,
   git,
   integrate,
-  listWorktrees,
   removeWorktree,
   type Strategy,
   stash,
@@ -111,42 +110,6 @@ export async function syncWorktrees(repos: WorktreeRepo[], strategy: Strategy): 
     }
     await restore(r.path, sha, "Your uncommitted work", report);
     report.updated++;
-  }
-  return report;
-}
-
-/** Brings each worktree's branch into its base: updated first if behind, then fast-forwarded. Needs committed work. */
-export async function landWorktrees(repos: WorktreeRepo[], strategy: Strategy): Promise<Report & { landed: number }> {
-  const report: Report & { landed: number } = { warnings: [], conflicts: [], landed: 0 };
-  for (const r of repos) {
-    if (!r.baseBranch) throw new Error(`${r.branch} has no base branch to land into.`);
-    if ((await changedFiles(r.path)).length) {
-      throw new Error(`${name(r.repoRoot)} has uncommitted changes in the worktree. Commit them first.`);
-    }
-  }
-  for (const r of repos) {
-    const base = r.baseBranch!;
-    const { behind } = await aheadBehind(r.path, base, r.branch);
-    if (behind > 0) {
-      const conflicts = await integrate(r.path, base, strategy);
-      if (conflicts.length) {
-        report.conflicts.push(...conflicts.map((f) => `${name(r.repoRoot)}/${f}`));
-        return report;
-      }
-    }
-    const { ahead } = await aheadBehind(r.path, base, r.branch);
-    if (ahead === 0) continue;
-    // A branch that is checked out must be advanced from where it is checked out; any other can be moved in place.
-    const holder = (await listWorktrees(r.repoRoot)).find((w) => w.branch === base);
-    if (holder) {
-      if ((await changedFiles(holder.path)).length) {
-        throw new Error(`${base} has uncommitted changes in ${holder.path}, so ${r.branch} can't be landed into it.`);
-      }
-      await git(holder.path, ["merge", "--ff-only", r.branch]);
-    } else {
-      await git(r.repoRoot, ["fetch", ".", `${r.branch}:${base}`]);
-    }
-    report.landed++;
   }
   return report;
 }

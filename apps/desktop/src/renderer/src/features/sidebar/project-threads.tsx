@@ -7,7 +7,7 @@ import type {
   WorktreeResult,
   WorktreeStatus,
 } from "@shared/types";
-import { ArrowLeftRightIcon, GitBranchIcon, GitMergeIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { ArrowLeftRightIcon, GitBranchIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRightIcon, MoreIcon, PlusIcon, TrashIcon } from "@/components/icons";
@@ -299,46 +299,14 @@ function worktreeMenu({
         Set to current branch
       </DropdownMenuItem>
       {base && (
-        <>
-          <DropdownMenuItem
-            disabled={!usable || ws?.behind === 0}
-            onClick={() => void run(() => window.rokura.syncWorktree(project.id, worktree.id, "merge"), worktree.id)}
-          >
-            <RefreshCwIcon size={13} />
-            Update from {base}
-            {ws?.behind ? ` (${ws.behind} new)` : ""}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!usable || (ws?.ahead === 0 && ws.behind === 0)}
-            onClick={() => {
-              if (confirm(`Land ${branch} into ${base}?\nIt is updated from ${base} first if it is behind.`)) {
-                void run(
-                  () => window.rokura.landWorktree(project.id, worktree.id, { strategy: "merge", remove: false }),
-                  worktree.id,
-                );
-              }
-            }}
-          >
-            <GitMergeIcon size={13} />
-            Land into {base}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!usable}
-            onClick={() => {
-              if (
-                confirm(`Land ${branch} into ${base} and remove the worktree?\nIts threads move to the current branch.`)
-              ) {
-                void run(
-                  () => window.rokura.landWorktree(project.id, worktree.id, { strategy: "merge", remove: true }),
-                  worktree.id,
-                );
-              }
-            }}
-          >
-            <GitMergeIcon size={13} />
-            Land and remove
-          </DropdownMenuItem>
-        </>
+        <DropdownMenuItem
+          disabled={!usable || ws?.behind === 0}
+          onClick={() => void run(() => window.rokura.syncWorktree(project.id, worktree.id, "merge"), worktree.id)}
+        >
+          <RefreshCwIcon size={13} />
+          Update from {base}
+          {ws?.behind ? ` (${ws.behind} new)` : ""}
+        </DropdownMenuItem>
       )}
       <DropdownMenuSeparator />
       <DropdownMenuItem
@@ -440,7 +408,7 @@ function GroupHeader({
           {kind === "current" && (
             <SidebarMeta
               title="Checked out in your main folder, where you run the app"
-              className="rounded-full bg-[#ece6fa] px-1.5 py-px text-[10px]! text-[#6b46c1]"
+              className="rounded-full bg-[#c4b5fd] px-1.5 py-px text-[10px]! text-[#3b2a7a]"
             >
               current
             </SidebarMeta>
