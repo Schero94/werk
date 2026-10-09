@@ -6,6 +6,12 @@ import { type Answer, emptyTranscript, reduce } from "@/features/transcript";
 import { playChime } from "@/lib/chime";
 import { ipcErrorMessage } from "@/lib/ipc-error";
 
+/** A message the user sent and then stopped before the agent did anything, to put back in the composer. */
+export interface Restored {
+  text: string;
+  files: PendingAttachment[];
+}
+
 interface Callbacks {
   /** First settings load, e.g. to open settings when no model can run yet. */
   onSettingsLoaded(settings: AppSettings): void;
@@ -27,6 +33,18 @@ export function useAppState(callbacks: Callbacks) {
   const openProject = useRef<string | null>(null);
   const seenSession = useRef(false);
   const lastWorkspace = useRef<Workspace | null>(null);
+  // A message on its way to starting a turn, before the transcript shows the agent running.
+  const [sending, setSending] = useState(false);
+  const attemptRef = useRef<{ stopped: boolean } | null>(null);
+  // The last message the user sent, with its files, to give back if they stop it before the agent does anything.
+  const lastSent = useRef<Restored | null>(null);
+  // The open thread's running turn's message; null when the app wrote it, so it isn't the user's to get back.
+  const startedText = useRef<string | null>(null);
+  // How many turns the open thread has. When a withdrawn turn was its only one, main swaps it for a blank thread, which
+  // clears the composer; the message waits here until that blank thread is shown.
+  const turns = useRef(0);
+  const restoreOnShow = useRef<Restored | null>(null);
+  const [restored, setRestored] = useState<Restored | null>(null);
 
   useEffect(() => {
     const showSession = (info: SessionInfo, navigated: boolean) => {
@@ -38,7 +56,12 @@ export function useAppState(callbacks: Callbacks) {
       setSession(info);
       setQueued(info.queued);
       dispatch({ type: "load", events: info.events });
+      turns.current = info.events.filter((e) => e.type === "turn.started").length;
       latest.current.onSessionShown(info, !first && navigated);
+      if (restoreOnShow.current) {
+        setRestored(restoreOnShow.current);
+        restoreOnShow.current = null;
+      }
     };
     void window.rokura.getSettings().then((s) => {
       setSettings(s);
@@ -50,7 +73,21 @@ export function useAppState(callbacks: Callbacks) {
     });
     void window.rokura.getSession().then((info) => showSession(info, false));
     const offEvent = window.rokura.onEvent((event) => {
-      if (event.sessionId === openThread.current) dispatch({ type: "event", event });
+      if (event.sessionId !== openThread.current) return;
+      dispatch({ type: "event", event });
+      if (event.type === "turn.started") {
+        turns.current++;
+        startedText.current = event.intent ? null : event.text;
+      }
+      // Stopped before the agent did anything: main took the turn back, so the message goes back in the box.
+      if (event.type === "turn.finished" && event.withdrawn && startedText.current !== null) {
+        const text = startedText.current;
+        const sent = lastSent.current;
+        const message = { text, files: sent?.text === text ? sent.files : [] };
+        turns.current = Math.max(0, turns.current - 1);
+        if (turns.current === 0) restoreOnShow.current = message;
+        else setRestored(message);
+      }
     });
     const offSession = window.rokura.onSessionChanged((info) =>
       showSession(info, info.threadId !== openThread.current || info.projectId !== openProject.current),
@@ -79,17 +116,39 @@ export function useAppState(callbacks: Callbacks) {
     };
   }, []);
 
+  /**
+   * Sends a message. If the user stops it before a turn starts, the message is given back through `restored`; messages
+   * the app wrote (with an intent) are just dropped.
+   */
   const send = useCallback(async (text: string, attachments: PendingAttachment[], intent?: MessageIntent) => {
+    const attempt = { stopped: false };
+    attemptRef.current = attempt;
+    setSending(true);
+    const giveBack = () => {
+      if (!intent) setRestored({ text, files: attachments });
+    };
+    if (!intent) lastSent.current = { text, files: attachments };
     try {
-      await window.rokura.sendMessage({
+      const inputs = await toAttachmentInputs(attachments);
+      if (attempt.stopped) return giveBack();
+      const started = await window.rokura.sendMessage({
         text,
-        attachments: await toAttachmentInputs(attachments),
+        attachments: inputs,
         ...(intent ? { intent } : {}),
       });
+      if (!started) giveBack();
     } catch (err) {
       dispatch({ type: "error", text: ipcErrorMessage(err) });
+    } finally {
+      if (attemptRef.current === attempt) {
+        attemptRef.current = null;
+        setSending(false);
+      }
     }
   }, []);
+
+  /** The composer has taken the given-back message. */
+  const clearRestored = useCallback(() => setRestored(null), []);
 
   /** Queues a message for when the running turn finishes. */
   const queue = useCallback(async (text: string, attachments: PendingAttachment[]) => {
@@ -121,7 +180,10 @@ export function useAppState(callbacks: Callbacks) {
     });
   }, []);
 
-  const stop = useCallback(() => void window.rokura.send({ type: "session.cancel" }), []);
+  const stop = useCallback(() => {
+    if (attemptRef.current) attemptRef.current.stopped = true;
+    void window.rokura.send({ type: "session.cancel" });
+  }, []);
 
   /** Branches the open thread after its first `turns` turns; main opens the new thread. */
   const fork = useCallback(async (turns: number) => {
@@ -141,6 +203,9 @@ export function useAppState(callbacks: Callbacks) {
     session,
     transcript,
     queued,
+    sending,
+    restored,
+    clearRestored,
     send,
     queue,
     actOnQueued,

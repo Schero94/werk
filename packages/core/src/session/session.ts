@@ -225,7 +225,7 @@ export class Session {
     const turnStart = this.messages.length;
     /** Results of the current step's calls, before they join the history as one tool message. */
     const pending: ToolResultPart[] = [];
-    const finish = (status: TurnStatus, error?: string): TurnResult => {
+    const finish = (status: TurnStatus, error?: string, withdrawn?: boolean): TurnResult => {
       const result: TurnResult = {
         status,
         text: lastAssistantText(this.messages.slice(turnStart)),
@@ -239,6 +239,7 @@ export class Session {
         ...(error ? { error } : {}),
         usage,
         durationMs: result.durationMs,
+        ...(withdrawn ? { withdrawn } : {}),
       });
       return result;
     };
@@ -250,6 +251,8 @@ export class Session {
       ...(attachments.length ? { attachments } : {}),
       ...(intent ? { intent } : {}),
     });
+    /** The seq after `turn.started`; still the next one while the agent hasn't said or done anything. */
+    const quietSeq = this.seq;
 
     try {
       const inputs = this.opts.modelInputs ?? { image: true, pdf: false };
@@ -289,6 +292,14 @@ export class Session {
       }
       return finish("step-limit");
     } catch (err) {
+      // Stopped before the agent said or did anything: take the turn back, so the user can edit and resend the message.
+      // Messages the app wrote (e.g. continuing an interrupted turn) aren't the user's to edit, so those stay.
+      if (abort.signal.aborted && !intent && this.seq === quietSeq) {
+        this.messages.length = turnStart;
+        this.checkpointed = Math.min(this.checkpointed, turnStart);
+        this.checkpoint();
+        return finish("cancelled", undefined, true);
+      }
       // Keep the results already in, and tell the model what happened to the rest.
       if (pending.length) this.messages.push({ role: "tool", content: pending.splice(0) });
       this.closeCalls(() => (abort.signal.aborted ? "cancelled" : "interrupted"));

@@ -101,7 +101,8 @@ export const invokes = {
   getSession: returns<SessionInfo>()(none),
   /** Approvals and cancels. Messages go through `sendMessage`, which stores their attachments first. */
   send: returns()(z.tuple([ClientMsg])),
-  sendMessage: returns()(z.tuple([MessageInput])),
+  /** Starts a turn with the message. Resolves false when the user stopped it before the turn began, so nothing ran. */
+  sendMessage: returns<boolean>()(z.tuple([MessageInput])),
   /** Queues a message for the open thread, to go out when its running turn finishes; sent at once if it's idle. */
   queueMessage: returns()(z.tuple([MessageInput])),
   /**

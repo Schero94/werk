@@ -39,6 +39,8 @@ type ThreadHandlers = Pick<
 
 export function threadHandlers(ctx: AppContext): ThreadHandlers {
   const { settings, store } = ctx;
+  /** Messages still getting ready to start a turn; a stop in that time cancels them before anything runs. */
+  const starting = new Set<{ stopped: boolean }>();
   return {
     newThread(projectId, worktreeId) {
       const project = store.project(projectId);
@@ -102,6 +104,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
     send(msg) {
       if (msg.type === "session.message") throw new Error("Messages are sent with sendMessage.");
+      if (msg.type === "session.cancel") for (const s of starting) s.stopped = true;
       const threadId = store.activeThreadId;
       if (!threadId) return;
       run(ctx.threads.session(threadId).handle(msg));
@@ -109,8 +112,16 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
     async sendMessage({ text, attachments, intent }) {
       // The folders a turn works in follow its branch, so settle where the branches are before it starts.
-      const projectId0 = store.activeThreadId ? store.thread(store.activeThreadId)?.projectId : store.activeProjectId;
-      if (projectId0) await reconcile(ctx, projectId0);
+      const attempt = { stopped: false };
+      starting.add(attempt);
+      try {
+        const projectId0 = store.activeThreadId ? store.thread(store.activeThreadId)?.projectId : store.activeProjectId;
+        if (projectId0) await reconcile(ctx, projectId0);
+      } finally {
+        starting.delete(attempt);
+      }
+      // Stopped before the turn began: nothing ran, so the renderer gives the message back to the user.
+      if (attempt.stopped) return false;
       let threadId = store.activeThreadId;
       const created = !threadId;
       if (!threadId) {
@@ -140,6 +151,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       if (created) ctx.activate(store.activeProjectId, threadId);
       ctx.startTurn(threadId, { text, attachments: saved, ...(intent ? { intent } : {}) });
       if (created && text.trim()) void retitle(threadId, text);
+      return true;
     },
 
     queueMessage({ text, attachments, intent }) {

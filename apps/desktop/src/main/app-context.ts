@@ -101,6 +101,21 @@ export class AppContext {
       onThreadChanged: (threadId) => {
         if (store.activeThreadId === threadId) this.broadcastSession();
       },
+      onTurnWithdrawn: (threadId, empty) => {
+        if (!empty) return;
+        // A thread whose only message was taken back was never really started: go back to a blank one. After the
+        // session has finished winding down the turn.
+        setImmediate(() => {
+          const meta = store.thread(threadId);
+          if (!meta || this.threads.running(threadId)) return;
+          const wasActive = store.activeThreadId === threadId;
+          this.threads.discard(threadId);
+          this.queue.clear(threadId);
+          store.deleteThread(threadId);
+          if (wasActive) this.activate(meta.projectId, null, meta.worktreeId ?? null);
+          else this.broadcastWorkspace();
+        });
+      },
     });
     this.terminals = new Terminals({
       onData: (id, data, end) => window.push("terminalData", { id, data, end }),

@@ -35,6 +35,8 @@ export interface ThreadRegistryDeps {
   onStatusChanged(): void;
   /** A thread's transcript changed outside a turn, e.g. a backfilled context breakdown. */
   onThreadChanged(threadId: string): void;
+  /** The user stopped a turn before the agent did anything, and it was taken back; `empty` when no turns are left. */
+  onTurnWithdrawn(threadId: string, empty: boolean): void;
 }
 
 /**
@@ -178,10 +180,16 @@ export class ThreadRegistry {
     // Waiting for an answer can take a while; record now that the call hasn't run, in case the app stops meanwhile.
     if (event.type === "approval.request") this.journal(threadId);
     if (event.type === "turn.finished") {
+      // A withdrawn turn leaves no trace: the session already took its message out of the history.
+      if (event.withdrawn) {
+        const start = t.events.findLastIndex((e) => e.type === "turn.started");
+        t.events.length = Math.max(0, start);
+      }
       this.persist(threadId);
       if (t.stale) this.retire(t);
       // A cancelled turn was stopped by the user, so there's nothing new to tell them about.
       if (event.status !== "cancelled") this.deps.onTurnFinished(threadId);
+      if (event.withdrawn) this.deps.onTurnWithdrawn(threadId, t.events.length === 0);
     }
     if (status !== t.status || event.type === "turn.started") {
       t.status = status;

@@ -105,6 +105,7 @@ test("a turn that dies mid-step keeps its finished steps and is marked interrupt
     onTurnFinished: () => {},
     onStatusChanged: () => {},
     onThreadChanged: () => {},
+    onTurnWithdrawn: () => {},
   });
 
   const turn = registry.session(thread.id).handle({ type: "session.message", text: "read a.txt, then hang" });

@@ -206,6 +206,11 @@ export const CoreEvent = z.discriminatedUnion("type", [
     usage: Usage,
     /** How long the turn ran, in milliseconds. Absent in threads saved before it was recorded. */
     durationMs: z.number().nonnegative().optional(),
+    /**
+     * The user stopped the turn before the agent did anything, so it was taken back: the message left the history, and
+     * clients drop the turn and give the message back to the user. Only on `cancelled` turns.
+     */
+    withdrawn: z.boolean().optional(),
   }),
   /**
    * A subagent started working on a task for a `spawn_agent` call. Its own transcript is saved apart from the thread's;

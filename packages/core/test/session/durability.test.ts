@@ -80,6 +80,39 @@ test("calls to concurrent tools in one reply run at the same time", async () => 
   ]);
 });
 
+test("a turn stopped before the agent does anything is taken back, unless the app wrote its message", async () => {
+  const { sandbox } = tempSandbox();
+  let session: Session;
+  const events: CoreEvent[] = [];
+  const checkpoints: Checkpoint[] = [];
+  session = new Session({
+    model: new MockLanguageModelV4({ doStream: [textStep("never seen"), textStep("never seen")] }),
+    sandbox,
+    // The user stops while the tools are still loading, before the model has been called.
+    loadTools: async () => {
+      session.cancel();
+      return { tools: {} };
+    },
+    onEvent: (e) => events.push(e),
+    onCheckpoint: (c) => checkpoints.push(c),
+  });
+
+  await session.handle({ type: "session.message", text: "go" });
+
+  const finished = events.at(-1);
+  assert.equal(finished?.type === "turn.finished" && finished.status, "cancelled");
+  assert.equal(finished?.type === "turn.finished" && finished.withdrawn, true);
+  assert.equal(session.history.length, 0);
+  // The last checkpoint takes the message back out of the saved history too.
+  assert.deepEqual(checkpoints.at(-1), { at: 0, messages: [], pending: [] });
+
+  session.reloadTools(); // so the next turn loads them again, and is stopped the same way
+  await session.handle({ type: "session.message", text: "carry on", intent: { kind: "resume" } });
+  const resumed = events.at(-1);
+  assert.equal(resumed?.type === "turn.finished" && resumed.withdrawn, undefined);
+  assert.equal(session.history.length, 1);
+});
+
 test("a cancelled turn keeps finished results and tells the model which calls were cut off", async () => {
   const { sandbox } = tempSandbox();
   let session: Session;

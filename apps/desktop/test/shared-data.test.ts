@@ -71,6 +71,7 @@ test("an idle thread shows messages the other copy saved", async () => {
       onTurnFinished: () => {},
       onStatusChanged: () => {},
       onThreadChanged: () => {},
+      onTurnWithdrawn: () => {},
     });
   const stableStore = new WorkspaceStore(null);
   const devStore = new WorkspaceStore(null);

@@ -266,6 +266,12 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       return updateAgent(state, e.callId, (agent) => ({ ...agent, status: e.status, durationMs: e.durationMs }));
 
     case "turn.finished": {
+      if (e.withdrawn) {
+        // Stopped before the agent did anything: the turn is taken back, so its message leaves the transcript.
+        const start = state.items.findLastIndex((item) => item.kind === "user" && !item.steered);
+        const items = start === -1 ? state.items : state.items.slice(0, start);
+        return { ...state, running: false, turnSteps: [], items };
+      }
       const usage = {
         inputTokens: state.usage.inputTokens + e.usage.inputTokens,
         outputTokens: state.usage.outputTokens + e.usage.outputTokens,

@@ -94,6 +94,9 @@ export function App() {
     session,
     transcript,
     queued,
+    sending,
+    restored,
+    clearRestored,
     send,
     queue,
     actOnQueued,
@@ -256,6 +259,9 @@ export function App() {
       docked={docked}
       disabled={!ready}
       running={transcript.running}
+      sending={sending}
+      restored={restored}
+      onRestored={clearRestored}
       attachments={attachments}
       onSend={(text, files) => void send(text, files)}
       // A blank thread has no turn to wait for, so only a real one queues.

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AttachmentChip } from "@/components/attachment-chip";
 import { ArrowUpIcon, PaperclipIcon, StopIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,9 @@ export function ComposerDock({ className, ...props }: React.ComponentProps<"div"
 export function Composer({
   disabled,
   running,
+  sending = false,
+  restored,
+  onRestored,
   attachments,
   onSend,
   onQueue,
@@ -33,6 +36,11 @@ export function Composer({
 }: {
   disabled: boolean;
   running: boolean;
+  /** A message is on its way to starting a turn; stopping then brings it back into the box. */
+  sending?: boolean;
+  /** A message the user stopped before the agent did anything, to put back in the box; taken once, then `onRestored`. */
+  restored?: { text: string; files: PendingAttachment[] } | null;
+  onRestored?: () => void;
   /** Files to send with the message; the composer adds pasted and picked files to them. */
   attachments: Attachments;
   onSend: (text: string, attachments: PendingAttachment[]) => void;
@@ -59,6 +67,15 @@ export function Composer({
     setText("");
     attachments.clear();
   };
+
+  // Put a stopped message back, ahead of anything typed since.
+  const { add } = attachments;
+  useEffect(() => {
+    if (!restored) return;
+    setText((current) => (current.trim() ? `${restored.text}\n${current}` : restored.text));
+    if (restored.files.length) add(restored.files.map((a) => a.file));
+    onRestored?.();
+  }, [restored, onRestored, add]);
   const Stack = docked ? ComposerDock : "div";
 
   return (
@@ -156,7 +173,7 @@ export function Composer({
                 <ArrowUpIcon />
               </Button>
             )}
-            {running && (
+            {(running || sending) && (
               <Button size="icon-sm" className="rounded-full" onClick={onStop} title="Stop">
                 <StopIcon size={18} />
               </Button>
