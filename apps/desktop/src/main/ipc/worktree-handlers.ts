@@ -177,7 +177,8 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         store.setThreadsWorktree(wtThreads, null);
         changed([...mainThreads, ...wtThreads]);
         const nowInMain = w.repos.map((r) => r.branch).join(", ");
-        return result(`Swapped: the main checkout is now on ${nowInMain}.`, {
+        const nowInWorktree = swapped.repos.map((r) => r.branch).join(", ");
+        return result(`The current branch is now ${nowInMain}. The worktree holds ${nowInWorktree}.`, {
           warnings: swapped.warnings,
           worktreeId,
           undo: { kind: "swap", worktreeId },

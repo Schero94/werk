@@ -81,11 +81,18 @@ export function ProjectThreads({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [naming, setNaming] = useState(false);
+  /** Groups whose branch just changed, highlighted for a moment so the user sees what is current now. */
+  const [flash, setFlash] = useState<string[]>([]);
 
   const run = async (fn: () => Promise<WorktreeResult>, worktreeId: string | null = null) => {
     setBusy(true);
     try {
-      setNotice({ result: await fn(), worktreeId });
+      const result = await fn();
+      setNotice({ result, worktreeId });
+      if (result.undo?.kind === "swap") {
+        setFlash(["current", result.undo.worktreeId]);
+        setTimeout(() => setFlash([]), 2500);
+      }
     } catch (err) {
       setNotice({ error: cleanError(err) });
     } finally {
@@ -137,6 +144,7 @@ export function ProjectThreads({
         title={`Current branch · ${branchLabel}`}
         label={branchLabel}
         kind="current"
+        highlight={flash.includes("current")}
         status={status?.current}
         menu={
           <>
@@ -216,6 +224,7 @@ export function ProjectThreads({
               title={`Worktree · ${repo?.branch}${base ? ` (based on ${base})` : ""}`}
               label={repo?.branch ?? "worktree"}
               kind="worktree"
+              highlight={flash.includes(w.id)}
               status={ws}
               problem={w.problem}
               menu={worktreeMenu({ project, worktree: w, base, busy, ws, strategy, run, own, reload })}
@@ -437,6 +446,7 @@ function GroupHeader({
   title,
   label,
   kind,
+  highlight,
   status,
   problem,
   menu,
@@ -448,6 +458,7 @@ function GroupHeader({
   title: string;
   label: string;
   kind: "current" | "worktree";
+  highlight?: boolean;
   status?: BranchStatus;
   problem?: string | null;
   menu: React.ReactNode;
@@ -455,44 +466,54 @@ function GroupHeader({
 }) {
   const open = !collapsed.has(groupKey);
   return (
-    <SidebarRow>
-      <SidebarRowMain
-        className="pl-[17px] text-muted-ink"
-        onClick={() => onToggle(groupKey)}
-        aria-expanded={open}
-        title={title}
-      >
-        <ChevronRightIcon
-          size={10}
-          className={cn(
-            "shrink-0 transition-transform duration-(--duration-fast) ease-(--ease-out)",
-            open && "rotate-90",
+    <div
+      className={cn(
+        "rounded-(--radius-sm) transition-colors duration-500",
+        highlight && "bg-hairline-soft ring-1 ring-focus-ring",
+      )}
+    >
+      <SidebarRow>
+        <SidebarRowMain
+          className={cn("pl-[17px]", kind === "current" ? "text-ink" : "text-muted-ink")}
+          onClick={() => onToggle(groupKey)}
+          aria-expanded={open}
+          title={title}
+        >
+          <ChevronRightIcon
+            size={10}
+            className={cn(
+              "shrink-0 transition-transform duration-(--duration-fast) ease-(--ease-out)",
+              open && "rotate-90",
+            )}
+          />
+          <GitBranchIcon size={12} className="shrink-0" />
+          <SidebarLabel className={cn(kind === "worktree" ? "italic" : "font-medium")}>{label}</SidebarLabel>
+          {kind === "current" && (
+            <SidebarMeta title="Checked out in your main folder, where you run the app">current</SidebarMeta>
           )}
-        />
-        <GitBranchIcon size={12} className="shrink-0" />
-        <SidebarLabel className={cn(kind === "worktree" && "italic")}>{label}</SidebarLabel>
-        {problem ? (
-          <SidebarMeta title={problem} className="text-attention">
-            !
-          </SidebarMeta>
-        ) : (
-          status && <Badges status={status} />
-        )}
-      </SidebarRowMain>
-      <SidebarRowActions className="[&_svg]:text-muted-ink">
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<SidebarAction title="Branch actions" aria-label={`Actions for ${label}`} />}>
-            <MoreIcon size={14} />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" sideOffset={6} className="min-w-56">
-            {menu}
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <SidebarAction onClick={onNewThread} title="New thread" aria-label={`New thread on ${label}`}>
-          <PlusIcon size={14} />
-        </SidebarAction>
-      </SidebarRowActions>
-    </SidebarRow>
+          {problem ? (
+            <SidebarMeta title={problem} className="text-attention">
+              !
+            </SidebarMeta>
+          ) : (
+            status && <Badges status={status} />
+          )}
+        </SidebarRowMain>
+        <SidebarRowActions className="[&_svg]:text-muted-ink">
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<SidebarAction title="Branch actions" aria-label={`Actions for ${label}`} />}>
+              <MoreIcon size={14} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" sideOffset={6} className="min-w-56">
+              {menu}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <SidebarAction onClick={onNewThread} title="New thread" aria-label={`New thread on ${label}`}>
+            <PlusIcon size={14} />
+          </SidebarAction>
+        </SidebarRowActions>
+      </SidebarRow>
+    </div>
   );
 }
 
