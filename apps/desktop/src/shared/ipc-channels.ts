@@ -45,6 +45,7 @@ export const invokeChannels = {
   syncWorktree: "worktree:sync",
   syncCurrent: "worktree:sync-current",
   mergeWorktree: "worktree:merge",
+  mergeCurrent: "worktree:merge-current",
   removeWorktree: "worktree:remove",
   mcp: "mcp:request",
   mcpCatalog: "mcp:catalog",

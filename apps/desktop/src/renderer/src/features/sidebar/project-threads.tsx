@@ -169,6 +169,25 @@ export function ProjectThreads({
                 {status.current.behind ? ` (${status.current.behind} new)` : ""}
               </DropdownMenuItem>
             )}
+            {status?.defaultBranch && status.branch && status.branch !== status.defaultBranch && (
+              <DropdownMenuItem
+                disabled={busy || status.current.ahead === 0}
+                onClick={() => {
+                  const branch = status.branch;
+                  const target = status.defaultBranch;
+                  if (
+                    !confirm(
+                      `Merge ${branch} into ${target}?\nThe main checkout switches to ${target} for the merge and stays on it.`,
+                    )
+                  )
+                    return;
+                  void run(() => window.rokura.mergeCurrent(project.id, { commit: false }), null, true);
+                }}
+              >
+                <GitMergeIcon size={13} />
+                Merge into {status.defaultBranch}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem disabled={busy} onClick={() => setNaming(true)}>
               <GitBranchIcon size={13} />
               New worktree…
@@ -288,11 +307,15 @@ export function ProjectThreads({
               : undefined
           }
           onFix={
-            notice.result?.blocked && notice.worktreeId
+            notice.result?.blocked && (notice.worktreeId || notice.inMain)
               ? () => {
                   const blocked = notice.result?.blocked;
                   const id = notice.worktreeId;
-                  if (!blocked || !id) return;
+                  if (!blocked) return;
+                  if (!id) {
+                    void run(() => window.rokura.mergeCurrent(project.id, { commit: blocked.commit }), null, true);
+                    return;
+                  }
                   void run(
                     () =>
                       window.rokura.mergeWorktree(project.id, id, {

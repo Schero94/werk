@@ -12,6 +12,7 @@ import {
   defaultBranch,
   git,
   integrate,
+  listWorktrees,
   removeWorktree,
   type Strategy,
   stash,
@@ -194,6 +195,68 @@ export async function mergeWorktrees(
     }
     report.merged++;
     await restore(r.repoRoot, sha, "Your uncommitted work", report);
+  }
+  return report;
+}
+
+/**
+ * Merges the branch checked out in each main checkout into the repository's default branch, and leaves the main
+ * checkout on the default branch. Everything is checked before anything changes. Uncommitted work stops it with a
+ * `MergeBlockedError` unless `commit` says the user agreed to commit it first. The default branch must not be checked
+ * out in another folder, since git won't check it out twice. A conflict is left in the main checkout to resolve.
+ */
+export async function mergeCurrent(
+  roots: string[],
+  options: { commit: boolean },
+): Promise<Report & { merged: number; target: string | null; branch: string | null }> {
+  const report: Report & { merged: number; target: string | null; branch: string | null } = {
+    warnings: [],
+    conflicts: [],
+    merged: 0,
+    target: null,
+    branch: null,
+  };
+  const plan: { root: string; branch: string; target: string; dirty: boolean }[] = [];
+  const dirtyBranches: string[] = [];
+  for (const root of roots) {
+    const branch = await currentBranch(root);
+    if (!branch) throw new Error(`${name(root)} isn't on a branch (detached HEAD), so there is nothing to merge.`);
+    const target = await defaultBranch(root);
+    if (!target) throw new Error(`${name(root)} has no default branch to merge into.`);
+    if (branch === target) throw new Error(`${branch} is the default branch; there is nothing to merge it into.`);
+    const elsewhere = (await listWorktrees(root)).find((w) => w.branch === target);
+    if (elsewhere) {
+      throw new Error(
+        `${target} is checked out in another folder (${elsewhere.path}), so ${name(root)} can't switch to it. Merge from there instead.`,
+      );
+    }
+    const dirty = (await changedFiles(root)).length > 0;
+    if (dirty && !options.commit) dirtyBranches.push(branch);
+    plan.push({ root, branch, target, dirty });
+  }
+  if (dirtyBranches.length) {
+    throw new MergeBlockedError(
+      `Can't merge yet: ${dirtyBranches.join(", ")} has uncommitted changes that wouldn't be merged.`,
+      true,
+      null,
+    );
+  }
+
+  for (const { root, branch, target, dirty } of plan) {
+    report.target = target;
+    report.branch = branch;
+    if (dirty) {
+      await git(root, ["add", "--all"]);
+      await git(root, ["commit", "-m", `Work in progress on ${branch}`]);
+    }
+    if ((await aheadBehind(root, target, branch)).ahead === 0) continue;
+    await checkout(root, target);
+    const conflicts = await integrate(root, branch, "merge");
+    if (conflicts.length) {
+      report.conflicts.push(...conflicts.map((f) => `${name(root)}/${f}`));
+      continue;
+    }
+    report.merged++;
   }
   return report;
 }

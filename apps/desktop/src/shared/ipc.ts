@@ -18,6 +18,7 @@ import {
   CredentialInput,
   CredentialUpdate,
   Id,
+  MergeCurrentInput,
   MergeStrategy,
   MergeWorktreeInput,
   MessageInput,
@@ -136,6 +137,11 @@ export const invokes = {
   syncCurrent: returns<WorktreeResult>()(z.tuple([Id, MergeStrategy])),
   /** Merges a worktree's branch into the default branch, which must be the one checked out in the main checkout. */
   mergeWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, MergeWorktreeInput])),
+  /**
+   * Merges the branch checked out in the main checkout into the default branch. When the default branch is in one of
+   * the project's worktrees, the two swap first, so the main checkout ends up on the default branch either way.
+   */
+  mergeCurrent: returns<WorktreeResult>()(z.tuple([Id, MergeCurrentInput])),
   /** Removes a worktree and its checkout; its branch stays unless it was merged into its base. */
   removeWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, RemoveWorktreeInput])),
   /** Any MCP request, as every client sends it; returns the view for the request's project, or the global one. */

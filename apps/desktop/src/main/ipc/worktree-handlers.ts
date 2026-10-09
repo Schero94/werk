@@ -4,7 +4,7 @@ import { app } from "electron";
 import type { WorktreeRepo, WorktreeResult, WorktreeStatus } from "../../shared/types";
 import type { AppContext } from "../app-context";
 import { gitRoots, moving, reconcile, rehomeThreads } from "../branch-sync";
-import { currentBranch, defaultBranch } from "../git";
+import { changedFiles, currentBranch, defaultBranch } from "../git";
 import type { StoredProject } from "../stores/workspace-store";
 import * as wt from "../worktrees";
 import type { Handlers } from "./register";
@@ -17,6 +17,7 @@ type WorktreeHandlers = Pick<
   | "syncWorktree"
   | "syncCurrent"
   | "mergeWorktree"
+  | "mergeCurrent"
   | "removeWorktree"
 >;
 
@@ -129,6 +130,67 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     return removed;
   }
 
+  /** Trades the current branch and a worktree's branch, and moves threads after them. Callers hold the project's lock. */
+  async function swap(projectId: string, worktreeId: string): Promise<WorktreeResult> {
+    const p = project(projectId);
+    const w = worktree(p, worktreeId);
+    assertIdle(projectId, [null, worktreeId]);
+    // The stored worktree is updated in place below, so note its branches before that.
+    const nowInMain = w.repos.map((r) => r.branch).join(", ");
+    const swapped = await wt.swapWorktrees(w.repos);
+    store.updateWorktreeRepos(projectId, worktreeId, swapped.repos);
+    // Threads belong to their branch, so each one goes to wherever its branch is checked out now.
+    const main = w.repos[0] ? await currentBranch(w.repos[0].repoRoot) : null;
+    const moved = rehomeThreads(ctx, projectId, main);
+    changed(moved);
+    const nowInWorktree = swapped.repos.map((r) => r.branch).join(", ");
+    return result(`${nowInMain} is now the current branch. ${nowInWorktree} moved to the worktree.`, {
+      warnings: swapped.warnings,
+      worktreeId,
+      undo: { kind: "swap", worktreeId },
+    });
+  }
+
+  /** Merges a worktree's branch into the default branch, then closes the worktree. Callers hold the project's lock. */
+  async function land(
+    projectId: string,
+    worktreeId: string,
+    input: { commit: boolean; switchMain: boolean },
+  ): Promise<WorktreeResult> {
+    const w = worktree(project(projectId), worktreeId);
+    assertIdle(projectId, [null, worktreeId]);
+    let report: Awaited<ReturnType<typeof wt.mergeWorktrees>>;
+    try {
+      report = await wt.mergeWorktrees(w.repos, input);
+    } catch (err) {
+      // Not a failure: the user is asked, and agrees by running it again.
+      if (err instanceof wt.MergeBlockedError) {
+        return result(err.message, { blocked: { commit: err.commit, switchTo: err.switchTo } });
+      }
+      throw err;
+    }
+    changed(threadsIn(projectId, null).map((t) => t.id));
+    if (report.conflicts.length) {
+      return result("The merge hit conflicts. Resolve them in the main checkout, or ask the agent to.", report);
+    }
+    const target = report.target ?? "the default branch";
+    const message = report.merged ? `Merged into ${target}.` : `${target} already has everything.`;
+    // Everything is in the target now, so the worktree is done: close it, and its threads carry on in the current branch.
+    try {
+      const removed = await closeWorktree(projectId, worktreeId, { threads: "current", force: false });
+      return result(`${message} Closed the worktree.`, {
+        warnings: [...report.warnings, ...removed.warnings],
+        conflicts: [],
+      });
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      return result(message, {
+        ...report,
+        warnings: [...report.warnings, `The worktree was left open: ${why}`],
+      });
+    }
+  }
+
   return {
     async getWorktreeStatus(projectId): Promise<WorktreeStatus> {
       await reconcile(ctx, projectId);
@@ -162,25 +224,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     async swapWorktree(projectId, worktreeId) {
       // Pin each thread to its branch, and settle anything changed outside the app, before the branches move.
       await reconcile(ctx, projectId);
-      return exclusive(projectId, async () => {
-        const p = project(projectId);
-        const w = worktree(p, worktreeId);
-        assertIdle(projectId, [null, worktreeId]);
-        // The stored worktree is updated in place below, so note its branches before that.
-        const nowInMain = w.repos.map((r) => r.branch).join(", ");
-        const swapped = await wt.swapWorktrees(w.repos);
-        store.updateWorktreeRepos(projectId, worktreeId, swapped.repos);
-        // Threads belong to their branch, so each one goes to wherever its branch is checked out now.
-        const main = w.repos[0] ? await currentBranch(w.repos[0].repoRoot) : null;
-        const moved = rehomeThreads(ctx, projectId, main);
-        changed(moved);
-        const nowInWorktree = swapped.repos.map((r) => r.branch).join(", ");
-        return result(`${nowInMain} is now the current branch. ${nowInWorktree} moved to the worktree.`, {
-          warnings: swapped.warnings,
-          worktreeId,
-          undo: { kind: "swap", worktreeId },
-        });
-      });
+      return exclusive(projectId, () => swap(projectId, worktreeId));
     },
 
     syncWorktree(projectId, worktreeId, strategy) {
@@ -210,39 +254,66 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     },
 
     mergeWorktree(projectId, worktreeId, input) {
+      return exclusive(projectId, () => land(projectId, worktreeId, input));
+    },
+
+    async mergeCurrent(projectId, input) {
+      await reconcile(ctx, projectId);
       return exclusive(projectId, async () => {
-        const w = worktree(project(projectId), worktreeId);
-        assertIdle(projectId, [null, worktreeId]);
-        let report: Awaited<ReturnType<typeof wt.mergeWorktrees>>;
+        const p = project(projectId);
+        const roots = await requireRoots(p);
+        assertIdle(projectId, [null]);
+
+        // When one of the project's worktrees holds the default branch (e.g. after "Set to current branch"), git can't
+        // check it out in the main checkout too. Swap them back, so the current branch becomes that worktree, and land it.
+        const targets = await Promise.all(roots.map((root) => defaultBranch(root)));
+        const home = (p.worktrees ?? []).find(
+          (w) =>
+            w.repos.length === roots.length &&
+            roots.every((root, i) => w.repos.some((r) => r.repoRoot === root && r.branch === targets[i])),
+        );
+        if (home) {
+          assertIdle(projectId, [home.id]);
+          // Check what would stop the merge before swapping, so a blocked merge leaves everything where it was.
+          const dirty = await Promise.all(roots.map(async (root) => (await changedFiles(root)).length > 0));
+          if (dirty.some(Boolean) && !input.commit) {
+            const branches = (await Promise.all(roots.map((root) => currentBranch(root)))).filter(Boolean).join(", ");
+            return result(`Can't merge yet: ${branches} has uncommitted changes that wouldn't be merged.`, {
+              blocked: { commit: true, switchTo: null },
+            });
+          }
+          for (const r of home.repos) {
+            if ((await changedFiles(r.path)).length > 0) {
+              throw new Error(
+                `${r.branch} has uncommitted changes in its worktree. Commit or discard them there before merging into it.`,
+              );
+            }
+          }
+          const swapped = await swap(projectId, home.id);
+          const landed = await land(projectId, home.id, { commit: input.commit, switchMain: false });
+          return { ...landed, warnings: [...swapped.warnings, ...landed.warnings] };
+        }
+
+        let report: Awaited<ReturnType<typeof wt.mergeCurrent>>;
         try {
-          report = await wt.mergeWorktrees(w.repos, input);
+          report = await wt.mergeCurrent(roots, input);
         } catch (err) {
-          // Not a failure: the user is asked, and agrees by running it again.
           if (err instanceof wt.MergeBlockedError) {
             return result(err.message, { blocked: { commit: err.commit, switchTo: err.switchTo } });
           }
           throw err;
         }
-        changed(threadsIn(projectId, null).map((t) => t.id));
+        // The main checkout is on the default branch now; threads follow their branches.
+        const main = roots[0] ? await currentBranch(roots[0]) : null;
+        changed([...threadsIn(projectId, null).map((t) => t.id), ...rehomeThreads(ctx, projectId, main)]);
         if (report.conflicts.length) {
           return result("The merge hit conflicts. Resolve them in the main checkout, or ask the agent to.", report);
         }
         const target = report.target ?? "the default branch";
-        const message = report.merged ? `Merged into ${target}.` : `${target} already has everything.`;
-        // Everything is in the target now, so the worktree is done: close it, and its threads carry on in the current branch.
-        try {
-          const removed = await closeWorktree(projectId, worktreeId, { threads: "current", force: false });
-          return result(`${message} Closed the worktree.`, {
-            warnings: [...report.warnings, ...removed.warnings],
-            conflicts: [],
-          });
-        } catch (err) {
-          const why = err instanceof Error ? err.message : String(err);
-          return result(message, {
-            ...report,
-            warnings: [...report.warnings, `The worktree was left open: ${why}`],
-          });
-        }
+        const message = report.merged
+          ? `Merged ${report.branch} into ${target}. ${target} is now the current branch.`
+          : `${target} already has everything.`;
+        return result(message, report);
       });
     },
 
