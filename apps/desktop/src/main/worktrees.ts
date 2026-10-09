@@ -313,3 +313,54 @@ export async function branchStatus(repos: WorktreeRepo[]): Promise<BranchStatus>
   }
   return status;
 }
+
+/**
+ * Trades places: each repository's main checkout takes the worktree's branch, and the worktree takes the branch the
+ * main checkout was on. Uncommitted work stays with its branch. It is its own inverse, so doing it again swaps back.
+ */
+export async function swapWorktrees(repos: WorktreeRepo[]): Promise<{ repos: WorktreeRepo[] } & Report> {
+  const report: Report = { warnings: [], conflicts: [] };
+  const done: { was: WorktreeRepo; now: WorktreeRepo }[] = [];
+  try {
+    for (const r of repos) {
+      if (!existsSync(r.path)) {
+        throw new Error(`${name(r.repoRoot)}'s worktree folder is missing, so there is nothing to swap with.`);
+      }
+      const main = await currentBranch(r.repoRoot);
+      if (!main) throw new Error(`${name(r.repoRoot)} isn't on a branch (detached HEAD), so it can't be swapped.`);
+      await swapRepo(r, main, r.branch, report);
+      done.push({ was: r, now: { ...r, branch: main, baseBranch: r.baseBranch === main ? null : r.baseBranch } });
+    }
+  } catch (err) {
+    // The main checkout now has what the worktree had; swapping the same pair again puts each branch back.
+    for (const { was, now } of done.reverse()) {
+      await swapRepo(now, was.branch, now.branch, { warnings: [], conflicts: [] }).catch(() => undefined);
+    }
+    throw err;
+  }
+  return { repos: done.map((d) => d.now), ...report };
+}
+
+/** Puts `incoming` in the main checkout and `outgoing`, which the main checkout has now, in the worktree. */
+async function swapRepo(r: WorktreeRepo, outgoing: string, incoming: string, report: Report): Promise<void> {
+  const none: Report = { warnings: [], conflicts: [] };
+  const mainStash = (await changedFiles(r.repoRoot)).length
+    ? await stash(r.repoRoot, `rokura: swapping ${outgoing}`)
+    : null;
+  const wtStash = (await changedFiles(r.path)).length ? await stash(r.path, `rokura: swapping ${incoming}`) : null;
+  try {
+    // A branch is only free once nothing has it checked out, so the worktree lets go first.
+    await checkout(r.path, null);
+    await checkout(r.repoRoot, incoming);
+    await checkout(r.path, outgoing);
+  } catch (err) {
+    await checkout(r.path, null).catch(() => undefined);
+    await checkout(r.repoRoot, outgoing).catch(() => undefined);
+    await checkout(r.path, incoming).catch(() => undefined);
+    await restore(r.repoRoot, mainStash, "The main checkout's changes", none);
+    await restore(r.path, wtStash, "The worktree's changes", none);
+    throw err;
+  }
+  await restore(r.path, mainStash, `Changes that were on ${outgoing}`, report);
+  await restore(r.repoRoot, wtStash, `Changes that were on ${incoming}`, report);
+}

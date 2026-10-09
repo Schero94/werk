@@ -176,6 +176,15 @@ export class WorkspaceStore {
     this.save();
   }
 
+  /** Saves which branches a worktree's repositories now hold, after a swap. */
+  updateWorktreeRepos(projectId: string, worktreeId: string, repos: StoredWorktree["repos"]): void {
+    this.refresh();
+    const worktree = this.project(projectId)?.worktrees?.find((w) => w.id === worktreeId);
+    if (!worktree) return;
+    worktree.repos = repos;
+    this.save();
+  }
+
   /** Forgets a worktree; its threads go to the current branch. */
   removeWorktree(projectId: string, worktreeId: string): void {
     this.refresh();

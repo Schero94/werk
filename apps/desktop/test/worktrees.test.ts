@@ -13,6 +13,7 @@ import {
   createWorktrees,
   landWorktrees,
   removeWorktrees,
+  swapWorktrees,
   syncWorktrees,
 } from "../src/main/worktrees.ts";
 
@@ -257,4 +258,41 @@ test("a thread in a worktree mounts the worktree's copy of each git folder, and 
     { name: "plain", path: plain },
   ]);
   assert.equal(await git(r!.path, ["rev-parse", "--abbrev-ref", "HEAD"]).then((s) => s.trim()), "feat");
+});
+
+test("swapping trades the branches between the main checkout and the worktree, each keeping its own uncommitted work", async () => {
+  const { root, dir } = repo();
+  const [r] = await createWorktrees([root], dir("sw"), "test-worktree");
+  commit(r!.path, "t.txt", "from the worktree branch\n");
+  writeFileSync(path.join(root, "main-wip.txt"), "main work");
+  writeFileSync(path.join(r!.path, "wt-wip.txt"), "worktree work");
+
+  const swapped = await swapWorktrees([r!]);
+  assert.equal(await currentBranch(root), "test-worktree", "the main checkout can now run the app on this branch");
+  assert.equal(await currentBranch(r!.path), "main");
+  assert.ok(existsSync(path.join(root, "t.txt")));
+  assert.ok(existsSync(path.join(root, "wt-wip.txt")) && !existsSync(path.join(root, "main-wip.txt")));
+  assert.ok(existsSync(path.join(r!.path, "main-wip.txt")) && !existsSync(path.join(r!.path, "wt-wip.txt")));
+  assert.equal(sh(root, "stash", "list"), "");
+  assert.equal(swapped.repos[0]!.branch, "main");
+  assert.equal(swapped.repos[0]!.baseBranch, null, "a branch isn't its own base");
+
+  const back = await swapWorktrees(swapped.repos);
+  assert.equal(await currentBranch(root), "main");
+  assert.equal(await currentBranch(r!.path), "test-worktree");
+  assert.ok(existsSync(path.join(root, "main-wip.txt")) && existsSync(path.join(r!.path, "wt-wip.txt")));
+  assert.equal(back.repos[0]!.branch, "test-worktree");
+});
+
+test("a swap that can't happen changes nothing", async () => {
+  const { root, dir } = repo();
+  const [r] = await createWorktrees([root], dir("sf"), "feat");
+  sh(root, "checkout", "-q", "--detach");
+  await assert.rejects(swapWorktrees([r!]), /detached HEAD/);
+  assert.equal(await currentBranch(r!.path), "feat");
+
+  sh(root, "checkout", "-q", "main");
+  execFileSync("rm", ["-rf", r!.path]);
+  await assert.rejects(swapWorktrees([r!]), /folder is missing/);
+  assert.equal(await currentBranch(root), "main");
 });

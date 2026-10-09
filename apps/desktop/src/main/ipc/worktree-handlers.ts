@@ -15,6 +15,7 @@ type WorktreeHandlers = Pick<
   | "createWorktree"
   | "moveToWorktree"
   | "moveToCurrent"
+  | "swapWorktree"
   | "syncWorktree"
   | "landWorktree"
   | "removeWorktree"
@@ -159,6 +160,27 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         return result(`Moved ${w.repos.map((r) => r.branch).join(", ")} back to the current branch.`, {
           warnings: back.warnings,
           undo: { kind: "toWorktree", threadIds, switchTo: back.was },
+        });
+      });
+    },
+
+    swapWorktree(projectId, worktreeId) {
+      return exclusive(projectId, async () => {
+        const w = worktree(project(projectId), worktreeId);
+        assertIdle(projectId, [null, worktreeId]);
+        const swapped = await wt.swapWorktrees(w.repos);
+        store.updateWorktreeRepos(projectId, worktreeId, swapped.repos);
+        // Threads belong to their branch, so each group's threads go where its branch went.
+        const mainThreads = threadsIn(projectId, null).map((t) => t.id);
+        const wtThreads = threadsIn(projectId, worktreeId).map((t) => t.id);
+        store.setThreadsWorktree(mainThreads, worktreeId);
+        store.setThreadsWorktree(wtThreads, null);
+        changed([...mainThreads, ...wtThreads]);
+        const nowInMain = w.repos.map((r) => r.branch).join(", ");
+        return result(`Swapped: the main checkout is now on ${nowInMain}.`, {
+          warnings: swapped.warnings,
+          worktreeId,
+          undo: { kind: "swap", worktreeId },
         });
       });
     },

@@ -160,7 +160,9 @@ export interface WorktreeStatus {
 /** What reverses a move between the current branch and a worktree. */
 export type WorktreeUndo =
   | { kind: "toCurrent"; worktreeId: string }
-  | { kind: "toWorktree"; threadIds: string[]; switchTo: Record<string, string | null> };
+  | { kind: "toWorktree"; threadIds: string[]; switchTo: Record<string, string | null> }
+  /** Swapping is its own inverse. */
+  | { kind: "swap"; worktreeId: string };
 
 export interface WorktreeResult {
   message: string;

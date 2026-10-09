@@ -248,14 +248,14 @@ export function ProjectThreads({
             notice.result?.undo
               ? () => {
                   const undo = notice.result!.undo!;
-                  void run(() =>
-                    undo.kind === "toCurrent"
-                      ? window.rokura.moveToCurrent(project.id, undo.worktreeId)
-                      : window.rokura.moveToWorktree(project.id, {
-                          threadIds: undo.threadIds,
-                          switchTo: undo.switchTo,
-                        }),
-                  );
+                  void run(() => {
+                    if (undo.kind === "swap") return window.rokura.swapWorktree(project.id, undo.worktreeId);
+                    if (undo.kind === "toCurrent") return window.rokura.moveToCurrent(project.id, undo.worktreeId);
+                    return window.rokura.moveToWorktree(project.id, {
+                      threadIds: undo.threadIds,
+                      switchTo: undo.switchTo,
+                    });
+                  });
                 }
               : undefined
           }
@@ -299,6 +299,20 @@ function worktreeMenu({
         New thread
       </DropdownMenuItem>
       <DropdownMenuSeparator />
+      <DropdownMenuItem
+        disabled={!usable}
+        onClick={() => {
+          const text = [
+            `Swap ${branch} with the current branch?`,
+            `The main checkout (where you run the app) gets ${branch}; the worktree gets the branch that is there now.`,
+            "Uncommitted changes stay with their branch, and threads follow it. Swap again to flip back.",
+          ].join("\n");
+          if (confirm(text)) void run(() => window.rokura.swapWorktree(project.id, worktree.id));
+        }}
+      >
+        <ArrowLeftRightIcon size={13} />
+        Swap with current branch
+      </DropdownMenuItem>
       <DropdownMenuItem
         disabled={!usable}
         onClick={() => {

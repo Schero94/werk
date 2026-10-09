@@ -130,6 +130,11 @@ export const invokes = {
   moveToWorktree: returns<WorktreeResult>()(z.tuple([Id, MoveToWorktreeInput])),
   /** Moves a worktree's branch back to the current branch and removes the worktree; its threads follow. Undoable. */
   moveToCurrent: returns<WorktreeResult>()(z.tuple([Id, Id])),
+  /**
+   * Trades the current branch and a worktree's branch: the main checkout gets the worktree's, e.g. to run the app from
+   * it, and the worktree gets the main checkout's. Threads follow their branch. Doing it again swaps back.
+   */
+  swapWorktree: returns<WorktreeResult>()(z.tuple([Id, Id])),
   /** Brings a worktree's base branch into it. */
   syncWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, MergeStrategy])),
   /** Brings a worktree's committed work into its base branch. */
