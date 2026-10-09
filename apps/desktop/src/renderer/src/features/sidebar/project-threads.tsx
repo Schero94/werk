@@ -617,7 +617,7 @@ function NoticeCard({
     "cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface/70 px-2.5 py-1 type-small text-ink transition-colors hover:bg-surface";
   // Conflicts need an answer, so those stay; anything else lingers a while, and holds still while the pointer is on it.
   const sticky = conflicts.length > 0;
-  const duration = error ? 20000 : 12000;
+  const duration = error ? 14000 : 9000;
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -675,29 +675,29 @@ function NoticeCard({
           {conflicts.length > 0 && (
             <p className="whitespace-normal text-muted-ink">Conflicts: {conflicts.join(", ")}</p>
           )}
-          {(onUndo || (conflicts.length > 0 && onResolve)) && (
-            <div className="flex gap-1.5 pt-1.5">
-              {onUndo && (
-                <button type="button" className={buttonClass} onClick={onUndo}>
-                  Undo
-                </button>
-              )}
-              {conflicts.length > 0 && onResolve && (
-                <button type="button" className={buttonClass} onClick={onResolve}>
-                  Ask the agent to resolve
-                </button>
-              )}
+          {conflicts.length > 0 && onResolve && (
+            <div className="pt-1.5">
+              <button type="button" className={buttonClass} onClick={onResolve}>
+                Ask the agent to resolve
+              </button>
             </div>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label="Dismiss"
-          className="-mt-0.5 -mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-hairline-soft hover:text-ink"
-        >
-          <XIcon size={13} />
-        </button>
+        <div className="-mr-1 flex shrink-0 items-center gap-1 self-center">
+          {onUndo && (
+            <button type="button" className={buttonClass} onClick={onUndo}>
+              Undo
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Dismiss"
+            className="flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-hairline-soft hover:text-ink"
+          >
+            <XIcon size={13} />
+          </button>
+        </div>
       </div>
       {!sticky && (
         // Time left before it goes away; it stops while the pointer is on the card.
