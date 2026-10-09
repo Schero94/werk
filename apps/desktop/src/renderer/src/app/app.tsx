@@ -437,7 +437,7 @@ export function App() {
               onEditProject={editProject}
             />
           ) : !hasItems ? (
-            <NewThread project={project} composer={composer(false)} />
+            <NewThread project={project} worktreeId={workspace.activeWorktreeId} composer={composer(false)} />
           ) : (
             <McpIconsContext.Provider value={mcpIcons}>
               <TranscriptView
