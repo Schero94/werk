@@ -10,7 +10,7 @@ import type {
 import { ArrowLeftRightIcon, GitBranchIcon, GitForkIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRightIcon, MoreIcon, PlusIcon, SpinnerIcon, TrashIcon } from "@/components/icons";
+import { AlertIcon, CheckIcon, ChevronRightIcon, MoreIcon, PlusIcon, SpinnerIcon, TrashIcon } from "@/components/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -145,6 +145,7 @@ export function ProjectThreads({
         title={`Current branch · ${branchLabel}`}
         label={branchLabel}
         kind="current"
+        isDefault={!!status?.defaultBranch && status.branch === status.defaultBranch}
         highlight={flash.includes("current")}
         status={status?.current}
         menu={
@@ -154,6 +155,16 @@ export function ProjectThreads({
               New thread
             </DropdownMenuItem>
             <DropdownMenuSeparator />
+            {status?.defaultBranch && status.branch && status.branch !== status.defaultBranch && (
+              <DropdownMenuItem
+                disabled={busy || status.current.behind === 0}
+                onClick={() => void run(() => window.rokura.syncCurrent(project.id, "merge"))}
+              >
+                <RefreshCwIcon size={13} />
+                Update from {status.defaultBranch}
+                {status.current.behind ? ` (${status.current.behind} new)` : ""}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem disabled={busy} onClick={() => setNaming(true)}>
               <GitBranchIcon size={13} />
               New worktree…
@@ -196,6 +207,7 @@ export function ProjectThreads({
             title={`Worktree · ${repo?.branch}${base ? ` (based on ${base})` : ""}`}
             label={repo?.branch ?? "worktree"}
             kind="worktree"
+            isDefault={!!status?.defaultBranch && repo?.branch === status.defaultBranch}
             highlight={flash.includes(w.id)}
             status={ws}
             problem={w.problem}
@@ -378,6 +390,7 @@ function GroupHeader({
   title,
   label,
   kind,
+  isDefault,
   highlight,
   status,
   problem,
@@ -390,6 +403,8 @@ function GroupHeader({
   title: string;
   label: string;
   kind: "current" | "worktree";
+  /** The group holds the default branch, wherever it is checked out; the icon follows the branch. */
+  isDefault: boolean;
   /** The group holds the repository's default branch. */
   highlight?: boolean;
   status?: BranchStatus;
@@ -419,16 +434,18 @@ function GroupHeader({
               open && "rotate-90",
             )}
           />
-          {kind === "worktree" ? (
-            <GitForkIcon size={12} className="shrink-0" />
-          ) : (
-            <span
-              title="Current branch: checked out in your main folder, where you run the app"
-              className={cn("flex shrink-0 rounded-(--radius-xs) p-1", CURRENT_MARK)}
-            >
-              <GitBranchIcon size={12} />
-            </span>
-          )}
+          {/* Every group's icon sits in the same box, so the current branch's badge doesn't make its row larger. */}
+          <span
+            title={
+              kind === "current" ? "Current branch: checked out in your main folder, where you run the app" : undefined
+            }
+            className={cn(
+              "flex size-5 shrink-0 items-center justify-center rounded-(--radius-xs)",
+              kind === "current" && CURRENT_MARK,
+            )}
+          >
+            {isDefault ? <GitBranchIcon size={12} /> : <GitForkIcon size={12} />}
+          </span>
           <SidebarLabel className={cn("flex-initial", kind === "current" && "font-medium")}>{label}</SidebarLabel>
           <span className="flex-1" />
           {problem ? (
@@ -596,55 +613,99 @@ function NoticeCard({
 }) {
   const { result, error } = notice;
   const conflicts = result?.conflicts ?? [];
-  const button =
-    "cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-small text-ink underline-offset-2 hover:underline";
-  // Conflicts need an answer, so those stay; anything else goes away on its own.
+  const buttonClass =
+    "cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface/70 px-2.5 py-1 type-small text-ink transition-colors hover:bg-surface";
+  // Conflicts need an answer, so those stay; anything else lingers a while, and holds still while the pointer is on it.
   const sticky = conflicts.length > 0;
+  const duration = error ? 20000 : 12000;
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const left = useRef(duration);
+  const since = useRef(0);
+  const start = useCallback(() => {
+    since.current = Date.now();
+    timer.current = setTimeout(() => dismiss.current(), left.current);
+  }, []);
+  const pause = useCallback(() => {
+    if (timer.current === undefined) return;
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    left.current = Math.max(1500, left.current - (Date.now() - since.current));
+  }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new notice restarts the timer
   useEffect(() => {
     if (sticky) return;
-    const timer = setTimeout(() => dismiss.current(), error ? 10000 : 7000);
-    return () => clearTimeout(timer);
-  }, [notice, sticky, error]);
+    left.current = duration;
+    start();
+    return () => {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    };
+  }, [notice, sticky, duration, start]);
+  // The first sentence is the headline; whatever follows it is detail.
+  const text = error ?? result?.message ?? "";
+  const cut = error ? -1 : text.indexOf(". ");
+  const headline = cut > 0 ? text.slice(0, cut + 1) : text;
+  const detail = cut > 0 ? text.slice(cut + 2) : "";
   return createPortal(
     <div
       role="status"
-      className="fixed top-4 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-(--radius-sm) border border-hairline-soft bg-surface-card p-3 shadow-lg type-small animate-in fade-in slide-in-from-top-2"
+      onMouseEnter={sticky ? undefined : pause}
+      onMouseLeave={sticky ? undefined : start}
+      className="group fixed top-4 right-4 z-50 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-hairline-soft bg-surface-card/85 shadow-xl backdrop-blur-xl type-small animate-in fade-in slide-in-from-top-2"
     >
-      <div className="flex items-start gap-1.5">
-        <p className={cn("min-w-0 flex-1 whitespace-normal", error && "text-attention")}>{error ?? result?.message}</p>
+      <div className="flex items-start gap-3 p-3.5">
+        <span
+          className={cn(
+            "flex size-7 shrink-0 items-center justify-center rounded-full",
+            error ? "bg-attention/15 text-attention" : "bg-accent-3 text-on-accent-3",
+          )}
+        >
+          {error ? <AlertIcon size={14} /> : <CheckIcon size={14} />}
+        </span>
+        <div className="min-w-0 flex-1 space-y-1 pt-0.5">
+          <p className={cn("whitespace-normal font-medium text-ink", error && "text-attention")}>{headline}</p>
+          {detail && <p className="whitespace-normal text-muted-ink">{detail}</p>}
+          {result?.warnings.map((w) => (
+            <p key={w} className="whitespace-normal text-muted-ink">
+              {w}
+            </p>
+          ))}
+          {conflicts.length > 0 && (
+            <p className="whitespace-normal text-muted-ink">Conflicts: {conflicts.join(", ")}</p>
+          )}
+          {(onUndo || (conflicts.length > 0 && onResolve)) && (
+            <div className="flex gap-1.5 pt-1.5">
+              {onUndo && (
+                <button type="button" className={buttonClass} onClick={onUndo}>
+                  Undo
+                </button>
+              )}
+              {conflicts.length > 0 && onResolve && (
+                <button type="button" className={buttonClass} onClick={onResolve}>
+                  Ask the agent to resolve
+                </button>
+              )}
+            </div>
+          )}
+        </div>
         <button
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss"
-          className="cursor-pointer text-muted-ink hover:text-ink"
+          className="-mt-0.5 -mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-hairline-soft hover:text-ink"
         >
-          <XIcon size={12} />
+          <XIcon size={13} />
         </button>
       </div>
-      {result?.warnings.map((w) => (
-        <p key={w} className="mt-1 whitespace-normal text-muted-ink">
-          {w}
-        </p>
-      ))}
-      {conflicts.length > 0 && (
-        <p className="mt-1 whitespace-normal text-muted-ink">Conflicts: {conflicts.join(", ")}</p>
-      )}
-      {(onUndo || (conflicts.length > 0 && onResolve)) && (
-        <div className="mt-1 flex gap-1">
-          {onUndo && (
-            <button type="button" className={button} onClick={onUndo}>
-              Undo
-            </button>
-          )}
-          {conflicts.length > 0 && onResolve && (
-            <button type="button" className={button} onClick={onResolve}>
-              Ask the agent to resolve
-            </button>
-          )}
-        </div>
+      {!sticky && (
+        // Time left before it goes away; it stops while the pointer is on the card.
+        <div
+          key={`${notice.result?.message ?? ""}${notice.error ?? ""}`}
+          className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-accent-3/70 group-hover:[animation-play-state:paused]"
+          style={{ animation: `toast-countdown ${duration}ms linear forwards` }}
+        />
       )}
     </div>,
     document.body,
