@@ -10,8 +10,12 @@ export async function git(cwd: string, args: string[]): Promise<string> {
     const { stdout } = await exec("git", args, { cwd, maxBuffer: 20 * 1024 * 1024 });
     return stdout;
   } catch (err) {
-    const e = err as { stderr?: string; stdout?: string; message: string };
-    throw new Error(e.stderr?.trim() || e.stdout?.trim() || e.message);
+    const e = err as { stderr?: string; stdout?: string; code?: number | string; signal?: string };
+    // Some git failures print nothing, so say which command failed and how rather than repeating Node's own wording.
+    const how = e.signal ? `was stopped by ${e.signal}` : `failed (exit ${e.code ?? "unknown"})`;
+    throw new Error(
+      e.stderr?.trim() || e.stdout?.trim() || `git ${args.slice(0, 2).join(" ")} ${how} without saying why.`,
+    );
   }
 }
 
@@ -101,7 +105,13 @@ const stashTip = async (cwd: string) =>
  */
 export async function stash(cwd: string, message: string): Promise<string | null> {
   const before = await stashTip(cwd);
-  await git(cwd, ["stash", "push", "--include-untracked", "-m", message]);
+  try {
+    await git(cwd, ["stash", "push", "--include-untracked", "-m", message]);
+  } catch {
+    // Another git process, such as an editor refreshing its status, can hold the index for a moment.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await git(cwd, ["stash", "push", "--include-untracked", "-m", message]);
+  }
   const after = await stashTip(cwd);
   return after && after !== before ? after : null;
 }
