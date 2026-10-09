@@ -32,6 +32,8 @@ import {
 import { ThreadRow } from "./thread-row";
 
 const THREAD_LIMIT = 5;
+/** The current branch's icon badge: the theme's lavender accent, the same as the project icon, with a white icon. */
+const CURRENT_MARK = "bg-accent-3 text-white";
 /** Electron prefixes errors thrown in main; the message after it is the one meant for the user. */
 const cleanError = (err: unknown) =>
   (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
@@ -409,7 +411,7 @@ function GroupHeader({
           ) : (
             <span
               title="Current branch: checked out in your main folder, where you run the app"
-              className="flex shrink-0 rounded-(--radius-xs) bg-[#8b6fe0] p-1 text-white"
+              className={cn("flex shrink-0 rounded-(--radius-xs) p-1", CURRENT_MARK)}
             >
               <GitBranchIcon size={12} />
             </span>
