@@ -20,7 +20,9 @@ export function ToolView({
   className?: string;
 }) {
   return (
-    <div className={cn("border-t border-hairline-soft bg-surface", className)}>
+    // No background of its own: tabs sit on the same paper as the conversation. Clipped, so a tab's content can never
+    // push the window into scrolling.
+    <div className={cn("overflow-hidden", className)}>
       {tabs.map((t) => (
         <div key={t.id} className={cn("absolute inset-0", t.id !== activeId && "hidden")}>
           <TabContent tab={t} active={t.id === activeId} onRestart={() => onRestart(t.id)} />

@@ -1,4 +1,5 @@
 import type { ContextBreakdown } from "@rokura/protocol";
+import { ComposerTab } from "@/components/composer-tab";
 import { ComposeIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { McpLogo } from "@/features/mcp";
@@ -84,10 +85,9 @@ export function ContextPanel({
   const free = Math.max(contextWindow - contextTokens, 0);
 
   return (
-    <section
-      className="flex animate-context-open flex-col gap-3 rounded-[16px] border border-hairline bg-surface px-4 py-3.5 shadow-(--shadow-md)"
-      aria-label="Context usage"
-    >
+    // A composer tab like the changes bar, so the strips above the composer stack the same way: each covers the tail
+    // of the one before and tucks its own under the next. The bottom padding is the 14px it shows plus the 18px tail.
+    <ComposerTab role="region" aria-label="Context usage" className="animate-context-open gap-3 px-4 pt-3.5 pb-[32px]">
       <div className="flex items-start justify-between gap-3">
         <div className="flex flex-col gap-0.5">
           <span className="type-body-strong text-ink">Context usage</span>
@@ -159,7 +159,7 @@ export function ContextPanel({
           </Button>
         </div>
       )}
-    </section>
+    </ComposerTab>
   );
 }
 

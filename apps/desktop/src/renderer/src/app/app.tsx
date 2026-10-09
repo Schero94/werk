@@ -191,7 +191,6 @@ export function App() {
   const showingThreadArea = Boolean(project) && !showSettings && !showingUsage && editingProject === undefined;
   const activeTool = toolTabs.find((t) => t.id === activeTabId);
   const showingTool = showingThreadArea && Boolean(activeTool);
-  const showingTabs = showingThreadArea && toolTabs.length > 0;
   const showingProjectPage =
     editingProject !== undefined || showSettings || showingUsage || showingContextPage || showingChanges;
   const canAttach = ready && !showingProjectPage && !showingTool;
@@ -409,10 +408,29 @@ export function App() {
           projectTab={editingProject ? projectTab : null}
           projectSettings={editingProject ?? undefined}
           project={project}
-          threadTitle={thread?.title}
-          showingContext={showingContextPage && !showingTool}
-          showingChanges={showingChanges && !showingTool}
-          toolTitle={showingTool ? activeTool?.title : undefined}
+          tabs={
+            place && (
+              <TabStrip
+                threadTitle={thread?.title ?? "New thread"}
+                subpage={
+                  showingContextPage
+                    ? { label: "Context", close: () => setShowContext(false) }
+                    : showingChanges
+                      ? { label: "Code Review", close: () => setShowChanges(false) }
+                      : null
+                }
+                tabs={toolTabs}
+                activeId={showingTool ? (activeTool?.id ?? null) : null}
+                folders={project?.artifacts.filter((a) => a.kind === "folder").map((a) => a.name) ?? []}
+                onSelect={selectTab}
+                onNewTerminal={(i) => void openTerminalTab(i)}
+                onRename={(id, title) =>
+                  void window.rokura.renameTab(place, id, title).catch((err: unknown) => console.error(err))
+                }
+                onClose={closeTab}
+              />
+            )
+          }
           showingUsage={showingUsage}
           cost={
             !showSettings && !showingUsage && !editingProject && session.pricing && transcript.steps.length > 0
@@ -423,28 +441,10 @@ export function App() {
             threadContext.selectFromEnd(0);
             setShowContext(true);
           }}
-          onCloseContext={() => setShowContext(false)}
-          onCloseChanges={() => setShowChanges(false)}
-          onCloseTool={() => selectTab(null)}
           onShowSidebar={toggleSidebar}
           onNewThread={newThread}
           onOpenSettings={openSettings}
         />
-
-        {showingTabs && place && (
-          <TabStrip
-            threadTitle={thread?.title ?? "New thread"}
-            tabs={toolTabs}
-            activeId={showingTool ? (activeTool?.id ?? null) : null}
-            folders={project?.artifacts.filter((a) => a.kind === "folder").map((a) => a.name) ?? []}
-            onSelect={selectTab}
-            onNewTerminal={(i) => void openTerminalTab(i)}
-            onRename={(id, title) =>
-              void window.rokura.renameTab(place, id, title).catch((err: unknown) => console.error(err))
-            }
-            onClose={closeTab}
-          />
-        )}
 
         <div className="relative flex min-h-0 flex-1 flex-col">
           {/* The conversation stays laid out under a tool tab, so it comes back exactly where it was. */}

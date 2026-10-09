@@ -1,6 +1,6 @@
 import type { Project } from "@shared/types";
 import { ChartColumnIcon } from "lucide-react";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { CostTag } from "@/components/cost-tag";
 import { ChevronRightIcon, ComposeIcon, SettingsIcon, SidebarIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -15,16 +15,10 @@ export function Titlebar({
   projectTab,
   projectSettings,
   project,
-  threadTitle,
-  showingContext = false,
-  showingChanges = false,
-  toolTitle,
+  tabs,
   showingUsage = false,
   cost,
   onShowCost,
-  onCloseContext,
-  onCloseChanges,
-  onCloseTool,
   onShowSidebar,
   onNewThread,
   onOpenSettings,
@@ -37,37 +31,19 @@ export function Titlebar({
   /** The project being edited, if any. */
   projectSettings: Project | undefined;
   project: Project | undefined;
-  threadTitle: string | undefined;
-  /** The thread's context page is open, so the breadcrumb gains a "Context" step. */
-  showingContext?: boolean;
-  /** The code review page is open, so the breadcrumb gains a "Code Review" step. */
-  showingChanges?: boolean;
-  /** The title of the tool tab in front (a terminal), which the breadcrumb names after the thread. */
-  toolTitle?: string;
+  /** The thread's tabs, which end the breadcrumb after the project name. */
+  tabs: ReactNode;
   /** The usage page is open; the breadcrumb names it instead of the thread. */
   showingUsage?: boolean;
   /** What the thread has cost so far in USD; hidden when absent. */
   cost?: number;
   /** Opens the cost breakdown, from the thread cost. */
   onShowCost?: () => void;
-  /** Leaves the context page for its thread. */
-  onCloseContext: () => void;
-  /** Leaves the code review page for its thread. */
-  onCloseChanges: () => void;
-  /** Brings the conversation back to the front. */
-  onCloseTool: () => void;
   onShowSidebar: () => void;
   /** The breadcrumb's project name opens a new thread in it. */
   onNewThread: () => void;
   onOpenSettings: () => void;
 }) {
-  const subpage = showingContext
-    ? { label: "Context", close: onCloseContext }
-    : showingChanges
-      ? { label: "Code Review", close: onCloseChanges }
-      : toolTitle
-        ? { label: toolTitle, close: onCloseTool }
-        : null;
   return (
     // With the sidebar hidden, the title bar sits under the macOS window controls.
     <header className="flex h-[52px] shrink-0 items-center gap-0.5 bg-transparent px-3 transition-[padding-left] duration-(--duration-sidebar) ease-(--ease-sidebar) [-webkit-app-region:drag] darwin:group-data-[sidebar=hidden]/app:pl-20 [&_button]:[-webkit-app-region:no-drag]">
@@ -121,24 +97,7 @@ export function Titlebar({
               <BreadcrumbText>{project.name}</BreadcrumbText>
             </button>
             <BreadcrumbSeparator />
-            {subpage ? (
-              <>
-                <button
-                  type="button"
-                  className={cn(
-                    BREADCRUMB_ITEM,
-                    "cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink",
-                  )}
-                  onClick={subpage.close}
-                >
-                  <BreadcrumbText>{threadTitle ?? "New"}</BreadcrumbText>
-                </button>
-                <BreadcrumbSeparator />
-                <BreadcrumbCurrent>{subpage.label}</BreadcrumbCurrent>
-              </>
-            ) : (
-              <BreadcrumbCurrent>{threadTitle ?? "New"}</BreadcrumbCurrent>
-            )}
+            {tabs}
           </Breadcrumb>
         )
       )}

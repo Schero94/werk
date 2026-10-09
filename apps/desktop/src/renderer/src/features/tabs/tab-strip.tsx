@@ -1,7 +1,7 @@
 import type { ToolTab } from "@shared/types";
 import { MessageSquareIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { PlusIcon, TerminalIcon, XIcon } from "@/components/icons";
+import { ChevronRightIcon, PlusIcon, TerminalIcon, XIcon } from "@/components/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -11,18 +11,22 @@ import {
 import { cn } from "@/lib/utils";
 
 const ICONS: Record<ToolTab["kind"], ReactNode> = {
-  terminal: <TerminalIcon size={13} className="shrink-0" />,
+  terminal: <TerminalIcon size={14} className="shrink-0" />,
 };
 
+/** Looks like the title bar's breadcrumb items, so the tabs read as the last step of it. Not a window drag handle. */
 const TAB =
-  "group/tab inline-flex h-7 max-w-[220px] min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 type-small text-muted-ink transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink";
+  "group/tab inline-flex h-7 max-w-[260px] min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 type-small font-medium text-muted-ink transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) [-webkit-app-region:no-drag] hover:bg-surface-card hover:text-ink";
+const ACTIVE = "bg-surface-card text-ink";
 
 /**
- * The tabs above a thread: its conversation first, then the checkout's tool tabs, then + to open another. Double-click
- * a tool tab to rename it.
+ * The thread's tabs, in the title bar after the project name: the conversation first, then the checkout's tool tabs,
+ * then + to open another. The conversation's own pages (Context, Code Review) show inside its tab. Double-click a tool
+ * tab to rename it.
  */
 export function TabStrip({
   threadTitle,
+  subpage,
   tabs,
   activeId,
   folders,
@@ -32,8 +36,10 @@ export function TabStrip({
   onClose,
 }: {
   threadTitle: string;
+  /** A page of the conversation that's open, e.g. Context; clicking the conversation's tab leaves it. */
+  subpage: { label: string; close: () => void } | null;
   tabs: ToolTab[];
-  /** The tool tab being shown, or null for the conversation. */
+  /** The tool tab in front, or null for the conversation. */
   activeId: string | null;
   /** The project's folder names, in order; a terminal can start in any of them. */
   folders: string[];
@@ -43,18 +49,26 @@ export function TabStrip({
   onClose: (id: string) => void;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
+  const threadActive = activeId === null;
 
   return (
-    <div role="tablist" className="flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto px-3">
+    <div role="tablist" className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
       <button
         type="button"
         role="tab"
-        aria-selected={activeId === null}
-        className={cn(TAB, activeId === null && "bg-surface-card text-ink")}
-        onClick={() => onSelect(null)}
+        aria-selected={threadActive}
+        title={threadTitle}
+        className={cn(TAB, threadActive && ACTIVE)}
+        onClick={() => (threadActive && subpage ? subpage.close() : onSelect(null))}
       >
-        <MessageSquareIcon size={13} className="shrink-0" />
+        <MessageSquareIcon size={14} className="shrink-0" />
         <span className="truncate">{threadTitle}</span>
+        {threadActive && subpage && (
+          <>
+            <ChevronRightIcon size={12} className="shrink-0 text-muted-soft" />
+            <span className="shrink-0">{subpage.label}</span>
+          </>
+        )}
       </button>
       {tabs.map((t) =>
         renaming === t.id ? (
@@ -73,7 +87,7 @@ export function TabStrip({
             tabIndex={0}
             aria-selected={activeId === t.id}
             title={t.kind === "terminal" ? t.folder.path : undefined}
-            className={cn(TAB, "pr-1", activeId === t.id && "bg-surface-card text-ink")}
+            className={cn(TAB, "pr-1", activeId === t.id && ACTIVE)}
             onClick={() => onSelect(t.id)}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") onSelect(t.id);
@@ -106,7 +120,7 @@ export function TabStrip({
         <DropdownMenuTrigger
           render={<button type="button" title="New tab" aria-label="New tab" className={cn(TAB, "px-1.5")} />}
         >
-          <PlusIcon size={13} />
+          <PlusIcon size={14} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" sideOffset={4} className="min-w-48">
           {/* One entry per kind of tab; a browser would be listed here too. */}
@@ -139,7 +153,7 @@ function RenameField({ initial, onDone }: { initial: string; onDone: (title: str
       aria-label="Tab name"
       value={value}
       maxLength={100}
-      className="h-7 w-36 shrink-0 rounded-(--radius-sm) bg-surface px-2 type-small text-ink ring-1 ring-hairline-strong outline-none"
+      className="h-7 w-36 shrink-0 rounded-(--radius-sm) bg-surface px-2 type-small font-medium text-ink ring-1 ring-hairline-strong outline-none [-webkit-app-region:no-drag]"
       onChange={(e) => setValue(e.target.value)}
       onFocus={(e) => e.target.select()}
       onBlur={() => onDone(value.trim() || null)}

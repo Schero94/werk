@@ -1,6 +1,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import type { TerminalSnapshot } from "@shared/types";
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 
@@ -31,32 +32,50 @@ export function TerminalView({ id, active }: { id: string; active: boolean }) {
     term.current = t;
 
     let disposed = false;
-    const resize = () => {
-      // A hidden tab has no size; it fits again once it's shown.
-      if (disposed || !el.clientWidth || !el.clientHeight) return;
-      fit.fit();
-      void window.rokura.terminalResize(id, t.cols, t.rows).catch(() => undefined);
+
+    // Nothing is written until the screen has its real size: output is laid out for the width the shell was told,
+    // and replaying it at xterm's default 80 columns wraps it differently. zsh's missing-newline mark (an inverted
+    // `%` padded with spaces to the full width) would then wrap onto a line of its own.
+    //
+    // Output is followed before the snapshot is asked for, so nothing printed in between is lost. What arrives early
+    // is held until both the snapshot and the size are in, and only what came after the snapshot is written.
+    let snapshot: TerminalSnapshot | null | undefined;
+    let fitted = false;
+    let live = false;
+    const early: { data: string; end: number }[] = [];
+    const flush = () => {
+      if (live || !fitted || snapshot === undefined) return;
+      live = true;
+      if (snapshot) {
+        t.write(snapshot.data);
+        for (const e of early) if (e.end > snapshot.end) t.write(e.data);
+      }
+      early.length = 0;
     };
 
-    // Output is followed before the snapshot is asked for, so nothing printed in between is lost. What arrives early
-    // is held until the snapshot is in, and only what came after it is written.
-    let snapshotEnd: number | null = null;
-    const early: { data: string; end: number }[] = [];
+    const resize = () => {
+      // A hidden tab has no size, and a screen not yet laid out can't measure its characters; it fits once it can.
+      if (disposed || !el.clientWidth || !el.clientHeight || !fit.proposeDimensions()) return;
+      fit.fit();
+      fitted = true;
+      // The first size starts the shell, so it draws its first prompt at the width it's shown at.
+      void window.rokura.terminalResize(id, t.cols, t.rows).catch(() => undefined);
+      flush();
+    };
+
     const offData = window.rokura.onTerminalData((e) => {
       if (e.id !== id) return;
-      if (snapshotEnd === null) early.push(e);
-      else t.write(e.data);
+      if (live) t.write(e.data);
+      else early.push(e);
     });
     const offExit = window.rokura.onTerminalExit((e) => {
       if (e.id === id) t.write(`\r\n\x1b[2m[Process exited with code ${e.exitCode}]\x1b[0m\r\n`);
     });
-    void window.rokura.terminalSnapshot(id).then((snapshot) => {
-      if (disposed || !snapshot) return;
-      t.write(snapshot.data);
-      snapshotEnd = snapshot.end;
-      for (const e of early) if (e.end > snapshot.end) t.write(e.data);
-      early.length = 0;
+    void window.rokura.terminalSnapshot(id).then((s) => {
+      if (disposed) return;
+      snapshot = s;
       resize();
+      flush();
     });
 
     // ⌘K (Ctrl+Shift+K elsewhere) clears the screen and scrollback, as in iTerm and Terminal. It's the terminal's own
@@ -92,18 +111,28 @@ export function TerminalView({ id, active }: { id: string; active: boolean }) {
     if (active) term.current?.focus();
   }, [active]);
 
-  return <div ref={host} className={cn("absolute inset-0 py-1.5 pl-3", !active && "hidden")} />;
+  // The padding lines the text up with the title bar's breadcrumb. It sits on an outer box: the fit addon sizes the
+  // terminal to its parent's full box, padding included, so padding on the host would make it overflow, bring up the
+  // window's scrollbar, refit, and flicker.
+  return (
+    <div className={cn("absolute inset-0 pt-1 pr-3 pb-3 pl-5", !active && "hidden")}>
+      <div ref={host} className="size-full overflow-hidden" />
+    </div>
+  );
 }
 
-/** The app's paper colours, with an ANSI palette that stays readable on a light background. */
+/**
+ * The app's ink on the main column's own colour, so the terminal reads as part of the page. Opaque on purpose: xterm's
+ * stylesheet paints black behind a transparent theme. The ANSI palette stays readable on the light background.
+ */
 function themeFrom(root: CSSStyleDeclaration): ITheme {
   const v = (name: string, fallback: string) => root.getPropertyValue(name).trim() || fallback;
   const ink = v("--color-ink", "#241c15");
   return {
-    background: v("--color-surface", "#ffffff"),
+    background: v("--color-surface-soft", "#f6f5f2"),
     foreground: ink,
     cursor: ink,
-    cursorAccent: v("--color-surface", "#ffffff"),
+    cursorAccent: v("--color-surface-soft", "#f6f5f2"),
     selectionBackground: v("--color-selection", "#c9dcf5"),
     black: "#2e3436",
     red: "#c01c28",
