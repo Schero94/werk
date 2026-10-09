@@ -71,6 +71,32 @@ export interface ProjectIcon {
   image?: string;
 }
 
+/** One git repository's checkout inside a worktree. */
+export interface WorktreeRepo {
+  /** The repository's main checkout. */
+  repoRoot: string;
+  /** Where this repository's worktree lives on disk. */
+  path: string;
+  /** The branch checked out in the worktree. */
+  branch: string;
+  /** The branch the worktree is kept up to date with and lands into, or null when it has none (e.g. it is the default branch). */
+  baseBranch: string | null;
+  /** The branch the main checkout was switched to when this worktree was converted from it; null otherwise. */
+  returnBranch: string | null;
+}
+
+/** A second checkout of the project's git folders, where threads can work without touching the current branch. */
+export interface Worktree {
+  id: string;
+  /** `converted` when it was the project's current branch, `created` when it was made fresh. */
+  origin: "created" | "converted";
+  createdAt: number;
+  /** One per git repository among the project's folders; folders outside git are shared with the current branch. */
+  repos: WorktreeRepo[];
+  /** Why threads can't run in it right now, e.g. its folder was deleted. */
+  problem: string | null;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -78,6 +104,7 @@ export interface Project {
   artifacts: Artifact[];
   /** Absent until the user picks one; the default stack icon is shown instead. */
   icon?: ProjectIcon;
+  worktrees: Worktree[];
   createdAt: number;
 }
 
@@ -86,6 +113,8 @@ export type ThreadStatus = "idle" | "running" | "waiting";
 export interface ThreadSummary {
   id: string;
   projectId: string;
+  /** The worktree the thread works in, or null for the project's current branch. */
+  worktreeId: string | null;
   title: string;
   createdAt: number;
   updatedAt: number;
@@ -102,6 +131,46 @@ export interface Workspace {
   activeProjectId: string | null;
   /** Null while a project is selected but its next thread hasn't started yet. */
   activeThreadId: string | null;
+  /** Where the blank thread will work: a worktree, or null for the current branch. Meaningless once a thread is open. */
+  activeWorktreeId: string | null;
+}
+
+/** How a worktree or the current branch stands: its changes, and how far it is from its base branch. */
+export interface BranchStatus {
+  /** Files with uncommitted changes, across the repositories. */
+  dirty: number;
+  /** Commits the branch has that its base lacks. */
+  ahead: number;
+  /** Commits its base has that the branch lacks. */
+  behind: number;
+  /** The worktree's folder is gone from disk. */
+  missing: boolean;
+}
+
+export interface WorktreeStatus {
+  /** False when none of the project's folders is a git repository, so worktrees aren't offered. */
+  git: boolean;
+  /** The branch checked out in the project's folders now; null when detached. */
+  branch: string | null;
+  current: BranchStatus;
+  /** By worktree id. */
+  worktrees: Record<string, BranchStatus>;
+}
+
+/** What reverses a move between the current branch and a worktree. */
+export type WorktreeUndo =
+  | { kind: "toCurrent"; worktreeId: string }
+  | { kind: "toWorktree"; threadIds: string[]; switchTo: Record<string, string | null> };
+
+export interface WorktreeResult {
+  message: string;
+  /** Things that went through but need a look, e.g. a stash that didn't apply cleanly and was kept. */
+  warnings: string[];
+  /** Files that conflict while updating; the worktree is left mid-merge for the agent or the user to resolve. */
+  conflicts: string[];
+  /** The worktree that was created or converted to, if any. */
+  worktreeId: string | null;
+  undo: WorktreeUndo | null;
 }
 
 /** A message in the conversation as the model receives it. Content is a string or a list of typed parts. */

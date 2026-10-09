@@ -74,3 +74,48 @@ export const ProjectInput = z.strictObject({
   icon: ProjectIconInput.nullable().optional(),
 });
 export type ProjectInput = z.infer<typeof ProjectInput>;
+
+export const MergeStrategy = z.enum(["merge", "rebase"]);
+
+/** A branch name git would accept for a new branch; checked again by git itself. */
+const BranchName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[\w][\w./-]*$/, "A branch name can use letters, numbers, dots, dashes, underscores and slashes.")
+  .refine(
+    (n) => !n.includes("..") && !n.endsWith("/") && !n.endsWith(".lock") && !n.endsWith("."),
+    "Not a valid branch name.",
+  );
+
+export const CreateWorktreeInput = z.strictObject({
+  /** Omitted lets Rokura pick one. */
+  branch: BranchName.optional(),
+  /** The branch to start from; omitted starts from the current one. */
+  from: BranchName.optional(),
+});
+export type CreateWorktreeInput = z.infer<typeof CreateWorktreeInput>;
+
+export const MoveToWorktreeInput = z.strictObject({
+  /** The threads that go with the branch; the rest of the current branch's threads stay. */
+  threadIds: z.array(Id).max(10_000),
+  /** Per repository (by its path), the branch its main checkout is put on, or null to detach; omitted picks one. */
+  switchTo: z.record(text(4096), text(255).nullable()).optional(),
+});
+export type MoveToWorktreeInput = z.infer<typeof MoveToWorktreeInput>;
+
+export const LandWorktreeInput = z.strictObject({
+  strategy: MergeStrategy,
+  /** Remove the worktree after landing, moving its threads to the current branch. */
+  remove: z.boolean(),
+});
+export type LandWorktreeInput = z.infer<typeof LandWorktreeInput>;
+
+export const RemoveWorktreeInput = z.strictObject({
+  /** What happens to the worktree's threads. */
+  threads: z.enum(["archive", "current"]),
+  /** Remove it even with uncommitted changes. */
+  force: z.boolean(),
+});
+export type RemoveWorktreeInput = z.infer<typeof RemoveWorktreeInput>;

@@ -6,18 +6,32 @@ import type { CoreEvent } from "@rokura/protocol";
 import { app } from "electron";
 import type { ProjectInput } from "../../shared/inputs";
 import type { Project } from "../../shared/types";
-import { migrateLegacyFolders, normalizeArtifacts, type StoredArtifact, toPublicArtifact } from "../artifacts";
+import {
+  migrateLegacyFolders,
+  normalizeArtifacts,
+  type StoredArtifact,
+  type StoredWorktree,
+  sandboxMounts,
+  toPublicArtifact,
+  worktreeProblem,
+} from "../artifacts";
 import { type JournalEntry, recoverThread } from "../thread-recovery";
 import { appendLineDurable, readLines, writeFileAtomic } from "./durable-file";
 import { fileVersion } from "./file-version";
 
 export type History = NonNullable<SessionOptions["history"]>;
 
-export type StoredProject = Omit<Project, "artifacts"> & { artifacts: StoredArtifact[] };
+export type StoredProject = Omit<Project, "artifacts" | "worktrees"> & {
+  artifacts: StoredArtifact[];
+  /** Absent in projects saved before worktrees existed. */
+  worktrees?: StoredWorktree[];
+};
 
 export interface ThreadMeta {
   id: string;
   projectId: string;
+  /** The worktree the thread works in; absent for the project's current branch. */
+  worktreeId?: string;
   title: string;
   createdAt: number;
   updatedAt: number;
@@ -46,6 +60,8 @@ interface StoredWorkspace {
   threads: ThreadMeta[];
   activeProjectId: string | null;
   activeThreadId: string | null;
+  /** Where the blank thread will work, when it isn't the current branch. */
+  draftWorktreeId?: string | null;
 }
 
 const MAX_TITLE = 60;
@@ -90,8 +106,8 @@ export class WorkspaceStore {
     if (fileVersion(this.file) === this.version) return;
     const parsed = this.read();
     if (!parsed) return;
-    const { activeProjectId, activeThreadId } = this.data;
-    this.data = { ...this.data, version: 1, ...parsed, activeProjectId, activeThreadId };
+    const { activeProjectId, activeThreadId, draftWorktreeId } = this.data;
+    this.data = { ...this.data, version: 1, ...parsed, activeProjectId, activeThreadId, draftWorktreeId };
     if (this.data.version < VERSION) this.migrate();
     this.checkActive();
   }
@@ -112,6 +128,11 @@ export class WorkspaceStore {
     return this.data.activeThreadId;
   }
 
+  /** The worktree a blank thread will be created in, or null for the current branch. */
+  get draftWorktreeId(): string | null {
+    return this.data.draftWorktreeId ?? null;
+  }
+
   project(id: string | null): StoredProject | undefined {
     return this.data.projects.find((p) => p.id === id);
   }
@@ -121,13 +142,60 @@ export class WorkspaceStore {
   }
 
   toPublicProject(p: StoredProject): Project {
-    return { ...p, artifacts: p.artifacts.map(toPublicArtifact) };
+    return {
+      ...p,
+      artifacts: p.artifacts.map(toPublicArtifact),
+      worktrees: (p.worktrees ?? []).map((w) => ({ ...w, problem: worktreeProblem(w, p.artifacts) })),
+    };
   }
 
-  setActive(projectId: string | null, threadId: string | null): void {
+  /** The folders a thread, or a blank thread of the project, works in: the worktree's copies of git folders, if it has one. */
+  mounts(projectId: string, threadId: string | null): { name: string; path: string }[] {
+    const project = this.project(projectId);
+    if (!project) return [];
+    const worktreeId = threadId ? this.thread(threadId)?.worktreeId : this.draftWorktreeId;
+    const worktree = worktreeId ? project.worktrees?.find((w) => w.id === worktreeId) : undefined;
+    return sandboxMounts(project.artifacts, worktree);
+  }
+
+  /** Opens a project, and a thread in it or a blank one, which works in `worktreeId` (default: the current branch). */
+  setActive(projectId: string | null, threadId: string | null, worktreeId: string | null = null): void {
     this.refresh();
     this.data.activeProjectId = projectId;
     this.data.activeThreadId = threadId;
+    this.data.draftWorktreeId = threadId ? null : worktreeId;
+    this.checkActive();
+    this.save();
+  }
+
+  addWorktree(projectId: string, worktree: StoredWorktree): void {
+    this.refresh();
+    const project = this.project(projectId);
+    if (!project) throw new Error("Project not found");
+    project.worktrees = [...(project.worktrees ?? []), worktree];
+    this.save();
+  }
+
+  /** Forgets a worktree; its threads go to the current branch. */
+  removeWorktree(projectId: string, worktreeId: string): void {
+    this.refresh();
+    const project = this.project(projectId);
+    if (!project) return;
+    project.worktrees = (project.worktrees ?? []).filter((w) => w.id !== worktreeId);
+    for (const t of this.data.threads) if (t.worktreeId === worktreeId) delete t.worktreeId;
+    this.checkActive();
+    this.save();
+  }
+
+  /** Points threads at a worktree, or at the current branch with null. */
+  setThreadsWorktree(threadIds: readonly string[], worktreeId: string | null): void {
+    this.refresh();
+    for (const id of threadIds) {
+      const t = this.thread(id);
+      if (!t) continue;
+      if (worktreeId) t.worktreeId = worktreeId;
+      else delete t.worktreeId;
+    }
     this.save();
   }
 
@@ -172,7 +240,7 @@ export class WorkspaceStore {
     return threadIds;
   }
 
-  createThread(projectId: string, firstMessage: string, modelId?: string): ThreadMeta {
+  createThread(projectId: string, firstMessage: string, modelId?: string, worktreeId?: string): ThreadMeta {
     this.refresh();
     const now = Date.now();
     const line = firstMessage.trim().split("\n")[0]!.trim();
@@ -184,6 +252,7 @@ export class WorkspaceStore {
       createdAt: now,
       updatedAt: now,
       modelId,
+      ...(worktreeId && { worktreeId }),
     };
     this.data.threads.push(thread);
     this.save();
@@ -215,6 +284,7 @@ export class WorkspaceStore {
     const thread: ThreadMeta = {
       id,
       projectId: source.projectId,
+      ...(source.worktreeId && { worktreeId: source.worktreeId }),
       title: source.title,
       createdAt: now,
       updatedAt: now,
@@ -367,6 +437,13 @@ export class WorkspaceStore {
   private checkActive(): void {
     if (!this.project(this.data.activeProjectId)) this.data.activeProjectId = this.data.projects[0]?.id ?? null;
     if (this.thread(this.data.activeThreadId)?.projectId !== this.data.activeProjectId) this.data.activeThreadId = null;
+    const draft = this.data.draftWorktreeId;
+    if (
+      draft &&
+      (this.data.activeThreadId || !this.project(this.data.activeProjectId)?.worktrees?.some((w) => w.id === draft))
+    ) {
+      this.data.draftWorktreeId = null;
+    }
   }
 
   private save(): void {

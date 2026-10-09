@@ -9,6 +9,7 @@ import type { GitState } from "../../shared/types";
 import type { AppContext } from "../app-context";
 import { attachmentImage, attachmentPreview, saveAttachment } from "../attachments";
 import { forkThreadData } from "../fork";
+import { git, hasUpstream, isRepo } from "../git";
 import { locateFile } from "../locate-file";
 import type { Handlers } from "./register";
 
@@ -38,9 +39,11 @@ type ThreadHandlers = Pick<
 export function threadHandlers(ctx: AppContext): ThreadHandlers {
   const { settings, store } = ctx;
   return {
-    newThread(projectId) {
-      if (!store.project(projectId)) throw new Error("Project not found.");
-      ctx.activate(projectId, null);
+    newThread(projectId, worktreeId) {
+      const project = store.project(projectId);
+      if (!project) throw new Error("Project not found.");
+      if (worktreeId && !project.worktrees?.some((w) => w.id === worktreeId)) throw new Error("Worktree not found.");
+      ctx.activate(projectId, null, worktreeId ?? null);
     },
 
     openThread(id) {
@@ -62,7 +65,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       ctx.threads.discard(id);
       ctx.queue.clear(id);
       store.deleteThread(id);
-      if (wasActive) ctx.activate(meta.projectId, null);
+      if (wasActive) ctx.activate(meta.projectId, null, meta.worktreeId ?? null);
       else ctx.broadcastWorkspace();
     },
 
@@ -76,18 +79,18 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
     archiveThreads(ids, archived) {
       const now = Date.now();
-      let leftActive: string | null = null;
+      let leftActive: { projectId: string; worktreeId?: string } | null = null;
       for (const id of ids) {
         const meta = store.thread(id);
         if (!meta) continue;
         if (archived) {
           if (ctx.threads.status(id) !== "idle") run(ctx.threads.session(id).handle({ type: "session.cancel" }));
-          if (store.activeThreadId === id) leftActive = meta.projectId;
+          if (store.activeThreadId === id) leftActive = meta;
         }
         store.updateThread(id, { archivedAt: archived ? now : undefined });
       }
       // An archived thread doesn't stay open; its project gets a blank thread instead.
-      if (leftActive) ctx.activate(leftActive, null);
+      if (leftActive) ctx.activate(leftActive.projectId, null, leftActive.worktreeId ?? null);
       else ctx.broadcastWorkspace();
     },
 
@@ -112,7 +115,12 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         if (!projectId) throw new Error("Create a project to start.");
         ctx.runtime(projectId, null);
         const title = text.trim() || attachments.map((a) => ("path" in a ? basename(a.path) : a.name)).join(", ");
-        threadId = store.createThread(projectId, title, settings.modelFor(null)?.id).id;
+        threadId = store.createThread(
+          projectId,
+          title,
+          settings.modelFor(null)?.id,
+          store.draftWorktreeId ?? undefined,
+        ).id;
       }
       if (ctx.threads.running(threadId)) throw new Error("The agent is still working.");
       let saved: Attachment[];
@@ -253,36 +261,12 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
   function threadFolders(threadId: string): Folder[] {
     const meta = store.thread(threadId);
-    const project = meta && store.project(meta.projectId);
-    if (!project) throw new Error("Thread not found.");
-    return project.artifacts.filter((a) => a.kind === "folder").map((a) => ({ name: a.name, path: a.path }));
+    if (!meta || !store.project(meta.projectId)) throw new Error("Thread not found.");
+    return store.mounts(meta.projectId, threadId);
   }
 }
 
 type Folder = { name: string; path: string };
-
-/** git in a folder, with failures carrying git's own message. */
-async function git(cwd: string, args: string[]): Promise<string> {
-  try {
-    const { stdout } = await exec("git", args, { cwd, maxBuffer: 20 * 1024 * 1024 });
-    return stdout;
-  } catch (err) {
-    const e = err as { stderr?: string; message: string };
-    throw new Error(e.stderr?.trim() || e.message);
-  }
-}
-
-const isRepo = (root: string) =>
-  git(root, ["rev-parse", "--is-inside-work-tree"]).then(
-    () => true,
-    () => false,
-  );
-
-const hasUpstream = (root: string) =>
-  git(root, ["rev-parse", "--abbrev-ref", "@{u}"]).then(
-    () => true,
-    () => false,
-  );
 
 /** Commits on HEAD its upstream lacks, or, without one, that no remote branch has. */
 async function unpushed(root: string): Promise<number> {

@@ -1,6 +1,6 @@
 import { type Catalog, modelInputs, resolveModel } from "@rokura/core";
 import { LocalSandbox } from "@rokura/sandbox";
-import { artifactProblem, sandboxMounts } from "./artifacts";
+import { artifactProblem, worktreeProblem } from "./artifacts";
 import type { SettingsStore } from "./stores/settings-store";
 import type { WorkspaceStore } from "./stores/workspace-store";
 
@@ -21,7 +21,15 @@ export function resolveRuntime(
   if (!project) throw new ProjectError("Project not found.");
   const problem = project.artifacts.map(artifactProblem).find(Boolean);
   if (problem) throw new ProjectError(`${problem}. Edit the project to remove or replace it.`);
-  const mounts = sandboxMounts(project.artifacts);
+  const worktreeId = threadId ? store.thread(threadId)?.worktreeId : store.draftWorktreeId;
+  if (worktreeId) {
+    const worktree = project.worktrees?.find((w) => w.id === worktreeId);
+    if (!worktree) throw new ProjectError("This thread's worktree no longer exists.");
+    const broken = worktreeProblem(worktree, project.artifacts);
+    if (broken)
+      throw new ProjectError(`${broken}. Move the threads back to the current branch or remove the worktree.`);
+  }
+  const mounts = store.mounts(projectId, threadId);
   if (mounts.length === 0) throw new ProjectError("This project has no folders. Edit it to add one.");
   const config = settings.modelFor(threadId ? store.thread(threadId)?.modelId : undefined);
   if (!config) throw new Error("No models are enabled. Add one in Settings.");

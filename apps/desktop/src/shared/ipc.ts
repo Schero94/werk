@@ -14,12 +14,17 @@ import {
 import { z } from "zod";
 import {
   AddModelInput,
+  CreateWorktreeInput,
   CredentialInput,
   CredentialUpdate,
   Id,
+  LandWorktreeInput,
+  MergeStrategy,
   MessageInput,
   ModelUpdate,
+  MoveToWorktreeInput,
   ProjectInput,
+  RemoveWorktreeInput,
   SettingsUpdate,
 } from "./inputs";
 import type { invokeChannels, pushChannels } from "./ipc-channels";
@@ -35,6 +40,8 @@ import type {
   ThreadContext,
   UsageReport,
   Workspace,
+  WorktreeResult,
+  WorktreeStatus,
 } from "./types";
 
 /**
@@ -74,8 +81,11 @@ export const invokes = {
   createProject: returns()(z.tuple([ProjectInput])),
   updateProject: returns()(z.tuple([Id, ProjectInput])),
   deleteProject: returns()(z.tuple([Id])),
-  /** Selects the project with a blank thread; the thread is created when its first message is sent. */
-  newThread: returns()(z.tuple([Id])),
+  /**
+   * Selects the project with a blank thread; the thread is created when its first message is sent. With a worktree id
+   * the thread will work there, else on the current branch.
+   */
+  newThread: returns()(z.tuple([Id, Id.optional()])),
   openThread: returns()(z.tuple([Id])),
   renameThread: returns()(z.tuple([Id, z.string().max(200)])),
   deleteThread: returns()(z.tuple([Id])),
@@ -112,6 +122,20 @@ export const invokes = {
   ),
   /** Pushes the current branch of every project folder that has unpushed commits. */
   pushChanges: returns<GitState>()(z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)])),
+  /** How the current branch and each worktree of a project stand: changes, and commits ahead of or behind the base. */
+  getWorktreeStatus: returns<WorktreeStatus>()(z.tuple([Id])),
+  /** A worktree on a new branch, with a blank thread open in it. Uncommitted work stays where it is. */
+  createWorktree: returns<WorktreeResult>()(z.tuple([Id, CreateWorktreeInput])),
+  /** Moves the current branch, with its uncommitted work and the given threads, into a worktree. Undoable. */
+  moveToWorktree: returns<WorktreeResult>()(z.tuple([Id, MoveToWorktreeInput])),
+  /** Moves a worktree's branch back to the current branch and removes the worktree; its threads follow. Undoable. */
+  moveToCurrent: returns<WorktreeResult>()(z.tuple([Id, Id])),
+  /** Brings a worktree's base branch into it. */
+  syncWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, MergeStrategy])),
+  /** Brings a worktree's committed work into its base branch. */
+  landWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, LandWorktreeInput])),
+  /** Removes a worktree and its checkout; its branch stays unless it was merged into its base. */
+  removeWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, RemoveWorktreeInput])),
   /** Any MCP request, as every client sends it; returns the view for the request's project, or the global one. */
   mcp: returns<McpView>()(z.tuple([McpRequest])),
   /** Known servers to add; answers at once, and `mcpChanged` follows when registry results or logos arrive. */

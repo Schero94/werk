@@ -18,10 +18,9 @@ export function fileHandlers(ctx: AppContext): Pick<Handlers, "findFile" | "open
   const { store } = ctx;
 
   function find(path: string) {
-    const project = store.project(store.activeProjectId);
-    if (!project) return null;
-    const folders = project.artifacts.filter((a) => a.kind === "folder").map((a) => ({ name: a.name, path: a.path }));
-    const file = locateFile(folders, path);
+    const projectId = store.activeProjectId;
+    if (!projectId || !store.project(projectId)) return null;
+    const file = locateFile(store.mounts(projectId, store.activeThreadId), path);
     return file && existsSync(file.absolute) ? file : null;
   }
 

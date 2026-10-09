@@ -11,6 +11,7 @@ import { settingsHandlers } from "./ipc/settings-handlers";
 import { skillHandlers } from "./ipc/skill-handlers";
 import { threadHandlers } from "./ipc/thread-handlers";
 import { usageHandlers } from "./ipc/usage-handlers";
+import { worktreeHandlers } from "./ipc/worktree-handlers";
 import { adoptLoginShellPath } from "./shell-path";
 import { SettingsStore } from "./stores/settings-store";
 import { WorkspaceStore } from "./stores/workspace-store";
@@ -42,6 +43,7 @@ app.whenReady().then(() => {
       ...skillHandlers(context),
       ...fileHandlers(context),
       ...usageHandlers(context),
+      ...worktreeHandlers(context),
     },
     window.isTrustedSender,
   );

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import type { ArtifactInput } from "../shared/inputs";
-import type { Artifact } from "../shared/types";
+import type { Artifact, Worktree } from "../shared/types";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
@@ -64,16 +64,52 @@ export function toPublicArtifact(a: StoredArtifact): Artifact {
   return { ...a, problem: artifactProblem(a) };
 }
 
-/** The sandbox folders a project's artifacts provide. */
-export function sandboxMounts(artifacts: readonly StoredArtifact[]): { name: string; path: string }[] {
+/** A worktree as saved; `problem` is worked out when it's read. */
+export type StoredWorktree = Omit<Worktree, "problem">;
+
+const realOrSelf = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+};
+
+/** Where a project folder is inside a worktree, or null when the folder isn't in a repository the worktree covers. */
+function worktreePath(folder: string, worktree: StoredWorktree): string | null {
+  const real = realOrSelf(folder);
+  for (const repo of worktree.repos) {
+    const rel = relative(repo.repoRoot, real);
+    if (!rel.startsWith("..") && !isAbsolute(rel)) return join(repo.path, rel);
+  }
+  return null;
+}
+
+/** The sandbox folders a project's artifacts provide; with a worktree, its git folders are the worktree's copies. */
+export function sandboxMounts(
+  artifacts: readonly StoredArtifact[],
+  worktree?: StoredWorktree,
+): { name: string; path: string }[] {
   return artifacts.flatMap((a) => {
     switch (a.kind) {
       case "folder":
-        return [{ name: a.name, path: a.path }];
+        return [{ name: a.name, path: (worktree && worktreePath(a.path, worktree)) || a.path }];
       default:
         return [];
     }
   });
+}
+
+/** Why threads can't work in the worktree, or null. */
+export function worktreeProblem(worktree: StoredWorktree, artifacts: readonly StoredArtifact[]): string | null {
+  for (const repo of worktree.repos) {
+    if (!existsSync(repo.path)) return `Worktree folder not found: ${repo.path}`;
+  }
+  for (const a of artifacts) {
+    const mounted = worktreePath(a.path, worktree);
+    if (mounted && !existsSync(mounted)) return `"${a.name}" doesn't exist on branch ${worktree.repos[0]?.branch}`;
+  }
+  return null;
 }
 
 /** Projects saved before artifacts listed `folders`; returns their artifacts, or null if already migrated. */

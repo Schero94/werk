@@ -143,6 +143,7 @@ export class AppContext {
       threads: store.threads
         .map((t) => ({
           ...t,
+          worktreeId: t.worktreeId ?? null,
           status: this.threads.status(t.id),
           archivedAt: t.archivedAt ?? null,
           unread: t.unread ?? false,
@@ -150,6 +151,7 @@ export class AppContext {
         .sort((a, b) => b.updatedAt - a.updatedAt),
       activeProjectId: store.activeProjectId,
       activeThreadId: store.activeThreadId,
+      activeWorktreeId: store.draftWorktreeId,
     };
   }
 
@@ -204,9 +206,9 @@ export class AppContext {
     this.window.push("settingsChanged", this.settings.toPublic(this.catalog));
   }
 
-  /** Opens a project, and a thread in it or a blank one. */
-  activate(projectId: string | null, threadId: string | null): void {
-    this.store.setActive(projectId, threadId);
+  /** Opens a project, and a thread in it or a blank one, which will work in `worktreeId` (default: the current branch). */
+  activate(projectId: string | null, threadId: string | null, worktreeId: string | null = null): void {
+    this.store.setActive(projectId, threadId, worktreeId);
     if (threadId && this.store.thread(threadId)?.unread) this.store.updateThread(threadId, { unread: false });
     this.broadcastWorkspace();
     this.broadcastSession();
