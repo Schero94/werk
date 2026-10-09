@@ -152,6 +152,8 @@ export interface WorktreeStatus {
   git: boolean;
   /** The branch checked out in the project's folders now; null when detached. */
   branch: string | null;
+  /** The repository's default branch (main or master), if it can be found. */
+  defaultBranch: string | null;
   current: BranchStatus;
   /** By worktree id. */
   worktrees: Record<string, BranchStatus>;

@@ -140,6 +140,7 @@ export function ProjectThreads({
         title={`Current branch · ${branchLabel}`}
         label={branchLabel}
         kind="current"
+        isDefault={!!status?.defaultBranch && status.branch === status.defaultBranch}
         highlight={flash.includes("current")}
         status={status?.current}
         menu={
@@ -191,6 +192,7 @@ export function ProjectThreads({
             title={`Worktree · ${repo?.branch}${base ? ` (based on ${base})` : ""}`}
             label={repo?.branch ?? "worktree"}
             kind="worktree"
+            isDefault={!!status?.defaultBranch && repo?.branch === status.defaultBranch}
             highlight={flash.includes(w.id)}
             status={ws}
             problem={w.problem}
@@ -363,6 +365,7 @@ function GroupHeader({
   title,
   label,
   kind,
+  isDefault,
   highlight,
   status,
   problem,
@@ -375,6 +378,8 @@ function GroupHeader({
   title: string;
   label: string;
   kind: "current" | "worktree";
+  /** The group holds the repository's default branch. */
+  isDefault: boolean;
   highlight?: boolean;
   status?: BranchStatus;
   problem?: string | null;
@@ -411,6 +416,14 @@ function GroupHeader({
               className="rounded-full bg-[#c4b5fd] px-1.5 py-px text-[10px]! text-[#3b2a7a]"
             >
               current
+            </SidebarMeta>
+          )}
+          {isDefault && (
+            <SidebarMeta
+              title="The repository's default branch"
+              className="rounded-full bg-hairline-soft px-1.5 py-px text-[10px]!"
+            >
+              default
             </SidebarMeta>
           )}
           <span className="flex-1" />

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { app } from "electron";
 import type { WorktreeRepo, WorktreeResult, WorktreeStatus } from "../../shared/types";
 import type { AppContext } from "../app-context";
-import { currentBranch, repoRoot } from "../git";
+import { currentBranch, defaultBranch, repoRoot } from "../git";
 import type { StoredProject } from "../stores/workspace-store";
 import * as wt from "../worktrees";
 import type { Handlers } from "./register";
@@ -101,6 +101,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       return {
         git: roots.length > 0,
         branch: roots[0] ? await currentBranch(roots[0]) : null,
+        defaultBranch: roots[0] ? await defaultBranch(roots[0]) : null,
         current: await wt.branchStatus(repos),
         worktrees,
       };
