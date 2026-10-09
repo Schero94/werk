@@ -653,18 +653,18 @@ function NoticeCard({
       role="status"
       onMouseEnter={sticky ? undefined : pause}
       onMouseLeave={sticky ? undefined : start}
-      className="group fixed top-4 right-4 z-50 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-hairline-soft bg-surface-card/85 shadow-xl backdrop-blur-xl type-small animate-in fade-in slide-in-from-top-2"
+      className="group fixed top-4 right-4 z-50 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-hairline-soft bg-surface shadow-lg type-small animate-in fade-in slide-in-from-top-2"
     >
-      <div className="flex items-start gap-3 p-3.5">
+      <div className="flex items-start gap-3 px-4 py-3.5">
         <span
           className={cn(
-            "flex size-7 shrink-0 items-center justify-center rounded-full",
-            error ? "bg-attention/15 text-attention" : "bg-accent-3 text-on-accent-3",
+            "mt-px flex size-5 shrink-0 items-center justify-center rounded-full text-surface",
+            error ? "bg-attention" : "bg-ink",
           )}
         >
-          {error ? <AlertIcon size={14} /> : <CheckIcon size={14} />}
+          {error ? <AlertIcon size={12} /> : <CheckIcon size={12} />}
         </span>
-        <div className="min-w-0 flex-1 space-y-1 pt-0.5">
+        <div className="min-w-0 flex-1 space-y-0.5">
           <p className={cn("whitespace-normal font-medium text-ink", error && "text-attention")}>{headline}</p>
           {detail && <p className="whitespace-normal text-muted-ink">{detail}</p>}
           {result?.warnings.map((w) => (
@@ -703,7 +703,7 @@ function NoticeCard({
         // Time left before it goes away; it stops while the pointer is on the card.
         <div
           key={`${notice.result?.message ?? ""}${notice.error ?? ""}`}
-          className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-accent-3/70 group-hover:[animation-play-state:paused]"
+          className="absolute inset-x-0 bottom-0 h-px origin-left bg-ink/20 group-hover:[animation-play-state:paused]"
           style={{ animation: `toast-countdown ${duration}ms linear forwards` }}
         />
       )}
