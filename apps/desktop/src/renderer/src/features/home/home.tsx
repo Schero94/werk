@@ -1,6 +1,6 @@
 import type { Project } from "@shared/types";
-import { CircleAlertIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { CheckIcon, ComposeIcon, FolderIcon, PlusIcon, SettingsIcon } from "@/components/icons";
 import { ItemDetail, ItemIcon, ItemMain, ItemName, ItemRow, ItemText } from "@/components/item-row";
 import { Mascot } from "@/components/mascot";
@@ -96,7 +96,34 @@ export function StartError({
 }
 
 /** An empty thread: the project it works in, the composer front and centre, and a way back to recent work. */
-export function NewThread({ project, composer }: { project: Project; composer: ReactNode }) {
+export function NewThread({
+  project,
+  worktreeId,
+  composer,
+}: {
+  project: Project;
+  /** The worktree the thread will work in, or null for the current branch. */
+  worktreeId: string | null;
+  composer: ReactNode;
+}) {
+  const [currentBranch, setCurrentBranch] = useState<string | null>(null);
+  useEffect(() => {
+    if (worktreeId) return;
+    let stale = false;
+    window.rokura
+      .getWorktreeStatus(project.id)
+      .then((s) => !stale && setCurrentBranch(s.git ? s.branch : null))
+      .catch(() => !stale && setCurrentBranch(null));
+    return () => {
+      stale = true;
+    };
+  }, [project.id, worktreeId]);
+  const worktree = worktreeId ? project.worktrees.find((w) => w.id === worktreeId) : undefined;
+  const branch = worktree
+    ? [...new Set(worktree.repos.map((r) => r.branch))].join(", ")
+    : worktreeId
+      ? null
+      : currentBranch;
   return (
     // The empty ::after sits the content a little above centre, where the eye rests.
     <div className="mx-auto flex min-h-full w-full max-w-[720px] animate-[rise-in_300ms_var(--ease-out)] flex-col justify-center px-6 pt-8 pb-6 after:flex-[0_0_12vh]">
@@ -115,6 +142,16 @@ export function NewThread({ project, composer }: { project: Project; composer: R
               {a.name}
             </span>
           ))}
+          {branch && (
+            <span
+              className="inline-flex items-center gap-[5px]"
+              title={worktree ? `Worktree on ${branch}` : `Current branch: ${branch}`}
+            >
+              <GitBranchIcon size={11} />
+              {branch}
+              {worktree && <span className="opacity-70">(worktree)</span>}
+            </span>
+          )}
         </p>
       </div>
     </div>
