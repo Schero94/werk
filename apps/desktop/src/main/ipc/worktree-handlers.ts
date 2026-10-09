@@ -11,14 +11,7 @@ import type { Handlers } from "./register";
 
 type WorktreeHandlers = Pick<
   Handlers,
-  | "getWorktreeStatus"
-  | "createWorktree"
-  | "moveToWorktree"
-  | "moveToCurrent"
-  | "swapWorktree"
-  | "syncWorktree"
-  | "landWorktree"
-  | "removeWorktree"
+  "getWorktreeStatus" | "createWorktree" | "swapWorktree" | "syncWorktree" | "landWorktree" | "removeWorktree"
 >;
 
 export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
@@ -123,44 +116,6 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         store.addWorktree(projectId, { id, origin: "created", createdAt: Date.now(), repos });
         ctx.activate(projectId, null, id);
         return result(`Created a worktree on ${branch}.`, { worktreeId: id });
-      });
-    },
-
-    moveToWorktree(projectId, input) {
-      return exclusive(projectId, async () => {
-        const p = project(projectId);
-        const roots = await requireRoots(p);
-        assertIdle(projectId, [null]);
-        const id = randomUUID();
-        const moved = await wt.convertToWorktrees(roots, dirFor(projectId, id), input.switchTo);
-        store.addWorktree(projectId, { id, origin: "converted", createdAt: Date.now(), repos: moved.repos });
-        const threadIds = threadsIn(projectId, null)
-          .filter((t) => input.threadIds.includes(t.id))
-          .map((t) => t.id);
-        store.setThreadsWorktree(threadIds, id);
-        changed(threadIds);
-        const names = moved.repos.map((r) => r.branch).join(", ");
-        return result(`Moved ${names} into a worktree.`, {
-          warnings: moved.warnings,
-          worktreeId: id,
-          undo: { kind: "toCurrent", worktreeId: id },
-        });
-      });
-    },
-
-    moveToCurrent(projectId, worktreeId) {
-      return exclusive(projectId, async () => {
-        const p = project(projectId);
-        const w = worktree(p, worktreeId);
-        assertIdle(projectId, [null, worktreeId]);
-        const threadIds = threadsIn(projectId, worktreeId).map((t) => t.id);
-        const back = await wt.bringBackWorktrees(w.repos);
-        store.removeWorktree(projectId, worktreeId);
-        changed(threadIds);
-        return result(`Moved ${w.repos.map((r) => r.branch).join(", ")} back to the current branch.`, {
-          warnings: back.warnings,
-          undo: { kind: "toWorktree", threadIds, switchTo: back.was },
-        });
       });
     },
 

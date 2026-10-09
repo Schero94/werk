@@ -97,14 +97,6 @@ export const CreateWorktreeInput = z.strictObject({
 });
 export type CreateWorktreeInput = z.infer<typeof CreateWorktreeInput>;
 
-export const MoveToWorktreeInput = z.strictObject({
-  /** The threads that go with the branch; the rest of the current branch's threads stay. */
-  threadIds: z.array(Id).max(10_000),
-  /** Per repository (by its path), the branch its main checkout is put on, or null to detach; omitted picks one. */
-  switchTo: z.record(text(4096), text(255).nullable()).optional(),
-});
-export type MoveToWorktreeInput = z.infer<typeof MoveToWorktreeInput>;
-
 export const LandWorktreeInput = z.strictObject({
   strategy: MergeStrategy,
   /** Remove the worktree after landing, moving its threads to the current branch. */

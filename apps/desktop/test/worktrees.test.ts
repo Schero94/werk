@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { sandboxMounts, worktreeProblem } from "../src/main/artifacts.ts";
-import { changedFiles, currentBranch, git, listWorktrees } from "../src/main/git.ts";
+import { currentBranch, git, listWorktrees } from "../src/main/git.ts";
 import {
   branchStatus,
-  bringBackWorktrees,
-  convertToWorktrees,
   createWorktrees,
   landWorktrees,
   removeWorktrees,
@@ -48,94 +46,6 @@ test("a created worktree is a new branch checked out elsewhere, leaving the main
   assert.ok(!existsSync(path.join(repos[0]!.path, "wip.txt")));
   await assert.rejects(createWorktrees([root], dir("two"), "feat"), /already has a branch/);
   assert.ok(!existsSync(dir("two")), "a failed create leaves nothing behind");
-});
-
-test("converting moves the branch and its uncommitted work, and bringing it back restores both", async () => {
-  const { root, dir } = repo();
-  sh(root, "checkout", "-qb", "feature");
-  commit(root, "f.txt", "feature\n");
-  writeFileSync(path.join(root, "a.txt"), "edited\n");
-  writeFileSync(path.join(root, "new.txt"), "untracked\n");
-
-  const moved = await convertToWorktrees([root], dir("w"));
-  const r = moved.repos[0]!;
-  assert.equal(await currentBranch(root), "main", "the main checkout goes back to the default branch");
-  assert.equal(await currentBranch(r.path), "feature");
-  assert.equal(r.baseBranch, "main");
-  assert.equal(readFileSync(path.join(r.path, "a.txt"), "utf8"), "edited\n");
-  assert.equal(readFileSync(path.join(r.path, "new.txt"), "utf8"), "untracked\n");
-  assert.deepEqual(await changedFiles(root), [], "nothing is left behind in the main checkout");
-  assert.equal(sh(root, "stash", "list"), "", "the stash was dropped once it applied");
-
-  const back = await bringBackWorktrees(moved.repos);
-  assert.equal(back.was[root], "main");
-  assert.equal(await currentBranch(root), "feature");
-  assert.ok(!existsSync(r.path));
-  assert.equal(readFileSync(path.join(root, "a.txt"), "utf8"), "edited\n");
-  assert.equal(readFileSync(path.join(root, "new.txt"), "utf8"), "untracked\n");
-  assert.equal(sh(root, "stash", "list"), "");
-});
-
-test("converting prefers the branch that was checked out before, and detaches when there is none", async () => {
-  const { root, dir } = repo();
-  sh(root, "checkout", "-qb", "other");
-  sh(root, "checkout", "-q", "main");
-  sh(root, "checkout", "-qb", "feature");
-  sh(root, "checkout", "-q", "other");
-  sh(root, "checkout", "-q", "feature");
-  const moved = await convertToWorktrees([root], dir("prev"));
-  assert.equal(await currentBranch(root), "other");
-  assert.equal(moved.repos[0]!.returnBranch, "other");
-  await bringBackWorktrees(moved.repos);
-
-  // On the default branch with no history to go back to, the main checkout detaches at the same commit.
-  const solo = repo();
-  const m2 = await convertToWorktrees([solo.root], solo.dir("solo"));
-  assert.equal(await currentBranch(solo.root), null);
-  assert.equal(m2.repos[0]!.baseBranch, null);
-  assert.equal(await currentBranch(m2.repos[0]!.path), "main");
-  await bringBackWorktrees(m2.repos);
-  assert.equal(await currentBranch(solo.root), "main");
-});
-
-test("an explicit switchTo wins, including the undo of a move back", async () => {
-  const { root, dir } = repo();
-  sh(root, "branch", "dev");
-  sh(root, "checkout", "-qb", "feature");
-  const moved = await convertToWorktrees([root], dir("s"), { [root]: "dev" });
-  assert.equal(await currentBranch(root), "dev");
-  const back = await bringBackWorktrees(moved.repos);
-  assert.equal(back.was[root], "dev");
-  const again = await convertToWorktrees([root], dir("s2"), back.was);
-  assert.equal(await currentBranch(root), "dev");
-  await bringBackWorktrees(again.repos);
-});
-
-test("bringing back stashes a dirty main checkout instead of mixing it in", async () => {
-  const { root, dir } = repo();
-  sh(root, "checkout", "-qb", "feature");
-  const moved = await convertToWorktrees([root], dir("d"));
-  writeFileSync(path.join(root, "main-wip.txt"), "main work");
-  writeFileSync(path.join(moved.repos[0]!.path, "wt-wip.txt"), "worktree work");
-  const back = await bringBackWorktrees(moved.repos);
-  assert.ok(existsSync(path.join(root, "wt-wip.txt")));
-  assert.ok(!existsSync(path.join(root, "main-wip.txt")));
-  assert.match(sh(root, "stash", "list"), /before bringing feature back/);
-  assert.equal(back.warnings.length, 1);
-});
-
-test("a failed convert puts everything back", async () => {
-  const { root, dir } = repo();
-  sh(root, "checkout", "-qb", "feature");
-  writeFileSync(path.join(root, "a.txt"), "edited\n");
-  // A file where the worktree folder must go makes `git worktree add` fail after the checkout moved.
-  const target = path.join(dir("bad"), "app");
-  execFileSync("mkdir", ["-p", target]);
-  writeFileSync(path.join(target, "blocker"), "x");
-  await assert.rejects(convertToWorktrees([root], dir("bad")));
-  assert.equal(await currentBranch(root), "feature");
-  assert.equal(readFileSync(path.join(root, "a.txt"), "utf8"), "edited\n");
-  assert.equal(sh(root, "stash", "list"), "");
 });
 
 test("syncing brings the base in, around uncommitted work", async () => {

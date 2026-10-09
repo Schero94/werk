@@ -22,7 +22,6 @@ import {
   MergeStrategy,
   MessageInput,
   ModelUpdate,
-  MoveToWorktreeInput,
   ProjectInput,
   RemoveWorktreeInput,
   SettingsUpdate,
@@ -126,10 +125,6 @@ export const invokes = {
   getWorktreeStatus: returns<WorktreeStatus>()(z.tuple([Id])),
   /** A worktree on a new branch, with a blank thread open in it. Uncommitted work stays where it is. */
   createWorktree: returns<WorktreeResult>()(z.tuple([Id, CreateWorktreeInput])),
-  /** Moves the current branch, with its uncommitted work and the given threads, into a worktree. Undoable. */
-  moveToWorktree: returns<WorktreeResult>()(z.tuple([Id, MoveToWorktreeInput])),
-  /** Moves a worktree's branch back to the current branch and removes the worktree; its threads follow. Undoable. */
-  moveToCurrent: returns<WorktreeResult>()(z.tuple([Id, Id])),
   /**
    * Trades the current branch and a worktree's branch: the main checkout gets the worktree's, e.g. to run the app from
    * it, and the worktree gets the main checkout's. Threads follow their branch. Doing it again swaps back.

@@ -63,16 +63,6 @@ export async function defaultBranch(cwd: string): Promise<string | null> {
   return null;
 }
 
-/** The branch checked out before the current one, from the reflog, if it still exists. */
-export async function previousBranch(cwd: string): Promise<string | null> {
-  try {
-    const name = (await git(cwd, ["rev-parse", "--abbrev-ref", "@{-1}"])).trim();
-    return name && name !== "HEAD" && (await branchExists(cwd, name)) ? name : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Files with uncommitted changes, untracked ones included. */
 export async function changedFiles(cwd: string): Promise<string[]> {
   const out = await git(cwd, ["status", "--porcelain", "--untracked-files=all"]);

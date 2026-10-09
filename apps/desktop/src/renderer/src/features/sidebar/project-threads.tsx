@@ -8,7 +8,8 @@ import type {
   WorktreeStatus,
 } from "@shared/types";
 import { ArrowLeftRightIcon, GitBranchIcon, GitMergeIcon, RefreshCwIcon, XIcon } from "lucide-react";
-import { type KeyboardEvent, useCallback, useEffect, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronRightIcon, MoreIcon, PlusIcon, TrashIcon } from "@/components/icons";
 import {
   DropdownMenu,
@@ -18,6 +19,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import type { ProjectTabId } from "@/features/projects";
 import { cn } from "@/lib/utils";
 import {
   SidebarAction,
@@ -30,11 +32,6 @@ import {
 import { ThreadRow } from "./thread-row";
 
 const THREAD_LIMIT = 5;
-const STRATEGY_KEY = "rokura.mergeStrategy";
-
-type Strategy = "merge" | "rebase";
-const loadStrategy = (): Strategy => (localStorage.getItem(STRATEGY_KEY) === "rebase" ? "rebase" : "merge");
-
 /** Electron prefixes errors thrown in main; the message after it is the one meant for the user. */
 const cleanError = (err: unknown) =>
   (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
@@ -64,7 +61,7 @@ export function ProjectThreads({
   open: boolean;
   collapsed: Set<string>;
   onToggle: (key: string) => void;
-  onEditProject: (project: Project) => void;
+  onEditProject: (project: Project, tab?: ProjectTabId) => void;
   onOpenThread?: () => void;
 }) {
   const active = workspace.activeProjectId === project.id;
@@ -114,13 +111,12 @@ export function ProjectThreads({
           depth={0}
           activeThreadId={workspace.activeThreadId}
           onOpenThread={onOpenThread}
-          onMore={() => onEditProject(project)}
+          onMore={() => onEditProject(project, "threads")}
         />
       </ul>
     );
   }
 
-  const strategy = loadStrategy();
   const currentThreads = threads.filter((t) => t.worktreeId === null);
   const branchLabel = status?.branch ?? "detached HEAD";
 
@@ -129,7 +125,7 @@ export function ProjectThreads({
     if (latest) await window.rokura.openThread(latest.id);
     else await window.rokura.newThread(project.id, worktreeId);
     await window.rokura.sendMessage({
-      text: "Updating this branch from its base hit merge conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge or rebase. Don't discard either side's changes without saying so.",
+      text: "Updating this branch from its base hit merge conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.",
       attachments: [],
     });
     setNotice(null);
@@ -153,29 +149,6 @@ export function ProjectThreads({
               New thread
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              disabled={busy || !status?.branch}
-              onClick={() => {
-                const dirty = status?.current.dirty ?? 0;
-                const moving = currentThreads.length;
-                const text = [
-                  `Move ${branchLabel} into a worktree?`,
-                  dirty ? `Its ${dirty} uncommitted ${dirty === 1 ? "change" : "changes"} move with it.` : "",
-                  moving ? `${moving === 1 ? "Its thread follows" : `Its ${moving} threads follow`}.` : "",
-                  "The main checkout goes back to the branch it was on before. You can undo this.",
-                ]
-                  .filter(Boolean)
-                  .join("\n");
-                if (confirm(text)) {
-                  void run(() =>
-                    window.rokura.moveToWorktree(project.id, { threadIds: currentThreads.map((t) => t.id) }),
-                  );
-                }
-              }}
-            >
-              <ArrowLeftRightIcon size={13} />
-              Move to a worktree
-            </DropdownMenuItem>
             <DropdownMenuItem disabled={busy} onClick={() => setNaming(true)}>
               <GitBranchIcon size={13} />
               New worktree…
@@ -194,7 +167,7 @@ export function ProjectThreads({
             depth={1}
             activeThreadId={workspace.activeThreadId}
             onOpenThread={onOpenThread}
-            onMore={() => onEditProject(project)}
+            onMore={() => onEditProject(project, "threads")}
           />
         </ul>
       )}
@@ -221,7 +194,7 @@ export function ProjectThreads({
             highlight={flash.includes(w.id)}
             status={ws}
             problem={w.problem}
-            menu={worktreeMenu({ project, worktree: w, base, busy, ws, strategy, run, own, reload })}
+            menu={worktreeMenu({ project, worktree: w, base, busy, ws, run, own })}
             onNewThread={() => void window.rokura.newThread(project.id, w.id)}
           />
           {!collapsed.has(key) && (
@@ -234,7 +207,7 @@ export function ProjectThreads({
                 depth={1}
                 activeThreadId={workspace.activeThreadId}
                 onOpenThread={onOpenThread}
-                onMore={() => onEditProject(project)}
+                onMore={() => onEditProject(project, "threads")}
               />
             </ul>
           )}
@@ -271,14 +244,7 @@ export function ProjectThreads({
             notice.result?.undo
               ? () => {
                   const undo = notice.result!.undo!;
-                  void run(() => {
-                    if (undo.kind === "swap") return window.rokura.swapWorktree(project.id, undo.worktreeId);
-                    if (undo.kind === "toCurrent") return window.rokura.moveToCurrent(project.id, undo.worktreeId);
-                    return window.rokura.moveToWorktree(project.id, {
-                      threadIds: undo.threadIds,
-                      switchTo: undo.switchTo,
-                    });
-                  });
+                  void run(() => window.rokura.swapWorktree(project.id, undo.worktreeId));
                 }
               : undefined
           }
@@ -295,20 +261,16 @@ function worktreeMenu({
   base,
   busy,
   ws,
-  strategy,
   run,
   own,
-  reload,
 }: {
   project: Project;
   worktree: Worktree;
   base: string | null;
   busy: boolean;
   ws: BranchStatus | undefined;
-  strategy: Strategy;
   run: (fn: () => Promise<WorktreeResult>, worktreeId?: string | null) => Promise<void>;
   own: ThreadSummary[];
-  reload: () => void;
 }) {
   const branch = worktree.repos.map((r) => r.branch).join(", ");
   const usable = !busy && !worktree.problem;
@@ -334,30 +296,13 @@ function worktreeMenu({
         }}
       >
         <ArrowLeftRightIcon size={13} />
-        Swap with current branch
-      </DropdownMenuItem>
-      <DropdownMenuItem
-        disabled={!usable}
-        onClick={() => {
-          const dirty = ws?.dirty ?? 0;
-          const text = [
-            `Move ${branch} back to the current branch?`,
-            dirty ? `Its ${dirty} uncommitted ${dirty === 1 ? "change" : "changes"} come along.` : "",
-            "Uncommitted changes in the main checkout are stashed first. The worktree is removed. You can undo this.",
-          ]
-            .filter(Boolean)
-            .join("\n");
-          if (confirm(text)) void run(() => window.rokura.moveToCurrent(project.id, worktree.id));
-        }}
-      >
-        <ArrowLeftRightIcon size={13} />
-        Move to current branch
+        Set to current branch
       </DropdownMenuItem>
       {base && (
         <>
           <DropdownMenuItem
             disabled={!usable || ws?.behind === 0}
-            onClick={() => void run(() => window.rokura.syncWorktree(project.id, worktree.id, strategy), worktree.id)}
+            onClick={() => void run(() => window.rokura.syncWorktree(project.id, worktree.id, "merge"), worktree.id)}
           >
             <RefreshCwIcon size={13} />
             Update from {base}
@@ -368,7 +313,7 @@ function worktreeMenu({
             onClick={() => {
               if (confirm(`Land ${branch} into ${base}?\nIt is updated from ${base} first if it is behind.`)) {
                 void run(
-                  () => window.rokura.landWorktree(project.id, worktree.id, { strategy, remove: false }),
+                  () => window.rokura.landWorktree(project.id, worktree.id, { strategy: "merge", remove: false }),
                   worktree.id,
                 );
               }
@@ -384,7 +329,7 @@ function worktreeMenu({
                 confirm(`Land ${branch} into ${base} and remove the worktree?\nIts threads move to the current branch.`)
               ) {
                 void run(
-                  () => window.rokura.landWorktree(project.id, worktree.id, { strategy, remove: true }),
+                  () => window.rokura.landWorktree(project.id, worktree.id, { strategy: "merge", remove: true }),
                   worktree.id,
                 );
               }
@@ -395,16 +340,6 @@ function worktreeMenu({
           </DropdownMenuItem>
         </>
       )}
-      <DropdownMenuItem
-        onClick={() => {
-          const next: Strategy = strategy === "merge" ? "rebase" : "merge";
-          localStorage.setItem(STRATEGY_KEY, next);
-          reload();
-        }}
-      >
-        <RefreshCwIcon size={13} />
-        Update by {strategy === "merge" ? "merging (switch to rebase)" : "rebasing (switch to merge)"}
-      </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem
         variant="destructive"
@@ -501,10 +436,16 @@ function GroupHeader({
             )}
           />
           <GitBranchIcon size={12} className="shrink-0" />
-          <SidebarLabel className={cn(kind === "worktree" ? "italic" : "font-medium")}>{label}</SidebarLabel>
+          <SidebarLabel className={cn("flex-initial", kind === "current" && "font-medium")}>{label}</SidebarLabel>
           {kind === "current" && (
-            <SidebarMeta title="Checked out in your main folder, where you run the app">current</SidebarMeta>
+            <SidebarMeta
+              title="Checked out in your main folder, where you run the app"
+              className="rounded-full bg-[#ece6fa] px-1.5 py-px text-[10px]! text-[#6b46c1]"
+            >
+              current
+            </SidebarMeta>
           )}
+          <span className="flex-1" />
           {problem ? (
             <SidebarMeta title={problem} className="text-attention">
               !
@@ -537,8 +478,12 @@ function Badges({ status }: { status: BranchStatus }) {
   return (
     <span className="flex shrink-0 items-center gap-1">
       {status.dirty > 0 && (
-        <SidebarMeta title={`${status.dirty} uncommitted ${status.dirty === 1 ? "file" : "files"}`}>
-          ●{status.dirty}
+        <SidebarMeta
+          title={`${status.dirty} ${status.dirty === 1 ? "file has" : "files have"} uncommitted changes`}
+          className="flex items-center gap-1"
+        >
+          <span className="size-1.5 rounded-full bg-accent-1" />
+          {status.dirty}
         </SidebarMeta>
       )}
       {status.ahead > 0 && (
@@ -603,12 +548,14 @@ function ThreadList({
           <button
             type="button"
             className={cn(
-              "h-7 w-full cursor-pointer rounded-(--radius-sm) pr-2 text-left type-small text-muted-ink hover:bg-surface-card hover:text-ink",
+              "flex h-6 w-full cursor-pointer items-center gap-1 rounded-(--radius-sm) pr-2 text-left type-caption text-muted-soft hover:bg-surface-card hover:text-ink",
               pad,
             )}
+            title="See all threads in project settings"
             onClick={onMore}
           >
-            {threads.length - THREAD_LIMIT} more…
+            {threads.length - THREAD_LIMIT} more
+            <ChevronRightIcon size={9} />
           </button>
         </li>
       )}
@@ -666,8 +613,21 @@ function NoticeCard({
   const conflicts = result?.conflicts ?? [];
   const button =
     "cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-small text-ink underline-offset-2 hover:underline";
-  return (
-    <div className="mx-2 mt-1 rounded-(--radius-sm) border border-hairline-soft bg-surface-card p-2 type-small">
+  // Conflicts need an answer, so those stay; anything else goes away on its own.
+  const sticky = conflicts.length > 0;
+  const dismiss = useRef(onDismiss);
+  dismiss.current = onDismiss;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new notice restarts the timer
+  useEffect(() => {
+    if (sticky) return;
+    const timer = setTimeout(() => dismiss.current(), error ? 10000 : 7000);
+    return () => clearTimeout(timer);
+  }, [notice, sticky, error]);
+  return createPortal(
+    <div
+      role="status"
+      className="fixed top-4 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-(--radius-sm) border border-hairline-soft bg-surface-card p-3 shadow-lg type-small animate-in fade-in slide-in-from-top-2"
+    >
       <div className="flex items-start gap-1.5">
         <p className={cn("min-w-0 flex-1 whitespace-normal", error && "text-attention")}>{error ?? result?.message}</p>
         <button
@@ -701,6 +661,7 @@ function NoticeCard({
           )}
         </div>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
