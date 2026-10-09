@@ -9,6 +9,7 @@ import { projectHandlers } from "./ipc/project-handlers";
 import { registerHandlers } from "./ipc/register";
 import { settingsHandlers } from "./ipc/settings-handlers";
 import { skillHandlers } from "./ipc/skill-handlers";
+import { terminalHandlers } from "./ipc/terminal-handlers";
 import { threadHandlers } from "./ipc/thread-handlers";
 import { usageHandlers } from "./ipc/usage-handlers";
 import { worktreeHandlers } from "./ipc/worktree-handlers";
@@ -44,6 +45,7 @@ app.whenReady().then(() => {
       ...fileHandlers(context),
       ...usageHandlers(context),
       ...worktreeHandlers(context),
+      ...terminalHandlers(context),
     },
     window.isTrustedSender,
   );
@@ -61,6 +63,7 @@ app.whenReady().then(() => {
 
 app.on("before-quit", () => {
   ctx?.threads.shutdown();
+  ctx?.terminals.shutdown();
   void ctx?.mcp.close();
 });
 

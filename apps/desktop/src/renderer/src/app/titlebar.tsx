@@ -18,11 +18,13 @@ export function Titlebar({
   threadTitle,
   showingContext = false,
   showingChanges = false,
+  toolTitle,
   showingUsage = false,
   cost,
   onShowCost,
   onCloseContext,
   onCloseChanges,
+  onCloseTool,
   onShowSidebar,
   onNewThread,
   onOpenSettings,
@@ -40,6 +42,8 @@ export function Titlebar({
   showingContext?: boolean;
   /** The code review page is open, so the breadcrumb gains a "Code Review" step. */
   showingChanges?: boolean;
+  /** The title of the tool tab in front (a terminal), which the breadcrumb names after the thread. */
+  toolTitle?: string;
   /** The usage page is open; the breadcrumb names it instead of the thread. */
   showingUsage?: boolean;
   /** What the thread has cost so far in USD; hidden when absent. */
@@ -50,11 +54,20 @@ export function Titlebar({
   onCloseContext: () => void;
   /** Leaves the code review page for its thread. */
   onCloseChanges: () => void;
+  /** Brings the conversation back to the front. */
+  onCloseTool: () => void;
   onShowSidebar: () => void;
   /** The breadcrumb's project name opens a new thread in it. */
   onNewThread: () => void;
   onOpenSettings: () => void;
 }) {
+  const subpage = showingContext
+    ? { label: "Context", close: onCloseContext }
+    : showingChanges
+      ? { label: "Code Review", close: onCloseChanges }
+      : toolTitle
+        ? { label: toolTitle, close: onCloseTool }
+        : null;
   return (
     // With the sidebar hidden, the title bar sits under the macOS window controls.
     <header className="flex h-[52px] shrink-0 items-center gap-0.5 bg-transparent px-3 transition-[padding-left] duration-(--duration-sidebar) ease-(--ease-sidebar) [-webkit-app-region:drag] darwin:group-data-[sidebar=hidden]/app:pl-20 [&_button]:[-webkit-app-region:no-drag]">
@@ -108,7 +121,7 @@ export function Titlebar({
               <BreadcrumbText>{project.name}</BreadcrumbText>
             </button>
             <BreadcrumbSeparator />
-            {showingContext || showingChanges ? (
+            {subpage ? (
               <>
                 <button
                   type="button"
@@ -116,12 +129,12 @@ export function Titlebar({
                     BREADCRUMB_ITEM,
                     "cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink",
                   )}
-                  onClick={showingContext ? onCloseContext : onCloseChanges}
+                  onClick={subpage.close}
                 >
                   <BreadcrumbText>{threadTitle ?? "New"}</BreadcrumbText>
                 </button>
                 <BreadcrumbSeparator />
-                <BreadcrumbCurrent>{showingContext ? "Context" : "Code Review"}</BreadcrumbCurrent>
+                <BreadcrumbCurrent>{subpage.label}</BreadcrumbCurrent>
               </>
             ) : (
               <BreadcrumbCurrent>{threadTitle ?? "New"}</BreadcrumbCurrent>

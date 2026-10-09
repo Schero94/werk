@@ -1,0 +1,165 @@
+import { randomUUID } from "node:crypto";
+import { accessSync, chmodSync, constants, existsSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { type IPty, spawn } from "node-pty";
+import type { TerminalSnapshot } from "../shared/types";
+
+/** What a shell printed is kept up to this many characters, so a tab shown again later has recent output. */
+const MAX_BUFFER = 256 * 1024;
+
+interface Shell {
+  id: string;
+  path: string;
+  /** Null until the tab reports its size: see `start`. */
+  pty: IPty | null;
+  /** Ended by itself; its output stays readable until it's closed. */
+  exited: boolean;
+  buffer: string;
+  /** Characters printed since the shell started; lets the renderer line a snapshot up with pushed output. */
+  end: number;
+}
+
+export interface TerminalEvents {
+  onData(id: string, data: string, end: number): void;
+  onExit(id: string, exitCode: number): void;
+}
+
+/** Interactive shells, each started in a folder and kept until it's closed or the app quits. Terminal tabs own them. */
+export class Terminals {
+  private readonly shells = new Map<string, Shell>();
+
+  constructor(private readonly events: TerminalEvents) {}
+
+  /**
+   * A login shell for `path`, by id. It actually starts on the first `resize`, once its tab knows how big it is: a
+   * shell that draws its first prompt at a guessed size and is resized straight after leaves zsh's inverted `%`
+   * (its missing-newline mark) on screen.
+   */
+  start(path: string): string {
+    if (!existsSync(path)) throw new Error(`${path} doesn't exist.`);
+    const shell: Shell = { id: randomUUID(), path, pty: null, exited: false, buffer: "", end: 0 };
+    this.shells.set(shell.id, shell);
+    return shell.id;
+  }
+
+  private spawn(shell: Shell, cols: number, rows: number): void {
+    try {
+      ensureSpawnHelper();
+      shell.pty = spawn(shellCommand(), process.platform === "win32" ? [] : ["-l"], {
+        name: "xterm-256color",
+        cols,
+        rows,
+        cwd: shell.path,
+        env: shellEnv(),
+      });
+    } catch (err) {
+      this.output(shell, `\x1b[31mCouldn't start the shell: ${(err as Error).message}\x1b[0m\r\n`);
+      shell.exited = true;
+      this.events.onExit(shell.id, -1);
+      return;
+    }
+    shell.pty.onData((data) => this.output(shell, data));
+    shell.pty.onExit(({ exitCode }) => {
+      // A shell closed on purpose is already gone; only one that ended by itself is reported.
+      if (this.shells.get(shell.id) !== shell) return;
+      shell.exited = true;
+      this.events.onExit(shell.id, exitCode);
+    });
+  }
+
+  private output(shell: Shell, data: string): void {
+    shell.buffer += data;
+    if (shell.buffer.length > MAX_BUFFER) shell.buffer = shell.buffer.slice(-MAX_BUFFER);
+    shell.end += data.length;
+    this.events.onData(shell.id, data, shell.end);
+  }
+
+  /** What a shell has printed so far, or null once it's closed. */
+  snapshot(id: string): TerminalSnapshot | null {
+    const s = this.shells.get(id);
+    return s ? { data: s.buffer, end: s.end } : null;
+  }
+
+  write(id: string, data: string): void {
+    const s = this.shells.get(id);
+    if (s && !s.exited) s.pty?.write(data);
+  }
+
+  /** Forgets what a shell printed, like iTerm's Clear Buffer, keeping only the line being typed on (the prompt). */
+  clear(id: string): void {
+    const s = this.shells.get(id);
+    if (s) s.buffer = s.buffer.slice(s.buffer.lastIndexOf("\n") + 1);
+  }
+
+  /** Tells a shell its tab's size in characters; the first call starts it. */
+  resize(id: string, cols: number, rows: number): void {
+    const s = this.shells.get(id);
+    if (!s || s.exited) return;
+    if (!s.pty) return this.spawn(s, cols, rows);
+    try {
+      s.pty.resize(cols, rows);
+    } catch {
+      // The shell exited between the call and now.
+    }
+  }
+
+  close(id: string): void {
+    const s = this.shells.get(id);
+    if (!s) return;
+    this.shells.delete(id);
+    if (!s.exited) s.pty?.kill();
+  }
+
+  shutdown(): void {
+    for (const id of [...this.shells.keys()]) this.close(id);
+  }
+}
+
+let helperChecked = false;
+
+/**
+ * node-pty starts shells on macOS through a small `spawn-helper` binary, and its prebuilt one is published without the
+ * execute bit, so every spawn fails with "posix_spawnp failed". Sets the bit once per launch, so reinstalls don't
+ * bring the problem back.
+ */
+function ensureSpawnHelper(): void {
+  if (helperChecked || process.platform === "win32") return;
+  helperChecked = true;
+  let root: string;
+  try {
+    root = dirname(createRequire(__filename).resolve("node-pty/package.json"));
+  } catch {
+    return;
+  }
+  const candidates = [
+    join(root, "build", "Release", "spawn-helper"),
+    join(root, "prebuilds", `${process.platform}-${process.arch}`, "spawn-helper"),
+  ];
+  for (const file of candidates) {
+    if (!existsSync(file)) continue;
+    try {
+      accessSync(file, constants.X_OK);
+    } catch {
+      try {
+        chmodSync(file, statSync(file).mode | 0o111);
+      } catch (err) {
+        console.error(`Couldn't make ${file} executable:`, err);
+      }
+    }
+  }
+}
+
+function shellCommand(): string {
+  if (process.platform === "win32") return process.env.COMSPEC || "powershell.exe";
+  return process.env.SHELL || "/bin/zsh";
+}
+
+/** The app's environment, minus what only makes sense to Electron itself. */
+function shellEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && !key.startsWith("ELECTRON_")) env[key] = value;
+  }
+  return { ...env, TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "Rokura" };
+}

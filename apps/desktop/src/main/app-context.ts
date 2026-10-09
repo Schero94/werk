@@ -21,6 +21,8 @@ import { MessageQueue, type OutgoingMessage } from "./message-queue";
 import { ProjectError, resolveRuntime, resolveSubagentModel } from "./runtime";
 import type { SettingsStore } from "./stores/settings-store";
 import type { WorkspaceStore } from "./stores/workspace-store";
+import { Tabs } from "./tabs";
+import { Terminals } from "./terminals";
 import { ThreadRegistry } from "./thread-registry";
 import type { MainWindow } from "./window";
 
@@ -33,6 +35,10 @@ export class AppContext {
   readonly queue: MessageQueue;
   /** One for the app, so a global server runs once for every project. */
   readonly mcp: McpService;
+  /** Shells, each owned by a terminal tab. */
+  readonly terminals: Terminals;
+  /** The tabs beside threads, per checkout. */
+  readonly tabs: Tabs;
   /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */
   readonly settingsHost: SettingsHost = {
     view: () => this.settings.toPublic(this.catalog),
@@ -96,6 +102,14 @@ export class AppContext {
         if (store.activeThreadId === threadId) this.broadcastSession();
       },
     });
+    this.terminals = new Terminals({
+      onData: (id, data, end) => window.push("terminalData", { id, data, end }),
+      onExit: (id, exitCode) => {
+        window.push("terminalExit", { id, exitCode });
+        this.tabs.terminalExited(id);
+      },
+    });
+    this.tabs = new Tabs(this.terminals, (tabs) => window.push("tabsChanged", tabs));
     this.queue = new MessageQueue({
       running: (threadId) => this.threads.running(threadId),
       start: (threadId, message) => this.startTurn(threadId, message),

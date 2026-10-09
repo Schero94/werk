@@ -48,6 +48,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       const wasActive = store.activeProjectId === id;
       for (const threadId of store.deleteProject(id)) ctx.threads.discard(threadId);
       void ctx.mcp.closeProject(id);
+      ctx.tabs.closeProject(id);
       if (wasActive) ctx.activate(store.activeProjectId, null);
       else ctx.broadcastWorkspace();
     },

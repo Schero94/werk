@@ -13,6 +13,9 @@ export { AddModelInput, CredentialInput, CredentialUpdate, ModelUpdate } from "@
 export const Id = z.string().min(1).max(200);
 const text = (max: number) => z.string().max(max);
 
+/** A checkout of a project: its main one with a null `worktreeId`, or one of its worktrees. */
+export const Place = z.strictObject({ projectId: Id, worktreeId: Id.nullable() });
+
 const isAbsolutePath = (p: string) => p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("\\\\");
 
 export const SettingsUpdate = z.strictObject({

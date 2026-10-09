@@ -116,6 +116,8 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     const w = worktree(p, worktreeId);
     assertIdle(projectId, [worktreeId]);
     const removed = await wt.removeWorktrees(w.repos, { deleteBranch: true, force: input.force });
+    // Its folders are gone, so its tabs, and the shells working there, go too.
+    ctx.tabs.closePlace({ projectId, worktreeId });
     const threads = threadsIn(projectId, worktreeId);
     const activeThread = store.activeThreadId;
     if (input.threads === "archive") {

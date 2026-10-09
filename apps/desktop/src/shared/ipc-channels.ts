@@ -54,6 +54,15 @@ export const invokeChannels = {
   findFile: "file:find",
   openFile: "file:open",
   getUsage: "usage:get",
+  getTabs: "tabs:list",
+  openTerminalTab: "tabs:open-terminal",
+  restartTab: "tabs:restart",
+  renameTab: "tabs:rename",
+  closeTab: "tabs:close",
+  terminalSnapshot: "terminal:snapshot",
+  terminalWrite: "terminal:write",
+  terminalResize: "terminal:resize",
+  terminalClear: "terminal:clear",
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */
@@ -64,4 +73,7 @@ export const pushChannels = {
   queueChanged: "session:queue-changed",
   settingsChanged: "settings:changed",
   mcpChanged: "mcp:changed",
+  terminalData: "terminal:data",
+  terminalExit: "terminal:exit",
+  tabsChanged: "tabs:changed",
 } as const;

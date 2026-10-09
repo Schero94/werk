@@ -302,3 +302,35 @@ export interface QueuedMessage {
   /** Handed to the running turn to steer it; it leaves the queue once the agent takes it in. */
   steering: boolean;
 }
+
+/**
+ * A tab beside a thread's conversation. Tabs belong to a checkout, the main one or a worktree, and every thread working
+ * there shares them. Each kind is one case of the union; a browser tab would be the next.
+ */
+export type ToolTab = TerminalTab;
+
+export interface TerminalTab {
+  kind: "terminal";
+  id: string;
+  title: string;
+  /** The project folder it started in, as the checkout has it. */
+  folder: { name: string; path: string };
+  /** The shell's id, for its output and input. A restart gives the tab a new one. */
+  terminalId: string;
+  /** The shell ended by itself; its output stays until the tab is restarted or closed. */
+  exited: boolean;
+}
+
+/** The tabs of one checkout: a project's main checkout (`worktreeId` null) or one of its worktrees. */
+export interface PlaceTabs {
+  projectId: string;
+  worktreeId: string | null;
+  tabs: ToolTab[];
+}
+
+/** What a shell has printed so far. */
+export interface TerminalSnapshot {
+  data: string;
+  /** Characters printed since it started; output pushed with a larger `end` came after this snapshot. */
+  end: number;
+}

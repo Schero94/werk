@@ -1,6 +1,6 @@
 import type { Project } from "@shared/types";
 import { CircleAlertIcon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PaperclipIcon } from "@/components/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -31,9 +31,11 @@ import { McpIconsContext, useMcpIcons } from "@/features/mcp";
 import { ProjectPage, type ProjectTabId } from "@/features/projects";
 import { SettingsPage, type SettingsTabId } from "@/features/settings";
 import { Sidebar, useSidebarOpen } from "@/features/sidebar";
+import { TabStrip, ToolView, usePlaceTabs } from "@/features/tabs";
 import { TranscriptView } from "@/features/transcript";
 import { UsageCard, UsagePage, useUsage } from "@/features/usage";
 import { totalCost } from "@/lib/cost";
+import { cn } from "@/lib/utils";
 import { Titlebar } from "./titlebar";
 import { useAppState } from "./use-app-state";
 import { useProjectEditor } from "./use-project-editor";
@@ -52,9 +54,12 @@ export function App() {
   const [editor, setEditor] = useProjectEditor();
   const [contextOpen, setContextOpen] = useState(false);
   const [showChanges, setShowChangesState] = useState(() => localStorage.getItem(CHANGES_KEY) === "1");
+  // Code review and context are pages of the conversation, so opening one brings its tab to the front.
   const setShowChanges = (open: boolean) => {
-    if (open) localStorage.setItem(CHANGES_KEY, "1");
-    else localStorage.removeItem(CHANGES_KEY);
+    if (open) {
+      setActiveTabId(null);
+      localStorage.setItem(CHANGES_KEY, "1");
+    } else localStorage.removeItem(CHANGES_KEY);
     setShowChangesState(open);
   };
   const [review, setReview] = useState<ReviewComment[]>([]);
@@ -68,11 +73,17 @@ export function App() {
   const [showContext, setShowContextState] = useState(() => localStorage.getItem(CONTEXT_KEY) === "1");
   // Remembered so a refresh stays on the context page, like the project pages.
   const setShowContext = (open: boolean) => {
-    if (open) localStorage.setItem(CONTEXT_KEY, "1");
-    else localStorage.removeItem(CONTEXT_KEY);
+    if (open) {
+      setActiveTabId(null);
+      localStorage.setItem(CONTEXT_KEY, "1");
+    } else localStorage.removeItem(CONTEXT_KEY);
     setShowContextState(open);
   };
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
+  // The tab in front: a tool tab of the thread's checkout, or null for the conversation.
+  const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  // The tool tab last in front, which Ctrl+` returns to.
+  const lastToolTab = useRef<string | null>(null);
   const attachments = useAttachments();
   const drop = useFileDrop(attachments.add);
 
@@ -100,6 +111,7 @@ export function App() {
       setShowUsage(false);
       setShowContext(false);
       setShowChanges(false);
+      setActiveTabId(null);
       setReview([]);
       setViewed(new Set());
       setEditor(undefined);
@@ -132,6 +144,26 @@ export function App() {
     if (!workspace.projects.some((p) => p.id === editor.projectId)) setEditor(undefined);
   }, [workspace, editor, setEditor]);
 
+  // Tool tabs belong to the checkout the thread works in: its worktree, or the main checkout.
+  const placeWorktreeId = session?.threadId
+    ? (workspace?.threads.find((t) => t.id === session.threadId)?.worktreeId ?? null)
+    : (workspace?.activeWorktreeId ?? null);
+  const toolTabs = usePlaceTabs(session?.projectId ?? null, placeWorktreeId);
+
+  // Ctrl+` flips between the conversation and a terminal, as in most editors. Capture phase, so it works while a
+  // terminal has focus and the shell never sees it.
+  const toggleTerminal = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.metaKey || e.altKey || e.code !== "Backquote") return;
+      e.preventDefault();
+      e.stopPropagation();
+      toggleTerminal.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
   if (!settings || !workspace || !session) return null;
 
   const editingProject: Project | null | undefined = !editor
@@ -155,9 +187,14 @@ export function App() {
     !showSettings &&
     !showingUsage &&
     editingProject === undefined;
+  // Tabs sit over the thread; settings, usage and project editing cover them like everything else.
+  const showingThreadArea = Boolean(project) && !showSettings && !showingUsage && editingProject === undefined;
+  const activeTool = toolTabs.find((t) => t.id === activeTabId);
+  const showingTool = showingThreadArea && Boolean(activeTool);
+  const showingTabs = showingThreadArea && toolTabs.length > 0;
   const showingProjectPage =
     editingProject !== undefined || showSettings || showingUsage || showingContextPage || showingChanges;
-  const canAttach = ready && !showingProjectPage;
+  const canAttach = ready && !showingProjectPage && !showingTool;
   // Settings overlays the current view, so closing it returns to where the user was.
   const openSettings = () => {
     setShowUsage(false);
@@ -178,6 +215,42 @@ export function App() {
   };
   const editProject = () => project && openProject(project);
   const hasItems = transcript.items.length > 0;
+  const worktreeId = placeWorktreeId;
+  const place = project ? { projectId: project.id, worktreeId } : null;
+
+  const selectTab = (id: string | null) => {
+    if (id) lastToolTab.current = id;
+    setActiveTabId(id);
+  };
+  const openTerminalTab = async (folderIndex?: number) => {
+    if (!place) return;
+    try {
+      selectTab((await window.rokura.openTerminalTab(place, folderIndex)).id);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+  /** The terminal last in front, or the first one, or a new one when the checkout has none. */
+  const showTerminal = () => {
+    const terminals = toolTabs.filter((t) => t.kind === "terminal");
+    const tab = terminals.find((t) => t.id === lastToolTab.current) ?? terminals[0];
+    if (tab) selectTab(tab.id);
+    else void openTerminalTab();
+  };
+  toggleTerminal.current = () => {
+    if (!showingThreadArea) return;
+    if (showingTool) selectTab(null);
+    else showTerminal();
+  };
+  const closeTab = (id: string) => {
+    if (!place) return;
+    // The neighbour to the left takes its place, or the conversation when it was the first.
+    if (id === activeTabId) {
+      const i = toolTabs.findIndex((t) => t.id === id);
+      selectTab(toolTabs[i - 1]?.id ?? null);
+    }
+    void window.rokura.closeTab(place, id).catch((err: unknown) => console.error(err));
+  };
 
   const composer = (docked: boolean) => (
     <Composer
@@ -231,10 +304,7 @@ export function App() {
       }
       right={
         <>
-          <BranchLabel
-            project={project}
-            worktreeId={session.threadId ? (thread?.worktreeId ?? null) : workspace.activeWorktreeId}
-          />
+          <BranchLabel project={project} worktreeId={worktreeId} onOpenTerminal={showTerminal} />
           {session.contextWindow ? (
             <ContextToggle
               contextTokens={transcript.contextTokens}
@@ -340,8 +410,9 @@ export function App() {
           projectSettings={editingProject ?? undefined}
           project={project}
           threadTitle={thread?.title}
-          showingContext={showingContextPage}
-          showingChanges={showingChanges}
+          showingContext={showingContextPage && !showingTool}
+          showingChanges={showingChanges && !showingTool}
+          toolTitle={showingTool ? activeTool?.title : undefined}
           showingUsage={showingUsage}
           cost={
             !showSettings && !showingUsage && !editingProject && session.pricing && transcript.steps.length > 0
@@ -354,118 +425,148 @@ export function App() {
           }}
           onCloseContext={() => setShowContext(false)}
           onCloseChanges={() => setShowChanges(false)}
+          onCloseTool={() => selectTab(null)}
           onShowSidebar={toggleSidebar}
           onNewThread={newThread}
           onOpenSettings={openSettings}
         />
 
-        <main className="flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-          {showSettings ? (
-            <SettingsPage
-              settings={settings}
-              tab={settingsTab}
-              onClose={() => setShowSettings(false)}
-              onSave={async (update) => {
-                setSettings(await window.rokura.updateSettings(update));
-              }}
-              onCredentials={{
-                add: async (input) => void setSettings(await window.rokura.addCredential(input)),
-                update: async (id, update) => void setSettings(await window.rokura.updateCredential(id, update)),
-                remove: async (id) => void setSettings(await window.rokura.removeCredential(id)),
-              }}
-              onModels={{
-                add: async (inputs) => void setSettings(await window.rokura.addModels(inputs)),
-                update: async (id, update) => void setSettings(await window.rokura.updateModel(id, update)),
-                remove: async (id) => void setSettings(await window.rokura.removeModel(id)),
-              }}
-            />
-          ) : showingUsage ? (
-            <UsagePage
-              entries={usage.entries}
-              error={usage.error}
-              workspace={workspace}
-              onOpenThread={(id) => {
-                setShowUsage(false);
-                void window.rokura.openThread(id);
-              }}
-            />
-          ) : showingChanges ? (
-            <ChangesPage
-              diffs={diffs}
-              changes={changes}
-              comments={review}
-              viewed={viewed}
-              onToggleViewed={toggleViewed}
-              running={transcript.running}
-              git={git}
-              onAskAgent={({ text, intent }) => {
-                void send(text, [], intent);
-                setShowChanges(false);
-              }}
-              onComments={setReview}
-              onSend={(summary) => {
-                void send(formatReview(review, summary), []);
-                setReview([]);
-                setShowChanges(false);
-              }}
-            />
-          ) : showingContextPage ? (
-            <ContextPage
-              context={threadContext.context}
-              error={threadContext.error}
-              turn={threadContext.turns[threadContext.selected]}
-              usageIndex={
-                // Usage is recorded per started turn; align from the end in case early turns predate it.
-                threadContext.selected + ((threadContext.context?.usage.length ?? 0) - threadContext.turns.length)
-              }
-            />
-          ) : showingProjectPage ? (
-            <ProjectPage
-              key={editingProject?.id ?? "new"}
-              project={editingProject ?? undefined}
-              threads={editingProject ? workspace.threads.filter((t) => t.projectId === editingProject.id) : []}
-              tab={projectTab}
-              onClose={closeProject}
-            />
-          ) : !project ? (
-            <Welcome onCreateProject={() => openProject(null)} />
-          ) : session.error && !hasItems ? (
-            <StartError
-              error={session.error}
-              source={session.errorSource}
-              onOpenSettings={openSettings}
-              onEditProject={editProject}
-            />
-          ) : !hasItems ? (
-            <NewThread project={project} worktreeId={workspace.activeWorktreeId} composer={composer(false)} />
-          ) : (
-            <McpIconsContext.Provider value={mcpIcons}>
-              <TranscriptView
-                items={transcript.items}
-                running={transcript.running}
-                pricing={session.pricing}
-                onShowCost={(turnsAfter) => {
-                  threadContext.selectFromEnd(turnsAfter);
-                  setShowContext(true);
-                }}
-                onFork={session.threadId ? (turns) => void fork(turns) : undefined}
-                onResume={() => void send(RESUME_MESSAGE, [], { kind: "resume" })}
-                onAnswer={answer}
-              />
-            </McpIconsContext.Provider>
-          )}
-        </main>
-
-        {!showingProjectPage && project && session.error && hasItems && (
-          <ComposerDock>
-            <Alert variant="destructive">
-              <CircleAlertIcon />
-              <AlertDescription>{session.error}</AlertDescription>
-            </Alert>
-          </ComposerDock>
+        {showingTabs && place && (
+          <TabStrip
+            threadTitle={thread?.title ?? "New thread"}
+            tabs={toolTabs}
+            activeId={showingTool ? (activeTool?.id ?? null) : null}
+            folders={project?.artifacts.filter((a) => a.kind === "folder").map((a) => a.name) ?? []}
+            onSelect={selectTab}
+            onNewTerminal={(i) => void openTerminalTab(i)}
+            onRename={(id, title) =>
+              void window.rokura.renameTab(place, id, title).catch((err: unknown) => console.error(err))
+            }
+            onClose={closeTab}
+          />
         )}
 
-        {!showingProjectPage && project && !session.error && hasItems && composer(true)}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {/* The conversation stays laid out under a tool tab, so it comes back exactly where it was. */}
+          <div className={cn("flex min-h-0 flex-1 flex-col", showingTool && "invisible")} inert={showingTool}>
+            <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+              {showSettings ? (
+                <SettingsPage
+                  settings={settings}
+                  tab={settingsTab}
+                  onClose={() => setShowSettings(false)}
+                  onSave={async (update) => {
+                    setSettings(await window.rokura.updateSettings(update));
+                  }}
+                  onCredentials={{
+                    add: async (input) => void setSettings(await window.rokura.addCredential(input)),
+                    update: async (id, update) => void setSettings(await window.rokura.updateCredential(id, update)),
+                    remove: async (id) => void setSettings(await window.rokura.removeCredential(id)),
+                  }}
+                  onModels={{
+                    add: async (inputs) => void setSettings(await window.rokura.addModels(inputs)),
+                    update: async (id, update) => void setSettings(await window.rokura.updateModel(id, update)),
+                    remove: async (id) => void setSettings(await window.rokura.removeModel(id)),
+                  }}
+                />
+              ) : showingUsage ? (
+                <UsagePage
+                  entries={usage.entries}
+                  error={usage.error}
+                  workspace={workspace}
+                  onOpenThread={(id) => {
+                    setShowUsage(false);
+                    void window.rokura.openThread(id);
+                  }}
+                />
+              ) : showingChanges ? (
+                <ChangesPage
+                  diffs={diffs}
+                  changes={changes}
+                  comments={review}
+                  viewed={viewed}
+                  onToggleViewed={toggleViewed}
+                  running={transcript.running}
+                  git={git}
+                  onAskAgent={({ text, intent }) => {
+                    void send(text, [], intent);
+                    setShowChanges(false);
+                  }}
+                  onComments={setReview}
+                  onSend={(summary) => {
+                    void send(formatReview(review, summary), []);
+                    setReview([]);
+                    setShowChanges(false);
+                  }}
+                />
+              ) : showingContextPage ? (
+                <ContextPage
+                  context={threadContext.context}
+                  error={threadContext.error}
+                  turn={threadContext.turns[threadContext.selected]}
+                  usageIndex={
+                    // Usage is recorded per started turn; align from the end in case early turns predate it.
+                    threadContext.selected + ((threadContext.context?.usage.length ?? 0) - threadContext.turns.length)
+                  }
+                />
+              ) : showingProjectPage ? (
+                <ProjectPage
+                  key={editingProject?.id ?? "new"}
+                  project={editingProject ?? undefined}
+                  threads={editingProject ? workspace.threads.filter((t) => t.projectId === editingProject.id) : []}
+                  tab={projectTab}
+                  onClose={closeProject}
+                />
+              ) : !project ? (
+                <Welcome onCreateProject={() => openProject(null)} />
+              ) : session.error && !hasItems ? (
+                <StartError
+                  error={session.error}
+                  source={session.errorSource}
+                  onOpenSettings={openSettings}
+                  onEditProject={editProject}
+                />
+              ) : !hasItems ? (
+                <NewThread project={project} worktreeId={workspace.activeWorktreeId} composer={composer(false)} />
+              ) : (
+                <McpIconsContext.Provider value={mcpIcons}>
+                  <TranscriptView
+                    items={transcript.items}
+                    running={transcript.running}
+                    pricing={session.pricing}
+                    onShowCost={(turnsAfter) => {
+                      threadContext.selectFromEnd(turnsAfter);
+                      setShowContext(true);
+                    }}
+                    onFork={session.threadId ? (turns) => void fork(turns) : undefined}
+                    onResume={() => void send(RESUME_MESSAGE, [], { kind: "resume" })}
+                    onAnswer={answer}
+                  />
+                </McpIconsContext.Provider>
+              )}
+            </main>
+
+            {!showingProjectPage && project && session.error && hasItems && (
+              <ComposerDock>
+                <Alert variant="destructive">
+                  <CircleAlertIcon />
+                  <AlertDescription>{session.error}</AlertDescription>
+                </Alert>
+              </ComposerDock>
+            )}
+
+            {!showingProjectPage && project && !session.error && hasItems && composer(true)}
+          </div>
+
+          {project && place && toolTabs.length > 0 && (
+            <ToolView
+              tabs={toolTabs}
+              activeId={activeTool?.id ?? null}
+              className={cn("absolute inset-0", !showingTool && "hidden")}
+              onRestart={(id) => void window.rokura.restartTab(place, id).catch((err: unknown) => console.error(err))}
+            />
+          )}
+        </div>
       </div>
     </div>
   );
