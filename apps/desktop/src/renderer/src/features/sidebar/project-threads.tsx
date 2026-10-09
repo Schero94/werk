@@ -41,8 +41,10 @@ const cleanError = (err: unknown) =>
 interface Notice {
   result?: WorktreeResult;
   error?: string;
-  /** Where to send the agent to resolve conflicts. */
+  /** The worktree the action was on; where the agent is sent to resolve conflicts, unless they are in the main checkout. */
   worktreeId?: string | null;
+  /** The conflicts are in the main checkout, as after a merge into the default branch. */
+  inMain?: boolean;
 }
 
 /**
@@ -86,11 +88,11 @@ export function ProjectThreads({
   /** Groups whose branch just changed, highlighted for a moment so the user sees what is current now. */
   const [flash, setFlash] = useState<string[]>([]);
 
-  const run = async (fn: () => Promise<WorktreeResult>, worktreeId: string | null = null) => {
+  const run = async (fn: () => Promise<WorktreeResult>, worktreeId: string | null = null, inMain = false) => {
     setBusy(true);
     try {
       const result = await fn();
-      setNotice({ result, worktreeId });
+      setNotice({ result, worktreeId, inMain });
       if (result.undo?.kind === "swap") {
         setFlash(["current", result.undo.worktreeId]);
         setTimeout(() => setFlash([]), 2500);
@@ -125,12 +127,13 @@ export function ProjectThreads({
   const currentThreads = threads.filter((t) => t.worktreeId === null);
   const branchLabel = status?.branch ?? "detached HEAD";
 
-  const askAgent = async (worktreeId: string) => {
+  /** Opens a thread where the conflicts are (a worktree, or the current branch with null) and asks the agent to fix them. */
+  const askAgent = async (worktreeId: string | null) => {
     const latest = threads.find((t) => t.worktreeId === worktreeId);
     if (latest) await window.rokura.openThread(latest.id);
-    else await window.rokura.newThread(project.id, worktreeId);
+    else await window.rokura.newThread(project.id, worktreeId ?? undefined);
     await window.rokura.sendMessage({
-      text: "Updating this branch from its base hit merge conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.",
+      text: "A merge here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.",
       attachments: [],
     });
     setNotice(null);
@@ -278,7 +281,29 @@ export function ProjectThreads({
                 }
               : undefined
           }
-          onResolve={notice.worktreeId ? () => void askAgent(notice.worktreeId!) : undefined}
+          onResolve={
+            notice.inMain || notice.worktreeId
+              ? () => void askAgent(notice.inMain ? null : (notice.worktreeId ?? null))
+              : undefined
+          }
+          onFix={
+            notice.result?.blocked && notice.worktreeId
+              ? () => {
+                  const blocked = notice.result?.blocked;
+                  const id = notice.worktreeId;
+                  if (!blocked || !id) return;
+                  void run(
+                    () =>
+                      window.rokura.mergeWorktree(project.id, id, {
+                        commit: blocked.commit,
+                        switchMain: blocked.switchTo !== null,
+                      }),
+                    id,
+                    true,
+                  );
+                }
+              : undefined
+          }
         />
       )}
     </div>
@@ -299,7 +324,7 @@ function worktreeMenu({
   base: string | null;
   busy: boolean;
   ws: BranchStatus | undefined;
-  run: (fn: () => Promise<WorktreeResult>, worktreeId?: string | null) => Promise<void>;
+  run: (fn: () => Promise<WorktreeResult>, worktreeId?: string | null, inMain?: boolean) => Promise<void>;
   own: ThreadSummary[];
 }) {
   const branch = worktree.repos.map((r) => r.branch).join(", ");
@@ -336,7 +361,11 @@ function worktreeMenu({
         disabled={!usable || (!!base && ws?.ahead === 0)}
         onClick={() => {
           if (!confirm(`Merge ${branch} into the default branch?\nThe merge happens in the main checkout.`)) return;
-          void run(() => window.rokura.mergeWorktree(project.id, worktree.id), worktree.id);
+          void run(
+            () => window.rokura.mergeWorktree(project.id, worktree.id, { commit: false, switchMain: false }),
+            worktree.id,
+            true,
+          );
         }}
       >
         <GitMergeIcon size={13} />
@@ -616,18 +645,30 @@ function NoticeCard({
   onDismiss,
   onUndo,
   onResolve,
+  onFix,
 }: {
   notice: Notice;
   onDismiss: () => void;
   onUndo?: () => void;
   onResolve?: () => void;
+  /** Agrees to what a blocked merge needs, e.g. committing first, and runs it again. */
+  onFix?: () => void;
 }) {
   const { result, error } = notice;
+  const blocked = result?.blocked ?? null;
   const conflicts = result?.conflicts ?? [];
+  const warn = Boolean(error) || blocked !== null;
+  const fixLabel = blocked
+    ? [blocked.commit && "commit", blocked.switchTo && `switch to ${blocked.switchTo}`, "merge"]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/, merge$/, " and merge")
+        .replace(/^./, (c) => c.toUpperCase())
+    : "";
   const buttonClass =
     "cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface/70 px-2.5 py-1 type-small text-ink transition-colors hover:bg-surface";
   // Conflicts need an answer, so those stay; anything else lingers a while, and holds still while the pointer is on it.
-  const sticky = conflicts.length > 0;
+  const sticky = conflicts.length > 0 || blocked !== null;
   const duration = error ? 14000 : 9000;
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
@@ -656,9 +697,11 @@ function NoticeCard({
   }, [notice, sticky, duration, start]);
   // The first sentence is the headline; whatever follows it is detail.
   const text = error ?? result?.message ?? "";
-  const cut = error ? -1 : text.indexOf(". ");
-  const headline = cut > 0 ? text.slice(0, cut + 1) : text;
-  const detail = cut > 0 ? text.slice(cut + 2) : "";
+  // A blocked merge reads "Can't merge yet: <reason>."; the part before the colon is the headline.
+  const colon = blocked ? text.indexOf(": ") : -1;
+  const cut = error ? -1 : colon > 0 ? colon : text.indexOf(". ");
+  const headline = colon > 0 ? `${text.slice(0, colon)}.` : cut > 0 ? text.slice(0, cut + 1) : text;
+  const detail = cut > 0 ? text.slice(cut + 2).replace(/^./, (c) => c.toUpperCase()) : "";
   return createPortal(
     <div
       role="status"
@@ -670,13 +713,13 @@ function NoticeCard({
         <span
           className={cn(
             "mt-px flex size-5 shrink-0 items-center justify-center rounded-full text-surface",
-            error ? "bg-attention" : "bg-ink",
+            warn ? "bg-attention" : "bg-ink",
           )}
         >
-          {error ? <AlertIcon size={12} /> : <CheckIcon size={12} />}
+          {warn ? <AlertIcon size={12} /> : <CheckIcon size={12} />}
         </span>
         <div className="min-w-0 flex-1 space-y-0.5">
-          <p className={cn("whitespace-normal font-medium text-ink", error && "text-attention")}>{headline}</p>
+          <p className="whitespace-normal font-medium text-ink">{headline}</p>
           {detail && <p className="whitespace-normal text-muted-ink">{detail}</p>}
           {result?.warnings.map((w) => (
             <p key={w} className="whitespace-normal text-muted-ink">
@@ -685,6 +728,13 @@ function NoticeCard({
           ))}
           {conflicts.length > 0 && (
             <p className="whitespace-normal text-muted-ink">Conflicts: {conflicts.join(", ")}</p>
+          )}
+          {blocked && onFix && (
+            <div className="pt-1.5">
+              <button type="button" className={buttonClass} onClick={onFix}>
+                {fixLabel}
+              </button>
+            </div>
           )}
           {conflicts.length > 0 && onResolve && (
             <div className="pt-1.5">
