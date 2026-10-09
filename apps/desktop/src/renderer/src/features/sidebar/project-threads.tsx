@@ -7,7 +7,7 @@ import type {
   WorktreeResult,
   WorktreeStatus,
 } from "@shared/types";
-import { ArrowLeftRightIcon, GitBranchIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { ArrowLeftRightIcon, GitBranchIcon, GitForkIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRightIcon, MoreIcon, PlusIcon, TrashIcon } from "@/components/icons";
@@ -140,7 +140,6 @@ export function ProjectThreads({
         title={`Current branch · ${branchLabel}`}
         label={branchLabel}
         kind="current"
-        isDefault={!!status?.defaultBranch && status.branch === status.defaultBranch}
         highlight={flash.includes("current")}
         status={status?.current}
         menu={
@@ -192,7 +191,6 @@ export function ProjectThreads({
             title={`Worktree · ${repo?.branch}${base ? ` (based on ${base})` : ""}`}
             label={repo?.branch ?? "worktree"}
             kind="worktree"
-            isDefault={!!status?.defaultBranch && repo?.branch === status.defaultBranch}
             highlight={flash.includes(w.id)}
             status={ws}
             problem={w.problem}
@@ -365,7 +363,6 @@ function GroupHeader({
   title,
   label,
   kind,
-  isDefault,
   highlight,
   status,
   problem,
@@ -379,7 +376,6 @@ function GroupHeader({
   label: string;
   kind: "current" | "worktree";
   /** The group holds the repository's default branch. */
-  isDefault: boolean;
   highlight?: boolean;
   status?: BranchStatus;
   problem?: string | null;
@@ -408,24 +404,17 @@ function GroupHeader({
               open && "rotate-90",
             )}
           />
-          <GitBranchIcon size={12} className="shrink-0" />
+          {kind === "worktree" ? (
+            <GitForkIcon size={12} className="shrink-0" />
+          ) : (
+            <span
+              title="Current branch: checked out in your main folder, where you run the app"
+              className="flex shrink-0 rounded-(--radius-xs) bg-[#8b6fe0] p-1 text-white"
+            >
+              <GitBranchIcon size={12} />
+            </span>
+          )}
           <SidebarLabel className={cn("flex-initial", kind === "current" && "font-medium")}>{label}</SidebarLabel>
-          {kind === "current" && (
-            <SidebarMeta
-              title="Checked out in your main folder, where you run the app"
-              className="rounded-full bg-[#c4b5fd] px-1.5 py-px text-[10px]! text-[#3b2a7a]"
-            >
-              current
-            </SidebarMeta>
-          )}
-          {isDefault && (
-            <SidebarMeta
-              title="The repository's default branch"
-              className="rounded-full bg-hairline-soft px-1.5 py-px text-[10px]!"
-            >
-              default
-            </SidebarMeta>
-          )}
           <span className="flex-1" />
           {problem ? (
             <SidebarMeta title={problem} className="text-attention">
