@@ -78,12 +78,18 @@ export function ProjectThreads({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [naming, setNaming] = useState(false);
+  /** Groups whose branch just changed, highlighted for a moment so the user sees what is current now. */
+  const [flash, setFlash] = useState<string[]>([]);
 
   const run = async (fn: () => Promise<WorktreeResult>, worktreeId: string | null = null) => {
     setBusy(true);
     try {
       const result = await fn();
       setNotice({ result, worktreeId });
+      if (result.undo?.kind === "swap") {
+        setFlash(["current", result.undo.worktreeId]);
+        setTimeout(() => setFlash([]), 2500);
+      }
     } catch (err) {
       setNotice({ error: cleanError(err) });
     } finally {
@@ -134,6 +140,7 @@ export function ProjectThreads({
         title={`Current branch · ${branchLabel}`}
         label={branchLabel}
         kind="current"
+        highlight={flash.includes("current")}
         status={status?.current}
         menu={
           <>
@@ -184,6 +191,7 @@ export function ProjectThreads({
             title={`Worktree · ${repo?.branch}${base ? ` (based on ${base})` : ""}`}
             label={repo?.branch ?? "worktree"}
             kind="worktree"
+            highlight={flash.includes(w.id)}
             status={ws}
             problem={w.problem}
             menu={worktreeMenu({ project, worktree: w, base, busy, ws, run, own })}
@@ -232,6 +240,14 @@ export function ProjectThreads({
         <NoticeCard
           notice={notice}
           onDismiss={() => setNotice(null)}
+          onUndo={
+            notice.result?.undo
+              ? () => {
+                  const undo = notice.result!.undo!;
+                  void run(() => window.rokura.swapWorktree(project.id, undo.worktreeId));
+                }
+              : undefined
+          }
           onResolve={notice.worktreeId ? () => void askAgent(notice.worktreeId!) : undefined}
         />
       )}
@@ -271,15 +287,12 @@ function worktreeMenu({
       <DropdownMenuItem
         disabled={!usable}
         onClick={() => {
-          const dirty = ws?.dirty ?? 0;
           const text = [
-            `Set ${branch} as the current branch?`,
-            dirty ? `Its ${dirty} uncommitted ${dirty === 1 ? "change" : "changes"} come along.` : "",
-            "Uncommitted changes in the main checkout are stashed first. The worktree is removed.",
-          ]
-            .filter(Boolean)
-            .join("\n");
-          if (confirm(text)) void run(() => window.rokura.moveToCurrent(project.id, worktree.id));
+            `Swap ${branch} with the current branch?`,
+            `The main checkout (where you run the app) gets ${branch}; the worktree gets the branch that is there now.`,
+            "Uncommitted changes stay with their branch, and threads follow it. Swap again to flip back.",
+          ].join("\n");
+          if (confirm(text)) void run(() => window.rokura.swapWorktree(project.id, worktree.id));
         }}
       >
         <ArrowLeftRightIcon size={13} />
@@ -350,6 +363,7 @@ function GroupHeader({
   title,
   label,
   kind,
+  highlight,
   status,
   problem,
   menu,
@@ -361,6 +375,7 @@ function GroupHeader({
   title: string;
   label: string;
   kind: "current" | "worktree";
+  highlight?: boolean;
   status?: BranchStatus;
   problem?: string | null;
   menu: React.ReactNode;
@@ -368,7 +383,12 @@ function GroupHeader({
 }) {
   const open = !collapsed.has(groupKey);
   return (
-    <div className="rounded-(--radius-sm)">
+    <div
+      className={cn(
+        "rounded-(--radius-sm) transition-colors duration-500",
+        highlight && "bg-hairline-soft ring-1 ring-focus-ring",
+      )}
+    >
       <SidebarRow>
         <SidebarRowMain
           className={cn("pl-[17px]", kind === "current" ? "text-ink" : "text-muted-ink")}
@@ -549,10 +569,12 @@ function NameWorktree({ onCreate, onCancel }: { onCreate: (branch: string) => vo
 function NoticeCard({
   notice,
   onDismiss,
+  onUndo,
   onResolve,
 }: {
   notice: Notice;
   onDismiss: () => void;
+  onUndo?: () => void;
   onResolve?: () => void;
 }) {
   const { result, error } = notice;
@@ -593,8 +615,13 @@ function NoticeCard({
       {conflicts.length > 0 && (
         <p className="mt-1 whitespace-normal text-muted-ink">Conflicts: {conflicts.join(", ")}</p>
       )}
-      {conflicts.length > 0 && onResolve && (
+      {(onUndo || (conflicts.length > 0 && onResolve)) && (
         <div className="mt-1 flex gap-1">
+          {onUndo && (
+            <button type="button" className={button} onClick={onUndo}>
+              Undo
+            </button>
+          )}
           {conflicts.length > 0 && onResolve && (
             <button type="button" className={button} onClick={onResolve}>
               Ask the agent to resolve

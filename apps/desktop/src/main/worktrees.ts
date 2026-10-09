@@ -20,7 +20,7 @@ import {
 } from "./git";
 
 /**
- * Worktrees: creating, bringing back to the current branch, updating and removing them. A branch can only be
+ * Worktrees: creating, swapping with the current branch, updating, landing and removing them. A branch can only be
  * checked out in one place. Every step that can fail undoes what it did, and a stash is only dropped once it has
  * applied.
  */
@@ -59,7 +59,7 @@ export async function createWorktrees(
       if (await branchExists(root, branch)) throw new Error(`${name(root)} already has a branch called ${branch}.`);
       const path = join(dir, uniqueName(name(root), used));
       await addWorktree(root, path, branch, base);
-      done.push({ repoRoot: root, path, branch, baseBranch: base });
+      done.push({ repoRoot: root, path, branch, baseBranch: base, returnBranch: null });
     }
     return done;
   } catch (err) {
@@ -156,51 +156,53 @@ export async function branchStatus(repos: WorktreeRepo[]): Promise<BranchStatus>
   return status;
 }
 
-/** Brings each worktree's branch back into its main checkout and removes the worktree. */
-export async function bringBackWorktrees(repos: WorktreeRepo[]): Promise<Report> {
+/**
+ * Trades places: each repository's main checkout takes the worktree's branch, and the worktree takes the branch the
+ * main checkout was on. Uncommitted work stays with its branch. It is its own inverse, so doing it again swaps back.
+ */
+export async function swapWorktrees(repos: WorktreeRepo[]): Promise<{ repos: WorktreeRepo[] } & Report> {
   const report: Report = { warnings: [], conflicts: [] };
-  const was: Record<string, string | null> = {};
-  const done: WorktreeRepo[] = [];
+  const done: { was: WorktreeRepo; now: WorktreeRepo }[] = [];
   try {
     for (const r of repos) {
-      was[r.repoRoot] = await currentBranch(r.repoRoot);
-      await bringBackRepo(r, report);
-      done.push(r);
+      if (!existsSync(r.path)) {
+        throw new Error(`${name(r.repoRoot)}'s worktree folder is missing, so there is nothing to swap with.`);
+      }
+      const main = await currentBranch(r.repoRoot);
+      if (!main) throw new Error(`${name(r.repoRoot)} isn't on a branch (detached HEAD), so it can't be swapped.`);
+      await swapRepo(r, main, r.branch, report);
+      done.push({ was: r, now: { ...r, branch: main, baseBranch: r.baseBranch === main ? null : r.baseBranch } });
     }
   } catch (err) {
-    // Best effort: put the repositories already brought back on their old branch and recreate their worktrees.
-    for (const r of done) {
-      await checkout(r.repoRoot, was[r.repoRoot] ?? null).catch(() => undefined);
-      await addWorktree(r.repoRoot, r.path, r.branch).catch(() => undefined);
+    // The main checkout now has what the worktree had; swapping the same pair again puts each branch back.
+    for (const { was, now } of done.reverse()) {
+      await swapRepo(now, was.branch, now.branch, { warnings: [], conflicts: [] }).catch(() => undefined);
     }
     throw err;
   }
-  return report;
+  return { repos: done.map((d) => d.now), ...report };
 }
 
-async function bringBackRepo(r: WorktreeRepo, report: Report): Promise<void> {
-  const label = `${name(r.repoRoot)}'s ${r.branch}`;
-  const present = existsSync(r.path);
-  const worktreeStash =
-    present && (await changedFiles(r.path)).length ? await stash(r.path, `rokura: moving ${r.branch} back`) : null;
+/** Puts `incoming` in the main checkout and `outgoing`, which the main checkout has now, in the worktree. */
+async function swapRepo(r: WorktreeRepo, outgoing: string, incoming: string, report: Report): Promise<void> {
+  const none: Report = { warnings: [], conflicts: [] };
   const mainStash = (await changedFiles(r.repoRoot)).length
-    ? await stash(r.repoRoot, `rokura: before bringing ${r.branch} back`)
+    ? await stash(r.repoRoot, `rokura: swapping ${outgoing}`)
     : null;
-  if (mainStash) {
-    report.warnings.push(
-      `The main checkout of ${name(r.repoRoot)} had uncommitted changes. They are kept in the stash list, not applied to ${r.branch}.`,
-    );
-  }
-  let removed = false;
+  const wtStash = (await changedFiles(r.path)).length ? await stash(r.path, `rokura: swapping ${incoming}`) : null;
   try {
-    await removeWorktree(r.repoRoot, r.path);
-    removed = true;
-    await checkout(r.repoRoot, r.branch);
+    // A branch is only free once nothing has it checked out, so the worktree lets go first.
+    await checkout(r.path, null);
+    await checkout(r.repoRoot, incoming);
+    await checkout(r.path, outgoing);
   } catch (err) {
-    if (removed) await addWorktree(r.repoRoot, r.path, r.branch).catch(() => undefined);
-    if (worktreeStash) await restore(existsSync(r.path) ? r.path : r.repoRoot, worktreeStash, label, report);
-    await restore(r.repoRoot, mainStash, "The main checkout's changes", { warnings: [], conflicts: [] });
+    await checkout(r.path, null).catch(() => undefined);
+    await checkout(r.repoRoot, outgoing).catch(() => undefined);
+    await checkout(r.path, incoming).catch(() => undefined);
+    await restore(r.repoRoot, mainStash, "The main checkout's changes", none);
+    await restore(r.path, wtStash, "The worktree's changes", none);
     throw err;
   }
-  await restore(r.repoRoot, worktreeStash, `Changes from ${label}`, report);
+  await restore(r.path, mainStash, `Changes that were on ${outgoing}`, report);
+  await restore(r.repoRoot, wtStash, `Changes that were on ${incoming}`, report);
 }

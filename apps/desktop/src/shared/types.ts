@@ -81,11 +81,15 @@ export interface WorktreeRepo {
   branch: string;
   /** The branch the worktree is kept up to date with and lands into, or null when it has none (e.g. it is the default branch). */
   baseBranch: string | null;
+  /** The branch the main checkout was switched to when this worktree was converted from it; null otherwise. */
+  returnBranch: string | null;
 }
 
 /** A second checkout of the project's git folders, where threads can work without touching the current branch. */
 export interface Worktree {
   id: string;
+  /** `converted` when it was the project's current branch, `created` when it was made fresh. */
+  origin: "created" | "converted";
   createdAt: number;
   /** One per git repository among the project's folders; folders outside git are shared with the current branch. */
   repos: WorktreeRepo[];
@@ -153,14 +157,18 @@ export interface WorktreeStatus {
   worktrees: Record<string, BranchStatus>;
 }
 
+/** What reverses a swap between the current branch and a worktree; swapping is its own inverse. */
+export type WorktreeUndo = { kind: "swap"; worktreeId: string };
+
 export interface WorktreeResult {
   message: string;
   /** Things that went through but need a look, e.g. a stash that didn't apply cleanly and was kept. */
   warnings: string[];
   /** Files that conflict while updating; the worktree is left mid-merge for the agent or the user to resolve. */
   conflicts: string[];
-  /** The worktree that was created, if any. */
+  /** The worktree that was created or converted to, if any. */
   worktreeId: string | null;
+  undo: WorktreeUndo | null;
 }
 
 /** A message in the conversation as the model receives it. Content is a string or a list of typed parts. */
