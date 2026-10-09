@@ -135,8 +135,8 @@ export function ProjectThreads({
     setNotice(null);
   };
 
-  return (
-    <div className="mt-0.5">
+  const currentGroup = (
+    <div key="current">
       <GroupHeader
         groupKey={`${project.id}:current`}
         collapsed={collapsed}
@@ -198,6 +198,59 @@ export function ProjectThreads({
           />
         </ul>
       )}
+    </div>
+  );
+
+  const worktreeGroups = project.worktrees.map((w) => {
+    const key = `${project.id}:${w.id}`;
+    const repo = w.repos[0];
+    const ws = status?.worktrees[w.id];
+    const base = repo?.baseBranch ?? null;
+    const own = threads.filter((t) => t.worktreeId === w.id);
+    return {
+      branch: repo?.branch ?? "",
+      node: (
+        <div key={w.id}>
+          <GroupHeader
+            groupKey={key}
+            collapsed={collapsed}
+            onToggle={onToggle}
+            title={`Worktree · ${repo?.branch}${base ? ` (based on ${base})` : ""}`}
+            label={repo?.branch ?? "worktree"}
+            kind="worktree"
+            highlight={flash.includes(w.id)}
+            status={ws}
+            problem={w.problem}
+            menu={worktreeMenu({ project, worktree: w, base, busy, ws, strategy, run, own, reload })}
+            onNewThread={() => void window.rokura.newThread(project.id, w.id)}
+          />
+          {!collapsed.has(key) && (
+            <ul>
+              <ThreadList
+                project={project}
+                threads={own}
+                worktreeId={w.id}
+                drafting={drafting && draftWorktree === w.id}
+                depth={1}
+                activeThreadId={workspace.activeThreadId}
+                onOpenThread={onOpenThread}
+                onMore={() => onEditProject(project)}
+              />
+            </ul>
+          )}
+        </div>
+      ),
+    };
+  });
+
+  // Groups are ordered by branch, not by where the branch is checked out, so a swap doesn't reshuffle the list.
+  const groups = [{ branch: status?.branch ?? "", node: currentGroup }, ...worktreeGroups].sort((a, b) =>
+    a.branch.localeCompare(b.branch),
+  );
+
+  return (
+    <div className="mt-0.5 space-y-1">
+      {groups.map((g) => g.node)}
 
       {naming && (
         <NameWorktree
@@ -208,45 +261,6 @@ export function ProjectThreads({
           }}
         />
       )}
-
-      {project.worktrees.map((w) => {
-        const key = `${project.id}:${w.id}`;
-        const repo = w.repos[0];
-        const ws = status?.worktrees[w.id];
-        const base = repo?.baseBranch ?? null;
-        const own = threads.filter((t) => t.worktreeId === w.id);
-        return (
-          <div key={w.id} className="mt-1">
-            <GroupHeader
-              groupKey={key}
-              collapsed={collapsed}
-              onToggle={onToggle}
-              title={`Worktree · ${repo?.branch}${base ? ` (based on ${base})` : ""}`}
-              label={repo?.branch ?? "worktree"}
-              kind="worktree"
-              highlight={flash.includes(w.id)}
-              status={ws}
-              problem={w.problem}
-              menu={worktreeMenu({ project, worktree: w, base, busy, ws, strategy, run, own, reload })}
-              onNewThread={() => void window.rokura.newThread(project.id, w.id)}
-            />
-            {!collapsed.has(key) && (
-              <ul>
-                <ThreadList
-                  project={project}
-                  threads={own}
-                  worktreeId={w.id}
-                  drafting={drafting && draftWorktree === w.id}
-                  depth={1}
-                  activeThreadId={workspace.activeThreadId}
-                  onOpenThread={onOpenThread}
-                  onMore={() => onEditProject(project)}
-                />
-              </ul>
-            )}
-          </div>
-        );
-      })}
 
       {busy && <p className="px-2 py-1 type-small text-muted-ink">Working…</p>}
       {notice && (
