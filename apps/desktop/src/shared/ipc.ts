@@ -124,11 +124,8 @@ export const invokes = {
   getWorktreeStatus: returns<WorktreeStatus>()(z.tuple([Id])),
   /** A worktree on a new branch, with a blank thread open in it. Uncommitted work stays where it is. */
   createWorktree: returns<WorktreeResult>()(z.tuple([Id, CreateWorktreeInput])),
-  /**
-   * Trades the current branch and a worktree's branch: the main checkout gets the worktree's, e.g. to run the app from
-   * it, and the worktree gets the main checkout's. Threads follow their branch. Doing it again swaps back.
-   */
-  swapWorktree: returns<WorktreeResult>()(z.tuple([Id, Id])),
+  /** Moves a worktree's branch to the current branch, with its uncommitted work, and removes the worktree; its threads follow. */
+  moveToCurrent: returns<WorktreeResult>()(z.tuple([Id, Id])),
   /** Brings a worktree's base branch into it. */
   syncWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, MergeStrategy])),
   /** Removes a worktree and its checkout; its branch stays unless it was merged into its base. */
