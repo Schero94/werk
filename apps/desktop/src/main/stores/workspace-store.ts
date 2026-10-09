@@ -32,6 +32,8 @@ export interface ThreadMeta {
   projectId: string;
   /** The worktree the thread works in; absent for the project's current branch. */
   worktreeId?: string;
+  /** The branch the thread works on. Where that branch is checked out decides `worktreeId`; see thread-branches.ts. */
+  branch?: string;
   title: string;
   createdAt: number;
   updatedAt: number;
@@ -191,8 +193,24 @@ export class WorkspaceStore {
     const project = this.project(projectId);
     if (!project) return;
     project.worktrees = (project.worktrees ?? []).filter((w) => w.id !== worktreeId);
-    for (const t of this.data.threads) if (t.worktreeId === worktreeId) delete t.worktreeId;
+    for (const t of this.data.threads) {
+      if (t.worktreeId !== worktreeId) continue;
+      delete t.worktreeId;
+      // The thread now works in the current folder, on whatever is checked out there.
+      delete t.branch;
+    }
     this.checkActive();
+    this.save();
+  }
+
+  /** Records the branch each thread works on. */
+  setThreadBranches(branches: ReadonlyMap<string, string>): void {
+    if (branches.size === 0) return;
+    this.refresh();
+    for (const [id, branch] of branches) {
+      const t = this.thread(id);
+      if (t) t.branch = branch;
+    }
     this.save();
   }
 
@@ -294,6 +312,7 @@ export class WorkspaceStore {
       id,
       projectId: source.projectId,
       ...(source.worktreeId && { worktreeId: source.worktreeId }),
+      ...(source.branch && { branch: source.branch }),
       title: source.title,
       createdAt: now,
       updatedAt: now,

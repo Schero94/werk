@@ -8,6 +8,7 @@ import type { AttachmentInput } from "../../shared/inputs";
 import type { GitState } from "../../shared/types";
 import type { AppContext } from "../app-context";
 import { attachmentImage, attachmentPreview, saveAttachment } from "../attachments";
+import { reconcile } from "../branch-sync";
 import { forkThreadData } from "../fork";
 import { git, hasUpstream, isRepo } from "../git";
 import { locateFile } from "../locate-file";
@@ -106,7 +107,10 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       run(ctx.threads.session(threadId).handle(msg));
     },
 
-    sendMessage({ text, attachments, intent }) {
+    async sendMessage({ text, attachments, intent }) {
+      // The folders a turn works in follow its branch, so settle where the branches are before it starts.
+      const projectId0 = store.activeThreadId ? store.thread(store.activeThreadId)?.projectId : store.activeProjectId;
+      if (projectId0) await reconcile(ctx, projectId0);
       let threadId = store.activeThreadId;
       const created = !threadId;
       if (!threadId) {
