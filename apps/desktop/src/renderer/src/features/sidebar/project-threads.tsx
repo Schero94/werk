@@ -8,7 +8,7 @@ import type {
   WorktreeStatus,
 } from "@shared/types";
 import { ArrowLeftRightIcon, GitBranchIcon, GitForkIcon, RefreshCwIcon, XIcon } from "lucide-react";
-import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRightIcon, MoreIcon, PlusIcon, TrashIcon } from "@/components/icons";
 import {
@@ -78,6 +78,9 @@ export function ProjectThreads({
   ].join("|");
   const [status, reload] = useWorktreeStatus(project.id, open, signature);
   const [busy, setBusy] = useState(false);
+  /** The groups as last drawn while idle. A move changes the workspace and the status in separate steps, and drawing
+   * between them shows half-updated groups, so the sidebar holds still until both are in. */
+  const settled = useRef<ReactNode[] | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [naming, setNaming] = useState(false);
   /** Groups whose branch just changed, highlighted for a moment so the user sees what is current now. */
@@ -95,8 +98,8 @@ export function ProjectThreads({
     } catch (err) {
       setNotice({ error: cleanError(err) });
     } finally {
+      await reload();
       setBusy(false);
-      reload();
     }
   };
 
@@ -223,9 +226,11 @@ export function ProjectThreads({
     a.branch.localeCompare(b.branch),
   );
 
+  if (!busy) settled.current = groups.map((g) => g.node);
+
   return (
     <div className="mt-0.5 space-y-1">
-      {groups.map((g) => g.node)}
+      {busy && settled.current ? settled.current : groups.map((g) => g.node)}
 
       {naming && (
         <NameWorktree
@@ -335,8 +340,12 @@ function worktreeMenu({
 
 function useWorktreeStatus(projectId: string, enabled: boolean, signature: string) {
   const [status, setStatus] = useState<WorktreeStatus | null>(null);
-  const load = useCallback(() => {
-    window.rokura.getWorktreeStatus(projectId).then(setStatus, () => undefined);
+  const latest = useRef(0);
+  const load = useCallback(async () => {
+    // Several loads can be in flight at once; only the newest may land, or an old answer overwrites a new one.
+    const id = ++latest.current;
+    const next = await window.rokura.getWorktreeStatus(projectId).catch(() => undefined);
+    if (next && id === latest.current) setStatus(next);
   }, [projectId]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` is what says the groups changed.
   useEffect(() => {
