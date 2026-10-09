@@ -731,7 +731,7 @@ function NoticeCard({
       role="status"
       onMouseEnter={sticky ? undefined : pause}
       onMouseLeave={sticky ? undefined : start}
-      className="group fixed top-4 right-4 z-50 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-hairline-soft bg-surface shadow-lg type-small animate-in fade-in slide-in-from-top-2"
+      className="group fixed top-4 right-4 z-50 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-hairline-soft bg-surface shadow-lg type-small [-webkit-app-region:no-drag] animate-in fade-in slide-in-from-top-2"
     >
       <div className="flex items-start gap-3 px-4 py-3.5">
         <span
