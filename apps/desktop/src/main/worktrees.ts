@@ -114,6 +114,48 @@ export async function syncWorktrees(repos: WorktreeRepo[], strategy: Strategy): 
   return report;
 }
 
+/**
+ * Merges each worktree's branch into the repository's default branch, in the main checkout, which has to be on that
+ * branch. Everything is checked before anything is merged. A conflict is left in the main checkout to resolve.
+ */
+export async function mergeWorktrees(
+  repos: WorktreeRepo[],
+): Promise<Report & { merged: number; target: string | null }> {
+  const report: Report & { merged: number; target: string | null } = {
+    warnings: [],
+    conflicts: [],
+    merged: 0,
+    target: null,
+  };
+  const plan: { r: WorktreeRepo; target: string }[] = [];
+  for (const r of repos) {
+    const target = await defaultBranch(r.repoRoot);
+    if (!target) throw new Error(`${name(r.repoRoot)} has no default branch to merge into.`);
+    if (target === r.branch) throw new Error(`${r.branch} is the default branch; there is nothing to merge it into.`);
+    if (!existsSync(r.path)) throw new Error(`${name(r.repoRoot)}'s worktree folder is missing.`);
+    if ((await changedFiles(r.path)).length > 0) {
+      throw new Error(
+        `${name(r.repoRoot)}'s worktree has uncommitted changes. Commit them first, or they won't be merged.`,
+      );
+    }
+    const here = await currentBranch(r.repoRoot);
+    if (here !== target) {
+      throw new Error(
+        `${name(r.repoRoot)}'s main checkout is on ${here ?? "a detached HEAD"}. Switch it to ${target} first, then merge.`,
+      );
+    }
+    plan.push({ r, target });
+  }
+  for (const { r, target } of plan) {
+    report.target = target;
+    if ((await aheadBehind(r.repoRoot, target, r.branch)).ahead === 0) continue;
+    const conflicts = await integrate(r.repoRoot, r.branch, "merge");
+    if (conflicts.length) report.conflicts.push(...conflicts.map((f) => `${name(r.repoRoot)}/${f}`));
+    else report.merged++;
+  }
+  return report;
+}
+
 /** Removes worktrees. Without `force`, one with uncommitted changes stops it before anything is removed. */
 export async function removeWorktrees(
   repos: WorktreeRepo[],

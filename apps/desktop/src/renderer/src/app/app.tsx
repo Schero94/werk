@@ -16,7 +16,15 @@ import {
   useFileDiffs,
   useGitState,
 } from "@/features/changes";
-import { Composer, ComposerControls, ComposerDock, QueueBar, useAttachments, useFileDrop } from "@/features/composer";
+import {
+  BranchLabel,
+  Composer,
+  ComposerControls,
+  ComposerDock,
+  QueueBar,
+  useAttachments,
+  useFileDrop,
+} from "@/features/composer";
 import { ContextPage, ContextPanel, ContextToggle, textOf, useThreadContext } from "@/features/context-meter";
 import { NewThread, StartError, Welcome } from "@/features/home";
 import { McpIconsContext, useMcpIcons } from "@/features/mcp";
@@ -222,14 +230,20 @@ export function App() {
         </>
       }
       right={
-        session.contextWindow ? (
-          <ContextToggle
-            contextTokens={transcript.contextTokens}
-            contextWindow={session.contextWindow}
-            open={contextOpen}
-            onToggle={() => setContextOpen((open) => !open)}
+        <>
+          <BranchLabel
+            project={project}
+            worktreeId={session.threadId ? (thread?.worktreeId ?? null) : workspace.activeWorktreeId}
           />
-        ) : null
+          {session.contextWindow ? (
+            <ContextToggle
+              contextTokens={transcript.contextTokens}
+              contextWindow={session.contextWindow}
+              open={contextOpen}
+              onToggle={() => setContextOpen((open) => !open)}
+            />
+          ) : null}
+        </>
       }
     />
   );

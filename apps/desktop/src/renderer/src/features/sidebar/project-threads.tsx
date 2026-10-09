@@ -7,7 +7,7 @@ import type {
   WorktreeResult,
   WorktreeStatus,
 } from "@shared/types";
-import { ArrowLeftRightIcon, GitBranchIcon, GitForkIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { ArrowLeftRightIcon, GitBranchIcon, GitForkIcon, GitMergeIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertIcon, CheckIcon, ChevronRightIcon, MoreIcon, PlusIcon, SpinnerIcon, TrashIcon } from "@/components/icons";
@@ -331,6 +331,17 @@ function worktreeMenu({
           {ws?.behind ? ` (${ws.behind} new)` : ""}
         </DropdownMenuItem>
       )}
+      <DropdownMenuItem
+        // `ahead` is counted against the worktree's base, which some worktrees don't have, so only trust a known zero.
+        disabled={!usable || (!!base && ws?.ahead === 0)}
+        onClick={() => {
+          if (!confirm(`Merge ${branch} into the default branch?\nThe merge happens in the main checkout.`)) return;
+          void run(() => window.rokura.mergeWorktree(project.id, worktree.id), worktree.id);
+        }}
+      >
+        <GitMergeIcon size={13} />
+        Merge into default branch
+      </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem
         variant="destructive"

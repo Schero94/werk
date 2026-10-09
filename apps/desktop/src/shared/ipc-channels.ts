@@ -44,6 +44,7 @@ export const invokeChannels = {
   swapWorktree: "worktree:swap",
   syncWorktree: "worktree:sync",
   syncCurrent: "worktree:sync-current",
+  mergeWorktree: "worktree:merge",
   removeWorktree: "worktree:remove",
   mcp: "mcp:request",
   mcpCatalog: "mcp:catalog",

@@ -1,23 +1,27 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { app } from "electron";
 import type { WorktreeRepo, WorktreeResult, WorktreeStatus } from "../../shared/types";
 import type { AppContext } from "../app-context";
-import { currentBranch, defaultBranch, repoRoot } from "../git";
+import { gitRoots, moving, reconcile, rehomeThreads } from "../branch-sync";
+import { currentBranch, defaultBranch } from "../git";
 import type { StoredProject } from "../stores/workspace-store";
 import * as wt from "../worktrees";
 import type { Handlers } from "./register";
 
 type WorktreeHandlers = Pick<
   Handlers,
-  "getWorktreeStatus" | "createWorktree" | "swapWorktree" | "syncWorktree" | "syncCurrent" | "removeWorktree"
+  | "getWorktreeStatus"
+  | "createWorktree"
+  | "swapWorktree"
+  | "syncWorktree"
+  | "syncCurrent"
+  | "mergeWorktree"
+  | "removeWorktree"
 >;
 
 export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
   const { store } = ctx;
-  /** Projects with a move, update or removal under way; two at once could trip over each other's checkouts. */
-  const working = new Set<string>();
 
   function project(id: string): StoredProject {
     const p = store.project(id);
@@ -29,16 +33,6 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     const w = p.worktrees?.find((x) => x.id === id);
     if (!w) throw new Error("Worktree not found.");
     return w;
-  }
-
-  /** The git repositories among the project's folders, each once. */
-  async function gitRoots(p: StoredProject): Promise<string[]> {
-    const roots = new Set<string>();
-    for (const a of p.artifacts) {
-      const root = existsSync(a.path) ? await repoRoot(a.path) : null;
-      if (root) roots.add(root);
-    }
-    return [...roots];
   }
 
   async function requireRoots(p: StoredProject): Promise<string[]> {
@@ -61,12 +55,12 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
   }
 
   async function exclusive<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
-    if (working.has(projectId)) throw new Error("Another worktree operation on this project is still running.");
-    working.add(projectId);
+    if (moving.has(projectId)) throw new Error("Another worktree operation on this project is still running.");
+    moving.add(projectId);
     try {
       return await fn();
     } finally {
-      working.delete(projectId);
+      moving.delete(projectId);
     }
   }
 
@@ -105,6 +99,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
 
   return {
     async getWorktreeStatus(projectId): Promise<WorktreeStatus> {
+      await reconcile(ctx, projectId);
       const p = project(projectId);
       const roots = await gitRoots(p);
       const repos = await currentRepos(roots);
@@ -132,20 +127,21 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       });
     },
 
-    swapWorktree(projectId, worktreeId) {
+    async swapWorktree(projectId, worktreeId) {
+      // Pin each thread to its branch, and settle anything changed outside the app, before the branches move.
+      await reconcile(ctx, projectId);
       return exclusive(projectId, async () => {
-        const w = worktree(project(projectId), worktreeId);
+        const p = project(projectId);
+        const w = worktree(p, worktreeId);
         assertIdle(projectId, [null, worktreeId]);
         // The stored worktree is updated in place below, so note its branches before that.
         const nowInMain = w.repos.map((r) => r.branch).join(", ");
         const swapped = await wt.swapWorktrees(w.repos);
         store.updateWorktreeRepos(projectId, worktreeId, swapped.repos);
-        // Threads belong to their branch, so each group's threads go where its branch went.
-        const mainThreads = threadsIn(projectId, null).map((t) => t.id);
-        const wtThreads = threadsIn(projectId, worktreeId).map((t) => t.id);
-        store.setThreadsWorktree(mainThreads, worktreeId);
-        store.setThreadsWorktree(wtThreads, null);
-        changed([...mainThreads, ...wtThreads]);
+        // Threads belong to their branch, so each one goes to wherever its branch is checked out now.
+        const main = w.repos[0] ? await currentBranch(w.repos[0].repoRoot) : null;
+        const moved = rehomeThreads(ctx, projectId, main);
+        changed(moved);
         const nowInWorktree = swapped.repos.map((r) => r.branch).join(", ");
         return result(`${nowInMain} is now the current branch. ${nowInWorktree} moved to the worktree.`, {
           warnings: swapped.warnings,
@@ -178,6 +174,20 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         }
         const message = report.updated ? "Brought the default branch in." : "Already up to date.";
         return result(report.warnings.length && !report.updated ? "Nothing was updated." : message, report);
+      });
+    },
+
+    mergeWorktree(projectId, worktreeId) {
+      return exclusive(projectId, async () => {
+        const w = worktree(project(projectId), worktreeId);
+        assertIdle(projectId, [null, worktreeId]);
+        const report = await wt.mergeWorktrees(w.repos);
+        if (report.conflicts.length) {
+          return result("The merge hit conflicts. Resolve them in the main checkout, or ask the agent to.", report);
+        }
+        changed(threadsIn(projectId, null).map((t) => t.id));
+        const target = report.target ?? "the default branch";
+        return result(report.merged ? `Merged into ${target}.` : `${target} already has everything.`, report);
       });
     },
 

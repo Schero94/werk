@@ -145,6 +145,15 @@ export const ShieldIcon = (p: IconProps) => (
   </Svg>
 );
 
+export const BranchIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="6" cy="5" r="2" />
+    <circle cx="6" cy="19" r="2" />
+    <circle cx="18" cy="8" r="2" />
+    <path d="M6 7v10M18 10c0 4-6 3-12 7" />
+  </Svg>
+);
+
 export const TerminalIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="m5 8 4 4-4 4M12 16h7" />
