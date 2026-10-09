@@ -288,14 +288,7 @@ function worktreeMenu({
       <DropdownMenuSeparator />
       <DropdownMenuItem
         disabled={!usable}
-        onClick={() => {
-          const text = [
-            `Swap ${branch} with the current branch?`,
-            `The main checkout (where you run the app) gets ${branch}; the worktree gets the branch that is there now.`,
-            "Uncommitted changes stay with their branch, and threads follow it. Swap again to flip back.",
-          ].join("\n");
-          if (confirm(text)) void run(() => window.rokura.swapWorktree(project.id, worktree.id));
-        }}
+        onClick={() => void run(() => window.rokura.swapWorktree(project.id, worktree.id))}
       >
         <ArrowLeftRightIcon size={13} />
         Set to current branch
