@@ -4,7 +4,7 @@ import { createContext, type ReactNode, type SyntheticEvent, useContext, useMemo
 import { CodeBlock, CodePre, languageFor } from "@/components/code-block";
 import { InfoHint } from "@/components/info-hint";
 import { Page, PageBody, PageDescription, PageHeader, PageTitle } from "@/components/page";
-import { EditDiff, editStrings, FileExcerpt } from "@/features/transcript";
+import { EditDiff, editStrings, FileExcerpt, multiEditStrings } from "@/features/transcript";
 import { stepCost, usd } from "@/lib/cost";
 import { cn } from "@/lib/utils";
 import type { Step, Turn } from "./use-thread-context";
@@ -417,6 +417,8 @@ function ToolBody({
 }) {
   const edit = tool === "edit_file" ? editStrings(input) : null;
   if (edit) return <EditDiff input={edit} output={output} />;
+  const edits = tool === "multi_edit" ? multiEditStrings(input) : [];
+  if (edits.length > 0) return <EditDiff input={edits} output={output} />;
   if (tool === "read_file" && output) return <FileExcerpt output={output} path={argSummary(input)} />;
   const o = input as { path?: unknown; content?: unknown } | undefined;
   if (tool === "write_file" && typeof o?.content === "string") {

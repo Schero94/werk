@@ -4,6 +4,7 @@ import { FileTree } from "@/components/file-tree";
 import { ChevronRightIcon, SpinnerIcon, XIcon } from "@/components/icons";
 import { McpLogo } from "@/features/mcp";
 import { cn } from "@/lib/utils";
+import { type EditStrings, multiEditStrings } from "./edit-input";
 import { APP_TOOL_LABELS } from "./group-items";
 import type { Item } from "./transcript-reducer";
 
@@ -64,6 +65,8 @@ export function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
         <FileTree className={RESULT_MARGIN} output={item.output} />
       ) : item.tool === "edit_file" && item.status === "ok" && editStrings(item.input) ? (
         <EditDiff input={editStrings(item.input)!} output={item.output} />
+      ) : item.tool === "multi_edit" && item.status === "ok" && multiEditStrings(item.input).length > 0 ? (
+        <EditDiff input={multiEditStrings(item.input)} output={item.output} />
       ) : (
         <CodePre className={RESULT_MARGIN}>{item.output || JSON.stringify(item.input, null, 2)}</CodePre>
       )}
@@ -78,12 +81,14 @@ export function editStrings(input: unknown): { oldString: string; newString: str
   return { oldString: old_string, newString: new_string };
 }
 
-/** The removed and added text of an edit_file call, shown as -/+ lines. */
-export function EditDiff({ input, output }: { input: { oldString: string; newString: string }; output: string }) {
-  const rows = [
-    ...input.oldString.split("\n").map((text) => ({ sign: "-", text })),
-    ...(input.newString === "" ? [] : input.newString.split("\n").map((text) => ({ sign: "+", text }))),
-  ];
+/** The removed and added text of an edit_file call, or each edit of a multi_edit call, shown as -/+ lines. */
+export function EditDiff({ input, output }: { input: EditStrings | EditStrings[]; output: string }) {
+  const edits = Array.isArray(input) ? input : [input];
+  const rows = edits.flatMap((edit, i) => [
+    ...(i > 0 ? [{ sign: " ", text: "···" }] : []),
+    ...edit.oldString.split("\n").map((text) => ({ sign: "-", text })),
+    ...(edit.newString === "" ? [] : edit.newString.split("\n").map((text) => ({ sign: "+", text }))),
+  ]);
   return (
     <div>
       <CodePre className={cn(RESULT_MARGIN, "px-0 whitespace-pre")}>
@@ -93,7 +98,9 @@ export function EditDiff({ input, output }: { input: { oldString: string; newStr
             key={i}
             className={cn(
               "px-3.5",
-              row.sign === "-" ? "bg-error-soft text-error-ink" : "bg-success-soft text-success-ink",
+              row.sign === "-" && "bg-error-soft text-error-ink",
+              row.sign === "+" && "bg-success-soft text-success-ink",
+              row.sign === " " && "text-muted-soft",
             )}
           >
             {row.sign} {row.text}

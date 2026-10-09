@@ -141,6 +141,7 @@ export const TOOL_VERBS: Record<string, [string, string]> = {
   grep: ["searched", "time"],
   write_file: ["wrote", "file"],
   edit_file: ["edited", "file"],
+  multi_edit: ["edited", "file"],
   [SPAWN_AGENT]: ["ran", "subagent"],
 };
 

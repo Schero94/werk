@@ -2,6 +2,7 @@ import { type ToolSet, tool } from "ai";
 import { type Tool, toolFromDef } from "./define-tool.ts";
 import { editFile } from "./edit-file.ts";
 import { listFiles } from "./list-files.ts";
+import { multiEdit } from "./multi-edit.ts";
 import { readFile } from "./read-file.ts";
 import { runCommand } from "./run-command.ts";
 import { search } from "./search.ts";
@@ -13,6 +14,7 @@ export const tools = {
   list_files: listFiles,
   search,
   edit_file: editFile,
+  multi_edit: multiEdit,
   write_file: writeFile,
   run_command: runCommand,
 };

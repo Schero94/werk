@@ -1,4 +1,4 @@
-import type { Item } from "@/features/transcript";
+import { type Item, multiEditStrings } from "@/features/transcript";
 
 export interface Hunk {
   removed: string[];
@@ -21,17 +21,22 @@ export function fileChanges(items: Item[]): FileChange[] {
   const byPath = new Map<string, FileChange>();
   for (const item of items) {
     if (item.kind !== "tool" || item.status !== "ok") continue;
-    if (item.tool !== "edit_file" && item.tool !== "write_file") continue;
+    if (item.tool !== "edit_file" && item.tool !== "multi_edit" && item.tool !== "write_file") continue;
     const input = item.input as Record<string, unknown> | null;
     if (!input || typeof input.path !== "string") continue;
 
-    let hunk: Hunk;
+    const hunks: Hunk[] = [];
     if (item.tool === "edit_file") {
       if (typeof input.old_string !== "string" || typeof input.new_string !== "string") continue;
-      hunk = { removed: lines(input.old_string), added: lines(input.new_string) };
+      hunks.push({ removed: lines(input.old_string), added: lines(input.new_string) });
+    } else if (item.tool === "multi_edit") {
+      for (const edit of multiEditStrings(input)) {
+        hunks.push({ removed: lines(edit.oldString), added: lines(edit.newString) });
+      }
+      if (hunks.length === 0) continue;
     } else {
       if (typeof input.content !== "string") continue;
-      hunk = { removed: [], added: lines(input.content) };
+      hunks.push({ removed: [], added: lines(input.content) });
     }
 
     let change = byPath.get(input.path);
@@ -46,9 +51,11 @@ export function fileChanges(items: Item[]): FileChange[] {
       change.additions = 0;
       change.deletions = 0;
     }
-    change.hunks.push(hunk);
-    change.additions += hunk.added.length;
-    change.deletions += hunk.removed.length;
+    for (const hunk of hunks) {
+      change.hunks.push(hunk);
+      change.additions += hunk.added.length;
+      change.deletions += hunk.removed.length;
+    }
   }
   return [...byPath.values()];
 }
