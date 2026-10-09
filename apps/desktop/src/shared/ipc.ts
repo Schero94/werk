@@ -131,6 +131,8 @@ export const invokes = {
   swapWorktree: returns<WorktreeResult>()(z.tuple([Id, Id])),
   /** Brings a worktree's base branch into it. */
   syncWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, MergeStrategy])),
+  /** Brings the default branch into the branch checked out in the main checkout. */
+  syncCurrent: returns<WorktreeResult>()(z.tuple([Id, MergeStrategy])),
   /** Removes a worktree and its checkout; its branch stays unless it was merged into its base. */
   removeWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, RemoveWorktreeInput])),
   /** Any MCP request, as every client sends it; returns the view for the request's project, or the global one. */

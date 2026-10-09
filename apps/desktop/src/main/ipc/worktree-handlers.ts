@@ -11,7 +11,7 @@ import type { Handlers } from "./register";
 
 type WorktreeHandlers = Pick<
   Handlers,
-  "getWorktreeStatus" | "createWorktree" | "swapWorktree" | "syncWorktree" | "removeWorktree"
+  "getWorktreeStatus" | "createWorktree" | "swapWorktree" | "syncWorktree" | "syncCurrent" | "removeWorktree"
 >;
 
 export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
@@ -80,6 +80,24 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     ctx.broadcastSession();
   }
 
+  /** The main checkouts as repos on their current branch, based on the default branch unless they are on it. */
+  async function currentRepos(roots: string[]): Promise<WorktreeRepo[]> {
+    const repos: WorktreeRepo[] = [];
+    for (const root of roots) {
+      const branch = await currentBranch(root);
+      if (!branch) continue;
+      const base = await defaultBranch(root);
+      repos.push({
+        repoRoot: root,
+        path: root,
+        branch,
+        baseBranch: base && base !== branch ? base : null,
+        returnBranch: null,
+      });
+    }
+    return repos;
+  }
+
   const result = (
     message: string,
     parts: Partial<WorktreeResult> & { warnings?: string[]; conflicts?: string[] } = {},
@@ -89,13 +107,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     async getWorktreeStatus(projectId): Promise<WorktreeStatus> {
       const p = project(projectId);
       const roots = await gitRoots(p);
-      const repos: WorktreeRepo[] = roots.map((r) => ({
-        repoRoot: r,
-        path: r,
-        branch: "",
-        baseBranch: null,
-        returnBranch: null,
-      }));
+      const repos = await currentRepos(roots);
       const worktrees: WorktreeStatus["worktrees"] = {};
       for (const w of p.worktrees ?? []) worktrees[w.id] = await wt.branchStatus(w.repos);
       return {
@@ -124,6 +136,8 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       return exclusive(projectId, async () => {
         const w = worktree(project(projectId), worktreeId);
         assertIdle(projectId, [null, worktreeId]);
+        // The stored worktree is updated in place below, so note its branches before that.
+        const nowInMain = w.repos.map((r) => r.branch).join(", ");
         const swapped = await wt.swapWorktrees(w.repos);
         store.updateWorktreeRepos(projectId, worktreeId, swapped.repos);
         // Threads belong to their branch, so each group's threads go where its branch went.
@@ -132,9 +146,8 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         store.setThreadsWorktree(mainThreads, worktreeId);
         store.setThreadsWorktree(wtThreads, null);
         changed([...mainThreads, ...wtThreads]);
-        const nowInMain = w.repos.map((r) => r.branch).join(", ");
         const nowInWorktree = swapped.repos.map((r) => r.branch).join(", ");
-        return result(`The current branch is now ${nowInMain}. The worktree holds ${nowInWorktree}.`, {
+        return result(`${nowInMain} is now the current branch. ${nowInWorktree} moved to the worktree.`, {
           warnings: swapped.warnings,
           worktreeId,
           undo: { kind: "swap", worktreeId },
@@ -151,6 +164,19 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
           return result("The update hit conflicts. Resolve them in the worktree, or ask the agent to.", report);
         }
         const message = report.updated ? "Brought the base branch in." : "Already up to date.";
+        return result(report.warnings.length && !report.updated ? "Nothing was updated." : message, report);
+      });
+    },
+
+    syncCurrent(projectId, strategy) {
+      return exclusive(projectId, async () => {
+        const repos = await currentRepos(await requireRoots(project(projectId)));
+        assertIdle(projectId, [null]);
+        const report = await wt.syncWorktrees(repos, strategy);
+        if (report.conflicts.length) {
+          return result("The update hit conflicts. Resolve them in the main checkout, or ask the agent to.", report);
+        }
+        const message = report.updated ? "Brought the default branch in." : "Already up to date.";
         return result(report.warnings.length && !report.updated ? "Nothing was updated." : message, report);
       });
     },

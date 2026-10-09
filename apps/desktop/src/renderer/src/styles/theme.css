@@ -233,6 +233,13 @@
   }
 }
 
+/* The sliver along a notice's bottom edge runs out as the notice's time does. */
+@keyframes toast-countdown {
+  to {
+    transform: scaleX(0);
+  }
+}
+
 @keyframes bar-grow-x {
   from {
     transform: scaleX(0);
