@@ -114,12 +114,26 @@ export async function syncWorktrees(repos: WorktreeRepo[], strategy: Strategy): 
   return report;
 }
 
+/** A merge that can go ahead once the user agrees to something; says what, so the UI can offer it. */
+export class MergeBlockedError extends Error {
+  constructor(
+    message: string,
+    readonly commit: boolean,
+    readonly switchTo: string | null,
+  ) {
+    super(message);
+  }
+}
+
 /**
- * Merges each worktree's branch into the repository's default branch, in the main checkout, which has to be on that
- * branch. Everything is checked before anything is merged. A conflict is left in the main checkout to resolve.
+ * Merges each worktree's branch into the repository's default branch, in the main checkout. Everything is checked
+ * before anything changes. Uncommitted work in a worktree, or a main checkout on another branch, stops it with a
+ * `MergeBlockedError` unless `commit` / `switchMain` say the user agreed to fix that. A conflict is left in the main
+ * checkout to resolve.
  */
 export async function mergeWorktrees(
   repos: WorktreeRepo[],
+  options: { commit: boolean; switchMain: boolean },
 ): Promise<Report & { merged: number; target: string | null }> {
   const report: Report & { merged: number; target: string | null } = {
     warnings: [],
@@ -127,31 +141,59 @@ export async function mergeWorktrees(
     merged: 0,
     target: null,
   };
-  const plan: { r: WorktreeRepo; target: string }[] = [];
+  const plan: { r: WorktreeRepo; target: string; dirty: boolean; here: string | null }[] = [];
+  const blocked: string[] = [];
+  let needCommit = false;
+  let switchTo: string | null = null;
   for (const r of repos) {
     const target = await defaultBranch(r.repoRoot);
     if (!target) throw new Error(`${name(r.repoRoot)} has no default branch to merge into.`);
     if (target === r.branch) throw new Error(`${r.branch} is the default branch; there is nothing to merge it into.`);
     if (!existsSync(r.path)) throw new Error(`${name(r.repoRoot)}'s worktree folder is missing.`);
-    if ((await changedFiles(r.path)).length > 0) {
-      throw new Error(
-        `${name(r.repoRoot)}'s worktree has uncommitted changes. Commit them first, or they won't be merged.`,
-      );
-    }
+    const dirty = (await changedFiles(r.path)).length > 0;
     const here = await currentBranch(r.repoRoot);
-    if (here !== target) {
-      throw new Error(
-        `${name(r.repoRoot)}'s main checkout is on ${here ?? "a detached HEAD"}. Switch it to ${target} first, then merge.`,
-      );
+    if (dirty && !options.commit) {
+      needCommit = true;
+      blocked.push(`${r.branch} has uncommitted changes that wouldn't be merged`);
     }
-    plan.push({ r, target });
+    if (here !== target && !options.switchMain) {
+      switchTo = target;
+      blocked.push(`the current branch is ${here ?? "a detached HEAD"}, not ${target}`);
+    }
+    plan.push({ r, target, dirty, here });
   }
-  for (const { r, target } of plan) {
+  if (blocked.length) {
+    throw new MergeBlockedError(`Can't merge yet: ${blocked.join(", and ")}.`, needCommit, switchTo);
+  }
+
+  for (const { r, target, dirty, here } of plan) {
     report.target = target;
+    if (dirty) {
+      await git(r.path, ["add", "--all"]);
+      await git(r.path, ["commit", "-m", `Work in progress on ${r.branch}`]);
+    }
     if ((await aheadBehind(r.repoRoot, target, r.branch)).ahead === 0) continue;
+    // Uncommitted work in the main checkout travels with it to the other branch and back.
+    const moving = here !== target;
+    const mainDirty = moving && (await changedFiles(r.repoRoot)).length > 0;
+    const sha = mainDirty ? await stash(r.repoRoot, `rokura: merging ${r.branch} into ${target}`) : null;
+    try {
+      if (moving) await checkout(r.repoRoot, target);
+    } catch (err) {
+      await restore(r.repoRoot, sha, "Your uncommitted work", report);
+      throw err;
+    }
     const conflicts = await integrate(r.repoRoot, r.branch, "merge");
-    if (conflicts.length) report.conflicts.push(...conflicts.map((f) => `${name(r.repoRoot)}/${f}`));
-    else report.merged++;
+    if (conflicts.length) {
+      report.conflicts.push(...conflicts.map((f) => `${name(r.repoRoot)}/${f}`));
+      if (sha)
+        report.warnings.push(
+          "Your earlier uncommitted work is in the stash list (git stash list) until the merge is resolved.",
+        );
+      continue;
+    }
+    report.merged++;
+    await restore(r.repoRoot, sha, "Your uncommitted work", report);
   }
   return report;
 }

@@ -162,8 +162,18 @@ export interface WorktreeStatus {
 /** What reverses a swap between the current branch and a worktree; swapping is its own inverse. */
 export type WorktreeUndo = { kind: "swap"; worktreeId: string };
 
+/** What a merge needs before it can go ahead; the user agrees by running it again with these turned on. */
+export interface MergeBlocked {
+  /** The worktree has uncommitted changes, which would be committed first. */
+  commit: boolean;
+  /** The main checkout is on another branch; this is the default branch it would be switched to. */
+  switchTo: string | null;
+}
+
 export interface WorktreeResult {
   message: string;
+  /** Set when nothing was done because the merge needs a go-ahead for something; see `MergeBlocked`. */
+  blocked: MergeBlocked | null;
   /** Things that went through but need a look, e.g. a stash that didn't apply cleanly and was kept. */
   warnings: string[];
   /** Files that conflict while updating; the worktree is left mid-merge for the agent or the user to resolve. */

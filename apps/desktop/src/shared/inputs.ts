@@ -97,6 +97,14 @@ export const CreateWorktreeInput = z.strictObject({
 });
 export type CreateWorktreeInput = z.infer<typeof CreateWorktreeInput>;
 
+export const MergeWorktreeInput = z.strictObject({
+  /** Commit the worktree's uncommitted changes first. */
+  commit: z.boolean(),
+  /** Switch the main checkout to the default branch first, if it is on another one. */
+  switchMain: z.boolean(),
+});
+export type MergeWorktreeInput = z.infer<typeof MergeWorktreeInput>;
+
 export const RemoveWorktreeInput = z.strictObject({
   /** What happens to the worktree's threads. */
   threads: z.enum(["archive", "current"]),
