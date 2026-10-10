@@ -277,29 +277,29 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     async openDefaultBranch(projectId, input) {
       // Pin each thread to its branch first, so threads on the default branch follow it into the new worktree.
       await reconcile(ctx, projectId);
+      // The default branch only ever lives in the main checkout; it is never left in a worktree of its own.
+      if (!input.makeCurrent) throw new Error("The default branch can't be opened in a worktree.");
       return exclusive(projectId, async () => {
         const roots = await requireRoots(project(projectId));
         // The swap would stop on a running thread; find out before anything is created.
-        if (input.makeCurrent) assertIdle(projectId, [null]);
+        assertIdle(projectId, [null]);
         const id = randomUUID();
         const repos = await wt.defaultBranchWorktrees(roots, dirFor(projectId, id));
         store.addWorktree(projectId, { id, origin: "created", createdAt: Date.now(), repos });
-        const branch = repos.map((r) => r.branch).join(", ");
-        if (input.makeCurrent) {
-          try {
-            return await swap(projectId, id);
-          } catch (err) {
-            const why = err instanceof Error ? err.message : String(err);
-            changed(rehomeThreads(ctx, projectId, await currentBranch(roots[0]!)));
-            return result(`Opened ${branch} in a worktree.`, {
-              worktreeId: id,
-              warnings: [`It couldn't be made the current branch: ${why}`],
-            });
-          }
+        try {
+          return await swap(projectId, id);
+        } catch (err) {
+          // The worktree was only a step towards the swap; take it back down rather than leave the default branch in it.
+          // It is fresh, with no threads or changes, and its branch is kept.
+          // If it can't be removed cleanly (the swap got partway), it stays listed so nothing on disk is orphaned.
+          const removed = await wt
+            .removeWorktrees(repos, { deleteBranch: false, force: false })
+            .then(() => true)
+            .catch(() => false);
+          if (removed) store.removeWorktree(projectId, id);
+          changed(rehomeThreads(ctx, projectId, await currentBranch(roots[0]!)));
+          throw err;
         }
-        changed(rehomeThreads(ctx, projectId, await currentBranch(roots[0]!)));
-        ctx.activate(projectId, null, id);
-        return result(`Opened ${branch} in a worktree.`, { worktreeId: id });
       });
     },
 
