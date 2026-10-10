@@ -867,6 +867,8 @@ function ThreadList({
   onMore: () => void;
 }) {
   const pad = depth ? "pl-[41px]" : "pl-[29px]";
+  // Newest first by creation, so a thread keeps its place when it gets new activity.
+  const ordered = [...threads].sort((a, b) => b.createdAt - a.createdAt);
   return (
     <>
       {drafting && (
@@ -883,7 +885,7 @@ function ThreadList({
           </SidebarRow>
         </li>
       )}
-      {threads.slice(0, THREAD_LIMIT).map((thread) => (
+      {ordered.slice(0, THREAD_LIMIT).map((thread) => (
         <ThreadRow
           key={thread.id}
           thread={thread}
