@@ -79,6 +79,59 @@
   background: #0860ca;
 }
 
+/* A wholly new or deleted file is shown in a plain editor, with every line marked as the diff would. */
+.review-line-insert {
+  background: #e6ffec;
+}
+.review-line-delete {
+  background: #ffebe9;
+}
+.review-sign-insert::before,
+.review-sign-delete::before {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  color: #59636e;
+  font:
+    12px / 20px ui-monospace,
+    SFMono-Regular,
+    "SF Mono",
+    Menlo,
+    monospace;
+}
+.review-sign-insert::before {
+  content: "+";
+}
+.review-sign-delete::before {
+  content: "\2212";
+}
+
+/* Monaco makes its lines layer unselectable and draws its own selection, which leaves out removed lines and
+   comment cards: they aren't the editor's text. They're selected and copied natively instead. Scoped through
+   .monaco-editor to outrank Monaco's rules, which load after this file. */
+.review-diff .monaco-editor .view-lines.line-delete,
+.review-diff .monaco-editor .view-lines.line-delete .view-line,
+.review-diff .monaco-editor .review-zone {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.review-diff .monaco-editor .view-lines.line-delete ::selection {
+  background: #b6e3ff;
+}
+.review-diff .monaco-editor .review-zone {
+  cursor: auto;
+}
+
+/* Monaco paints line decorations after the selection, so the opaque green and red of added and removed lines
+   (and the comment-draft yellow) hid the selection on those lines. The overlays layer is isolated so the lift
+   stays inside it, under the text layer that follows it. */
+.review-diff .monaco-editor .view-overlays {
+  isolation: isolate;
+}
+.review-diff .monaco-editor .view-overlays .cslr {
+  z-index: 1;
+}
+
 /* Monaco stacks its text layer above the view zones, so clicks on a comment card landed on that layer and the
    card's textarea and buttons could only be reached while already focused. Zones only cover their own gaps
    between lines, so lifting them leaves the code itself as it was. */

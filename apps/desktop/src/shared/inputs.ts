@@ -114,6 +114,26 @@ export const MergeCurrentInput = z.strictObject({
 });
 export type MergeCurrentInput = z.infer<typeof MergeCurrentInput>;
 
+export const SyncInput = z.strictObject({
+  strategy: MergeStrategy,
+  /** Commit the uncommitted changes first, so a clash with the base can be resolved in place. */
+  commit: z.boolean(),
+});
+export type SyncInput = z.infer<typeof SyncInput>;
+
+export const ResolveConflictInput = z.strictObject({
+  /** The checkout's folder, as `ConflictCheckout.path` gives it. */
+  checkout: z.string().min(1).max(4096),
+  /** The conflicted file, relative to the checkout. */
+  path: z.string().min(1).max(4096),
+  /** The merged text to save, or one side's whole version of the file (which may be its deletion). */
+  resolution: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("text"), text: z.string().max(10_000_000) }),
+    z.strictObject({ kind: z.enum(["mine", "theirs"]) }),
+  ]),
+});
+export type ResolveConflictInput = z.infer<typeof ResolveConflictInput>;
+
 export const RemoveWorktreeInput = z.strictObject({
   /** What happens to the worktree's threads. */
   threads: z.enum(["archive", "current"]),

@@ -4,6 +4,7 @@ import { app } from "electron";
 import type { WorktreeRepo, WorktreeResult, WorktreeStatus } from "../../shared/types";
 import type { AppContext } from "../app-context";
 import { gitRoots, moving, reconcile, rehomeThreads } from "../branch-sync";
+import * as conflicts from "../conflicts";
 import { changedFiles, currentBranch, defaultBranch } from "../git";
 import type { StoredProject } from "../stores/workspace-store";
 import * as wt from "../worktrees";
@@ -19,6 +20,10 @@ type WorktreeHandlers = Pick<
   | "mergeWorktree"
   | "mergeCurrent"
   | "removeWorktree"
+  | "getConflicts"
+  | "resolveConflict"
+  | "finishConflicts"
+  | "abortConflicts"
 >;
 
 export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
@@ -65,6 +70,29 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     }
   }
 
+  /** The git checkouts a place works in: the project's repositories, or the worktree's copies of them. */
+  async function checkoutsOf(place: { projectId: string; worktreeId: string | null }): Promise<string[]> {
+    const p = project(place.projectId);
+    return place.worktreeId ? worktree(p, place.worktreeId).repos.map((r) => r.path) : gitRoots(p);
+  }
+
+  /** Runs a change to a place's conflicts, then says where they stand and refreshes what shows git state. */
+  function onConflicts(
+    place: { projectId: string; worktreeId: string | null },
+    fn: (checkouts: string[]) => Promise<void>,
+  ) {
+    return exclusive(place.projectId, async () => {
+      assertIdle(place.projectId, [place.worktreeId]);
+      const checkouts = await checkoutsOf(place);
+      try {
+        await fn(checkouts);
+      } finally {
+        changed(threadsIn(place.projectId, place.worktreeId).map((t) => t.id));
+      }
+      return conflicts.conflictState(checkouts);
+    });
+  }
+
   const dirFor = (projectId: string, worktreeId: string) =>
     join(app.getPath("userData"), "worktrees", projectId, worktreeId);
 
@@ -105,6 +133,25 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     blocked: null,
     ...parts,
   });
+
+  /** What an update from the base branch says, in the worktree or main checkout named by `where`. */
+  function synced(report: Awaited<ReturnType<typeof wt.syncWorktrees>>, where: string, done: string): WorktreeResult {
+    const { blocked, ...rest } = report;
+    if (report.conflicts.length) {
+      return result(`The update hit conflicts. Resolve them in ${where}, or ask the agent to.`, rest);
+    }
+    if (blocked) {
+      // Commit-first is the way through: then the update can stop on the conflicts and leave them to resolve.
+      return result(
+        report.updated
+          ? "Updated partly: your uncommitted changes got in the way in one place."
+          : "Can't update yet: your uncommitted changes clash with it.",
+        { ...rest, blocked: { commit: true, switchTo: null } },
+      );
+    }
+    const message = report.updated ? done : "Already up to date.";
+    return result(report.warnings.length && !report.updated ? "Nothing was updated." : message, rest);
+  }
 
   /** Removes a worktree and its branch (if merged), then settles its threads. Callers hold the project's lock. */
   async function closeWorktree(
@@ -205,7 +252,8 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         git: roots.length > 0,
         branch: roots[0] ? await currentBranch(roots[0]) : null,
         defaultBranch: roots[0] ? await defaultBranch(roots[0]) : null,
-        current: await wt.branchStatus(repos),
+        // Mid-rebase a checkout is on no branch, so it isn't in `repos`; its conflicts are counted all the same.
+        current: { ...(await wt.branchStatus(repos)), ...(await wt.conflictSummary(roots)) },
         worktrees,
       };
     },
@@ -229,29 +277,21 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       return exclusive(projectId, () => swap(projectId, worktreeId));
     },
 
-    syncWorktree(projectId, worktreeId, strategy) {
+    syncWorktree(projectId, worktreeId, input) {
       return exclusive(projectId, async () => {
         const w = worktree(project(projectId), worktreeId);
         assertIdle(projectId, [worktreeId]);
-        const report = await wt.syncWorktrees(w.repos, strategy);
-        if (report.conflicts.length) {
-          return result("The update hit conflicts. Resolve them in the worktree, or ask the agent to.", report);
-        }
-        const message = report.updated ? "Brought the base branch in." : "Already up to date.";
-        return result(report.warnings.length && !report.updated ? "Nothing was updated." : message, report);
+        const report = await wt.syncWorktrees(w.repos, input.strategy, { commit: input.commit });
+        return synced(report, "the worktree", "Brought the base branch in.");
       });
     },
 
-    syncCurrent(projectId, strategy) {
+    syncCurrent(projectId, input) {
       return exclusive(projectId, async () => {
         const repos = await currentRepos(await requireRoots(project(projectId)));
         assertIdle(projectId, [null]);
-        const report = await wt.syncWorktrees(repos, strategy);
-        if (report.conflicts.length) {
-          return result("The update hit conflicts. Resolve them in the main checkout, or ask the agent to.", report);
-        }
-        const message = report.updated ? "Brought the default branch in." : "Already up to date.";
-        return result(report.warnings.length && !report.updated ? "Nothing was updated." : message, report);
+        const report = await wt.syncWorktrees(repos, input.strategy, { commit: input.commit });
+        return synced(report, "the main checkout", "Brought the default branch in.");
       });
     },
 
@@ -317,6 +357,22 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
           : `${target} already has everything.`;
         return result(message, report);
       });
+    },
+
+    async getConflicts(place) {
+      return conflicts.conflictState(await checkoutsOf(place));
+    },
+
+    resolveConflict(place, input) {
+      return onConflicts(place, (checkouts) => conflicts.resolveConflict(checkouts, input));
+    },
+
+    finishConflicts(place) {
+      return onConflicts(place, conflicts.finishConflicts);
+    },
+
+    abortConflicts(place) {
+      return onConflicts(place, conflicts.abortConflicts);
     },
 
     removeWorktree(projectId, worktreeId, input) {

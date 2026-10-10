@@ -54,6 +54,7 @@ export function Sidebar({
   changesView,
   usage,
   onOpenThread,
+  onOpenConflicts,
 }: {
   workspace: Workspace;
   creatingProject: boolean;
@@ -81,6 +82,8 @@ export function Sidebar({
   usage?: ReactNode;
   /** A thread was clicked, even the one already open, e.g. to leave a page shown over it. */
   onOpenThread?: () => void;
+  /** Opens the page to resolve a checkout's conflicts by hand. */
+  onOpenConflicts?: (place: { projectId: string; worktreeId: string | null }) => void;
 }) {
   const [collapsed, setCollapsed] = useState(loadCollapsed);
   const toggle = (id: string) => {
@@ -281,6 +284,7 @@ export function Sidebar({
                 onToggle={toggle}
                 onEditProject={onEditProject}
                 onOpenThread={onOpenThread}
+                onOpenConflicts={onOpenConflicts}
               />
             </section>
           );

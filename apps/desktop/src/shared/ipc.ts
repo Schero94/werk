@@ -19,20 +19,22 @@ import {
   CredentialUpdate,
   Id,
   MergeCurrentInput,
-  MergeStrategy,
   MergeWorktreeInput,
   MessageInput,
   ModelUpdate,
   Place,
   ProjectInput,
   RemoveWorktreeInput,
+  ResolveConflictInput,
   SettingsUpdate,
+  SyncInput,
 } from "./inputs";
 import type { invokeChannels, pushChannels } from "./ipc-channels";
 import type {
   AgentTranscript,
   AppSettings,
   CatalogProviderSummary,
+  ConflictState,
   FileDiff,
   GitState,
   PlaceTabs,
@@ -137,10 +139,13 @@ export const invokes = {
    * it, and the worktree gets the main checkout's. Threads follow their branch. Doing it again swaps back.
    */
   swapWorktree: returns<WorktreeResult>()(z.tuple([Id, Id])),
-  /** Brings a worktree's base branch into it. */
-  syncWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, MergeStrategy])),
-  /** Brings the default branch into the branch checked out in the main checkout. */
-  syncCurrent: returns<WorktreeResult>()(z.tuple([Id, MergeStrategy])),
+  /**
+   * Brings a worktree's base branch into it. When uncommitted work clashes with the update, nothing changes and the
+   * result is `blocked` until it is run again with `commit`.
+   */
+  syncWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, SyncInput])),
+  /** Brings the default branch into the branch checked out in the main checkout; blocked like `syncWorktree`. */
+  syncCurrent: returns<WorktreeResult>()(z.tuple([Id, SyncInput])),
   /** Merges a worktree's branch into the default branch, which must be the one checked out in the main checkout. */
   mergeWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, MergeWorktreeInput])),
   /**
@@ -148,6 +153,14 @@ export const invokes = {
    * the project's worktrees, the two swap first, so the main checkout ends up on the default branch either way.
    */
   mergeCurrent: returns<WorktreeResult>()(z.tuple([Id, MergeCurrentInput])),
+  /** The conflicts in a place's checkouts (the main checkout, or a worktree), and any merge or rebase in progress. */
+  getConflicts: returns<ConflictState>()(z.tuple([Place])),
+  /** Saves one conflicted file's resolution and marks it resolved (git add). */
+  resolveConflict: returns<ConflictState>()(z.tuple([Place, ResolveConflictInput])),
+  /** Commits the merge, or continues the rebase, in each checkout of the place whose conflicts are all resolved. */
+  finishConflicts: returns<ConflictState>()(z.tuple([Place])),
+  /** Aborts the merge or rebase in each checkout of the place, putting it back as it was before. */
+  abortConflicts: returns<ConflictState>()(z.tuple([Place])),
   /** Removes a worktree and its checkout; its branch stays unless it was merged into its base. */
   removeWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, RemoveWorktreeInput])),
   /** Any MCP request, as every client sends it; returns the view for the request's project, or the global one. */

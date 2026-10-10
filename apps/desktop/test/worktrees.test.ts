@@ -47,7 +47,14 @@ test("syncing brings the base in, around uncommitted work", async () => {
   commit(r!.path, "mine.txt", "mine\n");
   commit(root, "theirs.txt", "theirs\n");
   writeFileSync(path.join(r!.path, "wip.txt"), "wip");
-  assert.deepEqual(await branchStatus([r!]), { dirty: 1, ahead: 1, behind: 1, missing: false });
+  assert.deepEqual(await branchStatus([r!]), {
+    dirty: 1,
+    ahead: 1,
+    behind: 1,
+    missing: false,
+    conflicts: 0,
+    unfinished: false,
+  });
 
   const report = await syncWorktrees([r!], "merge");
   assert.equal(report.updated, 1);
@@ -68,12 +75,36 @@ test("a conflict aborts when work is stashed, and is left to resolve when the wo
   const dirty = await syncWorktrees([r!], "merge");
   assert.equal(dirty.conflicts.length, 0);
   assert.equal(dirty.warnings.length, 1);
+  assert.equal(dirty.blocked, true);
   assert.equal(sh(r!.path, "status", "--porcelain"), "?? wip.txt", "back as it was, merge aborted");
   assert.equal(sh(root, "stash", "list"), "");
 
   execFileSync("rm", [path.join(r!.path, "wip.txt")]);
   const clean = await syncWorktrees([r!], "merge");
   assert.deepEqual(clean.conflicts, ["app/a.txt"]);
+  assert.match(sh(r!.path, "status", "--porcelain"), /^UU a\.txt/m);
+});
+
+test("uncommitted work that clashes with the update leaves everything as it was, until the user commits first", async () => {
+  const { root, dir } = repo();
+  const [r] = await createWorktrees([root], dir("u"), "feat");
+  commit(root, "a.txt", "theirs\n");
+  const before = sh(r!.path, "rev-parse", "HEAD");
+  // The branch itself merges cleanly; only the uncommitted edit, and an untracked file, are in the way.
+  writeFileSync(path.join(r!.path, "a.txt"), "mine\n");
+  writeFileSync(path.join(r!.path, "new.txt"), "new\n");
+
+  const report = await syncWorktrees([r!], "merge");
+  assert.equal(report.blocked, true);
+  assert.equal(report.updated, 0);
+  assert.match(report.warnings.join(" "), /a\.txt/);
+  assert.equal(sh(r!.path, "rev-parse", "HEAD"), before, "the update is undone");
+  assert.equal(sh(r!.path, "status", "--porcelain"), "M a.txt\n?? new.txt", "the work is back, untouched");
+  assert.equal(sh(r!.path, "show", ":a.txt"), "one", "and not staged");
+  assert.equal(sh(root, "stash", "list"), "", "the stash is dropped once the work is back");
+
+  const committed = await syncWorktrees([r!], "merge", { commit: true });
+  assert.deepEqual(committed.conflicts, ["app/a.txt"]);
   assert.match(sh(r!.path, "status", "--porcelain"), /^UU a\.txt/m);
 });
 

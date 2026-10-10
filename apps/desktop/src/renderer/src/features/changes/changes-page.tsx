@@ -1,15 +1,18 @@
 import type { MessageIntent } from "@rokura/protocol";
 import {
   ArrowUpIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
+  CopyIcon,
+  FileDiffIcon,
   GitCommitHorizontalIcon,
   LoaderIcon,
   SparklesIcon,
 } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { commitRequest } from "@/lib/commit-message";
 import { cn } from "@/lib/utils";
 import { DiffViewer, type Draft } from "./diff-viewer";
@@ -54,34 +57,54 @@ export function ChangesPage({
   const [draft, setDraft] = useState<(Draft & { path: string }) | null>(null);
   const tree = useMemo(() => buildTree(changes), [changes]);
   const { additions, deletions } = totalStats(changes, diffs);
-  // Files the user folded by hand. Viewed files are folded regardless, so "expand all" leaves them closed.
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-  const allViewed = changes.every((c) => viewed.has(c.path));
-  const allCollapsed = changes.every((c) => collapsed.has(c.path) || viewed.has(c.path));
-  const toggleCollapsed = (path: string) =>
-    setCollapsed((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(path)) next.add(path);
+  // Files the user folded (true) or opened (false) by hand. Otherwise a file is open until it's marked viewed, so
+  // a viewed file can be opened again without unmarking it, and "expand all" leaves viewed files closed.
+  const [folds, setFolds] = useState<Map<string, boolean>>(() => new Map());
+  const isOpen = (path: string) => (folds.has(path) ? !folds.get(path) : !viewed.has(path));
+  const viewedCount = changes.filter((c) => viewed.has(c.path)).length;
+  const allViewed = viewedCount === changes.length;
+  const allCollapsed = changes.every((c) => !isOpen(c.path));
+  const toggleOpen = (path: string) => setFolds((prev) => new Map(prev).set(path, isOpen(path)));
+  // Marking a file viewed folds it and unmarking opens it, whatever was chosen by hand before.
+  const toggleViewed = (path: string) => {
+    setFolds((prev) => {
+      const next = new Map(prev);
+      next.delete(path);
       return next;
     });
+    onToggleViewed(path);
+  };
 
   return (
     <div className="min-h-full text-[14px] text-ink">
-      <div className={cn(TOOLBAR, "sticky top-0 z-30 flex items-center gap-3 bg-surface-soft px-4")}>
-        <span className="font-semibold">Files changed</span>
-        <span className="rounded-full bg-surface-card px-1.5 text-[12px] font-medium">{changes.length}</span>
-        <span className="font-mono text-[12px]">
+      <div className={cn(TOOLBAR, "sticky top-0 z-30 flex min-w-0 items-center gap-3 bg-surface-soft px-4")}>
+        <span className="shrink-0 font-semibold whitespace-nowrap">Files changed</span>
+        <span className="shrink-0 rounded-full bg-surface-card px-1.5 text-[12px] font-medium">{changes.length}</span>
+        <span className="shrink-0 font-mono text-[12px] whitespace-nowrap">
           <span className="text-[#1a7f37]">+{additions}</span> <span className="text-[#d1242f]">−{deletions}</span>
         </span>
-        <span className="ml-auto text-[12px] text-muted-ink">
-          {viewed.size} / {changes.length} files viewed
-        </span>
+        {changes.length > 0 && (
+          <span
+            className="ml-auto flex min-w-0 items-center gap-2 text-[12px] whitespace-nowrap text-muted-ink"
+            title={`${viewedCount} of ${changes.length} files viewed`}
+          >
+            <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-[#d1d9e0]">
+              <span
+                className="block h-full rounded-full bg-[#1f883d] transition-[width] duration-300"
+                style={{ width: `${(viewedCount / changes.length) * 100}%` }}
+              />
+            </span>
+            <span className="truncate">
+              {viewedCount} / {changes.length} viewed
+            </span>
+          </span>
+        )}
         <button
           type="button"
-          className={GH_BUTTON}
-          disabled={changes.length === 0 || allViewed}
+          className={cn(GH_BUTTON, changes.length === 0 && "ml-auto")}
+          disabled={changes.length === 0 || (allCollapsed && allViewed)}
           title={allCollapsed ? "Expand all files" : "Collapse all files"}
-          onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(changes.map((c) => c.path)))}
+          onClick={() => setFolds(allCollapsed ? new Map() : new Map(changes.map((c) => [c.path, true])))}
         >
           {allCollapsed ? <ChevronsUpDownIcon size={14} /> : <ChevronsDownUpIcon size={14} />}
           {allCollapsed ? "Expand all" : "Collapse all"}
@@ -97,15 +120,22 @@ export function ChangesPage({
 
       <div className="flex px-4 pb-4">
         <div className="flex min-w-0 flex-1 flex-col gap-4">
+          {changes.length === 0 && (
+            <div className="flex flex-col items-center gap-2 rounded-md border border-dashed border-hairline py-16 text-center text-muted-ink">
+              <FileDiffIcon size={24} strokeWidth={1.5} />
+              <span className="text-[14px] font-medium text-ink">No changes to review</span>
+              <span className="text-[12px]">Files the agent edits in this thread show up here.</span>
+            </div>
+          )}
           {treeOrder(tree).map((change) => (
             <FileCard
               key={change.path}
               diff={diffs.get(change.path)}
               change={change}
               viewed={viewed.has(change.path)}
-              collapsed={collapsed.has(change.path)}
-              onToggleCollapsed={() => toggleCollapsed(change.path)}
-              onToggleViewed={() => onToggleViewed(change.path)}
+              open={isOpen(change.path)}
+              onToggleOpen={() => toggleOpen(change.path)}
+              onToggleViewed={() => toggleViewed(change.path)}
               comments={comments.filter((c) => c.path === change.path)}
               reviewing={comments.length > 0}
               draft={draft?.path === change.path ? draft : null}
@@ -159,8 +189,8 @@ function FileCard({
   diff,
   change,
   viewed,
-  collapsed,
-  onToggleCollapsed,
+  open,
+  onToggleOpen,
   onToggleViewed,
   comments,
   reviewing,
@@ -174,8 +204,8 @@ function FileCard({
   diff: LoadedDiff | undefined;
   change: FileChange;
   viewed: boolean;
-  collapsed: boolean;
-  onToggleCollapsed: () => void;
+  open: boolean;
+  onToggleOpen: () => void;
   onToggleViewed: () => void;
   comments: ReviewComment[];
   reviewing: boolean;
@@ -185,41 +215,64 @@ function FileCard({
   onAddComment: (text: string) => void;
   onDeleteComment: (id: string) => void;
 }) {
-  const open = !collapsed && !viewed;
   const { dir, name } = split(change.path);
+  const section = useRef<HTMLElement>(null);
+  const header = useRef<HTMLElement>(null);
+  // Folding a file while its header is stuck pulls the files below up past the top of the view, so the page
+  // scrolls back to keep the folded header where it was.
+  const keepInView = (fold: () => void) => {
+    const stuck =
+      open &&
+      section.current &&
+      header.current &&
+      section.current.getBoundingClientRect().top < header.current.getBoundingClientRect().top - 1;
+    fold();
+    if (stuck) requestAnimationFrame(() => section.current?.scrollIntoView({ block: "start" }));
+  };
 
   const status = fileStatus(diff);
   const isNew = status === "new";
   const isDeleted = status === "deleted";
 
   return (
-    <section id={anchor(change.path)} className={cn("scroll-mt-16 rounded-md border bg-white", "border-hairline")}>
+    <section
+      ref={section}
+      id={anchor(change.path)}
+      className={cn("scroll-mt-16 rounded-md border bg-white", "border-hairline")}
+    >
       {/* The backing covers the card's own top edge in the page colour, and the header draws its rounded border on
           it, so the header looks the same at rest and stuck, with code scrolling under its corners. */}
-      <header className={cn("sticky z-20 -mx-px -mt-px bg-surface-soft", BELOW_TOOLBAR, !open && "-mb-px")}>
+      <header
+        ref={header}
+        className={cn("sticky z-20 -mx-px -mt-px bg-surface-soft", BELOW_TOOLBAR, !open && "-mb-px")}
+      >
         <div
           className={cn(
-            "flex h-11 items-center gap-2 rounded-t-md border border-hairline bg-surface px-2",
+            "group/header flex h-11 items-center gap-2 rounded-t-md border border-hairline bg-surface px-2",
             !open && "rounded-b-md",
           )}
         >
           <button
             type="button"
-            className="cursor-pointer rounded p-1 text-muted-ink hover:bg-surface-card"
-            onClick={() => (viewed ? onToggleViewed() : onToggleCollapsed())}
+            className="shrink-0 cursor-pointer rounded p-1 text-muted-ink hover:bg-surface-card hover:text-ink"
+            onClick={() => keepInView(onToggleOpen)}
             title={open ? "Collapse file" : "Expand file"}
+            aria-expanded={open}
           >
             {open ? <ChevronDownIcon size={16} /> : <ChevronRightIcon size={16} />}
           </button>
-          <DiffStat {...lineStats(change, diff)} />
-          <span className="min-w-0 truncate font-mono text-[12px]" title={change.path}>
+          <span className="shrink-0">
+            <DiffStat {...lineStats(change, diff)} />
+          </span>
+          <span className="min-w-0 truncate font-mono text-[12px] select-text" title={change.path}>
             {dir && <span className="text-muted-ink">{dir}/</span>}
             <span className="font-semibold">{name}</span>
           </span>
+          <CopyButton text={change.path} label="Copy file path" />
           {(isNew || isDeleted) && (
             <span
               className={cn(
-                "rounded-full border px-1.5 text-[11px] leading-[18px]",
+                "shrink-0 rounded-full border px-1.5 text-[11px] leading-[18px]",
                 isNew ? "border-[#1a7f37] text-[#1a7f37]" : "border-[#d1242f] text-[#d1242f]",
               )}
             >
@@ -228,13 +281,18 @@ function FileCard({
           )}
           <label
             className={cn(
-              "ml-auto inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-[12px] select-none",
+              "ml-auto inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-[12px] select-none",
               viewed
                 ? "border-[#0969da33] bg-[#ddf4ff] text-[#0969da]"
                 : "border-hairline bg-surface-soft text-muted-ink",
             )}
           >
-            <input type="checkbox" className="accent-[#0969da]" checked={viewed} onChange={onToggleViewed} />
+            <input
+              type="checkbox"
+              className="accent-[#0969da]"
+              checked={viewed}
+              onChange={() => (viewed ? onToggleViewed() : keepInView(onToggleViewed))}
+            />
             Viewed
           </label>
         </div>
@@ -262,6 +320,30 @@ function FileCard({
         </div>
       )}
     </section>
+  );
+}
+
+/** Copies text, showing a tick for a moment after. Shown while the pointer is over the file header. */
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={copied ? "Copied" : label}
+      className={cn(
+        "shrink-0 cursor-pointer rounded p-1 text-muted-ink transition-opacity hover:bg-surface-card hover:text-ink focus-visible:opacity-100 group-hover/header:opacity-100",
+        copied ? "opacity-100" : "opacity-0",
+      )}
+      onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
+    >
+      {copied ? <CheckIcon size={14} className="text-[#1a7f37]" /> : <CopyIcon size={14} />}
+    </button>
   );
 }
 
@@ -379,6 +461,12 @@ function ReviewMenu({
   const [open, setOpen] = useState(false);
   const [summary, setSummary] = useState("");
   const canSend = !running && (count > 0 || summary.trim() !== "");
+  const send = () => {
+    if (!canSend) return;
+    onSend(summary);
+    setSummary("");
+    setOpen(false);
+  };
   return (
     <div className="relative">
       <button type="button" className={GH_PRIMARY} onClick={() => setOpen((o) => !o)}>
@@ -414,6 +502,10 @@ function ReviewMenu({
                   "border-hairline",
                 )}
                 onChange={(e) => setSummary(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setOpen(false);
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
+                }}
               />
               <p className="mt-2 text-[12px] text-muted-ink">
                 {running
@@ -427,16 +519,7 @@ function ReviewMenu({
               <button type="button" className={GH_BUTTON} onClick={() => setOpen(false)}>
                 Cancel
               </button>
-              <button
-                type="button"
-                className={GH_PRIMARY}
-                disabled={!canSend}
-                onClick={() => {
-                  onSend(summary);
-                  setSummary("");
-                  setOpen(false);
-                }}
-              >
+              <button type="button" className={GH_PRIMARY} disabled={!canSend} onClick={send}>
                 Submit review
               </button>
             </div>

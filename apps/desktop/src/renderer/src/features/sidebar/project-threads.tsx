@@ -1,5 +1,6 @@
 import type {
   BranchStatus,
+  MergeBlocked,
   Project,
   ThreadSummary,
   Workspace,
@@ -64,7 +65,22 @@ interface Notice {
   worktreeId?: string | null;
   /** The conflicts are in the main checkout, as after a merge into the default branch. */
   inMain?: boolean;
+  /** How to run the action again once the user agrees to what blocked it. */
+  again?: Again;
 }
+
+/** A merge or update that can be run again with the go-ahead a blocked result asked for. */
+interface Again {
+  verb: "merge" | "update";
+  run: (blocked: MergeBlocked) => Promise<WorktreeResult>;
+}
+
+type Run = (
+  fn: () => Promise<WorktreeResult>,
+  worktreeId?: string | null,
+  inMain?: boolean,
+  again?: Again,
+) => Promise<void>;
 
 /**
  * A project's threads. For a git project they are grouped under the current branch and each worktree, with what is
@@ -78,6 +94,7 @@ export function ProjectThreads({
   onToggle,
   onEditProject,
   onOpenThread,
+  onOpenConflicts,
 }: {
   project: Project;
   workspace: Workspace;
@@ -86,7 +103,12 @@ export function ProjectThreads({
   onToggle: (key: string) => void;
   onEditProject: (project: Project, tab?: ProjectTabId) => void;
   onOpenThread?: () => void;
+  onOpenConflicts?: (place: { projectId: string; worktreeId: string | null }) => void;
 }) {
+  /** Opens the conflicts page for the current branch (null) or a worktree, when the app offers one. */
+  const openConflicts = onOpenConflicts
+    ? (worktreeId: string | null) => onOpenConflicts({ projectId: project.id, worktreeId })
+    : undefined;
   const active = workspace.activeProjectId === project.id;
   const threads = workspace.threads.filter((t) => t.projectId === project.id && !t.archivedAt);
   const drafting = active && workspace.activeThreadId === null;
@@ -110,11 +132,11 @@ export function ProjectThreads({
   const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(flashTimer.current), []);
 
-  const run = async (fn: () => Promise<WorktreeResult>, worktreeId: string | null = null, inMain = false) => {
+  const run: Run = async (fn, worktreeId = null, inMain = false, again) => {
     setBusy(true);
     try {
       const result = await fn();
-      setNotice({ result, worktreeId, inMain });
+      setNotice({ result, worktreeId, inMain, again });
       if (result.undo?.kind === "swap") {
         // An undo right after a swap restarts the highlight instead of having the first timer cut it short.
         clearTimeout(flashTimer.current);
@@ -175,6 +197,7 @@ export function ProjectThreads({
         isDefault={!!status?.defaultBranch && status.branch === status.defaultBranch}
         highlight={flash}
         status={status?.current}
+        onConflicts={openConflicts && (() => openConflicts(null))}
         menu={
           <>
             <DropdownMenuItem onClick={() => void window.rokura.newThread(project.id)}>
@@ -182,10 +205,21 @@ export function ProjectThreads({
               New thread
             </DropdownMenuItem>
             <DropdownMenuSeparator />
+            {openConflicts && status && hasConflicts(status.current) && (
+              <DropdownMenuItem onClick={() => openConflicts(null)}>
+                <GitMergeIcon size={13} />
+                Resolve conflicts…
+              </DropdownMenuItem>
+            )}
             {status?.defaultBranch && status.branch && status.branch !== status.defaultBranch && (
               <DropdownMenuItem
                 disabled={busy || status.current.behind === 0}
-                onClick={() => void run(() => window.rokura.syncCurrent(project.id, "merge"))}
+                onClick={() => {
+                  // Conflicts land in the main checkout, which is where the agent is sent to resolve them.
+                  const sync = (commit: boolean) =>
+                    window.rokura.syncCurrent(project.id, { strategy: "merge", commit });
+                  void run(() => sync(false), null, true, { verb: "update", run: (b) => sync(b.commit) });
+                }}
               >
                 <RefreshCwIcon size={13} />
                 Update from {status.defaultBranch}
@@ -204,7 +238,8 @@ export function ProjectThreads({
                     )
                   )
                     return;
-                  void run(() => window.rokura.mergeCurrent(project.id, { commit: false }), null, true);
+                  const merge = (commit: boolean) => window.rokura.mergeCurrent(project.id, { commit });
+                  void run(() => merge(false), null, true, { verb: "merge", run: (b) => merge(b.commit) });
                 }}
               >
                 <GitMergeIcon size={13} />
@@ -256,7 +291,17 @@ export function ProjectThreads({
             isDefault={!!status?.defaultBranch && repo?.branch === status.defaultBranch}
             status={ws}
             problem={w.problem}
-            menu={worktreeMenu({ project, worktree: w, base, busy, ws, run, own })}
+            onConflicts={openConflicts && (() => openConflicts(w.id))}
+            menu={worktreeMenu({
+              project,
+              worktree: w,
+              base,
+              busy,
+              ws,
+              run,
+              own,
+              openConflicts: openConflicts && (() => openConflicts(w.id)),
+            })}
             onNewThread={() => void window.rokura.newThread(project.id, w.id)}
           />
           {!collapsed.has(key) && (
@@ -330,25 +375,21 @@ export function ProjectThreads({
               ? () => void askAgent(notice.inMain ? null : (notice.worktreeId ?? null))
               : undefined
           }
+          onResolveManually={
+            openConflicts && (notice.inMain || notice.worktreeId)
+              ? () => {
+                  openConflicts(notice.inMain ? null : (notice.worktreeId ?? null));
+                  setNotice(null);
+                }
+              : undefined
+          }
           onFix={
-            notice.result?.blocked && (notice.worktreeId || notice.inMain)
+            notice.result?.blocked && notice.again
               ? () => {
                   const blocked = notice.result?.blocked;
-                  const id = notice.worktreeId;
-                  if (!blocked) return;
-                  if (!id) {
-                    void run(() => window.rokura.mergeCurrent(project.id, { commit: blocked.commit }), null, true);
-                    return;
-                  }
-                  void run(
-                    () =>
-                      window.rokura.mergeWorktree(project.id, id, {
-                        commit: blocked.commit,
-                        switchMain: blocked.switchTo !== null,
-                      }),
-                    id,
-                    true,
-                  );
+                  const again = notice.again;
+                  if (!blocked || !again) return;
+                  void run(() => again.run(blocked), notice.worktreeId, notice.inMain, again);
                 }
               : undefined
           }
@@ -366,14 +407,16 @@ function worktreeMenu({
   ws,
   run,
   own,
+  openConflicts,
 }: {
   project: Project;
   worktree: Worktree;
   base: string | null;
   busy: boolean;
   ws: BranchStatus | undefined;
-  run: (fn: () => Promise<WorktreeResult>, worktreeId?: string | null, inMain?: boolean) => Promise<void>;
+  run: Run;
   own: ThreadSummary[];
+  openConflicts?: () => void;
 }) {
   const branch = worktree.repos.map((r) => r.branch).join(", ");
   const usable = !busy && !worktree.problem;
@@ -387,6 +430,12 @@ function worktreeMenu({
         New thread
       </DropdownMenuItem>
       <DropdownMenuSeparator />
+      {openConflicts && ws && hasConflicts(ws) && (
+        <DropdownMenuItem onClick={openConflicts}>
+          <GitMergeIcon size={13} />
+          Resolve conflicts…
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem
         disabled={!usable}
         onClick={() => void run(() => window.rokura.swapWorktree(project.id, worktree.id))}
@@ -397,7 +446,11 @@ function worktreeMenu({
       {base && (
         <DropdownMenuItem
           disabled={!usable || ws?.behind === 0}
-          onClick={() => void run(() => window.rokura.syncWorktree(project.id, worktree.id, "merge"), worktree.id)}
+          onClick={() => {
+            const sync = (commit: boolean) =>
+              window.rokura.syncWorktree(project.id, worktree.id, { strategy: "merge", commit });
+            void run(() => sync(false), worktree.id, false, { verb: "update", run: (b) => sync(b.commit) });
+          }}
         >
           <RefreshCwIcon size={13} />
           Update from {base}
@@ -409,11 +462,12 @@ function worktreeMenu({
         disabled={!usable || (!!base && ws?.ahead === 0)}
         onClick={() => {
           if (!confirm(`Merge ${branch} into the default branch?\nThe merge happens in the main checkout.`)) return;
-          void run(
-            () => window.rokura.mergeWorktree(project.id, worktree.id, { commit: false, switchMain: false }),
-            worktree.id,
-            true,
-          );
+          const merge = (b: MergeBlocked) =>
+            window.rokura.mergeWorktree(project.id, worktree.id, {
+              commit: b.commit,
+              switchMain: b.switchTo !== null,
+            });
+          void run(() => merge({ commit: false, switchTo: null }), worktree.id, true, { verb: "merge", run: merge });
         }}
       >
         <GitMergeIcon size={13} />
@@ -448,6 +502,9 @@ function worktreeMenu({
     </>
   );
 }
+
+/** Files conflict, or a merge or rebase waits to be finished. */
+const hasConflicts = (s: BranchStatus) => s.conflicts > 0 || s.unfinished;
 
 function useWorktreeStatus(projectId: string, enabled: boolean, signature: string) {
   const [status, setStatus] = useState<WorktreeStatus | null>(null);
@@ -484,6 +541,7 @@ function GroupHeader({
   problem,
   menu,
   onNewThread,
+  onConflicts,
 }: {
   groupKey: string;
   collapsed: Set<string>;
@@ -499,15 +557,12 @@ function GroupHeader({
   problem?: string | null;
   menu: React.ReactNode;
   onNewThread: () => void;
+  /** Opens the page to resolve the group's conflicts; shown as a badge while it has any. */
+  onConflicts?: () => void;
 }) {
   const open = !collapsed.has(groupKey);
   return (
-    <div
-      className={cn(
-        "rounded-(--radius-sm) transition-colors duration-500",
-        highlight && "bg-hairline-soft",
-      )}
-    >
+    <div className={cn("rounded-(--radius-sm) transition-colors duration-500", highlight && "bg-hairline-soft")}>
       <SidebarRow>
         <SidebarRowMain
           className={cn("pl-[17px]", kind === "current" ? "text-ink" : "text-muted-ink")}
@@ -534,7 +589,9 @@ function GroupHeader({
           >
             {isDefault ? <GitBranchIcon size={12} /> : <GitForkIcon size={12} />}
           </span>
-          <SidebarLabel className={cn("flex-initial", kind === "current" && cn("font-medium", CURRENT_COLOR))}>{label}</SidebarLabel>
+          <SidebarLabel className={cn("flex-initial", kind === "current" && cn("font-medium", CURRENT_COLOR))}>
+            {label}
+          </SidebarLabel>
           <span className="flex-1" />
           {problem ? (
             <SidebarMeta title={problem} className="text-attention">
@@ -544,6 +601,24 @@ function GroupHeader({
             status && <Badges status={status} />
           )}
         </SidebarRowMain>
+        {/* Its own button, since the row's main button only folds the group. The row's actions cover it on hover. */}
+        {status && hasConflicts(status) && (
+          <button
+            type="button"
+            title={
+              status.conflicts
+                ? `${status.conflicts} ${status.conflicts === 1 ? "file has" : "files have"} conflicts. Resolve them`
+                : "A merge is waiting to be finished"
+            }
+            aria-label={`Resolve conflicts on ${label}`}
+            disabled={!onConflicts}
+            onClick={onConflicts}
+            className="mr-2 flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 type-caption text-attention tabular-nums hover:bg-hairline-soft"
+          >
+            <GitMergeIcon size={11} />
+            {status.conflicts || "!"}
+          </button>
+        )}
         <SidebarRowActions className="[&_svg]:text-muted-ink">
           <DropdownMenu>
             <DropdownMenuTrigger render={<SidebarAction title="Branch actions" aria-label={`Actions for ${label}`} />}>
@@ -700,30 +775,36 @@ function NoticeCard({
   onDismiss,
   onUndo,
   onResolve,
+  onResolveManually,
   onFix,
 }: {
   notice: Notice;
   onDismiss: () => void;
   onUndo?: () => void;
   onResolve?: () => void;
+  /** Opens the page to resolve the conflicts by hand. */
+  onResolveManually?: () => void;
   /** Agrees to what a blocked merge needs, e.g. committing first, and runs it again. */
   onFix?: () => void;
 }) {
   const { result, error } = notice;
   const blocked = result?.blocked ?? null;
   const conflicts = result?.conflicts ?? [];
-  const warn = Boolean(error) || blocked !== null;
+  const warnings = result?.warnings ?? [];
+  const warn = Boolean(error) || blocked !== null || warnings.length > 0;
+  const verb = notice.again?.verb ?? "merge";
   const fixLabel = blocked
-    ? [blocked.commit && "commit", blocked.switchTo && `switch to ${blocked.switchTo}`, "merge"]
+    ? [blocked.commit && "commit", blocked.switchTo && `switch to ${blocked.switchTo}`, verb]
         .filter(Boolean)
         .join(", ")
-        .replace(/, merge$/, " and merge")
+        .replace(new RegExp(`, ${verb}$`), ` and ${verb}`)
         .replace(/^./, (c) => c.toUpperCase())
     : "";
   const buttonClass =
     "cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface/70 px-2.5 py-1 type-small text-ink transition-colors hover:bg-surface";
-  // Conflicts need an answer, so those stay; anything else lingers a while, and holds still while the pointer is on it.
-  const sticky = conflicts.length > 0 || blocked !== null;
+  // Conflicts, a blocked action and warnings need a look, so those stay; anything else lingers a while, and holds still
+  // while the pointer is on it.
+  const sticky = conflicts.length > 0 || blocked !== null || warnings.length > 0;
   const duration = error ? 14000 : 9000;
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
@@ -776,7 +857,7 @@ function NoticeCard({
         <div className="min-w-0 flex-1 space-y-0.5">
           <p className="whitespace-normal font-medium text-ink">{headline}</p>
           {detail && <p className="whitespace-normal text-muted-ink">{detail}</p>}
-          {result?.warnings.map((w) => (
+          {warnings.map((w) => (
             <p key={w} className="whitespace-normal text-muted-ink">
               {w}
             </p>
@@ -791,11 +872,18 @@ function NoticeCard({
               </button>
             </div>
           )}
-          {conflicts.length > 0 && onResolve && (
-            <div className="pt-1.5">
-              <button type="button" className={buttonClass} onClick={onResolve}>
-                Ask the agent to resolve
-              </button>
+          {conflicts.length > 0 && (onResolve || onResolveManually) && (
+            <div className="flex flex-wrap gap-1.5 pt-1.5">
+              {onResolveManually && (
+                <button type="button" className={buttonClass} onClick={onResolveManually}>
+                  Resolve manually
+                </button>
+              )}
+              {onResolve && (
+                <button type="button" className={buttonClass} onClick={onResolve}>
+                  Ask the agent to resolve
+                </button>
+              )}
             </div>
           )}
         </div>

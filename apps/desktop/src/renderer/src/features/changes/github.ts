@@ -2,9 +2,9 @@
 import { monaco } from "./monaco";
 
 export const GH_BUTTON =
-  "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#d1d9e0] bg-[#f6f8fa] px-3 text-[12px] font-medium text-[#25292e] hover:bg-[#eff2f5] disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-[#d1d9e0] whitespace-nowrap bg-[#f6f8fa] px-3 text-[12px] font-medium text-[#25292e] hover:bg-[#eff2f5] disabled:cursor-not-allowed disabled:opacity-50";
 export const GH_PRIMARY =
-  "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#1f883d] bg-[#1f883d] px-3 text-[12px] font-medium text-white hover:bg-[#1c8139] disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-[#1f883d] whitespace-nowrap bg-[#1f883d] px-3 text-[12px] font-medium text-white hover:bg-[#1c8139] disabled:cursor-not-allowed disabled:opacity-50";
 
 export const GH_THEME = "github-light";
 

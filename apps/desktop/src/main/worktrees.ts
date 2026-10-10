@@ -11,13 +11,17 @@ import {
   currentBranch,
   defaultBranch,
   git,
+  headCommit,
   integrate,
+  integrationInProgress,
   listWorktrees,
   removeWorktree,
   type Strategy,
   stash,
   stashApply,
   stashDrop,
+  undoStashApply,
+  unmergedFiles,
 } from "./git";
 
 /**
@@ -80,15 +84,34 @@ function uniqueName(base: string, used: Set<string>): string {
   return n;
 }
 
-/** Brings each worktree's base branch into it. A dirty worktree is stashed around the update, and left alone on conflict. */
-export async function syncWorktrees(repos: WorktreeRepo[], strategy: Strategy): Promise<Report & { updated: number }> {
-  const report: Report & { updated: number } = { warnings: [], conflicts: [], updated: 0 };
+/**
+ * Brings each worktree's base branch into it. A dirty worktree is stashed around the update. When the update conflicts
+ * with the base, or the stashed work no longer fits on top of it, that worktree is put back exactly as it was and
+ * `blocked` is set: the user can commit the work first (`commit`), after which the conflicts are left to resolve in place.
+ */
+export async function syncWorktrees(
+  repos: WorktreeRepo[],
+  strategy: Strategy,
+  options: { commit: boolean } = { commit: false },
+): Promise<Report & { updated: number; blocked: boolean }> {
+  const report: Report & { updated: number; blocked: boolean } = {
+    warnings: [],
+    conflicts: [],
+    updated: 0,
+    blocked: false,
+  };
   for (const r of repos) {
     if (!r.baseBranch || !(await branchExists(r.repoRoot, r.baseBranch))) continue;
     const { behind } = await aheadBehind(r.path, r.baseBranch, r.branch);
     if (behind === 0) continue;
     const dirty = (await changedFiles(r.path)).length > 0;
-    const sha = dirty ? await stash(r.path, `rokura: updating ${r.branch} from ${r.baseBranch}`) : null;
+    if (dirty && options.commit) {
+      await git(r.path, ["add", "--all"]);
+      await git(r.path, ["commit", "-m", `Work in progress on ${r.branch}`]);
+    }
+    const sha =
+      dirty && !options.commit ? await stash(r.path, `rokura: updating ${r.branch} from ${r.baseBranch}`) : null;
+    const before = await headCommit(r.path);
     let conflicts: string[];
     try {
       conflicts = await integrate(r.path, r.baseBranch, strategy);
@@ -96,12 +119,14 @@ export async function syncWorktrees(repos: WorktreeRepo[], strategy: Strategy): 
       await restore(r.path, sha, "Your uncommitted work", report);
       throw err;
     }
+    const where = `${name(r.repoRoot)} (${r.branch})`;
     if (conflicts.length && sha) {
       // Can't leave a merge half done on top of work that was stashed away; undo it and let the user commit first.
       await abortIntegration(r.path, strategy);
       await restore(r.path, sha, "Your uncommitted work", report);
+      report.blocked = true;
       report.warnings.push(
-        `Updating ${name(r.repoRoot)} from ${r.baseBranch} conflicts in ${conflicts.join(", ")}. Nothing was changed; commit your work first, then update, and the conflicts can be resolved in place.`,
+        `${r.baseBranch} conflicts with ${where} in ${conflicts.join(", ")}. Nothing was changed. Commit your work first, then the conflicts can be resolved in place.`,
       );
       continue;
     }
@@ -109,7 +134,25 @@ export async function syncWorktrees(repos: WorktreeRepo[], strategy: Strategy): 
       report.conflicts.push(...conflicts.map((f) => `${name(r.repoRoot)}/${f}`));
       continue;
     }
-    await restore(r.path, sha, "Your uncommitted work", report);
+    if (sha && !(await stashApply(r.path, sha))) {
+      // The update went in, but the uncommitted work clashes with it. Leaving conflict markers in files nobody
+      // committed breaks the checkout with no merge to finish, so the update is undone and the work put back.
+      const clashing = await unmergedFiles(r.path);
+      await undoStashApply(r.path, sha, before);
+      if (await stashApply(r.path, sha)) await stashDrop(r.path, sha);
+      else {
+        await undoStashApply(r.path, sha, before);
+        report.warnings.push(
+          "Your uncommitted work was kept in the stash list (git stash list); restore it from there.",
+        );
+      }
+      report.blocked = true;
+      report.warnings.push(
+        `Your uncommitted changes${clashing.length ? ` to ${clashing.join(", ")}` : ""} in ${where} clash with what ${r.baseBranch} changed, so it wasn't updated. Commit them first, then the conflicts can be resolved in place.`,
+      );
+      continue;
+    }
+    if (sha) await stashDrop(r.path, sha);
     report.updated++;
   }
   return report;
@@ -287,13 +330,16 @@ export async function removeWorktrees(
 }
 
 export async function branchStatus(repos: WorktreeRepo[]): Promise<BranchStatus> {
-  const status: BranchStatus = { dirty: 0, ahead: 0, behind: 0, missing: false };
+  const status: BranchStatus = { dirty: 0, ahead: 0, behind: 0, missing: false, conflicts: 0, unfinished: false };
   for (const r of repos) {
     if (!existsSync(r.path)) {
       status.missing = true;
       continue;
     }
     status.dirty += (await changedFiles(r.path).catch(() => [])).length;
+    const conflicts = await conflictSummary([r.path]);
+    status.conflicts += conflicts.conflicts;
+    status.unfinished ||= conflicts.unfinished;
     if (r.baseBranch) {
       const { ahead, behind } = await aheadBehind(r.path, r.baseBranch, r.branch);
       status.ahead += ahead;
@@ -301,6 +347,17 @@ export async function branchStatus(repos: WorktreeRepo[]): Promise<BranchStatus>
     }
   }
   return status;
+}
+
+/** Conflicted files, and whether a merge or rebase waits to be finished, across checkouts. */
+export async function conflictSummary(paths: string[]): Promise<Pick<BranchStatus, "conflicts" | "unfinished">> {
+  const summary = { conflicts: 0, unfinished: false };
+  for (const path of paths) {
+    if (!existsSync(path)) continue;
+    summary.conflicts += (await unmergedFiles(path)).length;
+    summary.unfinished ||= (await integrationInProgress(path)) !== null;
+  }
+  return summary;
 }
 
 /**

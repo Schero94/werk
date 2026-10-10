@@ -23,17 +23,55 @@ interface Props {
 
 const MONO = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
 
+/** What the plain editor and both sides of the diff editor share. */
+const EDITOR_OPTIONS: monaco.editor.IEditorOptions & { theme: string } = {
+  theme: GH_THEME,
+  readOnly: true,
+  domReadOnly: true,
+  wordWrap: "on",
+  wrappingIndent: "same",
+  glyphMargin: false,
+  folding: false,
+  lineNumbersMinChars: 4,
+  // Room for the +/− markers, which otherwise run into the line numbers and the code.
+  lineDecorationsWidth: 18,
+  renderLineHighlight: "none",
+  occurrencesHighlight: "off",
+  selectionHighlight: false,
+  matchBrackets: "never",
+  guides: { indentation: false },
+  stickyScroll: { enabled: false },
+  contextmenu: false,
+  minimap: { enabled: false },
+  overviewRulerLanes: 0,
+  hideCursorInOverviewRuler: true,
+  scrollBeyondLastLine: false,
+  scrollbar: { vertical: "hidden", horizontal: "hidden", alwaysConsumeMouseWheel: false, handleMouseWheel: false },
+  automaticLayout: true,
+  fontFamily: MONO,
+  fontSize: 12,
+  lineHeight: 20,
+  padding: { top: 0, bottom: 0 },
+  // Copy plain text: the default puts the editor's colours, font and white background on the clipboard too,
+  // which pastes as a styled block into chat apps, docs and mail.
+  copyWithSyntaxHighlighting: false,
+  // With nothing selected, ⌘C would otherwise copy the line under the hidden cursor over what's on the clipboard.
+  emptySelectionClipboard: false,
+};
+
 /**
  * One file's unified diff in Monaco, styled like GitHub. It grows to fit its content so the page scrolls,
  * not the editor, and review comments sit under the lines they're on.
  */
 export function DiffViewer(props: Props) {
   const { path, original, modified, comments, draft, reviewing } = props;
+  const deletedFile = modified === "" && original !== "";
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   // The "+" over a removed line, which Monaco draws outside its own lines and so can't decorate.
   const [removedPlus, setRemovedPlus] = useState<{ top: number; left: number; draft: Draft } | null>(null);
-  const [editor, setEditor] = useState<monaco.editor.IStandaloneDiffEditor | null>(null);
+  // The editor that shows the file and takes comments: the diff's modified side, or the plain editor.
+  const [editor, setEditor] = useState<monaco.editor.ICodeEditor | null>(null);
   // Handlers change every render; the editor's listeners and zones read the latest through this.
   const latest = useRef(props);
   latest.current = props;
@@ -42,46 +80,43 @@ export function DiffViewer(props: Props) {
     const language = languageFor(path);
     const originalModel = monaco.editor.createModel(original, language);
     const modifiedModel = monaco.editor.createModel(modified, language);
-    const diff = monaco.editor.createDiffEditor(host.current!, {
-      theme: GH_THEME,
-      readOnly: true,
-      domReadOnly: true,
-      originalEditable: false,
-      renderSideBySide: false,
-      renderIndicators: true,
-      renderMarginRevertIcon: false,
-      renderOverviewRuler: false,
-      hideUnchangedRegions: { enabled: true, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 },
-      wordWrap: "on",
-      diffWordWrap: "on",
-      wrappingIndent: "same",
-      glyphMargin: false,
-      folding: false,
-      lineNumbersMinChars: 4,
-      // Room for the +/− markers, which otherwise run into the line numbers and the code.
-      lineDecorationsWidth: 18,
-      renderLineHighlight: "none",
-      occurrencesHighlight: "off",
-      selectionHighlight: false,
-      matchBrackets: "never",
-      guides: { indentation: false },
-      stickyScroll: { enabled: false },
-      contextmenu: false,
-      minimap: { enabled: false },
-      overviewRulerLanes: 0,
-      hideCursorInOverviewRuler: true,
-      scrollBeyondLastLine: false,
-      scrollbar: { vertical: "hidden", horizontal: "hidden", alwaysConsumeMouseWheel: false, handleMouseWheel: false },
-      automaticLayout: true,
-      fontFamily: MONO,
-      fontSize: 12,
-      lineHeight: 20,
-      padding: { top: 0, bottom: 0 },
-    });
-    diff.setModel({ original: originalModel, modified: modifiedModel });
 
-    // In the unified view the modified editor shows everything, so it sets the height and takes comments.
-    const side = diff.getModifiedEditor();
+    // Monaco diffs a new file against one empty line, so it showed a removed line 1 above the file (and a deleted
+    // file an added one). A file that is wholly new or deleted gets a plain editor with every line marked instead.
+    const whole = original === "" && modified !== "" ? "added" : modified === "" && original !== "" ? "deleted" : null;
+    const shownModel = whole === "deleted" ? originalModel : modifiedModel;
+    const commentSide = whole === "deleted" ? "old" : "new";
+    let diff: monaco.editor.IStandaloneDiffEditor | null = null;
+    let side: monaco.editor.ICodeEditor;
+    if (whole) {
+      const plain = monaco.editor.create(host.current!, { ...EDITOR_OPTIONS, model: shownModel });
+      const last = shownModel.getLineCount();
+      plain.createDecorationsCollection([
+        {
+          range: new monaco.Range(1, 1, last, shownModel.getLineMaxColumn(last)),
+          options: {
+            isWholeLine: true,
+            className: whole === "added" ? "review-line-insert" : "review-line-delete",
+            linesDecorationsClassName: whole === "added" ? "review-sign-insert" : "review-sign-delete",
+          },
+        },
+      ]);
+      side = plain;
+    } else {
+      diff = monaco.editor.createDiffEditor(host.current!, {
+        ...EDITOR_OPTIONS,
+        originalEditable: false,
+        renderSideBySide: false,
+        renderIndicators: true,
+        renderMarginRevertIcon: false,
+        renderOverviewRuler: false,
+        hideUnchangedRegions: { enabled: true, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 },
+        diffWordWrap: "on",
+      });
+      diff.setModel({ original: originalModel, modified: modifiedModel });
+      // In the unified view the modified editor shows everything, so it sets the height and takes comments.
+      side = diff.getModifiedEditor();
+    }
     const fit = () => {
       if (host.current) host.current.style.height = `${Math.max(side.getContentHeight(), 20)}px`;
     };
@@ -144,8 +179,8 @@ export function DiffViewer(props: Props) {
       }
       // Monaco selects the lines the drag passed over; the highlight takes over from here.
       side.setSelection(new monaco.Selection(start, 1, start, 1));
-      const code = modifiedModel.getValueInRange(new monaco.Range(start, 1, end, modifiedModel.getLineMaxColumn(end)));
-      latest.current.onStartDraft({ side: "new", startLine: start, endLine: end, anchor: end, code });
+      const code = shownModel.getValueInRange(new monaco.Range(start, 1, end, shownModel.getLineMaxColumn(end)));
+      latest.current.onStartDraft({ side: commentSide, startLine: start, endLine: end, anchor: end, code });
     };
     side.onMouseDown((e) => {
       const onPlus =
@@ -171,16 +206,12 @@ export function DiffViewer(props: Props) {
 
     // Removed lines are a block Monaco renders between the lines, with its own "copy" lightbulb menu. That menu
     // is hidden in CSS and kept from clicks here, and hovering a removed line offers a comment instead.
-    const removedLineAt = (
-      x: number,
-      y: number,
-    ): { line: number; anchor: number; rowTop: number; markerRight: number | null } | null => {
-      const within = (el: Element) => {
-        const r = el.getBoundingClientRect();
-        return y >= r.top && y < r.bottom;
-      };
-      const block = [...host.current!.querySelectorAll(".view-lines.line-delete")].find(within);
-      const target = block && side.getTargetAtClientPoint(x, y);
+    const removedBlocks = () => [...host.current!.querySelectorAll(".view-lines.line-delete")];
+    /** The line after which a removed-lines block sits, and the removed line each of its rows shows. */
+    const blockLines = (block: Element): { anchor: number; lines: number[] } | null => {
+      if (!diff) return null;
+      const box = block.getBoundingClientRect();
+      const target = side.getTargetAtClientPoint(box.left + 1, box.top + 1);
       if (
         !target ||
         (target.type !== monaco.editor.MouseTargetType.CONTENT_VIEW_ZONE &&
@@ -195,30 +226,68 @@ export function DiffViewer(props: Props) {
           c.originalEndLineNumber > 0 &&
           (c.modifiedEndLineNumber === 0 ? c.modifiedStartLineNumber : c.modifiedStartLineNumber - 1) === anchor,
       );
-      const rows = [...block!.children];
-      const row = rows.findIndex(within);
-      if (!change || row < 0) return null;
+      if (!change) return null;
       // A wrapped line takes several rows: each removed line uses rows until its text is used up.
+      const rows = [...block.children];
+      const lines: number[] = [];
       let next = 0;
       for (let line = change.originalStartLineNumber; line <= change.originalEndLineNumber; line++) {
         const length = originalModel.getLineLength(line);
         let used = 0;
-        do used += rows[next++]?.textContent?.length ?? 0;
-        while (used < length && next < rows.length);
-        if (row < next) {
-          const margin = [...host.current!.querySelectorAll(".inline-deleted-margin-view-zone")].find(within);
-          return {
-            line,
-            anchor,
-            rowTop: rows[row]!.getBoundingClientRect().top,
-            markerRight: margin?.getBoundingClientRect().right ?? null,
-          };
+        while (next < rows.length) {
+          used += rows[next++]!.textContent?.length ?? 0;
+          lines.push(line);
+          if (used >= length) break;
         }
       }
-      return null;
+      return { anchor, lines };
     };
+    const removedLineAt = (
+      x: number,
+      y: number,
+    ): { line: number; anchor: number; rowTop: number; markerRight: number | null } | null => {
+      const within = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return y >= r.top && y < r.bottom && x >= r.left;
+      };
+      const block = removedBlocks().find(within);
+      const found = block && blockLines(block);
+      if (!block || !found) return null;
+      const rows = [...block.children];
+      const row = rows.findIndex(within);
+      const line = found.lines[row];
+      if (line === undefined) return null;
+      const margin = [...host.current!.querySelectorAll(".inline-deleted-margin-view-zone")].find(within);
+      return {
+        line,
+        anchor: found.anchor,
+        rowTop: rows[row]!.getBoundingClientRect().top,
+        markerRight: margin?.getBoundingClientRect().right ?? null,
+      };
+    };
+    // Removed lines aren't part of the editor's text, so Monaco can't copy them; they're selected natively (see
+    // the CSS). A plain copy would keep Monaco's no-break spaces and split wrapped lines, so it's rebuilt here.
+    const onCopy = (e: ClipboardEvent) => {
+      const selection = document.getSelection();
+      const active = document.activeElement;
+      // Monaco and the comment boxes copy their own selections.
+      if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) return;
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0 || !e.clipboardData) return;
+      const range = selection.getRangeAt(0);
+      const blocks = removedBlocks().filter((b) => range.intersectsNode(b));
+      if (blocks.length === 0) return;
+      const text = blocks
+        .map((b) => removedText(b, range, blockLines(b)?.lines))
+        .filter((t) => t !== "")
+        .join("\n");
+      if (!text) return;
+      e.clipboardData.setData("text/plain", text);
+      e.preventDefault();
+    };
+    document.addEventListener("copy", onCopy);
     const el = frame.current!;
     const onMove = (e: MouseEvent) => {
+      if (!diff) return;
       const hit = removedLineAt(e.clientX, e.clientY);
       if (!hit) return setRemovedPlus(null);
       const { line, anchor, rowTop, markerRight } = hit;
@@ -237,8 +306,9 @@ export function DiffViewer(props: Props) {
     el.addEventListener("mouseleave", onLeave);
     el.addEventListener("mousedown", blockMenu, true);
 
-    setEditor(diff);
+    setEditor(side);
     return () => {
+      document.removeEventListener("copy", onCopy);
       el.removeEventListener("mousemove", onMove);
       el.removeEventListener("mouseleave", onLeave);
       el.removeEventListener("mousedown", blockMenu, true);
@@ -246,7 +316,7 @@ export function DiffViewer(props: Props) {
       window.removeEventListener("mousemove", onDragMove);
       setRemovedPlus(null);
       setEditor(null);
-      diff.dispose();
+      (diff ?? side).dispose();
       originalModel.dispose();
       modifiedModel.dispose();
     };
@@ -255,7 +325,7 @@ export function DiffViewer(props: Props) {
   // Comments and the open draft are view zones: gaps between lines that hold React-rendered cards.
   useEffect(() => {
     if (!editor) return;
-    const side = editor.getModifiedEditor();
+    const side = editor;
     const items: { line: number; node: ReactNode }[] = comments.map((c) => ({
       line: c.anchor,
       node: <CommentCard comment={c} onDelete={() => latest.current.onDeleteComment(c.id)} />,
@@ -273,8 +343,10 @@ export function DiffViewer(props: Props) {
         ),
       });
     }
+    // A removed line's draft is in Monaco's removed-lines block, which can't be decorated. A deleted file's lines
+    // are the plain editor's own, so its drafts are "old" and can be.
     const highlight = side.createDecorationsCollection(
-      draft?.side === "new"
+      draft && (draft.side === "new" || deletedFile)
         ? [
             {
               range: new monaco.Range(draft.startLine, 1, draft.endLine, 1),
@@ -292,6 +364,7 @@ export function DiffViewer(props: Props) {
     side.changeViewZones((accessor) => {
       for (const item of items) {
         const dom = document.createElement("div");
+        dom.className = "review-zone";
         // Clicks and keys in a card would bubble up to Monaco, which captures the pointer on press and takes keys
         // for its own shortcuts. The card's events stay with the card.
         for (const type of ["pointerdown", "mousedown", "mouseup", "click", "keydown", "keyup", "keypress"]) {
@@ -326,7 +399,7 @@ export function DiffViewer(props: Props) {
         for (const { root } of made) root.unmount();
       });
     };
-  }, [editor, comments, draft, reviewing]);
+  }, [editor, comments, draft, reviewing, deletedFile]);
 
   return (
     <div ref={frame} className="relative">
@@ -348,6 +421,30 @@ export function DiffViewer(props: Props) {
       )}
     </div>
   );
+}
+
+/** The part of a native selection inside a removed-lines block, as the code it shows. */
+function removedText(block: Element, range: Range, lines: number[] | undefined): string {
+  const offsetIn = (row: Element, node: Node, offset: number) => {
+    const r = document.createRange();
+    r.setStart(row, 0);
+    r.setEnd(node, offset);
+    return r.toString().length;
+  };
+  let out = "";
+  let prev: number | null = null;
+  [...block.children].forEach((row, i) => {
+    if (!range.intersectsNode(row)) return;
+    const text = row.textContent ?? "";
+    const start = row.contains(range.startContainer) ? offsetIn(row, range.startContainer, range.startOffset) : 0;
+    const end = row.contains(range.endContainer) ? offsetIn(row, range.endContainer, range.endOffset) : text.length;
+    // Rows of one wrapped line join up; without the line map each row is its own line.
+    const line = lines?.[i] ?? -1 - i;
+    if (prev !== null && line !== prev) out += "\n";
+    out += text.slice(start, end);
+    prev = line;
+  });
+  return out.replace(/\u00a0/g, " ");
 }
 
 /** Reports its height so the zone it sits in grows and shrinks with it. */

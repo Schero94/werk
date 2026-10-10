@@ -1,5 +1,5 @@
 import type { ToolTab } from "@shared/types";
-import { MessageSquareIcon } from "lucide-react";
+import { GitMergeIcon, MessageSquareIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { ChevronRightIcon, PlusIcon, TerminalIcon, XIcon } from "@/components/icons";
 import {
@@ -27,6 +27,7 @@ const ACTIVE = "bg-surface-card text-ink";
 export function TabStrip({
   threadTitle,
   subpage,
+  conflicts,
   tabs,
   activeId,
   folders,
@@ -38,6 +39,8 @@ export function TabStrip({
   threadTitle: string;
   /** A page of the conversation that's open, e.g. Context; clicking the conversation's tab leaves it. */
   subpage: { label: string; close: () => void } | null;
+  /** The checkout is mid-merge or has conflicts, and the page to resolve them isn't open: a tab that opens it. */
+  conflicts?: { count: number; open: () => void } | null;
   tabs: ToolTab[];
   /** The tool tab in front, or null for the conversation. */
   activeId: string | null;
@@ -70,6 +73,23 @@ export function TabStrip({
           </>
         )}
       </button>
+      {conflicts && (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={false}
+          title={
+            conflicts.count
+              ? `${conflicts.count} ${conflicts.count === 1 ? "file has" : "files have"} conflicts. Resolve them`
+              : "A merge is waiting to be finished"
+          }
+          className={cn(TAB, "text-attention hover:text-attention")}
+          onClick={conflicts.open}
+        >
+          <GitMergeIcon size={14} className="shrink-0" />
+          <span className="truncate">{conflicts.count ? `Conflicts (${conflicts.count})` : "Finish merge"}</span>
+        </button>
+      )}
       {tabs.map((t) =>
         renaming === t.id ? (
           <RenameField

@@ -25,6 +25,7 @@ import {
   useAttachments,
   useFileDrop,
 } from "@/features/composer";
+import { ConflictsPage, useConflicts } from "@/features/conflicts";
 import { ContextPage, ContextPanel, ContextToggle, textOf, useThreadContext } from "@/features/context-meter";
 import { NewThread, StartError, Welcome } from "@/features/home";
 import { McpIconsContext, useMcpIcons } from "@/features/mcp";
@@ -51,6 +52,12 @@ const CHANGES_KEY = "rokura.changesPage";
 const RESUME_MESSAGE =
   "Your previous turn was interrupted because Rokura closed while you were working. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.";
 
+/** What the agent is asked from the conflicts page. */
+const RESOLVE_MESSAGE =
+  "A merge here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.";
+
+const placeKey = (projectId: string, worktreeId: string | null) => `${projectId}:${worktreeId ?? ""}`;
+
 export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
@@ -58,11 +65,14 @@ export function App() {
   const [editor, setEditor] = useProjectEditor();
   const [contextOpen, setContextOpen] = useState(false);
   const [pageRef, pageFade] = useScrollFade<HTMLElement>();
+  /** The checkout (by `placeKey`) whose conflicts page is open; it shows while that checkout is the one in view. */
+  const [conflictsFor, setConflictsFor] = useState<string | null>(null);
   const [showChanges, setShowChangesState] = useState(() => localStorage.getItem(CHANGES_KEY) === "1");
   // Code review and context are pages of the conversation, so opening one brings its tab to the front.
   const setShowChanges = (open: boolean) => {
     if (open) {
       setActiveTabId(null);
+      setConflictsFor(null);
       localStorage.setItem(CHANGES_KEY, "1");
     } else localStorage.removeItem(CHANGES_KEY);
     setShowChangesState(open);
@@ -80,6 +90,7 @@ export function App() {
   const setShowContext = (open: boolean) => {
     if (open) {
       setActiveTabId(null);
+      setConflictsFor(null);
       localStorage.setItem(CONTEXT_KEY, "1");
     } else localStorage.removeItem(CONTEXT_KEY);
     setShowContextState(open);
@@ -161,6 +172,17 @@ export function App() {
     ? (workspace?.threads.find((t) => t.id === session.threadId)?.worktreeId ?? null)
     : (workspace?.activeWorktreeId ?? null);
   const toolTabs = usePlaceTabs(session?.projectId ?? null, placeWorktreeId);
+  const projectId = session?.projectId ?? null;
+  const conflictPlace = useMemo(
+    () => (projectId ? { projectId, worktreeId: placeWorktreeId } : null),
+    [projectId, placeWorktreeId],
+  );
+  // Read again when a turn ends and when the workspace changes, as it does after the sidebar's branch actions.
+  const conflicts = useConflicts(conflictPlace, `${transcript.running}`);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new workspace is the signal; reload reads git itself.
+  useEffect(() => {
+    void conflicts.reload();
+  }, [workspace, conflicts.reload]);
 
   // Ctrl+` flips between the conversation and a terminal, as in most editors. Capture phase, so it works while a
   // terminal has focus and the shell never sees it.
@@ -190,9 +212,22 @@ export function App() {
   const ready = Boolean(project && !session.error);
   // Usage, like settings, overlays the current view, so closing it returns to where the user was.
   const showingUsage = showUsage && !showSettings && editingProject === undefined;
+  // The conflicts page belongs to one checkout, and shows (over the other pages) while that checkout is in view.
+  const showingConflicts =
+    conflictsFor !== null &&
+    conflictsFor === (project ? placeKey(project.id, placeWorktreeId) : null) &&
+    !showSettings &&
+    !showingUsage &&
+    editingProject === undefined;
   const showingContextPage =
-    showContext && Boolean(session.threadId) && !showSettings && !showingUsage && editingProject === undefined;
+    !showingConflicts &&
+    showContext &&
+    Boolean(session.threadId) &&
+    !showSettings &&
+    !showingUsage &&
+    editingProject === undefined;
   const showingChanges =
+    !showingConflicts &&
     showChanges &&
     changes.length > 0 &&
     Boolean(session.threadId) &&
@@ -204,7 +239,12 @@ export function App() {
   const activeTool = toolTabs.find((t) => t.id === activeTabId);
   const showingTool = showingThreadArea && Boolean(activeTool);
   const showingProjectPage =
-    editingProject !== undefined || showSettings || showingUsage || showingContextPage || showingChanges;
+    editingProject !== undefined ||
+    showSettings ||
+    showingUsage ||
+    showingConflicts ||
+    showingContextPage ||
+    showingChanges;
   const canAttach = ready && !showingProjectPage && !showingTool;
   // Settings overlays the current view, so closing it returns to where the user was.
   const openSettings = () => {
@@ -222,6 +262,26 @@ export function App() {
     setEditor({ projectId: next?.id ?? null, tab: "general" });
   };
   const closeProject = () => setEditor(undefined);
+  /** Opens the conflicts page for a checkout, going to it first (its latest thread, or a new one) if it isn't in view. */
+  const openConflicts = (target: { projectId: string; worktreeId: string | null }) => {
+    setShowSettings(false);
+    setShowUsage(false);
+    setEditor(undefined);
+    setShowChanges(false);
+    setShowContext(false);
+    setActiveTabId(null);
+    setConflictsFor(placeKey(target.projectId, target.worktreeId));
+    const here = project?.id === target.projectId && placeWorktreeId === target.worktreeId;
+    if (here) {
+      void conflicts.reload();
+      return;
+    }
+    const latest = workspace.threads.find(
+      (t) => t.projectId === target.projectId && (t.worktreeId ?? null) === target.worktreeId && !t.archivedAt,
+    );
+    if (latest) void window.rokura.openThread(latest.id);
+    else void window.rokura.newThread(target.projectId, target.worktreeId ?? undefined);
+  };
   const selectProjectTab = (tab: ProjectTabId) => {
     if (editor) setEditor({ ...editor, tab });
   };
@@ -354,11 +414,18 @@ export function App() {
               <TabStrip
                 threadTitle={thread?.title ?? "New thread"}
                 subpage={
-                  showingContextPage
-                    ? { label: "Context", close: () => setShowContext(false) }
-                    : showingChanges
-                      ? { label: "Code Review", close: () => setShowChanges(false) }
-                      : null
+                  showingConflicts
+                    ? { label: "Conflicts", close: () => setConflictsFor(null) }
+                    : showingContextPage
+                      ? { label: "Context", close: () => setShowContext(false) }
+                      : showingChanges
+                        ? { label: "Code Review", close: () => setShowChanges(false) }
+                        : null
+                }
+                conflicts={
+                  conflicts.active && !showingConflicts
+                    ? { count: conflicts.count, open: () => openConflicts(place) }
+                    : null
                 }
                 tabs={toolTabs}
                 activeId={showingTool ? (activeTool?.id ?? null) : null}
@@ -429,6 +496,7 @@ export function App() {
               />
             }
             onOpenThread={() => setShowUsage(false)}
+            onOpenConflicts={openConflicts}
             changesView={
               showingChanges
                 ? {
@@ -510,6 +578,16 @@ export function App() {
                       setShowUsage(false);
                       void window.rokura.openThread(id);
                     }}
+                  />
+                ) : showingConflicts ? (
+                  <ConflictsPage
+                    conflicts={conflicts}
+                    running={transcript.running}
+                    onAskAgent={() => {
+                      void send(RESOLVE_MESSAGE, []);
+                      setConflictsFor(null);
+                    }}
+                    onClose={() => setConflictsFor(null)}
                   />
                 ) : showingChanges ? (
                   <ChangesPage

@@ -145,6 +145,38 @@ export interface BranchStatus {
   behind: number;
   /** The worktree's folder is gone from disk. */
   missing: boolean;
+  /** Files git left with conflicts, across the repositories. */
+  conflicts: number;
+  /** A merge or rebase is in progress, waiting to be finished or aborted, conflicts resolved or not. */
+  unfinished: boolean;
+}
+
+/** Whose side, from the user's point of view: their branch is "mine", what is coming in is "theirs". */
+export type ConflictSide = "mine" | "theirs";
+
+/** A file git left with conflicts. */
+export interface ConflictFile {
+  /** Relative to its checkout. */
+  path: string;
+  /** The file as it is on disk, markers included; null when it's gone, binary or too large to edit here. */
+  text: string | null;
+  /** Which side deleted the file, when one did; the other side changed it. */
+  deletedBy: ConflictSide | "both" | null;
+}
+
+/** A checkout (main or worktree folder) that has conflicts, or a merge or rebase waiting to be finished. */
+export interface ConflictCheckout {
+  /** The checkout's folder; what a resolution addresses it by. */
+  path: string;
+  /** The repository's folder name, to tell checkouts apart in a multi-folder project. */
+  name: string;
+  /** What is in progress; null when files conflict with nothing to finish, e.g. after a stash was put back. */
+  operation: "merge" | "rebase" | null;
+  files: ConflictFile[];
+}
+
+export interface ConflictState {
+  checkouts: ConflictCheckout[];
 }
 
 export interface WorktreeStatus {

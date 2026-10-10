@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync, rmSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -109,6 +110,25 @@ export async function stash(cwd: string, message: string): Promise<string | null
 /** Applies a stash made by `stash`; false when it conflicts, in which case the stash is kept either way. */
 export const stashApply = (cwd: string, sha: string) => ok(cwd, ["stash", "apply", sha]);
 
+/**
+ * Undoes a `stashApply` that conflicted: the checkout goes back to `commit` with nothing uncommitted, and the files the
+ * stash had brought back untracked are removed. The stash itself still holds all of it.
+ */
+export async function undoStashApply(cwd: string, sha: string, commit: string): Promise<void> {
+  await git(cwd, ["reset", "--hard", "-q", commit]);
+  // A stash made with --include-untracked keeps those files in its third parent; only those are removed.
+  const untracked = await git(cwd, ["ls-tree", "-r", "-z", "--name-only", `${sha}^3`]).catch(() => "");
+  for (const file of untracked.split("\0").filter(Boolean)) rmSync(join(cwd, file), { force: true });
+}
+
+/** The commit checked out. */
+export const headCommit = async (cwd: string) => (await git(cwd, ["rev-parse", "HEAD"])).trim();
+
+/** Files left with conflicts, by a merge, rebase or stash apply. */
+export async function unmergedFiles(cwd: string): Promise<string[]> {
+  return (await git(cwd, ["diff", "--name-only", "--diff-filter=U"]).catch(() => "")).split("\n").filter(Boolean);
+}
+
 export async function stashDrop(cwd: string, sha: string): Promise<void> {
   const list = (await git(cwd, ["stash", "list", "--format=%H"])).split("\n");
   const index = list.indexOf(sha);
@@ -168,9 +188,7 @@ export async function integrate(cwd: string, ref: string, strategy: Strategy): P
     await git(cwd, strategy === "rebase" ? ["rebase", ref] : ["merge", "--no-edit", ref]);
     return [];
   } catch (err) {
-    const files = (await git(cwd, ["diff", "--name-only", "--diff-filter=U"]).catch(() => ""))
-      .split("\n")
-      .filter(Boolean);
+    const files = await unmergedFiles(cwd);
     if (files.length === 0) {
       await abortIntegration(cwd, strategy);
       throw err;
@@ -181,4 +199,80 @@ export async function integrate(cwd: string, ref: string, strategy: Strategy): P
 
 export async function abortIntegration(cwd: string, strategy: Strategy): Promise<void> {
   await git(cwd, [strategy === "rebase" ? "rebase" : "merge", "--abort"]).catch(() => undefined);
+}
+
+/** A git-internal path for this checkout (worktrees have their own), made absolute. */
+async function gitPath(cwd: string, name: string): Promise<string> {
+  const p = (await git(cwd, ["rev-parse", "--git-path", name])).trim();
+  return isAbsolute(p) ? p : join(cwd, p);
+}
+
+/** The merge or rebase waiting to be finished in a checkout, if any. */
+export async function integrationInProgress(cwd: string): Promise<Strategy | null> {
+  try {
+    if (existsSync(await gitPath(cwd, "rebase-merge")) || existsSync(await gitPath(cwd, "rebase-apply"))) {
+      return "rebase";
+    }
+    return existsSync(await gitPath(cwd, "MERGE_HEAD")) ? "merge" : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Finishes a merge (commits it with git's message) or continues a rebase. A rebase can stop again on the next
+ * commit's conflicts, which isn't a failure: they show up as conflicted files.
+ */
+export async function continueIntegration(cwd: string, strategy: Strategy): Promise<void> {
+  if (strategy === "merge") {
+    await git(cwd, ["commit", "--no-edit"]);
+    return;
+  }
+  try {
+    // No editor to open: keep each commit's message as it is.
+    await git(cwd, ["-c", "core.editor=true", "rebase", "--continue"]);
+  } catch (err) {
+    if ((await unmergedFiles(cwd)).length === 0) throw err;
+  }
+}
+
+/**
+ * The conflicted files and which side deleted each, if one did. Porcelain's two letters are ours then theirs; in a
+ * rebase "ours" is the branch being rebased onto, so from the user's side the two swap.
+ */
+export async function conflictedFiles(
+  cwd: string,
+  strategy: Strategy | null,
+): Promise<{ path: string; deletedBy: "mine" | "theirs" | "both" | null }[]> {
+  const out = await git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=no"]).catch(() => "");
+  const files: { path: string; deletedBy: "mine" | "theirs" | "both" | null }[] = [];
+  const entries = out.split("\0");
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    const code = entry.slice(0, 2);
+    // Renames carry their old path as the next entry.
+    if (code[0] === "R" || code[0] === "C") i++;
+    if (!["DD", "AU", "UD", "UA", "DU", "AA", "UU"].includes(code)) continue;
+    const ours = code[0] === "D";
+    const theirs = code[1] === "D";
+    const [mine, other] = strategy === "rebase" ? [theirs, ours] : [ours, theirs];
+    files.push({
+      path: entry.slice(3),
+      deletedBy: mine && other ? "both" : mine ? "mine" : other ? "theirs" : null,
+    });
+  }
+  return files;
+}
+
+/** Resolves a conflicted file to one side's whole version, mine or theirs (see `conflictedFiles`), and stages it. */
+export async function resolveToSide(
+  cwd: string,
+  path: string,
+  side: "mine" | "theirs",
+  strategy: Strategy | null,
+): Promise<void> {
+  const flag = (side === "mine") === (strategy !== "rebase") ? "--ours" : "--theirs";
+  if (await ok(cwd, ["checkout", flag, "--", path])) await git(cwd, ["add", "--", path]);
+  // That side has no version of the file: it deleted it.
+  else await git(cwd, ["rm", "-q", "--", path]);
 }
