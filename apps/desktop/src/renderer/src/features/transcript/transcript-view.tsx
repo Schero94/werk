@@ -1,7 +1,7 @@
 import type { Attachment } from "@rokura/protocol";
 import type { ModelPricing } from "@shared/types";
 import { CircleAlertIcon, SquareIcon } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AttachmentChip } from "@/components/attachment-chip";
 import { CostTag } from "@/components/cost-tag";
 import { ChevronRightIcon, ForkIcon } from "@/components/icons";
@@ -17,7 +17,7 @@ import { AgentsCard } from "./agent-row";
 import { ApprovalCard } from "./approval-card";
 import { CommitRequestCard } from "./commit-request";
 import { formatDuration, type Grouped, groupItems } from "./group-items";
-import { PreviewCard, PreviewThreadContext } from "./preview-card";
+import { PreviewCard, PreviewContext } from "./preview-card";
 import { ProposalCard } from "./proposal-card";
 import { QuestionCard } from "./question-card";
 import { ReviewMessageCard } from "./review-message";
@@ -35,8 +35,9 @@ export function TranscriptView({
   onFork,
   onResume,
   onAnswer,
+  onDraft,
 }: {
-  /** The thread shown, whose saved component previews load; absent hides them. */
+  /** The thread shown, whose saved previews load; absent hides them. */
   threadId?: string | null;
   items: Item[];
   running: boolean;
@@ -49,8 +50,11 @@ export function TranscriptView({
   /** Continues a turn that was interrupted; absent hides the button. */
   onResume?: () => void;
   onAnswer: Answer;
+  /** Puts text in the composer for the user to send, e.g. the version they chose in a preview. */
+  onDraft?: (text: string) => void;
 }) {
   const end = useRef<HTMLDivElement>(null);
+  const preview = useMemo(() => ({ threadId, onDraft }), [threadId, onDraft]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll whenever new items arrive
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
@@ -77,7 +81,7 @@ export function TranscriptView({
   }
 
   return (
-    <PreviewThreadContext.Provider value={threadId}>
+    <PreviewContext.Provider value={preview}>
       <ResumeContext.Provider value={running ? undefined : onResume}>
         <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
           {segments.map((seg) => (
@@ -97,7 +101,7 @@ export function TranscriptView({
           <div ref={end} />
         </div>
       </ResumeContext.Provider>
-    </PreviewThreadContext.Provider>
+    </PreviewContext.Provider>
   );
 }
 

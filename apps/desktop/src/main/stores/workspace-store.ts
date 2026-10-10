@@ -15,6 +15,7 @@ import {
   toPublicArtifact,
   worktreeProblem,
 } from "../artifacts";
+import { threadPreviewRoot } from "../preview-files";
 import { type JournalEntry, recoverThread } from "../thread-recovery";
 import { appendLineDurable, readLines, writeFileAtomic } from "./durable-file";
 import { fileVersion } from "./file-version";
@@ -336,6 +337,11 @@ export class WorkspaceStore {
 
   deleteThread(id: string): void {
     this.refresh();
+    // The previews it built in the project: scratch files nothing else uses. Its folders follow its worktree, so they're
+    // found before the thread is gone.
+    const meta = this.thread(id);
+    const projectDir = meta ? this.mounts(meta.projectId, id)[0]?.path : undefined;
+    if (projectDir) rmSync(threadPreviewRoot(projectDir, id), { recursive: true, force: true });
     this.data.threads = this.data.threads.filter((t) => t.id !== id);
     if (this.data.activeThreadId === id) this.data.activeThreadId = null;
     rmSync(this.threadFile(id), { force: true });

@@ -113,6 +113,7 @@ export function App() {
     sending,
     restored,
     clearRestored,
+    draft,
     send,
     queue,
     actOnQueued,
@@ -653,6 +654,7 @@ export function App() {
                       onFork={session.threadId ? (turns) => void fork(turns) : undefined}
                       onResume={() => void send(RESUME_MESSAGE, [], { kind: "resume" })}
                       onAnswer={answer}
+                      onDraft={draft}
                     />
                   </McpIconsContext.Provider>
                 )}

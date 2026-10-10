@@ -87,7 +87,7 @@ export class AppContext {
           skills,
           mcp,
           askUserTools(),
-          previewTools({ threadDir: store.attachmentsDir(threadId) }),
+          previewTools({ threadId, threadDir: store.attachmentsDir(threadId), mounts: runtime.sandbox.mounts }),
           appTools({ mcp: { service: this.mcp, project, onChanged }, settings: { host: this.settingsHost, threadId } }),
         );
       },

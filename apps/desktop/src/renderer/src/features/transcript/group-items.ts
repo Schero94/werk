@@ -1,7 +1,7 @@
 import type { StepUsage } from "@rokura/protocol";
 import { APP_TOOLS, LOAD_SKILL, parseMcpToolName, SPAWN_AGENT } from "@rokura/protocol";
 // Relative, not @shared: the main process's tests load this file without the renderer's path aliases.
-import { RENDER_COMPONENT } from "../../../../shared/preview";
+import { SHOW_PREVIEW } from "../../../../shared/preview";
 import type { Item } from "./transcript-reducer";
 
 export type ToolItem = Extract<Item, { kind: "tool" }>;
@@ -82,8 +82,8 @@ function foldTurn(turn: Item[], end: Extract<Item, { kind: "turn-end" }>, turnsA
   ];
 }
 
-/** A preview that built; one that failed stays a tool row, with the compile errors. */
-const isPreview = (i: Item): boolean => i.kind === "tool" && i.tool === RENDER_COMPONENT && i.status === "ok";
+/** A preview that was shown; one that failed stays a tool row, with the reason. */
+const isPreview = (i: Item): boolean => i.kind === "tool" && i.tool === SHOW_PREVIEW && i.status === "ok";
 
 /** "1m 23s", "45s", "2h 5m". */
 export function formatDuration(ms: number): string {
@@ -156,7 +156,7 @@ export const TOOL_VERBS: Record<string, [string, string]> = {
   edit_file: ["edited", "file"],
   multi_edit: ["edited", "file"],
   [SPAWN_AGENT]: ["ran", "subagent"],
-  [RENDER_COMPONENT]: ["rendered", "preview"],
+  [SHOW_PREVIEW]: ["showed", "preview"],
 };
 
 /** How reads by the tools that manage Rokura are summed up; their changes show as cards instead. */

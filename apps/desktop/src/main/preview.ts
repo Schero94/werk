@@ -1,220 +1,178 @@
-import { existsSync } from "node:fs";
-import { mkdir, readFile, rm } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize, resolve } from "node:path";
 import { type ExtraTools, fail, ok, toolFromDef } from "@rokura/core";
+import type { Mount } from "@rokura/sandbox";
 import { protocol } from "electron";
-import { build, type Message, type Plugin } from "esbuild";
 import { z } from "zod";
-import { PREVIEW_SCHEME, previewId, RENDER_COMPONENT } from "../shared/preview";
-
-/** What a preview renders: inline code, or a component from the repo. */
-export interface PreviewSource {
-  code?: string;
-  /** Absolute path of the module to import the component from. */
-  entry?: string;
-  exportName: string;
-  props: Record<string, unknown>;
-  /** Where the inline module sits, so its relative imports and packages resolve from there. */
-  resolveDir: string;
-}
-
-const NS = "rokura-preview";
-const ASSETS = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".woff", ".woff2", ".ttf", ".otf"];
-
-/**
- * React from the app's own install, for code in a folder that has none. Packages the folder has are found first, so a
- * repo's components and the preview share one copy of React.
- */
-function fallbackNodePaths(): string[] {
-  const require = createRequire(__filename);
-  const dirs = new Set<string>();
-  for (const pkg of ["react", "react-dom"]) {
-    try {
-      dirs.add(dirname(dirname(require.resolve(`${pkg}/package.json`))));
-    } catch {
-      // Not installed alongside the app: the folder's own React is the only option.
-    }
-  }
-  return [...dirs];
-}
-
-/** The module that mounts the component, with an error boundary so a crash shows instead of a blank frame. */
-function mountModule(source: PreviewSource): string {
-  const target = source.code !== undefined ? `${NS}:inline` : source.entry!;
-  return `import * as React from "react";
-import { createRoot } from "react-dom/client";
-import * as mod from ${JSON.stringify(target)};
-
-const name = ${JSON.stringify(source.exportName)};
-const Component = mod[name];
-if (typeof Component !== "function" && !(Component && typeof Component === "object")) {
-  throw new Error(name === "default" ? "The module has no default export to render." : 'The module has no export named "' + name + '".');
-}
-
-class Boundary extends React.Component {
-  constructor(props) { super(props); this.state = { error: null }; }
-  static getDerivedStateFromError(error) { return { error }; }
-  componentDidCatch(error) { window.__rokuraReport?.(error); }
-  render() {
-    if (!this.state.error) return this.props.children;
-    const e = this.state.error;
-    return React.createElement("pre", { style: { color: "#b42318", whiteSpace: "pre-wrap", font: "12px ui-monospace, monospace", margin: 0 } }, String(e?.stack ?? e));
-  }
-}
-
-createRoot(document.getElementById("root")).render(
-  React.createElement(Boundary, null, React.createElement(Component, ${JSON.stringify(source.props)})),
-);
-`;
-}
-
-function formatMessage(m: Message): string {
-  const loc = m.location;
-  if (!loc) return m.text;
-  const file = loc.file === `${NS}:inline` ? "inline code" : loc.file;
-  return `${file}:${loc.line}:${loc.column}: ${m.text}${loc.lineText ? `\n    ${loc.lineText.trim()}` : ""}`;
-}
-
-/** Bundles the preview into `outDir` as index.js, plus index.css when it imports styles. */
-export async function buildPreview(
-  source: PreviewSource,
-  outDir: string,
-): Promise<{ ok: true; warnings: string[] } | { ok: false; errors: string[] }> {
-  const virtual: Plugin = {
-    name: "rokura-preview",
-    setup(b) {
-      b.onResolve({ filter: new RegExp(`^${NS}:`) }, (args) => ({
-        path: args.path.slice(NS.length + 1),
-        namespace: NS,
-      }));
-      b.onLoad({ filter: /.*/, namespace: NS }, (args) =>
-        args.path === "inline"
-          ? { contents: source.code, loader: "tsx", resolveDir: source.resolveDir }
-          : { contents: mountModule(source), loader: "js", resolveDir: source.resolveDir },
-      );
-    },
-  };
-  await rm(outDir, { recursive: true, force: true });
-  await mkdir(outDir, { recursive: true });
-  try {
-    const result = await build({
-      entryPoints: [`${NS}:mount`],
-      plugins: [virtual],
-      bundle: true,
-      write: true,
-      outdir: outDir,
-      entryNames: "index",
-      format: "iife",
-      platform: "browser",
-      target: "es2022",
-      jsx: "automatic",
-      absWorkingDir: source.resolveDir,
-      nodePaths: fallbackNodePaths(),
-      loader: Object.fromEntries(ASSETS.map((ext) => [ext, "dataurl" as const])),
-      define: { "process.env.NODE_ENV": '"development"', global: "globalThis" },
-      logLevel: "silent",
-    });
-    return { ok: true, warnings: result.warnings.map(formatMessage) };
-  } catch (err) {
-    const errors = (err as { errors?: Message[] }).errors;
-    return { ok: false, errors: errors?.length ? errors.map(formatMessage) : [(err as Error).message] };
-  }
-}
+import { MAX_PREVIEW_PAGES, PREVIEW_SCHEME, previewKey, SHOW_PREVIEW } from "../shared/preview";
+import {
+  CONTENT_TYPES,
+  ensurePreviewsIgnored,
+  injectScript,
+  isInside,
+  PREVIEWS_DIR,
+  realish,
+  snapshotFolder,
+  threadPreviewRoot,
+} from "./preview-files";
 
 const schema = z.object({
-  title: z.string().max(100).optional().describe("Shown above the preview."),
-  code: z
-    .string()
-    .optional()
-    .describe(
-      "A TSX module whose default export (or `export`) is the component to render. It can import repo files relative to `dir` and installed packages.",
-    ),
-  entry: z.string().optional().describe("Instead of code: the workspace path of a repo file exporting the component."),
-  export: z.string().optional().describe("The export to render (default: default)."),
-  props: z.record(z.string(), z.unknown()).optional().describe("Props to render it with, as JSON."),
+  title: z.string().min(1).max(100).describe("Shown above the preview."),
   dir: z
     .string()
+    .describe("Workspace path of the folder you built the preview into, inside this thread's preview folder."),
+  pages: z
+    .array(
+      z.object({
+        file: z.string().describe("An HTML file in dir, e.g. index.html or option-b.html."),
+        label: z.string().min(1).max(60).describe('What the user chooses it by, e.g. "Now" or "B: labels".'),
+        width: z
+          .number()
+          .int()
+          .min(160)
+          .max(1600)
+          .optional()
+          .describe("A fixed width in pixels, e.g. a sidebar's; default: share the card's width."),
+      }),
+    )
+    .min(1)
+    .max(MAX_PREVIEW_PAGES)
     .optional()
-    .describe("Workspace folder inline code sits in, for resolving its imports (default: the workspace root)."),
+    .describe("Several versions side by side, current first; the user can choose one. Default: dir's index.html."),
 });
 
-const DESCRIPTION = `Bundle a React component and show it live in the chat, where the user can interact with it. Pass inline code, or entry for a component in the repo. Compile errors come back so you can fix them.
-CSS imports are bundled as-is: Tailwind and other PostCSS processing don't run, so style with inline styles or plain CSS. The preview can't make network requests.`;
+const DESCRIPTION = `Show a web page you built in the chat, live, for the user to try. Build it into a folder in this thread's preview folder first; this tool only shows it, in a sandbox without network access. Pass several pages to compare versions side by side.`;
 
-const SECTION = `${RENDER_COMPONENT} renders a React component live in the chat for the user to try. Use it when seeing or clicking through a component would help more than describing it: a UI you built or changed, or options to compare. Keep previews self-contained: give the props the component needs, and wrap components that need context providers in inline code that supplies them.`;
+function section(folder: string): string {
+  return `${SHOW_PREVIEW} shows a page you built in the chat, live, for the user to try. Use it when seeing or clicking through UI helps more than describing it: a UI you built or changed, or design options to compare. Don't use it for changes with no visible effect.
+- Build each preview into its own folder in \`${folder}\`, with an index.html. That folder is this thread's and is kept out of git.
+- Build with the project's own tools through run_command: its bundler and config, its CSS pipeline (Tailwind, Sass…), Storybook, or plain HTML for a quick mockup. Don't start the app or its dev server; build static files. Root-relative asset paths work.
+- Render the project's real components rather than redrawing them. Replace what they need from outside the UI (env vars, API calls, IPC, app globals, server data) with fake but realistic data in the preview's own code. The page can't reach the network.
+- To compare options, build one page per version, the current one first, and pass them as pages. The user can choose one, and their pick comes as a message.
+- First look for a preview skill in .agents/skills. If there's none, once a preview builds and looks right, save how you built it as one (.agents/skills/preview/SKILL.md with a name and description in its frontmatter, plus the scripts and setup code it uses) so later previews are quick. Tell the user you added it.`;
+}
 
-/** The preview tool for one thread; builds go with the thread's saved files, so they show again when it's reopened. */
-export function previewTools({ threadDir }: { threadDir: string }): ExtraTools {
+/** Workspace path of a folder inside the first project folder, as the agent addresses it. */
+function workspacePath(mounts: readonly Mount[], rel: string): string {
+  return mounts.length > 1 ? `${mounts[0]!.name}/${rel}` : rel;
+}
+
+/**
+ * The preview tool for one thread. The agent builds pages into the thread's folder in the project; showing one copies
+ * it to `threadDir`, so it shows again when the thread is reopened, whatever happens to the project's copy.
+ */
+export function previewTools({
+  threadId,
+  threadDir,
+  mounts,
+}: {
+  threadId: string;
+  threadDir: string;
+  mounts: readonly Mount[];
+}): ExtraTools {
+  const projectDir = mounts[0]?.path;
+  if (!projectDir) return { tools: {} };
+  try {
+    ensurePreviewsIgnored(projectDir);
+  } catch {
+    // A folder the app can't write to can't hold previews either; the tool says so when it's used.
+  }
+  const root = realish(threadPreviewRoot(projectDir, threadId));
+  const folder = `${workspacePath(mounts, join(PREVIEWS_DIR, threadId))}/`;
+
   const tool = toolFromDef({
     description: DESCRIPTION,
     schema,
     async run(input, ctx) {
-      if ((input.code === undefined) === (input.entry === undefined)) return fail("Pass either code or entry.");
-      const source: PreviewSource = {
-        code: input.code,
-        entry: input.entry === undefined ? undefined : ctx.sandbox.resolve(input.entry),
-        exportName: input.export ?? "default",
-        props: input.props ?? {},
-        resolveDir: input.dir ? ctx.sandbox.resolve(input.dir) : ctx.sandbox.mounts[0]!.path,
-      };
-      if (source.entry && !existsSync(source.entry)) return fail(`File not found: ${input.entry}`);
-      const id = previewId(ctx.callId ?? `preview-${Date.now()}`);
-      const result = await buildPreview(source, join(threadDir, "previews", id));
-      if (!result.ok) return fail(`The component didn't compile:\n${result.errors.join("\n")}`);
-      const warnings = result.warnings.length ? `\nWarnings:\n${result.warnings.join("\n")}` : "";
-      return ok(
-        `Rendered the preview in the chat. Runtime errors aren't reported back; ask the user if it looks right.${warnings}`,
-        input.title ?? "Rendered preview",
-      );
+      if (!ctx.callId) return fail("This call has no id to keep the preview under.");
+      let dir: string;
+      try {
+        dir = ctx.sandbox.resolve(input.dir);
+      } catch (err) {
+        return fail((err as Error).message);
+      }
+      if (!isInside(root, dir))
+        return fail(`Build previews in this thread's preview folder, ${folder}, and show them from there.`);
+      if (!existsSync(dir) || !statSync(dir).isDirectory()) return fail(`Folder not found: ${input.dir}`);
+      const pages = input.pages ?? [{ file: "index.html", label: input.title }];
+      for (const page of pages) {
+        const file = resolve(dir, page.file);
+        if (!isInside(dir, file) || !/\.html?$/i.test(file) || !existsSync(file)) {
+          return fail(`${page.file} isn't an HTML file in ${input.dir}.`);
+        }
+      }
+      try {
+        await snapshotFolder(dir, join(threadDir, "previews", previewKey(ctx.callId)));
+      } catch (err) {
+        return fail((err as Error).message);
+      }
+      const shown =
+        pages.length > 1
+          ? `Showing ${pages.length} versions side by side: ${pages.map((p) => p.label).join(", ")}. The user can choose one; their pick arrives as a message.`
+          : "Showing the preview in the chat.";
+      return ok(`${shown} Runtime errors aren't reported back, so ask the user if it looks right.`, input.title);
     },
   });
   return {
-    tools: { [RENDER_COMPONENT]: tool },
-    sections: [{ slot: "app", title: "Previewing components", body: SECTION }],
+    tools: { [SHOW_PREVIEW]: tool },
+    sections: [{ slot: "app", title: "Previewing UI", body: section(folder) }],
   };
 }
 
-/** Before the app is ready: lets previews load from their own origin, isolated from the app's page. */
+/** Before the app is ready: lets previews load as their own origins, apart from the app's page. */
 export function registerPreviewScheme(): void {
-  protocol.registerSchemesAsPrivileged([{ scheme: PREVIEW_SCHEME, privileges: { standard: true, secure: true } }]);
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: PREVIEW_SCHEME,
+      privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+    },
+  ]);
 }
 
-const SEGMENT = /^[A-Za-z0-9_-]+$/;
+const HOST = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([0-9a-f]{16})$/;
 
-// Previews post their height and errors to the app; the frame has no other way out.
+// Pages post their height and errors to the app; the frame has no other way out.
 const REPORTER = `(() => {
   const post = (msg) => parent.postMessage({ source: "rokura-preview", ...msg }, "*");
   window.__rokuraReport = (e) => post({ type: "error", message: String(e?.message ?? e) });
   addEventListener("error", (e) => window.__rokuraReport(e.error ?? e.message));
   addEventListener("unhandledrejection", (e) => window.__rokuraReport(e.reason));
-  new ResizeObserver(() => post({ type: "height", height: document.documentElement.scrollHeight })).observe(document.documentElement);
+  addEventListener("DOMContentLoaded", () => {
+    new ResizeObserver(() => post({ type: "height", height: document.documentElement.scrollHeight })).observe(document.documentElement);
+  });
 })();`;
 
-// Inlined, so the page loads nothing; nothing may end the element it sits in early.
-const inline = (text: string, tag: string) => text.replace(new RegExp(`</${tag}`, "gi"), `<\\/${tag}`);
+// Pages may load what's in their own preview, and nothing from the network.
+const CSP = `default-src ${PREVIEW_SCHEME}: data: blob: 'unsafe-inline' 'unsafe-eval'`;
 
-/** Serves each preview as one self-contained page, under a policy that keeps it from loading or sending anything. */
+/** Serves the files of saved previews, each from its own host. */
 export function handlePreviews(threadDir: (threadId: string) => string): void {
   protocol.handle(PREVIEW_SCHEME, async (req) => {
-    const [, threadId, id] = new URL(req.url).pathname.split("/").map(decodeURIComponent);
-    if (!threadId || !id || !SEGMENT.test(threadId) || !SEGMENT.test(id)) return new Response(null, { status: 404 });
-    const dir = join(threadDir(threadId), "previews", id);
-    const js = await readFile(join(dir, "index.js"), "utf8").catch(() => null);
-    if (js === null) return new Response("This preview is no longer available.", { status: 404 });
-    const css = await readFile(join(dir, "index.css"), "utf8").catch(() => "");
-    const html = `<!doctype html>
-<html><head><meta charset="utf-8">
-<style>html,body{margin:0}body{padding:16px;font-family:system-ui,sans-serif;background:#fff;color:#111}</style>
-<style>${inline(css, "style")}</style>
-<script>${REPORTER}</script>
-</head><body><div id="root"></div><script>${inline(js, "script")}</script></body></html>`;
-    return new Response(html, {
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        "content-security-policy":
-          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:",
-      },
-    });
+    const url = new URL(req.url);
+    const host = HOST.exec(url.hostname);
+    if (!host) return new Response(null, { status: 404 });
+    const root = join(threadDir(host[1]!), "previews", host[2]!);
+    let path: string;
+    try {
+      path = decodeURIComponent(url.pathname);
+    } catch {
+      return new Response(null, { status: 400 });
+    }
+    if (path.endsWith("/")) path += "index.html";
+    const file = join(root, normalize(path));
+    if (!isInside(root, file)) return new Response(null, { status: 404 });
+    const body = await readFile(file).catch(() => null);
+    if (!body) return new Response("Not found in this preview.", { status: 404 });
+    const type = CONTENT_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream";
+    const headers = {
+      "content-type": type,
+      "content-security-policy": CSP,
+      // Pages have opaque origins in their sandbox, and module scripts load with CORS.
+      "access-control-allow-origin": "*",
+      "cache-control": "no-store",
+    };
+    if (type.startsWith("text/html")) return new Response(injectScript(body.toString("utf8"), REPORTER), { headers });
+    return new Response(new Uint8Array(body), { headers });
   });
 }

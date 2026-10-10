@@ -150,6 +150,9 @@ export function useAppState(callbacks: Callbacks) {
   /** The composer has taken the given-back message. */
   const clearRestored = useCallback(() => setRestored(null), []);
 
+  /** Puts text in the composer, ahead of anything already typed, for the user to finish and send. */
+  const draft = useCallback((text: string) => setRestored({ text, files: [] }), []);
+
   /** Queues a message for when the running turn finishes. */
   const queue = useCallback(async (text: string, attachments: PendingAttachment[]) => {
     try {
@@ -206,6 +209,7 @@ export function useAppState(callbacks: Callbacks) {
     sending,
     restored,
     clearRestored,
+    draft,
     send,
     queue,
     actOnQueued,
