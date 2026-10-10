@@ -35,7 +35,8 @@ export const EDITOR_OPTIONS: monaco.editor.IEditorOptions = {
   readOnly: true,
   domReadOnly: true,
   wordWrap: "on",
-  wrappingIndent: "same",
+  // A wrapped line's rows sit one indent further in, so they read as a continuation rather than new lines.
+  wrappingIndent: "indent",
   glyphMargin: false,
   folding: false,
   lineNumbersMinChars: 4,

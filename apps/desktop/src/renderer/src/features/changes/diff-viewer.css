@@ -34,10 +34,26 @@
   box-shadow: inset 2px 0 0 var(--color-attention);
 }
 
-/* The "N hidden lines" bars between hunks. */
-.review-diff .diff-hidden-lines .center {
-  font-family: var(--font-mono);
+/* The "N hidden lines" bars between hunks: a quiet band with hairline edges and small muted text, instead of
+   Monaco's grey bar with inset shadows. Scoped through .monaco-editor to outrank Monaco's rules. */
+.review-diff .monaco-editor .diff-hidden-lines .center {
+  background: var(--color-surface-soft);
+  box-shadow: none;
+  border-block: 1px solid var(--color-hairline);
+  color: var(--color-muted-soft);
+  font-family: var(--font-sans);
   font-size: var(--text-caption-size);
+}
+.review-diff .monaco-editor .diff-hidden-lines .center .codicon {
+  font-size: 12px;
+  color: var(--color-muted-soft);
+}
+/* Monaco sizes the drag handles above and below the bar with content-box borders, and pulls the bar up by their
+   height to centre it in its gap. Tailwind's preflight makes every box border-box, which shrank the handles and
+   pulled the bar 6px too far: it overlapped the line above, and the first bar in a file was cut off at the top. */
+.review-diff .diff-hidden-lines .top,
+.review-diff .diff-hidden-lines .bottom {
+  box-sizing: content-box;
 }
 
 /* The diff's +/− markers sit against the code rather than at the far side of their column, and take the diff inks. */

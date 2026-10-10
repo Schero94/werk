@@ -6,6 +6,8 @@ import {
   ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
+  CircleCheckIcon,
+  CircleIcon,
   CopyIcon,
   FileDiffIcon,
   GitCommitHorizontalIcon,
@@ -110,15 +112,15 @@ export function ChangesPage({
           </span>
         )}
         <Button
-          variant="outline"
-          size="sm"
-          className={cn(changes.length === 0 && "ml-auto")}
+          variant="ghost"
+          size="icon-sm"
+          className={cn("text-muted-ink", changes.length === 0 && "ml-auto")}
           disabled={changes.length === 0 || (allCollapsed && allViewed)}
           title={allCollapsed ? "Expand all files" : "Collapse all files"}
+          aria-label={allCollapsed ? "Expand all files" : "Collapse all files"}
           onClick={() => setFolds(allCollapsed ? new Map() : new Map(changes.map((c) => [c.path, true])))}
         >
           {allCollapsed ? <ChevronsUpDownIcon size={14} /> : <ChevronsDownUpIcon size={14} />}
-          {allCollapsed ? "Expand all" : "Collapse all"}
         </Button>
         <CommitMenu git={git} running={running} onAskAgent={onAskAgent} />
         <ReviewMenu count={comments.length} running={running} onSend={onSend} />
@@ -156,6 +158,9 @@ export function ChangesPage({
               onDeleteComment={(id) => onComments(comments.filter((c) => c.id !== id))}
             />
           ))}
+          {changes.length > 0 && allViewed && (
+            <AllReviewed files={changes.length} comments={comments.length} running={running} onSend={onSend} />
+          )}
         </div>
       </div>
     </div>
@@ -239,10 +244,9 @@ function FileCard({
           >
             {open ? <ChevronDownIcon size={16} /> : <ChevronRightIcon size={16} />}
           </button>
-          <span className="shrink-0">
-            <DiffStat {...lineStats(change, diff)} />
+          <span className={cn("flex min-w-0 transition-opacity", viewed && "opacity-60")}>
+            <FilePath path={change.path} />
           </span>
-          <FilePath path={change.path} />
           <CopyButton text={change.path} label="Copy file path" />
           {(isNew || isDeleted) && (
             <span
@@ -254,20 +258,26 @@ function FileCard({
               {isNew ? "New" : "Deleted"}
             </span>
           )}
+          <span className={cn("ml-auto shrink-0 pl-2 transition-opacity", viewed && "opacity-50")}>
+            <DiffStat {...lineStats(change, diff)} compact />
+          </span>
           <label
             className={cn(
-              "ml-auto inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-control) border px-2 text-[12px] select-none",
-              viewed
-                ? "border-hairline-strong bg-surface-card text-ink"
-                : "border-hairline bg-surface-soft text-muted-ink",
+              "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-control) px-2 text-[12px] select-none hover:bg-surface-card hover:text-ink has-focus-visible:shadow-[0_0_0_3px_var(--color-focus-ring)]",
+              viewed ? "text-ink" : "text-muted-ink",
             )}
           >
             <input
               type="checkbox"
-              className="accent-(--color-ink)"
+              className="sr-only"
               checked={viewed}
               onChange={() => (viewed ? onToggleViewed() : keepInView(onToggleViewed))}
             />
+            {viewed ? (
+              <CircleCheckIcon size={15} className="text-success-ink" />
+            ) : (
+              <CircleIcon size={15} className="text-muted-soft" />
+            )}
             Viewed
           </label>
         </div>
@@ -298,6 +308,42 @@ function FileCard({
   );
 }
 
+/** Under the last file once every one is viewed: a calm finish line, with the next step. */
+function AllReviewed({
+  files,
+  comments,
+  running,
+  onSend,
+}: {
+  files: number;
+  comments: number;
+  running: boolean;
+  onSend: (summary: string) => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-(--radius-card) border border-hairline bg-surface px-4 py-3">
+      <CircleCheckIcon size={18} className="shrink-0 text-success-ink" />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="font-medium text-ink">
+          All {files} {files === 1 ? "file" : "files"} reviewed
+        </span>
+        <span className="text-[12px] text-muted-ink">
+          {comments > 0
+            ? running
+              ? "Send your comments to the agent once it finishes."
+              : `Send your ${comments === 1 ? "comment" : `${comments} comments`} to the agent, or keep adding more.`
+            : "Nice work. Commit when you're ready."}
+        </span>
+      </div>
+      {comments > 0 && (
+        <Button size="sm" disabled={running} onClick={() => onSend("")}>
+          Send review
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** Copies text, showing a tick for a moment after. Shown while the pointer is over the file header. */
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -322,7 +368,10 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-/** Commits the changed files from the review page, like the changes bar above the composer, and pushes. */
+/**
+ * Commits the changed files from the review page, like the changes bar above the composer, and pushes. One button:
+ * "Commit" while there are changes, with pushing offered in its menu, and "Push" once there's only pushing left.
+ */
 function CommitMenu({
   git,
   running,
@@ -339,9 +388,11 @@ function CommitMenu({
     setOpen(false);
   });
   const { state, busy } = git;
-  const canCommit = state !== null && state.uncommitted > 0 && !running;
+  const hasChanges = state !== null && state.uncommitted > 0;
+  const canCommit = hasChanges && !running;
   const canPush = state !== null && state.unpushed > 0 && state.canPush;
   const files = state ? `${state.uncommitted} ${state.uncommitted === 1 ? "file" : "files"}` : "";
+  const commits = state ? `${state.unpushed} ${state.unpushed === 1 ? "commit" : "commits"}` : "";
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -350,80 +401,114 @@ function CommitMenu({
 
   return (
     <>
-      {canPush && (
-        <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void git.push()}>
-          {busy === "push" ? <LoaderIcon size={14} className="animate-spin" /> : <ArrowUpIcon size={14} />}
-          Push
-          <span className="text-muted-ink">{state.unpushed}</span>
-        </Button>
-      )}
-      <div className="relative">
+      {!hasChanges && canPush ? (
         <Button
           variant="outline"
           size="sm"
-          disabled={!canCommit || busy !== null}
-          title={running ? "The agent is still working" : undefined}
-          aria-expanded={open}
-          onClick={() => setOpen((o) => !o)}
+          disabled={busy !== null}
+          title={`Push ${commits}`}
+          onClick={() => void git.push()}
         >
-          <GitCommitHorizontalIcon size={14} />
-          Commit
-          <ChevronDownIcon size={14} />
+          {busy === "push" ? <LoaderIcon size={14} className="animate-spin" /> : <ArrowUpIcon size={14} />}
+          Push
         </Button>
-        {open && canCommit && (
-          <>
-            <button
-              type="button"
-              aria-label="Close"
-              className="fixed inset-0 z-40 cursor-default"
-              onClick={() => {
-                setOpen(false);
-                flow.cancel();
-              }}
-            />
-            {flow.warning ? (
-              <div className={cn(POPOVER, "text-[12px]")}>
-                <CommitWarning flow={flow} busy={busy !== null} />
-              </div>
+      ) : (
+        <div className="relative">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={(!canCommit && !canPush) || busy !== null}
+            title={running && !canPush ? "The agent is still working" : undefined}
+            aria-expanded={open}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {busy === "push" ? (
+              <LoaderIcon size={14} className="animate-spin" />
             ) : (
-              <form onSubmit={submit} className={POPOVER}>
-                <div className="border-b border-hairline px-3 py-2 type-body-strong text-ink">Commit {files}</div>
-                <div className="p-3">
-                  <input
-                    ref={(el) => el?.focus()}
-                    value={message}
-                    onChange={(e) => setMessage(e.target.value)}
-                    onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
-                    placeholder="Commit message"
-                    aria-label="Commit message"
-                    className={FIELD}
-                  />
-                </div>
-                <div className="flex justify-end gap-2 border-t border-hairline px-3 py-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="mr-auto"
-                    disabled={busy !== null}
-                    title="Stage the changes and ask the agent to commit them, writing the message itself"
-                    onClick={() => void flow.agentCommit()}
-                  >
-                    {busy === "agent" ? <LoaderIcon size={14} className="animate-spin" /> : <SparklesIcon size={14} />}
-                    Agent commit
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
-                    Cancel
-                  </Button>
-                  <Button type="submit" size="sm" disabled={!message.trim() || busy !== null}>
-                    {busy === "commit" && <LoaderIcon size={14} className="animate-spin" />}
-                    Commit {files}
-                  </Button>
-                </div>
-              </form>
+              <GitCommitHorizontalIcon size={14} />
             )}
-          </>
-        )}
-      </div>
+            Commit
+            <ChevronDownIcon size={14} />
+          </Button>
+          {open && (canCommit || canPush) && (
+            <>
+              <button
+                type="button"
+                aria-label="Close"
+                className="fixed inset-0 z-40 cursor-default"
+                onClick={() => {
+                  setOpen(false);
+                  flow.cancel();
+                }}
+              />
+              {flow.warning ? (
+                <div className={cn(POPOVER, "text-[12px]")}>
+                  <CommitWarning flow={flow} busy={busy !== null} />
+                </div>
+              ) : (
+                <form onSubmit={submit} className={POPOVER}>
+                  <div className="border-b border-hairline px-3 py-2 type-body-strong text-ink">Commit {files}</div>
+                  <div className="p-3">
+                    {!canCommit && (
+                      <p className="mb-2 type-caption text-muted-ink">
+                        The agent is still working. Commit when it finishes.
+                      </p>
+                    )}
+                    <input
+                      ref={(el) => el?.focus()}
+                      disabled={!canCommit}
+                      value={message}
+                      onChange={(e) => setMessage(e.target.value)}
+                      onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+                      placeholder="Commit message"
+                      aria-label="Commit message"
+                      className={FIELD}
+                    />
+                    {canPush && (
+                      <div className="mt-3 flex items-center gap-2 type-caption text-muted-ink">
+                        <span className="mr-auto">{commits} not pushed yet</span>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          disabled={busy !== null}
+                          onClick={() => void git.push().then(() => setOpen(false))}
+                        >
+                          <ArrowUpIcon size={12} />
+                          Push now
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex justify-end gap-2 border-t border-hairline px-3 py-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="mr-auto"
+                      disabled={!canCommit || busy !== null}
+                      title="Stage the changes and ask the agent to commit them, writing the message itself"
+                      onClick={() => void flow.agentCommit()}
+                    >
+                      {busy === "agent" ? (
+                        <LoaderIcon size={14} className="animate-spin" />
+                      ) : (
+                        <SparklesIcon size={14} />
+                      )}
+                      Agent commit
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+                      Cancel
+                    </Button>
+                    <Button type="submit" size="sm" disabled={!canCommit || !message.trim() || busy !== null}>
+                      {busy === "commit" && <LoaderIcon size={14} className="animate-spin" />}
+                      Commit {files}
+                    </Button>
+                  </div>
+                </form>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </>
   );
 }

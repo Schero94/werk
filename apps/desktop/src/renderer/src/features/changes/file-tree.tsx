@@ -1,4 +1,5 @@
 import {
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   FileDiffIcon,
@@ -6,7 +7,6 @@ import {
   FileMinusIcon,
   FilePlusIcon,
   FolderIcon,
-  FolderOpenIcon,
   MessageSquareIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -88,22 +88,21 @@ export function FileTree({
 
   const render = (list: Node[], depth: number) =>
     list.map((node) => {
-      const indent = { paddingLeft: 8 + depth * 16 };
+      const indent = { paddingLeft: 8 + depth * INDENT };
       if (node.kind === "folder") {
         const open = !closed.has(node.path);
         const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
-        const Icon = open ? FolderOpenIcon : FolderIcon;
         return (
           <li key={`d:${node.path}`}>
             <button
               type="button"
               title={node.path}
               style={indent}
-              className="flex w-full cursor-pointer items-center gap-1 rounded-md py-1 pr-2 text-left text-body-strong hover:bg-surface-card"
+              className="flex w-full cursor-pointer items-center gap-1 rounded-md py-0.5 pr-2 text-left text-[13px] text-muted-ink hover:bg-surface-card hover:text-ink"
               onClick={() => toggle(node.path)}
             >
-              <Chevron size={14} className="shrink-0 text-muted-ink" />
-              <Icon size={15} className="shrink-0 text-muted-soft" fill="currentColor" fillOpacity={0.25} />
+              <Chevron size={14} className="shrink-0 text-muted-soft" />
+              <FolderIcon size={14} strokeWidth={1.5} className="shrink-0 text-muted-soft" />
               <span className="min-w-0 flex-1 truncate">{node.name}</span>
             </button>
             {open && <ul>{render(node.children, depth + 1)}</ul>}
@@ -112,24 +111,26 @@ export function FileTree({
       }
       const { path } = node.change;
       const count = comments.filter((c) => c.path === path).length;
+      const status = statuses.get(path);
+      const seen = viewed.has(path);
       return (
         <li key={`f:${path}`}>
           <button
             type="button"
             title={path}
             // Files line up with folder names, past the folder chevron.
-            style={{ paddingLeft: 8 + depth * 16 + 18 }}
+            style={{ paddingLeft: 8 + depth * INDENT + 18 }}
             className={cn(
-              "flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-left text-body-strong hover:bg-surface-card",
-              viewed.has(path) && "text-muted-ink",
+              "flex w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 pr-2 text-left text-[13px] text-body-strong hover:bg-surface-card",
+              seen && "text-muted-ink",
             )}
             onClick={() => onSelect(path)}
           >
-            <StatusIcon status={statuses.get(path)} />
+            <StatusIcon status={status} />
             <span
               className={cn(
                 "min-w-0 flex-1 truncate",
-                statuses.get(path) === "deleted" && "text-muted-ink line-through decoration-muted-soft",
+                status === "deleted" && "text-muted-ink line-through decoration-muted-soft",
               )}
             >
               {node.name}
@@ -140,6 +141,12 @@ export function FileTree({
                 {count}
               </span>
             )}
+            {seen && (
+              <span title="Viewed" className="inline-flex shrink-0">
+                <span className="sr-only">Viewed</span>
+                <CheckIcon size={13} className="text-success-ink" />
+              </span>
+            )}
           </button>
         </li>
       );
@@ -148,6 +155,9 @@ export function FileTree({
   return <ul>{render(nodes, 0)}</ul>;
 }
 
+/** Each level of folders indents this much. */
+const INDENT = 12;
+
 const STATUS = {
   new: { Icon: FilePlusIcon, label: "Added", className: "text-success-ink" },
   modified: { Icon: FileDiffIcon, label: "Modified", className: "text-warning-ink" },
@@ -155,11 +165,11 @@ const STATUS = {
 } as const;
 
 function StatusIcon({ status }: { status: FileStatus | undefined }) {
-  if (!status) return <FileIcon size={14} className="shrink-0 text-muted-ink" />;
+  if (!status) return <FileIcon size={14} strokeWidth={1.5} className="shrink-0 text-muted-soft" />;
   const { Icon, label, className } = STATUS[status];
   return (
     <span title={label} className="inline-flex shrink-0">
-      <Icon size={14} aria-label={label} className={cn(className, "opacity-65")} />
+      <Icon size={14} strokeWidth={1.5} aria-label={label} className={cn(className, "opacity-45")} />
     </span>
   );
 }
