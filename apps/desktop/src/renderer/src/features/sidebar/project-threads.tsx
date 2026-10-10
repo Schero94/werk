@@ -86,8 +86,11 @@ export function ProjectThreads({
   const settled = useRef<ReactNode[] | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [naming, setNaming] = useState(false);
-  /** Groups whose branch just changed, highlighted for a moment so the user sees what is current now. */
-  const [flash, setFlash] = useState<string[]>([]);
+  /** The current branch's group just after a swap, highlighted for a moment so the user sees what is current now. Only
+   * that group is marked: marking the worktree it traded with too reads as two selected rows. */
+  const [flash, setFlash] = useState(false);
+  const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(flashTimer.current), []);
 
   const run = async (fn: () => Promise<WorktreeResult>, worktreeId: string | null = null, inMain = false) => {
     setBusy(true);
@@ -95,8 +98,10 @@ export function ProjectThreads({
       const result = await fn();
       setNotice({ result, worktreeId, inMain });
       if (result.undo?.kind === "swap") {
-        setFlash(["current", result.undo.worktreeId]);
-        setTimeout(() => setFlash([]), 2500);
+        // An undo right after a swap restarts the highlight instead of having the first timer cut it short.
+        clearTimeout(flashTimer.current);
+        setFlash(true);
+        flashTimer.current = setTimeout(() => setFlash(false), 2500);
       }
     } catch (err) {
       setNotice({ error: cleanError(err) });
@@ -150,7 +155,7 @@ export function ProjectThreads({
         label={branchLabel}
         kind="current"
         isDefault={!!status?.defaultBranch && status.branch === status.defaultBranch}
-        highlight={flash.includes("current")}
+        highlight={flash}
         status={status?.current}
         menu={
           <>
@@ -231,7 +236,6 @@ export function ProjectThreads({
             label={repo?.branch ?? "worktree"}
             kind="worktree"
             isDefault={!!status?.defaultBranch && repo?.branch === status.defaultBranch}
-            highlight={flash.includes(w.id)}
             status={ws}
             problem={w.problem}
             menu={worktreeMenu({ project, worktree: w, base, busy, ws, run, own })}
@@ -469,7 +473,7 @@ function GroupHeader({
   kind: "current" | "worktree";
   /** The group holds the default branch, wherever it is checked out; the icon follows the branch. */
   isDefault: boolean;
-  /** The group holds the repository's default branch. */
+  /** Briefly tinted after a swap; only a background, so it fades out and isn't mistaken for the selected row. */
   highlight?: boolean;
   status?: BranchStatus;
   problem?: string | null;
@@ -481,7 +485,7 @@ function GroupHeader({
     <div
       className={cn(
         "rounded-(--radius-sm) transition-colors duration-500",
-        highlight && "bg-hairline-soft ring-1 ring-focus-ring",
+        highlight && "bg-hairline-soft",
       )}
     >
       <SidebarRow>

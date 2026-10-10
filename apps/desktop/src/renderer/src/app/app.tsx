@@ -39,6 +39,7 @@ import { cn } from "@/lib/utils";
 import { Titlebar } from "./titlebar";
 import { useAppState } from "./use-app-state";
 import { useProjectEditor } from "./use-project-editor";
+import { useScrollFade } from "./use-scroll-fade";
 
 const CONTEXT_KEY = "rokura.contextPage";
 const CHANGES_KEY = "rokura.changesPage";
@@ -53,6 +54,7 @@ export function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("models");
   const [editor, setEditor] = useProjectEditor();
   const [contextOpen, setContextOpen] = useState(false);
+  const [pageRef, pageFade] = useScrollFade<HTMLElement>();
   const [showChanges, setShowChangesState] = useState(() => localStorage.getItem(CHANGES_KEY) === "1");
   // Code review and context are pages of the conversation, so opening one brings its tab to the front.
   const setShowChanges = (open: boolean) => {
@@ -455,7 +457,7 @@ export function App() {
         <div className="relative flex min-h-0 flex-1 flex-col">
           {/* The conversation stays laid out under a tool tab, so it comes back exactly where it was. */}
           <div className={cn("flex min-h-0 flex-1 flex-col", showingTool && "invisible")} inert={showingTool}>
-            <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+            <main ref={pageRef} style={pageFade} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
               {showSettings ? (
                 <SettingsPage
                   settings={settings}

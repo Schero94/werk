@@ -2,7 +2,7 @@ import type { Project } from "@shared/types";
 import { ChartColumnIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { CostTag } from "@/components/cost-tag";
-import { ChevronRightIcon, ComposeIcon, SettingsIcon, SidebarIcon } from "@/components/icons";
+import { ChevronRightIcon, SettingsIcon, SidebarIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { artifactDetail, PROJECT_TABS, ProjectGlyph, type ProjectTabId } from "@/features/projects";
 import { SETTINGS_TABS, type SettingsTabId } from "@/features/settings";
@@ -110,11 +110,6 @@ export function Titlebar({
         >
           Thread cost so far
         </CostTag>
-      )}
-      {project && (
-        <TitlebarButton onClick={onNewThread} title="New thread">
-          <ComposeIcon size={15} />
-        </TitlebarButton>
       )}
       {!sidebarOpen && (
         <TitlebarButton onClick={onOpenSettings} title="Settings">
