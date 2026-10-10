@@ -41,6 +41,7 @@ export const invokeChannels = {
   pushChanges: "thread:push",
   getWorktreeStatus: "worktree:status",
   createWorktree: "worktree:create",
+  openDefaultBranch: "worktree:open-default",
   swapWorktree: "worktree:swap",
   syncWorktree: "worktree:sync",
   syncCurrent: "worktree:sync-current",

@@ -100,6 +100,12 @@ export const CreateWorktreeInput = z.strictObject({
 });
 export type CreateWorktreeInput = z.infer<typeof CreateWorktreeInput>;
 
+export const OpenDefaultBranchInput = z.strictObject({
+  /** Swap it into the main checkout afterwards, so the branch that was there moves to the new worktree. */
+  makeCurrent: z.boolean(),
+});
+export type OpenDefaultBranchInput = z.infer<typeof OpenDefaultBranchInput>;
+
 export const MergeWorktreeInput = z.strictObject({
   /** Commit the worktree's uncommitted changes first. */
   commit: z.boolean(),

@@ -14,6 +14,7 @@ type WorktreeHandlers = Pick<
   Handlers,
   | "getWorktreeStatus"
   | "createWorktree"
+  | "openDefaultBranch"
   | "swapWorktree"
   | "syncWorktree"
   | "syncCurrent"
@@ -270,6 +271,35 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         store.addWorktree(projectId, { id, origin: "created", createdAt: Date.now(), repos });
         ctx.activate(projectId, null, id);
         return result(`Created a worktree on ${branch}.`, { worktreeId: id });
+      });
+    },
+
+    async openDefaultBranch(projectId, input) {
+      // Pin each thread to its branch first, so threads on the default branch follow it into the new worktree.
+      await reconcile(ctx, projectId);
+      return exclusive(projectId, async () => {
+        const roots = await requireRoots(project(projectId));
+        // The swap would stop on a running thread; find out before anything is created.
+        if (input.makeCurrent) assertIdle(projectId, [null]);
+        const id = randomUUID();
+        const repos = await wt.defaultBranchWorktrees(roots, dirFor(projectId, id));
+        store.addWorktree(projectId, { id, origin: "created", createdAt: Date.now(), repos });
+        const branch = repos.map((r) => r.branch).join(", ");
+        if (input.makeCurrent) {
+          try {
+            return await swap(projectId, id);
+          } catch (err) {
+            const why = err instanceof Error ? err.message : String(err);
+            changed(rehomeThreads(ctx, projectId, await currentBranch(roots[0]!)));
+            return result(`Opened ${branch} in a worktree.`, {
+              worktreeId: id,
+              warnings: [`It couldn't be made the current branch: ${why}`],
+            });
+          }
+        }
+        changed(rehomeThreads(ctx, projectId, await currentBranch(roots[0]!)));
+        ctx.activate(projectId, null, id);
+        return result(`Opened ${branch} in a worktree.`, { worktreeId: id });
       });
     },
 

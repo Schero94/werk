@@ -334,12 +334,31 @@ export function ProjectThreads({
     (a, b) => Number(isDefaultBranch(b.branch)) - Number(isDefaultBranch(a.branch)) || a.branch.localeCompare(b.branch),
   );
 
-  if (!busy) settled.current = groups.map((g) => g.node);
+  // The default branch gets a row of its own when nothing has it checked out, so it is always clear which one it is.
+  const defaultName = status?.defaultBranch ?? null;
+  const defaultMissing =
+    !!defaultName &&
+    status?.branch !== defaultName &&
+    !project.worktrees.some((w) => w.repos.some((r) => r.branch === defaultName));
+  const nodes = [
+    defaultMissing && defaultName ? (
+      <DefaultBranchRow
+        key="default"
+        branch={defaultName}
+        current={status?.branch ?? null}
+        busy={busy}
+        onOpen={(makeCurrent) => void run(() => window.rokura.openDefaultBranch(project.id, { makeCurrent }), null)}
+      />
+    ) : null,
+    ...groups.map((g) => g.node),
+  ];
+
+  if (!busy) settled.current = nodes;
 
   return (
     <div className="mt-0.5 space-y-1">
       <div className="relative space-y-1" aria-busy={busy}>
-        {busy && settled.current ? settled.current : groups.map((g) => g.node)}
+        {busy && settled.current ? settled.current : nodes}
         {busy && (
           // A frosted layer over the groups: they stay readable but can't be clicked while the move runs.
           <div
@@ -641,6 +660,61 @@ function GroupHeader({
         </SidebarRowActions>
       </SidebarRow>
     </div>
+  );
+}
+
+/**
+ * The default branch while nothing has it checked out: a dimmed row with no threads, whose menu checks it out, either
+ * as the current branch (the branch there now moves to a worktree) or in a worktree of its own.
+ */
+function DefaultBranchRow({
+  branch,
+  current,
+  busy,
+  onOpen,
+}: {
+  branch: string;
+  current: string | null;
+  busy: boolean;
+  onOpen: (makeCurrent: boolean) => void;
+}) {
+  return (
+    <SidebarRow>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <SidebarRowMain
+              className="pl-[17px] text-muted-soft"
+              title={`Default branch · ${branch} isn't checked out anywhere`}
+              aria-label={`Check out ${branch}`}
+            />
+          }
+        >
+          {/* Lines the icon up with the groups below, which have a chevron here. */}
+          <span className="w-[10px] shrink-0" />
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-(--radius-xs)">
+            <GitBranchIcon size={12} />
+          </span>
+          <SidebarLabel className="flex-initial">{branch}</SidebarLabel>
+          <span className="flex-1" />
+          <SidebarMeta>not checked out</SidebarMeta>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" sideOffset={4} className="min-w-56">
+          <DropdownMenuItem
+            disabled={busy || !current}
+            title={current ? `${current} moves to a new worktree, with its threads` : undefined}
+            onClick={() => onOpen(true)}
+          >
+            <ArrowLeftRightIcon size={13} />
+            Make it the current branch
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={busy} onClick={() => onOpen(false)}>
+            <GitBranchIcon size={13} />
+            Open in a worktree
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </SidebarRow>
   );
 }
 

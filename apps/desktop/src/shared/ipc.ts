@@ -22,6 +22,7 @@ import {
   MergeWorktreeInput,
   MessageInput,
   ModelUpdate,
+  OpenDefaultBranchInput,
   Place,
   ProjectInput,
   RemoveWorktreeInput,
@@ -134,6 +135,11 @@ export const invokes = {
   getWorktreeStatus: returns<WorktreeStatus>()(z.tuple([Id])),
   /** A worktree on a new branch, with a blank thread open in it. Uncommitted work stays where it is. */
   createWorktree: returns<WorktreeResult>()(z.tuple([Id, CreateWorktreeInput])),
+  /**
+   * Checks out the default branch, when nothing has it, in a new worktree; with `makeCurrent` the worktree then swaps
+   * with the main checkout, so the default branch becomes the current branch and the previous one moves to the worktree.
+   */
+  openDefaultBranch: returns<WorktreeResult>()(z.tuple([Id, OpenDefaultBranchInput])),
   /**
    * Trades the current branch and a worktree's branch: the main checkout gets the worktree's, e.g. to run the app from
    * it, and the worktree gets the main checkout's. Threads follow their branch. Doing it again swaps back.

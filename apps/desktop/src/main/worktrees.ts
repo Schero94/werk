@@ -77,6 +77,32 @@ export async function createWorktrees(
   }
 }
 
+/**
+ * A worktree on each repository's default branch, for when it isn't checked out anywhere. The branch already exists, so
+ * nothing new is cut, and undoing a failure removes the folders but never the branch.
+ */
+export async function defaultBranchWorktrees(roots: string[], dir: string): Promise<WorktreeRepo[]> {
+  const done: WorktreeRepo[] = [];
+  mkdirSync(dir, { recursive: true });
+  try {
+    const used = new Set<string>();
+    for (const root of roots) {
+      const branch = await defaultBranch(root);
+      if (!branch) throw new Error(`${name(root)} has no default branch to check out.`);
+      const elsewhere = (await listWorktrees(root)).find((w) => w.branch === branch);
+      if (elsewhere) throw new Error(`${branch} is already checked out in ${elsewhere.path}.`);
+      const path = join(dir, uniqueName(name(root), used));
+      await addWorktree(root, path, branch);
+      done.push({ repoRoot: root, path, branch, baseBranch: null, returnBranch: null });
+    }
+    return done;
+  } catch (err) {
+    for (const r of done) await removeWorktree(r.repoRoot, r.path).catch(() => undefined);
+    rmSync(dir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
 function uniqueName(base: string, used: Set<string>): string {
   let n = base;
   for (let i = 2; used.has(n); i++) n = `${base}-${i}`;
