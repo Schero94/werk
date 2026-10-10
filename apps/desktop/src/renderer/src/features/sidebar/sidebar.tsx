@@ -2,7 +2,15 @@ import type { Project, Workspace } from "@shared/types";
 import { ArchiveIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
-import { ChevronLeftIcon, ChevronRightIcon, ComposeIcon, MoreIcon, PencilIcon, PlusIcon, TrashIcon } from "@/components/icons";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ComposeIcon,
+  MoreIcon,
+  PencilIcon,
+  PlusIcon,
+  TrashIcon,
+} from "@/components/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
