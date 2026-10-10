@@ -62,9 +62,14 @@ export class ThreadRegistry {
     return this.get(id).events;
   }
 
-  /** A thread's events without opening it: the live ones when it is open, else as saved. */
+  /**
+   * A thread's events without opening it. A turn running here is ahead of the disk; otherwise the disk is at least as
+   * new as what's held here, and may be newer: another copy of the app may have saved the thread or be running a turn
+   * in it, which an open thread here wouldn't know until it reloads.
+   */
   peekEvents(id: string): readonly CoreEvent[] {
-    return this.live.get(id)?.events ?? this.deps.store.loadThread(id).events;
+    const t = this.live.get(id);
+    return t?.session?.running ? t.events : this.deps.store.peekEvents(id);
   }
 
   /** The events of a thread whose turn is running, which are ahead of its saved file; null otherwise. */

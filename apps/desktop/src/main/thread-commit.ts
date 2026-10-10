@@ -83,6 +83,11 @@ interface SharedDetail extends SharedFile {
  * The thread's changed files that other threads edited too and that hold changes beyond the thread's own. A file only
  * this thread edited is never shared, even when it differs from the thread's edits, e.g. after the agent ran a
  * formatter, so those changes are committed with it.
+ *
+ * A shared file is only split when the edits account for all of it: this thread's on top of HEAD, then the other
+ * threads' on top of that, must give the file on disk. Anything nobody's edits explain, such as a formatter's changes
+ * or edits missing from a thread's history, would otherwise be left out of a commit that then doesn't build, so the
+ * whole file is committed instead.
  */
 export async function sharedFiles(
   folders: Folder[],
@@ -90,10 +95,13 @@ export async function sharedFiles(
   events: readonly CoreEvent[],
   others: OtherThread[],
 ): Promise<SharedDetail[]> {
-  const byOthers = new Map<string, { id: string; title: string }[]>();
+  const byOthers = new Map<string, { threads: { id: string; title: string }[]; edits: Edit[] }>();
   for (const t of others) {
-    for (const file of threadEdits(folders, t.events).keys()) {
-      byOthers.set(file, [...(byOthers.get(file) ?? []), { id: t.id, title: t.title }]);
+    for (const [file, edits] of threadEdits(folders, t.events)) {
+      const entry = byOthers.get(file) ?? { threads: [], edits: [] };
+      entry.threads.push({ id: t.id, title: t.title });
+      entry.edits.push(...edits);
+      byOthers.set(file, entry);
     }
   }
   if (byOthers.size === 0) return [];
@@ -101,15 +109,41 @@ export async function sharedFiles(
   const out: SharedDetail[] = [];
   for (const path of paths) {
     const file = locateFile(folders, path);
-    const threads = file && byOthers.get(file.absolute);
+    const theirs = file && byOthers.get(file.absolute);
     // A deleted file has nothing of anyone's left to tell apart.
-    if (!file || !threads || !existsSync(file.absolute)) continue;
-    const head = await headText(file.root, file.absolute);
-    const own = ownVersion(head ?? "", mine.get(file.absolute) ?? []);
-    if (own !== null && own === readFileSync(file.absolute, "utf8")) continue;
-    out.push({ path, threads, separable: own !== null, head: head ?? "", own });
+    if (!file || !theirs || !existsSync(file.absolute)) continue;
+    const head = (await headText(file.root, file.absolute)) ?? "";
+    const disk = readFileSync(file.absolute, "utf8");
+    const own = ownVersion(head, mine.get(file.absolute) ?? []);
+    if (own !== null && own === disk) continue;
+    const separable = own !== null && ownVersion(own, theirs.edits) === disk;
+    out.push({ path, threads: theirs.threads, separable, head, own: separable ? own : null });
   }
   return out;
+}
+
+/**
+ * Of the thread's uncommitted paths, those holding none of its own changes any more: every edit it made is in HEAD,
+ * and another thread edited the file, so what's left is theirs. Other threads are only read when a file qualifies.
+ */
+export async function othersOnly(
+  folders: Folder[],
+  paths: string[],
+  events: readonly CoreEvent[],
+  others: () => OtherThread[],
+): Promise<Set<string>> {
+  const mine = threadEdits(folders, events);
+  const candidates: { path: string; absolute: string }[] = [];
+  for (const path of paths) {
+    const file = locateFile(folders, path);
+    const edits = file && mine.get(file.absolute);
+    if (!file || !edits?.length || !existsSync(file.absolute)) continue;
+    const head = await headText(file.root, file.absolute);
+    if (head !== null && ownVersion(head, edits) === head) candidates.push({ path, absolute: file.absolute });
+  }
+  if (candidates.length === 0) return new Set();
+  const touched = new Set(others().flatMap((t) => [...threadEdits(folders, t.events).keys()]));
+  return new Set(candidates.filter((c) => touched.has(c.absolute)).map((c) => c.path));
 }
 
 /** The file's text at HEAD, or null when it isn't there. */

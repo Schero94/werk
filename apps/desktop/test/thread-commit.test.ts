@@ -8,6 +8,7 @@ import type { CoreEvent } from "@rokura/protocol";
 import {
   commitFiles,
   otherStaged,
+  othersOnly,
   ownVersion,
   plan,
   serially,
@@ -93,6 +94,37 @@ test("a shared file commits only this thread's edits, leaving the other's unstag
   assert.equal(sh(root, "status", "--porcelain"), "M a.txt\nA  c.txt");
   assert.equal(sh(root, "diff", "--cached", "--name-only"), "c.txt");
   assert.equal(readFileSync(path.join(root, "a.txt"), "utf8"), "ONE\ntwo\nTHREE\n");
+});
+
+test("a shared file with changes no thread's edits explain is committed whole, not split", async () => {
+  const { root, folders } = repo();
+  const first = edits(root, [{ path: "a.txt", old: "one", new: "ONE" }]);
+  const others = [{ id: "t2", title: "Other", events: edits(root, [{ path: "a.txt", old: "three", new: "3" }]) }];
+  // An edit the thread made that its history, as read, doesn't have, like a formatter's or one not loaded yet.
+  const file = path.join(root, "a.txt");
+  writeFileSync(file, readFileSync(file, "utf8").replace("two", "TWO"));
+
+  const shared = await sharedFiles(folders, ["a.txt"], first, others);
+  assert.deepEqual(
+    shared.map((s) => [s.path, s.separable]),
+    [["a.txt", false]],
+  );
+  const [r, files] = only(plan(folders, ["a.txt"], shared, "own"));
+  await commitFiles(r, files, "whole");
+  assert.equal(sh(root, "show", "HEAD:a.txt"), "ONE\nTWO\n3");
+});
+
+test("a file left with only another thread's changes is no longer this thread's", async () => {
+  const { root, folders } = repo();
+  const mine = edits(root, [{ path: "a.txt", old: "one", new: "ONE" }]);
+  const others = [{ id: "t2", title: "Other", events: edits(root, [{ path: "a.txt", old: "three", new: "3" }]) }];
+  const left = () => othersOnly(folders, ["a.txt"], mine, () => others);
+  assert.equal((await left()).size, 0, "its own edit isn't committed yet");
+
+  const [r, files] = only(plan(folders, ["a.txt"], await sharedFiles(folders, ["a.txt"], mine, others), "own"));
+  await commitFiles(r, files, "mine");
+  assert.deepEqual([...(await left())], ["a.txt"]);
+  assert.equal((await othersOnly(folders, ["a.txt"], mine, () => [])).size, 0, "nobody else edited it");
 });
 
 test("skip leaves shared files out, all takes everything in them", async () => {

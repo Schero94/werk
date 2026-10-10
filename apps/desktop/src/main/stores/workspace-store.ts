@@ -368,6 +368,14 @@ export class WorkspaceStore {
     return data;
   }
 
+  /**
+   * The thread's events as they stand on disk, a running turn's journal included, even when another copy of the app is
+   * writing it. Only reads: nothing is recovered or saved.
+   */
+  peekEvents(id: string): CoreEvent[] {
+    return recoverThread(this.readThreadFile(id), readLines<JournalEntry>(this.journalFile(id))).events;
+  }
+
   /** The version of the thread's file, to tell whether another copy of the app saved it. */
   threadVersion(id: string): number {
     return fileVersion(this.threadFile(id));

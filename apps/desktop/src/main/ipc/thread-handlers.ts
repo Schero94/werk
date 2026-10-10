@@ -12,7 +12,16 @@ import { reconcile } from "../branch-sync";
 import { forkThreadData } from "../fork";
 import { git, hasUpstream, isRepo } from "../git";
 import { locateFile } from "../locate-file";
-import { commitFiles, type OtherThread, otherStaged, plan, serially, sharedFiles, stageFiles } from "../thread-commit";
+import {
+  commitFiles,
+  type OtherThread,
+  otherStaged,
+  othersOnly,
+  plan,
+  serially,
+  sharedFiles,
+  stageFiles,
+} from "../thread-commit";
 import type { Handlers } from "./register";
 
 type ThreadHandlers = Pick<
@@ -191,7 +200,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     async getGitState(threadId, paths) {
-      return gitState(threadFolders(threadId), paths);
+      return threadGitState(threadId, threadFolders(threadId), paths);
     },
 
     async commitChanges(threadId, paths, message, choice = "own") {
@@ -203,7 +212,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         if (await serially(root, () => commitFiles(root, files, message))) committed = true;
       }
       if (!committed) throw new Error("There is nothing to commit.");
-      return gitState(folders, paths);
+      return threadGitState(threadId, folders, paths);
     },
 
     async getSharedChanges(threadId, paths) {
@@ -244,7 +253,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
           await git(f.path, ["push", "-u", remote, "HEAD"]);
         }
       }
-      return gitState(folders, paths);
+      return threadGitState(threadId, folders, paths);
     },
 
     async getFileDiff(threadId, path) {
@@ -299,8 +308,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     return inputs.map((a) => saveAttachment(dir, a));
   }
 
-  /** The thread's files that other threads working in the same checkout (archived ones aside) changed too. */
-  async function shared(threadId: string, folders: Folder[], paths: string[]) {
+  /** The other threads working in the same checkout, archived ones aside. */
+  function otherThreads(threadId: string): OtherThread[] {
     const meta = store.thread(threadId);
     if (!meta) throw new Error("Thread not found.");
     const sameCheckout = (t: typeof meta) =>
@@ -308,10 +317,31 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       !t.archivedAt &&
       t.projectId === meta.projectId &&
       (t.worktreeId ?? null) === (meta.worktreeId ?? null);
-    const others: OtherThread[] = store.threads
+    return store.threads
       .filter(sameCheckout)
       .map((t) => ({ id: t.id, title: t.title, events: ctx.threads.peekEvents(t.id) }));
-    return sharedFiles(folders, paths, ctx.threads.peekEvents(threadId), others);
+  }
+
+  /** The thread's files that other threads working in the same checkout changed too. */
+  async function shared(threadId: string, folders: Folder[], paths: string[]) {
+    return sharedFiles(folders, paths, ctx.threads.peekEvents(threadId), otherThreads(threadId));
+  }
+
+  /**
+   * Where the thread's files stand in git. A file whose changes are all another thread's now, after this thread's part
+   * of it was committed, isn't the thread's to commit any more, so it isn't listed.
+   */
+  async function threadGitState(threadId: string, folders: Folder[], paths: string[]): Promise<GitState> {
+    const state = await gitState(folders, paths);
+    const theirs = await othersOnly(folders, state.uncommittedPaths, ctx.threads.peekEvents(threadId), () =>
+      otherThreads(threadId),
+    );
+    if (theirs.size === 0) return state;
+    return {
+      ...state,
+      uncommitted: state.uncommitted - theirs.size,
+      uncommittedPaths: state.uncommittedPaths.filter((p) => !theirs.has(p)),
+    };
   }
 
   function threadFolders(threadId: string): Folder[] {
