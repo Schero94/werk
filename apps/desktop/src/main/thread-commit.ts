@@ -57,19 +57,26 @@ function pushEdit(edits: Edit[], input: unknown): void {
 /**
  * The file as it would be with only these edits made to `head`, or null when that can't be worked out: the thread
  * wrote the whole file, or an edit doesn't match because it was made on top of someone else's change. Edits that an
- * earlier commit already took are recognised and skipped.
+ * earlier commit already took are recognised and skipped, as are ones the thread itself reworked later: when HEAD
+ * holds only the later edit's result, the earlier one's text is gone from it.
  */
 export function ownVersion(head: string, edits: Edit[]): string | null {
   let text = head;
-  for (const e of edits) {
+  for (const [i, e] of edits.entries()) {
     if (e.kind === "write") return null;
     const count = text.split(e.old).length - 1;
     // Already in: its new text is there, and its old text isn't, or only as part of the new.
     if (text.includes(e.new) && (count === 0 || e.new.includes(e.old))) continue;
+    if (count === 0 && reworkedLater(e.new, edits.slice(i + 1))) continue;
     if (count === 0 || (count > 1 && !e.all)) return null;
     text = e.all ? text.split(e.old).join(e.new) : text.replace(e.old, () => e.new);
   }
   return text;
+}
+
+/** Whether a later edit of the thread's changed the text this edit wrote, so the later one speaks for both. */
+function reworkedLater(written: string, later: Edit[]): boolean {
+  return later.some((l) => l.kind === "edit" && (l.old.includes(written) || written.includes(l.old)));
 }
 
 /** A shared file, with what's needed to commit only the thread's part of it. */

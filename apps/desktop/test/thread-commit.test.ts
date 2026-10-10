@@ -64,6 +64,11 @@ test("own version replays edits on HEAD and skips ones already committed", () =>
   assert.equal(ownVersion("A\nb\n", [e("a", "A"), e("b", "B")]), "A\nB\n");
   assert.equal(ownVersion("a\n", [e("x", "y")]), null);
   assert.equal(ownVersion("a\n", [{ kind: "write" }]), null);
+  // Edited twice: HEAD holds only the second edit's result, so the first one's text is nowhere.
+  assert.equal(ownVersion("c\nb\n", [e("a", "x"), e("x", "c")]), "c\nb\n");
+  assert.equal(ownVersion("[C]\n", [e("a", "[b]"), e("b", "C")]), "[C]\n");
+  // Not yet committed, the chain still replays in order.
+  assert.equal(ownVersion("a\nb\n", [e("a", "x"), e("x", "c")]), "c\nb\n");
 });
 
 test("a shared file commits only this thread's edits, leaving the other's unstaged", async () => {
@@ -125,6 +130,17 @@ test("a file left with only another thread's changes is no longer this thread's"
   await commitFiles(r, files, "mine");
   assert.deepEqual([...(await left())], ["a.txt"]);
   assert.equal((await othersOnly(folders, ["a.txt"], mine, () => [])).size, 0, "nobody else edited it");
+});
+
+test("a file the thread edited twice is handed over once its final edit is committed", async () => {
+  const { root, folders } = repo();
+  const mine = edits(root, [
+    { path: "a.txt", old: "one", new: "One" },
+    { path: "a.txt", old: "One", new: "ONE" },
+  ]);
+  sh(root, "commit", "-qam", "mine");
+  const others = [{ id: "t2", title: "Other", events: edits(root, [{ path: "a.txt", old: "three", new: "3" }]) }];
+  assert.deepEqual([...(await othersOnly(folders, ["a.txt"], mine, () => others))], ["a.txt"]);
 });
 
 test("skip leaves shared files out, all takes everything in them", async () => {
