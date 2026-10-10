@@ -238,8 +238,12 @@ export function ProjectThreads({
                     )
                   )
                     return;
-                  const merge = (commit: boolean) => window.rokura.mergeCurrent(project.id, { commit });
-                  void run(() => merge(false), null, true, { verb: "merge", run: (b) => merge(b.commit) });
+                  const merge = (commit: boolean, setAside: boolean) =>
+                    window.rokura.mergeCurrent(project.id, { commit, setAside });
+                  void run(() => merge(false, false), null, true, {
+                    verb: "merge",
+                    run: (b) => merge(b.commit, b.setAside !== null),
+                  });
                 }}
               >
                 <GitMergeIcon size={13} />
@@ -467,7 +471,10 @@ function worktreeMenu({
               commit: b.commit,
               switchMain: b.switchTo !== null,
             });
-          void run(() => merge({ commit: false, switchTo: null }), worktree.id, true, { verb: "merge", run: merge });
+          void run(() => merge({ commit: false, switchTo: null, setAside: null }), worktree.id, true, {
+            verb: "merge",
+            run: merge,
+          });
         }}
       >
         <GitMergeIcon size={13} />
@@ -794,7 +801,12 @@ function NoticeCard({
   const warn = Boolean(error) || blocked !== null || warnings.length > 0;
   const verb = notice.again?.verb ?? "merge";
   const fixLabel = blocked
-    ? [blocked.commit && "commit", blocked.switchTo && `switch to ${blocked.switchTo}`, verb]
+    ? [
+        blocked.commit && "commit",
+        blocked.setAside && `set aside ${blocked.setAside}'s changes`,
+        blocked.switchTo && `switch to ${blocked.switchTo}`,
+        verb,
+      ]
         .filter(Boolean)
         .join(", ")
         .replace(new RegExp(`, ${verb}$`), ` and ${verb}`)

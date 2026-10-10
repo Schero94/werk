@@ -200,6 +200,9 @@ export interface MergeBlocked {
   commit: boolean;
   /** The main checkout is on another branch; this is the default branch it would be switched to. */
   switchTo: string | null;
+  /** The default branch has uncommitted changes in the worktree holding it; this is that branch. They would be set
+   * aside for the merge and put back on it afterwards. */
+  setAside: string | null;
 }
 
 export interface WorktreeResult {

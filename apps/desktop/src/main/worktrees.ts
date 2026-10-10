@@ -38,7 +38,7 @@ export interface Report {
 const name = (root: string) => basename(root);
 
 /** Applies a stash and drops it; one that conflicts stays in the stash list and is reported. */
-async function restore(cwd: string, sha: string | null, what: string, report: Report): Promise<void> {
+export async function restore(cwd: string, sha: string | null, what: string, report: Report): Promise<void> {
   if (!sha) return;
   if (await stashApply(cwd, sha)) await stashDrop(cwd, sha);
   else report.warnings.push(`${what} conflicted when put back, so it was kept in the stash list (git stash list).`);

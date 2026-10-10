@@ -5,7 +5,7 @@ import type { WorktreeRepo, WorktreeResult, WorktreeStatus } from "../../shared/
 import type { AppContext } from "../app-context";
 import { gitRoots, moving, reconcile, rehomeThreads } from "../branch-sync";
 import * as conflicts from "../conflicts";
-import { changedFiles, currentBranch, defaultBranch } from "../git";
+import { changedFiles, currentBranch, defaultBranch, stash } from "../git";
 import type { StoredProject } from "../stores/workspace-store";
 import * as wt from "../worktrees";
 import type { Handlers } from "./register";
@@ -121,6 +121,8 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     return repos;
   }
 
+  const report0 = (): wt.Report => ({ warnings: [], conflicts: [] });
+
   const result = (
     message: string,
     parts: Partial<WorktreeResult> & { warnings?: string[]; conflicts?: string[] } = {},
@@ -146,7 +148,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         report.updated
           ? "Updated partly: your uncommitted changes got in the way in one place."
           : "Can't update yet: your uncommitted changes clash with it.",
-        { ...rest, blocked: { commit: true, switchTo: null } },
+        { ...rest, blocked: { commit: true, switchTo: null, setAside: null } },
       );
     }
     const message = report.updated ? done : "Already up to date.";
@@ -214,7 +216,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     } catch (err) {
       // Not a failure: the user is asked, and agrees by running it again.
       if (err instanceof wt.MergeBlockedError) {
-        return result(err.message, { blocked: { commit: err.commit, switchTo: err.switchTo } });
+        return result(err.message, { blocked: { commit: err.commit, switchTo: err.switchTo, setAside: null } });
       }
       throw err;
     }
@@ -318,22 +320,62 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
           assertIdle(projectId, [home.id]);
           // Check what would stop the merge before swapping, so a blocked merge leaves everything where it was.
           const dirty = await Promise.all(roots.map(async (root) => (await changedFiles(root)).length > 0));
-          if (dirty.some(Boolean) && !input.commit) {
-            const branches = (await Promise.all(roots.map((root) => currentBranch(root)))).filter(Boolean).join(", ");
-            return result(`Can't merge yet: ${branches} has uncommitted changes that wouldn't be merged.`, {
-              blocked: { commit: true, switchTo: null },
+          const needCommit = dirty.some(Boolean) && !input.commit;
+          // The default branch's own uncommitted work would get in the merge's way, so it is set aside and put back after.
+          const held: WorktreeRepo[] = [];
+          for (const r of home.repos) if ((await changedFiles(r.path)).length > 0) held.push(r);
+          const heldBranches = held.map((r) => r.branch).join(", ");
+          const needSetAside = held.length > 0 && !input.setAside;
+          if (needCommit || needSetAside) {
+            const reasons: string[] = [];
+            if (needCommit) {
+              const branches = (await Promise.all(roots.map((root) => currentBranch(root)))).filter(Boolean).join(", ");
+              reasons.push(`${branches} has uncommitted changes that wouldn't be merged`);
+            }
+            if (needSetAside) reasons.push(`${heldBranches} has uncommitted changes in its worktree`);
+            return result(`Can't merge yet: ${reasons.join(", and ")}.`, {
+              blocked: { commit: needCommit, switchTo: null, setAside: needSetAside ? heldBranches : null },
             });
           }
-          for (const r of home.repos) {
-            if ((await changedFiles(r.path)).length > 0) {
-              throw new Error(
-                `${r.branch} has uncommitted changes in its worktree. Commit or discard them there before merging into it.`,
-              );
+
+          const stashes: { r: WorktreeRepo; sha: string | null }[] = [];
+          try {
+            for (const r of held) stashes.push({ r, sha: await stash(r.path, `rokura: merging into ${r.branch}`) });
+          } catch (err) {
+            for (const { r, sha } of stashes)
+              await wt.restore(r.path, sha, `${r.branch}'s uncommitted changes`, report0());
+            throw err;
+          }
+          let swapped: WorktreeResult;
+          try {
+            swapped = await swap(projectId, home.id);
+          } catch (err) {
+            // The swap undid itself, so the default branch is still in the worktree; its changes go back there.
+            for (const { r, sha } of stashes)
+              await wt.restore(r.path, sha, `${r.branch}'s uncommitted changes`, report0());
+            throw err;
+          }
+          // From here the default branch is in the main checkout, so that is where its changes go back.
+          const putBack = report0();
+          let landed: WorktreeResult;
+          try {
+            landed = await land(projectId, home.id, { commit: input.commit, switchMain: false });
+          } catch (err) {
+            for (const { r, sha } of stashes) {
+              await wt.restore(r.repoRoot, sha, `${r.branch}'s uncommitted changes`, putBack);
+            }
+            throw err;
+          }
+          if (stashes.some((s) => s.sha) && landed.conflicts.length) {
+            putBack.warnings.push(
+              `${heldBranches}'s uncommitted changes are in the stash list (git stash list) until the merge is resolved.`,
+            );
+          } else {
+            for (const { r, sha } of stashes) {
+              await wt.restore(r.repoRoot, sha, `${r.branch}'s uncommitted changes`, putBack);
             }
           }
-          const swapped = await swap(projectId, home.id);
-          const landed = await land(projectId, home.id, { commit: input.commit, switchMain: false });
-          return { ...landed, warnings: [...swapped.warnings, ...landed.warnings] };
+          return { ...landed, warnings: [...swapped.warnings, ...landed.warnings, ...putBack.warnings] };
         }
 
         let report: Awaited<ReturnType<typeof wt.mergeCurrent>>;
@@ -341,7 +383,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
           report = await wt.mergeCurrent(roots, input);
         } catch (err) {
           if (err instanceof wt.MergeBlockedError) {
-            return result(err.message, { blocked: { commit: err.commit, switchTo: err.switchTo } });
+            return result(err.message, { blocked: { commit: err.commit, switchTo: err.switchTo, setAside: null } });
           }
           throw err;
         }

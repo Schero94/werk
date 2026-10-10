@@ -111,6 +111,8 @@ export type MergeWorktreeInput = z.infer<typeof MergeWorktreeInput>;
 export const MergeCurrentInput = z.strictObject({
   /** Commit the current branch's uncommitted changes first. */
   commit: z.boolean(),
+  /** Set aside the default branch's uncommitted changes, when a worktree holds it, and put them back after the merge. */
+  setAside: z.boolean(),
 });
 export type MergeCurrentInput = z.infer<typeof MergeCurrentInput>;
 
