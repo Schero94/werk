@@ -1,5 +1,5 @@
 import type { ToolTab } from "@shared/types";
-import { GitMergeIcon, MessageSquareIcon } from "lucide-react";
+import { BotIcon, GitMergeIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { ChevronRightIcon, PlusIcon, TerminalIcon, XIcon } from "@/components/icons";
 import {
@@ -64,7 +64,7 @@ export function TabStrip({
         className={cn(TAB, threadActive && ACTIVE)}
         onClick={() => (threadActive && subpage ? subpage.close() : onSelect(null))}
       >
-        <MessageSquareIcon size={14} className="shrink-0" />
+        <BotIcon size={14} className="shrink-0" />
         <span className="truncate">{threadTitle}</span>
         {threadActive && subpage && (
           <>
