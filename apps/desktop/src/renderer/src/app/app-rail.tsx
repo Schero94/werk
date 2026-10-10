@@ -1,4 +1,4 @@
-import { MessageSquareIcon } from "lucide-react";
+import { BotIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 import { SettingsIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ export function AppRail({ view, onChat, onSettings }: { view: RailView; onChat: 
       className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-hairline-soft py-3 [background:var(--color-canvas)]"
     >
       <RailButton active={view === "chat"} onClick={onChat} title="Chat" aria-label="Chat">
-        <MessageSquareIcon size={17} />
+        <BotIcon size={17} />
       </RailButton>
       <RailButton active={view === "settings"} onClick={onSettings} title="Settings" aria-label="Settings">
         <SettingsIcon size={17} />
