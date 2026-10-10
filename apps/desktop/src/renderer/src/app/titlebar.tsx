@@ -1,5 +1,5 @@
 import type { Project } from "@shared/types";
-import { ChartColumnIcon } from "lucide-react";
+import { ChartColumnIcon, GitPullRequestIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { CostTag } from "@/components/cost-tag";
 import { ChevronRightIcon, SettingsIcon } from "@/components/icons";
@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 export function Titlebar({
   settingsTab,
   projectTab,
+  github = null,
   projectSettings,
   project,
   tabs,
@@ -23,6 +24,8 @@ export function Titlebar({
   settingsTab: SettingsTabId | null;
   /** The project section being shown, or null outside project editing. */
   projectTab: ProjectTabId | null;
+  /** What the GitHub section shows, e.g. "repo#12", or null outside it. */
+  github?: string | null;
   /** The project being edited, if any. */
   projectSettings: Project | undefined;
   project: Project | undefined;
@@ -45,6 +48,15 @@ export function Titlebar({
             <ChartColumnIcon size={14} />
             <BreadcrumbText className="text-ink">Usage</BreadcrumbText>
           </span>
+        </Breadcrumb>
+      ) : github !== null && !settingsTab ? (
+        <Breadcrumb>
+          <span className={BREADCRUMB_ITEM}>
+            <GitPullRequestIcon size={14} />
+            <BreadcrumbText>GitHub</BreadcrumbText>
+          </span>
+          <BreadcrumbSeparator />
+          <BreadcrumbCurrent>{github}</BreadcrumbCurrent>
         </Breadcrumb>
       ) : settingsTab ? (
         <Breadcrumb>

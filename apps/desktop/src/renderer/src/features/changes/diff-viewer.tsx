@@ -9,6 +9,15 @@ import { lineLabel, type ReviewComment } from "./review";
 
 export type Draft = Pick<ReviewComment, "side" | "startLine" | "endLine" | "anchor" | "code">;
 
+/** Something shown under a line of either side, such as a conversation already on it. Keys keep its state. */
+export interface DiffNote {
+  key: string;
+  side: "new" | "old";
+  /** 1-based, on that side. */
+  line: number;
+  node: ReactNode;
+}
+
 /**
  * Without `onStartDraft` the diff is view-only: no "+" to comment, as where the transcript shows one tool call's edit.
  * Without line numbers it shows neither column, for a snippet whose place in the file isn't known.
@@ -26,9 +35,11 @@ interface Props {
   onAddComment?: (text: string) => void;
   onDeleteComment?: (id: string) => void;
   lineNumbers?: boolean;
+  notes?: DiffNote[];
 }
 
 const NO_COMMENTS: ReviewComment[] = [];
+const NO_NOTES: DiffNote[] = [];
 
 /** What the plain editor and both sides of the diff editor share; theme and type come from codeEditorOptions(). */
 export const EDITOR_OPTIONS: monaco.editor.IEditorOptions = {
@@ -67,9 +78,12 @@ export const EDITOR_OPTIONS: monaco.editor.IEditorOptions = {
  * not the editor, and review comments sit under the lines they're on.
  */
 export function DiffViewer(props: Props) {
-  const { path, original, modified, comments = NO_COMMENTS, draft = null, reviewing = false } = props;
+  const { path, original, modified, comments = NO_COMMENTS, draft = null, reviewing = false, notes = NO_NOTES } = props;
   const lineNumbers = props.lineNumbers ?? true;
   const deletedFile = modified === "" && original !== "";
+  const wholeFile = deletedFile || (original === "" && modified !== "");
+  // The diff's changed ranges, to place notes on removed lines; null until Monaco has worked them out.
+  const [lineChanges, setLineChanges] = useState<readonly monaco.editor.ILineChange[] | null>(null);
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   // The "+" over a removed line, which Monaco draws outside its own lines and so can't decorate.
@@ -123,6 +137,8 @@ export function DiffViewer(props: Props) {
         diffWordWrap: "on",
       });
       diff.setModel({ original: originalModel, modified: modifiedModel });
+      const changed = diff;
+      changed.onDidUpdateDiff(() => setLineChanges(changed.getLineChanges()));
       // In the unified view the modified editor shows everything, so it sets the height and takes comments.
       side = diff.getModifiedEditor();
     }
@@ -326,6 +342,7 @@ export function DiffViewer(props: Props) {
       window.removeEventListener("mousemove", onDragMove);
       setRemovedPlus(null);
       setEditor(null);
+      setLineChanges(null);
       (diff ?? side).dispose();
       originalModel.dispose();
       modifiedModel.dispose();
@@ -411,6 +428,78 @@ export function DiffViewer(props: Props) {
     };
   }, [editor, comments, draft, reviewing, deletedFile]);
 
+  // Notes keep one zone and React root each while their key and place stay, so state in them (a half-typed reply)
+  // survives the parent rendering again.
+  const noteZones = useRef(new Map<string, { id: string; line: number; root: Root; onHeight: (h: number) => void }>());
+  useEffect(() => {
+    if (!editor) return;
+    const zones = noteZones.current;
+    return () => {
+      const roots = [...zones.values()].map((z) => z.root);
+      try {
+        editor.changeViewZones((a) => {
+          for (const z of zones.values()) a.removeZone(z.id);
+        });
+      } catch {
+        // The editor was disposed first, taking its zones with it.
+      }
+      zones.clear();
+      setTimeout(() => {
+        for (const root of roots) root.unmount();
+      });
+    };
+  }, [editor]);
+  useEffect(() => {
+    if (!editor) return;
+    const zones = noteZones.current;
+    const placed = notes.flatMap((n) => {
+      const line = noteAnchor(n, wholeFile, lineChanges);
+      return line === null ? [] : [{ ...n, anchor: line }];
+    });
+    const wanted = new Map(placed.map((n) => [n.key, n]));
+    const stale: Root[] = [];
+    editor.changeViewZones((accessor) => {
+      for (const [key, z] of zones) {
+        if (wanted.get(key)?.anchor === z.line) continue;
+        accessor.removeZone(z.id);
+        stale.push(z.root);
+        zones.delete(key);
+      }
+      for (const note of placed) {
+        let z = zones.get(note.key);
+        if (!z) {
+          const dom = document.createElement("div");
+          dom.className = "review-zone";
+          for (const type of ["pointerdown", "mousedown", "mouseup", "click", "keydown", "keyup", "keypress"]) {
+            dom.addEventListener(type, (e) => e.stopPropagation());
+          }
+          // Below Monaco's removed-lines block, and above pending comments on the same line.
+          const zone = {
+            afterLineNumber: note.anchor,
+            ordinal: 50_000,
+            heightInPx: 80,
+            domNode: dom,
+            suppressMouseDown: true,
+          };
+          const id = accessor.addZone(zone);
+          const onHeight = (h: number) => {
+            if (!h || Math.abs(h - zone.heightInPx) < 1) return;
+            zone.heightInPx = h;
+            editor.changeViewZones((a) => a.layoutZone(id));
+          };
+          z = { id, line: note.anchor, root: createRoot(dom), onHeight };
+          zones.set(note.key, z);
+        }
+        z.root.render(<ZoneBox onHeight={z.onHeight}>{note.node}</ZoneBox>);
+      }
+    });
+    if (stale.length) {
+      setTimeout(() => {
+        for (const root of stale) root.unmount();
+      });
+    }
+  }, [editor, notes, wholeFile, lineChanges]);
+
   return (
     <div ref={frame} className="relative">
       <div ref={host} className="review-diff w-full" />
@@ -431,6 +520,34 @@ export function DiffViewer(props: Props) {
       )}
     </div>
   );
+}
+
+/**
+ * The line of the shown file a note goes after. A removed line's note goes where Monaco puts the removed block, after
+ * the line before the change; null while the diff isn't worked out yet.
+ */
+function noteAnchor(
+  note: DiffNote,
+  wholeFile: boolean,
+  changes: readonly monaco.editor.ILineChange[] | null,
+): number | null {
+  if (note.side === "new" || wholeFile) return note.line;
+  if (!changes) return null;
+  let offset = 0;
+  for (const c of changes) {
+    const added = c.modifiedEndLineNumber === 0 ? 0 : c.modifiedEndLineNumber - c.modifiedStartLineNumber + 1;
+    if (c.originalEndLineNumber === 0) {
+      // A pure insertion after originalStartLineNumber.
+      if (c.originalStartLineNumber < note.line) offset += added;
+      continue;
+    }
+    if (note.line >= c.originalStartLineNumber && note.line <= c.originalEndLineNumber) {
+      return c.modifiedEndLineNumber === 0 ? c.modifiedStartLineNumber : c.modifiedStartLineNumber - 1;
+    }
+    if (c.originalEndLineNumber < note.line)
+      offset += added - (c.originalEndLineNumber - c.originalStartLineNumber + 1);
+  }
+  return note.line + offset;
 }
 
 /** The part of a native selection inside a removed-lines block, as the code it shows. */
