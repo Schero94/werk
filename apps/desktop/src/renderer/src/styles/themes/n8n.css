@@ -1,0 +1,212 @@
+/*
+ * n8n (https://guidelines.n8n.design, n8ndesign.md V3), Light graphic mode: near-white floor, solid
+ * neutral greys, Core Black ink, and Main Accent Pink as the one signature colour.
+ *
+ * Pink is a fill, never a text colour on light surfaces (2.03:1), and text on pink is always Core Black.
+ * The brand has no green, amber or red, so status colours come from the pink range and the greys.
+ *
+ * n8n Baumer and n8n Baumer Mono are proprietary, so Inter and the system mono stand in. Mono is set
+ * in ALL CAPS wherever it carries a label (badges, eyebrows), as the capsule rule asks; code stays as typed.
+ *
+ * Spacing, radii and control heights sit on the rule of 8 (4 and 12 for fine detail). The type
+ * scale follows the brand's web styles; small and caption (13px, 12px) are app-density additions,
+ * since the scale jumps from 14px straight to 10px.
+ */
+:root[data-theme="n8n"] {
+  color-scheme: light;
+
+  /* Surfaces: Background/Primary is the floor; Secondary and Tertiary step down for wells and fills. */
+  --color-canvas: #fafafa;
+  --canvas-image: none;
+  --color-surface: #ffffff;
+  --color-surface-soft: #f8f8f8;
+  --color-surface-card: #f1f1f1;
+  --color-surface-strong: #eaeaea;
+
+  /* Text: Type/Primary is Core Black, Type/Secondary is black at 50%. */
+  --color-ink: #191919;
+  --color-body-strong: #191919;
+  --color-body: #242424;
+  --color-muted: #676767;
+  --color-muted-soft: #868686;
+
+  /* Stroke + Crosshairs: Secondary for hairlines, Primary for stronger edges. */
+  --color-hairline: #e0e0e0;
+  --color-hairline-soft: #eaeaea;
+  --color-hairline-strong: #bfbfbf;
+  --color-input-border: #d6d6d6;
+
+  /* Interactive Accent: pink fill, Core Black label. Hover lightens to Pink 20, as the brand specifies. */
+  --color-primary: #ff91ac;
+  --color-primary-active: #ffd0d9;
+  --color-primary-border: #ff91ac;
+  --color-primary-disabled: #eaeaea;
+  --color-on-primary: #191919;
+  --color-on-primary-active: #191919;
+  --color-link-underline: #ff91ac;
+  /* Pink 70 carries white text at 9.6:1. */
+  --color-danger: #87003c;
+  --color-danger-active: #5a0026;
+  --color-on-danger: #fafafa;
+  /* Interactive Primary: Gray 15, hover Gray 10. */
+  --color-secondary-bg: #f1f1f1;
+  --color-secondary-border: #e0e0e0;
+  --color-secondary-hover: #f8f8f8;
+
+  /* Accent 3 is the signature pink. The rest are its tonal range and Core Black as the inverse band. */
+  --color-accent-1: #87003c;
+  --color-on-accent-1: #fafafa;
+  --color-accent-2: #ffe8ec;
+  --color-on-accent-2: #191919;
+  --color-accent-3: #ff91ac;
+  --color-on-accent-3: #191919;
+  --color-accent-4: #191919;
+  --color-on-accent-4: #fafafa;
+
+  --color-attention: #ff91ac;
+  --color-on-attention: #191919;
+  --color-attention-ring: rgba(255, 145, 172, 0.45);
+  /* A finished thread the user hasn't opened yet: Pink 70, so it reads apart from an approval. */
+  --color-unread: #87003c;
+
+  /* Status, from the palette only: neutral for success, the pink range for warning and error. */
+  --color-success-ink: #191919;
+  --color-success-soft: #eaeaea;
+  --color-warning-ink: #5a0026;
+  --color-warning-soft: #ffd0d9;
+  --color-error-ink: #87003c;
+  --color-error-soft: #ffe8ec;
+
+  /* Greys and deep pinks, so code sits in the same monochrome-plus-pink world. */
+  --syntax-comment: #868686;
+  --syntax-keyword: #87003c;
+  --syntax-string: #5a0026;
+  --syntax-function: #191919;
+  --syntax-number: #87003c;
+  --syntax-property: #464646;
+  --syntax-punctuation: #676767;
+
+  /* Code surfaces: transcript blocks, diffs, the conflict editor and the terminal all read these. */
+  --color-code-bg: #ffffff;
+  --color-code-gutter: #a4a4a4;
+  --color-code-hunk: #f1f1f1;
+  /* Diffs keep a muted green and red, off-palette on purpose: grey and pink alone scan too slowly. The red
+     leans to the pink's hue so it sits in the brand. Word tints are translucent so they stack on line tints. */
+  --color-diff-insert-line: #edf6ef;
+  --color-diff-insert-word: rgba(47, 122, 70, 0.16);
+  --color-diff-insert-ink: #2f7a46;
+  --color-diff-delete-line: #fcedf0;
+  --color-diff-delete-word: rgba(180, 35, 63, 0.14);
+  --color-diff-delete-ink: #b4233f;
+
+  --color-selection: rgba(255, 145, 172, 0.4);
+  /* Interactive/Focused is Main Accent Pink. */
+  --color-focus-ring: rgba(255, 145, 172, 0.7);
+  --color-overlay: rgba(25, 25, 25, 0.4);
+
+  /* One family throughout: Medium for display and headlines, Regular for body. */
+  --font-display: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* heading-md: 32/36 */
+  --text-display-weight: 500;
+  --text-display-size: 32px;
+  --text-display-leading: 36px;
+  --text-display-family: var(--font-display);
+  --tracking-display: 0;
+  --variation-display: normal;
+  /* heading-sm: 28/32 */
+  --text-h1-weight: 500;
+  --text-h1-size: 28px;
+  --text-h1-leading: 32px;
+  --text-h1-family: var(--font-display);
+  --tracking-h1: 0;
+  /* heading-x-sm: 24/24, opened to 28 so two-line titles don't collide */
+  --text-h2-weight: 500;
+  --text-h2-size: 24px;
+  --text-h2-leading: 28px;
+  --text-h2-family: var(--font-display);
+  --tracking-h2: 0;
+  /* body-lg/medium: 16/20 */
+  --text-h3-weight: 500;
+  --text-h3-size: 16px;
+  --text-h3-leading: 20px;
+  --text-h3-family: var(--font-sans);
+  --tracking-h3: 0;
+  /* body-md: 14/18 is the brand line; running text gets 20 so long transcripts stay readable. */
+  --text-body-weight: 400;
+  --text-body-size: 14px;
+  --text-body-leading: 20px;
+  --text-body-family: var(--font-sans);
+  --text-body-strong-weight: 500;
+  --text-body-strong-size: 14px;
+  --text-body-strong-leading: 20px;
+  --text-body-strong-family: var(--font-sans);
+  --text-small-weight: 400;
+  --text-small-size: 13px;
+  --text-small-leading: 18px;
+  --text-small-family: var(--font-sans);
+  --text-caption-weight: 400;
+  --text-caption-size: 12px;
+  --text-caption-leading: 16px;
+  --text-caption-family: var(--font-sans);
+  /* Mono labels are always ALL CAPS, tracked 2%. */
+  --text-eyebrow-weight: 400;
+  --text-eyebrow-size: 12px;
+  --text-eyebrow-leading: 16px;
+  --text-eyebrow-family: var(--font-mono);
+  --tracking-eyebrow: 0.02em;
+  --text-code-weight: 400;
+  --text-code-size: 13px;
+  --text-code-leading: 20px;
+  --text-code-family: var(--font-mono);
+  --text-feature-title-weight: 500;
+  --text-feature-title-size: 16px;
+  --text-feature-title-leading: 20px;
+  --text-feature-title-family: var(--font-sans);
+  --tracking-feature-title: 0;
+
+  --text-button-weight: 500;
+  --text-button-size: 14px;
+  --text-button-leading: 1;
+  --text-button-family: var(--font-sans);
+  --text-button-sm-weight: 500;
+  --text-button-sm-size: 12px;
+  --text-button-sm-leading: 1;
+  --text-button-sm-family: var(--font-sans);
+  --tracking-button: 0;
+  --transform-button: none;
+
+  --text-badge-weight: 400;
+  --text-badge-size: 11px;
+  --text-badge-leading: 1;
+  --text-badge-family: var(--font-mono);
+  --tracking-badge: 0.02em;
+  --transform-badge: uppercase;
+
+  /* Radius tokens: XS 4, Small 8, Medium 12, Large 16, Full for capsules. */
+  --radius-xs: 4px;
+  --radius-sm: 4px;
+  --radius-control: 8px;
+  --radius-button: 400px;
+  --radius-button-sm: 400px;
+  --radius-input: 8px;
+  --radius-chip: 400px;
+  --radius-card: 12px;
+  --radius-feature: 12px;
+  --radius-dialog: 16px;
+  --radius-composer: 16px;
+  --radius-pill: 400px;
+
+  --control-height: 32px;
+  --control-height-sm: 24px;
+  --control-height-lg: 40px;
+  --input-height: 40px;
+
+  /* Flat, hairline-first. Lifted layers get a soft Core Black shadow. */
+  --shadow-sm: 0 1px 2px rgba(25, 25, 25, 0.06);
+  --shadow-md: 0 8px 24px rgba(25, 25, 25, 0.06);
+  --shadow-lg: 0 24px 48px rgba(25, 25, 25, 0.12);
+  --hover-lift: -2px;
+}

@@ -63,6 +63,15 @@
   --color-syntax-number: var(--syntax-number);
   --color-syntax-property: var(--syntax-property);
   --color-syntax-punctuation: var(--syntax-punctuation);
+  --color-code-bg: var(--color-code-bg);
+  --color-code-gutter: var(--color-code-gutter);
+  --color-code-hunk: var(--color-code-hunk);
+  --color-diff-insert-line: var(--color-diff-insert-line);
+  --color-diff-insert-word: var(--color-diff-insert-word);
+  --color-diff-insert-ink: var(--color-diff-insert-ink);
+  --color-diff-delete-line: var(--color-diff-delete-line);
+  --color-diff-delete-word: var(--color-diff-delete-word);
+  --color-diff-delete-ink: var(--color-diff-delete-ink);
   --font-display: var(--font-display);
 }
 

@@ -11,7 +11,7 @@ import {
 import { type FormEvent, useState } from "react";
 import { TAB_ACTION as ACTION, ComposerTab, TAB_ACTION_PRIMARY } from "@/components/composer-tab";
 import { cn } from "@/lib/utils";
-import { SharedWarning, useCommitFlow } from "./commit-flow";
+import { CommitWarning, useCommitFlow } from "./commit-flow";
 import type { FileChange } from "./file-changes";
 import { type LoadedDiff, totalStats } from "./use-file-diffs";
 import type { GitActions } from "./use-git-state";
@@ -63,8 +63,8 @@ export function ChangesBar({
             <span className="font-medium">
               {changes.length} {changes.length === 1 ? "file" : "files"} changed
             </span>
-            <span className="font-mono text-[11px] text-success-ink">+{additions}</span>
-            <span className="font-mono text-[11px] text-error-ink">−{deletions}</span>
+            <span className="font-mono text-[11px] text-diff-insert-ink">+{additions}</span>
+            <span className="font-mono text-[11px] text-diff-delete-ink">−{deletions}</span>
             <span className="ml-auto inline-flex h-6 items-center gap-1 rounded-md border border-hairline pr-1.5 pl-2 font-medium text-ink transition-colors group-hover:bg-surface-soft">
               Review
               <ChevronRightIcon size={12} />
@@ -98,41 +98,44 @@ export function ChangesBar({
       </div>
 
       {flow.warning && canCommit ? (
-        <SharedWarning files={flow.warning.files} onChoose={flow.resolve} className="border-t border-hairline" />
-      ) : message !== null && canCommit && (
-        <form onSubmit={submit} className="flex items-center gap-1.5 border-t border-hairline py-1.5 pr-1.5 pl-3">
-          <input
-            // biome-ignore lint/a11y/noAutofocus: opened by clicking Commit, so typing the message comes next
-            autoFocus
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setMessage(null)}
-            placeholder="Commit message"
-            aria-label="Commit message"
-            className="min-w-0 flex-1 self-center bg-transparent py-0.5 text-ink outline-none placeholder:text-muted-ink"
-          />
-          <button type="button" className={ACTION} onClick={() => setMessage(null)}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className={ACTION}
-            disabled={busy !== null}
-            title="Stage the changes and ask the agent to commit them, writing the message itself"
-            onClick={() => void flow.agentCommit()}
-          >
-            {busy === "agent" ? <LoaderIcon size={12} className="animate-spin" /> : <SparklesIcon size={12} />}
-            Agent commit {state.uncommitted} {state.uncommitted === 1 ? "file" : "files"}
-          </button>
-          <button
-            type="submit"
-            disabled={!message.trim() || busy !== null}
-            className={cn(ACTION, "bg-ink text-surface hover:bg-ink/85 hover:text-surface")}
-          >
-            {busy === "commit" ? <LoaderIcon size={12} className="animate-spin" /> : <CheckIcon size={12} />}
-            Commit {state.uncommitted} {state.uncommitted === 1 ? "file" : "files"}
-          </button>
-        </form>
+        <CommitWarning flow={flow} busy={busy !== null} className="border-t border-hairline" />
+      ) : (
+        message !== null &&
+        canCommit && (
+          <form onSubmit={submit} className="flex items-center gap-1.5 border-t border-hairline py-1.5 pr-1.5 pl-3">
+            <input
+              // biome-ignore lint/a11y/noAutofocus: opened by clicking Commit, so typing the message comes next
+              autoFocus
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setMessage(null)}
+              placeholder="Commit message"
+              aria-label="Commit message"
+              className="min-w-0 flex-1 self-center bg-transparent py-0.5 text-ink outline-none placeholder:text-muted-ink"
+            />
+            <button type="button" className={ACTION} onClick={() => setMessage(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className={ACTION}
+              disabled={busy !== null}
+              title="Stage the changes and ask the agent to commit them, writing the message itself"
+              onClick={() => void flow.agentCommit()}
+            >
+              {busy === "agent" ? <LoaderIcon size={12} className="animate-spin" /> : <SparklesIcon size={12} />}
+              Agent commit {state.uncommitted} {state.uncommitted === 1 ? "file" : "files"}
+            </button>
+            <button
+              type="submit"
+              disabled={!message.trim() || busy !== null}
+              className={cn(ACTION, "bg-ink text-surface hover:bg-ink/85 hover:text-surface")}
+            >
+              {busy === "commit" ? <LoaderIcon size={12} className="animate-spin" /> : <CheckIcon size={12} />}
+              Commit {state.uncommitted} {state.uncommitted === 1 ? "file" : "files"}
+            </button>
+          </form>
+        )
       )}
 
       {git.error && (

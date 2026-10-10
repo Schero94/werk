@@ -16,7 +16,10 @@ body {
   background: var(--canvas-image), var(--color-canvas);
   color: var(--color-body);
   @apply type-body;
-  font-feature-settings: "cv11", "ss01";
+  font-feature-settings:
+    "liga" 1,
+    "cv11",
+    "ss01";
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }

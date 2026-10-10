@@ -1,9 +1,10 @@
 import { FitAddon } from "@xterm/addon-fit";
-import { type ITheme, Terminal } from "@xterm/xterm";
+import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { TerminalSnapshot } from "@shared/types";
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
+import { terminalLook } from "./xterm-style";
 
 /**
  * One shell's screen. The shell runs in the main process and outlives this view: on mount it replays what the shell
@@ -16,15 +17,11 @@ export function TerminalView({ id, active }: { id: string; active: boolean }) {
   useEffect(() => {
     const el = host.current;
     if (!el) return;
-    const root = getComputedStyle(document.documentElement);
     const t = new Terminal({
-      fontFamily: root.getPropertyValue("--font-mono").trim() || "monospace",
-      fontSize: 12.5,
-      lineHeight: 1.2,
+      ...terminalLook(),
       cursorBlink: true,
       scrollback: 10_000,
       macOptionIsMeta: true,
-      theme: themeFrom(root),
     });
     const fit = new FitAddon();
     t.loadAddon(fit);
@@ -115,40 +112,8 @@ export function TerminalView({ id, active }: { id: string; active: boolean }) {
   // terminal to its parent's full box, padding included, so padding on the host would make it overflow, bring up the
   // window's scrollbar, refit, and flicker.
   return (
-    <div className={cn("absolute inset-0 pt-1 pr-3 pb-3 pl-5", !active && "hidden")}>
+    <div className={cn("absolute inset-0 bg-code-bg pt-1 pr-3 pb-3 pl-5", !active && "hidden")}>
       <div ref={host} className="size-full overflow-hidden" />
     </div>
   );
-}
-
-/**
- * The app's ink on the main column's own colour, so the terminal reads as part of the page. Opaque on purpose: xterm's
- * stylesheet paints black behind a transparent theme. The ANSI palette stays readable on the light background.
- */
-function themeFrom(root: CSSStyleDeclaration): ITheme {
-  const v = (name: string, fallback: string) => root.getPropertyValue(name).trim() || fallback;
-  const ink = v("--color-ink", "#241c15");
-  return {
-    background: v("--color-surface-soft", "#f6f5f2"),
-    foreground: ink,
-    cursor: ink,
-    cursorAccent: v("--color-surface-soft", "#f6f5f2"),
-    selectionBackground: v("--color-selection", "#c9dcf5"),
-    black: "#2e3436",
-    red: "#c01c28",
-    green: "#26883a",
-    yellow: "#a36b00",
-    blue: "#1a5fb4",
-    magenta: "#8f3fa8",
-    cyan: "#0e7c86",
-    white: "#8a8a85",
-    brightBlack: "#5e5c64",
-    brightRed: "#e01b24",
-    brightGreen: "#2ea043",
-    brightYellow: "#b88600",
-    brightBlue: "#2a7bde",
-    brightMagenta: "#a347ba",
-    brightCyan: "#1597a3",
-    brightWhite: "#3d3d3a",
-  };
 }

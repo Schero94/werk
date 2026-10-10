@@ -6,5 +6,6 @@
 @import "./tokens.css" layer(theme);
 @import "./themes/allbirds.css" layer(theme);
 @import "./themes/mailchimp.css" layer(theme);
+@import "./themes/n8n.css" layer(theme);
 @import "./base.css" layer(base);
 @import "./syntax.css" layer(components);

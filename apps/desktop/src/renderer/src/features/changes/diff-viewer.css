@@ -1,4 +1,4 @@
-/* GitHub's blue "+" beside the code of the line under the pointer, to comment on it. It sits in the
+/* The accent "+" beside the code of the line under the pointer, to comment on it. It sits in the
    column of the diff's +/− markers and covers the marker while shown. */
 .review-add-glyph {
   z-index: 5;
@@ -15,39 +15,42 @@
   justify-content: center;
   width: 16px;
   height: 16px;
-  border-radius: 6px;
-  background: #0969da;
-  color: #fff;
-  font:
-    600 14px / 1 -apple-system,
-    BlinkMacSystemFont,
-    sans-serif;
-  transition: background-color 80ms ease-out;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-3);
+  color: var(--color-on-accent-3);
+  font: 600 14px / 1 var(--font-sans);
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 .review-add-glyph:hover::before {
-  background: #0860ca;
+  background: color-mix(in srgb, var(--color-accent-3), var(--color-ink) 12%);
 }
 
-/* The lines a comment is being written on, highlighted as GitHub does. */
+/* The lines a comment is being written on, tinted with the attention colour and edged in it. */
 .review-draft-line {
-  background: #fff8c5;
+  background: color-mix(in srgb, var(--color-attention) 22%, transparent);
 }
 .review-draft-gutter {
-  background: #fff8c5;
-  box-shadow: inset 2px 0 0 #d4a72c;
+  background: color-mix(in srgb, var(--color-attention) 22%, transparent);
+  box-shadow: inset 2px 0 0 var(--color-attention);
 }
 
-/* The "N hidden lines" bars between hunks, in GitHub's hunk-header blue. */
+/* The "N hidden lines" bars between hunks. */
 .review-diff .diff-hidden-lines .center {
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption-size);
 }
 
-/* The diff's +/− markers sit against the code, as GitHub's do, rather than at the far side of their column. */
+/* The diff's +/− markers sit against the code rather than at the far side of their column, and take the diff inks. */
 .review-diff .insert-sign,
 .review-diff .delete-sign {
   justify-content: flex-end;
   padding-right: 2px;
+}
+.review-diff .insert-sign {
+  color: var(--color-diff-insert-ink);
+}
+.review-diff .delete-sign {
+  color: var(--color-diff-delete-ink);
 }
 
 /* Monaco's lightbulb on removed lines opens a "copy" menu; removed lines take comments instead. */
@@ -65,45 +68,43 @@
   justify-content: center;
   width: 16px;
   height: 16px;
-  border-radius: 6px;
-  background: #0969da;
-  color: #fff;
-  font:
-    600 14px / 1 -apple-system,
-    BlinkMacSystemFont,
-    sans-serif;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-3);
+  color: var(--color-on-accent-3);
+  font: 600 14px / 1 var(--font-sans);
   cursor: pointer;
-  transition: background-color 80ms ease-out;
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 .review-add-float:hover {
-  background: #0860ca;
+  background: color-mix(in srgb, var(--color-accent-3), var(--color-ink) 12%);
 }
 
 /* A wholly new or deleted file is shown in a plain editor, with every line marked as the diff would. */
 .review-line-insert {
-  background: #e6ffec;
+  background: var(--color-diff-insert-line);
 }
 .review-line-delete {
-  background: #ffebe9;
+  background: var(--color-diff-delete-line);
 }
+/* Full line height, centred, so the marker lines up whatever size the theme sets code at. */
 .review-sign-insert::before,
 .review-sign-delete::before {
   position: absolute;
   top: 0;
   right: 4px;
-  color: #59636e;
-  font:
-    12px / 20px ui-monospace,
-    SFMono-Regular,
-    "SF Mono",
-    Menlo,
-    monospace;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--text-code-size);
 }
 .review-sign-insert::before {
   content: "+";
+  color: var(--color-diff-insert-ink);
 }
 .review-sign-delete::before {
   content: "\2212";
+  color: var(--color-diff-delete-ink);
 }
 
 /* Monaco makes its lines layer unselectable and draws its own selection, which leaves out removed lines and
@@ -116,7 +117,7 @@
   -webkit-user-select: text;
 }
 .review-diff .monaco-editor .view-lines.line-delete ::selection {
-  background: #b6e3ff;
+  background: var(--color-selection);
 }
 .review-diff .monaco-editor .review-zone {
   cursor: auto;

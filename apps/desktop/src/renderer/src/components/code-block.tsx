@@ -77,12 +77,15 @@ export function languageFor(tagOrPath: string | undefined): string | undefined {
   return ALIASES[key];
 }
 
-/** A bordered, scrollable block of monospace text that wraps long lines. */
+/**
+ * A bordered, scrollable block of monospace text that wraps long lines. The code surface the Changes page, the
+ * conflict editor and the terminal share: same background, border, corner and type.
+ */
 export function CodePre({ className, ...props }: ComponentProps<"pre">) {
   return (
     <pre
       className={cn(
-        "max-h-[360px] overflow-x-auto rounded-(--radius-control) border border-hairline-soft bg-surface-soft px-3.5 py-3 type-code whitespace-pre-wrap text-body-strong [word-break:break-word]",
+        "max-h-[360px] overflow-auto rounded-(--radius-card) border border-hairline bg-code-bg px-3.5 py-3 type-code whitespace-pre-wrap text-body-strong [word-break:break-word]",
         className,
       )}
       {...props}
@@ -100,7 +103,7 @@ const Pre = ({ className, children }: { className?: string; children?: ReactNode
 const LINE_NUMBER_STYLE: CSSProperties = {
   minWidth: "4ch",
   paddingRight: "var(--space-4)",
-  color: "var(--color-muted-soft)",
+  color: "var(--color-code-gutter)",
 };
 
 /**

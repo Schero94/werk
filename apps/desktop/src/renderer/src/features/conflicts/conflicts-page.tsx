@@ -10,7 +10,8 @@ import {
   XIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { GH_BUTTON, GH_PRIMARY, GH_THEME, languageFor, monaco } from "@/features/changes";
+import { Button } from "@/components/ui/button";
+import { codeEditorOptions, ERROR_BANNER, languageFor, monaco } from "@/features/changes";
 import { cn } from "@/lib/utils";
 import { type Choice, type ConflictBlock, choose, countConflicts, parseConflicts } from "./markers";
 import type { ConflictsApi } from "./use-conflicts";
@@ -77,67 +78,62 @@ export function ConflictsPage({
         <GitMergeIcon size={16} className="shrink-0 text-muted-ink" />
         <span className="shrink-0 font-semibold whitespace-nowrap">Resolve conflicts</span>
         {count > 0 && (
-          <span className="shrink-0 rounded-full bg-[#ffebe9] px-1.5 text-[12px] font-medium text-[#d1242f]">
+          <span className="shrink-0 rounded-full bg-error-soft px-1.5 text-[12px] font-medium text-error-ink">
             {count} {count === 1 ? "file" : "files"}
           </span>
         )}
         <span className="ml-auto" />
         {busy && <LoaderIcon size={14} className="animate-spin text-muted-ink" />}
         {count > 0 && (
-          <button
-            type="button"
-            className={GH_BUTTON}
+          <Button
+            variant="outline"
+            size="sm"
             disabled={locked}
             title={running ? "The agent is working" : "Ask the agent to resolve the conflicts in this thread"}
             onClick={onAskAgent}
           >
             <SparklesIcon size={14} />
             Ask the agent
-          </button>
+          </Button>
         )}
         {verb && (
-          <button type="button" className={GH_BUTTON} disabled={locked} onClick={abort}>
+          <Button variant="outline" size="sm" disabled={locked} onClick={abort}>
             <XIcon size={14} />
             Abort {verb}
-          </button>
+          </Button>
         )}
         {verb && (
-          <button
-            type="button"
-            className={GH_PRIMARY}
+          <Button
+            size="sm"
             disabled={locked || count > 0}
             title={count > 0 ? "Resolve every file first" : undefined}
             onClick={() => void finish()}
           >
             <CheckIcon size={14} />
             {verb === "merge" ? "Commit merge" : "Continue rebase"}
-          </button>
+          </Button>
         )}
       </div>
 
       <div className="flex flex-col gap-4 px-4 pb-4">
-        {error && (
-          <p className="rounded-md border border-[#d1242f66] bg-[#ffebe9] px-3 py-2 text-[12px] whitespace-pre-wrap text-[#d1242f]">
-            {error}
-          </p>
-        )}
+        {error && <p className={ERROR_BANNER}>{error}</p>}
         {running && (
-          <p className="rounded-md border border-hairline bg-surface px-3 py-2 text-[12px] text-muted-ink">
+          <p className="rounded-(--radius-control) border border-hairline bg-surface px-3 py-2 type-small text-muted-ink">
             The agent is working in this checkout. Files can be resolved here once it stops.
           </p>
         )}
         {state && checkouts.length === 0 && (
-          <div className="flex flex-col items-center gap-2 rounded-md border border-dashed border-hairline py-16 text-center text-muted-ink">
+          <div className="flex flex-col items-center gap-2 rounded-(--radius-card) border border-dashed border-hairline py-16 text-center text-muted-ink">
             <CheckIcon size={24} strokeWidth={1.5} />
             <span className="text-[14px] font-medium text-ink">No conflicts</span>
             <span className="text-[12px]">Nothing here is waiting to be merged.</span>
-            <button type="button" className={cn(GH_BUTTON, "mt-2")} onClick={onClose}>
+            <Button variant="outline" size="sm" className="mt-2" onClick={onClose}>
               Back to the conversation
-            </button>
+            </Button>
           </div>
         )}
         {verb && count === 0 && (
-          <div className="flex items-center gap-2 rounded-md border border-[#1f883d66] bg-[#dafbe1] px-3 py-2 text-[13px] text-[#116329]">
+          <div className="flex items-center gap-2 rounded-(--radius-control) border border-success-ink/25 bg-success-soft px-3 py-2 type-small text-success-ink">
             <CheckIcon size={14} />
             Every conflict is resolved. {verb === "merge" ? "Commit the merge" : "Continue the rebase"} to finish.
           </div>
@@ -189,9 +185,9 @@ function FileConflict({
   const whole = file.deletedBy !== null || file.text === null;
 
   return (
-    <section className="overflow-hidden rounded-md border border-[#d1d9e0] bg-white">
-      <header className="flex min-h-11 flex-wrap items-center gap-2 border-b border-[#d1d9e0] bg-[#f6f8fa] px-3 py-1.5">
-        <TriangleAlertIcon size={14} className={left > 0 || whole ? "text-[#bc4c00]" : "text-[#1a7f37]"} />
+    <section className="overflow-hidden rounded-(--radius-card) border border-hairline bg-code-bg">
+      <header className="flex min-h-11 flex-wrap items-center gap-2 border-b border-hairline bg-surface px-3 py-1.5">
+        <TriangleAlertIcon size={14} className={left > 0 || whole ? "text-warning-ink" : "text-success-ink"} />
         <span className="min-w-0 truncate font-mono text-[12px] font-semibold" title={label}>
           {label}
         </span>
@@ -203,50 +199,50 @@ function FileConflict({
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
           {!whole && (
             <>
-              <button
-                type="button"
-                className={GH_BUTTON}
+              <Button
+                variant="outline"
+                size="sm"
                 disabled={locked}
                 title={`Resolve the whole file to ${names.ours.toLowerCase()}'s version`}
                 onClick={() => onResolve({ kind: names.oursKind })}
               >
                 All {names.ours.toLowerCase()}
-              </button>
-              <button
-                type="button"
-                className={GH_BUTTON}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
                 disabled={locked}
                 title={`Resolve the whole file to ${names.theirs.toLowerCase()}'s version`}
                 onClick={() => onResolve({ kind: names.theirsKind })}
               >
                 All {names.theirs.toLowerCase()}
-              </button>
-              <button
-                type="button"
-                className={cn(GH_BUTTON, editing && "bg-[#eff2f5]")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="aria-pressed:bg-muted"
                 aria-pressed={editing}
                 disabled={locked}
                 onClick={() => setEditing((e) => !e)}
               >
                 <PencilIcon size={13} />
                 Edit
-              </button>
+              </Button>
               {changed && (
-                <button type="button" className={GH_BUTTON} disabled={locked} onClick={() => setDraft(original)}>
+                <Button variant="outline" size="sm" disabled={locked} onClick={() => setDraft(original)}>
                   <RotateCcwIcon size={13} />
                   Reset
-                </button>
+                </Button>
               )}
-              <button
-                type="button"
-                className={GH_PRIMARY}
+              <Button
+                size="sm"
                 disabled={locked || left > 0}
                 title={left > 0 ? "Pick a side for every conflict first" : "Save the file and mark it resolved"}
                 onClick={() => onResolve({ kind: "text", text: draft })}
               >
                 <CheckIcon size={13} />
                 Mark resolved
-              </button>
+              </Button>
             </>
           )}
         </span>
@@ -299,18 +295,12 @@ function WholeFile({
         ? `${nameOf(file.deletedBy)} deleted this file, and ${nameOf(file.deletedBy === "mine" ? "theirs" : "mine").toLowerCase()} changed it.`
         : "This file is binary or too large to merge here, so one side's version has to be taken whole.";
   return (
-    <div className="flex flex-wrap items-center gap-3 px-3 py-3 text-[13px] text-muted-ink">
+    <div className="flex flex-wrap items-center gap-3 px-3 py-3 type-small text-muted-ink">
       <span className="min-w-0 flex-1">{why}</span>
       {choices.map((c) => (
-        <button
-          key={c.kind}
-          type="button"
-          className={GH_BUTTON}
-          disabled={locked}
-          onClick={() => onResolve({ kind: c.kind })}
-        >
+        <Button key={c.kind} variant="outline" size="sm" disabled={locked} onClick={() => onResolve({ kind: c.kind })}>
           {c.label}
-        </button>
+        </Button>
       ))}
     </div>
   );
@@ -334,7 +324,7 @@ function Blocks({
   const segments = useMemo(() => parseConflicts(text), [text]);
   let index = -1;
   return (
-    <div className="font-mono text-[12px] leading-5">
+    <div className="type-code text-body-strong">
       {segments.map((s, i) => {
         if (s.kind === "text") {
           return (
@@ -366,7 +356,7 @@ function Context({ text, first, last }: { text: string; first: boolean; last: bo
       <Lines lines={lines.slice(0, head)} />
       <button
         type="button"
-        className="block w-full cursor-pointer bg-[#ddf4ff80] px-3 text-left text-[#59636e] hover:bg-[#ddf4ff]"
+        className="block w-full cursor-pointer bg-code-hunk px-3 text-left text-muted-ink hover:bg-surface-strong"
         onClick={() => setOpen(true)}
       >
         ⋯ {hidden} unchanged {hidden === 1 ? "line" : "lines"}
@@ -396,8 +386,8 @@ function Block({
   const pick =
     "cursor-pointer rounded px-1.5 font-sans font-medium hover:underline disabled:cursor-not-allowed disabled:opacity-50";
   return (
-    <div className="my-1 border-y border-[#d1d9e0]">
-      <div className="flex items-center gap-2 bg-[#dafbe1] px-3 font-sans text-[11px] text-[#116329]">
+    <div className="my-1 border-y border-hairline">
+      <div className="flex items-center gap-2 bg-diff-insert-word px-3 font-sans text-[11px] text-diff-insert-ink">
         <span className="font-semibold">{names.ours}</span>
         {block.oursLabel && <span className="truncate opacity-70">{block.oursLabel}</span>}
         <span className="ml-auto flex gap-1">
@@ -409,9 +399,11 @@ function Block({
           </button>
         </span>
       </div>
-      <Lines lines={side(block.ours)} className="bg-[#e6ffec]" />
-      {side(block.ours).length === 0 && <p className="bg-[#e6ffec] px-3 font-sans text-[#59636e] italic">(nothing)</p>}
-      <div className="flex items-center gap-2 bg-[#ddf4ff] px-3 font-sans text-[11px] text-[#0550ae]">
+      <Lines lines={side(block.ours)} className="bg-diff-insert-line" />
+      {side(block.ours).length === 0 && (
+        <p className="bg-diff-insert-line px-3 font-sans text-muted-ink italic">(nothing)</p>
+      )}
+      <div className="flex items-center gap-2 bg-accent-2 px-3 font-sans text-[11px] text-on-accent-2">
         <span className="font-semibold">{names.theirs}</span>
         {block.theirsLabel && <span className="truncate opacity-70">{block.theirsLabel}</span>}
         <span className="ml-auto">
@@ -420,15 +412,13 @@ function Block({
           </button>
         </span>
       </div>
-      <Lines lines={side(block.theirs)} className="bg-[#f0f8ff]" />
+      <Lines lines={side(block.theirs)} className="bg-accent-2/50" />
       {side(block.theirs).length === 0 && (
-        <p className="bg-[#f0f8ff] px-3 font-sans text-[#59636e] italic">(nothing)</p>
+        <p className="bg-accent-2/50 px-3 font-sans text-muted-ink italic">(nothing)</p>
       )}
     </div>
   );
 }
-
-const MONO = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
 
 /** The whole file to edit by hand, markers and all; it grows with the file up to a point, then scrolls. */
 function Editor({
@@ -453,15 +443,12 @@ function Editor({
     const model = monaco.editor.createModel(value, languageFor(path));
     const e = monaco.editor.create(host.current!, {
       model,
-      theme: GH_THEME,
+      ...codeEditorOptions(),
       readOnly,
       wordWrap: "on",
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
       automaticLayout: true,
-      fontFamily: MONO,
-      fontSize: 12,
-      lineHeight: 20,
       lineNumbersMinChars: 4,
       stickyScroll: { enabled: false },
       scrollbar: { alwaysConsumeMouseWheel: false },

@@ -1,31 +1,37 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { codeEditorOptions } from "./code-theme";
 import "./diff-viewer.css";
-import { GH_THEME } from "./github";
 import { languageFor, monaco } from "./monaco";
 import { lineLabel, type ReviewComment } from "./review";
 
 export type Draft = Pick<ReviewComment, "side" | "startLine" | "endLine" | "anchor" | "code">;
 
+/**
+ * Without `onStartDraft` the diff is view-only: no "+" to comment, as where the transcript shows one tool call's edit.
+ * Without line numbers it shows neither column, for a snippet whose place in the file isn't known.
+ */
 interface Props {
   path: string;
   original: string;
   modified: string;
-  comments: ReviewComment[];
-  draft: Draft | null;
+  comments?: ReviewComment[];
+  draft?: Draft | null;
   /** Other comments are waiting, so a new one joins the review rather than starting it. */
-  reviewing: boolean;
-  onStartDraft: (draft: Draft) => void;
-  onCancelDraft: () => void;
-  onAddComment: (text: string) => void;
-  onDeleteComment: (id: string) => void;
+  reviewing?: boolean;
+  onStartDraft?: (draft: Draft) => void;
+  onCancelDraft?: () => void;
+  onAddComment?: (text: string) => void;
+  onDeleteComment?: (id: string) => void;
+  lineNumbers?: boolean;
 }
 
-const MONO = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
+const NO_COMMENTS: ReviewComment[] = [];
 
-/** What the plain editor and both sides of the diff editor share. */
-const EDITOR_OPTIONS: monaco.editor.IEditorOptions & { theme: string } = {
-  theme: GH_THEME,
+/** What the plain editor and both sides of the diff editor share; theme and type come from codeEditorOptions(). */
+export const EDITOR_OPTIONS: monaco.editor.IEditorOptions = {
   readOnly: true,
   domReadOnly: true,
   wordWrap: "on",
@@ -48,9 +54,6 @@ const EDITOR_OPTIONS: monaco.editor.IEditorOptions & { theme: string } = {
   scrollBeyondLastLine: false,
   scrollbar: { vertical: "hidden", horizontal: "hidden", alwaysConsumeMouseWheel: false, handleMouseWheel: false },
   automaticLayout: true,
-  fontFamily: MONO,
-  fontSize: 12,
-  lineHeight: 20,
   padding: { top: 0, bottom: 0 },
   // Copy plain text: the default puts the editor's colours, font and white background on the clipboard too,
   // which pastes as a styled block into chat apps, docs and mail.
@@ -60,11 +63,12 @@ const EDITOR_OPTIONS: monaco.editor.IEditorOptions & { theme: string } = {
 };
 
 /**
- * One file's unified diff in Monaco, styled like GitHub. It grows to fit its content so the page scrolls,
+ * One file's unified diff in Monaco, in the app's code theme. It grows to fit its content so the page scrolls,
  * not the editor, and review comments sit under the lines they're on.
  */
 export function DiffViewer(props: Props) {
-  const { path, original, modified, comments, draft, reviewing } = props;
+  const { path, original, modified, comments = NO_COMMENTS, draft = null, reviewing = false } = props;
+  const lineNumbers = props.lineNumbers ?? true;
   const deletedFile = modified === "" && original !== "";
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -88,8 +92,13 @@ export function DiffViewer(props: Props) {
     const commentSide = whole === "deleted" ? "old" : "new";
     let diff: monaco.editor.IStandaloneDiffEditor | null = null;
     let side: monaco.editor.ICodeEditor;
+    const options: monaco.editor.IEditorOptions = {
+      ...EDITOR_OPTIONS,
+      ...codeEditorOptions(),
+      ...(lineNumbers ? {} : { lineNumbers: "off" }),
+    };
     if (whole) {
-      const plain = monaco.editor.create(host.current!, { ...EDITOR_OPTIONS, model: shownModel });
+      const plain = monaco.editor.create(host.current!, { ...options, model: shownModel });
       const last = shownModel.getLineCount();
       plain.createDecorationsCollection([
         {
@@ -104,7 +113,7 @@ export function DiffViewer(props: Props) {
       side = plain;
     } else {
       diff = monaco.editor.createDiffEditor(host.current!, {
-        ...EDITOR_OPTIONS,
+        ...options,
         originalEditable: false,
         renderSideBySide: false,
         renderIndicators: true,
@@ -131,6 +140,7 @@ export function DiffViewer(props: Props) {
       monaco.editor.MouseTargetType.CONTENT_EMPTY,
     ];
     side.onMouseMove((e) => {
+      if (!latest.current.onStartDraft) return;
       const line = e.target.position?.lineNumber;
       if (drag) return glyph.clear();
       if (line && hoverable.includes(e.target.type)) {
@@ -180,7 +190,7 @@ export function DiffViewer(props: Props) {
       // Monaco selects the lines the drag passed over; the highlight takes over from here.
       side.setSelection(new monaco.Selection(start, 1, start, 1));
       const code = shownModel.getValueInRange(new monaco.Range(start, 1, end, shownModel.getLineMaxColumn(end)));
-      latest.current.onStartDraft({ side: commentSide, startLine: start, endLine: end, anchor: end, code });
+      latest.current.onStartDraft?.({ side: commentSide, startLine: start, endLine: end, anchor: end, code });
     };
     side.onMouseDown((e) => {
       const onPlus =
@@ -287,7 +297,7 @@ export function DiffViewer(props: Props) {
     document.addEventListener("copy", onCopy);
     const el = frame.current!;
     const onMove = (e: MouseEvent) => {
-      if (!diff) return;
+      if (!diff || !latest.current.onStartDraft) return;
       const hit = removedLineAt(e.clientX, e.clientY);
       if (!hit) return setRemovedPlus(null);
       const { line, anchor, rowTop, markerRight } = hit;
@@ -320,7 +330,7 @@ export function DiffViewer(props: Props) {
       originalModel.dispose();
       modifiedModel.dispose();
     };
-  }, [path, original, modified]);
+  }, [path, original, modified, lineNumbers]);
 
   // Comments and the open draft are view zones: gaps between lines that hold React-rendered cards.
   useEffect(() => {
@@ -328,7 +338,7 @@ export function DiffViewer(props: Props) {
     const side = editor;
     const items: { line: number; node: ReactNode }[] = comments.map((c) => ({
       line: c.anchor,
-      node: <CommentCard comment={c} onDelete={() => latest.current.onDeleteComment(c.id)} />,
+      node: <CommentCard comment={c} onDelete={() => latest.current.onDeleteComment?.(c.id)} />,
     }));
     if (draft) {
       items.push({
@@ -337,8 +347,8 @@ export function DiffViewer(props: Props) {
           <DraftCard
             label={lineLabel(draft)}
             reviewing={reviewing}
-            onCancel={() => latest.current.onCancelDraft()}
-            onSubmit={(text) => latest.current.onAddComment(text)}
+            onCancel={() => latest.current.onCancelDraft?.()}
+            onSubmit={(text) => latest.current.onAddComment?.(text)}
           />
         ),
       });
@@ -412,7 +422,7 @@ export function DiffViewer(props: Props) {
           style={{ top: removedPlus.top + 2, left: removedPlus.left - 17 }}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
-            latest.current.onStartDraft(removedPlus.draft);
+            latest.current.onStartDraft?.(removedPlus.draft);
             setRemovedPlus(null);
           }}
         >
@@ -458,18 +468,17 @@ function ZoneBox({ onHeight, children }: { onHeight: (h: number) => void; childr
     return () => observer.disconnect();
   }, [onHeight]);
   return (
-    <div ref={ref} className="bg-white py-2.5 pr-4 pl-3 font-sans text-[13.5px] text-[#1f2328]">
+    <div ref={ref} className="bg-code-bg py-2.5 pr-4 pl-3 type-body text-ink">
       <div className="max-w-[720px]">{children}</div>
     </div>
   );
 }
 
-const CARD =
-  "rounded-[10px] border border-[#e4e7eb] bg-white shadow-[0_1px_2px_rgba(31,35,40,0.04),0_4px_12px_rgba(31,35,40,0.04)]";
+const CARD = "rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-sm)";
 
 function Avatar() {
   return (
-    <span className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-[#dbeafe] text-[10px] font-semibold text-[#1d4ed8]">
+    <span className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-accent-3 text-[10px] font-semibold text-on-accent-3">
       Y
     </span>
   );
@@ -477,23 +486,23 @@ function Avatar() {
 
 function CommentCard({ comment, onDelete }: { comment: ReviewComment; onDelete: () => void }) {
   return (
-    <div className={`group/comment px-3.5 py-2.5 ${CARD}`}>
-      <div className="flex items-center gap-2 text-[12px]">
+    <div className={cn("group/comment px-3.5 py-2.5", CARD)}>
+      <div className="flex items-center gap-2 type-caption">
         <Avatar />
-        <span className="font-medium">You</span>
-        <span className="text-[#8c959f]">{lineLabel(comment)}</span>
-        <span className="rounded-full bg-[#fff8e5] px-1.5 text-[10.5px] leading-[17px] font-medium text-[#9a6700]">
+        <span className="font-medium text-ink">You</span>
+        <span className="text-muted-soft">{lineLabel(comment)}</span>
+        <span className="rounded-(--radius-pill) bg-warning-soft px-1.5 py-0.5 type-badge text-warning-ink">
           Pending
         </span>
         <button
           type="button"
-          className="ml-auto cursor-pointer rounded-md px-1.5 py-0.5 text-[12px] text-[#8c959f] opacity-0 transition-opacity group-hover/comment:opacity-100 hover:bg-[#fff1f0] hover:text-[#cf222e] focus-visible:opacity-100"
+          className="ml-auto cursor-pointer rounded-(--radius-sm) px-1.5 py-0.5 type-caption text-muted-soft opacity-0 transition-opacity group-hover/comment:opacity-100 hover:bg-error-soft hover:text-error-ink focus-visible:opacity-100"
           onClick={onDelete}
         >
           Delete
         </button>
       </div>
-      <p className="mt-1.5 pl-[26px] leading-[1.55] whitespace-pre-wrap text-[#1f2328]">{comment.text}</p>
+      <p className="mt-1.5 pl-[26px] whitespace-pre-wrap text-pretty text-ink">{comment.text}</p>
     </div>
   );
 }
@@ -515,9 +524,12 @@ function DraftCard({
   const submit = () => text.trim() && onSubmit(text.trim());
   return (
     <div
-      className={`transition-[border-color,box-shadow] duration-150 focus-within:border-[#9ec5fe] focus-within:shadow-[0_0_0_3px_rgba(9,105,218,0.08),0_4px_12px_rgba(31,35,40,0.05)] ${CARD}`}
+      className={cn(
+        "transition-[border-color,box-shadow] duration-(--duration-fast) focus-within:border-hairline-strong focus-within:shadow-[0_0_0_3px_var(--color-focus-ring)]",
+        CARD,
+      )}
     >
-      <div className="flex items-center gap-2 px-3.5 pt-2.5 text-[12px] text-[#8c959f]">
+      <div className="flex items-center gap-2 px-3.5 pt-2.5 type-caption text-muted-ink">
         <Avatar />
         Commenting on {label.toLowerCase()}
       </div>
@@ -526,7 +538,7 @@ function DraftCard({
         value={text}
         rows={3}
         placeholder="Leave a comment…"
-        className="block min-h-[64px] w-full resize-none bg-transparent px-3.5 pt-2 pb-1 leading-[1.55] outline-none placeholder:text-[#a8b0b8] [field-sizing:content]"
+        className="block min-h-[64px] w-full resize-none bg-transparent px-3.5 pt-2 pb-1 text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
@@ -534,22 +546,13 @@ function DraftCard({
         }}
       />
       <div className="flex items-center gap-1.5 px-2.5 pt-1 pb-2.5">
-        <span className="pl-1 text-[11.5px] text-[#a8b0b8]">⌘↵ to {reviewing ? "add" : "start"} · Esc to cancel</span>
-        <button
-          type="button"
-          className="ml-auto h-7 cursor-pointer rounded-md px-2.5 text-[12.5px] text-[#59636e] hover:bg-[#f3f4f6] hover:text-[#1f2328]"
-          onClick={onCancel}
-        >
+        <span className="pl-1 type-caption text-muted-soft">⌘↵ to {reviewing ? "add" : "start"} · Esc to cancel</span>
+        <Button variant="ghost" size="sm" className="ml-auto" onClick={onCancel}>
           Cancel
-        </button>
-        <button
-          type="button"
-          className="h-7 cursor-pointer rounded-md bg-[#1f883d] px-3 text-[12.5px] font-medium text-white shadow-[0_1px_0_rgba(31,35,40,0.1)] transition-colors hover:bg-[#1a7f37] disabled:cursor-not-allowed disabled:bg-[#e9ecef] disabled:text-[#a8b0b8] disabled:shadow-none"
-          disabled={!text.trim()}
-          onClick={submit}
-        >
+        </Button>
+        <Button size="sm" disabled={!text.trim()} onClick={submit}>
           {reviewing ? "Add comment" : "Start review"}
-        </button>
+        </Button>
       </div>
     </div>
   );

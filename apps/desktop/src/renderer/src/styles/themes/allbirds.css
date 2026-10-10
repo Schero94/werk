@@ -80,6 +80,18 @@
   --syntax-property: #6b4e6e;
   --syntax-punctuation: #6a6767;
 
+  /* Code surfaces: transcript blocks, diffs, the conflict editor and the terminal all read these. */
+  --color-code-bg: #ffffff;
+  --color-code-gutter: #a8a2a7;
+  --color-code-hunk: #f5f4f1;
+  /* Word tints are translucent so they stack on line tints. */
+  --color-diff-insert-line: #e6efe8;
+  --color-diff-insert-word: rgba(16, 113, 78, 0.14);
+  --color-diff-insert-ink: #10714e;
+  --color-diff-delete-line: #f5e4e0;
+  --color-diff-delete-word: rgba(156, 15, 15, 0.12);
+  --color-diff-delete-ink: #9c0f0f;
+
   --color-selection: #d1b0a4;
   --color-focus-ring: rgba(33, 33, 33, 0.22);
   --color-overlay: rgba(33, 33, 33, 0.38);

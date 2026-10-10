@@ -1,8 +1,12 @@
 import { parseMcpToolName, toolCallSubject } from "@rokura/protocol";
-import { CodeBlock, CodePre, languageFor } from "@/components/code-block";
+import { useState } from "react";
+import { CodePre } from "@/components/code-block";
 import { FileTree } from "@/components/file-tree";
 import { ChevronRightIcon, SpinnerIcon, XIcon } from "@/components/icons";
+// From its own file: the changes index pulls in file-changes, which imports this feature back.
+import { ChangeCard, ExcerptCard } from "@/features/changes/change-card";
 import { McpLogo } from "@/features/mcp";
+import { CommandTerminal } from "@/features/terminal/command-terminal";
 import { cn } from "@/lib/utils";
 import { type EditStrings, multiEditStrings } from "./edit-input";
 import { APP_TOOL_LABELS } from "./group-items";
@@ -26,8 +30,12 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
   const mcp = parseMcpToolName(item.tool);
   const appLabel = APP_TOOL_LABELS[item.tool];
+  // The result mounts on first open and stays: React renders closed <details> content anyway, and an edit's
+  // diff is a Monaco editor, too heavy to build for every call in a long thread.
+  const [opened, setOpened] = useState(false);
+  const path = toolCallSubject(item.input) ?? "";
   return (
-    <details className="group/tool type-small">
+    <details className="group/tool type-small" onToggle={(e) => e.currentTarget.open && setOpened(true)}>
       <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft [&::-webkit-details-marker]:hidden">
         {item.status !== "ok" && (
           <span
@@ -59,19 +67,31 @@ export function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
           className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100"
         />
       </summary>
-      {item.tool === "read_file" && item.status === "ok" ? (
-        <FileExcerpt output={item.output} path={toolCallSubject(item.input) ?? ""} />
+      {!opened ? null : item.tool === "read_file" && item.status === "ok" ? (
+        <FileExcerpt output={item.output} path={path} />
+      ) : item.tool === "run_command" && commandInput(item.input) ? (
+        <div className={RESULT_MARGIN}>
+          <CommandTerminal {...commandInput(item.input)!} output={item.output} running={item.status === "running"} />
+        </div>
       ) : item.tool === "list_files" && item.status === "ok" ? (
         <FileTree className={RESULT_MARGIN} output={item.output} />
       ) : item.tool === "edit_file" && item.status === "ok" && editStrings(item.input) ? (
-        <EditDiff input={editStrings(item.input)!} output={item.output} />
+        <EditDiff path={path} input={editStrings(item.input)!} />
       ) : item.tool === "multi_edit" && item.status === "ok" && multiEditStrings(item.input).length > 0 ? (
-        <EditDiff input={multiEditStrings(item.input)} output={item.output} />
+        <EditDiff path={path} input={multiEditStrings(item.input)} />
       ) : (
         <CodePre className={RESULT_MARGIN}>{item.output || JSON.stringify(item.input, null, 2)}</CodePre>
       )}
     </details>
   );
+}
+
+/** A run_command call's command and working directory, or null when the input isn't one. */
+export function commandInput(input: unknown): { command: string; cwd?: string } | null {
+  if (!input || typeof input !== "object") return null;
+  const { command, cwd } = input as Record<string, unknown>;
+  if (typeof command !== "string") return null;
+  return { command, cwd: typeof cwd === "string" && cwd ? cwd : undefined };
 }
 
 export function editStrings(input: unknown): { oldString: string; newString: string } | null {
@@ -81,40 +101,24 @@ export function editStrings(input: unknown): { oldString: string; newString: str
   return { oldString: old_string, newString: new_string };
 }
 
-/** The removed and added text of an edit_file call, or each edit of a multi_edit call, shown as -/+ lines. */
-export function EditDiff({ input, output }: { input: EditStrings | EditStrings[]; output: string }) {
-  const edits = Array.isArray(input) ? input : [input];
-  const rows = edits.flatMap((edit, i) => [
-    ...(i > 0 ? [{ sign: " ", text: "···" }] : []),
-    ...edit.oldString.split("\n").map((text) => ({ sign: "-", text })),
-    ...(edit.newString === "" ? [] : edit.newString.split("\n").map((text) => ({ sign: "+", text }))),
-  ]);
+/**
+ * An edit_file call's change, or a multi_edit call's edits, as the Changes page shows a file. The header carries the
+ * path and line counts, so the tool's "Edited …" message isn't repeated under it.
+ */
+export function EditDiff({ path, input }: { path: string; input: EditStrings | EditStrings[] }) {
   return (
-    <div>
-      <CodePre className={cn(RESULT_MARGIN, "px-0 whitespace-pre")}>
-        {rows.map((row, i) => (
-          <div
-            // biome-ignore lint/suspicious/noArrayIndexKey: static list of lines
-            key={i}
-            className={cn(
-              "px-3.5",
-              row.sign === "-" && "bg-error-soft text-error-ink",
-              row.sign === "+" && "bg-success-soft text-success-ink",
-              row.sign === " " && "text-muted-soft",
-            )}
-          >
-            {row.sign} {row.text}
-          </div>
-        ))}
-      </CodePre>
-      {output && <p className={cn(RESULT_MARGIN, "type-caption text-muted-ink")}>{output}</p>}
+    <div className={RESULT_MARGIN}>
+      <ChangeCard path={path} edits={Array.isArray(input) ? input : [input]} />
     </div>
   );
 }
 
 const NUMBERED_LINE = /^\s*(\d+)\|(.*)$/;
 
-/** read_file output is "    12|code" lines, optionally followed by a "[N more lines…]" note. */
+/**
+ * read_file output is "    12|code" lines, optionally followed by a "[N more lines…]" note. The lines show as the
+ * Changes page shows a file: the same card and the same Monaco view, numbered from where the read started.
+ */
 export function FileExcerpt({ output, path }: { output: string; path: string }) {
   const lines = output.split("\n");
   const matches = lines.map((l) => NUMBERED_LINE.exec(l));
@@ -131,12 +135,9 @@ export function FileExcerpt({ output, path }: { output: string; path: string }) 
 
   return (
     <div>
-      <CodeBlock
-        className={RESULT_MARGIN}
-        code={code}
-        language={languageFor(path)}
-        startingLineNumber={Number(matches[first]![1])}
-      />
+      <div className={RESULT_MARGIN}>
+        <ExcerptCard path={path} code={code} startLine={Number(matches[first]![1])} />
+      </div>
       {note && <p className={cn(RESULT_MARGIN, "type-caption text-muted-ink")}>{note}</p>}
     </div>
   );

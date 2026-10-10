@@ -103,7 +103,7 @@ export function FileTree({
               onClick={() => toggle(node.path)}
             >
               <Chevron size={14} className="shrink-0 text-muted-ink" />
-              <Icon size={15} className="shrink-0 text-[#54aeff]" fill="#54aeff" fillOpacity={0.35} />
+              <Icon size={15} className="shrink-0 text-muted-soft" fill="currentColor" fillOpacity={0.25} />
               <span className="min-w-0 flex-1 truncate">{node.name}</span>
             </button>
             {open && <ul>{render(node.children, depth + 1)}</ul>}
