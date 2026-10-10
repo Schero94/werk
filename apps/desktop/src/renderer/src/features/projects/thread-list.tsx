@@ -2,7 +2,7 @@ import type { ThreadSummary } from "@shared/types";
 import { ArchiveIcon, ArchiveRestoreIcon, MessageSquareIcon } from "lucide-react";
 import { useState } from "react";
 import { EmptyState } from "@/components/empty-state";
-import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, SpinnerIcon, TrashIcon } from "@/components/icons";
+import { ChevronLeftIcon, ChevronRightIcon, ComposeIcon, SpinnerIcon, TrashIcon } from "@/components/icons";
 import { ItemDetail, ItemIcon, ItemMain, ItemName, ItemRow, ItemText } from "@/components/item-row";
 import {
   SettingsCard,
@@ -67,7 +67,7 @@ export function ThreadList({
           onClick={onNew}
           className="cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink"
         >
-          <PlusIcon size={13} />
+          <ComposeIcon size={13} />
         </Button>
       </SettingsGroupHead>
 
