@@ -25,7 +25,11 @@ import {
   OpenDefaultBranchInput,
   Place,
   ProjectInput,
+  PullFileRef,
+  PullNumber,
+  PullReviewInput,
   RemoveWorktreeInput,
+  RepoName,
   ResolveConflictInput,
   SettingsUpdate,
   SharedChoice,
@@ -42,6 +46,8 @@ import type {
   GitState,
   PlaceTabs,
   ProviderSummary,
+  PullDetail,
+  PullList,
   QueuedMessage,
   SessionInfo,
   SharedFile,
@@ -198,6 +204,24 @@ export const invokes = {
   openFile: returns()(z.tuple([z.string().min(1).max(4096), z.enum(["reveal", "browser", "default"])])),
   /** Token use across every thread, by day, with each thread's prices. */
   getUsage: returns<UsageReport>()(none),
+  /** Open pull requests the user opened, is assigned or asked to review, in the project's GitHub repositories. */
+  githubPulls: returns<PullList>()(z.tuple([Id])),
+  /** A pull request with its files, line comments and conversation. */
+  githubPull: returns<PullDetail>()(z.tuple([RepoName, PullNumber])),
+  /** A changed file's text at the merge base and at the head; additions and deletions are left at 0. */
+  githubFileDiff: returns<FileDiff>()(z.tuple([RepoName, PullFileRef])),
+  /** Submits a review: a verdict, a summary and comments on lines. */
+  githubReview: returns()(z.tuple([RepoName, PullNumber, PullReviewInput])),
+  /** A comment on the pull request's conversation. */
+  githubComment: returns()(z.tuple([RepoName, PullNumber, z.string().trim().min(1).max(65_000)])),
+  /** A reply in a line comment's thread, by the REST id of a comment in it. */
+  githubReply: returns()(
+    z.tuple([RepoName, PullNumber, z.number().int().min(1), z.string().trim().min(1).max(65_000)]),
+  ),
+  /** Resolves a line comment thread, or reopens it with `false`. */
+  githubResolve: returns()(z.tuple([Id, z.boolean()])),
+  /** Marks a file viewed on GitHub, or not, by the pull request's node id. */
+  githubViewed: returns()(z.tuple([Id, z.string().min(1).max(4096), z.boolean()])),
   /** The tabs beside the threads of a checkout: the project's main one, or a worktree. */
   getTabs: returns<ToolTab[]>()(z.tuple([Place])),
   /** A new terminal tab in a checkout, in its folder at this index of the project's folders (default: the first). */

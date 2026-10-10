@@ -151,6 +151,40 @@ export const ResolveConflictInput = z.strictObject({
 });
 export type ResolveConflictInput = z.infer<typeof ResolveConflictInput>;
 
+/** A GitHub repository as `owner/name`. */
+export const RepoName = z.string().regex(/^[\w.-]{1,100}\/[\w.-]{1,100}$/, "Not a GitHub repository name.");
+export const PullNumber = z.number().int().min(1).max(100_000_000);
+const PullText = z.string().trim().max(65_000);
+
+export const PullFileRef = z.strictObject({
+  path: z.string().min(1).max(4096),
+  previousPath: z.string().min(1).max(4096).nullable(),
+  status: z.string().max(20),
+  /** The commits to read the two sides from. */
+  baseSha: z.string().regex(/^[0-9a-f]{40}$/),
+  headSha: z.string().regex(/^[0-9a-f]{40}$/),
+});
+export type PullFileRef = z.infer<typeof PullFileRef>;
+
+export const PullReviewInput = z.strictObject({
+  event: z.enum(["COMMENT", "APPROVE", "REQUEST_CHANGES"]),
+  body: PullText,
+  /** The head commit the comments were written against. */
+  commitId: z.string().regex(/^[0-9a-f]{40}$/),
+  comments: z
+    .array(
+      z.strictObject({
+        path: z.string().min(1).max(4096),
+        side: z.enum(["old", "new"]),
+        startLine: z.number().int().min(1),
+        endLine: z.number().int().min(1),
+        body: PullText.min(1),
+      }),
+    )
+    .max(500),
+});
+export type PullReviewInput = z.infer<typeof PullReviewInput>;
+
 export const RemoveWorktreeInput = z.strictObject({
   /** What happens to the worktree's threads. */
   threads: z.enum(["archive", "current"]),

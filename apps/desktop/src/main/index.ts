@@ -4,6 +4,7 @@ import { loadCatalog } from "@rokura/core";
 import { app, BrowserWindow } from "electron";
 import { AppContext } from "./app-context";
 import { fileHandlers } from "./ipc/file-handlers";
+import { githubHandlers } from "./ipc/github-handlers";
 import { mcpHandlers } from "./ipc/mcp-handlers";
 import { projectHandlers } from "./ipc/project-handlers";
 import { registerHandlers } from "./ipc/register";
@@ -49,6 +50,7 @@ app.whenReady().then(() => {
       ...usageHandlers(context),
       ...worktreeHandlers(context),
       ...terminalHandlers(context),
+      ...githubHandlers(context),
     },
     window.isTrustedSender,
   );

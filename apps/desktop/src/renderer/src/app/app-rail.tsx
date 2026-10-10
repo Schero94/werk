@@ -1,13 +1,23 @@
-import { BotIcon } from "lucide-react";
+import { BotIcon, GitPullRequestIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 import { SettingsIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export type RailView = "chat" | "settings";
+export type RailView = "chat" | "github" | "settings";
 
 /** The narrow column of app sections left of the sidebar. It stays when the sidebar is hidden. */
-export function AppRail({ view, onChat, onSettings }: { view: RailView; onChat: () => void; onSettings: () => void }) {
+export function AppRail({
+  view,
+  onChat,
+  onGithub,
+  onSettings,
+}: {
+  view: RailView;
+  onChat: () => void;
+  onGithub: () => void;
+  onSettings: () => void;
+}) {
   return (
     // The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome].
     <nav
@@ -17,6 +27,9 @@ export function AppRail({ view, onChat, onSettings }: { view: RailView; onChat: 
     >
       <RailButton active={view === "chat"} onClick={onChat} title="Chat" aria-label="Chat">
         <BotIcon size={17} />
+      </RailButton>
+      <RailButton active={view === "github"} onClick={onGithub} title="GitHub" aria-label="GitHub pull requests">
+        <GitPullRequestIcon size={17} />
       </RailButton>
       <RailButton active={view === "settings"} onClick={onSettings} title="Settings" aria-label="Settings">
         <SettingsIcon size={17} />
