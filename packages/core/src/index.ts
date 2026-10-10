@@ -79,5 +79,5 @@ export {
 export { skillsForSession } from "./skills/skill-tools.ts";
 export { listSkills, type SkillRoot, skillRoots } from "./skills/skills.ts";
 export { askUserTools } from "./tools/ask-user.ts";
-export type { Tool, ToolContext, ToolResult } from "./tools/define-tool.ts";
+export { fail, ok, type Tool, type ToolContext, type ToolResult, toolFromDef } from "./tools/define-tool.ts";
 export { builtinTools, type ToolName, type Tools, tools } from "./tools/registry.ts";

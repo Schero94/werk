@@ -17,6 +17,7 @@ import { AgentsCard } from "./agent-row";
 import { ApprovalCard } from "./approval-card";
 import { CommitRequestCard } from "./commit-request";
 import { formatDuration, type Grouped, groupItems } from "./group-items";
+import { PreviewCard, PreviewThreadContext } from "./preview-card";
 import { ProposalCard } from "./proposal-card";
 import { QuestionCard } from "./question-card";
 import { ReviewMessageCard } from "./review-message";
@@ -26,6 +27,7 @@ import type { Answer, Item } from "./transcript-reducer";
 const ResumeContext = createContext<(() => void) | undefined>(undefined);
 
 export function TranscriptView({
+  threadId = null,
   items,
   running,
   pricing,
@@ -34,6 +36,8 @@ export function TranscriptView({
   onResume,
   onAnswer,
 }: {
+  /** The thread shown, whose saved component previews load; absent hides them. */
+  threadId?: string | null;
   items: Item[];
   running: boolean;
   /** Prices for showing what each turn cost; null hides costs. */
@@ -73,25 +77,27 @@ export function TranscriptView({
   }
 
   return (
-    <ResumeContext.Provider value={running ? undefined : onResume}>
-      <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
-        {segments.map((seg) => (
-          <div key={seg.key} className="group/turn flex flex-col gap-3">
-            {seg.items.map((item) => (
-              <GroupedItem key={item.id} item={item} pricing={pricing} onShowCost={onShowCost} onAnswer={onAnswer} />
-            ))}
-            {onFork && seg.fork && <ForkButton onClick={() => onFork(seg.fork as number)} />}
-          </div>
-        ))}
-        {running && (
-          <div className="-ml-1 inline-flex items-center gap-2.5 type-small text-muted-ink">
-            <Mascot size={36} expression="thinking" />
-            <span className="animate-thinking">Working…</span>
-          </div>
-        )}
-        <div ref={end} />
-      </div>
-    </ResumeContext.Provider>
+    <PreviewThreadContext.Provider value={threadId}>
+      <ResumeContext.Provider value={running ? undefined : onResume}>
+        <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
+          {segments.map((seg) => (
+            <div key={seg.key} className="group/turn flex flex-col gap-3">
+              {seg.items.map((item) => (
+                <GroupedItem key={item.id} item={item} pricing={pricing} onShowCost={onShowCost} onAnswer={onAnswer} />
+              ))}
+              {onFork && seg.fork && <ForkButton onClick={() => onFork(seg.fork as number)} />}
+            </div>
+          ))}
+          {running && (
+            <div className="-ml-1 inline-flex items-center gap-2.5 type-small text-muted-ink">
+              <Mascot size={36} expression="thinking" />
+              <span className="animate-thinking">Working…</span>
+            </div>
+          )}
+          <div ref={end} />
+        </div>
+      </ResumeContext.Provider>
+    </PreviewThreadContext.Provider>
   );
 }
 
@@ -159,6 +165,8 @@ function GroupedItem({
       return <ProposalCard item={item.approval} call={item.call} onAnswer={onAnswer} />;
     case "question":
       return <QuestionCard item={item.approval} onAnswer={onAnswer} />;
+    case "preview":
+      return <PreviewCard call={item.call} />;
     case "notice":
       if (item.resumable) return <ResumeNotice text={item.text} />;
       if (item.tone === "info") {

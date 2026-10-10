@@ -13,6 +13,7 @@ import { terminalHandlers } from "./ipc/terminal-handlers";
 import { threadHandlers } from "./ipc/thread-handlers";
 import { usageHandlers } from "./ipc/usage-handlers";
 import { worktreeHandlers } from "./ipc/worktree-handlers";
+import { handlePreviews, registerPreviewScheme } from "./preview";
 import { adoptLoginShellPath } from "./shell-path";
 import { SettingsStore } from "./stores/settings-store";
 import { WorkspaceStore } from "./stores/workspace-store";
@@ -24,6 +25,7 @@ if (process.env.ELECTRON_RENDERER_URL && process.env.ROKURA_SEPARATE_DATA === "1
 }
 
 adoptLoginShellPath();
+registerPreviewScheme();
 
 const window = new MainWindow();
 let ctx: AppContext | undefined;
@@ -34,6 +36,7 @@ app.whenReady().then(() => {
   const store = new WorkspaceStore(settings.takeLegacyWorkspace());
   const context = new AppContext(settings, store, window);
   ctx = context;
+  handlePreviews((threadId) => store.attachmentsDir(threadId));
   window.onFocus = () => context.windowFocused();
   registerHandlers(
     {

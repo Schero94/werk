@@ -18,6 +18,7 @@ import { sandboxMounts } from "./artifacts";
 import { invalidateSessions } from "./ipc/mcp-handlers";
 import { applySettings } from "./ipc/settings-handlers";
 import { MessageQueue, type OutgoingMessage } from "./message-queue";
+import { previewTools } from "./preview";
 import { ProjectError, resolveRuntime, resolveSubagentModel } from "./runtime";
 import type { SettingsStore } from "./stores/settings-store";
 import type { WorkspaceStore } from "./stores/workspace-store";
@@ -86,6 +87,7 @@ export class AppContext {
           skills,
           mcp,
           askUserTools(),
+          previewTools({ threadDir: store.attachmentsDir(threadId) }),
           appTools({ mcp: { service: this.mcp, project, onChanged }, settings: { host: this.settingsHost, threadId } }),
         );
       },

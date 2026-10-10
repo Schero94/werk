@@ -1,5 +1,7 @@
 import type { StepUsage } from "@rokura/protocol";
 import { APP_TOOLS, LOAD_SKILL, parseMcpToolName, SPAWN_AGENT } from "@rokura/protocol";
+// Relative, not @shared: the main process's tests load this file without the renderer's path aliases.
+import { RENDER_COMPONENT } from "../../../../shared/preview";
 import type { Item } from "./transcript-reducer";
 
 export type ToolItem = Extract<Item, { kind: "tool" }>;
@@ -28,6 +30,8 @@ export type Grouped =
   | { kind: "proposal"; id: string; approval: ApprovalItem; call?: ToolItem }
   /** Questions the agent asked, standing in for the `ask_user` call; they stay in place once answered. */
   | { kind: "question"; id: string; approval: ApprovalItem }
+  /** A component the agent rendered, live; it stays out of the folded work so the user can keep trying it. */
+  | { kind: "preview"; id: string; call: ToolItem }
   /** The end of a finished turn, where a new thread can branch off with the first `turns` turns. */
   | { kind: "fork-point"; id: string; turns: number };
 
@@ -59,8 +63,10 @@ export function groupItems(items: Item[]): Grouped[] {
 
 function foldTurn(turn: Item[], end: Extract<Item, { kind: "turn-end" }>, turnsAfter: number): Grouped[] {
   const lastReply = turn.findLastIndex((i) => i.kind === "assistant");
-  const body = lastReply === -1 ? turn.filter((i) => i.kind !== "notice") : turn.slice(0, lastReply);
-  const tail = lastReply === -1 ? turn.filter((i) => i.kind === "notice") : turn.slice(lastReply);
+  const before = lastReply === -1 ? turn.filter((i) => i.kind !== "notice") : turn.slice(0, lastReply);
+  const previews = before.filter(isPreview);
+  const body = before.filter((i) => !isPreview(i));
+  const tail = [...previews, ...(lastReply === -1 ? turn.filter((i) => i.kind === "notice") : turn.slice(lastReply))];
   // A plain reply with no work before it has nothing to collapse.
   if (body.length === 0) return groupActivity(tail);
   return [
@@ -75,6 +81,9 @@ function foldTurn(turn: Item[], end: Extract<Item, { kind: "turn-end" }>, turnsA
     ...groupActivity(tail),
   ];
 }
+
+/** A preview that built; one that failed stays a tool row, with the compile errors. */
+const isPreview = (i: Item): boolean => i.kind === "tool" && i.tool === RENDER_COMPONENT && i.status === "ok";
 
 /** "1m 23s", "45s", "2h 5m". */
 export function formatDuration(ms: number): string {
@@ -106,6 +115,10 @@ function groupActivity(items: Item[]): Grouped[] {
       const last = out.at(-1);
       if (last?.kind === "agents") last.calls.push(item);
       else out.push({ kind: "agents", id: `agents-${item.id}`, calls: [item] });
+      continue;
+    }
+    if (isPreview(item)) {
+      out.push({ kind: "preview", id: item.id, call: item as ToolItem });
       continue;
     }
     if (item.kind === "approval" && item.action.kind === "app") {
@@ -143,6 +156,7 @@ export const TOOL_VERBS: Record<string, [string, string]> = {
   edit_file: ["edited", "file"],
   multi_edit: ["edited", "file"],
   [SPAWN_AGENT]: ["ran", "subagent"],
+  [RENDER_COMPONENT]: ["rendered", "preview"],
 };
 
 /** How reads by the tools that manage Rokura are summed up; their changes show as cards instead. */

@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { BrowserWindow, type IpcMainInvokeEvent, shell } from "electron";
 import type { Pushes } from "../shared/ipc";
 import { pushChannels } from "../shared/ipc-channels";
+import { PREVIEW_SCHEME } from "../shared/preview";
 
 /**
  * The mascot app icon, rendered from resources/icon.svg. Resolved from the built main folder:
@@ -51,6 +52,10 @@ export class MainWindow {
       return { action: "deny" };
     });
     win.webContents.on("will-navigate", (e) => e.preventDefault());
+    // Component previews run agent-written code in frames; they may only show their own page.
+    win.webContents.on("will-frame-navigate", (e) => {
+      if (!e.isMainFrame && !e.url.startsWith(`${PREVIEW_SCHEME}:`) && !e.url.startsWith("about:")) e.preventDefault();
+    });
 
     if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
     else void win.loadFile(join(__dirname, "../renderer/index.html"));

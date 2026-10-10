@@ -642,6 +642,7 @@ export function App() {
                 ) : (
                   <McpIconsContext.Provider value={mcpIcons}>
                     <TranscriptView
+                      threadId={session.threadId}
                       items={transcript.items}
                       running={transcript.running}
                       pricing={session.pricing}
