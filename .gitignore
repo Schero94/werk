@@ -4,6 +4,7 @@ dist/
 out/
 .stable/
 .turbo/
+.rokura/
 .env
 .env.local
 *.log
