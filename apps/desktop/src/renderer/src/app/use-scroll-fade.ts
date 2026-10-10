@@ -4,22 +4,20 @@ import { type CSSProperties, useEffect, useState } from "react";
 const FADE = 40;
 
 /**
- * Fades a scroll container's content out at the top and bottom edges, but only at an edge with more content beyond
- * it, so a page at rest keeps its first and last lines sharp. Content then dissolves into the title bar and the
- * composer instead of being cut at a hard line.
+ * Fades a scroll container's content out at the bottom edge, but only with more content below, so a page at rest
+ * keeps its last line sharp. Content then dissolves into the composer instead of being cut at a hard line. The top
+ * edge stays sharp: it meets the window's top bar, whose border already marks it, and sticky toolbars live there.
  */
 export function useScrollFade<T extends HTMLElement>() {
   // A callback ref, not useRef: the element can mount after the first render, and the effect must see it when it does.
   const [el, ref] = useState<T | null>(null);
-  const [edges, setEdges] = useState({ top: false, bottom: false });
+  const [bottomEdge, setBottomEdge] = useState(false);
 
   useEffect(() => {
     if (!el) return;
     const update = () => {
-      const top = el.scrollTop > 0;
       // A pixel of slack: zoomed layouts can leave the bottom a fraction short.
-      const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
-      setEdges((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }));
+      setBottomEdge(el.scrollTop + el.clientHeight < el.scrollHeight - 1);
     };
     // The content changes height without scrolling (a turn streaming in, a page switch), so watch it as well.
     const resize = new ResizeObserver(update);
@@ -40,9 +38,8 @@ export function useScrollFade<T extends HTMLElement>() {
     };
   }, [el]);
 
-  const top = edges.top ? FADE : 0;
-  const bottom = edges.bottom ? FADE : 0;
-  const mask = `linear-gradient(to bottom, transparent, black ${top}px, black calc(100% - ${bottom}px), transparent)`;
+  const bottom = bottomEdge ? FADE : 0;
+  const mask = `linear-gradient(to bottom, black calc(100% - ${bottom}px), transparent)`;
   const style: CSSProperties = { maskImage: mask, WebkitMaskImage: mask };
   return [ref, style] as const;
 }

@@ -2,15 +2,13 @@ import type { Project } from "@shared/types";
 import { ChartColumnIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { CostTag } from "@/components/cost-tag";
-import { ChevronRightIcon, SettingsIcon, SidebarIcon } from "@/components/icons";
-import { Button } from "@/components/ui/button";
+import { ChevronRightIcon, SettingsIcon } from "@/components/icons";
 import { artifactDetail, PROJECT_TABS, ProjectGlyph, type ProjectTabId } from "@/features/projects";
 import { SETTINGS_TABS, type SettingsTabId } from "@/features/settings";
 import { cn } from "@/lib/utils";
 
-/** The draggable strip above the page: where you are, and quick actions. */
+/** Where you are, and the thread's cost. Sits in the window's top bar, after its navigation buttons. */
 export function Titlebar({
-  sidebarOpen,
   settingsTab,
   projectTab,
   projectSettings,
@@ -19,11 +17,8 @@ export function Titlebar({
   showingUsage = false,
   cost,
   onShowCost,
-  onShowSidebar,
   onNewThread,
-  onOpenSettings,
 }: {
-  sidebarOpen: boolean;
   /** The settings tab being shown, or null outside settings. */
   settingsTab: SettingsTabId | null;
   /** The project section being shown, or null outside project editing. */
@@ -39,23 +34,11 @@ export function Titlebar({
   cost?: number;
   /** Opens the cost breakdown, from the thread cost. */
   onShowCost?: () => void;
-  onShowSidebar: () => void;
   /** The breadcrumb's project name opens a new thread in it. */
   onNewThread: () => void;
-  onOpenSettings: () => void;
 }) {
   return (
-    // With the sidebar hidden, the title bar sits under the macOS window controls.
-    <header className="flex h-[52px] shrink-0 items-center gap-0.5 bg-transparent px-3 transition-[padding-left] duration-(--duration-sidebar) ease-(--ease-sidebar) [-webkit-app-region:drag] darwin:group-data-[sidebar=hidden]/app:pl-20 [&_button]:[-webkit-app-region:no-drag]">
-      {/* The show-sidebar button grows in as the sidebar leaves, and folds away as it returns. */}
-      <span
-        className="inline-flex w-0 -translate-x-1.5 overflow-hidden opacity-0 [transition:width_var(--duration-sidebar)_var(--ease-sidebar),opacity_var(--duration-base)_var(--ease-out),translate_var(--duration-sidebar)_var(--ease-sidebar)] group-data-[sidebar=hidden]/app:w-[calc(var(--control-height-sm)+2px)] group-data-[sidebar=hidden]/app:translate-x-0 group-data-[sidebar=hidden]/app:opacity-100 group-data-[sidebar=hidden]/app:[transition-delay:0s,80ms,0s]"
-        inert={sidebarOpen}
-      >
-        <TitlebarButton onClick={onShowSidebar} title="Show sidebar">
-          <SidebarIcon size={15} />
-        </TitlebarButton>
-      </span>
+    <div className="flex min-w-0 flex-1 items-center gap-0.5">
       {showingUsage ? (
         <Breadcrumb>
           <span className={BREADCRUMB_ITEM}>
@@ -111,18 +94,7 @@ export function Titlebar({
           Thread cost so far
         </CostTag>
       )}
-      {!sidebarOpen && (
-        <TitlebarButton onClick={onOpenSettings} title="Settings">
-          <SettingsIcon size={15} />
-        </TitlebarButton>
-      )}
-    </header>
-  );
-}
-
-function TitlebarButton({ className, ...props }: ComponentProps<typeof Button>) {
-  return (
-    <Button variant="ghost" size="icon-sm" className={cn("text-muted-ink hover:text-ink", className)} {...props} />
+    </div>
   );
 }
 

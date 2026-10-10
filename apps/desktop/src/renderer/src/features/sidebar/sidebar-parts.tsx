@@ -18,28 +18,15 @@ function SidebarFrame({ className, ...props }: ComponentProps<"aside">) {
   );
 }
 
-/**
- * The draggable strip level with the title bar, then the app's logo and name on their own row below it,
- * so they line up with the sidebar's content instead of crowding the macOS window controls.
- */
+/** The app's logo and name, above the sidebar's content. The window controls live in the top bar. */
 function SidebarTop({ className, ...props }: ComponentProps<"div">) {
   return (
-    <>
-      {/* Leaves room for the macOS window controls. */}
-      <div
-        className={cn(
-          "flex h-[52px] shrink-0 items-center justify-end pr-2 pl-4 [-webkit-app-region:drag] darwin:pl-[84px] [&_button]:[-webkit-app-region:no-drag]",
-          className,
-        )}
-        {...props}
-      />
-      <div className="flex shrink-0 items-center gap-2 px-4 pb-6 select-none [-webkit-app-region:drag]">
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-(--radius-sm) bg-accent-3">
-          <Mascot size={20} animated={false} />
-        </span>
-        <span className="truncate type-body font-semibold text-ink">Rokura</span>
-      </div>
-    </>
+    <div className={cn("flex shrink-0 items-center gap-2 px-4 pt-4 pb-6 select-none", className)} {...props}>
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-(--radius-sm) bg-accent-3">
+        <Mascot size={20} animated={false} />
+      </span>
+      <span className="truncate type-body font-semibold text-ink">Rokura</span>
+    </div>
   );
 }
 

@@ -7,10 +7,28 @@ import type {
   WorktreeResult,
   WorktreeStatus,
 } from "@shared/types";
-import { ArrowLeftRightIcon, GitBranchIcon, GitForkIcon, GitMergeIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import {
+  ArrowDownIcon,
+  ArrowLeftRightIcon,
+  ArrowUpIcon,
+  FileDiffIcon,
+  GitBranchIcon,
+  GitForkIcon,
+  GitMergeIcon,
+  RefreshCwIcon,
+  XIcon,
+} from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertIcon, CheckIcon, ChevronRightIcon, MoreIcon, PlusIcon, SpinnerIcon, TrashIcon } from "@/components/icons";
+import {
+  AlertIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  ComposeIcon,
+  MoreIcon,
+  SpinnerIcon,
+  TrashIcon,
+} from "@/components/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -160,7 +178,7 @@ export function ProjectThreads({
         menu={
           <>
             <DropdownMenuItem onClick={() => void window.rokura.newThread(project.id)}>
-              <PlusIcon size={13} />
+              <ComposeIcon size={13} />
               New thread
             </DropdownMenuItem>
             <DropdownMenuSeparator />
@@ -260,9 +278,11 @@ export function ProjectThreads({
     };
   });
 
-  // Groups are ordered by branch, not by where the branch is checked out, so a swap doesn't reshuffle the list.
-  const groups = [{ branch: status?.branch ?? "", node: currentGroup }, ...worktreeGroups].sort((a, b) =>
-    a.branch.localeCompare(b.branch),
+  // Groups are ordered by branch, not by where the branch is checked out, so a swap doesn't reshuffle the list. The
+  // default branch always comes first, wherever it is checked out.
+  const isDefaultBranch = (branch: string) => !!status?.defaultBranch && branch === status.defaultBranch;
+  const groups = [{ branch: status?.branch ?? "", node: currentGroup }, ...worktreeGroups].sort(
+    (a, b) => Number(isDefaultBranch(b.branch)) - Number(isDefaultBranch(a.branch)) || a.branch.localeCompare(b.branch),
   );
 
   if (!busy) settled.current = groups.map((g) => g.node);
@@ -363,7 +383,7 @@ function worktreeMenu({
         onClick={() => void window.rokura.newThread(project.id, worktree.id)}
         disabled={!!worktree.problem}
       >
-        <PlusIcon size={13} />
+        <ComposeIcon size={13} />
         New thread
       </DropdownMenuItem>
       <DropdownMenuSeparator />
@@ -534,7 +554,7 @@ function GroupHeader({
             </DropdownMenuContent>
           </DropdownMenu>
           <SidebarAction onClick={onNewThread} title="New thread" aria-label={`New thread on ${label}`}>
-            <PlusIcon size={14} />
+            <ComposeIcon size={14} />
           </SidebarAction>
         </SidebarRowActions>
       </SidebarRow>
@@ -542,7 +562,7 @@ function GroupHeader({
   );
 }
 
-/** Uncommitted files, and commits ahead of and behind the base branch. */
+/** Uncommitted files, and commits ahead of and behind the base branch, with GitHub-style icons. */
 function Badges({ status }: { status: BranchStatus }) {
   if (status.missing) return <SidebarMeta title="Its folder is missing">missing</SidebarMeta>;
   return (
@@ -550,18 +570,25 @@ function Badges({ status }: { status: BranchStatus }) {
       {status.dirty > 0 && (
         <SidebarMeta
           title={`${status.dirty} ${status.dirty === 1 ? "file has" : "files have"} uncommitted changes`}
-          className="flex items-center gap-1"
+          className="flex items-center gap-0.5"
         >
-          <span className="size-1.5 rounded-full bg-accent-1" />
+          <FileDiffIcon size={11} className="text-accent-1" />
           {status.dirty}
         </SidebarMeta>
       )}
       {status.ahead > 0 && (
-        <SidebarMeta title={`${status.ahead} commits not in the base branch`}>↑{status.ahead}</SidebarMeta>
+        <SidebarMeta title={`${status.ahead} commits not in the base branch`} className="flex items-center gap-0.5">
+          <ArrowUpIcon size={11} />
+          {status.ahead}
+        </SidebarMeta>
       )}
       {status.behind > 0 && (
-        <SidebarMeta title={`${status.behind} commits in the base branch you don't have`} className="text-attention">
-          ↓{status.behind}
+        <SidebarMeta
+          title={`${status.behind} commits in the base branch you don't have`}
+          className="flex items-center gap-0.5 text-attention"
+        >
+          <ArrowDownIcon size={11} />
+          {status.behind}
         </SidebarMeta>
       )}
     </span>

@@ -7,7 +7,7 @@ import { MiniSpendChart } from "./spend-chart";
 
 const DAYS = 5;
 
-/** Today's spend and the last few days at a glance, under the app's name. Opens the usage page. */
+/** Today's spend and the last few days at a glance, at the bottom of the sidebar. Opens the usage page. */
 export function UsageCard({
   entries,
   active,
@@ -28,10 +28,10 @@ export function UsageCard({
       aria-current={active ? "page" : undefined}
       title="Usage: what Rokura's model calls cost, day by day"
       className={cn(
-        "group/usage flex w-full cursor-pointer items-end gap-3 rounded-(--radius-control) border border-hairline-soft px-3 py-2.5 text-left",
+        "group/usage flex w-full cursor-pointer items-end gap-3 rounded-(--radius-control) border border-hairline-soft bg-surface px-3 py-2.5 text-left",
         "transition-[background-color,border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out)",
-        "hover:border-hairline hover:bg-surface-card/60 focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid",
-        active && "border-hairline bg-surface shadow-(--shadow-sm) hover:bg-surface",
+        "hover:border-hairline focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid",
+        active && "border-hairline shadow-(--shadow-sm)",
       )}
     >
       <span className="flex min-w-0 shrink-0 flex-col gap-0.5">

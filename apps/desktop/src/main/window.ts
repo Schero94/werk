@@ -34,7 +34,9 @@ export class MainWindow {
       backgroundColor: "#ece9e2",
       // macOS takes its icon from the dock instead (see index.ts).
       ...(process.platform !== "darwin" && existsSync(APP_ICON) ? { icon: APP_ICON } : {}),
-      titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+      // The window controls sit centred in the renderer's 40px top bar (see window-bar.tsx).
+      titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
+      ...(process.platform === "darwin" ? { trafficLightPosition: { x: 16, y: 13 } } : {}),
       webPreferences: {
         preload: join(__dirname, "../preload/index.js"),
         contextIsolation: true,

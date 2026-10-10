@@ -1,17 +1,8 @@
 import type { Project, Workspace } from "@shared/types";
 import { ArchiveIcon } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useState } from "react";
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  MoreIcon,
-  PencilIcon,
-  PlusIcon,
-  SettingsIcon,
-  SidebarIcon,
-  TrashIcon,
-} from "@/components/icons";
+import { ChevronLeftIcon, ChevronRightIcon, ComposeIcon, MoreIcon, PencilIcon, PlusIcon, TrashIcon } from "@/components/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -52,8 +43,6 @@ export function Sidebar({
   creatingProject,
   onNewProject,
   onEditProject,
-  onOpenSettings,
-  onCollapse,
   settingsTab,
   onSettingsTab,
   onCloseSettings,
@@ -70,8 +59,6 @@ export function Sidebar({
   creatingProject: boolean;
   onNewProject: () => void;
   onEditProject: (project: Project) => void;
-  onOpenSettings: () => void;
-  onCollapse: () => void;
   /** Non-null while settings is open; the sidebar then shows settings navigation. */
   settingsTab: SettingsTabId | null;
   onSettingsTab: (tab: SettingsTabId) => void;
@@ -90,7 +77,7 @@ export function Sidebar({
   } | null;
   /** Non-null while the code review is open; the sidebar then shows the changed files. */
   changesView: { files: ReactNode; onClose: () => void } | null;
-  /** The spend-at-a-glance card, shown under the app's name above the projects. */
+  /** The spend-at-a-glance card, pinned to the bottom below the projects. */
   usage?: ReactNode;
   /** A thread was clicked, even the one already open, e.g. to leave a page shown over it. */
   onOpenThread?: () => void;
@@ -106,9 +93,7 @@ export function Sidebar({
   if (changesView) {
     return (
       <SidebarFrame>
-        <SidebarTop>
-          <HideSidebarButton onClick={onCollapse} />
-        </SidebarTop>
+        <SidebarTop />
         <div className="shrink-0 px-2 pb-2">
           <SidebarNav onClick={changesView.onClose}>
             <ChevronLeftIcon size={14} />
@@ -126,9 +111,7 @@ export function Sidebar({
   if (contextView) {
     return (
       <SidebarFrame>
-        <SidebarTop>
-          <HideSidebarButton onClick={onCollapse} />
-        </SidebarTop>
+        <SidebarTop />
         <div className="shrink-0 px-2 pb-2">
           <SidebarNav onClick={contextView.onClose}>
             <ChevronLeftIcon size={14} />
@@ -162,9 +145,7 @@ export function Sidebar({
   if (settingsTab) {
     return (
       <SidebarFrame>
-        <SidebarTop>
-          <HideSidebarButton onClick={onCollapse} />
-        </SidebarTop>
+        <SidebarTop />
         <div className="shrink-0 px-2 pb-2">
           <SidebarNav onClick={onCloseSettings}>
             <ChevronLeftIcon size={14} />
@@ -194,9 +175,7 @@ export function Sidebar({
   if (projectTab) {
     return (
       <SidebarFrame>
-        <SidebarTop>
-          <HideSidebarButton onClick={onCollapse} />
-        </SidebarTop>
+        <SidebarTop />
         <div className="shrink-0 px-2 pb-2">
           <SidebarNav onClick={onCloseProject}>
             <ChevronLeftIcon size={14} />
@@ -225,10 +204,7 @@ export function Sidebar({
 
   return (
     <SidebarFrame>
-      <SidebarTop>
-        <HideSidebarButton onClick={onCollapse} />
-      </SidebarTop>
-      {usage && <div className="shrink-0 px-2 pt-2">{usage}</div>}
+      <SidebarTop />
       <SidebarScroll>
         <div className="group/projects mt-3 mb-1 flex items-center justify-between pr-1">
           <SidebarSection className="m-0">Projects</SidebarSection>
@@ -293,7 +269,7 @@ export function Sidebar({
                     title="New thread"
                     aria-label="New thread"
                   >
-                    <PlusIcon size={14} />
+                    <ComposeIcon size={14} />
                   </SidebarAction>
                 </SidebarRowActions>
               </SidebarRow>
@@ -310,12 +286,7 @@ export function Sidebar({
           );
         })}
       </SidebarScroll>
-      <div className="shrink-0 border-t border-hairline-soft p-2">
-        <SidebarNav onClick={onOpenSettings}>
-          <SettingsIcon size={14} />
-          Settings
-        </SidebarNav>
-      </div>
+      {usage && <div className="shrink-0 p-2">{usage}</div>}
     </SidebarFrame>
   );
 }
@@ -342,7 +313,7 @@ function ProjectMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6} className="min-w-48">
         <DropdownMenuItem onClick={onNewThread}>
-          <PlusIcon size={13} />
+          <ComposeIcon size={13} />
           New thread
         </DropdownMenuItem>
         <DropdownMenuItem onClick={onEdit}>
@@ -376,13 +347,5 @@ function ProjectMenu({
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-function HideSidebarButton(props: ComponentProps<typeof SidebarAction>) {
-  return (
-    <SidebarAction title="Hide sidebar" aria-label="Hide sidebar" {...props}>
-      <SidebarIcon size={15} />
-    </SidebarAction>
   );
 }
