@@ -12,6 +12,7 @@ import { reconcile } from "../branch-sync";
 import { forkThreadData } from "../fork";
 import { git, hasUpstream, isRepo } from "../git";
 import { locateFile } from "../locate-file";
+import { commitFiles, type OtherThread, otherStaged, plan, serially, sharedFiles, stageFiles } from "../thread-commit";
 import type { Handlers } from "./register";
 
 type ThreadHandlers = Pick<
@@ -34,6 +35,8 @@ type ThreadHandlers = Pick<
   | "getFileDiff"
   | "getGitState"
   | "commitChanges"
+  | "getSharedChanges"
+  | "stageForAgent"
   | "pushChanges"
 >;
 
@@ -191,22 +194,43 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return gitState(threadFolders(threadId), paths);
     },
 
-    async commitChanges(threadId, paths, message) {
+    async commitChanges(threadId, paths, message, choice = "own") {
       const folders = threadFolders(threadId);
-      const byRoot = groupByRoot(folders, paths);
+      const byRoot = plan(folders, paths, await shared(threadId, folders, paths), choice);
       let committed = false;
-      for (const [root, rels] of byRoot) {
+      for (const [root, files] of byRoot) {
         if (!(await isRepo(root))) continue;
-        // `add -A` stages deletions too; --ignore-errors skips paths git doesn't know and that no longer exist.
-        await git(root, ["add", "-A", "--ignore-errors", "--", ...rels]).catch(() => undefined);
-        const staged = (await git(root, ["diff", "--cached", "--name-only", "--", ...rels])).trim();
-        if (!staged) continue;
-        // A pathspec commits only these files, leaving anything else the user staged alone.
-        await git(root, ["commit", "-m", message, "--", ...staged.split("\n")]);
-        committed = true;
+        if (await serially(root, () => commitFiles(root, files, message))) committed = true;
       }
       if (!committed) throw new Error("There is nothing to commit.");
       return gitState(folders, paths);
+    },
+
+    async getSharedChanges(threadId, paths) {
+      const folders = threadFolders(threadId);
+      return (await shared(threadId, folders, paths)).map(({ path, threads, separable }) => ({
+        path,
+        threads,
+        separable,
+      }));
+    },
+
+    async stageForAgent(threadId, paths, choice, others) {
+      const folders = threadFolders(threadId);
+      const byRoot = plan(folders, paths, await shared(threadId, folders, paths), choice);
+      const repos: [string, Parameters<typeof stageFiles>[1]][] = [];
+      for (const [root, files] of byRoot) if (await isRepo(root)) repos.push([root, files]);
+      // Ask before anything is staged, so going back leaves the index as it was.
+      if (!others) {
+        const extra = (await Promise.all(repos.map(([root, files]) => otherStaged(root, files)))).flat();
+        if (extra.length) return { staged: [], otherStaged: [...new Set(extra)] };
+      }
+      const staged: string[] = [];
+      for (const [root, files] of repos) {
+        staged.push(...(await serially(root, () => stageFiles(root, files, others))));
+      }
+      if (staged.length === 0) throw new Error("There is nothing to commit.");
+      return { staged, otherStaged: [] };
     },
 
     async pushChanges(threadId, paths) {
@@ -275,6 +299,21 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     return inputs.map((a) => saveAttachment(dir, a));
   }
 
+  /** The thread's files that other threads working in the same checkout (archived ones aside) changed too. */
+  async function shared(threadId: string, folders: Folder[], paths: string[]) {
+    const meta = store.thread(threadId);
+    if (!meta) throw new Error("Thread not found.");
+    const sameCheckout = (t: typeof meta) =>
+      t.id !== threadId &&
+      !t.archivedAt &&
+      t.projectId === meta.projectId &&
+      (t.worktreeId ?? null) === (meta.worktreeId ?? null);
+    const others: OtherThread[] = store.threads
+      .filter(sameCheckout)
+      .map((t) => ({ id: t.id, title: t.title, events: ctx.threads.peekEvents(t.id) }));
+    return sharedFiles(folders, paths, ctx.threads.peekEvents(threadId), others);
+  }
+
   function threadFolders(threadId: string): Folder[] {
     const meta = store.thread(threadId);
     if (!meta || !store.project(meta.projectId)) throw new Error("Thread not found.");
@@ -292,18 +331,6 @@ async function unpushed(root: string): Promise<number> {
   } catch {
     return 0; // No commits yet.
   }
-}
-
-/** The thread's paths as git paths, grouped by the folder they are in. */
-function groupByRoot(folders: Folder[], paths: string[]): Map<string, string[]> {
-  const byRoot = new Map<string, string[]>();
-  for (const path of paths) {
-    const file = locateFile(folders, path);
-    if (!file) continue;
-    const rel = relative(file.root, file.absolute).split("\\").join("/");
-    byRoot.set(file.root, [...(byRoot.get(file.root) ?? []), rel]);
-  }
-  return byRoot;
 }
 
 async function gitState(folders: Folder[], paths: string[]): Promise<GitState> {

@@ -55,6 +55,7 @@ export function ProjectPage({
 }) {
   const [name, setName] = useState(project?.name ?? "");
   const [icon, setIcon] = useState<ProjectIcon | null>(project?.icon ?? null);
+  const [warnShared, setWarnShared] = useState(project?.warnSharedCommits ?? false);
   const [drafts, setDrafts] = useState<Draft[]>(
     project?.artifacts.map((a) => ({
       input: { id: a.id, kind: a.kind, path: a.path },
@@ -76,7 +77,7 @@ export function ProjectPage({
   const save = async () => {
     if (!firstFolder) return setError("Add at least one folder.");
     try {
-      const input = { name: name.trim(), artifacts: drafts.map((d) => d.input), icon };
+      const input = { name: name.trim(), artifacts: drafts.map((d) => d.input), icon, warnSharedCommits: warnShared };
       if (project) await window.rokura.updateProject(project.id, input);
       else await window.rokura.createProject(input);
       onClose();
@@ -217,6 +218,35 @@ export function ProjectPage({
                   onAdd={add}
                   onRemove={(draft) => setDrafts((current) => current.filter((x) => x !== draft))}
                 />
+              </SettingsGroup>
+
+              <SettingsGroup>
+                <SettingsGroupHead>
+                  <SettingsGroupTitle>Commits</SettingsGroupTitle>
+                  <InfoHint>
+                    Threads working in the same checkout can change the same files. A commit takes only its own thread's
+                    edits to those files, whenever they can be told apart.
+                  </InfoHint>
+                </SettingsGroupHead>
+                <SettingsCard>
+                  <ItemRow className="hover:bg-transparent">
+                    <label className="flex cursor-pointer items-center gap-3">
+                      <ItemText>
+                        <ItemName>Warn about files other threads changed</ItemName>
+                        <span className="text-pretty type-caption text-muted-ink">
+                          Before committing, list them and ask whether to commit only this thread's edits, include
+                          everything, or leave them out.
+                        </span>
+                      </ItemText>
+                      <input
+                        type="checkbox"
+                        className="size-4 shrink-0 accent-(--color-ink)"
+                        checked={warnShared}
+                        onChange={(e) => setWarnShared(e.target.checked)}
+                      />
+                    </label>
+                  </ItemRow>
+                </SettingsCard>
               </SettingsGroup>
 
               {error && (

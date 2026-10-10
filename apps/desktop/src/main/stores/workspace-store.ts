@@ -234,6 +234,7 @@ export class WorkspaceStore {
       name: input.name.trim() || artifacts[0]?.name || "Untitled",
       artifacts,
       ...(input.icon && { icon: input.icon }),
+      ...(input.warnSharedCommits && { warnSharedCommits: true }),
       createdAt: Date.now(),
     };
     this.data.projects.push(project);
@@ -252,6 +253,8 @@ export class WorkspaceStore {
     project.artifacts = artifacts;
     if (input.icon) project.icon = input.icon;
     else if (input.icon === null) delete project.icon;
+    if (input.warnSharedCommits) project.warnSharedCommits = true;
+    else if (input.warnSharedCommits === false) delete project.warnSharedCommits;
     this.save();
     return changed;
   }

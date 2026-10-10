@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import type { CoreEvent } from "@rokura/protocol";
+import {
+  commitFiles,
+  otherStaged,
+  ownVersion,
+  plan,
+  serially,
+  sharedFiles,
+  stageFiles,
+  threadEdits,
+} from "../src/main/thread-commit.ts";
+
+const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+function repo() {
+  const root = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), "rokura-commit-"))), "app");
+  execFileSync("git", ["init", "-q", "-b", "main", root]);
+  sh(root, "config", "user.email", "t@t");
+  sh(root, "config", "user.name", "t");
+  writeFileSync(path.join(root, "a.txt"), "one\ntwo\nthree\n");
+  writeFileSync(path.join(root, "b.txt"), "b\n");
+  sh(root, "add", ".");
+  sh(root, "commit", "-qm", "init");
+  return { root, folders: [{ name: "app", path: root }] };
+}
+
+/** The plan's one folder and its files. */
+function only(planned: ReturnType<typeof plan>) {
+  assert.equal(planned.size, 1);
+  return [...planned][0]!;
+}
+
+let seq = 0;
+/** The events of a thread that edited files with edit_file, applying each edit to disk as the agent would. */
+function edits(root: string, list: { path: string; old: string; new: string }[]): CoreEvent[] {
+  const events: CoreEvent[] = [];
+  for (const e of list) {
+    const file = path.join(root, e.path);
+    writeFileSync(file, readFileSync(file, "utf8").replace(e.old, e.new));
+    const callId = `c${seq++}`;
+    const base = { sessionId: "s", seq: seq++ };
+    events.push({
+      ...base,
+      type: "tool.started",
+      callId,
+      tool: "edit_file",
+      input: { path: e.path, old_string: e.old, new_string: e.new },
+    });
+    events.push({ ...base, type: "tool.finished", callId, ok: true, summary: "" });
+  }
+  return events;
+}
+
+test("own version replays edits on HEAD and skips ones already committed", () => {
+  const e = (o: string, n: string) => ({ kind: "edit" as const, old: o, new: n, all: false });
+  assert.equal(ownVersion("a\nb\n", [e("a", "A")]), "A\nb\n");
+  assert.equal(ownVersion("A\nb\n", [e("a", "A"), e("b", "B")]), "A\nB\n");
+  assert.equal(ownVersion("a\n", [e("x", "y")]), null);
+  assert.equal(ownVersion("a\n", [{ kind: "write" }]), null);
+});
+
+test("a shared file commits only this thread's edits, leaving the other's unstaged", async () => {
+  const { root, folders } = repo();
+  const mine = edits(root, [
+    { path: "a.txt", old: "one", new: "ONE" },
+    { path: "b.txt", old: "b", new: "B" },
+  ]);
+  const theirs = edits(root, [{ path: "a.txt", old: "three", new: "THREE" }]);
+  const paths = [...threadEdits(folders, mine).keys()].map((p) => path.relative(root, p));
+  assert.deepEqual(paths, ["a.txt", "b.txt"]);
+
+  const shared = await sharedFiles(folders, paths, mine, [{ id: "t2", title: "Other", events: theirs }]);
+  assert.deepEqual(
+    shared.map((s) => [s.path, s.separable, s.threads[0]!.title]),
+    [["a.txt", true, "Other"]],
+  );
+
+  // Something the user staged on their own stays out of the commit, and staged.
+  writeFileSync(path.join(root, "c.txt"), "c\n");
+  sh(root, "add", "c.txt");
+
+  const [r, files] = only(plan(folders, paths, shared, "own"));
+  assert.ok(await serially(r, () => commitFiles(r, files, "mine")));
+  assert.equal(sh(root, "show", "HEAD:a.txt"), "ONE\ntwo\nthree");
+  assert.equal(sh(root, "show", "HEAD:b.txt"), "B");
+  // `sh` trims, so a.txt's leading space (unstaged) is gone; c.txt is still staged.
+  assert.equal(sh(root, "status", "--porcelain"), "M a.txt\nA  c.txt");
+  assert.equal(sh(root, "diff", "--cached", "--name-only"), "c.txt");
+  assert.equal(readFileSync(path.join(root, "a.txt"), "utf8"), "ONE\ntwo\nTHREE\n");
+});
+
+test("skip leaves shared files out, all takes everything in them", async () => {
+  const { root, folders } = repo();
+  const mine = edits(root, [
+    { path: "a.txt", old: "one", new: "ONE" },
+    { path: "b.txt", old: "b", new: "B" },
+  ]);
+  const others = [{ id: "t2", title: "Other", events: edits(root, [{ path: "a.txt", old: "three", new: "3" }]) }];
+  const paths = ["a.txt", "b.txt"];
+
+  const [r, skip] = only(plan(folders, paths, await sharedFiles(folders, paths, mine, others), "skip"));
+  assert.deepEqual(
+    skip.map((f) => f.rel),
+    ["b.txt"],
+  );
+  await commitFiles(r, skip, "skip");
+  const [, all] = only(plan(folders, paths, await sharedFiles(folders, paths, mine, others), "all"));
+  await commitFiles(r, all, "all");
+  assert.equal(sh(root, "show", "HEAD:a.txt"), "ONE\ntwo\n3");
+});
+
+test("staging for the agent stages only this thread's part, and reports, keeps or unstages what was staged before", async () => {
+  const { root, folders } = repo();
+  const mine = edits(root, [{ path: "a.txt", old: "one", new: "ONE" }]);
+  const others = [{ id: "t2", title: "Other", events: edits(root, [{ path: "a.txt", old: "two", new: "2" }]) }];
+  const [r, files] = only(plan(folders, ["a.txt"], await sharedFiles(folders, ["a.txt"], mine, others), "own"));
+
+  writeFileSync(path.join(root, "c.txt"), "c\n");
+  sh(root, "add", "c.txt");
+  assert.deepEqual(await otherStaged(r, files), ["c.txt"]);
+
+  assert.deepEqual(await stageFiles(r, files, "include"), ["a.txt", "c.txt"]);
+  assert.equal(sh(root, "show", ":a.txt"), "ONE\ntwo\nthree");
+
+  assert.deepEqual(await stageFiles(r, files, "unstage"), ["a.txt"]);
+  assert.equal(sh(root, "diff", "--cached", "--name-only"), "a.txt");
+  assert.equal(readFileSync(path.join(root, "c.txt"), "utf8"), "c\n", "unstaging keeps the file on disk");
+});

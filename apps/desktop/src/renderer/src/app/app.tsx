@@ -148,7 +148,8 @@ export function App() {
   );
 
   const allChanges = useMemo(() => fileChanges(transcript.items), [transcript.items]);
-  const git = useGitState(session?.threadId ?? null, allChanges, transcript.running);
+  const warnShared = Boolean(workspace?.projects.find((p) => p.id === session?.projectId)?.warnSharedCommits);
+  const git = useGitState(session?.threadId ?? null, allChanges, transcript.running, warnShared);
   // Only what changed since the last commit: committed files drop out, and come back when edited again.
   const changes = useMemo(() => {
     if (!git.state) return allChanges;

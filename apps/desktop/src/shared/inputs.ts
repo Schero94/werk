@@ -75,8 +75,17 @@ export const ProjectInput = z.strictObject({
   artifacts: z.array(ArtifactInput).max(100),
   /** Omitted keeps the current icon; null goes back to the default. */
   icon: ProjectIconInput.nullable().optional(),
+  /** Omitted keeps the current setting. */
+  warnSharedCommits: z.boolean().optional(),
 });
 export type ProjectInput = z.infer<typeof ProjectInput>;
+
+/**
+ * What a commit does with files other threads changed too: `own` takes only this thread's edits to them (all of a file's
+ * changes when they can't be told apart), `all` takes everything in them, `skip` leaves them out.
+ */
+export const SharedChoice = z.enum(["own", "all", "skip"]);
+export type SharedChoice = z.infer<typeof SharedChoice>;
 
 export const MergeStrategy = z.enum(["merge", "rebase"]);
 

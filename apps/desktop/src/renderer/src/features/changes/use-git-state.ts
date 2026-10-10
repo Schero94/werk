@@ -1,20 +1,35 @@
-import type { GitState } from "@shared/types";
+import type { SharedChoice } from "@shared/inputs";
+import type { AgentStaging, GitState, SharedFile } from "@shared/types";
 import { useCallback, useEffect, useState } from "react";
 import { ipcErrorMessage } from "@/lib/ipc-error";
 import type { FileChange } from "./file-changes";
 
 export interface GitActions {
   state: GitState | null;
-  busy: "commit" | "push" | null;
+  busy: "commit" | "push" | "agent" | null;
   error: string | null;
-  commit: (message: string) => Promise<boolean>;
+  /** Whether the project asks what to do with files other threads changed too before committing them. */
+  warnShared: boolean;
+  commit: (message: string, shared?: SharedChoice) => Promise<boolean>;
+  /** The changed files other threads changed too; empty when that can't be told. */
+  sharedChanges: () => Promise<SharedFile[]>;
+  /**
+   * Stages what a commit would take, for the agent to commit; null when it failed. Without `others`, changes staged
+   * already come back in `otherStaged` and nothing is staged.
+   */
+  stageForAgent: (shared: SharedChoice, others?: "include" | "unstage") => Promise<AgentStaging | null>;
   push: () => Promise<void>;
   /** Bumps after a commit, so diffs against HEAD load again. */
   version: number;
 }
 
 /** Whether the thread's changed files are committed and pushed, and the actions that get them there. */
-export function useGitState(threadId: string | null, changes: FileChange[], running: boolean): GitActions {
+export function useGitState(
+  threadId: string | null,
+  changes: FileChange[],
+  running: boolean,
+  warnShared: boolean,
+): GitActions {
   const [state, setState] = useState<GitState | null>(null);
   const [busy, setBusy] = useState<GitActions["busy"]>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,17 +57,43 @@ export function useGitState(threadId: string | null, changes: FileChange[], runn
   }, [threadId, paths, edits, running]);
 
   const commit = useCallback(
-    async (message: string) => {
+    async (message: string, shared?: SharedChoice) => {
       if (!threadId || !paths) return false;
       setBusy("commit");
       setError(null);
       try {
-        setState(await window.rokura.commitChanges(threadId, paths.split("\n"), message));
+        setState(await window.rokura.commitChanges(threadId, paths.split("\n"), message, shared));
         setVersion((v) => v + 1);
         return true;
       } catch (err) {
         setError(ipcErrorMessage(err));
         return false;
+      } finally {
+        setBusy(null);
+      }
+    },
+    [threadId, paths],
+  );
+
+  const sharedChanges = useCallback(async () => {
+    if (!threadId || !paths) return [];
+    try {
+      return await window.rokura.getSharedChanges(threadId, paths.split("\n"));
+    } catch {
+      return [];
+    }
+  }, [threadId, paths]);
+
+  const stageForAgent = useCallback(
+    async (shared: SharedChoice, others?: "include" | "unstage") => {
+      if (!threadId || !paths) return null;
+      setBusy("agent");
+      setError(null);
+      try {
+        return await window.rokura.stageForAgent(threadId, paths.split("\n"), shared, others);
+      } catch (err) {
+        setError(ipcErrorMessage(err));
+        return null;
       } finally {
         setBusy(null);
       }
@@ -73,5 +114,5 @@ export function useGitState(threadId: string | null, changes: FileChange[], runn
     }
   }, [threadId, paths]);
 
-  return { state, busy, error, commit, push, version };
+  return { state, busy, error, warnShared, commit, sharedChanges, stageForAgent, push, version };
 }

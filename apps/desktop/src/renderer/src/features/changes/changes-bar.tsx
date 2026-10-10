@@ -10,8 +10,8 @@ import {
 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { TAB_ACTION as ACTION, ComposerTab, TAB_ACTION_PRIMARY } from "@/components/composer-tab";
-import { commitRequest } from "@/lib/commit-message";
 import { cn } from "@/lib/utils";
+import { SharedWarning, useCommitFlow } from "./commit-flow";
 import type { FileChange } from "./file-changes";
 import { type LoadedDiff, totalStats } from "./use-file-diffs";
 import type { GitActions } from "./use-git-state";
@@ -38,6 +38,7 @@ export function ChangesBar({
   onAskAgent: (message: { text: string; intent: MessageIntent }) => void;
 }) {
   const [message, setMessage] = useState<string | null>(null);
+  const flow = useCommitFlow(git, onAskAgent, () => setMessage(null));
   const { state, busy } = git;
   const canPush = state !== null && state.unpushed > 0 && state.canPush;
   if (changes.length === 0 && !canPush) return null;
@@ -46,7 +47,7 @@ export function ChangesBar({
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (message?.trim() && (await git.commit(message.trim()))) setMessage(null);
+    if (message?.trim()) await flow.commit(message.trim());
   };
 
   return (
@@ -96,7 +97,9 @@ export function ChangesBar({
         )}
       </div>
 
-      {message !== null && canCommit && (
+      {flow.warning && canCommit ? (
+        <SharedWarning files={flow.warning.files} onChoose={flow.resolve} className="border-t border-hairline" />
+      ) : message !== null && canCommit && (
         <form onSubmit={submit} className="flex items-center gap-1.5 border-t border-hairline py-1.5 pr-1.5 pl-3">
           <input
             // biome-ignore lint/a11y/noAutofocus: opened by clicking Commit, so typing the message comes next
@@ -115,13 +118,10 @@ export function ChangesBar({
             type="button"
             className={ACTION}
             disabled={busy !== null}
-            title="Send the agent a message asking it to commit, writing the message itself"
-            onClick={() => {
-              onAskAgent(commitRequest(changes.map((c) => c.path)));
-              setMessage(null);
-            }}
+            title="Stage the changes and ask the agent to commit them, writing the message itself"
+            onClick={() => void flow.agentCommit()}
           >
-            <SparklesIcon size={12} />
+            {busy === "agent" ? <LoaderIcon size={12} className="animate-spin" /> : <SparklesIcon size={12} />}
             Agent commit {state.uncommitted} {state.uncommitted === 1 ? "file" : "files"}
           </button>
           <button

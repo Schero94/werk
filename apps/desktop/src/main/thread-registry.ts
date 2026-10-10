@@ -62,6 +62,11 @@ export class ThreadRegistry {
     return this.get(id).events;
   }
 
+  /** A thread's events without opening it: the live ones when it is open, else as saved. */
+  peekEvents(id: string): readonly CoreEvent[] {
+    return this.live.get(id)?.events ?? this.deps.store.loadThread(id).events;
+  }
+
   /** The events of a thread whose turn is running, which are ahead of its saved file; null otherwise. */
   runningEvents(id: string): readonly CoreEvent[] | null {
     const t = this.live.get(id);

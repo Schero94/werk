@@ -106,6 +106,8 @@ export interface Project {
   icon?: ProjectIcon;
   worktrees: Worktree[];
   createdAt: number;
+  /** Before committing, show which files other threads changed too and ask what to do with them. Off when absent. */
+  warnSharedCommits?: boolean;
 }
 
 export type ThreadStatus = "idle" | "running" | "waiting";
@@ -265,6 +267,27 @@ export interface GitState {
   canPush: boolean;
   /** Whether a repository among the project's folders has a remote, so a commit could be pushed right after. */
   hasRemote: boolean;
+}
+
+/** A file a thread changed that another thread working in the same checkout changed too. */
+export interface SharedFile {
+  /** As the agent wrote it, like the paths of `GitState`. */
+  path: string;
+  /** The other threads that edited it. */
+  threads: { id: string; title: string }[];
+  /**
+   * Whether this thread's own edits can be committed without the others'. When false, committing the file takes all
+   * of its changes.
+   */
+  separable: boolean;
+}
+
+/** What was staged for the agent to commit. */
+export interface AgentStaging {
+  /** Paths staged, as the agent wrote them; other staged files, when kept, relative to their repository's top. */
+  staged: string[];
+  /** Changes staged before, which the agent's commit would take too; set, with nothing staged, until the user chooses. */
+  otherStaged: string[];
 }
 
 export interface ThreadContext {

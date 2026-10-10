@@ -1,0 +1,262 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import type { CoreEvent } from "@rokura/protocol";
+import type { SharedChoice } from "../shared/inputs";
+import type { SharedFile } from "../shared/types";
+import { git } from "./git";
+import { locateFile } from "./locate-file";
+
+type Folder = { name: string; path: string };
+
+/** One change a thread's agent made to a file with its editing tools. */
+export type Edit = { kind: "write" } | { kind: "edit"; old: string; new: string; all: boolean };
+
+/** A thread whose edits might overlap with the committing thread's. */
+export interface OtherThread {
+  id: string;
+  title: string;
+  events: readonly CoreEvent[];
+}
+
+/** A file to commit: all of it as it is on disk, or `content`, which holds just the thread's own edits. */
+interface Planned {
+  path: string;
+  rel: string;
+  content: string | null;
+}
+
+/** Every successful edit_file, multi_edit and write_file call in a thread's events, in order, by absolute path. */
+export function threadEdits(folders: Folder[], events: readonly CoreEvent[]): Map<string, Edit[]> {
+  const ok = new Set(events.flatMap((e) => (e.type === "tool.finished" && e.ok ? [e.callId] : [])));
+  const byFile = new Map<string, Edit[]>();
+  for (const e of events) {
+    if (e.type !== "tool.started" || !ok.has(e.callId)) continue;
+    const input = e.input as Record<string, unknown> | null;
+    if (!input || typeof input !== "object" || typeof input.path !== "string") continue;
+    const edits: Edit[] = [];
+    if (e.tool === "write_file") edits.push({ kind: "write" });
+    else if (e.tool === "edit_file") pushEdit(edits, input);
+    else if (e.tool === "multi_edit" && Array.isArray(input.edits)) for (const x of input.edits) pushEdit(edits, x);
+    if (edits.length === 0) continue;
+    const file = locateFile(folders, input.path);
+    if (!file) continue;
+    byFile.set(file.absolute, [...(byFile.get(file.absolute) ?? []), ...edits]);
+  }
+  return byFile;
+}
+
+function pushEdit(edits: Edit[], input: unknown): void {
+  if (!input || typeof input !== "object") return;
+  const { old_string, new_string, replace_all } = input as Record<string, unknown>;
+  if (typeof old_string !== "string" || !old_string || typeof new_string !== "string") return;
+  edits.push({ kind: "edit", old: old_string, new: new_string, all: replace_all === true });
+}
+
+/**
+ * The file as it would be with only these edits made to `head`, or null when that can't be worked out: the thread
+ * wrote the whole file, or an edit doesn't match because it was made on top of someone else's change. Edits that an
+ * earlier commit already took are recognised and skipped.
+ */
+export function ownVersion(head: string, edits: Edit[]): string | null {
+  let text = head;
+  for (const e of edits) {
+    if (e.kind === "write") return null;
+    const count = text.split(e.old).length - 1;
+    // Already in: its new text is there, and its old text isn't, or only as part of the new.
+    if (text.includes(e.new) && (count === 0 || e.new.includes(e.old))) continue;
+    if (count === 0 || (count > 1 && !e.all)) return null;
+    text = e.all ? text.split(e.old).join(e.new) : text.replace(e.old, () => e.new);
+  }
+  return text;
+}
+
+/** A shared file, with what's needed to commit only the thread's part of it. */
+interface SharedDetail extends SharedFile {
+  /** The file at HEAD, and with only this thread's edits; `own` is null when they can't be told apart. */
+  head: string;
+  own: string | null;
+}
+
+/**
+ * The thread's changed files that other threads edited too and that hold changes beyond the thread's own. A file only
+ * this thread edited is never shared, even when it differs from the thread's edits, e.g. after the agent ran a
+ * formatter, so those changes are committed with it.
+ */
+export async function sharedFiles(
+  folders: Folder[],
+  paths: string[],
+  events: readonly CoreEvent[],
+  others: OtherThread[],
+): Promise<SharedDetail[]> {
+  const byOthers = new Map<string, { id: string; title: string }[]>();
+  for (const t of others) {
+    for (const file of threadEdits(folders, t.events).keys()) {
+      byOthers.set(file, [...(byOthers.get(file) ?? []), { id: t.id, title: t.title }]);
+    }
+  }
+  if (byOthers.size === 0) return [];
+  const mine = threadEdits(folders, events);
+  const out: SharedDetail[] = [];
+  for (const path of paths) {
+    const file = locateFile(folders, path);
+    const threads = file && byOthers.get(file.absolute);
+    // A deleted file has nothing of anyone's left to tell apart.
+    if (!file || !threads || !existsSync(file.absolute)) continue;
+    const head = await headText(file.root, file.absolute);
+    const own = ownVersion(head ?? "", mine.get(file.absolute) ?? []);
+    if (own !== null && own === readFileSync(file.absolute, "utf8")) continue;
+    out.push({ path, threads, separable: own !== null, head: head ?? "", own });
+  }
+  return out;
+}
+
+/** The file's text at HEAD, or null when it isn't there. */
+async function headText(root: string, absolute: string): Promise<string | null> {
+  try {
+    return await git(root, ["show", `HEAD:./${toRel(root, absolute)}`]);
+  } catch {
+    return null;
+  }
+}
+
+const toRel = (root: string, absolute: string) => relative(root, absolute).split("\\").join("/");
+
+/** What to commit in each folder, by its root, following `choice` for shared files. */
+export function plan(
+  folders: Folder[],
+  paths: string[],
+  shared: SharedDetail[],
+  choice: SharedChoice,
+): Map<string, Planned[]> {
+  const byPath = new Map(shared.map((s) => [s.path, s]));
+  const byRoot = new Map<string, Planned[]>();
+  for (const path of paths) {
+    const file = locateFile(folders, path);
+    if (!file) continue;
+    const s = byPath.get(path);
+    if (s && choice === "skip") continue;
+    let content: string | null = null;
+    if (s && choice === "own" && s.own !== null) {
+      // Everything left in it is someone else's.
+      if (s.own === s.head) continue;
+      content = s.own;
+    }
+    const rel = toRel(file.root, file.absolute);
+    byRoot.set(file.root, [...(byRoot.get(file.root) ?? []), { path, rel, content }]);
+  }
+  return byRoot;
+}
+
+/**
+ * Puts the files into an index: whole ones as they are on disk, deletions included, and partial ones as their own
+ * content, with the file's mode.
+ */
+async function stage(root: string, files: Planned[], env?: Record<string, string>): Promise<void> {
+  const whole = files.filter((f) => f.content === null).map((f) => f.rel);
+  if (whole.length) {
+    // One path git doesn't know, and that no longer exists, fails the whole call; then go one by one.
+    await git(root, ["add", "-A", "--", ...whole], env).catch(async () => {
+      for (const rel of whole) await git(root, ["add", "-A", "--", rel], env).catch(() => undefined);
+    });
+  }
+  for (const f of files) {
+    if (f.content === null) continue;
+    const blob = join(tmpdir(), `rokura-blob-${randomUUID()}`);
+    writeFileSync(blob, f.content);
+    try {
+      const sha = (await git(root, ["hash-object", "-w", `--path=${f.rel}`, blob])).trim();
+      const known = (await git(root, ["ls-files", "-s", "--", f.rel], env)).split(" ")[0];
+      const mode = known || (statSync(join(root, f.rel)).mode & 0o111 ? "100755" : "100644");
+      await git(root, ["update-index", "--add", "--cacheinfo", `${mode},${sha},${f.rel}`], env);
+    } finally {
+      rmSync(blob, { force: true });
+    }
+  }
+}
+
+const locks = new Map<string, Promise<unknown>>();
+
+/**
+ * Runs git work on a folder's repository one at a time, so two threads committing at once don't trip over each other's
+ * index lock. Git commands the agents run themselves aren't covered.
+ */
+export function serially<T>(root: string, work: () => Promise<T>): Promise<T> {
+  const run = (locks.get(root) ?? Promise.resolve()).catch(() => undefined).then(work);
+  const settled = run.catch(() => undefined);
+  locks.set(root, settled);
+  void settled.then(() => locks.get(root) === settled && locks.delete(root));
+  return run;
+}
+
+/**
+ * Commits the files in a scratch index that starts from HEAD, so whatever else is staged stays out and partial files
+ * commit just their own part. Hooks run as usual. Afterwards the real index catches up for those files, leaving
+ * anything of other threads' in them unstaged. Returns false when there was nothing to commit.
+ */
+export async function commitFiles(root: string, files: Planned[], message: string): Promise<boolean> {
+  const index = join(tmpdir(), `rokura-index-${randomUUID()}`);
+  const env = { GIT_INDEX_FILE: index };
+  try {
+    const head = (await git(root, ["rev-parse", "-q", "--verify", "HEAD^{tree}"]).catch(() => "")).trim();
+    await git(root, head ? ["read-tree", "HEAD"] : ["read-tree", "--empty"], env);
+    await stage(root, files, env);
+    const tree = (await git(root, ["write-tree"], env)).trim();
+    if (tree === head) return false;
+    await git(root, ["commit", "-q", "-m", message], env);
+  } finally {
+    rmSync(index, { force: true });
+  }
+  await git(root, ["reset", "-q", "--", ...files.map((f) => f.rel)]).catch(() => undefined);
+  return true;
+}
+
+/** The files' names relative to the top of the repository, mapped to their paths as the agent wrote them. */
+async function topNames(root: string, files: Planned[]): Promise<Map<string, string>> {
+  const prefix = (await git(root, ["rev-parse", "--show-prefix"])).trim();
+  return new Map(files.map((f) => [prefix + f.rel, f.path]));
+}
+
+/**
+ * What's staged in the folder's repository besides these files, relative to its top. A plain `git commit` by the agent
+ * would take it too.
+ */
+export async function otherStaged(root: string, files: Planned[]): Promise<string[]> {
+  const ours = await topNames(root, files);
+  return (await stagedNames(root)).filter((name) => !ours.has(name));
+}
+
+/**
+ * Stages the files in the real index for the agent to commit, and returns what ended up staged: the files' paths as the
+ * agent wrote them, then anything else that was staged already, which `others` either keeps for the commit or unstages.
+ */
+export async function stageFiles(
+  root: string,
+  files: Planned[],
+  others: "include" | "unstage" = "include",
+): Promise<string[]> {
+  const ours = await topNames(root, files);
+  const extra = await otherStaged(root, files);
+  if (others === "unstage" && extra.length) {
+    const specs = extra.map((name) => `:(top)${name}`);
+    const hasHead = Boolean(await git(root, ["rev-parse", "-q", "--verify", "HEAD"]).catch(() => ""));
+    // Only the index changes; the files on disk keep their changes.
+    await git(root, hasHead ? ["reset", "-q", "--", ...specs] : ["rm", "--cached", "-q", "--", ...specs]);
+  }
+  await stage(root, files);
+  return (await stagedNames(root)).flatMap((name) => {
+    const path = ours.get(name);
+    if (path) return [path];
+    return others === "include" ? [name] : [];
+  });
+}
+
+/** Staged files, relative to the top of the repository. */
+async function stagedNames(root: string): Promise<string[]> {
+  // Before the first commit there's no HEAD to compare with; everything in the index is staged.
+  const args = (await git(root, ["rev-parse", "-q", "--verify", "HEAD"]).catch(() => ""))
+    ? ["diff", "--cached", "--name-only", "--no-renames"]
+    : ["ls-files", "--full-name"];
+  return (await git(root, args).catch(() => "")).split("\n").filter(Boolean);
+}

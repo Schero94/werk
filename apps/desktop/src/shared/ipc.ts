@@ -28,10 +28,12 @@ import {
   RemoveWorktreeInput,
   ResolveConflictInput,
   SettingsUpdate,
+  SharedChoice,
   SyncInput,
 } from "./inputs";
 import type { invokeChannels, pushChannels } from "./ipc-channels";
 import type {
+  AgentStaging,
   AgentTranscript,
   AppSettings,
   CatalogProviderSummary,
@@ -42,6 +44,7 @@ import type {
   ProviderSummary,
   QueuedMessage,
   SessionInfo,
+  SharedFile,
   TerminalSnapshot,
   TerminalTab,
   ThreadContext,
@@ -68,6 +71,7 @@ const returns =
   <Args extends z.ZodTuple>(args: Args): InvokeDef<Args, Result> => ({ args });
 
 const none = z.tuple([]);
+const Paths = z.array(z.string().min(1).max(4096)).max(10_000);
 
 export const invokes = {
   getSettings: returns<AppSettings>()(none),
@@ -125,9 +129,21 @@ export const invokes = {
   getFileDiff: returns<FileDiff>()(z.tuple([Id, z.string().min(1).max(4096)])),
   /** Whether a thread's changed files (paths as the agent wrote them) are committed and pushed. */
   getGitState: returns<GitState>()(z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)])),
-  /** Commits just the given changed files of a thread, in each folder's repository, with the message. */
+  /**
+   * Commits just the given changed files of a thread, in each folder's repository, with the message. Files other threads
+   * changed too are handled as `shared` says (default `own`). Anything else staged is left alone.
+   */
   commitChanges: returns<GitState>()(
-    z.tuple([Id, z.array(z.string().min(1).max(4096)).min(1).max(10_000), z.string().trim().min(1).max(10_000)]),
+    z.tuple([Id, Paths.min(1), z.string().trim().min(1).max(10_000), SharedChoice.optional()]),
+  ),
+  /** Which of a thread's changed files other threads in the same checkout changed too, and still differ from HEAD. */
+  getSharedChanges: returns<SharedFile[]>()(z.tuple([Id, Paths])),
+  /**
+   * Stages exactly what a commit of the files would take, for the agent to commit. When other changes are staged
+   * already, nothing is done and they come back in `otherStaged`, unless `others` says to include or unstage them.
+   */
+  stageForAgent: returns<AgentStaging>()(
+    z.tuple([Id, Paths.min(1), SharedChoice, z.enum(["include", "unstage"]).optional()]),
   ),
   /** Pushes the current branch of every project folder that has unpushed commits. */
   pushChanges: returns<GitState>()(z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)])),

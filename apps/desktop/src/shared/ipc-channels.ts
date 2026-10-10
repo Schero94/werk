@@ -38,6 +38,8 @@ export const invokeChannels = {
   getFileDiff: "thread:file-diff",
   getGitState: "thread:git-state",
   commitChanges: "thread:commit",
+  getSharedChanges: "thread:shared-changes",
+  stageForAgent: "thread:stage-for-agent",
   pushChanges: "thread:push",
   getWorktreeStatus: "worktree:status",
   createWorktree: "worktree:create",

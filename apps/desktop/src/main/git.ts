@@ -5,10 +5,14 @@ import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 
-/** git in a folder, with failures carrying git's own message. */
-export async function git(cwd: string, args: string[]): Promise<string> {
+/** git in a folder, with failures carrying git's own message. `env` adds to the app's environment, e.g. GIT_INDEX_FILE. */
+export async function git(cwd: string, args: string[], env?: Record<string, string>): Promise<string> {
   try {
-    const { stdout } = await exec("git", args, { cwd, maxBuffer: 20 * 1024 * 1024 });
+    const { stdout } = await exec("git", args, {
+      cwd,
+      maxBuffer: 20 * 1024 * 1024,
+      ...(env && { env: { ...process.env, ...env } }),
+    });
     return stdout;
   } catch (err) {
     const e = err as { stderr?: string; stdout?: string; code?: number | string; signal?: string };
