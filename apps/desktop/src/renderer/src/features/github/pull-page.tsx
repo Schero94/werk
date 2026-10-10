@@ -19,7 +19,7 @@ import type { ReviewComment } from "@/features/changes";
 import { ipcErrorMessage } from "@/lib/ipc-error";
 import { relativeTime } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
-import { Avatar, CARD, FIELD } from "./parts";
+import { Avatar, CARD, Count, FIELD, TabButton } from "./parts";
 import { PullFiles, type ReviewEvent } from "./pull-files";
 import type { ThreadActions } from "./thread-card";
 import { type PullRef, usePull, usePullDiffs } from "./use-github";
@@ -55,7 +55,7 @@ function usePendingReview(ref: PullRef | null) {
 }
 
 /** One pull request, to read and review as on GitHub: its conversation, and its files with comments on lines. */
-export function PullPage({ pullRef }: { pullRef: PullRef | null }) {
+export function PullPage({ pullRef, treeSlot }: { pullRef: PullRef; treeSlot: HTMLElement | null }) {
   const { detail, setDetail, error, loading, reload } = usePull(pullRef);
   const { diffs, want } = usePullDiffs(detail);
   const [tab, setTabState] = useState<Tab>(() => (localStorage.getItem(TAB_KEY) as Tab | null) ?? "files");
@@ -70,15 +70,13 @@ export function PullPage({ pullRef }: { pullRef: PullRef | null }) {
   useEffect(() => {
     setActionError(null);
     top.current?.closest("main")?.scrollTo(0, 0);
-  }, [pullRef?.repo, pullRef?.number]);
+  }, [pullRef.repo, pullRef.number]);
 
-  const repo = pullRef?.repo;
-  const number = pullRef?.number;
+  const { repo, number } = pullRef;
   // Kept stable, so the thread cards in the diffs aren't rebuilt (losing a half-typed reply) on every render.
   const threadActions = useMemo<ThreadActions>(
     () => ({
       async reply(thread: PullThread, body: string) {
-        if (!repo || !number) return;
         await window.rokura.githubReply(repo, number, thread.comments[0]!.id, body);
         await reload();
       },
@@ -90,18 +88,6 @@ export function PullPage({ pullRef }: { pullRef: PullRef | null }) {
     [repo, number, reload],
   );
 
-  if (!pullRef) {
-    return (
-      <Centered ref={top}>
-        <GitPullRequestIcon size={28} strokeWidth={1.5} className="text-muted-soft" />
-        <span className="type-body font-medium text-ink">Pick a pull request</span>
-        <span className="max-w-sm type-small text-muted-ink">
-          Pull requests you opened, are assigned or are asked to review, in the chosen project's GitHub repositories,
-          are listed on the left.
-        </span>
-      </Centered>
-    );
-  }
   if (!detail) {
     return (
       <Centered ref={top}>
@@ -188,6 +174,7 @@ export function PullPage({ pullRef }: { pullRef: PullRef | null }) {
             threadActions={threadActions}
             onToggleViewed={(f) => void toggleViewed(f)}
             onSubmitReview={submitReview}
+            treeSlot={treeSlot}
           />
         ) : (
           <Conversation pull={detail} onCommented={reload} onShowFiles={() => setTab("files")} />
@@ -202,26 +189,6 @@ function Centered({ children, ref }: { children: ReactNode; ref?: React.Ref<HTML
     <div ref={ref} className="flex min-h-full flex-col items-center justify-center gap-2 p-8 text-center">
       {children}
     </div>
-  );
-}
-
-function Count({ children }: { children: ReactNode }) {
-  return <span className="rounded-full bg-surface-card px-1.5 text-[11px] font-medium text-muted-ink">{children}</span>;
-}
-
-function TabButton({ active, children, onClick }: { active: boolean; children: ReactNode; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-current={active ? "page" : undefined}
-      className={cn(
-        "-mb-px flex h-10 cursor-pointer items-center gap-1.5 border-b-2 border-transparent px-2.5 type-small font-medium text-muted-ink hover:text-ink [&_svg]:text-muted-soft",
-        active && "border-ink text-ink",
-      )}
-    >
-      {children}
-    </button>
   );
 }
 

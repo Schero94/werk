@@ -12,6 +12,7 @@ export function Titlebar({
   settingsTab,
   projectTab,
   github = null,
+  onGithubHome,
   projectSettings,
   project,
   tabs,
@@ -26,6 +27,8 @@ export function Titlebar({
   projectTab: ProjectTabId | null;
   /** What the GitHub section shows, e.g. "repo#12", or null outside it. */
   github?: string | null;
+  /** Back to the pull request list, from a pull request; absent on the list itself. */
+  onGithubHome?: () => void;
   /** The project being edited, if any. */
   projectSettings: Project | undefined;
   project: Project | undefined;
@@ -51,10 +54,25 @@ export function Titlebar({
         </Breadcrumb>
       ) : github !== null && !settingsTab ? (
         <Breadcrumb>
-          <span className={BREADCRUMB_ITEM}>
-            <GitPullRequestIcon size={14} />
-            <BreadcrumbText>GitHub</BreadcrumbText>
-          </span>
+          {onGithubHome ? (
+            <button
+              type="button"
+              className={cn(
+                BREADCRUMB_ITEM,
+                "cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink [-webkit-app-region:no-drag]",
+              )}
+              onClick={onGithubHome}
+              title="All pull requests"
+            >
+              <GitPullRequestIcon size={14} />
+              <BreadcrumbText>GitHub</BreadcrumbText>
+            </button>
+          ) : (
+            <span className={BREADCRUMB_ITEM}>
+              <GitPullRequestIcon size={14} />
+              <BreadcrumbText>GitHub</BreadcrumbText>
+            </span>
+          )}
           <BreadcrumbSeparator />
           <BreadcrumbCurrent>{github}</BreadcrumbCurrent>
         </Breadcrumb>

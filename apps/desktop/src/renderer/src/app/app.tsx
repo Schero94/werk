@@ -6,9 +6,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   anchor,
   buildTree,
+  ChangedFiles,
   ChangesBar,
   ChangesPage,
-  FileTree,
   fileChanges,
   fileStatus,
   formatReview,
@@ -27,7 +27,7 @@ import {
 } from "@/features/composer";
 import { ConflictsPage, useConflicts } from "@/features/conflicts";
 import { ContextPage, ContextPanel, ContextToggle, textOf, useThreadContext } from "@/features/context-meter";
-import { GithubSidebar, PullPage, useGithub } from "@/features/github";
+import { GithubSidebar, PullListPage, PullPage, useGithub } from "@/features/github";
 import { NewThread, StartError, Welcome } from "@/features/home";
 import { McpIconsContext, useMcpIcons } from "@/features/mcp";
 import { ProjectPage, type ProjectTabId } from "@/features/projects";
@@ -434,6 +434,7 @@ export function App() {
                 : "Pull requests"
               : null
           }
+          onGithubHome={github.selected ? () => github.open(null) : undefined}
           projectSettings={editingProject ?? undefined}
           project={project}
           tabs={
@@ -498,6 +499,8 @@ export function App() {
             setShowSettings(false);
             setShowUsage(false);
             setEditor(undefined);
+            // Clicking it again from a pull request goes back to the list.
+            if (showingGithub) github.open(null);
             setShowGithub(true);
           }}
           onSettings={openSettings}
@@ -541,7 +544,8 @@ export function App() {
               showingChanges
                 ? {
                     files: (
-                      <FileTree
+                      <ChangedFiles
+                        count={changes.length}
                         nodes={changesTree}
                         comments={review}
                         viewed={viewed}
@@ -610,7 +614,11 @@ export function App() {
                     }}
                   />
                 ) : showingGithub ? (
-                  <PullPage pullRef={github.selected} />
+                  github.selected ? (
+                    <PullPage pullRef={github.selected} treeSlot={github.treeSlot} />
+                  ) : (
+                    <PullListPage github={github} onOpen={github.open} />
+                  )
                 ) : showingUsage ? (
                   <UsagePage
                     entries={usage.entries}

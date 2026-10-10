@@ -9,9 +9,12 @@ import {
   MessageSquareIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import {
   buildTree,
+  ChangedFiles,
+  CopyButton,
   type DiffNote,
   DiffStat,
   DiffViewer,
@@ -19,9 +22,9 @@ import {
   type FileChange,
   FilePath,
   type FileStatus,
-  FileTree,
   type ReviewComment,
   treeOrder,
+  ViewedToggle,
 } from "@/features/changes";
 import { ipcErrorMessage } from "@/lib/ipc-error";
 import { cn } from "@/lib/utils";
@@ -29,8 +32,9 @@ import { FIELD } from "./parts";
 import { type ThreadActions, ThreadCard } from "./thread-card";
 import type { LoadedPullDiff } from "./use-github";
 
-const TOOLBAR = "h-14 pb-3";
-const BELOW_TOOLBAR = "top-14";
+// As on the Code Review page: the toolbar includes the gap above the first card, so a stuck file header keeps it.
+const TOOLBAR = "h-16 pb-4";
+const BELOW_TOOLBAR = "top-16";
 /** Above this many files, files start folded, as GitHub does with large pull requests. */
 const OPEN_LIMIT = 25;
 
@@ -58,8 +62,11 @@ export function PullFiles({
   threadActions,
   onToggleViewed,
   onSubmitReview,
+  treeSlot,
 }: {
   pull: PullDetail;
+  /** Where the file tree goes, in the app's sidebar; no tree without one. */
+  treeSlot: HTMLElement | null;
   diffs: Map<string, LoadedPullDiff>;
   want: (file: PullFile) => void;
   /** Comments on lines that go out together when the review is submitted. */
@@ -128,25 +135,25 @@ export function PullFiles({
           </span>
         )}
         <Button
-          variant="outline"
-          size="sm"
-          className={cn(pull.files.length === 0 && "ml-auto")}
+          variant="ghost"
+          size="icon-sm"
+          className={cn("text-muted-ink", pull.files.length === 0 && "ml-auto")}
           disabled={pull.files.length === 0}
+          title={allCollapsed ? "Expand all files" : "Collapse all files"}
+          aria-label={allCollapsed ? "Expand all files" : "Collapse all files"}
           onClick={() => setFolds(new Map(pull.files.map((f) => [f.path, !allCollapsed])))}
         >
           {allCollapsed ? <ChevronsUpDownIcon size={14} /> : <ChevronsDownUpIcon size={14} />}
-          {allCollapsed ? "Expand all" : "Collapse all"}
         </Button>
         <ReviewMenu pull={pull} count={pending.length} onSubmit={onSubmitReview} />
       </div>
 
-      <div className="flex gap-4 px-6 pb-6">
-        {pull.files.length > 1 && (
-          <div
-            className={cn("sticky w-56 shrink-0 self-start overflow-y-auto", BELOW_TOOLBAR)}
-            style={{ maxHeight: "calc(100vh - 160px)" }}
-          >
-            <FileTree
+      <div className="px-6 pb-6">
+        {treeSlot &&
+          pull.files.length > 0 &&
+          createPortal(
+            <ChangedFiles
+              count={pull.files.length}
               nodes={tree}
               comments={pending}
               viewed={viewed}
@@ -158,10 +165,10 @@ export function PullFiles({
                   document.getElementById(fileAnchor(path))?.scrollIntoView({ block: "start" }),
                 );
               }}
-            />
-          </div>
-        )}
-        <div className="flex min-w-0 flex-1 flex-col gap-4">
+            />,
+            treeSlot,
+          )}
+        <div className="flex min-w-0 flex-col gap-4">
           {ordered.map((file) => (
             <FileCard
               key={file.path}
@@ -270,7 +277,7 @@ function FileCard({
     <section
       ref={section}
       id={fileAnchor(file.path)}
-      className="scroll-mt-14 rounded-(--radius-card) border border-hairline bg-code-bg"
+      className="scroll-mt-16 rounded-(--radius-card) border border-hairline bg-code-bg"
     >
       <header
         ref={header}
@@ -278,7 +285,7 @@ function FileCard({
       >
         <div
           className={cn(
-            "flex h-11 items-center gap-2 rounded-t-(--radius-card) border border-hairline bg-surface px-2",
+            "group/header flex h-11 items-center gap-2 rounded-t-(--radius-card) border border-hairline bg-surface px-2",
             !open && "rounded-b-(--radius-card)",
           )}
         >
@@ -291,18 +298,21 @@ function FileCard({
           >
             {open ? <ChevronDownIcon size={16} /> : <ChevronRightIcon size={16} />}
           </button>
-          <span className="shrink-0">
-            <DiffStat additions={file.additions} deletions={file.deletions} />
+          <span className={cn("flex min-w-0 items-center gap-2 transition-opacity", file.viewed && "opacity-60")}>
+            {file.previousPath && (
+              <>
+                <span
+                  className="min-w-0 shrink truncate font-mono text-[12px] text-muted-ink"
+                  title={file.previousPath}
+                >
+                  {file.previousPath}
+                </span>
+                <span className="shrink-0 text-muted-soft">→</span>
+              </>
+            )}
+            <FilePath path={file.path} />
           </span>
-          {file.previousPath && (
-            <>
-              <span className="min-w-0 shrink truncate font-mono text-[12px] text-muted-ink" title={file.previousPath}>
-                {file.previousPath}
-              </span>
-              <span className="shrink-0 text-muted-soft">→</span>
-            </>
-          )}
-          <FilePath path={file.path} />
+          <CopyButton text={file.path} label="Copy file path" />
           {badge && (
             <span className={cn("shrink-0 rounded-(--radius-pill) px-2 py-0.5 type-badge", badge.className)}>
               {badge.label}
@@ -317,22 +327,13 @@ function FileCard({
               {unresolved}
             </span>
           )}
-          <label
-            className={cn(
-              "ml-auto inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-control) border px-2 text-[12px] select-none",
-              file.viewed
-                ? "border-hairline-strong bg-surface-card text-ink"
-                : "border-hairline bg-surface-soft text-muted-ink",
-            )}
-          >
-            <input
-              type="checkbox"
-              className="accent-(--color-ink)"
-              checked={file.viewed}
-              onChange={() => (file.viewed ? onToggleViewed() : keepInView(onToggleViewed))}
-            />
-            Viewed
-          </label>
+          <span className={cn("ml-auto shrink-0 pl-2 transition-opacity", file.viewed && "opacity-50")}>
+            <DiffStat additions={file.additions} deletions={file.deletions} compact />
+          </span>
+          <ViewedToggle
+            viewed={file.viewed}
+            onToggle={() => (file.viewed ? onToggleViewed() : keepInView(onToggleViewed))}
+          />
         </div>
       </header>
       {open && (

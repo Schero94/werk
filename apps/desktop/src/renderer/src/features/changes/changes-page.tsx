@@ -261,25 +261,7 @@ function FileCard({
           <span className={cn("ml-auto shrink-0 pl-2 transition-opacity", viewed && "opacity-50")}>
             <DiffStat {...lineStats(change, diff)} compact />
           </span>
-          <label
-            className={cn(
-              "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-control) px-2 text-[12px] select-none hover:bg-surface-card hover:text-ink has-focus-visible:shadow-[0_0_0_3px_var(--color-focus-ring)]",
-              viewed ? "text-ink" : "text-muted-ink",
-            )}
-          >
-            <input
-              type="checkbox"
-              className="sr-only"
-              checked={viewed}
-              onChange={() => (viewed ? onToggleViewed() : keepInView(onToggleViewed))}
-            />
-            {viewed ? (
-              <CircleCheckIcon size={15} className="text-success-ink" />
-            ) : (
-              <CircleIcon size={15} className="text-muted-soft" />
-            )}
-            Viewed
-          </label>
+          <ViewedToggle viewed={viewed} onToggle={() => (viewed ? onToggleViewed() : keepInView(onToggleViewed))} />
         </div>
       </header>
       {open && (
@@ -344,8 +326,28 @@ function AllReviewed({
   );
 }
 
-/** Copies text, showing a tick for a moment after. Shown while the pointer is over the file header. */
-function CopyButton({ text, label }: { text: string; label: string }) {
+/** A file header's "Viewed" mark: a circle that ticks green. */
+export function ViewedToggle({ viewed, onToggle }: { viewed: boolean; onToggle: () => void }) {
+  return (
+    <label
+      className={cn(
+        "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-control) px-2 text-[12px] select-none hover:bg-surface-card hover:text-ink has-focus-visible:shadow-[0_0_0_3px_var(--color-focus-ring)]",
+        viewed ? "text-ink" : "text-muted-ink",
+      )}
+    >
+      <input type="checkbox" className="sr-only" checked={viewed} onChange={onToggle} />
+      {viewed ? (
+        <CircleCheckIcon size={15} className="text-success-ink" />
+      ) : (
+        <CircleIcon size={15} className="text-muted-soft" />
+      )}
+      Viewed
+    </label>
+  );
+}
+
+/** Copies text, showing a tick for a moment after. Shown while the pointer is over the file header (group/header). */
+export function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;

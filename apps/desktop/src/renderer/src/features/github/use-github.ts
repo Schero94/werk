@@ -35,6 +35,8 @@ export function useGithub(workspace: Workspace | null, active: boolean) {
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<RoleFilter>("all");
   const [selected, setSelected] = useState<PullRef | null>(loadPull);
+  // Where the open pull request's file tree goes: the sidebar renders it, the pull request page fills it.
+  const [treeSlot, setTreeSlot] = useState<HTMLElement | null>(null);
   const request = useRef(0);
 
   const reload = useCallback(async () => {
@@ -67,7 +69,20 @@ export function useGithub(workspace: Workspace | null, active: boolean) {
     setSelected(ref);
   };
 
-  return { project, chooseProject, list, loading, reload, filter, setFilter, selected, open, isOpen: samePull };
+  return {
+    project,
+    chooseProject,
+    list,
+    loading,
+    reload,
+    filter,
+    setFilter,
+    selected,
+    open,
+    isOpen: samePull,
+    treeSlot,
+    setTreeSlot,
+  };
 }
 
 export type Github = ReturnType<typeof useGithub>;

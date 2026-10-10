@@ -123,10 +123,7 @@ export function Sidebar({
             Back to chat
           </SidebarNav>
         </div>
-        <SidebarScroll>
-          <SidebarSection>Files changed</SidebarSection>
-          {changesView.files}
-        </SidebarScroll>
+        <SidebarScroll>{changesView.files}</SidebarScroll>
       </SidebarFrame>
     );
   }

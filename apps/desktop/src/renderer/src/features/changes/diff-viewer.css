@@ -91,6 +91,13 @@
   color: var(--color-diff-delete-ink);
 }
 
+/* The unified view keeps a strip of the original editor down the left edge, at least 5px wide even with its line
+   numbers off, and the start of each old line showed through it as stray letters beside the numbers. Only its text
+   is hidden, so the removed lines' tint still runs to the edge. */
+.review-diff .monaco-diff-editor .editor.original .view-lines {
+  visibility: hidden;
+}
+
 /* Monaco's lightbulb on removed lines opens a "copy" menu; removed lines take comments instead. */
 /* Scoped by the margin too, to outrank Monaco's codicon rule, which loads after this file. */
 .review-diff .inline-deleted-margin-view-zone .lightbulb-glyph {

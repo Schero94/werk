@@ -7,8 +7,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-// Previews live in .rokura/previews/<thread>/<name>, three levels below the repository root.
-const desktop = path.resolve(here, "../../../apps/desktop");
+// Previews live in .rokura/previews/<thread>/<name>, four levels below the repository root.
+const desktop = path.resolve(here, "../../../../apps/desktop");
 // The plugins are the desktop app's dependencies, so they resolve from there.
 const require = createRequire(path.join(desktop, "package.json"));
 const load = async (name: string) => (await import(pathToFileURL(require.resolve(name)).href)).default;

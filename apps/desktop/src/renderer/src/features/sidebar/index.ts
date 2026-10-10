@@ -3,6 +3,7 @@ export {
   SidebarAction,
   SidebarLabel,
   SidebarMeta,
+  SidebarNav,
   SidebarRow,
   SidebarRowMain,
   SidebarScroll,

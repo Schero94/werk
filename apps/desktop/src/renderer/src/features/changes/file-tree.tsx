@@ -9,7 +9,8 @@ import {
   FolderIcon,
   MessageSquareIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
+import { SidebarSection } from "@/features/sidebar/sidebar-parts";
 import { cn } from "@/lib/utils";
 import type { FileChange } from "./file-changes";
 import type { ReviewComment } from "./review";
@@ -65,19 +66,32 @@ export function treeOrder(nodes: Node[]): FileChange[] {
   return nodes.flatMap((n) => (n.kind === "file" ? [n.change] : treeOrder(n.children)));
 }
 
-export function FileTree({
-  nodes,
-  statuses,
-  comments,
-  viewed,
-  onSelect,
-}: {
+type FileTreeProps = {
   nodes: Node[];
   comments: ReviewComment[];
   viewed: Set<string>;
   statuses: Map<string, FileStatus>;
   onSelect: (path: string) => void;
-}) {
+};
+
+/**
+ * The sidebar's list of changed files under a review, the same on the Code Review page and in a pull request: a
+ * "Files changed" heading with the count, and the files as a tree.
+ */
+export function ChangedFiles(props: FileTreeProps & { count: number }) {
+  const { count, ...tree } = props;
+  return (
+    <section>
+      <SidebarSection className="mb-2 flex items-center gap-1.5">
+        Files changed
+        <span className="tabular-nums text-muted-soft">{count}</span>
+      </SidebarSection>
+      <FileTree {...tree} />
+    </section>
+  );
+}
+
+export function FileTree({ nodes, statuses, comments, viewed, onSelect }: FileTreeProps) {
   const [closed, setClosed] = useState<Set<string>>(() => new Set());
   const toggle = (path: string) =>
     setClosed((prev) => {
@@ -98,14 +112,14 @@ export function FileTree({
               type="button"
               title={node.path}
               style={indent}
-              className="flex w-full cursor-pointer items-center gap-1 rounded-md py-0.5 pr-2 text-left text-[13px] text-muted-ink hover:bg-surface-card hover:text-ink"
+              className={cn(ROW, "gap-1.5 text-muted-ink hover:text-ink")}
               onClick={() => toggle(node.path)}
             >
               <Chevron size={14} className="shrink-0 text-muted-soft" />
               <FolderIcon size={14} strokeWidth={1.5} className="shrink-0 text-muted-soft" />
               <span className="min-w-0 flex-1 truncate">{node.name}</span>
             </button>
-            {open && <ul>{render(node.children, depth + 1)}</ul>}
+            {open && <List>{render(node.children, depth + 1)}</List>}
           </li>
         );
       }
@@ -119,11 +133,8 @@ export function FileTree({
             type="button"
             title={path}
             // Files line up with folder names, past the folder chevron.
-            style={{ paddingLeft: 8 + depth * INDENT + 18 }}
-            className={cn(
-              "flex w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 pr-2 text-left text-[13px] text-body-strong hover:bg-surface-card",
-              seen && "text-muted-ink",
-            )}
+            style={{ paddingLeft: 8 + depth * INDENT + 20 }}
+            className={cn(ROW, "gap-2 text-body-strong", seen && "text-muted-ink")}
             onClick={() => onSelect(path)}
           >
             <StatusIcon status={status} />
@@ -152,11 +163,19 @@ export function FileTree({
       );
     });
 
-  return <ul>{render(nodes, 0)}</ul>;
+  return <List>{render(nodes, 0)}</List>;
 }
 
+function List(props: ComponentProps<"ul">) {
+  return <ul className="flex flex-col gap-0.5 [&_ul]:mt-0.5" {...props} />;
+}
+
+/** A folder or file row: the height of the sidebar's other rows, so the tree reads as easily as the thread list. */
+const ROW =
+  "flex h-7 w-full cursor-pointer items-center rounded-(--radius-sm) pr-2 text-left text-[13px] transition-[background-color,color] duration-(--duration-fast) hover:bg-surface-card";
+
 /** Each level of folders indents this much. */
-const INDENT = 12;
+const INDENT = 14;
 
 const STATUS = {
   new: { Icon: FilePlusIcon, label: "Added", className: "text-success-ink" },
