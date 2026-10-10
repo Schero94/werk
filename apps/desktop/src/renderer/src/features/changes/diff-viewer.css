@@ -69,6 +69,28 @@
   color: var(--color-diff-delete-ink);
 }
 
+/* With line numbers there's one number column, as in most review tools: added lines show their number in the
+   insert ink and no "+", and removed lines, which have no new number, show the "−" where the number would be.
+   Monaco places each "−" with inline styles in the column after the numbers, hence the !important. */
+.review-diff-numbered .insert-sign {
+  visibility: hidden;
+}
+.review-diff-numbered .inline-deleted-margin-view-zone .delete-sign {
+  left: 0;
+  /* 18px is lineDecorationsWidth in EDITOR_OPTIONS. */
+  /* biome-ignore lint/complexity/noImportantStyles: see above */
+  right: 18px !important;
+  /* biome-ignore lint/complexity/noImportantStyles: see above */
+  width: auto !important;
+  padding-right: 0;
+}
+.review-diff .monaco-editor .line-numbers.review-number-insert {
+  color: var(--color-diff-insert-ink);
+}
+.review-diff .monaco-editor .line-numbers.review-number-delete {
+  color: var(--color-diff-delete-ink);
+}
+
 /* Monaco's lightbulb on removed lines opens a "copy" menu; removed lines take comments instead. */
 /* Scoped by the margin too, to outrank Monaco's codicon rule, which loads after this file. */
 .review-diff .inline-deleted-margin-view-zone .lightbulb-glyph {

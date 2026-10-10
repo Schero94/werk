@@ -107,7 +107,10 @@ export function DiffViewer(props: Props) {
           options: {
             isWholeLine: true,
             className: whole === "added" ? "review-line-insert" : "review-line-delete",
-            linesDecorationsClassName: whole === "added" ? "review-sign-insert" : "review-sign-delete",
+            // With numbers, their colour marks the lines, as in the diff; without, a +/− sign does.
+            ...(lineNumbers
+              ? { lineNumberClassName: whole === "added" ? "review-number-insert" : "review-number-delete" }
+              : { linesDecorationsClassName: whole === "added" ? "review-sign-insert" : "review-sign-delete" }),
           },
         },
       ]);
@@ -126,6 +129,25 @@ export function DiffViewer(props: Props) {
       diff.setModel({ original: originalModel, modified: modifiedModel });
       // In the unified view the modified editor shows everything, so it sets the height and takes comments.
       side = diff.getModifiedEditor();
+      if (lineNumbers) {
+        // The unified view keeps a sliver of the original editor to the left for its line numbers, which made two
+        // number columns. There's one instead: added and unchanged lines show their new number, added ones in the
+        // insert colour, and removed lines a "−" in its place (see the CSS).
+        diff.getOriginalEditor().updateOptions({ lineNumbers: "off", lineDecorationsWidth: 0 });
+        const added = side.createDecorationsCollection();
+        const shown = diff;
+        const markAdded = () =>
+          added.set(
+            (shown.getLineChanges() ?? [])
+              .filter((c) => c.modifiedEndLineNumber > 0)
+              .map((c) => ({
+                range: new monaco.Range(c.modifiedStartLineNumber, 1, c.modifiedEndLineNumber, 1),
+                options: { isWholeLine: true, lineNumberClassName: "review-number-insert" },
+              })),
+          );
+        diff.onDidUpdateDiff(markAdded);
+        markAdded();
+      }
     }
     const fit = () => {
       if (host.current) host.current.style.height = `${Math.max(side.getContentHeight(), 20)}px`;
@@ -414,7 +436,7 @@ export function DiffViewer(props: Props) {
 
   return (
     <div ref={frame} className="relative">
-      <div ref={host} className="review-diff w-full" />
+      <div ref={host} className={cn("review-diff w-full", lineNumbers && "review-diff-numbered")} />
       {removedPlus && (
         <button
           type="button"
