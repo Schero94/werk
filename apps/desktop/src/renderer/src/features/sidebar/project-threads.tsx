@@ -768,7 +768,7 @@ function NoticeCard({
         <span
           className={cn(
             "mt-px flex size-5 shrink-0 items-center justify-center rounded-full text-surface",
-            warn ? "bg-attention" : "bg-ink",
+            warn ? "bg-muted-ink" : "bg-ink",
           )}
         >
           {warn ? <AlertIcon size={12} /> : <CheckIcon size={12} />}

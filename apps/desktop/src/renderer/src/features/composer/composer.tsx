@@ -101,7 +101,8 @@ export function Composer({
           </div>
         )}
         <Textarea
-          className="field-sizing-fixed min-h-0 resize-none border-0 px-0 py-1 text-[14.5px]/[1.5] text-ink placeholder:text-muted-soft focus-visible:ring-0 disabled:bg-transparent md:text-[14.5px]/[calc(1.25/0.875)]"
+          // Grows with what's typed, from two lines up to about twelve (or 40% of the window), then scrolls.
+          className="field-sizing-content max-h-[min(40vh,calc(12lh+0.5rem))] min-h-[calc(2lh+0.5rem)] resize-none border-0 px-0 py-1 text-[14.5px]/[1.5] text-ink placeholder:text-muted-soft focus-visible:ring-0 disabled:bg-transparent md:text-[14.5px]/[calc(1.25/0.875)]"
           value={text}
           autoFocus={!docked}
           disabled={disabled}
