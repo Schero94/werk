@@ -131,6 +131,8 @@ export interface ThreadSummary {
   projectId: string;
   /** The worktree the thread works in, or null for the project's current branch. */
   worktreeId: string | null;
+  /** The branch the thread works on, once recorded. A thread whose branch isn't checked out anywhere waits for it. */
+  branch: string | null;
   title: string;
   createdAt: number;
   updatedAt: number;
@@ -205,10 +207,22 @@ export interface WorktreeStatus {
   current: BranchStatus;
   /** By worktree id. */
   worktrees: Record<string, BranchStatus>;
+  /** The worktree whose latest commit the project folder is showing, and how many commits it has made since; null
+   * while the folder is on a branch of its own. */
+  showing: { worktreeId: string; newCommits: number } | null;
 }
 
-/** What reverses a swap between the current branch and a worktree; swapping is its own inverse. */
-export type WorktreeUndo = { kind: "swap"; worktreeId: string };
+/**
+ * What the project folder shows: a branch checked out the usual way, or a worktree's branch at its latest commit. The
+ * worktree keeps its branch; the folder only shows the commit, detached, so nothing moves between folders.
+ */
+export type FolderTarget = { kind: "branch"; branch: string } | { kind: "worktree"; worktreeId: string };
+
+/** A branch the project folder can be set to: one no worktree has checked out. */
+export interface FolderBranch {
+  name: string;
+  isDefault: boolean;
+}
 
 /** What a merge needs before it can go ahead; the user agrees by running it again with these turned on. */
 export interface MergeBlocked {
@@ -231,7 +245,8 @@ export interface WorktreeResult {
   conflicts: string[];
   /** The worktree that was created or converted to, if any. */
   worktreeId: string | null;
-  undo: WorktreeUndo | null;
+  /** After the project folder changed, what it showed before, to switch back to. */
+  switchBack: FolderTarget | null;
 }
 
 /** A message in the conversation as the model receives it. Content is a string or a list of typed parts. */

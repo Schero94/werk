@@ -26,6 +26,11 @@ export type StoredProject = Omit<Project, "artifacts" | "worktrees"> & {
   artifacts: StoredArtifact[];
   /** Absent in projects saved before worktrees existed. */
   worktrees?: StoredWorktree[];
+  /** The worktree whose latest commit the project folder was set to show, and that commit; see `FolderTarget`. */
+  showing?: { worktreeId: string; commit: string };
+  /** The branch the project folder was on when last looked at, or null when detached; absent until then. A change
+   * from it that the app didn't make was made outside it, and the folder's threads follow it. */
+  folderBranch?: string | null;
 };
 
 export interface ThreadMeta {
@@ -188,12 +193,24 @@ export class WorkspaceStore {
     this.save();
   }
 
+  /** Notes what the project folder is on now, and the worktree it shows, if any; see `StoredProject`. */
+  setFolderState(projectId: string, folderBranch: string | null, showing?: StoredProject["showing"]): void {
+    this.refresh();
+    const project = this.project(projectId);
+    if (!project) return;
+    project.folderBranch = folderBranch;
+    if (showing) project.showing = showing;
+    else delete project.showing;
+    this.save();
+  }
+
   /** Forgets a worktree; its threads go to the current branch. */
   removeWorktree(projectId: string, worktreeId: string): void {
     this.refresh();
     const project = this.project(projectId);
     if (!project) return;
     project.worktrees = (project.worktrees ?? []).filter((w) => w.id !== worktreeId);
+    if (project.showing?.worktreeId === worktreeId) delete project.showing;
     for (const t of this.data.threads) {
       if (t.worktreeId !== worktreeId) continue;
       delete t.worktreeId;

@@ -10,6 +10,8 @@ import {
   checkout,
   currentBranch,
   defaultBranch,
+  detachAt,
+  findStash,
   git,
   headCommit,
   integrate,
@@ -77,30 +79,69 @@ export async function createWorktrees(
   }
 }
 
+/** What a project folder's uncommitted changes are stashed as while it is away from `branch`. */
+export const folderStash = (branch: string) => `rokura: project folder on ${branch}`;
+
+/** Where a repository's main checkout should go: a branch to check out, or a ref whose commit to show detached. */
+export type FolderMove = { root: string; branch: string } | { root: string; detach: string };
+
 /**
- * A worktree on each repository's default branch, for when it isn't checked out anywhere. The branch already exists, so
- * nothing new is cut, and undoing a failure removes the folders but never the branch.
+ * Points each repository's main checkout somewhere else, for "set the project folder's branch". Uncommitted changes stop
+ * it unless `stashChanges`; then they are stashed under the branch they were on, and a branch's stash comes back when
+ * the folder returns to it. Showing a worktree's commit detached leaves its branch where it is. A failure puts every
+ * repository back as it was, its changes included.
  */
-export async function defaultBranchWorktrees(roots: string[], dir: string): Promise<WorktreeRepo[]> {
-  const done: WorktreeRepo[] = [];
-  mkdirSync(dir, { recursive: true });
+export async function switchFolder(moves: FolderMove[], stashChanges: boolean): Promise<Report> {
+  const report: Report = { warnings: [], conflicts: [] };
+  const before = await Promise.all(
+    moves.map(async (m) => ({
+      branch: await currentBranch(m.root),
+      commit: await headCommit(m.root),
+      dirty: (await changedFiles(m.root)).length > 0,
+    })),
+  );
+  // Checked for every repository first, so a refusal leaves all of them alone.
+  const dirty = moves.filter((_, i) => before[i]!.dirty).map((m) => name(m.root));
+  if (dirty.length && !stashChanges) throw new Error(`${dirty.join(", ")} has uncommitted changes. Stash them first.`);
+
+  const done: { move: FolderMove; was: (typeof before)[number]; sha: string | null }[] = [];
   try {
-    const used = new Set<string>();
-    for (const root of roots) {
-      const branch = await defaultBranch(root);
-      if (!branch) throw new Error(`${name(root)} has no default branch to check out.`);
-      const elsewhere = (await listWorktrees(root)).find((w) => w.branch === branch);
-      if (elsewhere) throw new Error(`${branch} is already checked out in ${elsewhere.path}.`);
-      const path = join(dir, uniqueName(name(root), used));
-      await addWorktree(root, path, branch);
-      done.push({ repoRoot: root, path, branch, baseBranch: null, returnBranch: null });
+    for (const [i, move] of moves.entries()) {
+      const was = before[i]!;
+      const label = was.branch ? folderStash(was.branch) : `rokura: project folder at ${was.commit.slice(0, 8)}`;
+      const sha = was.dirty ? await stash(move.root, label) : null;
+      done.push({ move, was, sha });
+      if (sha && !was.branch) {
+        report.warnings.push(
+          `${name(move.root)}'s changes were made while showing a worktree, so they were kept in the stash list (git stash list).`,
+        );
+      }
+      if ("branch" in move) await git(move.root, ["checkout", move.branch, "--"]);
+      else await detachAt(move.root, move.detach);
     }
-    return done;
   } catch (err) {
-    for (const r of done) await removeWorktree(r.repoRoot, r.path).catch(() => undefined);
-    rmSync(dir, { recursive: true, force: true });
+    for (const { move, was, sha } of done.reverse()) {
+      await (was.branch ? git(move.root, ["checkout", was.branch, "--"]) : detachAt(move.root, was.commit)).catch(
+        () => undefined,
+      );
+      await restore(move.root, sha, "The project folder's changes", { warnings: [], conflicts: [] });
+    }
     throw err;
   }
+  // Back on a branch: whatever was stashed when the folder left it comes back.
+  for (const move of moves) {
+    if (!("branch" in move)) continue;
+    const sha = await findStash(move.root, folderStash(move.branch));
+    if (!sha) continue;
+    if (await stashApply(move.root, sha)) await stashDrop(move.root, sha);
+    else {
+      await undoStashApply(move.root, sha, await headCommit(move.root));
+      report.warnings.push(
+        `${move.branch}'s stashed changes in ${name(move.root)} clash with it now, so they were kept in the stash list (git stash list).`,
+      );
+    }
+  }
+  return report;
 }
 
 function uniqueName(base: string, used: Set<string>): string {
@@ -345,7 +386,9 @@ export async function removeWorktrees(
   }
   for (const r of repos) {
     await removeWorktree(r.repoRoot, r.path);
-    if (options.deleteBranch) {
+    // The default branch is never deleted: `-d` would allow it whenever it matches its upstream, e.g. for a worktree an
+    // older version of the app left holding it.
+    if (options.deleteBranch && r.branch !== (await defaultBranch(r.repoRoot))) {
       // -d refuses a branch that isn't merged, which is what keeps unlanded commits from being lost.
       await git(r.repoRoot, ["branch", "-d", r.branch]).catch(() =>
         report.warnings.push(`Branch ${r.branch} in ${name(r.repoRoot)} was kept: it has commits that aren't merged.`),
@@ -389,6 +432,8 @@ export async function conflictSummary(paths: string[]): Promise<Pick<BranchStatu
 /**
  * Trades places: each repository's main checkout takes the worktree's branch, and the worktree takes the branch the
  * main checkout was on. Uncommitted work stays with its branch. It is its own inverse, so doing it again swaps back.
+ * The base follows the branch too: the branch arriving in the worktree is based on the default branch, as it was in the
+ * main checkout, rather than inheriting the base of the branch that left.
  */
 export async function swapWorktrees(repos: WorktreeRepo[]): Promise<{ repos: WorktreeRepo[] } & Report> {
   const report: Report = { warnings: [], conflicts: [] };
@@ -400,8 +445,9 @@ export async function swapWorktrees(repos: WorktreeRepo[]): Promise<{ repos: Wor
       }
       const main = await currentBranch(r.repoRoot);
       if (!main) throw new Error(`${name(r.repoRoot)} isn't on a branch (detached HEAD), so it can't be swapped.`);
+      const base = await defaultBranch(r.repoRoot);
       await swapRepo(r, main, r.branch, report);
-      done.push({ was: r, now: { ...r, branch: main, baseBranch: r.baseBranch === main ? null : r.baseBranch } });
+      done.push({ was: r, now: { ...r, branch: main, baseBranch: base && base !== main ? base : null } });
     }
   } catch (err) {
     // The main checkout now has what the worktree had; swapping the same pair again puts each branch back.

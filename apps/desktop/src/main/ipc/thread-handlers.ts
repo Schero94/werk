@@ -8,9 +8,9 @@ import type { AttachmentInput } from "../../shared/inputs";
 import type { GitState } from "../../shared/types";
 import type { AppContext } from "../app-context";
 import { attachmentImage, attachmentPreview, saveAttachment } from "../attachments";
-import { reconcile } from "../branch-sync";
+import { gitRoots, reconcile } from "../branch-sync";
 import { forkThreadData } from "../fork";
-import { git, hasUpstream, isRepo } from "../git";
+import { currentBranch, git, hasUpstream, headCommit, isRepo } from "../git";
 import { locateFile } from "../locate-file";
 import {
   commitFiles,
@@ -53,12 +53,36 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
   const { settings, store } = ctx;
   /** Messages still getting ready to start a turn; a stop in that time cancels them before anything runs. */
   const starting = new Set<{ stopped: boolean }>();
+
+  /** A thread in the project folder works on its branch; while the folder is set to another, the thread waits for it. */
+  async function assertCheckedOut(threadId: string): Promise<void> {
+    const meta = store.thread(threadId);
+    const project = meta && store.project(meta.projectId);
+    if (!meta || !project || meta.worktreeId || !meta.branch) return;
+    const root = (await gitRoots(project))[0];
+    if (!root) return;
+    const branch = await currentBranch(root);
+    if (branch === meta.branch) return;
+    throw new Error(
+      `This thread works on ${meta.branch}, which the project folder isn't on. Set the folder's branch to ${meta.branch} to continue it.`,
+    );
+  }
+
   return {
-    newThread(projectId, worktreeId) {
+    async newThread(projectId, worktreeId) {
       const project = store.project(projectId);
       if (!project) throw new Error("Project not found.");
       if (worktreeId && !project.worktrees?.some((w) => w.id === worktreeId)) throw new Error("Worktree not found.");
-      ctx.activate(projectId, null, worktreeId ?? null);
+      // While the folder shows a worktree's commit there's no branch in it to work on, so the thread starts in that
+      // worktree, where its commits land on the branch.
+      let place = worktreeId ?? null;
+      const showing = project.showing;
+      if (!place && showing && project.worktrees?.some((w) => w.id === showing.worktreeId)) {
+        const root = (await gitRoots(project))[0];
+        const head = root && !(await currentBranch(root)) ? await headCommit(root).catch(() => null) : null;
+        if (head === showing.commit) place = showing.worktreeId;
+      }
+      ctx.activate(projectId, null, place);
     },
 
     openThread(id) {
@@ -150,6 +174,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         ).id;
       }
       if (ctx.threads.running(threadId)) throw new Error("The agent is still working.");
+      await assertCheckedOut(threadId);
       let saved: Attachment[];
       try {
         saved = saveAttachments(threadId, attachments);

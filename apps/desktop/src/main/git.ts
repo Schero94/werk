@@ -139,6 +139,34 @@ export async function stashDrop(cwd: string, sha: string): Promise<void> {
   if (index >= 0) await git(cwd, ["stash", "drop", `stash@{${index}}`]);
 }
 
+/** The newest stash whose message is `message`, as `stash` made it, or null. */
+export async function findStash(cwd: string, message: string): Promise<string | null> {
+  const list = await git(cwd, ["stash", "list", "--format=%H%x09%gs"]).catch(() => "");
+  for (const line of list.split("\n")) {
+    const [sha, subject] = line.split("\t");
+    // git prefixes the message with where it was made: "On <branch>: <message>".
+    if (sha && subject?.endsWith(`: ${message}`)) return sha;
+  }
+  return null;
+}
+
+/** Local branches, the most recently committed to first. */
+export async function localBranches(cwd: string, limit: number): Promise<string[]> {
+  const out = await git(cwd, [
+    "for-each-ref",
+    "--sort=-committerdate",
+    `--count=${limit}`,
+    "--format=%(refname:short)",
+    "refs/heads",
+  ]);
+  return out.split("\n").filter(Boolean);
+}
+
+/** Checks out `ref`'s commit without its branch, which may stay checked out in a worktree. */
+export async function detachAt(cwd: string, ref: string): Promise<void> {
+  await git(cwd, ["checkout", "--detach", ref, "--"]);
+}
+
 /** Checks out a branch, or detaches HEAD at the current commit when `branch` is null. */
 export async function checkout(cwd: string, branch: string | null): Promise<void> {
   await git(cwd, branch ? ["checkout", branch] : ["checkout", "--detach"]);

@@ -110,11 +110,19 @@ export const CreateWorktreeInput = z.strictObject({
 });
 export type CreateWorktreeInput = z.infer<typeof CreateWorktreeInput>;
 
-export const OpenDefaultBranchInput = z.strictObject({
-  /** Swap it into the main checkout afterwards, so the branch that was there moves to the new worktree. */
-  makeCurrent: z.boolean(),
+/** An existing branch, by name. Never starts with a dash, so git can't read it as an option. */
+const ExistingBranch = z.string().min(1).max(250).regex(/^[^-\s]\S*$/, "Not a branch name.");
+
+export const FolderTargetInput = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("branch"), branch: ExistingBranch }),
+  z.strictObject({ kind: z.literal("worktree"), worktreeId: Id }),
+]);
+
+export const SetFolderBranchInput = z.strictObject({
+  /** Stash the folder's uncommitted changes first; without it, uncommitted changes stop the switch. */
+  stash: z.boolean(),
 });
-export type OpenDefaultBranchInput = z.infer<typeof OpenDefaultBranchInput>;
+export type SetFolderBranchInput = z.infer<typeof SetFolderBranchInput>;
 
 export const MergeWorktreeInput = z.strictObject({
   /** Commit the worktree's uncommitted changes first. */

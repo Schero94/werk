@@ -58,6 +58,20 @@ export async function reconcile(ctx: AppContext, projectId: string): Promise<boo
   if (moving.has(projectId)) return false;
 
   let changed = false;
+  // The folder moved to another branch, and not through the app (which notes where it put the folder): a terminal, or
+  // an agent's `git checkout -b`. Its threads carry on there, so they go along, unless a worktree now has their branch.
+  // A switch made in the app leaves them on their branch, waiting for it to come back.
+  const last = project.folderBranch;
+  if (last !== main) {
+    const heldByWorktree = [...actual.values()].some((branches) => branches[0] === last);
+    if (last && main && !heldByWorktree) {
+      const follow = store.threads.filter((t) => t.projectId === projectId && !t.worktreeId && t.branch === last);
+      store.setThreadBranches(new Map(follow.map((t) => [t.id, main])));
+      if (follow.length) changed = true;
+    }
+    // On a branch again, the folder isn't showing a worktree any more.
+    store.setFolderState(projectId, main, main ? undefined : project.showing);
+  }
   const stored = (project.worktrees ?? []).map((w) => ({ id: w.id, branch: w.repos[0]?.branch ?? null }));
   const pins = branchesToRecord(
     store.threads.filter((t) => t.projectId === projectId),

@@ -175,6 +175,7 @@ export class AppContext {
         .map((t) => ({
           ...t,
           worktreeId: t.worktreeId ?? null,
+          branch: t.branch ?? null,
           status: this.threads.status(t.id),
           archivedAt: t.archivedAt ?? null,
           unread: t.unread ?? false,

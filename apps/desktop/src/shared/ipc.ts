@@ -17,12 +17,12 @@ import {
   CreateWorktreeInput,
   CredentialInput,
   CredentialUpdate,
+  FolderTargetInput,
   Id,
   MergeCurrentInput,
   MergeWorktreeInput,
   MessageInput,
   ModelUpdate,
-  OpenDefaultBranchInput,
   Place,
   ProjectInput,
   PullFileRef,
@@ -31,6 +31,7 @@ import {
   RemoveWorktreeInput,
   RepoName,
   ResolveConflictInput,
+  SetFolderBranchInput,
   SettingsUpdate,
   SharedChoice,
   SyncInput,
@@ -43,6 +44,7 @@ import type {
   CatalogProviderSummary,
   ConflictState,
   FileDiff,
+  FolderBranch,
   GitState,
   PlaceTabs,
   ProviderSummary,
@@ -157,16 +159,16 @@ export const invokes = {
   getWorktreeStatus: returns<WorktreeStatus>()(z.tuple([Id])),
   /** A worktree on a new branch, with a blank thread open in it. Uncommitted work stays where it is. */
   createWorktree: returns<WorktreeResult>()(z.tuple([Id, CreateWorktreeInput])),
+  /** The branches the project folder can be set to: the default first, then the most recently committed to. */
+  listFolderBranches: returns<FolderBranch[]>()(z.tuple([Id])),
   /**
-   * Checks out the default branch, when nothing has it, in a new worktree; with `makeCurrent` the worktree then swaps
-   * with the main checkout, so the default branch becomes the current branch and the previous one moves to the worktree.
+   * Sets what the project folder shows: a branch, checked out the usual way, or a worktree's latest commit, which leaves
+   * the branch in its worktree. Uncommitted changes stop it unless `stash`; they are stashed with the branch they were
+   * on and put back when the folder returns to it.
    */
-  openDefaultBranch: returns<WorktreeResult>()(z.tuple([Id, OpenDefaultBranchInput])),
-  /**
-   * Trades the current branch and a worktree's branch: the main checkout gets the worktree's, e.g. to run the app from
-   * it, and the worktree gets the main checkout's. Threads follow their branch. Doing it again swaps back.
-   */
-  swapWorktree: returns<WorktreeResult>()(z.tuple([Id, Id])),
+  setFolderBranch: returns<WorktreeResult>()(z.tuple([Id, FolderTargetInput, SetFolderBranchInput])),
+  /** Opens the project folder (null) or a worktree's folder in a terminal, or shows it in the file manager. */
+  openPlace: returns()(z.tuple([Place, z.enum(["terminal", "reveal"])])),
   /**
    * Brings a worktree's base branch into it. When uncommitted work clashes with the update, nothing changes and the
    * result is `blocked` until it is run again with `commit`.
