@@ -1,6 +1,5 @@
 import { describeAnswer, describeQuestions, type Question, type QuestionAnswer } from "@rokura/protocol";
-import { CircleHelpIcon } from "lucide-react";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -496,79 +495,126 @@ function Mark({ number, selected, round }: { number?: number; selected: boolean;
   );
 }
 
-/** Answers longer than this, or over several lines, go under their question rather than beside it. */
-const INLINE_ANSWER_CHARS = 48;
-
 /**
  * Answered questions stay a card, settled and compact: one summary line, then a row per question with the same
- * markers as the form's rows, the answer at the end of the line, or under the question when it's long.
+ * markers as the form's rows and the answer at the end of the line. A row that doesn't fit expands to show it all.
  */
 function Answered({ questions, answers }: { questions: Question[]; answers: (QuestionAnswer | null)[] }) {
   const given = questions.map((q, i) => describeAnswer(q, answers[i]));
   const count = given.filter(Boolean).length;
   return (
     <ProposalFrame settled>
-      <div className="flex items-center gap-2 px-4 pt-3 pb-1">
-        <span
-          aria-hidden
-          className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-attention)_22%,var(--color-surface))] text-ink"
-        >
-          <CircleHelpIcon size={12} />
-        </span>
-        <span className="type-caption font-medium text-muted-ink [--text-caption-size:11px]">
-          {questions.length === 1
-            ? "You answered a question"
-            : `You answered ${count} of ${questions.length} questions`}
-        </span>
+      {/* Lined up with the row markers below. */}
+      <div className="px-4 pt-3 pb-1 type-caption font-medium text-muted-ink [--text-caption-size:11px]">
+        {questions.length === 1 ? "You answered a question" : `You answered ${count} of ${questions.length} questions`}
       </div>
       <ol className="flex flex-col px-2 pb-2">
-        {questions.map((q, i) => {
-          const answer = given[i];
-          const long = !!answer && (answer.length > INLINE_ANSWER_CHARS || answer.includes("\n"));
-          return (
-            <li
-              // biome-ignore lint/suspicious/noArrayIndexKey: the questions never change
-              key={i}
-              className={cn("flex min-w-0 gap-3 px-2 py-1.5", long ? "items-start" : "items-center")}
-            >
-              <span className={cn("inline-flex", long && "pt-px")}>
-                <StatusMarker number={i + 1} answered={!!answer} />
-              </span>
-              {long ? (
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <span className="type-small whitespace-pre-wrap text-muted-ink">{q.prompt}</span>
-                  <span className="rounded-(--radius-control) bg-surface-soft px-2.5 py-1.5 type-small whitespace-pre-wrap wrap-break-word text-ink">
-                    <span className="sr-only">You answered: </span>
-                    {answer}
-                  </span>
-                </div>
-              ) : (
-                <>
-                  <span className="min-w-0 flex-1 truncate type-small text-muted-ink" title={q.prompt}>
-                    {q.prompt}
-                  </span>
-                  <span
-                    className={cn(
-                      "max-w-[45%] shrink-0 truncate text-right type-small",
-                      answer ? "font-medium text-ink" : "text-muted-soft",
-                    )}
-                    title={answer ?? undefined}
-                  >
-                    {answer ? (
-                      <>
-                        <span className="sr-only">You answered: </span>
-                        {answer}
-                      </>
-                    ) : (
-                      "Skipped"
-                    )}
-                  </span>
-                </>
-              )}
-            </li>
-          );
-        })}
+        {questions.map((q, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the questions never change
+          <AnsweredRow key={i} number={i + 1} prompt={q.prompt} answer={given[i]?.trim() || null} />
+        ))}
       </ol>
     </ProposalFrame>
+  );
+}
+
+/**
+ * One answered question in one line: prompt, then answer. When either is cut off, or the answer runs over several
+ * lines, the row toggles open to show the whole prompt and the whole answer under it.
+ */
+function AnsweredRow({ number, prompt, answer }: { number: number; prompt: string; answer: string | null }) {
+  const [open, setOpen] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  const promptRef = useRef<HTMLSpanElement>(null);
+  const answerRef = useRef<HTMLSpanElement>(null);
+  const expandable = overflows || !!answer?.includes("\n");
+
+  // Measured only while closed: open, nothing is cut off, and the row must stay closable.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the spans remount when the row turns into a button
+  useLayoutEffect(() => {
+    if (open) return;
+    const els = [promptRef.current, answerRef.current].filter((el): el is HTMLSpanElement => !!el);
+    const check = () => setOverflows(els.some((el) => el.scrollWidth > el.clientWidth));
+    check();
+    const observer = new ResizeObserver(check);
+    for (const el of els) observer.observe(el);
+    return () => observer.disconnect();
+  }, [open, expandable]);
+
+  const line = (
+    <>
+      <StatusMarker number={number} answered={!!answer} />
+      <span
+        ref={promptRef}
+        className={cn("min-w-0 flex-1 type-small text-muted-ink", open ? "whitespace-pre-wrap" : "truncate")}
+      >
+        {prompt}
+      </span>
+      {!open && (
+        <span
+          ref={answerRef}
+          className={cn(
+            "max-w-[45%] shrink-0 truncate text-right type-small",
+            answer ? "font-medium text-ink" : "text-muted-soft",
+          )}
+        >
+          {answer ? (
+            <>
+              <span className="sr-only">You answered: </span>
+              {answer}
+            </>
+          ) : (
+            "Skipped"
+          )}
+        </span>
+      )}
+      {expandable && (
+        <ChevronRightIcon
+          size={12}
+          className={cn(
+            "shrink-0 text-muted-soft transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out)",
+            open
+              ? "ml-auto rotate-90 opacity-100"
+              : "opacity-0 group-hover/answer:opacity-100 group-focus-visible/answer:opacity-100",
+          )}
+        />
+      )}
+    </>
+  );
+  const row = cn("flex w-full min-w-0 gap-3 px-2 py-1.5 text-left", open ? "items-start" : "items-center");
+
+  return (
+    <li className="flex flex-col">
+      {expandable ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className={cn(
+            row,
+            "group/answer rounded-(--radius-control) outline-none transition-colors duration-(--duration-fast) hover:bg-surface-soft focus-visible:bg-surface-soft",
+          )}
+        >
+          {line}
+        </button>
+      ) : (
+        <div className={row}>{line}</div>
+      )}
+      {open && (
+        // Indented to line up with the prompt, past the marker.
+        <div className="pr-2 pb-1.5 pl-[38px]">
+          <div className="rounded-(--radius-control) bg-surface-soft px-2.5 py-1.5 type-small whitespace-pre-wrap wrap-break-word text-ink">
+            {answer ? (
+              <>
+                <span className="sr-only">You answered: </span>
+                {answer}
+              </>
+            ) : (
+              <span className="text-muted-soft">Skipped</span>
+            )}
+          </div>
+        </div>
+      )}
+    </li>
   );
 }
