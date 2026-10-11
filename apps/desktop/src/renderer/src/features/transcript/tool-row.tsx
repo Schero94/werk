@@ -71,7 +71,12 @@ export function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
         <FileExcerpt output={item.output} path={path} />
       ) : item.tool === "run_command" && commandInput(item.input) ? (
         <div className={RESULT_MARGIN}>
-          <CommandTerminal {...commandInput(item.input)!} output={item.output} running={item.status === "running"} />
+          <CommandTerminal
+            {...commandInput(item.input)!}
+            output={item.output}
+            running={item.status === "running"}
+            failed={item.status === "error"}
+          />
         </div>
       ) : item.tool === "list_files" && item.status === "ok" ? (
         <FileTree className={RESULT_MARGIN} output={item.output} />

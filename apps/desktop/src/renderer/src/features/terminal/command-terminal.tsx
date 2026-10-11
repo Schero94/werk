@@ -18,7 +18,13 @@ const RESET = "\x1b[0m";
 const HIDE_CURSOR = "\x1b[?25l";
 
 /** What the terminal shows: the prompt and command, what it printed, and how it ended once it has. */
-function screen(command: string, cwd: string | undefined, output: string, running: boolean): string {
+function screen(
+  command: string,
+  cwd: string | undefined,
+  output: string,
+  running: boolean,
+  failed: boolean | undefined,
+): string {
   const prompt = `${cwd ? `${CYAN}${cwd}${RESET} ` : ""}${GREEN}$${RESET} `;
   // A multi-line command continues on "> " lines, as a shell echoes it.
   let text = prompt + BOLD + command.replace(/\n/g, `${RESET}\n${DIM}>${RESET} ${BOLD}`) + RESET;
@@ -28,8 +34,7 @@ function screen(command: string, cwd: string | undefined, output: string, runnin
   if (body === "(no output)") text += `\n\n${DIM}(no output)${RESET}`;
   else if (body) text += `\n\n${body}`;
   if (match) {
-    const failed = match[2] !== "0";
-    text += `\n\n${failed ? RED : DIM}[${match[1]}]${RESET}`;
+    text += `\n\n${(failed ?? match[2] !== "0") ? RED : DIM}[${match[1]}]${RESET}`;
   }
   // No trailing newline: the hidden cursor stays on the last line, so the terminal's height ends there too.
   return text;
@@ -56,15 +61,18 @@ export function CommandTerminal({
   cwd,
   output,
   running,
+  failed,
 }: {
   command: string;
   cwd?: string;
   output: string;
   running: boolean;
+  /** Whether the call failed, which colours the status; by default any exit code but 0 counts. */
+  failed?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const state = useRef<{ t: Terminal; fit: FitAddon; written: string } | null>(null);
-  const text = useMemo(() => screen(command, cwd, output, running), [command, cwd, output, running]);
+  const text = useMemo(() => screen(command, cwd, output, running, failed), [command, cwd, output, running, failed]);
 
   useEffect(() => {
     const el = host.current!;
