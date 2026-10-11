@@ -69,7 +69,7 @@ test("skill lookups take an optional project id", () => {
 
 test("settings requests are validated, and the old settings calls share their inputs", () => {
   assert.doesNotThrow(() => parse("settings", { type: "settings.setPolicy", policy: "auto" }));
-  assert.throws(() => parse("settings", { type: "settings.setPolicy", policy: "yolo" }));
+  assert.throws(() => parse("settings", { type: "settings.setPolicy", policy: "anything-goes" }));
   assert.doesNotThrow(() =>
     parse("settings", { type: "settings.addCredential", credential: { name: "", providerId: "openai", apiKey: "k" } }),
   );

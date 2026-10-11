@@ -69,7 +69,7 @@ const Input = z.object({
     .optional()
     .describe("set_model, set_effort: a reasoning level the model offers, e.g. low, high or max."),
   policy: ApprovalPolicy.optional().describe(
-    "set_approval_policy: 'read-only' (never changes files), 'ask' (asks before every edit and command) or 'auto' (only asks for risky commands).",
+    "set_approval_policy: 'read-only' (never changes files), 'ask' (asks before every edit and command) 'auto' (only asks for risky commands) or 'yolo' (never asks, risky commands included).",
   ),
   name: z.string().optional().describe("add_model with model_id: its display name. set_key: a custom endpoint's name."),
   model_id: z

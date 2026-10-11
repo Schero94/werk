@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const ApprovalPolicy = z.enum(["read-only", "ask", "auto"]);
+export const ApprovalPolicy = z.enum(["read-only", "ask", "auto", "yolo"]);
 export type ApprovalPolicy = z.infer<typeof ApprovalPolicy>;
 
 /** How each approval policy is presented, from least to most the agent may do on its own. */
@@ -8,6 +8,7 @@ export const APPROVAL_POLICIES: Record<ApprovalPolicy, { label: string; detail: 
   "read-only": { label: "Read only", detail: "Can look at your files, never change them." },
   ask: { label: "Ask before changes", detail: "Every edit and command waits for your approval." },
   auto: { label: "Auto", detail: "Works on its own and only asks for risky commands." },
+  yolo: { label: "YOLO", detail: "Runs every edit and command without asking, risky ones included." },
 };
 
 /** What commands the agent runs may reach over the network. */

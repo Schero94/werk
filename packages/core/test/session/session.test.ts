@@ -283,6 +283,8 @@ test("command policy", () => {
   assert.equal(decideExec("auto", "sudo rm file"), "ask");
   assert.equal(decideExec("read-only", "npm install"), "deny");
   assert.equal(decideExec("read-only", "git diff"), "allow");
+  assert.equal(decideExec("yolo", "git push origin main"), "allow");
+  assert.equal(decideExec("yolo", "sudo rm file"), "allow");
 });
 
 test("commands the agent runs don't see model API keys", async () => {

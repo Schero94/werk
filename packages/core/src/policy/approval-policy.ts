@@ -9,7 +9,7 @@ const SAFE_COMMANDS = [
   /^git (status|diff|log|show|branch|rev-parse|ls-files|blame)(\s|$)/,
 ];
 
-// Always asked about, even under the "auto" policy.
+// Always asked about under the "auto" policy; only "yolo" runs them without asking.
 const DANGEROUS_COMMANDS = [
   /\brm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)\b/i,
   /\bsudo\b/,
@@ -26,6 +26,7 @@ const CHAINING = /[;&|><`$()]/;
 
 export function decideExec(policy: ApprovalPolicy, command: string): Decision {
   const cmd = command.trim();
+  if (policy === "yolo") return "allow";
   if (policy === "read-only") return isSafe(cmd) ? "allow" : "deny";
   if (DANGEROUS_COMMANDS.some((re) => re.test(cmd))) return "ask";
   if (policy === "auto") return "allow";
@@ -34,18 +35,19 @@ export function decideExec(policy: ApprovalPolicy, command: string): Decision {
 
 export function decideWrite(policy: ApprovalPolicy): Decision {
   if (policy === "read-only") return "deny";
-  return policy === "auto" ? "allow" : "ask";
+  return policy === "auto" || policy === "yolo" ? "allow" : "ask";
 }
 
 /** MCP tools can't be inspected, so only the server's own read-only hint lets them skip a question. */
 export function decideMcp(policy: ApprovalPolicy, readOnly: boolean): Decision {
   if (readOnly) return "allow";
   if (policy === "read-only") return "deny";
-  return policy === "auto" ? "allow" : "ask";
+  return policy === "auto" || policy === "yolo" ? "allow" : "ask";
 }
 
 /**
- * Changes to Rokura itself are always asked about, even under "auto": a server started with a command runs outside
+ * Changes to Rokura itself are always asked about, even under "auto" and "yolo" (the card is also where the user
+ * enters keys and signs in): a server started with a command runs outside
  * the sandbox. They don't touch the workspace, so "read-only" asks too rather than refusing.
  */
 export function decideApp(): Decision {
