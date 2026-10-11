@@ -55,12 +55,21 @@ const COLOR_HEX: Record<ProjectColor, string> = {
   blue: "#5e6ad2",
   purple: "#9b6ddb",
   pink: "#d6559b",
+  /** The soft pink of the Rokura bunny's tile. */
+  blush: "#f2a0b4",
   red: "#d9534f",
   orange: "#e0803a",
   yellow: "#d4a72c",
   green: "#3fa36b",
   teal: "#1f9fb5",
+  white: "#ffffff",
 };
+
+/** Colors too pale for white on top: a tile of one gets a dark glyph, and white also gets an outline. */
+const LIGHT_COLORS = new Set<ProjectColor>(["blush", "white"]);
+/** Dark glyph on a pale tile; the outline keeps a white tile or swatch visible on light surfaces. */
+const ON_LIGHT = "#2b2622";
+const HAIRLINE = "inset 0 0 0 1px rgb(0 0 0 / 0.14)";
 
 /** The icon set to pick from; ids are stored, so never rename one. */
 const GLYPHS: Record<string, LucideIcon | typeof StackIcon> = {
@@ -108,8 +117,12 @@ const GLYPHS: Record<string, LucideIcon | typeof StackIcon> = {
 
 const colorOf = (color: string | undefined) => COLOR_HEX[color as ProjectColor] ?? COLOR_HEX.gray;
 
+/** How much of a background tile the icon inside it fills. */
+const TILE_INSET = 0.72;
+
 /**
  * A project's icon: its picked glyph or emoji in its color, or the muted stack icon when none was picked.
+ * With `background`, it sits on a rounded tile of its color instead, the glyph drawn in white (dark on pale tiles).
  * `className` styles only the default icon, e.g. to brighten it for the active project.
  */
 export function ProjectGlyph({
@@ -122,6 +135,27 @@ export function ProjectGlyph({
   className?: string;
 }) {
   if (!icon) return <StackIcon size={size} className={cn("shrink-0", className)} />;
+  if (icon.background)
+    return (
+      <span
+        aria-hidden="true"
+        className="inline-flex shrink-0 items-center justify-center"
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size * 0.25,
+          backgroundColor: colorOf(icon.color),
+          boxShadow: icon.color === "white" ? HAIRLINE : undefined,
+        }}
+      >
+        <GlyphMark icon={icon} size={Math.round(size * TILE_INSET)} onTile />
+      </span>
+    );
+  return <GlyphMark icon={icon} size={size} />;
+}
+
+/** The image, glyph or emoji alone; on a tile, glyphs contrast with the tile so they read on the color. */
+function GlyphMark({ icon, size, onTile = false }: { icon: ProjectIcon; size: number; onTile?: boolean }) {
   if (icon.image)
     return (
       <img
@@ -134,7 +168,17 @@ export function ProjectGlyph({
       />
     );
   const Glyph = GLYPHS[icon.glyph];
-  if (Glyph) return <Glyph size={size} strokeWidth={2} className="shrink-0" style={{ color: colorOf(icon.color) }} />;
+  if (Glyph)
+    return (
+      <Glyph
+        size={size}
+        strokeWidth={onTile ? 2.25 : 2}
+        className="shrink-0"
+        style={{
+          color: !onTile ? colorOf(icon.color) : LIGHT_COLORS.has(icon.color) ? ON_LIGHT : "#ffffff",
+        }}
+      />
+    );
   return (
     <span
       aria-hidden="true"
@@ -205,6 +249,7 @@ export function ProjectIconPicker({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const color: ProjectColor = value?.color ?? "gray";
+  const background = value?.background ?? false;
 
   return (
     <Popover>
@@ -220,7 +265,7 @@ export function ProjectIconPicker({
           if (!file) return;
           setUploadError(null);
           iconImage(file)
-            .then((image) => onChange({ glyph: value?.glyph ?? "stack", color, image }))
+            .then((image) => onChange({ glyph: value?.glyph ?? "stack", color, image, background }))
             .catch((err: Error) => setUploadError(err.message));
         }}
       />
@@ -247,12 +292,30 @@ export function ProjectIconPicker({
               title={c[0]!.toUpperCase() + c.slice(1)}
               aria-label={`${c} color`}
               aria-pressed={color === c}
-              className="size-5 cursor-pointer rounded-full ring-offset-2 ring-offset-popover transition-[box-shadow,scale] duration-(--duration-fast) hover:scale-110 aria-pressed:ring-[1.5px]"
-              style={{ backgroundColor: COLOR_HEX[c], ["--tw-ring-color" as string]: COLOR_HEX[c] }}
+              className={cn(
+                "size-5 cursor-pointer rounded-full ring-offset-2 ring-offset-popover transition-[box-shadow,scale] duration-(--duration-fast) hover:scale-110 aria-pressed:ring-[1.5px]",
+                c === "white" && "border border-black/15",
+              )}
+              style={{
+                backgroundColor: COLOR_HEX[c],
+                ["--tw-ring-color" as string]: c === "white" ? COLOR_HEX.gray : COLOR_HEX[c],
+              }}
               onClick={() => onChange({ ...value, glyph: value?.glyph ?? "stack", color: c })}
             />
           ))}
         </div>
+
+        <label className="flex cursor-pointer items-center justify-between px-5 pb-4">
+          <span className="type-caption text-muted-ink">Background in the selected color</span>
+          <input
+            type="checkbox"
+            className="size-4 shrink-0 accent-(--color-ink)"
+            checked={background}
+            onChange={(e) =>
+              onChange({ ...value, glyph: value?.glyph ?? "stack", color, background: e.target.checked })
+            }
+          />
+        </label>
 
         <div className="grid grid-cols-8 gap-1.5 px-4 pb-4">
           {Object.entries(GLYPHS).map(([id, Glyph]) => {
@@ -268,7 +331,7 @@ export function ProjectIconPicker({
                   "flex size-8 cursor-pointer items-center justify-center rounded-(--radius-sm) text-muted-ink hover:bg-surface-card",
                   selected && "bg-surface-card",
                 )}
-                onClick={() => onChange({ glyph: id, color })}
+                onClick={() => onChange({ glyph: id, color, background })}
               >
                 <Glyph size={16} style={{ color: COLOR_HEX[color] }} />
               </button>
@@ -287,7 +350,7 @@ export function ProjectIconPicker({
               setEmoji(e.target.value);
               const picked = firstEmoji(e.target.value);
               if (picked) {
-                onChange({ glyph: picked, color });
+                onChange({ glyph: picked, color, background });
                 setEmoji("");
               }
             }}

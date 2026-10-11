@@ -56,7 +56,19 @@ export interface FolderArtifact extends ArtifactBase {
 export type Artifact = FolderArtifact;
 export type ArtifactKind = Artifact["kind"];
 
-export const PROJECT_COLORS = ["gray", "blue", "purple", "pink", "red", "orange", "yellow", "green", "teal"] as const;
+export const PROJECT_COLORS = [
+  "gray",
+  "blue",
+  "purple",
+  "pink",
+  "blush",
+  "red",
+  "orange",
+  "yellow",
+  "green",
+  "teal",
+  "white",
+] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
 
 /** An uploaded project icon is kept inline in workspace.json, so it stays small: about 150 KB once decoded. */
@@ -69,6 +81,8 @@ export interface ProjectIcon {
   color: ProjectColor;
   /** An uploaded image as a data URL (PNG, JPEG, WebP, GIF or SVG); shown instead of the glyph when set. */
   image?: string;
+  /** Draws the icon on a rounded tile filled with its color, like an app icon. */
+  background?: boolean;
 }
 
 /** One git repository's checkout inside a worktree. */

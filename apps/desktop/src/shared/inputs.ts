@@ -68,6 +68,7 @@ export const ProjectIconInput = z.strictObject({
     .max(MAX_PROJECT_IMAGE_CHARS)
     .regex(/^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+=*$/, "Not a supported image.")
     .optional(),
+  background: z.boolean().optional(),
 });
 
 export const ProjectInput = z.strictObject({
