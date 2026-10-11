@@ -37,6 +37,7 @@ export function TranscriptView({
   onAnswer,
   onDraft,
   previewHost,
+  previewSidebarHost,
 }: {
   /** The thread shown, whose saved previews load; absent hides them. */
   threadId?: string | null;
@@ -55,6 +56,8 @@ export function TranscriptView({
   onDraft?: (text: string) => void;
   /** Where a preview opens full size, e.g. over the main area; absent covers the window. */
   previewHost?: HTMLElement | null;
+  /** Where a full-size preview's versions and controls go, e.g. over the app's sidebar; absent keeps them in the view. */
+  previewSidebarHost?: HTMLElement | null;
 }) {
   const end = useRef<HTMLDivElement>(null);
   const following = useFollowEnd(end);
@@ -90,7 +93,13 @@ export function TranscriptView({
   }
 
   return (
-    <PreviewProvider threadId={threadId} items={items} onDraft={onDraft} host={previewHost}>
+    <PreviewProvider
+      threadId={threadId}
+      items={items}
+      onDraft={onDraft}
+      host={previewHost}
+      sidebarHost={previewSidebarHost}
+    >
       <ResumeContext.Provider value={running ? undefined : onResume}>
         <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
           {segments.map((seg) => (

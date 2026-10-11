@@ -1,6 +1,7 @@
 export { Sidebar } from "./sidebar";
 export {
   SidebarAction,
+  SidebarFrame,
   SidebarLabel,
   SidebarMeta,
   SidebarNav,
@@ -8,5 +9,6 @@ export {
   SidebarRowMain,
   SidebarScroll,
   SidebarSection,
+  SidebarTop,
 } from "./sidebar-parts";
 export { useSidebarOpen } from "./use-sidebar-open";

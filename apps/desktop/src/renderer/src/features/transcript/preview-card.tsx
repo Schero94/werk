@@ -14,7 +14,6 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CircleAlertIcon,
-  Columns2Icon,
   Maximize2Icon,
   SplitIcon,
   SquareIcon,
@@ -31,7 +30,10 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { SidebarFrame, SidebarNav, SidebarScroll, SidebarSection, SidebarTop } from "@/features/sidebar";
 import type { ToolItem } from "./group-items";
 import type { Item } from "./transcript-reducer";
 
@@ -70,6 +72,7 @@ export function PreviewProvider({
   items,
   onDraft,
   host,
+  sidebarHost,
   children,
 }: {
   /** The thread whose saved previews load; null hides the cards. */
@@ -79,6 +82,8 @@ export function PreviewProvider({
   onDraft?: (text: string) => void;
   /** Where the full-size view goes; absent covers the window. */
   host?: HTMLElement | null;
+  /** Where the full-size view's versions and controls go, over the app's sidebar; absent keeps them in the view. */
+  sidebarHost?: HTMLElement | null;
   children: ReactNode;
 }) {
   const [at, setAt] = useState<Open | null>(null);
@@ -120,6 +125,7 @@ export function PreviewProvider({
             onAt={setAt}
             onDraft={onDraft}
             onClose={() => setAt(null)}
+            sidebarHost={sidebarHost ?? null}
             className={host ? "absolute inset-0" : "fixed inset-0"}
           />,
           host ?? document.body,
@@ -163,12 +169,16 @@ function choiceText(page: PreviewPage, it: Iteration, iterations: number): strin
   return `Let's go with "${page.label}" from "${it.title}"${iterations > 1 ? ` (v${it.n})` : ""}.`;
 }
 
+/** How tall a page's thumbnail is in the transcript, when it has siblings and when it's the only one. */
+const THUMB_HEIGHT = 130;
+const THUMB_HEIGHT_ALONE = 200;
+
 /** A page as it first renders, captured once; a quiet placeholder while it's made or if it can't be. */
-function Thumb({ src, label, width }: { src: string; label: string; width?: number }) {
+function Thumb({ src, label, width, className }: { src: string; label: string; width?: number; className?: string }) {
   const [state, setState] = useState<"loading" | "ok" | "failed">("loading");
   return (
     <div
-      className="relative overflow-hidden rounded-[8px] border border-hairline-soft bg-surface"
+      className={cn("relative overflow-hidden rounded-[8px] border border-hairline-soft bg-surface", className)}
       style={{ aspectRatio: `${width ?? DESKTOP_WIDTH} / ${DESKTOP_HEIGHT}` }}
     >
       {state !== "ok" && (
@@ -237,8 +247,9 @@ export function PreviewCard({ call }: { call: ToolItem }) {
     );
 
   return (
-    <div className="rounded-[16px] border border-hairline bg-surface-card">
-      <div className="flex items-center gap-2 px-3.5 pt-2.5 pb-2">
+    // As wide as its thumbnails, not the whole transcript; the header doesn't widen it.
+    <div className="w-fit max-w-full min-w-72 rounded-[16px] border border-hairline bg-surface-card">
+      <div className="flex w-0 min-w-full items-center gap-2 px-3.5 pt-2.5 pb-2">
         <AppWindowIcon size={14} className="shrink-0 text-muted-ink" />
         <span className="min-w-0 truncate type-small font-medium text-ink">{it.title}</span>
         {iterations.length > 1 && (
@@ -251,7 +262,14 @@ export function PreviewCard({ call }: { call: ToolItem }) {
       </div>
       <div className="flex gap-2 overflow-x-auto px-2.5 pb-2.5">
         {it.pages.map((page, i) => (
-          <div key={page.file} className="group/page flex min-w-[120px] flex-1 flex-col gap-1.5">
+          <div
+            key={page.file}
+            className="group/page flex shrink-0 flex-col gap-1.5"
+            // Sized by height, so a narrow page stays a narrow card instead of a tall one.
+            style={{
+              width: (several ? THUMB_HEIGHT : THUMB_HEIGHT_ALONE) * ((page.width ?? DESKTOP_WIDTH) / DESKTOP_HEIGHT),
+            }}
+          >
             <button
               type="button"
               aria-label={`Open ${page.label} full size`}
@@ -356,12 +374,11 @@ function FitFrame({ src, page, interactive = true }: { src: string; page: Previe
   );
 }
 
-type Mode = "single" | "side" | "slider";
+type Mode = "single" | "compare";
 
 const MODES: { value: Mode; label: string; icon: ReactNode }[] = [
-  { value: "single", label: "Single", icon: <SquareIcon size={11} /> },
-  { value: "side", label: "Side by side", icon: <Columns2Icon size={11} /> },
-  { value: "slider", label: "Slider", icon: <SplitIcon size={11} /> },
+  { value: "single", label: "Single", icon: <SquareIcon size={12} /> },
+  { value: "compare", label: "Compare", icon: <SplitIcon size={12} /> },
 ];
 
 /** Two pages over each other, the base one revealed up to a handle the user drags. */
@@ -418,8 +435,172 @@ function SliderCompare({
 }
 
 /**
- * One page of a group full size, over the main area. Pages of the open iteration flip with the arrow keys or 1–9,
- * compare side by side or with a slider, and a filmstrip along the bottom reaches every iteration.
+ * The full-size view's side panel, laid out like the app's settings navigation: how to view the pages, then every
+ * iteration's pages as thumbnails, newest first, and the Choose button for the one shown.
+ */
+function PreviewPanel({
+  threadId,
+  iterations,
+  it,
+  index,
+  mode,
+  onMode,
+  baseIndex,
+  onBaseIndex,
+  onAt,
+  onDraft,
+  onClose,
+}: {
+  threadId: string;
+  iterations: Iteration[];
+  it: Iteration;
+  index: number;
+  mode: Mode;
+  onMode: (mode: Mode) => void;
+  baseIndex: number;
+  onBaseIndex: (index: number) => void;
+  onAt: (n: number, page: number) => void;
+  onDraft?: (text: string) => void;
+  onClose: () => void;
+}) {
+  const page = it.pages[index]!;
+  const several = it.pages.length > 1;
+  const comparing = several && mode === "compare";
+  return (
+    <>
+      <div className="shrink-0 px-2 pb-2">
+        <SidebarNav onClick={onClose}>
+          <ChevronLeftIcon size={14} />
+          Back to chat
+        </SidebarNav>
+      </div>
+      <SidebarScroll>
+        {several && (
+          <>
+            <SidebarSection>View</SidebarSection>
+            <div className="flex flex-col gap-2 px-1">
+              <div className="grid grid-cols-2 rounded-(--radius-sm) bg-surface-card p-0.5">
+                {MODES.map((m) => (
+                  <button
+                    key={m.value}
+                    type="button"
+                    aria-pressed={m.value === mode}
+                    onClick={() => onMode(m.value)}
+                    className={cn(
+                      "flex cursor-pointer items-center justify-center gap-1.5 rounded-[calc(var(--radius-sm)-2px)] type-small leading-7 transition-colors [&_svg]:text-current",
+                      m.value === mode
+                        ? "bg-surface font-medium text-ink shadow-(--shadow-sm)"
+                        : "text-muted-ink hover:text-ink",
+                    )}
+                  >
+                    {m.icon}
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              {comparing && (
+                <div className="flex flex-col gap-1">
+                  <span className="px-1 type-caption text-muted-ink">Against</span>
+                  <Select
+                    value={String(baseIndex)}
+                    onValueChange={(v) => v != null && onBaseIndex(Number(v))}
+                    items={it.pages.map((p, i) => ({ value: String(i), label: p.label }))}
+                  >
+                    <SelectTrigger size="sm" className="w-full bg-surface type-small" aria-label="Compare against">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {it.pages.map((p, i) => (
+                        <SelectItem key={p.file} value={String(i)}>
+                          {p.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {iterations.toReversed().map((x) => (
+          <section key={x.callId}>
+            <SidebarSection className="flex items-center gap-1.5">
+              {iterations.length > 1 ? (
+                <>
+                  <span className="shrink-0 text-ink">v{x.n}</span>
+                  {x.title !== it.title && <span className="min-w-0 truncate">{x.title}</span>}
+                </>
+              ) : (
+                "Versions"
+              )}
+            </SidebarSection>
+            <div className="flex flex-col gap-2 px-1">
+              {x.pages.map((p, i) => {
+                const active = x.n === it.n && i === index;
+                const base = comparing && x.n === it.n && i === baseIndex && !active;
+                return (
+                  <button
+                    key={p.file}
+                    type="button"
+                    aria-current={active}
+                    onClick={() => onAt(x.n, i)}
+                    className={cn(
+                      "group/thumb flex cursor-pointer flex-col gap-1.5 rounded-(--radius-sm) p-1.5 text-left transition-colors",
+                      active ? "bg-surface shadow-(--shadow-sm) ring-1 ring-hairline" : "hover:bg-surface-card",
+                    )}
+                  >
+                    <Thumb
+                      src={previewThumbUrl(threadId, x.callId, p)}
+                      label={p.label}
+                      width={p.width}
+                      className={cn("max-h-40", !active && "opacity-80 group-hover/thumb:opacity-100")}
+                    />
+                    <span className="flex items-center gap-1.5 px-0.5">
+                      <span
+                        className={cn(
+                          "min-w-0 flex-1 truncate type-small",
+                          active ? "font-medium text-ink" : "text-body-strong",
+                        )}
+                      >
+                        {p.label}
+                      </span>
+                      {base && (
+                        <span className="shrink-0 rounded-full bg-surface-card px-1.5 type-caption leading-5 text-muted-ink">
+                          Against
+                        </span>
+                      )}
+                      {x.n === it.n && several && i < 9 && (
+                        <kbd className="shrink-0 font-sans type-caption text-muted-soft">{i + 1}</kbd>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </SidebarScroll>
+      {several && onDraft && (
+        <div className="shrink-0 border-t border-hairline-soft p-3">
+          <Button
+            className="w-full cursor-pointer"
+            onClick={() => {
+              onDraft(choiceText(page, it, iterations.length));
+              onClose();
+            }}
+          >
+            <span className="truncate">Choose {page.label}</span>
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * One page of a group full size, over the main area. Pages of the open iteration flip with the arrow keys or 1–9 and
+ * compare with a slider; a side panel, over the app's sidebar when it's open, reaches every iteration.
  */
 function FullView({
   threadId,
@@ -428,6 +609,7 @@ function FullView({
   onAt,
   onDraft,
   onClose,
+  sidebarHost,
   className,
 }: {
   threadId: string;
@@ -436,6 +618,7 @@ function FullView({
   onAt: (at: Open) => void;
   onDraft?: (text: string) => void;
   onClose: () => void;
+  sidebarHost: HTMLElement | null;
   className: string;
 }) {
   const it = iterations.find((i) => i.n === at.n) ?? iterations.at(-1)!;
@@ -445,7 +628,7 @@ function FullView({
   const [mode, setMode] = useState<Mode>("single");
   const [baseIndex, setBaseIndex] = useState(0);
   const basePage = it.pages[Math.min(baseIndex, it.pages.length - 1)]!;
-  const comparing = several && mode !== "single";
+  const comparing = several && mode === "compare";
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => root.current?.focus(), []);
 
@@ -453,7 +636,8 @@ function FullView({
   const go = (page: number) => onAt({ group: at.group, n: it.n, page });
   const flip = (d: number) => go((index + d + it.pages.length) % it.pages.length);
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.target instanceof HTMLSelectElement) return;
+    // Keys in the panel's picker are its own, even through the portal.
+    if (e.target instanceof Element && e.target.closest('[role="listbox"],[role="option"],[role="combobox"]')) return;
     if (e.key === "Escape") onClose();
     else if (e.key === "ArrowRight" && several) flip(1);
     else if (e.key === "ArrowLeft" && several) flip(-1);
@@ -462,6 +646,22 @@ function FullView({
     e.preventDefault();
   };
 
+  const panel = (
+    <PreviewPanel
+      threadId={threadId}
+      iterations={iterations}
+      it={it}
+      index={index}
+      mode={mode}
+      onMode={setMode}
+      baseIndex={Math.min(baseIndex, it.pages.length - 1)}
+      onBaseIndex={setBaseIndex}
+      onAt={(n, page) => onAt({ group: at.group, n, page })}
+      onDraft={onDraft}
+      onClose={onClose}
+    />
+  );
+
   return (
     <div
       ref={root}
@@ -469,146 +669,64 @@ function FullView({
       role="dialog"
       aria-label={it.title}
       onKeyDown={onKeyDown}
-      className={cn("z-40 flex animate-in flex-col bg-surface-soft outline-none duration-150 fade-in-0", className)}
+      className={cn("z-40 flex animate-in bg-surface-soft outline-none duration-150 fade-in-0", className)}
     >
-      <div className="flex items-center gap-3 px-4 py-2">
-        <AppWindowIcon size={14} className="shrink-0 text-muted-ink" />
-        <span className="min-w-0 truncate type-small font-medium text-ink">{it.title}</span>
-        <span className="shrink-0 type-caption text-muted-ink">
-          {iterations.length > 1 && `v${it.n}`}
-          {iterations.length > 1 && several && " · "}
-          {several && page.label}
-        </span>
-        <span className="flex-1" />
-        {several && (
-          <div className="flex shrink-0 rounded-full bg-surface-card p-0.5">
-            {MODES.map((m) => (
-              <button
-                key={m.value}
-                type="button"
-                aria-pressed={m.value === mode}
-                onClick={() => setMode(m.value)}
-                className={cn(
-                  "flex cursor-pointer items-center gap-1 rounded-full px-2.5 type-caption leading-6 transition-colors",
-                  m.value === mode
-                    ? "bg-surface font-medium text-ink shadow-(--shadow-sm)"
-                    : "text-muted-ink hover:text-ink",
-                )}
-              >
-                {m.icon}
-                {m.label}
-              </button>
-            ))}
-          </div>
-        )}
-        {comparing && (
-          <label className="flex shrink-0 items-center gap-1 type-caption text-muted-ink">
-            against
-            <select
-              value={baseIndex}
-              onChange={(e) => setBaseIndex(Number(e.target.value))}
-              className="cursor-pointer rounded-full border border-hairline-soft bg-surface px-1.5 leading-6 text-ink"
-            >
-              {it.pages.map((p, i) => (
-                <option key={p.file} value={i}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {several && onDraft && (
-          <button
-            type="button"
-            className={pillClass}
-            onClick={() => {
-              onDraft(choiceText(page, it, iterations.length));
-              onClose();
-            }}
-          >
-            Choose {page.label}
-          </button>
-        )}
-        <IconButton label="Close" onClick={onClose} className="size-7">
-          <XIcon size={15} />
-        </IconButton>
-      </div>
-
-      <div className="relative min-h-0 flex-1 px-10 pt-1 pb-4">
-        {several && mode === "single" && (
-          <>
-            <IconButton
-              label="Previous version"
-              onClick={() => flip(-1)}
-              className="absolute top-1/2 left-1.5 z-10 size-7 -translate-y-1/2 bg-surface shadow-(--shadow-md)"
-            >
-              <ChevronLeftIcon size={16} />
-            </IconButton>
-            <IconButton
-              label="Next version"
-              onClick={() => flip(1)}
-              className="absolute top-1/2 right-1.5 z-10 size-7 -translate-y-1/2 bg-surface shadow-(--shadow-md)"
-            >
-              <ChevronRightIcon size={16} />
-            </IconButton>
-          </>
-        )}
-        {comparing && mode === "side" ? (
-          <div className="grid size-full grid-cols-2 gap-3">
-            {[
-              { side: "base", p: basePage },
-              { side: "shown", p: page },
-            ].map(({ side, p }) => (
-              <div key={`${side}-${p.file}`} className="flex min-h-0 flex-col gap-1.5">
-                <span className="px-1 type-caption text-muted-ink">{p.label}</span>
-                <div className="min-h-0 flex-1">
-                  <FitFrame {...frame(p)} />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : comparing && mode === "slider" ? (
-          <SliderCompare key={`${basePage.file}-${page.file}`} shown={frame(page)} base={frame(basePage)} />
-        ) : (
-          <FitFrame key={`${it.callId}-${page.file}`} {...frame(page)} />
-        )}
-      </div>
-
-      {(several || iterations.length > 1) && (
-        <div className="flex shrink-0 items-end gap-4 overflow-x-auto border-t border-hairline-soft bg-surface px-4 py-2.5">
-          {iterations.map((x) => (
-            <div key={x.callId} className="flex shrink-0 flex-col gap-1">
-              {iterations.length > 1 && <span className="type-caption text-muted-ink">v{x.n}</span>}
-              <div className="flex gap-1.5">
-                {x.pages.map((p, i) => {
-                  const active = x.n === it.n && i === index;
-                  return (
-                    <Tooltip key={p.file}>
-                      <TooltipTrigger
-                        render={
-                          <button
-                            type="button"
-                            aria-label={p.label}
-                            aria-current={active}
-                            onClick={() => onAt({ group: at.group, n: x.n, page: i })}
-                            className={cn(
-                              "w-28 cursor-pointer rounded-[8px] border-2 transition-[border-color,opacity]",
-                              active ? "border-ink" : "border-transparent opacity-70 hover:opacity-100",
-                            )}
-                          />
-                        }
-                      >
-                        <Thumb src={previewThumbUrl(threadId, x.callId, p)} label={p.label} width={p.width} />
-                      </TooltipTrigger>
-                      <TooltipContent>{p.label}</TooltipContent>
-                    </Tooltip>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
+      {/* One page with no other iterations has nothing to pick or compare: the app's sidebar stays as it was. */}
+      {!several && iterations.length === 1 ? null : sidebarHost ? (
+        createPortal(
+          <SidebarFrame className="animate-in duration-150 fade-in-0">
+            <SidebarTop />
+            {panel}
+          </SidebarFrame>,
+          sidebarHost,
+        )
+      ) : (
+        // The app's sidebar is hidden: the panel takes the view's left edge instead.
+        <aside className="flex w-[248px] shrink-0 flex-col border-r border-hairline-soft pt-3 [background:var(--color-canvas)]">
+          {panel}
+        </aside>
       )}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center gap-3 px-4 py-2">
+          <AppWindowIcon size={14} className="shrink-0 text-muted-ink" />
+          <span className="min-w-0 truncate type-small font-medium text-ink">{it.title}</span>
+          <span className="shrink-0 type-caption text-muted-ink">
+            {iterations.length > 1 && `v${it.n}`}
+            {iterations.length > 1 && several && " · "}
+            {several && page.label}
+          </span>
+          <span className="flex-1" />
+          <IconButton label="Close" onClick={onClose} className="size-7">
+            <XIcon size={15} />
+          </IconButton>
+        </div>
+
+        <div className="relative min-h-0 flex-1 px-10 pt-1 pb-4">
+          {several && mode === "single" && (
+            <>
+              <IconButton
+                label="Previous version"
+                onClick={() => flip(-1)}
+                className="absolute top-1/2 left-1.5 z-10 size-7 -translate-y-1/2 bg-surface shadow-(--shadow-md)"
+              >
+                <ChevronLeftIcon size={16} />
+              </IconButton>
+              <IconButton
+                label="Next version"
+                onClick={() => flip(1)}
+                className="absolute top-1/2 right-1.5 z-10 size-7 -translate-y-1/2 bg-surface shadow-(--shadow-md)"
+              >
+                <ChevronRightIcon size={16} />
+              </IconButton>
+            </>
+          )}
+          {comparing ? (
+            <SliderCompare key={`${basePage.file}-${page.file}`} shown={frame(page)} base={frame(basePage)} />
+          ) : (
+            <FitFrame key={`${it.callId}-${page.file}`} {...frame(page)} />
+          )}
+        </div>
+      </div>
     </div>
   );
 }

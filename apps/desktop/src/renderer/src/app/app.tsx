@@ -76,6 +76,7 @@ export function App() {
   const [pageRef, pageFade] = useScrollFade<HTMLElement>();
   // Previews open full size over the main area, transcript and composer both.
   const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null);
+  const [previewSidebarHost, setPreviewSidebarHost] = useState<HTMLDivElement | null>(null);
   /** The checkout (by `placeKey`) whose conflicts page is open; it shows while that checkout is the one in view. */
   const [conflictsFor, setConflictsFor] = useState<string | null>(null);
   const [showChanges, setShowChangesState] = useState(() => localStorage.getItem(CHANGES_KEY) === "1");
@@ -512,7 +513,7 @@ export function App() {
         {/* Stays mounted so it can slide; inert keeps the hidden sidebar out of tab order. The shell animates its
           width while the sidebar keeps its own, so content slides out instead of reflowing. */}
         <div
-          className="mb-2 w-[264px] shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0 group-data-[sidebar=hidden]/app:shadow-none"
+          className="relative mb-2 w-[264px] shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0 group-data-[sidebar=hidden]/app:shadow-none"
           inert={!sidebarOpen}
         >
           <Sidebar
@@ -577,6 +578,8 @@ export function App() {
                 : null
             }
           />
+          {/* A full-size preview puts its versions and controls here, over the sidebar. */}
+          <div ref={setPreviewSidebarHost} className="absolute inset-0 z-10 empty:hidden" />
         </div>
 
         {/* The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome]. With the
@@ -709,6 +712,7 @@ export function App() {
                       onAnswer={answer}
                       onDraft={draft}
                       previewHost={previewHost}
+                      previewSidebarHost={sidebarOpen ? previewSidebarHost : null}
                     />
                   </McpIconsContext.Provider>
                 )}

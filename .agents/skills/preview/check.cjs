@@ -9,7 +9,7 @@ const { extname, join } = require("node:path");
 
 const [root, page = "index.html"] = process.argv.slice(process.argv.findIndex((a) => a.endsWith("check.cjs")) + 1);
 const SCHEME = "rokura-preview";
-const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".ttf": "font/ttf" };
+const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".ttf": "font/ttf", ".svg": "image/svg+xml", ".png": "image/png" };
 const CSP = `default-src ${SCHEME}: data: blob: 'unsafe-inline' 'unsafe-eval'`;
 const DIAG = `<script>
   for (const name of ["localStorage", "sessionStorage"]) {
