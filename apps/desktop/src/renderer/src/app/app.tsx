@@ -74,6 +74,8 @@ export function App() {
   const [editor, setEditor] = useProjectEditor();
   const [contextOpen, setContextOpen] = useState(false);
   const [pageRef, pageFade] = useScrollFade<HTMLElement>();
+  // Previews open full size over the main area, transcript and composer both.
+  const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null);
   /** The checkout (by `placeKey`) whose conflicts page is open; it shows while that checkout is the one in view. */
   const [conflictsFor, setConflictsFor] = useState<string | null>(null);
   const [showChanges, setShowChangesState] = useState(() => localStorage.getItem(CHANGES_KEY) === "1");
@@ -706,6 +708,7 @@ export function App() {
                       onResume={() => void send(RESUME_MESSAGE, [], { kind: "resume" })}
                       onAnswer={answer}
                       onDraft={draft}
+                      previewHost={previewHost}
                     />
                   </McpIconsContext.Provider>
                 )}
@@ -731,6 +734,8 @@ export function App() {
                 onRestart={(id) => void window.rokura.restartTab(place, id).catch((err: unknown) => console.error(err))}
               />
             )}
+
+            <div ref={setPreviewHost} className="absolute inset-0 z-40 empty:hidden" />
           </div>
         </div>
       </div>

@@ -5,7 +5,14 @@ import { type ExtraTools, fail, ok, toolFromDef } from "@rokura/core";
 import type { Mount } from "@rokura/sandbox";
 import { protocol } from "electron";
 import { z } from "zod";
-import { MAX_PREVIEW_PAGES, PREVIEW_SCHEME, previewKey, SHOW_PREVIEW } from "../shared/preview";
+import {
+  DESKTOP_WIDTH,
+  MAX_PREVIEW_PAGES,
+  PREVIEW_SCHEME,
+  previewKey,
+  SHOW_PREVIEW,
+  THUMB_PATH,
+} from "../shared/preview";
 import {
   CONTENT_TYPES,
   ensurePreviewsIgnored,
@@ -16,9 +23,17 @@ import {
   snapshotFolder,
   threadPreviewRoot,
 } from "./preview-files";
+import { pageThumbnail } from "./preview-thumbs";
 
 const schema = z.object({
   title: z.string().min(1).max(100).describe("Shown above the preview."),
+  group: z
+    .string()
+    .max(100)
+    .optional()
+    .describe(
+      "Names one exploration, e.g. 'app-structure'. Pass the same group when you show a new iteration of it; the chat keeps the newest and the user can flip back to earlier ones. Default: the title.",
+    ),
   dir: z
     .string()
     .describe("Workspace path of the folder you built the preview into, inside this thread's preview folder."),
@@ -33,7 +48,7 @@ const schema = z.object({
           .min(160)
           .max(1600)
           .optional()
-          .describe("A fixed width in pixels, e.g. a sidebar's; default: share the card's width."),
+          .describe("A fixed width in pixels, e.g. a sidebar's; default: laid out as a 1280x800 window."),
       }),
     )
     .min(1)
@@ -42,7 +57,7 @@ const schema = z.object({
     .describe("Several versions side by side, current first; the user can choose one. Default: dir's index.html."),
 });
 
-const DESCRIPTION = `Show a web page you built in the chat, live, for the user to try. Build it into a folder in this thread's preview folder first; this tool only shows it, in a sandbox without network access. Pass several pages to compare versions side by side.`;
+const DESCRIPTION = `Show a web page you built in the chat, for the user to open full size and try. Build it into a folder in this thread's preview folder first; this tool only shows it, in a sandbox without network access. Pass several pages to compare versions, and the same group to show a new iteration of an earlier preview.`;
 
 function section(folder: string): string {
   return `${SHOW_PREVIEW} shows a page you built in the chat, live, for the user to try. Use it when seeing or clicking through UI helps more than describing it: a UI you built or changed, or design options to compare. Don't use it for changes with no visible effect.
@@ -50,6 +65,7 @@ function section(folder: string): string {
 - Build with the project's own tools through run_command: its bundler and config, its CSS pipeline (Tailwind, Sass…), Storybook, or plain HTML for a quick mockup. Don't start the app or its dev server; build static files. Root-relative asset paths work.
 - Render the project's real components rather than redrawing them. Replace what they need from outside the UI (env vars, API calls, IPC, app globals, server data) with fake but realistic data in the preview's own code. The page can't reach the network.
 - To compare options, build one page per version, the current one first, and pass them as pages. The user can choose one, and their pick comes as a message.
+- When you revise a preview after feedback, show it again with the same group (it defaults to the title). It becomes the next iteration: the chat shows the newest, and the user can flip back to earlier ones.
 - First look for a preview skill in .agents/skills. If there's none, once a preview builds and looks right, save how you built it as one (.agents/skills/preview/SKILL.md with a name and description in its frontmatter, plus the scripts and setup code it uses) so later previews are quick. Tell the user you added it.`;
 }
 
@@ -201,6 +217,22 @@ export function handlePreviews(threadDir: (threadId: string) => string): void {
       path = decodeURIComponent(url.pathname);
     } catch {
       return new Response(null, { status: 400 });
+    }
+    if (path.startsWith(THUMB_PATH)) {
+      const page = join(root, normalize(path.slice(THUMB_PATH.length)));
+      if (!isInside(root, page) || !/\.html?$/i.test(page) || !existsSync(page))
+        return new Response(null, { status: 404 });
+      const width = Math.round(Math.min(1600, Math.max(160, Number(url.searchParams.get("w")) || DESKTOP_WIDTH)));
+      const rel = normalize(path.slice(THUMB_PATH.length)).replace(/^[/\\]+/, "");
+      const png = await pageThumbnail({
+        url: `${url.protocol}//${url.host}/${rel.split(/[/\\]/).map(encodeURIComponent).join("/")}`,
+        cache: join(`${root}.thumbs`, `${rel}.${width}.png`),
+        width,
+      });
+      if (!png) return new Response(null, { status: 404 });
+      return new Response(new Uint8Array(png), {
+        headers: { "content-type": "image/png", "cache-control": "no-cache" },
+      });
     }
     if (path.endsWith("/")) path += "index.html";
     const file = join(root, normalize(path));

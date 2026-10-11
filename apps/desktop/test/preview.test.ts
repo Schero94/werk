@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { mock, test } from "node:test";
 import type { CoreEvent } from "@rokura/protocol";
-import { previewKey, previewPages, previewUrl, SHOW_PREVIEW } from "../src/shared/preview.ts";
+import { previewKey, previewPages, previewThumbUrl, previewUrl, SHOW_PREVIEW } from "../src/shared/preview.ts";
 
 // The protocol handler is captured, so the tests can ask it for files the way a preview frame would.
 let handler: ((req: Request) => Promise<Response>) | undefined;
@@ -68,12 +68,18 @@ test("preview keys are stable lowercase hex, so they survive as hosts", () => {
 test("previewPages falls back to index.html under the title", () => {
   assert.deepEqual(previewPages({ title: "Sidebar" }), {
     title: "Sidebar",
+    group: "Sidebar",
     pages: [{ file: "index.html", label: "Sidebar" }],
   });
   assert.deepEqual(
     previewPages({ title: "X", pages: [{ file: "a.html", label: "A", width: 264 }, { nope: 1 }] }).pages,
     [{ file: "a.html", label: "A", width: 264 }],
   );
+});
+
+test("previewPages groups iterations by their group, or else their title", () => {
+  assert.equal(previewPages({ title: "Sidebar v2", group: " sidebar " }).group, "sidebar");
+  assert.equal(previewPages({ title: "Sidebar", group: "  " }).group, "Sidebar");
 });
 
 test("loading the tool keeps the previews folder out of git", async () => {
@@ -117,6 +123,19 @@ test("a preview is copied to the thread's data and served from its own host", as
 
   assert.equal((await get(`${host}/%2e%2e/%2e%2e/${THREAD}.json`)).status, 404);
   assert.equal((await get(`rokura-preview://not-a-thread.${previewKey("x")}/now.html`)).status, 404);
+
+  // A thumbnail already made is served from beside the snapshot, without capturing the page again.
+  const thumbs = path.join(data, THREAD, "previews", `${previewKey("toolu_01AbC")}.thumbs`);
+  mkdirSync(thumbs, { recursive: true });
+  writeFileSync(path.join(thumbs, "now.html.1280.png"), "png");
+  const thumb = await get(previewThumbUrl(THREAD, "toolu_01AbC", { file: "now.html", label: "Now" }));
+  assert.equal(thumb.status, 200);
+  assert.equal(thumb.headers.get("content-type"), "image/png");
+  assert.equal(await thumb.text(), "png");
+  // Only the preview's own pages have thumbnails.
+  assert.equal((await get(`${host}/__thumb__/assets/app.js`)).status, 404);
+  assert.equal((await get(`${host}/__thumb__/missing.html`)).status, 404);
+  assert.equal((await get(`${host}/__thumb__/%2e%2e/%2e%2e/${THREAD}.html`)).status, 404);
 });
 
 test("previews only come from the thread's own folder", async () => {
