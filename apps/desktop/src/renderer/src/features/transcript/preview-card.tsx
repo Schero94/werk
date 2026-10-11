@@ -11,6 +11,7 @@ import {
 import { cn } from "cn";
 import {
   AppWindowIcon,
+  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CircleAlertIcon,
@@ -30,7 +31,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SidebarFrame, SidebarNav, SidebarScroll, SidebarSection, SidebarTop } from "@/features/sidebar";
@@ -583,15 +583,19 @@ function PreviewPanel({
       </SidebarScroll>
       {several && onDraft && (
         <div className="shrink-0 border-t border-hairline-soft p-3">
-          <Button
-            className="w-full cursor-pointer"
+          {/* A quiet surface button: the highlighted thumbnail already says which version this is. */}
+          <button
+            type="button"
+            title={`Choose ${page.label}`}
             onClick={() => {
               onDraft(choiceText(page, it, iterations.length));
               onClose();
             }}
+            className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-(--radius-sm) border border-hairline-soft bg-surface type-small font-medium text-ink shadow-(--shadow-sm) transition-colors hover:bg-surface-card"
           >
-            <span className="truncate">Choose {page.label}</span>
-          </Button>
+            <CheckIcon size={13} className="shrink-0 text-muted-ink" />
+            <span className="truncate">Choose this version</span>
+          </button>
         </div>
       )}
     </>
