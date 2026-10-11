@@ -485,7 +485,9 @@ export function App() {
           onNewThread={newThread}
         />
       </WindowBar>
-      <div className="flex min-h-0 flex-1">
+      {/* Sidebar and page are one card on the floor: rounded on the outside, split only by the sidebar's hairline. Each
+        half has the card's edge shadow, clipped off on the side where they meet so the seam doesn't stack three lines. */}
+      <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
         <AppRail
           view={showSettings ? "settings" : showGithub ? "github" : "chat"}
           onChat={() => {
@@ -508,7 +510,7 @@ export function App() {
         {/* Stays mounted so it can slide; inert keeps the hidden sidebar out of tab order. The shell animates its
           width while the sidebar keeps its own, so content slides out instead of reflowing. */}
         <div
-          className="w-[264px] shrink-0 overflow-hidden transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0"
+          className="mb-2 w-[264px] shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0 group-data-[sidebar=hidden]/app:shadow-none"
           inert={!sidebarOpen}
         >
           <Sidebar
@@ -575,10 +577,11 @@ export function App() {
           />
         </div>
 
-        {/* The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome]. */}
+        {/* The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome]. With the
+          sidebar hidden the page is the whole card, so its left corners round too. */}
         <div
           data-chrome="main"
-          className="relative flex min-w-0 flex-1 flex-col [background:var(--color-surface-soft)]"
+          className="relative mr-2 mb-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] transition-[border-radius] duration-(--duration-sidebar) ease-(--ease-sidebar) [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]"
           {...(canAttach ? drop.handlers : {})}
         >
           {canAttach && drop.dragging && (

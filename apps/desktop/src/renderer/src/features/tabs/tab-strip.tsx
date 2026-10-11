@@ -16,8 +16,9 @@ const ICONS: Record<ToolTab["kind"], ReactNode> = {
 
 /** Looks like the title bar's breadcrumb items, so the tabs read as the last step of it. Not a window drag handle. */
 const TAB =
-  "group/tab inline-flex h-7 max-w-[260px] min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 type-small font-medium text-muted-ink transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) [-webkit-app-region:no-drag] hover:bg-surface-card hover:text-ink";
-const ACTIVE = "bg-surface-card text-ink";
+  "group/tab inline-flex h-7 max-w-[260px] min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 type-small font-medium text-muted-ink transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) [-webkit-app-region:no-drag] hover:bg-floor-hover hover:text-ink";
+// A white tile on the floor, like the current section in the rail.
+const ACTIVE = "bg-surface text-ink shadow-(--shadow-card-edge) hover:bg-surface";
 
 /**
  * The thread's tabs, in the title bar after the project name: the conversation first, then the checkout's tool tabs,
@@ -123,7 +124,7 @@ export function TabStrip({
               title="Close tab"
               aria-label={`Close ${t.title}`}
               className={cn(
-                "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink opacity-0 hover:bg-surface-strong hover:text-ink group-hover/tab:opacity-100 focus-visible:opacity-100",
+                "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink opacity-0 hover:bg-floor-hover hover:text-ink group-hover/tab:opacity-100 focus-visible:opacity-100",
                 activeId === t.id && "opacity-100",
               )}
               onClick={(e) => {

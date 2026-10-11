@@ -88,7 +88,7 @@ export function ChangesPage({
 
   return (
     <div className="min-h-full text-[14px] text-ink">
-      <div className={cn(TOOLBAR, "sticky top-0 z-30 flex min-w-0 items-center gap-3 bg-surface-soft px-4")}>
+      <div className={cn(TOOLBAR, "sticky top-0 z-30 flex min-w-0 items-center gap-3 bg-surface px-4")}>
         <span className="shrink-0 font-semibold whitespace-nowrap">Files changed</span>
         <span className="shrink-0 rounded-full bg-surface-card px-1.5 text-[12px] font-medium">{changes.length}</span>
         <span className="shrink-0 font-mono text-[12px] whitespace-nowrap">
@@ -225,10 +225,7 @@ function FileCard({
     >
       {/* The backing covers the card's own top edge in the page colour, and the header draws its rounded border on
           it, so the header looks the same at rest and stuck, with code scrolling under its corners. */}
-      <header
-        ref={header}
-        className={cn("sticky z-20 -mx-px -mt-px bg-surface-soft", BELOW_TOOLBAR, !open && "-mb-px")}
-      >
+      <header ref={header} className={cn("sticky z-20 -mx-px -mt-px bg-surface", BELOW_TOOLBAR, !open && "-mb-px")}>
         <div
           className={cn(
             "group/header flex h-11 items-center gap-2 rounded-t-(--radius-card) border border-hairline bg-surface px-2",

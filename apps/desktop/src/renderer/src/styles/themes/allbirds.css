@@ -17,6 +17,11 @@
   --color-surface-soft: #f5f4f1;
   --color-surface-card: #e0dacf;
   --color-surface-strong: #d5cec1;
+  --color-floor: #e0dacf;
+  --color-floor-hover: rgba(33, 33, 33, 0.05);
+  --color-selected: #d5cec1;
+  --color-on-selected: #212121;
+  --color-on-selected-muted: #5f5a52;
 
   /* Text */
   --color-ink: #212121;
@@ -205,4 +210,6 @@
   --shadow-md: 0 0 #0000;
   --shadow-lg: 0 0 #0000;
   --hover-lift: 0;
+  --shadow-card-edge: 0 0 0 1px #d5cec1;
+  --radius-frame: 8px;
 }

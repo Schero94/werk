@@ -59,7 +59,7 @@ export function Titlebar({
               type="button"
               className={cn(
                 BREADCRUMB_ITEM,
-                "cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink [-webkit-app-region:no-drag]",
+                "cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink [-webkit-app-region:no-drag]",
               )}
               onClick={onGithubHome}
               title="All pull requests"
@@ -101,7 +101,7 @@ export function Titlebar({
               type="button"
               className={cn(
                 BREADCRUMB_ITEM,
-                "cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink",
+                "cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink",
               )}
               onClick={onNewThread}
               title={project.artifacts.map(artifactDetail).join("\n")}

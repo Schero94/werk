@@ -17,6 +17,11 @@
   --color-surface-soft: #f6f5f2;
   --color-surface-card: #e6e4de;
   --color-surface-strong: #dbd9d2;
+  --color-floor: #e6e4de;
+  --color-floor-hover: rgba(35, 30, 21, 0.05);
+  --color-selected: #dbd9d2;
+  --color-on-selected: #231e15;
+  --color-on-selected-muted: #6b6457;
 
   /* Text: Cavern, then the ink ladder. Faint (#bcbab6) is a hairline, so muted-soft is a step darker. */
   --color-ink: #231e15;
@@ -203,6 +208,8 @@
   --shadow-md: 0 8px 24px rgba(35, 30, 21, 0.06);
   --shadow-lg: 0 24px 48px rgba(35, 30, 21, 0.12);
   --hover-lift: -2px;
+  --shadow-card-edge: 0 0 0 1px #dbd9d2;
+  --radius-frame: 10px;
 }
 
 /* One sheet of paper behind the sidebar and the page. Fixed attachment keeps the grain continuous. */

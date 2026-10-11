@@ -13,6 +13,10 @@
   --color-surface-soft: var(--color-surface-soft);
   --color-surface-card: var(--color-surface-card);
   --color-surface-strong: var(--color-surface-strong);
+  --color-floor: var(--color-floor);
+  --color-floor-hover: var(--color-floor-hover);
+  --color-selected: var(--color-selected);
+  --color-on-selected: var(--color-on-selected);
   --color-ink: var(--color-ink);
   --color-body-strong: var(--color-body-strong);
   --color-body: var(--color-body);
@@ -202,6 +206,24 @@
   line-height: var(--tw-leading, var(--text-badge-leading));
   letter-spacing: var(--tw-tracking, var(--tracking-badge));
   text-transform: var(--transform-badge);
+}
+
+/*
+ * The selected sidebar row's fill and text colours. It re-points the row's own tokens rather than recolouring each child, so
+ * the label, meta, status marks, row actions (and the fade behind them) and the rename field all follow.
+ */
+@utility selected {
+  --color-surface: var(--color-selected);
+  --color-surface-card: var(--color-selected);
+  --color-ink: var(--color-on-selected);
+  --color-body-strong: var(--color-on-selected);
+  --color-muted: var(--color-on-selected-muted);
+  --color-muted-soft: var(--color-on-selected-muted);
+  --color-hairline-soft: color-mix(in srgb, var(--color-on-selected) 16%, var(--color-selected));
+  --color-hairline-strong: var(--color-on-selected-muted);
+  --foreground: var(--color-on-selected);
+  --muted: color-mix(in srgb, var(--color-on-selected) 16%, var(--color-selected));
+  color: var(--color-on-selected);
 }
 
 /* macOS draws its window controls over the top-left corner of the window. */

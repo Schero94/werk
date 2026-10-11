@@ -32,11 +32,11 @@ export function WindowBar({
     // The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome].
     <header
       data-chrome="bar"
-      className="flex h-10 shrink-0 items-center gap-0.5 border-b border-hairline-soft pr-2 select-none [background:var(--color-canvas)] [-webkit-app-region:drag] [&_:is(button,input,[role=tab])]:[-webkit-app-region:no-drag]"
+      className="flex h-10 shrink-0 items-center gap-0.5 pr-2 select-none [background:var(--color-floor)] [-webkit-app-region:drag] [&_:is(button,input,[role=tab])]:[-webkit-app-region:no-drag]"
     >
-      {/* As wide as the rail and the sidebar together, so its right border continues the sidebar's. With the sidebar
+      {/* As wide as the rail and the sidebar together, so the breadcrumb lines up with the page. With the sidebar
           hidden it shrinks to fit its buttons, sliding along with the sidebar. */}
-      <div className="flex h-full w-[320px] shrink-0 items-center gap-0.5 overflow-hidden border-r border-hairline-soft pl-2 transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-[108px] darwin:pl-[84px] darwin:group-data-[sidebar=hidden]/app:w-[184px]">
+      <div className="flex h-full w-[320px] shrink-0 items-center gap-0.5 overflow-hidden pl-2 transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-[108px] darwin:pl-[84px] darwin:group-data-[sidebar=hidden]/app:w-[184px]">
         <BarButton
           onClick={onToggleSidebar}
           title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
@@ -62,6 +62,11 @@ export function WindowBar({
 
 function BarButton({ className, ...props }: ComponentProps<typeof Button>) {
   return (
-    <Button variant="ghost" size="icon-sm" className={cn("text-muted-ink hover:text-ink", className)} {...props} />
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className={cn("text-muted-ink hover:bg-floor-hover hover:text-ink", className)}
+      {...props}
+    />
   );
 }
