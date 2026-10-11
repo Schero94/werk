@@ -44,6 +44,7 @@ export const invokeChannels = {
   getWorktreeStatus: "worktree:status",
   createWorktree: "worktree:create",
   listFolderBranches: "worktree:folder-branches",
+  listBranches: "worktree:branches",
   setFolderBranch: "worktree:set-folder-branch",
   openPlace: "worktree:open-place",
   syncWorktree: "worktree:sync",

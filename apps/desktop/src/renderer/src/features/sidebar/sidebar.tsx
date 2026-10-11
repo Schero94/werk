@@ -64,6 +64,7 @@ export function Sidebar({
   usage,
   onOpenThread,
   onOpenConflicts,
+  onOpenTerminal,
 }: {
   workspace: Workspace;
   creatingProject: boolean;
@@ -95,6 +96,8 @@ export function Sidebar({
   onOpenThread?: () => void;
   /** Opens the page to resolve a checkout's conflicts by hand. */
   onOpenConflicts?: (place: { projectId: string; worktreeId: string | null }) => void;
+  /** Goes to a checkout (the project folder, or a worktree) and brings a terminal tab there to the front. */
+  onOpenTerminal?: (place: { projectId: string; worktreeId: string | null }) => void;
 }) {
   const [collapsed, setCollapsed] = useState(loadCollapsed);
   const toggle = (id: string) => {
@@ -302,6 +305,7 @@ export function Sidebar({
                 onEditProject={onEditProject}
                 onOpenThread={onOpenThread}
                 onOpenConflicts={onOpenConflicts}
+                onOpenTerminal={onOpenTerminal}
               />
             </section>
           );

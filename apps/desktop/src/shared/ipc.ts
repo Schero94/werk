@@ -41,6 +41,7 @@ import type {
   AgentStaging,
   AgentTranscript,
   AppSettings,
+  BranchChoice,
   CatalogProviderSummary,
   ConflictState,
   FileDiff,
@@ -157,8 +158,13 @@ export const invokes = {
   pushChanges: returns<GitState>()(z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)])),
   /** How the current branch and each worktree of a project stand: changes, and commits ahead of or behind the base. */
   getWorktreeStatus: returns<WorktreeStatus>()(z.tuple([Id])),
-  /** A worktree on a new branch, with a blank thread open in it. Uncommitted work stays where it is. */
+  /**
+   * A worktree on a new branch, or on an existing local or remote one, with a blank thread open in it. Uncommitted work
+   * stays where it is.
+   */
   createWorktree: returns<WorktreeResult>()(z.tuple([Id, CreateWorktreeInput])),
+  /** Local and remote branches whose name has the query in it, the most recently committed to first; a few dozen each. */
+  listBranches: returns<BranchChoice[]>()(z.tuple([Id, z.string().max(200)])),
   /** The branches the project folder can be set to: the default first, then the most recently committed to. */
   listFolderBranches: returns<FolderBranch[]>()(z.tuple([Id])),
   /**
@@ -167,8 +173,8 @@ export const invokes = {
    * on and put back when the folder returns to it.
    */
   setFolderBranch: returns<WorktreeResult>()(z.tuple([Id, FolderTargetInput, SetFolderBranchInput])),
-  /** Opens the project folder (null) or a worktree's folder in a terminal, or shows it in the file manager. */
-  openPlace: returns()(z.tuple([Place, z.enum(["terminal", "reveal"])])),
+  /** Shows the project folder (null) or a worktree's folder in the file manager. */
+  openPlace: returns()(z.tuple([Place, z.enum(["reveal"])])),
   /**
    * Brings a worktree's base branch into it. When uncommitted work clashes with the update, nothing changes and the
    * result is `blocked` until it is run again with `commit`.

@@ -1,16 +1,16 @@
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, shell } from "electron";
-import type { FolderTarget, WorktreeRepo, WorktreeResult, WorktreeStatus } from "../../shared/types";
+import type { BranchChoice, FolderTarget, WorktreeRepo, WorktreeResult, WorktreeStatus } from "../../shared/types";
 import type { AppContext } from "../app-context";
 import { sandboxMounts } from "../artifacts";
 import { gitRoots, moving, reconcile, rehomeThreads } from "../branch-sync";
 import * as conflicts from "../conflicts";
 import {
   aheadBehind,
+  allBranches,
   branchExists,
   changedFiles,
   currentBranch,
@@ -18,6 +18,8 @@ import {
   headCommit,
   listWorktrees,
   localBranches,
+  remoteNames,
+  splitRemoteRef,
   stash,
 } from "../git";
 import type { StoredProject } from "../stores/workspace-store";
@@ -28,6 +30,7 @@ type WorktreeHandlers = Pick<
   Handlers,
   | "getWorktreeStatus"
   | "createWorktree"
+  | "listBranches"
   | "listFolderBranches"
   | "setFolderBranch"
   | "openPlace"
@@ -360,17 +363,13 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       });
     },
 
-    async openPlace(place, action) {
+    async openPlace(place) {
       const p = project(place.projectId);
       const w = place.worktreeId ? worktree(p, place.worktreeId) : undefined;
       const dir = sandboxMounts(p.artifacts, w)[0]?.path;
       if (!dir || !existsSync(dir)) throw new Error("That folder doesn't exist any more.");
-      if (action === "reveal") {
-        const error = await shell.openPath(dir);
-        if (error) throw new Error(error);
-        return;
-      }
-      openTerminal(dir);
+      const error = await shell.openPath(dir);
+      if (error) throw new Error(error);
     },
 
     createWorktree(projectId, input) {
@@ -379,11 +378,47 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         const roots = await requireRoots(p);
         const id = randomUUID();
         const branch = input.branch ?? `rokura/${id.slice(0, 8)}`;
-        const repos = await wt.createWorktrees(roots, dirFor(projectId, id), branch, input.from);
+        const repos = input.existing
+          ? await wt.existingBranchWorktrees(roots, dirFor(projectId, id), input.existing)
+          : await wt.createWorktrees(roots, dirFor(projectId, id), branch, input.from);
         store.addWorktree(projectId, { id, origin: "created", createdAt: Date.now(), repos });
+        // Threads that were waiting for that branch carry on in its worktree.
+        changed(rehomeThreads(ctx, projectId, await currentBranch(roots[0]!)));
         ctx.activate(projectId, null, id);
-        return result(`Created a worktree on ${branch}.`, { worktreeId: id });
+        const on = repos[0]?.branch ?? branch;
+        const tracking = input.existing && on !== input.existing ? `, tracking ${input.existing}` : "";
+        return result(`Created a worktree on ${on}${tracking}.`, { worktreeId: id });
       });
+    },
+
+    async listBranches(projectId, query) {
+      const p = project(projectId);
+      const root = (await gitRoots(p))[0];
+      if (!root) return [];
+      const checkouts = await listWorktrees(root);
+      // git lists the main checkout first: its branch is the project folder's, the others are in worktrees.
+      const where = new Map(checkouts.map((w, i) => [w.branch, i === 0 ? "in project folder" : "has a worktree"]));
+      const main = await defaultBranch(root);
+      const all = await allBranches(root);
+      const locals = new Set(all.filter((b) => b.kind === "local").map((b) => b.name));
+      const remotes = await remoteNames(root);
+      const q = query.trim().toLowerCase();
+      const out: BranchChoice[] = [];
+      const counts = { local: 0, remote: 0 };
+      for (const b of all) {
+        if (q && !b.name.toLowerCase().includes(q)) continue;
+        if (counts[b.kind] >= 60) continue;
+        counts[b.kind]++;
+        let taken: string | null = null;
+        if (b.kind === "local") taken = where.get(b.name) ?? null;
+        else {
+          const local = splitRemoteRef(remotes, b.name)?.branch;
+          if (local && locals.has(local)) taken = "you have it locally";
+        }
+        out.push({ ...b, taken, isDefault: b.kind === "local" && b.name === main });
+      }
+      // The default branch leads the local ones, as the usual place to start from.
+      return out.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
     },
 
     syncWorktree(projectId, worktreeId, input) {
@@ -546,17 +581,4 @@ async function uncommitted(roots: string[]): Promise<number> {
   let n = 0;
   for (const root of roots) n += (await changedFiles(root).catch(() => [])).length;
   return n;
-}
-
-/** Opens the platform's terminal in `dir`. The folder is passed as the working directory, never in a command line. */
-function openTerminal(dir: string): void {
-  const [command, args] =
-    process.platform === "darwin"
-      ? ["open", ["-a", "Terminal", dir]]
-      : process.platform === "win32"
-        ? ["cmd.exe", ["/c", "start", "cmd.exe"]]
-        : ["x-terminal-emulator", []];
-  const child = spawn(command, args as string[], { cwd: dir, detached: true, stdio: "ignore" });
-  child.on("error", () => undefined);
-  child.unref();
 }

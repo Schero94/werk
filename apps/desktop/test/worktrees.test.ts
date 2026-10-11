@@ -9,6 +9,7 @@ import { currentBranch, git, listWorktrees } from "../src/main/git.ts";
 import {
   branchStatus,
   createWorktrees,
+  existingBranchWorktrees,
   removeWorktrees,
   swapWorktrees,
   switchFolder,
@@ -214,6 +215,39 @@ test("the project folder shows a worktree's commit without taking its branch, an
   assert.equal(await currentBranch(root), "main");
   assert.ok(existsSync(path.join(root, "wip.txt")), "main's changes come back with it");
   assert.equal(sh(root, "stash", "list"), "");
+});
+
+test("a worktree opens on an existing local branch, or on a remote one through a new tracking branch", async () => {
+  const { base, root, dir } = repo();
+  sh(root, "branch", "feat");
+  const [local] = await existingBranchWorktrees([root], dir("local"), "feat");
+  assert.equal(await currentBranch(local!.path), "feat");
+  assert.equal(local!.baseBranch, "main");
+
+  // A clone whose origin has a branch it hasn't checked out locally.
+  commit(root, "r.txt", "remote work\n");
+  sh(root, "branch", "release");
+  const clone = path.join(base, "clone");
+  execFileSync("git", ["clone", "-q", root, clone]);
+  const [remote] = await existingBranchWorktrees([clone], dir("remote"), "origin/release");
+  assert.equal(await currentBranch(remote!.path), "release");
+  assert.equal(sh(remote!.path, "rev-parse", "--abbrev-ref", "@{u}"), "origin/release");
+  assert.ok(existsSync(path.join(remote!.path, "r.txt")));
+
+  await assert.rejects(existingBranchWorktrees([clone], dir("again"), "origin/release"), /local release already/);
+  await assert.rejects(existingBranchWorktrees([clone], dir("none"), "nope"), /no branch called nope/);
+});
+
+test("a new worktree can be cut from a remote branch", async () => {
+  const { base, root, dir } = repo();
+  commit(root, "r.txt", "remote work\n");
+  sh(root, "branch", "release");
+  const clone = path.join(base, "clone");
+  execFileSync("git", ["clone", "-q", root, clone]);
+  const [r] = await createWorktrees([clone], dir("cut"), "fix", "origin/release");
+  assert.equal(await currentBranch(r!.path), "fix");
+  assert.equal(r!.baseBranch, "origin/release");
+  assert.ok(existsSync(path.join(r!.path, "r.txt")));
 });
 
 test("removing a worktree that holds the default branch keeps the branch", async () => {

@@ -55,6 +55,49 @@ export async function currentBranch(cwd: string): Promise<string | null> {
 export const branchExists = (cwd: string, branch: string) =>
   ok(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);
 
+/** A remote branch git knows about, as `origin/x`, from the last fetch. */
+export const remoteBranchExists = (cwd: string, ref: string) =>
+  ok(cwd, ["show-ref", "--verify", "--quiet", `refs/remotes/${ref}`]);
+
+/** The local branch a remote one would get, and its remote: `origin/feat/x` is `feat/x` on `origin`; null when the
+ * name starts with no remote this repository has. */
+export async function splitRemoteBranch(cwd: string, ref: string): Promise<{ remote: string; branch: string } | null> {
+  return splitRemoteRef(await remoteNames(cwd), ref);
+}
+
+export const remoteNames = async (cwd: string) =>
+  (await git(cwd, ["remote"]).catch(() => "")).split("\n").filter(Boolean);
+
+/** `splitRemoteBranch` with the remotes already read. */
+export function splitRemoteRef(remotes: string[], ref: string): { remote: string; branch: string } | null {
+  // The longest match first, as a remote's own name may have a slash in it.
+  const remote = [...remotes].sort((a, b) => b.length - a.length).find((r) => ref.startsWith(`${r}/`));
+  return remote ? { remote, branch: ref.slice(remote.length + 1) } : null;
+}
+
+/** Local and remote branches, the most recently committed to first, without the remotes' HEAD pointers. */
+export async function allBranches(
+  cwd: string,
+): Promise<{ name: string; kind: "local" | "remote"; committedAt: number }[]> {
+  const out = await git(cwd, [
+    "for-each-ref",
+    "--sort=-committerdate",
+    "--format=%(refname)%09%(committerdate:unix)",
+    "refs/heads",
+    "refs/remotes",
+  ]);
+  const branches: { name: string; kind: "local" | "remote"; committedAt: number }[] = [];
+  for (const line of out.split("\n")) {
+    const [ref, time] = line.split("\t");
+    if (!ref) continue;
+    const local = ref.startsWith("refs/heads/");
+    const name = ref.replace(/^refs\/(heads|remotes)\//, "");
+    if (!local && name.endsWith("/HEAD")) continue;
+    branches.push({ name, kind: local ? "local" : "remote", committedAt: Number(time) * 1000 });
+  }
+  return branches;
+}
+
 /** `main` or whatever the remote calls its default, else `main` or `master` if there is one, else null. */
 export async function defaultBranch(cwd: string): Promise<string | null> {
   try {
@@ -170,11 +213,6 @@ export async function detachAt(cwd: string, ref: string): Promise<void> {
 /** Checks out a branch, or detaches HEAD at the current commit when `branch` is null. */
 export async function checkout(cwd: string, branch: string | null): Promise<void> {
   await git(cwd, branch ? ["checkout", branch] : ["checkout", "--detach"]);
-}
-
-/** A worktree at `path` on `branch`: a new one cut from `from` when given, else an existing one. */
-export async function addWorktree(cwd: string, path: string, branch: string, from?: string): Promise<void> {
-  await git(cwd, from ? ["worktree", "add", "-b", branch, path, from] : ["worktree", "add", path, branch]);
 }
 
 /** Removes a worktree whatever it holds, or just forgets one whose folder is already gone. */

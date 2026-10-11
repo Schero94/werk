@@ -3,7 +3,6 @@ import { basename, join } from "node:path";
 import type { BranchStatus, WorktreeRepo } from "../shared/types";
 import {
   abortIntegration,
-  addWorktree,
   aheadBehind,
   branchExists,
   changedFiles,
@@ -17,8 +16,10 @@ import {
   integrate,
   integrationInProgress,
   listWorktrees,
+  remoteBranchExists,
   removeWorktree,
   type Strategy,
+  splitRemoteBranch,
   stash,
   stashApply,
   stashDrop,
@@ -46,33 +47,94 @@ export async function restore(cwd: string, sha: string | null, what: string, rep
   else report.warnings.push(`${what} conflicted when put back, so it was kept in the stash list (git stash list).`);
 }
 
-/** A fresh worktree on a new branch, cut from `from` or else each repository's current branch. */
+/**
+ * A fresh worktree on a new branch, cut from `from` (a local or remote branch) or else each repository's current branch.
+ * The branch's base is what it was cut from.
+ */
 export async function createWorktrees(
   roots: string[],
   dir: string,
   branch: string,
   from?: string,
 ): Promise<WorktreeRepo[]> {
-  const done: WorktreeRepo[] = [];
+  return addWorktrees(roots, dir, async (root) => {
+    const known = from && ((await branchExists(root, from)) || (await remoteBranchExists(root, from)));
+    const base = (known ? from : null) ?? (await currentBranch(root)) ?? (await defaultBranch(root));
+    if (!base) throw new Error(`${name(root)} has no commits to branch from.`);
+    if (await branchExists(root, branch)) throw new Error(`${name(root)} already has a branch called ${branch}.`);
+    return { branch, args: (path) => ["worktree", "add", "-b", branch, path, base], created: true, base };
+  });
+}
+
+/**
+ * A worktree on a branch that exists already: a local one, or a remote one (`origin/x`), which gets a local branch of
+ * the same name that tracks it. Its base is the default branch. A repository of the project without that branch gets a
+ * new one of the same name, cut from its current branch, so every repository's worktree is on the same name.
+ */
+export async function existingBranchWorktrees(roots: string[], dir: string, existing: string): Promise<WorktreeRepo[]> {
+  const first = roots[0];
+  if (!first) throw new Error("None of this project's folders is a git repository.");
+  const remote = (await branchExists(first, existing)) ? null : await splitRemoteBranch(first, existing);
+  if (!remote && !(await branchExists(first, existing))) throw new Error(`There's no branch called ${existing}.`);
+  const branch = remote?.branch ?? existing;
+  if (remote && (await branchExists(first, branch))) {
+    throw new Error(`There's a local ${branch} already. Pick it from the local branches instead.`);
+  }
+  return addWorktrees(roots, dir, async (root) => {
+    const fallback = async () => (await currentBranch(root)) ?? (await defaultBranch(root));
+    const main = await defaultBranch(root);
+    const base = main && main !== branch ? main : null;
+    if (!remote && (await branchExists(root, branch))) {
+      return { branch, args: (path) => ["worktree", "add", path, branch], created: false, base };
+    }
+    if (remote && !(await branchExists(root, branch)) && (await remoteBranchExists(root, existing))) {
+      return {
+        branch,
+        args: (path) => ["worktree", "add", "--track", "-b", branch, path, existing],
+        created: true,
+        base,
+      };
+    }
+    const start = await fallback();
+    if (!start) throw new Error(`${name(root)} has no commits to branch from.`);
+    if (await branchExists(root, branch)) throw new Error(`${name(root)} already has a branch called ${branch}.`);
+    return { branch, args: (path) => ["worktree", "add", "-b", branch, path, start], created: true, base: start };
+  });
+}
+
+interface WorktreePlan {
+  branch: string;
+  /** The `git worktree add` arguments for the folder it goes in. */
+  args: (path: string) => string[];
+  /** The branch is new, so undoing a failure deletes it; an existing one is always kept. */
+  created: boolean;
+  base: string | null;
+}
+
+/** Adds a worktree in each repository as `plan` says, in folders under `dir`; a failure takes all of them back down. */
+async function addWorktrees(
+  roots: string[],
+  dir: string,
+  plan: (root: string) => Promise<WorktreePlan>,
+): Promise<WorktreeRepo[]> {
+  const done: { repo: WorktreeRepo; created: boolean }[] = [];
   mkdirSync(dir, { recursive: true });
   try {
     const used = new Set<string>();
     for (const root of roots) {
-      const base =
-        (from && (await branchExists(root, from)) ? from : null) ??
-        (await currentBranch(root)) ??
-        (await defaultBranch(root));
-      if (!base) throw new Error(`${name(root)} has no commits to branch from.`);
-      if (await branchExists(root, branch)) throw new Error(`${name(root)} already has a branch called ${branch}.`);
+      const p = await plan(root);
       const path = join(dir, uniqueName(name(root), used));
-      await addWorktree(root, path, branch, base);
-      done.push({ repoRoot: root, path, branch, baseBranch: base, returnBranch: null });
+      await git(root, p.args(path));
+      done.push({
+        repo: { repoRoot: root, path, branch: p.branch, baseBranch: p.base, returnBranch: null },
+        created: p.created,
+      });
     }
-    return done;
+    return done.map((d) => d.repo);
   } catch (err) {
-    for (const r of done) {
+    for (const { repo: r, created } of done) {
       await removeWorktree(r.repoRoot, r.path).catch(() => undefined);
-      await git(r.repoRoot, ["branch", "-D", r.branch]).catch(() => undefined);
+      if (created) await git(r.repoRoot, ["branch", "-D", r.branch]).catch(() => undefined);
     }
     rmSync(dir, { recursive: true, force: true });
     throw err;

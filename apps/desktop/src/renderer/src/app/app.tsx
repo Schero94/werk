@@ -34,7 +34,7 @@ import { ProjectPage, type ProjectTabId } from "@/features/projects";
 import { SettingsPage, type SettingsTabId } from "@/features/settings";
 import { Sidebar, useSidebarOpen } from "@/features/sidebar";
 import { TabStrip, ToolView, usePlaceTabs } from "@/features/tabs";
-import { TranscriptView } from "@/features/transcript";
+import { awaitingUser, TranscriptView } from "@/features/transcript";
 import { UsageCard, UsagePage, useUsage } from "@/features/usage";
 import { totalCost } from "@/lib/cost";
 import { cn } from "@/lib/utils";
@@ -216,6 +216,17 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
+  // A terminal tab to bring to the front once its checkout is in view. Going to another thread puts the conversation in
+  // front first, so the tab waits until the checkout it belongs to is the one shown.
+  const [pendingTab, setPendingTab] = useState<{ place: string; id: string } | null>(null);
+  const placeInView = session?.projectId ? placeKey(session.projectId, placeWorktreeId) : null;
+  useEffect(() => {
+    if (!pendingTab || pendingTab.place !== placeInView) return;
+    lastToolTab.current = pendingTab.id;
+    setActiveTabId(pendingTab.id);
+    setPendingTab(null);
+  }, [pendingTab, placeInView]);
+
   if (!settings || !workspace || !session) return null;
 
   const editingProject: Project | null | undefined = !editor
@@ -337,6 +348,34 @@ export function App() {
     if (showingTool) selectTab(null);
     else showTerminal();
   };
+  /**
+   * From the sidebar: goes to a checkout (its latest thread, or a new one there) and brings its terminal to the front,
+   * the one last used there, or a new one when it has none.
+   */
+  const openTerminalAt = async (target: { projectId: string; worktreeId: string | null }) => {
+    setShowSettings(false);
+    setShowUsage(false);
+    setEditor(undefined);
+    setShowChanges(false);
+    setShowContext(false);
+    try {
+      const terminals = (await window.rokura.getTabs(target)).filter((t) => t.kind === "terminal");
+      const tab =
+        terminals.find((t) => t.id === lastToolTab.current) ??
+        terminals.at(-1) ??
+        (await window.rokura.openTerminalTab(target));
+      const here = project?.id === target.projectId && placeWorktreeId === target.worktreeId;
+      setPendingTab({ place: placeKey(target.projectId, target.worktreeId), id: tab.id });
+      if (here) return;
+      const latest = workspace.threads.find(
+        (t) => t.projectId === target.projectId && (t.worktreeId ?? null) === target.worktreeId && !t.archivedAt,
+      );
+      if (latest) await window.rokura.openThread(latest.id);
+      else await window.rokura.newThread(target.projectId, target.worktreeId ?? undefined);
+    } catch (err) {
+      console.error(err);
+    }
+  };
   const closeTab = (id: string) => {
     if (!place) return;
     // The neighbour to the left takes its place, or the conversation when it was the first.
@@ -352,6 +391,7 @@ export function App() {
       docked={docked}
       disabled={!ready}
       running={transcript.running}
+      awaiting={awaitingUser(transcript.items)}
       sending={sending}
       restored={restored}
       onRestored={clearRestored}
@@ -545,6 +585,7 @@ export function App() {
             }
             onOpenThread={() => setShowUsage(false)}
             onOpenConflicts={openConflicts}
+            onOpenTerminal={(target) => void openTerminalAt(target)}
             changesView={
               showingChanges
                 ? {

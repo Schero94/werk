@@ -22,12 +22,11 @@ import {
   GitBranchIcon,
   GitForkIcon,
   GitMergeIcon,
-  HouseIcon,
   RefreshCwIcon,
   SquareTerminalIcon,
   XIcon,
 } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertIcon,
@@ -47,9 +46,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import type { ProjectTabId } from "@/features/projects";
+import { relativeTime } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
+import { NewWorktreeDialog } from "./new-worktree-dialog";
 import {
   SidebarAction,
   SidebarLabel,
@@ -61,10 +61,11 @@ import {
 import { ThreadRow } from "./thread-row";
 
 const THREAD_LIMIT = 5;
-/** The current branch's icon badge: a soft tile of the theme's lavender accent, the same as the project icon. Only the
- * icon is tinted; the name stays ink, so it isn't confused with the attention color of the behind count. */
+/** The soft lavender of the theme's accent, behind the "shown" tag on a worktree. */
 const SOFT_TILE = "bg-[color-mix(in_oklab,var(--color-accent-3),transparent_75%)]";
-const CURRENT_MARK = `text-[color-mix(in_oklab,var(--color-accent-3),var(--color-ink)_40%)] ${SOFT_TILE} [&_svg]:stroke-[2.5]`;
+/** The project folder's icon: drawn like the worktrees' icons, with no tile, and only tinted the accent. The name stays
+ * ink, so it isn't confused with the attention color of the behind count. */
+const CURRENT_MARK = "text-[color-mix(in_oklab,var(--color-accent-3),var(--color-ink)_40%)]";
 /** The small buttons under the project folder's row while it shows a worktree. */
 const STRIP_BUTTON =
   "flex cursor-pointer items-center gap-1 rounded-(--radius-xs) border border-hairline-soft bg-surface/70 px-2 py-0.5 type-caption text-ink transition-colors hover:bg-surface disabled:cursor-default disabled:opacity-50";
@@ -122,6 +123,7 @@ export function ProjectThreads({
   onEditProject,
   onOpenThread,
   onOpenConflicts,
+  onOpenTerminal,
 }: {
   project: Project;
   workspace: Workspace;
@@ -131,10 +133,16 @@ export function ProjectThreads({
   onEditProject: (project: Project, tab?: ProjectTabId) => void;
   onOpenThread?: () => void;
   onOpenConflicts?: (place: { projectId: string; worktreeId: string | null }) => void;
+  /** Goes to a checkout and brings a terminal tab there to the front. */
+  onOpenTerminal?: (place: { projectId: string; worktreeId: string | null }) => void;
 }) {
   /** Opens the conflicts page for the current branch (null) or a worktree, when the app offers one. */
   const openConflicts = onOpenConflicts
     ? (worktreeId: string | null) => onOpenConflicts({ projectId: project.id, worktreeId })
+    : undefined;
+  /** Opens a terminal tab in the project folder (null) or a worktree, when the app offers them. */
+  const openTerminal = onOpenTerminal
+    ? (worktreeId: string | null) => () => onOpenTerminal({ projectId: project.id, worktreeId })
     : undefined;
   const active = workspace.activeProjectId === project.id;
   const threads = workspace.threads.filter((t) => t.projectId === project.id && !t.archivedAt);
@@ -258,7 +266,6 @@ export function ProjectThreads({
         groupKey={`${project.id}:current`}
         collapsed={collapsed}
         onToggle={onToggle}
-        projectId={project.id}
         label={branchLabel}
         where={where}
         showing={!!showing}
@@ -285,7 +292,7 @@ export function ProjectThreads({
               <ComposeIcon size={13} />
               New thread
             </DropdownMenuItem>
-            {placeItems(project.id, null, folder)}
+            {placeItems(project.id, null, folder, openTerminal?.(null))}
             <DropdownMenuSeparator />
             {openConflicts && status && hasConflicts(status.current) && (
               <DropdownMenuItem onClick={() => openConflicts(null)}>
@@ -407,6 +414,8 @@ export function ProjectThreads({
             label={repo?.branch ?? "worktree"}
             isDefault={!!status?.defaultBranch && repo?.branch === status.defaultBranch}
             base={base}
+            defaultBranch={status?.defaultBranch ?? null}
+            threads={own}
             merged={merged}
             shownIn={showing?.id === w.id ? where : null}
             status={ws}
@@ -425,6 +434,7 @@ export function ProjectThreads({
               shown: showing?.id === w.id,
               onShow: () => setFolder({ kind: "worktree", worktreeId: w.id }, repo?.branch ?? "the worktree"),
               openConflicts: openConflicts && (() => openConflicts(w.id)),
+              openTerminal: openTerminal?.(w.id),
             })}
             onNewThread={() => void window.rokura.newThread(project.id, w.id)}
           />
@@ -525,11 +535,19 @@ export function ProjectThreads({
       </div>
 
       {naming && (
-        <NameWorktree
-          onCancel={() => setNaming(false)}
-          onCreate={(branch) => {
-            setNaming(false);
-            void run(() => window.rokura.createWorktree(project.id, branch ? { branch } : {}));
+        <NewWorktreeDialog
+          projectId={project.id}
+          current={status?.branch ?? null}
+          onClose={() => setNaming(false)}
+          onCreate={async (input) => {
+            // Errors stay in the dialog, so the user can fix the name or pick another branch.
+            setBusy(true);
+            try {
+              setNotice({ result: await window.rokura.createWorktree(project.id, input) });
+            } finally {
+              await reload();
+              setBusy(false);
+            }
           }}
         />
       )}
@@ -588,6 +606,7 @@ function worktreeMenu({
   shown,
   onShow,
   openConflicts,
+  openTerminal,
 }: {
   project: Project;
   worktree: Worktree;
@@ -603,6 +622,8 @@ function worktreeMenu({
   /** Sets the project folder to show its latest commit. */
   onShow: () => void;
   openConflicts?: () => void;
+  /** Goes to the worktree and brings a terminal tab there to the front. */
+  openTerminal?: () => void;
 }) {
   const branch = worktree.repos.map((r) => r.branch).join(", ");
   const usable = !busy && !worktree.problem;
@@ -643,10 +664,10 @@ function worktreeMenu({
         New thread
       </DropdownMenuItem>
       <DropdownMenuItem disabled={!usable || shown} onClick={onShow}>
-        <HouseIcon size={13} />
+        <GitBranchIcon size={13} />
         {shown ? "Shown in project folder" : "Show in project folder"}
       </DropdownMenuItem>
-      {placeItems(project.id, worktree.id, worktree.repos[0]?.path ?? null)}
+      {placeItems(project.id, worktree.id, worktree.repos[0]?.path ?? null, openTerminal)}
       <DropdownMenuSeparator />
       {merged && (
         <>
@@ -703,19 +724,21 @@ function worktreeMenu({
   );
 }
 
-/** Opening a place's folder outside the app: in a terminal, in the file manager, or its path to paste somewhere. */
-function placeItems(projectId: string, worktreeId: string | null, path: string | null) {
-  const open = (action: "terminal" | "reveal") =>
-    void window.rokura.openPlace({ projectId, worktreeId }, action).catch((err) => alert(cleanError(err)));
+/** A place's folder: a terminal tab in it, shown in the file manager, or its path to paste somewhere. */
+function placeItems(projectId: string, worktreeId: string | null, path: string | null, openTerminal?: () => void) {
+  const reveal = () =>
+    void window.rokura.openPlace({ projectId, worktreeId }, "reveal").catch((err) => alert(cleanError(err)));
   const files = window.rokura.platform === "darwin" ? "Finder" : "file manager";
   return (
     <>
       <DropdownMenuSeparator />
-      <DropdownMenuItem onClick={() => open("terminal")}>
-        <SquareTerminalIcon size={13} />
-        Open in Terminal
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => open("reveal")}>
+      {openTerminal && (
+        <DropdownMenuItem onClick={openTerminal}>
+          <SquareTerminalIcon size={13} />
+          Open terminal
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem onClick={reveal}>
         <FolderOpenIcon size={13} />
         Reveal in {files}
       </DropdownMenuItem>
@@ -747,27 +770,42 @@ interface CaptionPart {
   attention?: boolean;
 }
 
-/** The line under a group's branch: where it is checked out, what it is, and what it comes from. How it stands against
- * that base is in the badges on the line above, so this line is short and loses only the base's tail when cut. */
+/**
+ * The line under a group's branch. The badges on the line above say how it stands against its base, which is the
+ * default branch unless named here as "vs <base>"; this line says what the group holds, and is cut from the end.
+ */
 function captionParts({
   where,
   isDefault,
   base,
+  defaultBranch,
+  threads,
   status,
   problem,
 }: {
-  /** The project folder's path, or "Worktree". */
-  where: string;
+  /** The project folder's path; absent for a worktree, which the divider above already names. */
+  where?: string;
   isDefault: boolean;
   base: string | null;
+  defaultBranch: string | null;
+  /** A worktree's threads: how many, and when one was last active. */
+  threads?: ThreadSummary[];
   status?: BranchStatus;
   problem?: string | null;
 }): CaptionPart[] {
-  const parts: CaptionPart[] = [{ text: where }];
+  const parts: CaptionPart[] = where ? [{ text: where }] : [];
   if (problem) return [...parts, { text: problem, attention: true }];
   if (status?.missing) return [...parts, { text: "folder missing", attention: true }];
   if (isDefault) parts.push({ text: "default" });
-  if (base) parts.push({ text: `from ${base}` });
+  if (base && base !== defaultBranch) parts.push({ text: `vs ${base}` });
+  if (threads) {
+    const last = Math.max(0, ...threads.map((t) => t.updatedAt));
+    parts.push({
+      text: threads.length
+        ? `${threads.length} ${threads.length === 1 ? "thread" : "threads"} · ${relativeTime(last)}`
+        : "No threads yet",
+    });
+  }
   return parts;
 }
 
@@ -863,6 +901,8 @@ function GroupHeader({
   label,
   isDefault,
   base,
+  defaultBranch,
+  threads,
   merged,
   shownIn,
   status,
@@ -880,6 +920,9 @@ function GroupHeader({
   isDefault: boolean;
   /** What ahead and behind are counted against. */
   base: string | null;
+  defaultBranch: string | null;
+  /** Its threads, counted on the caption. */
+  threads: ThreadSummary[];
   merged?: boolean;
   /** The project folder's path, while it shows this worktree's latest commit. */
   shownIn?: string | null;
@@ -893,14 +936,15 @@ function GroupHeader({
   onConflicts?: () => void;
 }) {
   const open = !collapsed.has(groupKey);
-  const parts = captionParts({ where: "Worktree", isDefault, base, status, problem });
+  const parts = captionParts({ isDefault, base, defaultBranch, threads, status, problem });
+  const against = base ? `\nCompared with ${base}` : "";
   return (
     <SidebarRow className="h-auto">
       <SidebarRowMain
         className="items-start py-1 pl-[17px] text-muted-ink"
         onClick={() => onToggle(groupKey)}
         aria-expanded={open}
-        title={`${label}\n${parts.map((p) => p.text).join(" · ")}`}
+        title={`${label} · worktree${against}\n${parts.map((p) => p.text).join(" · ")}`}
       >
         <span className="flex h-5 shrink-0 items-center">
           <ChevronRightIcon
@@ -926,7 +970,7 @@ function GroupHeader({
                 className={cn("flex shrink-0 items-center gap-0.5 rounded-full px-1.5 leading-4", SOFT_TILE)}
                 title={`Its latest commit is showing in ${shownIn}`}
               >
-                <HouseIcon size={9} />
+                <GitBranchIcon size={9} />
                 shown
               </span>
             )}
@@ -947,7 +991,6 @@ function FolderHeader({
   groupKey,
   collapsed,
   onToggle,
-  projectId,
   label,
   where,
   showing,
@@ -964,7 +1007,6 @@ function FolderHeader({
   groupKey: string;
   collapsed: Set<string>;
   onToggle: (key: string) => void;
-  projectId: string;
   /** The folder's branch, or the branch of the worktree it shows. */
   label: string;
   /** The folder's path, as the user would type it. */
@@ -986,7 +1028,8 @@ function FolderHeader({
   const open = !collapsed.has(groupKey);
   const parts: CaptionPart[] = showing
     ? [{ text: where }, { text: "showing a worktree" }]
-    : captionParts({ where, isDefault, base, status });
+    : // The folder is always compared with the default branch, so its caption never needs to name it.
+      captionParts({ where, isDefault, base, defaultBranch: base, status });
   const explain = showing
     ? `${where} shows ${label}'s latest commit.\nThe branch stays in its worktree; commit there.`
     : `${label} is checked out in ${where}.\nThat's what your terminal and editor see there.\nWorktrees run in their own folders, so they don't touch it.`;
@@ -1009,7 +1052,7 @@ function FolderHeader({
               />
             </span>
             <span className={cn("flex size-5 items-center justify-center rounded-(--radius-xs)", CURRENT_MARK)}>
-              <HouseIcon size={12} />
+              <GitBranchIcon size={12} />
             </span>
           </button>
           <span className="flex min-w-0 flex-1 flex-col">
@@ -1035,13 +1078,6 @@ function FolderHeader({
         </div>
         <ConflictBadge status={status} label={label} onConflicts={onConflicts} />
         <SidebarRowActions className="[&_svg]:text-muted-ink">
-          <SidebarAction
-            onClick={() => void window.rokura.openPlace({ projectId, worktreeId: null }, "terminal")}
-            title="Open in Terminal"
-            aria-label="Open the project folder in Terminal"
-          >
-            <SquareTerminalIcon size={14} />
-          </SidebarAction>
           <DropdownMenu>
             <DropdownMenuTrigger
               render={<SidebarAction title="Project folder actions" aria-label="Project folder actions" />}
@@ -1210,7 +1246,7 @@ function WaitingBranchRow({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" sideOffset={6} className="min-w-56">
             <DropdownMenuItem disabled={busy} onClick={onSet}>
-              <HouseIcon size={13} />
+              <GitBranchIcon size={13} />
               Set as project folder branch
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -1355,27 +1391,6 @@ function ThreadList({
         </li>
       )}
     </>
-  );
-}
-
-function NameWorktree({ onCreate, onCancel }: { onCreate: (branch: string) => void; onCancel: () => void }) {
-  const [name, setName] = useState("");
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") onCreate(name.trim());
-    if (e.key === "Escape") onCancel();
-  };
-  return (
-    <div className="px-2 py-1">
-      <Input
-        autoFocus
-        value={name}
-        placeholder="New branch name (Enter to create)"
-        className="h-6 px-1 py-0 type-small md:text-(length:--text-small-size)"
-        onChange={(e) => setName(e.target.value)}
-        onKeyDown={onKeyDown}
-        onBlur={onCancel}
-      />
-    </div>
   );
 }
 

@@ -218,6 +218,18 @@ export interface WorktreeStatus {
  */
 export type FolderTarget = { kind: "branch"; branch: string } | { kind: "worktree"; worktreeId: string };
 
+/** A branch a new worktree can start from, or be opened on. */
+export interface BranchChoice {
+  /** As git names it: `feat/x`, or `origin/feat/x` for a remote branch. */
+  name: string;
+  kind: "local" | "remote";
+  /** When it was last committed to, in ms. */
+  committedAt: number;
+  /** Why a worktree can't be opened on it, e.g. it is checked out in the project folder; null when it can. */
+  taken: string | null;
+  isDefault: boolean;
+}
+
 /** A branch the project folder can be set to: one no worktree has checked out. */
 export interface FolderBranch {
   name: string;

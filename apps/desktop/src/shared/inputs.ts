@@ -102,16 +102,26 @@ const BranchName = z
     "Not a valid branch name.",
   );
 
-export const CreateWorktreeInput = z.strictObject({
-  /** Omitted lets Rokura pick one. */
-  branch: BranchName.optional(),
-  /** The branch to start from; omitted starts from the current one. */
-  from: BranchName.optional(),
-});
-export type CreateWorktreeInput = z.infer<typeof CreateWorktreeInput>;
+/** An existing branch, by name, local or remote (`origin/x`). Never starts with a dash, so git can't read it as an
+ * option. */
+const ExistingBranch = z
+  .string()
+  .min(1)
+  .max(250)
+  .regex(/^[^-\s]\S*$/, "Not a branch name.");
 
-/** An existing branch, by name. Never starts with a dash, so git can't read it as an option. */
-const ExistingBranch = z.string().min(1).max(250).regex(/^[^-\s]\S*$/, "Not a branch name.");
+export const CreateWorktreeInput = z
+  .strictObject({
+    /** A new branch to cut. Omitted lets Rokura pick one. */
+    branch: BranchName.optional(),
+    /** The branch, local or remote, to cut it from; omitted starts from the current one. */
+    from: ExistingBranch.optional(),
+    /** An existing branch to open the worktree on instead of cutting a new one. A remote branch (`origin/x`) gets a
+     * local branch of the same name that tracks it. */
+    existing: ExistingBranch.optional(),
+  })
+  .refine((i) => !i.existing || (!i.branch && !i.from), "Pick an existing branch or name a new one, not both.");
+export type CreateWorktreeInput = z.infer<typeof CreateWorktreeInput>;
 
 export const FolderTargetInput = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("branch"), branch: ExistingBranch }),
