@@ -115,6 +115,15 @@ export function Titlebar({
         )
       )}
       <div className="flex-1" />
+      {import.meta.env.DEV && (
+        // The same accent as the logo tile in the sidebar, so the two always match.
+        <span
+          title="Development build (pnpm desktop)"
+          className="mr-1.5 shrink-0 rounded-full bg-accent-3 px-2 py-px text-[10px] leading-4 font-semibold tracking-wide text-white uppercase"
+        >
+          Dev
+        </span>
+      )}
       {cost !== undefined && (
         <CostTag
           usd={cost}
