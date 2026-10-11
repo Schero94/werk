@@ -34,7 +34,7 @@ function screen(
   if (body === "(no output)") text += `\n\n${DIM}(no output)${RESET}`;
   else if (body) text += `\n\n${body}`;
   if (match) {
-    text += `\n\n${(failed ?? match[2] !== "0") ? RED : DIM}[${match[1]}]${RESET}`;
+    text += `\n\n${(failed ?? match[2] === undefined) ? RED : DIM}[${match[1]}]${RESET}`;
   }
   // No trailing newline: the hidden cursor stays on the last line, so the terminal's height ends there too.
   return text;
@@ -67,7 +67,7 @@ export function CommandTerminal({
   cwd?: string;
   output: string;
   running: boolean;
-  /** Whether the call failed, which colours the status; by default any exit code but 0 counts. */
+  /** Whether the call failed, which colours the status; by default only a timeout counts, since the exit code is the command's own result. */
   failed?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);

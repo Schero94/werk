@@ -47,6 +47,11 @@ export const search = defineTool({
         // rg exits 1 when nothing matches.
         if (e.code === 1) continue;
         if (e.code === "ENOENT") return fail("ripgrep (rg) is not installed");
+        // ripgrep ran but reported a problem, such as a missing path: that's the search's result, not a failed call.
+        if (typeof e.code === "number") {
+          const message = e.stderr?.trim() || `ripgrep exited with code ${e.code}`;
+          return ok(`Error: ${message}`, message);
+        }
         return fail(e.stderr?.trim() || String(err));
       }
     }
