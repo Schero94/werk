@@ -22,7 +22,7 @@ const schema = z.object({
 });
 
 const DESCRIPTION = `Ask the user one or more questions on a card and wait for their answers. Question types:
-- choice: pick one option, or several with multiple; mark the option you'd pick as recommended. The user can always type their own answer instead.
+- choice: pick one option, or several with multiple; mark the option you'd pick as recommended (the card labels it, so don't repeat it in the prompt). The user can always type their own answer instead.
 - confirm: yes or no, with optional custom button labels.
 - text: a typed answer, one line or multiline, with an optional placeholder or default.
 The user may skip the card; then decide yourself and say what you assumed.`;
