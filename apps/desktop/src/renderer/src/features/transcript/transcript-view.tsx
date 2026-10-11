@@ -21,7 +21,7 @@ import { PreviewCard, PreviewProvider } from "./preview-card";
 import { ProposalCard } from "./proposal-card";
 import { QuestionCard } from "./question-card";
 import { ReviewMessageCard } from "./review-message";
-import type { Answer, Item } from "./transcript-reducer";
+import { type Answer, awaitingUser, type Item } from "./transcript-reducer";
 
 /** Continues the open thread's interrupted turn; absent where that isn't possible, e.g. in a subagent's transcript. */
 const ResumeContext = createContext<(() => void) | undefined>(undefined);
@@ -63,6 +63,7 @@ export function TranscriptView({
   const following = useFollowEnd(end);
   // Sending a message or opening another thread jumps to the end, even from up the transcript.
   const lastUser = items.findLast((item) => item.kind === "user")?.id;
+  const awaiting = awaitingUser(items);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-follow on a new thread or a new message
   useEffect(() => {
     following.current = true;
@@ -112,8 +113,17 @@ export function TranscriptView({
           ))}
           {running && (
             <div className="-ml-1 inline-flex items-center gap-2.5 type-small text-muted-ink">
-              <Mascot size={36} expression="thinking" />
-              <span className="animate-thinking">Working…</span>
+              {awaiting ? (
+                <>
+                  <Mascot size={36} />
+                  <span>{awaiting === "answers" ? "Waiting for your answers" : "Waiting for your approval"}</span>
+                </>
+              ) : (
+                <>
+                  <Mascot size={36} expression="thinking" />
+                  <span className="animate-thinking">Working…</span>
+                </>
+              )}
             </div>
           )}
           <div ref={end} />

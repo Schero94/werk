@@ -75,6 +75,13 @@ export type Item =
 /** Answers an approval; `revised` carries the action as the user changed it, for actions that allow it. */
 export type Answer = (requestId: string, approved: boolean, note?: string, revised?: PendingAction) => Promise<void>;
 
+/** What the agent is stopped on, waiting for the user: questions to answer, something to approve, or nothing. */
+export function awaitingUser(items: readonly Item[]): "answers" | "approval" | null {
+  const pending = items.findLast((i) => i.kind === "approval" && i.status === "pending");
+  if (pending?.kind !== "approval") return null;
+  return pending.action.kind === "question" ? "answers" : "approval";
+}
+
 export interface Transcript {
   items: Item[];
   running: boolean;

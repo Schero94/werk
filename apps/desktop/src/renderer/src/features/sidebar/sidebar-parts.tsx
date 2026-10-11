@@ -69,14 +69,23 @@ function SidebarSection({ className, ...props }: ComponentProps<"h2">) {
   return <h2 className={cn("mt-3 mb-1 px-2 type-caption font-medium text-muted-soft", className)} {...props} />;
 }
 
-/** A project or thread row. Its actions show on hover or focus, over the timestamp. */
-function SidebarRow({ active, className, ...props }: ComponentProps<"div"> & { active?: boolean }) {
+/**
+ * A project or thread row. Its actions show on hover or focus, over the timestamp. A `header` row (a project, branch or
+ * worktree) is never filled, so a fill always means a thread: the selected one, or the one under the pointer.
+ */
+function SidebarRow({
+  active,
+  header,
+  className,
+  ...props
+}: ComponentProps<"div"> & { active?: boolean; header?: boolean }) {
   return (
     <div
       data-active={active || undefined}
       className={cn(
         "group/row relative flex h-[30px] items-center rounded-(--radius-sm) text-body-strong transition-[background-color] duration-(--duration-fast) ease-(--ease-out)",
-        "hover:bg-surface-card has-data-popup-open:bg-surface-card data-active:has-data-popup-open:bg-surface",
+        !header &&
+          "hover:bg-surface-card has-data-popup-open:bg-surface-card data-active:has-data-popup-open:bg-surface",
         active && "selected bg-surface text-ink hover:bg-surface",
         className,
       )}
@@ -98,12 +107,17 @@ function SidebarRowMain({ className, ...props }: ComponentProps<"button">) {
   );
 }
 
-function SidebarRowActions({ className, ...props }: ComponentProps<"span">) {
+/** A row's actions. On a `header` row, which has no fill, they fade into the sidebar's background instead. */
+function SidebarRowActions({ header, className, ...props }: ComponentProps<"span"> & { header?: boolean }) {
   return (
     <span
       className={cn(
-        "absolute inset-y-0 right-1 hidden items-center gap-px bg-[linear-gradient(to_right,transparent,var(--color-surface-card)_10px)] pl-3",
-        "group-focus-within/row:flex group-hover/row:flex has-data-popup-open:flex",
+        "absolute inset-y-0 right-1 hidden items-center gap-px pl-3",
+        header
+          ? "bg-[linear-gradient(to_right,transparent,var(--color-canvas)_10px)] [&_svg]:text-muted-ink"
+          : "bg-[linear-gradient(to_right,transparent,var(--color-surface-card)_10px)]",
+        // Keyboard focus shows them; a click doesn't, so a thread just opened doesn't keep its actions up.
+        "group-has-[:focus-visible]/row:flex group-hover/row:flex has-data-popup-open:flex",
         "group-data-active/row:bg-[linear-gradient(to_right,transparent,var(--color-surface)_10px)]",
         className,
       )}

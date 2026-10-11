@@ -33,6 +33,7 @@ export function Composer({
   above,
   right,
   docked = true,
+  awaiting = null,
 }: {
   disabled: boolean;
   running: boolean;
@@ -55,6 +56,8 @@ export function Composer({
   right?: React.ReactNode;
   /** False when the composer sits in the page instead of the bottom dock. */
   docked?: boolean;
+  /** What the agent is stopped on in the transcript, waiting for the user; changes the hint in the box. */
+  awaiting?: "answers" | "approval" | null;
 }) {
   const [text, setText] = useState("");
   const picker = useRef<HTMLInputElement>(null);
@@ -109,11 +112,13 @@ export function Composer({
           placeholder={
             disabled
               ? "Starting the agent…"
-              : queueing
-                ? "Queue a message for when the agent is done…"
-                : docked
-                  ? "Describe a task…"
-                  : "What should we work on?"
+              : queueing && awaiting
+                ? `${awaiting === "answers" ? "Answer the questions above" : "Respond above"}, or queue a message for later…`
+                : queueing
+                  ? "Queue a message for when the agent is done…"
+                  : docked
+                    ? "Describe a task…"
+                    : "What should we work on?"
           }
           rows={2}
           onChange={(e) => setText(e.target.value)}
