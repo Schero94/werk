@@ -18,5 +18,11 @@ description: Build a static, offline preview of desktop renderer components (rea
 4. Build from `apps/desktop`: `pnpm exec vite build --config ../../.rokura/previews/<thread>/<name>/vite.config.mts`.
 5. `show_preview` with `dir` set to `.rokura/previews/<thread>/<name>/out`.
 
+Whole app: to preview the real `<App />` (window bar, rail, sidebar, transcript), mock `window.rokura` as a `Proxy`:
+known calls return fixtures, `on*` calls store the listener and return an unsubscribe, anything else rejects. Push
+`onSessionChanged`/`onWorkspaceChanged` from `openThread`/`newThread` so sidebar clicks navigate. See
+`.rokura/previews/71f025d9-62b1-44c2-96cf-57bf45e8de31/structure/src/main.tsx`. For variants, give each page its own
+html with a `data-variant` attribute and list them in `build.rollupOptions.input`.
+
 Notes: the preview has no network, so remote images (avatars) fall back to initials. Bare imports in the preview's
 own files resolve from the renderer's dependencies through the config's `resolve-from-desktop` plugin.
