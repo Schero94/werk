@@ -141,6 +141,30 @@ const REPORTER = `(() => {
   addEventListener("DOMContentLoaded", () => {
     new ResizeObserver(() => post({ type: "height", height: document.documentElement.scrollHeight })).observe(document.documentElement);
   });
+  // Chromium lets a frame's scrollIntoView and focus scroll the app around it too, so a page that scrolls to something
+  // (a transcript following its last message, say) drags the chat to the preview and fights the chat's own scrolling.
+  // Keep the page's scrolling inside its frame: scroll each of its own scroll containers, never past its viewport.
+  const scrollIntoView = Element.prototype.scrollIntoView;
+  const scrolls = (el) => {
+    const style = getComputedStyle(el);
+    return /auto|scroll|overlay/.test(style.overflowX + style.overflowY);
+  };
+  Element.prototype.scrollIntoView = function (arg) {
+    const opts =
+      arg && typeof arg === "object" ? arg : { block: arg === false ? "end" : "start", inline: "nearest" };
+    scrollIntoView.call(this, { ...opts, container: "nearest" });
+    for (let el = this.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+      if (scrolls(el)) scrollIntoView.call(el, { ...opts, container: "nearest" });
+    }
+  };
+  Element.prototype.scrollIntoViewIfNeeded = function () {
+    this.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
+  const focus = HTMLElement.prototype.focus;
+  HTMLElement.prototype.focus = function (opts) {
+    focus.call(this, { ...opts, preventScroll: true });
+    if (!opts?.preventScroll) this.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
   // The sandbox's opaque origin makes localStorage and sessionStorage throw; give the page in-memory ones instead.
   const memoryStorage = () => {
     const items = new Map();

@@ -55,9 +55,16 @@ export function TranscriptView({
 }) {
   const end = useRef<HTMLDivElement>(null);
   const preview = useMemo(() => ({ threadId, onDraft }), [threadId, onDraft]);
+  const following = useFollowEnd(end);
+  // Sending a message or opening another thread jumps to the end, even from up the transcript.
+  const lastUser = items.findLast((item) => item.kind === "user")?.id;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-follow on a new thread or a new message
+  useEffect(() => {
+    following.current = true;
+  }, [threadId, lastUser]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll whenever new items arrive
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
+    if (following.current) end.current?.scrollIntoView({ block: "end" });
   }, [items]);
 
   // Each segment is one turn, ending at its fork point, so hovering anywhere in it reveals the fork button.
@@ -103,6 +110,38 @@ export function TranscriptView({
       </ResumeContext.Provider>
     </PreviewContext.Provider>
   );
+}
+
+/** How close to the bottom, in pixels, still counts as reading the latest. */
+const FOLLOW_SLACK = 32;
+
+/**
+ * Whether the transcript should keep scrolling to its end as items arrive: true while the reader is at the bottom,
+ * false once they scroll up to read something, and true again when they come back down.
+ */
+function useFollowEnd(end: React.RefObject<HTMLElement | null>) {
+  const following = useRef(true);
+  useEffect(() => {
+    let el = end.current?.parentElement ?? null;
+    while (el && !/auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) el = el.parentElement;
+    const scroller = el ?? document.scrollingElement;
+    if (!scroller) return;
+    const target: HTMLElement | Window = el ?? window;
+    const onScroll = () => {
+      following.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= FOLLOW_SLACK;
+    };
+    // A wheel up lets go at once, before an item arriving in the same frame can pull the reader back down.
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY < 0) following.current = false;
+    };
+    target.addEventListener("scroll", onScroll, { passive: true });
+    target.addEventListener("wheel", onWheel as EventListener, { passive: true });
+    return () => {
+      target.removeEventListener("scroll", onScroll);
+      target.removeEventListener("wheel", onWheel as EventListener);
+    };
+  }, [end]);
+  return following;
 }
 
 function GroupedItem({
