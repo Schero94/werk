@@ -27,6 +27,17 @@ export default defineConfig({
   },
   plugins: [
     {
+      // Tailwind scans for classes from Vite's root, which here is a git-ignored preview folder, so it would find none
+      // and the build would have no utilities. Point it at the renderer's components and the preview's own files.
+      name: "tailwind-sources",
+      enforce: "pre",
+      transform(code: string, id: string) {
+        if (!id.split("?")[0]!.endsWith("/renderer/src/styles/index.css")) return null;
+        const sources = [path.join(desktop, "src/renderer/src"), path.join(here, "src")];
+        return `${code}\n${sources.map((s) => `@source ${JSON.stringify(s)};`).join("\n")}\n`;
+      },
+    },
+    {
       // Packages imported from the preview's own files resolve as if from the renderer, where they're installed.
       name: "resolve-from-desktop",
       enforce: "pre",

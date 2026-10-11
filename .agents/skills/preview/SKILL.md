@@ -7,16 +7,27 @@ description: Build a static, offline preview of desktop renderer components (rea
 
 1. Make a folder `.rokura/previews/<thread>/<name>/` and copy `vite.config.mts` from this skill into it.
 2. Add `src/index.html` (a `#root` div, `html, body, #root { height: 100% }`, and `<script type="module" src="./main.tsx">`).
-3. Add `src/main.tsx`:
-   - Set `window.rokura` to a mock with just the calls the components make (see `src/shared/ipc.ts` for names and
-     result types). Return promises, with a short `setTimeout` so loading states show.
+3. Add `src/mock.ts` and `src/main.tsx`:
+   - In `mock.ts`, set `window.rokura` to a mock with just the calls the components make (see `src/shared/ipc.ts`
+     for names and result types). Return promises, with a short `setTimeout` so loading states show. Include the
+     plain values from `src/preload/index.ts` too, e.g. `platform: "darwin"` (a Proxy must return it as a string,
+     not a function).
+   - Make `import "./mock"` the **first** import in `main.tsx`. ES imports run before the file's body, so a mock
+     assigned in `main.tsx` itself is too late for any module that reads `window.rokura` while loading, and every
+     page fails with "Cannot read properties of undefined".
    - `import "@/styles/index.css"`, call `applyTheme()` from `@/lib/theme`, and render the real components inside
      `<TooltipProvider>`. Wrap in `<div data-sidebar="open" className="group/app flex h-full flex-col">` when using
      the rail or sidebar.
    - Realistic data: a small tsx script can call main-process modules (e.g. `apps/desktop/src/main/github.ts`) and
      write a `fixture.json` next to the config; run it with `pnpm exec tsx <script>` from `apps/desktop`.
 4. Build from `apps/desktop`: `pnpm exec vite build --config ../../.rokura/previews/<thread>/<name>/vite.config.mts`.
-5. `show_preview` with `dir` set to `.rokura/previews/<thread>/<name>/out`.
+5. Check it renders before showing it, since show_preview doesn't report what the user sees. From `apps/desktop`:
+   `pnpm exec electron --no-sandbox --user-data-dir=$TMPDIR/preview-check ../../.agents/skills/preview/check.cjs <abs out dir> [page.html]`.
+   It loads the page the way Rokura does (custom scheme, same CSP, sandboxed frame) and prints the stylesheets,
+   whether `.flex` elements compute to `display: flex`, the body font, and errors. `flex count 0` or `display=block`
+   means the Tailwind utilities are missing.
+6. `show_preview` with `dir` set to `.rokura/previews/<thread>/<name>/out`. A shown card is a snapshot: rebuilding
+   afterwards doesn't change it, so show it again.
 
 Whole app: to preview the real `<App />` (window bar, rail, sidebar, transcript), mock `window.rokura` as a `Proxy`:
 known calls return fixtures, `on*` calls store the listener and return an unsubscribe, anything else rejects. Push

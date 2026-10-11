@@ -141,6 +141,25 @@ const REPORTER = `(() => {
   addEventListener("DOMContentLoaded", () => {
     new ResizeObserver(() => post({ type: "height", height: document.documentElement.scrollHeight })).observe(document.documentElement);
   });
+  // The sandbox's opaque origin makes localStorage and sessionStorage throw; give the page in-memory ones instead.
+  const memoryStorage = () => {
+    const items = new Map();
+    return {
+      get length() { return items.size; },
+      key: (i) => [...items.keys()][i] ?? null,
+      getItem: (k) => (items.has(String(k)) ? items.get(String(k)) : null),
+      setItem: (k, v) => void items.set(String(k), String(v)),
+      removeItem: (k) => void items.delete(String(k)),
+      clear: () => items.clear(),
+    };
+  };
+  for (const name of ["localStorage", "sessionStorage"]) {
+    try {
+      window[name];
+    } catch {
+      Object.defineProperty(window, name, { value: memoryStorage(), configurable: true });
+    }
+  }
 })();`;
 
 // Pages may load what's in their own preview, and nothing from the network.

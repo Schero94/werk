@@ -43,12 +43,11 @@ export function hrefPath(href: string | undefined): string | null {
   }
 }
 
-const REVEAL_LABEL =
-  window.rokura.platform === "darwin"
-    ? "Reveal in Finder"
-    : window.rokura.platform === "win32"
-      ? "Show in Explorer"
-      : "Show in folder";
+// Read when rendered, not at import: window.rokura must not be touched while modules load.
+function revealLabel(): string {
+  const platform = window.rokura.platform;
+  return platform === "darwin" ? "Reveal in Finder" : platform === "win32" ? "Show in Explorer" : "Show in folder";
+}
 
 /**
  * A file the agent mentioned. Once it's found in the open project it becomes a button with a menu to open it in the
@@ -110,7 +109,7 @@ export function FileLink({
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => open("reveal")}>
             <FolderIcon />
-            {REVEAL_LABEL}
+            {revealLabel()}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => open("default")}>
             <ExternalLinkIcon />
