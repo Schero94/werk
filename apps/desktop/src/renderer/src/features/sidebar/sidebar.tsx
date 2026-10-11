@@ -251,8 +251,9 @@ export function Sidebar({
           const active = workspace.activeProjectId === project.id;
           const threads = workspace.threads.filter((t) => t.projectId === project.id && !t.archivedAt);
           return (
-            <section key={project.id} className="[&+&]:mt-2">
-              <SidebarRow>
+            <section key={project.id} className="[&+&]:mt-4">
+              {/* A header row, with no fill: the chevron darkening on hover says it folds. */}
+              <SidebarRow header>
                 <SidebarRowMain
                   className="font-medium text-ink"
                   onClick={() => toggle(project.id)}
@@ -261,7 +262,7 @@ export function Sidebar({
                   <ChevronRightIcon
                     size={11}
                     className={cn(
-                      "shrink-0 text-muted-ink transition-transform duration-(--duration-fast) ease-(--ease-out)",
+                      "shrink-0 text-muted-ink transition-[rotate,color] duration-(--duration-fast) ease-(--ease-out) group-hover/row:text-ink",
                       open && "rotate-90",
                     )}
                   />
@@ -274,7 +275,7 @@ export function Sidebar({
                   )}
                 </SidebarRowMain>
                 {/* A project row's icons stay muted, even on a hovered action. */}
-                <SidebarRowActions className="[&_svg]:text-muted-ink">
+                <SidebarRowActions header>
                   <ProjectMenu
                     project={project}
                     threadIds={threads.map((t) => t.id)}
@@ -296,17 +297,26 @@ export function Sidebar({
                   </SidebarAction>
                 </SidebarRowActions>
               </SidebarRow>
-              <ProjectThreads
-                project={project}
-                workspace={workspace}
-                open={open}
-                collapsed={collapsed}
-                onToggle={toggle}
-                onEditProject={onEditProject}
-                onOpenThread={onOpenThread}
-                onOpenConflicts={onOpenConflicts}
-                onOpenTerminal={onOpenTerminal}
-              />
+              <div className="relative pl-[18px]">
+                <ProjectThreads
+                  project={project}
+                  workspace={workspace}
+                  open={open}
+                  onEditProject={onEditProject}
+                  onOpenThread={onOpenThread}
+                  onOpenConflicts={onOpenConflicts}
+                  onOpenTerminal={onOpenTerminal}
+                />
+                {/* A guide under the project's chevron, down past its last thread, so a long project reads as one
+                    section. The branch icons sit under the project's icon, so it runs to their left, and the rows
+                    start to its right so a selected or hovered row doesn't cross it. */}
+                {open && (
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute top-0.5 bottom-0.5 left-[13px] w-px bg-hairline-soft"
+                  />
+                )}
+              </div>
             </section>
           );
         })}

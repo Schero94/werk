@@ -11,9 +11,7 @@ import type {
   WorktreeStatus,
 } from "@shared/types";
 import {
-  ArrowDownIcon,
   ArrowLeftIcon,
-  ArrowUpIcon,
   ChevronDownIcon,
   CopyIcon,
   EyeIcon,
@@ -50,14 +48,7 @@ import type { ProjectTabId } from "@/features/projects";
 import { relativeTime } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { NewWorktreeDialog } from "./new-worktree-dialog";
-import {
-  SidebarAction,
-  SidebarLabel,
-  SidebarMeta,
-  SidebarRow,
-  SidebarRowActions,
-  SidebarRowMain,
-} from "./sidebar-parts";
+import { SidebarAction, SidebarLabel, SidebarMeta, SidebarRow, SidebarRowActions } from "./sidebar-parts";
 import { ThreadRow } from "./thread-row";
 
 const THREAD_LIMIT = 5;
@@ -118,8 +109,6 @@ export function ProjectThreads({
   project,
   workspace,
   open,
-  collapsed,
-  onToggle,
   onEditProject,
   onOpenThread,
   onOpenConflicts,
@@ -128,8 +117,6 @@ export function ProjectThreads({
   project: Project;
   workspace: Workspace;
   open: boolean;
-  collapsed: Set<string>;
-  onToggle: (key: string) => void;
   onEditProject: (project: Project, tab?: ProjectTabId) => void;
   onOpenThread?: () => void;
   onOpenConflicts?: (place: { projectId: string; worktreeId: string | null }) => void;
@@ -211,16 +198,10 @@ export function ProjectThreads({
   const showingBranch = showing?.repos.map((r) => r.branch).join(", ");
   const branchLabel = status?.branch ?? showingBranch ?? "detached HEAD";
 
-  // Threads in the folder belong to a branch. Those whose branch the folder isn't on wait under that branch's own row,
-  // until the folder is set to it again; the rest are the folder's.
+  // Threads in the folder belong to a branch. Those whose branch the folder isn't on stay with the folder, dimmed and
+  // tagged with their branch, until the folder is set to it again.
   const inFolder = threads.filter((t) => t.worktreeId === null);
   const waitingFor = (t: ThreadSummary) => (status?.git && t.branch && t.branch !== status.branch ? t.branch : null);
-  const currentThreads = inFolder.filter((t) => !waitingFor(t));
-  const waiting = new Map<string, ThreadSummary[]>();
-  for (const t of inFolder) {
-    const branch = waitingFor(t);
-    if (branch) waiting.set(branch, [...(waiting.get(branch) ?? []), t]);
-  }
 
   /** Sets what the project folder shows, asking first to stash its uncommitted changes. */
   const setFolder = (target: FolderTarget, label: string) => {
@@ -263,17 +244,11 @@ export function ProjectThreads({
   const currentGroup = (
     <div key="current">
       <FolderHeader
-        groupKey={`${project.id}:current`}
-        collapsed={collapsed}
-        onToggle={onToggle}
         label={branchLabel}
         where={where}
         showing={!!showing}
-        isDefault={!!status?.defaultBranch && status.branch === status.defaultBranch}
-        base={status?.defaultBranch && status.branch !== status.defaultBranch ? status.defaultBranch : null}
         highlight={flash}
         status={status?.current}
-        activity={activity(currentThreads)}
         onConflicts={openConflicts && (() => openConflicts(null))}
         picker={
           <FolderPicker
@@ -348,7 +323,7 @@ export function ProjectThreads({
         onNewThread={folderNewThread}
       />
       {showing && status?.showing && (
-        <div className="mt-0.5 mb-1 flex flex-wrap items-center gap-1.5 pr-2 pl-[59px]">
+        <div className="mt-0.5 mb-1 flex flex-wrap items-center gap-1.5 pr-2 pl-[30px]">
           {status.showing.newCommits > 0 && (
             <button
               type="button"
@@ -377,25 +352,24 @@ export function ProjectThreads({
           )}
         </div>
       )}
-      {!collapsed.has(`${project.id}:current`) && (
-        <ul>
-          <ThreadList
-            project={project}
-            threads={currentThreads}
-            worktreeId={null}
-            drafting={drafting && !draftWorktree}
-            depth={1}
-            activeThreadId={workspace.activeThreadId}
-            onOpenThread={onOpenThread}
-            onMore={() => onEditProject(project, "threads")}
-          />
-        </ul>
-      )}
+      <ul>
+        <ThreadList
+          project={project}
+          threads={inFolder}
+          worktreeId={null}
+          drafting={drafting && !draftWorktree}
+          depth={1}
+          activeThreadId={workspace.activeThreadId}
+          onOpenThread={onOpenThread}
+          onMore={() => onEditProject(project, "threads")}
+          branchOf={waitingFor}
+          onSwitchBranch={(branch) => setFolder({ kind: "branch", branch }, branch)}
+        />
+      </ul>
     </div>
   );
 
   const worktreeGroups = project.worktrees.map((w) => {
-    const key = `${project.id}:${w.id}`;
     const repo = w.repos[0];
     const ws = status?.worktrees[w.id];
     const base = repo?.baseBranch ?? null;
@@ -408,9 +382,6 @@ export function ProjectThreads({
       node: (
         <div key={w.id}>
           <GroupHeader
-            groupKey={key}
-            collapsed={collapsed}
-            onToggle={onToggle}
             label={repo?.branch ?? "worktree"}
             isDefault={!!status?.defaultBranch && repo?.branch === status.defaultBranch}
             base={base}
@@ -420,7 +391,6 @@ export function ProjectThreads({
             shownIn={showing?.id === w.id ? where : null}
             status={ws}
             problem={w.problem}
-            activity={activity(own)}
             onConflicts={openConflicts && (() => openConflicts(w.id))}
             menu={worktreeMenu({
               project,
@@ -438,20 +408,18 @@ export function ProjectThreads({
             })}
             onNewThread={() => void window.rokura.newThread(project.id, w.id)}
           />
-          {!collapsed.has(key) && (
-            <ul>
-              <ThreadList
-                project={project}
-                threads={own}
-                worktreeId={w.id}
-                drafting={drafting && draftWorktree === w.id}
-                depth={1}
-                activeThreadId={workspace.activeThreadId}
-                onOpenThread={onOpenThread}
-                onMore={() => onEditProject(project, "threads")}
-              />
-            </ul>
-          )}
+          <ul>
+            <ThreadList
+              project={project}
+              threads={own}
+              worktreeId={w.id}
+              drafting={drafting && draftWorktree === w.id}
+              depth={1}
+              activeThreadId={workspace.activeThreadId}
+              onOpenThread={onOpenThread}
+              onMore={() => onEditProject(project, "threads")}
+            />
+          </ul>
         </div>
       ),
     };
@@ -464,46 +432,11 @@ export function ProjectThreads({
     (a, b) => Number(isDefaultBranch(b.branch)) - Number(isDefaultBranch(a.branch)) || a.branch.localeCompare(b.branch),
   );
 
-  // Branches the folder left with threads on them sit with the folder, since that is where they come back to. The
-  // divider only shows when there are worktrees under it.
-  const waitingGroups = [...waiting.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([branch, own]) => {
-      const key = `${project.id}:branch:${branch}`;
-      return (
-        <div key={key}>
-          <WaitingBranchRow
-            groupKey={key}
-            collapsed={collapsed}
-            onToggle={onToggle}
-            branch={branch}
-            where={where}
-            count={own.length}
-            busy={busy}
-            onSet={() => setFolder({ kind: "branch", branch }, branch)}
-          />
-          {!collapsed.has(key) && (
-            <ul className="opacity-70">
-              <ThreadList
-                project={project}
-                threads={own}
-                worktreeId={null}
-                drafting={false}
-                depth={1}
-                activeThreadId={workspace.activeThreadId}
-                onOpenThread={onOpenThread}
-                onMore={() => onEditProject(project, "threads")}
-              />
-            </ul>
-          )}
-        </div>
-      );
-    });
+  // The divider only shows when there are worktrees under it.
   const nodes = [
     currentGroup,
-    ...waitingGroups,
     sortedWorktrees.length > 0 ? (
-      <div key="worktrees" className="flex items-center gap-2 pt-1.5 pr-2 pl-[37px]">
+      <div key="worktrees" className="flex items-center gap-2 pt-1.5 pr-2 pl-[8px]">
         <span
           className="type-caption font-medium text-muted-soft"
           title="Separate folders Rokura keeps, one branch each, for threads to work in. Your terminal won't see them unless you open them."
@@ -753,77 +686,20 @@ function placeItems(projectId: string, worktreeId: string | null, path: string |
 /** Files conflict, or a merge or rebase waits to be finished. */
 const hasConflicts = (s: BranchStatus) => s.conflicts > 0 || s.unfinished;
 
-type Activity = "waiting" | "running" | "unread" | null;
+/** What keeps a group's folder from being used, if anything: a worktree's own problem, or its folder gone. */
+const problemOf = (status?: BranchStatus, problem?: string | null) =>
+  problem ?? (status?.missing ? "Folder missing" : null);
 
-/** The most pressing thing a group's threads are doing, shown on its header while it is folded. */
-const activity = (threads: ThreadSummary[]): Activity =>
-  threads.some((t) => t.status === "waiting")
-    ? "waiting"
-    : threads.some((t) => t.status === "running")
-      ? "running"
-      : threads.some((t) => t.unread)
-        ? "unread"
-        : null;
-
-interface CaptionPart {
-  text: string;
-  attention?: boolean;
-}
-
-/**
- * The line under a group's branch. The badges on the line above say how it stands against its base, which is the
- * default branch unless named here as "vs <base>"; this line says what the group holds, and is cut from the end.
- */
-function captionParts({
-  where,
-  isDefault,
-  base,
-  defaultBranch,
-  threads,
-  status,
-  problem,
-}: {
-  /** The project folder's path; absent for a worktree, which the divider above already names. */
-  where?: string;
-  isDefault: boolean;
-  base: string | null;
-  defaultBranch: string | null;
-  /** A worktree's threads: how many, and when one was last active. */
-  threads?: ThreadSummary[];
-  status?: BranchStatus;
-  problem?: string | null;
-}): CaptionPart[] {
-  const parts: CaptionPart[] = where ? [{ text: where }] : [];
-  if (problem) return [...parts, { text: problem, attention: true }];
-  if (status?.missing) return [...parts, { text: "folder missing", attention: true }];
-  if (isDefault) parts.push({ text: "default" });
-  if (base && base !== defaultBranch) parts.push({ text: `vs ${base}` });
-  if (threads) {
-    const last = Math.max(0, ...threads.map((t) => t.updatedAt));
-    parts.push({
-      text: threads.length
-        ? `${threads.length} ${threads.length === 1 ? "thread" : "threads"} · ${relativeTime(last)}`
-        : "No threads yet",
-    });
-  }
-  return parts;
-}
-
-function Caption({ parts }: { parts: CaptionPart[] }) {
+/** A problem with a group's folder, as a mark on its row; the words are in its tooltip. */
+function ProblemMark({ text }: { text: string }) {
   return (
-    <>
-      {parts.map((p, i) => (
-        <span key={p.text} className={cn(p.attention && "text-attention")}>
-          {i > 0 && <span className="text-muted-soft"> · </span>}
-          {p.text}
-        </span>
-      ))}
-    </>
+    <span className="flex shrink-0 items-center text-attention" title={text} role="img" aria-label={text}>
+      <AlertIcon size={12} />
+    </span>
   );
 }
 
-/** A group's conflicts, as a badge that opens the page to resolve them. Its own button, since the row's main button only
- * folds the group. The row's actions cover it on hover. */
+/** A group's conflicts, as a badge that opens the page to resolve them. The row's actions cover it on hover. */
 function ConflictBadge({
   status,
   label,
@@ -845,7 +721,7 @@ function ConflictBadge({
       aria-label={`Resolve conflicts on ${label}`}
       disabled={!onConflicts}
       onClick={onConflicts}
-      className="mt-1.5 mr-2 flex shrink-0 cursor-pointer items-center self-start gap-0.5 rounded-(--radius-xs) px-1 type-caption text-attention tabular-nums hover:bg-hairline-soft"
+      className="mr-2 flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 type-caption text-attention tabular-nums hover:bg-hairline-soft"
     >
       <GitMergeIcon size={11} />
       {status.conflicts || "!"}
@@ -855,7 +731,7 @@ function ConflictBadge({
 
 function GroupActions({ label, menu, onNewThread }: { label: string; menu: ReactNode; onNewThread: () => void }) {
   return (
-    <SidebarRowActions className="[&_svg]:text-muted-ink">
+    <SidebarRowActions header>
       <DropdownMenu>
         <DropdownMenuTrigger render={<SidebarAction title="Branch actions" aria-label={`Actions for ${label}`} />}>
           <MoreIcon size={14} />
@@ -895,9 +771,6 @@ function useWorktreeStatus(projectId: string, enabled: boolean, signature: strin
 
 /** A worktree's row: its branch, where it comes from and how it stands, with its actions on hover. */
 function GroupHeader({
-  groupKey,
-  collapsed,
-  onToggle,
   label,
   isDefault,
   base,
@@ -907,27 +780,21 @@ function GroupHeader({
   shownIn,
   status,
   problem,
-  activity,
   menu,
   onNewThread,
   onConflicts,
 }: {
-  groupKey: string;
-  collapsed: Set<string>;
-  onToggle: (key: string) => void;
   label: string;
   /** The group holds the default branch. */
   isDefault: boolean;
-  /** What ahead and behind are counted against. */
+  /** The branch it was made from, which merged is judged against. */
   base: string | null;
   defaultBranch: string | null;
-  /** Its threads, counted on the caption. */
+  /** Its threads, counted in the tooltip. */
   threads: ThreadSummary[];
   merged?: boolean;
   /** The project folder's path, while it shows this worktree's latest commit. */
   shownIn?: string | null;
-  /** Shown while the group is folded, so a running or finished thread isn't hidden. */
-  activity?: Activity;
   status?: BranchStatus;
   problem?: string | null;
   menu: ReactNode;
@@ -935,48 +802,39 @@ function GroupHeader({
   /** Opens the page to resolve the group's conflicts; shown as a badge while it has any. */
   onConflicts?: () => void;
 }) {
-  const open = !collapsed.has(groupKey);
-  const parts = captionParts({ isDefault, base, defaultBranch, threads, status, problem });
-  const against = base ? `\nCompared with ${base}` : "";
+  const trouble = problemOf(status, problem);
+  const last = Math.max(0, ...threads.map((t) => t.updatedAt));
+  const tooltip = [
+    `${label} · worktree`,
+    isDefault && "The default branch",
+    base && base !== defaultBranch && `Made from ${base}`,
+    threads.length
+      ? `${threads.length} ${threads.length === 1 ? "thread" : "threads"}, last active ${relativeTime(last)}`
+      : "No threads yet",
+  ]
+    .filter(Boolean)
+    .join("\n");
   return (
-    <SidebarRow className="h-auto">
-      <SidebarRowMain
-        className="items-start py-1 pl-[17px] text-muted-ink"
-        onClick={() => onToggle(groupKey)}
-        aria-expanded={open}
-        title={`${label} · worktree${against}\n${parts.map((p) => p.text).join(" · ")}`}
+    <SidebarRow header>
+      <div
+        className="flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 pl-[4px] type-small text-muted-ink"
+        title={tooltip}
       >
-        <span className="flex h-5 shrink-0 items-center">
-          <ChevronRightIcon
-            size={10}
-            className={cn("transition-transform duration-(--duration-fast) ease-(--ease-out)", open && "rotate-90")}
-          />
-        </span>
-        <span className="flex size-5 shrink-0 items-center justify-center rounded-(--radius-xs)">
+        <span className="flex size-5 shrink-0 items-center justify-center">
           <GitForkIcon size={12} />
         </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex h-5 min-w-0 items-center gap-1.5">
-            <SidebarLabel>{label}</SidebarLabel>
-            {!open && <ActivityMark activity={activity ?? null} />}
-            {status && !problem && <Badges status={status} base={base} merged={!!merged} />}
+        <SidebarLabel>{label}</SidebarLabel>
+        {shownIn && (
+          <span
+            className={cn("flex shrink-0 items-center gap-0.5 rounded-full px-1.5 type-caption leading-4", SOFT_TILE)}
+            title={`Its latest commit is showing in ${shownIn}`}
+          >
+            <GitBranchIcon size={9} />
+            shown
           </span>
-          <span className="flex min-w-0 items-center gap-1 type-caption text-muted-soft">
-            <span className="truncate">
-              <Caption parts={parts} />
-            </span>
-            {shownIn && (
-              <span
-                className={cn("flex shrink-0 items-center gap-0.5 rounded-full px-1.5 leading-4", SOFT_TILE)}
-                title={`Its latest commit is showing in ${shownIn}`}
-              >
-                <GitBranchIcon size={9} />
-                shown
-              </span>
-            )}
-          </span>
-        </span>
-      </SidebarRowMain>
+        )}
+        {trouble ? <ProblemMark text={trouble} /> : status && <Badges status={status} base={base} merged={!!merged} />}
+      </div>
       <ConflictBadge status={status} label={label} onConflicts={onConflicts} />
       <GroupActions label={label} menu={menu} onNewThread={onNewThread} />
     </SidebarRow>
@@ -985,99 +843,54 @@ function GroupHeader({
 
 /**
  * The project folder's row: the branch it is on, which the name sets as a picker, or the worktree whose commit it shows.
- * The chevron and icon fold its threads.
+ * Its path and what it means are in the icon's tooltip.
  */
 function FolderHeader({
-  groupKey,
-  collapsed,
-  onToggle,
   label,
   where,
   showing,
-  isDefault,
-  base,
   highlight,
   status,
-  activity,
   picker,
   menu,
   onNewThread,
   onConflicts,
 }: {
-  groupKey: string;
-  collapsed: Set<string>;
-  onToggle: (key: string) => void;
   /** The folder's branch, or the branch of the worktree it shows. */
   label: string;
   /** The folder's path, as the user would type it. */
   where: string;
   /** It shows a worktree's latest commit rather than a branch of its own. */
   showing: boolean;
-  isDefault: boolean;
-  base: string | null;
   /** Briefly tinted after its branch changed; only a background, so it fades out and isn't mistaken for the selected row. */
   highlight?: boolean;
   status?: BranchStatus;
-  activity?: Activity;
   /** The branch name as a trigger, for setting the folder's branch. */
   picker: ReactNode;
   menu: ReactNode;
   onNewThread: () => void;
   onConflicts?: () => void;
 }) {
-  const open = !collapsed.has(groupKey);
-  const parts: CaptionPart[] = showing
-    ? [{ text: where }, { text: "showing a worktree" }]
-    : // The folder is always compared with the default branch, so its caption never needs to name it.
-      captionParts({ where, isDefault, base, defaultBranch: base, status });
   const explain = showing
     ? `${where} shows ${label}'s latest commit.\nThe branch stays in its worktree; commit there.`
     : `${label} is checked out in ${where}.\nThat's what your terminal and editor see there.\nWorktrees run in their own folders, so they don't touch it.`;
+  const trouble = problemOf(status);
   return (
     <div className={cn("rounded-(--radius-sm) transition-colors duration-500", highlight && "bg-hairline-soft")}>
-      <SidebarRow className="h-auto">
-        <div className="flex min-w-0 flex-1 items-start gap-1.5 py-1 pr-2 pl-[17px] type-small text-ink">
-          <button
-            type="button"
-            className="flex shrink-0 cursor-pointer items-start gap-1.5"
-            onClick={() => onToggle(groupKey)}
-            aria-expanded={open}
-            aria-label={open ? "Hide the project folder's threads" : "Show the project folder's threads"}
+      <SidebarRow header>
+        <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 pl-[4px] type-small text-muted-ink">
+          <span
+            className={cn("flex size-5 shrink-0 items-center justify-center rounded-(--radius-xs)", CURRENT_MARK)}
             title={explain}
           >
-            <span className="flex h-5 items-center">
-              <ChevronRightIcon
-                size={10}
-                className={cn("transition-transform duration-(--duration-fast) ease-(--ease-out)", open && "rotate-90")}
-              />
-            </span>
-            <span className={cn("flex size-5 items-center justify-center rounded-(--radius-xs)", CURRENT_MARK)}>
-              <GitBranchIcon size={12} />
-            </span>
-          </button>
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="flex h-5 min-w-0 items-center gap-1.5">
-              {picker}
-              <span className="flex-1" />
-              {!open && <ActivityMark activity={activity ?? null} />}
-              {status && !showing && <Badges status={status} base={base} merged={false} />}
-              {status && showing && status.dirty > 0 && (
-                <SidebarMeta
-                  title={`${status.dirty} ${status.dirty === 1 ? "file has" : "files have"} uncommitted changes`}
-                  className="flex items-center gap-0.5"
-                >
-                  <FileDiffIcon size={11} className="text-accent-1" />
-                  {status.dirty}
-                </SidebarMeta>
-              )}
-            </span>
-            <span className="truncate type-caption text-muted-soft" title={explain}>
-              <Caption parts={parts} />
-            </span>
+            <GitBranchIcon size={12} />
           </span>
+          {picker}
+          <span className="flex-1" />
+          {trouble ? <ProblemMark text={trouble} /> : status && <Badges status={status} base={null} merged={false} />}
         </div>
         <ConflictBadge status={status} label={label} onConflicts={onConflicts} />
-        <SidebarRowActions className="[&_svg]:text-muted-ink">
+        <SidebarRowActions header>
           <DropdownMenu>
             <DropdownMenuTrigger
               render={<SidebarAction title="Project folder actions" aria-label="Project folder actions" />}
@@ -1136,7 +949,7 @@ function FolderPicker({
       <DropdownMenuTrigger
         disabled={disabled}
         title="Set project folder branch"
-        className="-ml-1 flex min-w-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 font-medium hover:bg-hairline-soft aria-expanded:bg-hairline-soft"
+        className="-ml-1 flex min-w-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 hover:bg-hairline-soft hover:text-ink aria-expanded:bg-hairline-soft aria-expanded:text-ink"
       >
         {showing && <EyeIcon size={12} className="mr-0.5 shrink-0 text-muted-ink" />}
         <span className="truncate">{label}</span>
@@ -1189,75 +1002,8 @@ function FolderPicker({
   );
 }
 
-/**
- * A branch the project folder left while threads were on it: a dimmed row holding them until the folder is set to that
- * branch again. They can be read, but not continued, in the meantime.
- */
-function WaitingBranchRow({
-  groupKey,
-  collapsed,
-  onToggle,
-  branch,
-  where,
-  count,
-  busy,
-  onSet,
-}: {
-  groupKey: string;
-  collapsed: Set<string>;
-  onToggle: (key: string) => void;
-  branch: string;
-  where: string;
-  count: number;
-  busy: boolean;
-  onSet: () => void;
-}) {
-  const open = !collapsed.has(groupKey);
-  return (
-    <SidebarRow className="h-auto">
-      <SidebarRowMain
-        className="items-start py-1 pl-[17px] text-muted-soft"
-        onClick={() => onToggle(groupKey)}
-        aria-expanded={open}
-        title={`${branch} isn't checked out anywhere. Its threads continue once ${where} is set to it.`}
-      >
-        <span className="flex h-5 shrink-0 items-center">
-          <ChevronRightIcon
-            size={10}
-            className={cn("transition-transform duration-(--duration-fast) ease-(--ease-out)", open && "rotate-90")}
-          />
-        </span>
-        <span className="flex size-5 shrink-0 items-center justify-center rounded-(--radius-xs)">
-          <GitBranchIcon size={12} />
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex h-5 items-center">
-            <SidebarLabel>{branch}</SidebarLabel>
-          </span>
-          <span className="truncate type-caption">
-            Not checked out · {count} {count === 1 ? "thread" : "threads"}
-          </span>
-        </span>
-      </SidebarRowMain>
-      <SidebarRowActions className="[&_svg]:text-muted-ink">
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<SidebarAction title="Branch actions" aria-label={`Actions for ${branch}`} />}>
-            <MoreIcon size={14} />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" sideOffset={6} className="min-w-56">
-            <DropdownMenuItem disabled={busy} onClick={onSet}>
-              <GitBranchIcon size={13} />
-              Set as project folder branch
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </SidebarRowActions>
-    </SidebarRow>
-  );
-}
-
-/** Uncommitted files, and commits ahead of and behind the base branch, with GitHub-style icons; or a check once the
- * branch's work is all in its base. */
+/** Uncommitted files, or a check once the branch's work is all in its base. How far it is ahead of or behind its base
+ * is left to the menu, where updating and merging happen. */
 function Badges({ status, base, merged }: { status: BranchStatus; base: string | null; merged: boolean }) {
   if (status.missing) return null;
   const against = base ?? "the base branch";
@@ -1278,38 +1024,8 @@ function Badges({ status, base, merged }: { status: BranchStatus; base: string |
           {status.dirty}
         </SidebarMeta>
       )}
-      {status.ahead > 0 && (
-        <SidebarMeta title={`${status.ahead} commits not in ${against}`} className="flex items-center gap-0.5">
-          <ArrowUpIcon size={11} />
-          {status.ahead}
-        </SidebarMeta>
-      )}
-      {status.behind > 0 && (
-        <SidebarMeta
-          title={`${status.behind} commits in ${against} you don't have`}
-          className="flex items-center gap-0.5 text-attention"
-        >
-          <ArrowDownIcon size={11} />
-          {status.behind}
-        </SidebarMeta>
-      )}
     </span>
   );
-}
-
-/** A folded group's threads at a glance, with the same marks as the thread rows. */
-function ActivityMark({ activity }: { activity: Activity }) {
-  if (activity === "running") return <SpinnerIcon size={11} className="shrink-0 text-muted-ink" />;
-  if (activity === "waiting")
-    return (
-      <span
-        className="size-2 shrink-0 rounded-full bg-attention shadow-[0_0_0_3px_var(--color-attention-ring)]"
-        title="A thread needs approval"
-      />
-    );
-  if (activity === "unread")
-    return <span className="size-2 shrink-0 rounded-full bg-unread" title="A thread finished, not read yet" />;
-  return null;
 }
 
 function ThreadList({
@@ -1321,6 +1037,8 @@ function ThreadList({
   activeThreadId,
   onOpenThread,
   onMore,
+  branchOf,
+  onSwitchBranch,
 }: {
   project: Project;
   threads: ThreadSummary[];
@@ -1330,8 +1048,12 @@ function ThreadList({
   activeThreadId: string | null;
   onOpenThread?: () => void;
   onMore: () => void;
+  /** The branch a thread is on when the project folder has left it, or null when it can continue here. */
+  branchOf?: (thread: ThreadSummary) => string | null;
+  /** Sets the project folder to a thread's branch. */
+  onSwitchBranch?: (branch: string) => void;
 }) {
-  const pad = depth ? "pl-[41px]" : "pl-[29px]";
+  const pad = depth ? "pl-[30px]" : "pl-[11px]";
   // Newest first by creation, so a thread keeps its place when it gets new activity.
   const ordered = [...threads].sort((a, b) => b.createdAt - a.createdAt);
   return (
@@ -1350,15 +1072,20 @@ function ThreadList({
           </SidebarRow>
         </li>
       )}
-      {ordered.slice(0, THREAD_LIMIT).map((thread) => (
-        <ThreadRow
-          key={thread.id}
-          thread={thread}
-          active={activeThreadId === thread.id}
-          onOpen={onOpenThread}
-          depth={depth}
-        />
-      ))}
+      {ordered.slice(0, THREAD_LIMIT).map((thread) => {
+        const branch = branchOf?.(thread) ?? null;
+        return (
+          <ThreadRow
+            key={thread.id}
+            thread={thread}
+            active={activeThreadId === thread.id}
+            onOpen={onOpenThread}
+            depth={depth}
+            branch={branch}
+            onSwitchBranch={branch && onSwitchBranch ? () => onSwitchBranch(branch) : undefined}
+          />
+        );
+      })}
       {threads.length > THREAD_LIMIT && (
         <li>
           <button
