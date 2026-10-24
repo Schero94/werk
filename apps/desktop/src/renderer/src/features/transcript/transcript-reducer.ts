@@ -316,6 +316,10 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       items.push({ kind: "turn-end", id: localId(), durationMs: e.durationMs, steps: state.turnSteps });
       return { ...state, items, running: false, usage, lastTurn: e.usage, turnSteps: [] };
     }
+
+    // Saved threads can hold event types that have since been retired, e.g. `tools.finished`.
+    default:
+      return state;
   }
 }
 
