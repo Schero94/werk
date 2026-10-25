@@ -1,12 +1,12 @@
 import {
   DESKTOP_HEIGHT,
   DESKTOP_WIDTH,
+  PREVIEW_TOOLS,
   type PreviewMessage,
   type PreviewPage,
   previewPages,
   previewThumbUrl,
   previewUrl,
-  SHOW_PREVIEW,
 } from "@shared/preview";
 import { cn } from "cn";
 import {
@@ -90,7 +90,7 @@ export function PreviewProvider({
   // biome-ignore lint/correctness/useExhaustiveDependencies: another thread's previews aren't this one's
   useEffect(() => setAt(null), [threadId]);
 
-  const calls = items.filter((i): i is ToolItem => i.kind === "tool" && i.tool === SHOW_PREVIEW && i.status === "ok");
+  const calls = items.filter((i): i is ToolItem => i.kind === "tool" && PREVIEW_TOOLS.has(i.tool) && i.status === "ok");
   const key = calls.map((c) => c.id).join(",");
   // biome-ignore lint/correctness/useExhaustiveDependencies: recomputed when the set of previews changes, not on every item
   const { groups, groupOf } = useMemo(() => {

@@ -1,5 +1,10 @@
+import { SHOW_CANVAS } from "./canvas";
+
 /** The tool that shows a page the agent built, live in the transcript. */
 export const SHOW_PREVIEW = "show_preview";
+
+/** Tools whose calls show as preview cards: built pages, and canvases (show_canvas), saved the same way. */
+export const PREVIEW_TOOLS: ReadonlySet<string> = new Set([SHOW_PREVIEW, SHOW_CANVAS]);
 
 /**
  * Serves saved previews to the sandboxed frames that show them. Each preview is its own host,

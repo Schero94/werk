@@ -13,7 +13,7 @@ import type { McpRequest } from "@rokura/protocol";
 import { shell } from "electron";
 import type { ModelPricing, SessionInfo, Workspace } from "../shared/types";
 import { sandboxMounts } from "./artifacts";
-import { diagramTools } from "./diagram";
+import { canvasTools } from "./canvas";
 import { invalidateSessions } from "./ipc/mcp-handlers";
 import { applySettings } from "./ipc/settings-handlers";
 import { MessageQueue, type OutgoingMessage } from "./message-queue";
@@ -87,7 +87,7 @@ export class AppContext {
           skills,
           mcp,
           askUserTools(),
-          diagramTools(),
+          canvasTools({ threadDir: store.attachmentsDir(threadId) }),
           previewTools({ threadId, threadDir: store.attachmentsDir(threadId), mounts: runtime.sandbox.mounts }),
           appTools({
             mcp: mcpAppTool({ service: this.mcp, project, onChanged }),
