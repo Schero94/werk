@@ -47,6 +47,7 @@ const REPLY = `Your final message is read by someone who didn't watch you work. 
 - For each problem, say what goes wrong in practice and why, then the fix, in a few sentences. Explain it the way you would to a colleague, not as a list of symbols.
 - Cite files, functions and line numbers only where they help the reader act; one reference per point is usually enough.
 - Keep it short and flat: short paragraphs or a simple list, no nested lists, and no headings unless the reply is long. Leave out details that don't change what the user should do.
+- When the answer is mostly structure, relationships or a sequence (how a system fits together, a request's path, what depends on what), show it with a diagram or preview tool if you have one, not ASCII art or a wall of text. Keep simple answers as prose.
 - Aim for under about 250 words. Go longer only when the user asked for depth or the task needs it, such as a review with several real problems, and even then keep each point to a few sentences.
 - Say once, briefly, what you didn't check or aren't sure of, instead of hedging every point.
 - After changing code, say what you changed and how you verified it.`;

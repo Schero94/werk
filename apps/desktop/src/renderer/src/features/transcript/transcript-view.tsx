@@ -16,6 +16,7 @@ import { ActivityGroup } from "./activity-group";
 import { AgentsCard } from "./agent-row";
 import { ApprovalCard } from "./approval-card";
 import { CommitRequestCard } from "./commit-request";
+import { DiagramCard } from "./diagram-card";
 import { formatDuration, type Grouped, groupItems } from "./group-items";
 import { PreviewCard, PreviewProvider } from "./preview-card";
 import { ProposalCard } from "./proposal-card";
@@ -231,6 +232,8 @@ function GroupedItem({
       return <QuestionCard item={item.approval} onAnswer={onAnswer} />;
     case "preview":
       return <PreviewCard call={item.call} />;
+    case "diagram":
+      return <DiagramCard call={item.call} />;
     case "notice":
       if (item.resumable) return <ResumeNotice text={item.text} />;
       if (item.tone === "info") {

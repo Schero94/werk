@@ -60,9 +60,10 @@ const schema = z.object({
 const DESCRIPTION = `Show a web page you built in the chat, for the user to open full size and try. Build it into a folder in this thread's preview folder first; this tool only shows it, in a sandbox without network access. Pass several pages to compare versions, and the same group to show a new iteration of an earlier preview.`;
 
 /** Fixed, so it can sit in the system prompt; the thread's own folder is in the context. */
-const SECTION = `${SHOW_PREVIEW} shows a page you built in the chat, live, for the user to try. Use it when seeing or clicking through UI helps more than describing it: a UI you built or changed, or design options to compare. Don't use it for changes with no visible effect.
+const SECTION = `${SHOW_PREVIEW} shows a page you built in the chat, live, for the user to try. Use it when seeing or clicking through something helps more than describing it: a UI you built or changed, design options to compare, or an explanation richer than show_diagram can draw (an interactive walkthrough, a chart of real data, current vs proposed side by side). Prefer it to ASCII art or long tables. Don't use it for changes with no visible effect.
 - Build each preview into its own folder in this thread's preview folder, which the context gives, with an index.html. That folder is this thread's and is kept out of git.
 - Build with the project's own tools through run_command: its bundler and config, its CSS pipeline (Tailwind, Sass…), Storybook, or plain HTML for a quick mockup. Don't start the app or its dev server; build static files. Root-relative asset paths work.
+- Style explanatory pages with the project's own design system (its CSS, tokens and fonts) so they look like the app.
 - Render the project's real components rather than redrawing them. Replace what they need from outside the UI (env vars, API calls, IPC, app globals, server data) with fake but realistic data in the preview's own code. The page can't reach the network.
 - To compare options, build one page per version, the current one first, and pass them as pages. The user can choose one, and their pick comes as a message.
 - When you revise a preview after feedback, show it again with the same group (it defaults to the title). It becomes the next iteration: the chat shows the newest, and the user can flip back to earlier ones.

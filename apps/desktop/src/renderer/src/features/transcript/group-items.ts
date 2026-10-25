@@ -1,6 +1,7 @@
 import type { StepUsage } from "@rokura/protocol";
 import { APP_TOOLS, FIND_TOOLS, LOAD_SKILL, parseMcpToolName, SPAWN_AGENT } from "@rokura/protocol";
 // Relative, not @shared: the main process's tests load this file without the renderer's path aliases.
+import { parseDiagram, SHOW_DIAGRAM } from "../../../../shared/diagram";
 import { SHOW_PREVIEW } from "../../../../shared/preview";
 import type { Item } from "./transcript-reducer";
 
@@ -32,6 +33,8 @@ export type Grouped =
   | { kind: "question"; id: string; approval: ApprovalItem }
   /** A component the agent rendered, live; it stays out of the folded work so the user can keep trying it. */
   | { kind: "preview"; id: string; call: ToolItem }
+  /** A diagram that was drawn, shown as a card in place of its tool call. */
+  | { kind: "diagram"; id: string; call: ToolItem }
   /** The end of a finished turn, where a new thread can branch off with the first `turns` turns. */
   | { kind: "fork-point"; id: string; turns: number };
 
@@ -117,6 +120,10 @@ function groupActivity(items: Item[]): Grouped[] {
       else out.push({ kind: "agents", id: `agents-${item.id}`, calls: [item] });
       continue;
     }
+    if (item.kind === "tool" && item.tool === SHOW_DIAGRAM && item.status === "ok" && parseDiagram(item.input)) {
+      out.push({ kind: "diagram", id: item.id, call: item });
+      continue;
+    }
     if (isPreview(item)) {
       out.push({ kind: "preview", id: item.id, call: item as ToolItem });
       continue;
@@ -157,6 +164,7 @@ export const TOOL_VERBS: Record<string, [string, string]> = {
   multi_edit: ["edited", "file"],
   [SPAWN_AGENT]: ["ran", "subagent"],
   [SHOW_PREVIEW]: ["showed", "preview"],
+  [SHOW_DIAGRAM]: ["drew", "diagram"],
 };
 
 /**
