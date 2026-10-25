@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Mount } from "./types.ts";
@@ -34,8 +34,38 @@ function networkRules(network: NetworkMode): string[] {
   return rules;
 }
 
+/**
+ * Git directories a mount keeps outside itself. In a worktree (or a checkout made with
+ * --separate-git-dir), `.git` is a file pointing at the real git dir, and a worktree's git dir
+ * names the shared repository dir in `commondir`. Commits write to both, so without them git
+ * can't even take `index.lock`. A regular checkout returns nothing: its `.git/` is in the mount.
+ */
+export function externalGitDirs(mountPath: string): string[] {
+  const dotGit = path.join(mountPath, ".git");
+  try {
+    if (!statSync(dotGit).isFile()) return [];
+    const match = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, "utf8"));
+    if (!match) return [];
+    const gitDir = realpathSync(path.resolve(mountPath, match[1]!));
+    const dirs = [gitDir];
+    const commondirFile = path.join(gitDir, "commondir");
+    if (existsSync(commondirFile)) {
+      const common = readFileSync(commondirFile, "utf8").trim();
+      if (common) dirs.push(realpathSync(path.resolve(gitDir, common)));
+    }
+    return dirs.filter((d) => d !== mountPath && !d.startsWith(mountPath + path.sep));
+  } catch {
+    return [];
+  }
+}
+
 function seatbeltProfile(mounts: readonly Mount[], network: NetworkMode): string {
-  const writable = [...mounts.map((m) => m.path), realpathSync(tmpdir()), "/private/tmp", "/private/var/folders"];
+  const writable = [
+    ...mounts.flatMap((m) => [m.path, ...externalGitDirs(m.path)]),
+    realpathSync(tmpdir()),
+    "/private/tmp",
+    "/private/var/folders",
+  ];
   const home = process.env.HOME;
   // Package managers and build tools write to these caches.
   if (home) {
