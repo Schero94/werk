@@ -1,7 +1,6 @@
 import type {
   BranchStatus,
-  FolderBranch,
-  FolderTarget,
+  LocalBranch,
   MergeBlocked,
   Project,
   ThreadSummary,
@@ -11,15 +10,14 @@ import type {
   WorktreeStatus,
 } from "@shared/types";
 import {
-  ArrowLeftIcon,
   ChevronDownIcon,
   CopyIcon,
-  EyeIcon,
   FileDiffIcon,
   FolderOpenIcon,
   GitBranchIcon,
   GitForkIcon,
   GitMergeIcon,
+  LaptopIcon,
   RefreshCwIcon,
   SquareTerminalIcon,
   XIcon,
@@ -32,6 +30,8 @@ import {
   ChevronRightIcon,
   ComposeIcon,
   MoreIcon,
+  PencilIcon,
+  PlusIcon,
   SpinnerIcon,
   TrashIcon,
 } from "@/components/icons";
@@ -52,40 +52,27 @@ import { SidebarAction, SidebarLabel, SidebarMeta, SidebarRow, SidebarRowActions
 import { ThreadRow } from "./thread-row";
 
 const THREAD_LIMIT = 5;
-/** The soft lavender of the theme's accent, behind the "shown" tag on a worktree. */
-const SOFT_TILE = "bg-[color-mix(in_oklab,var(--color-accent-3),transparent_75%)]";
-/** The project folder's icon: drawn like the worktrees' icons, with no tile, and only tinted the accent. The name stays
- * ink, so it isn't confused with the attention color of the behind count. */
-const CURRENT_MARK = "text-[color-mix(in_oklab,var(--color-accent-3),var(--color-ink)_40%)]";
-/** The small buttons under the project folder's row while it shows a worktree. */
-const STRIP_BUTTON =
-  "flex cursor-pointer items-center gap-1 rounded-(--radius-xs) border border-hairline-soft bg-surface/70 px-2 py-0.5 type-caption text-ink transition-colors hover:bg-surface disabled:cursor-default disabled:opacity-50";
+/** A branch, as a small pill beside a place's name. */
+const BRANCH_CHIP =
+  "flex min-w-0 shrink items-center gap-0.5 rounded-full bg-hairline-soft px-1.5 type-caption leading-4 text-muted-ink";
 
 /** A folder as the user would type it in a terminal, with the home folder as ~. */
 const displayPath = (path: string) => path.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/, "~");
 /** Electron prefixes errors thrown in main; the message after it is the one meant for the user. */
 const cleanError = (err: unknown) =>
   (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+/** A worktree's branches, each once: one per repository, usually all the same. */
+const branchesOf = (w: Worktree) => [...new Set(w.repos.map((r) => r.branch))].join(", ");
 
 interface Notice {
   result?: WorktreeResult;
   error?: string;
-  /** The worktree the action was on; where the agent is sent to resolve conflicts, unless they are in the main checkout. */
+  /** The place the action was on (null for Local); where the agent is sent to resolve conflicts. */
   worktreeId?: string | null;
-  /** The conflicts are in the main checkout, as after a merge into the default branch. */
-  inMain?: boolean;
+  /** The conflicts are in Local, as after a merge into the default branch. */
+  inLocal?: boolean;
   /** How to run the action again once the user agrees to what blocked it. */
   again?: Again;
-  /** A question before anything is done, e.g. whether to stash the folder's changes to switch its branch. */
-  ask?: Ask;
-}
-
-interface Ask {
-  headline: string;
-  detail: string;
-  /** The button that goes ahead; the other one cancels. */
-  action: string;
-  run: () => void;
 }
 
 /** A merge or update that can be run again with the go-ahead a blocked result asked for. */
@@ -97,13 +84,13 @@ interface Again {
 type Run = (
   fn: () => Promise<WorktreeResult>,
   worktreeId?: string | null,
-  inMain?: boolean,
+  inLocal?: boolean,
   again?: Again,
 ) => Promise<void>;
 
 /**
- * A project's threads. For a git project they are grouped under the current branch and each worktree, with what is
- * uncommitted and how far a worktree is from its base; moves between the groups happen from the group menus.
+ * A project's threads. A thread belongs to a place: Local, the project's own folders, or one of its worktrees. For a
+ * git project each place gets a row with the branch it has checked out and how it stands, its threads under it.
  */
 export function ProjectThreads({
   project,
@@ -120,14 +107,14 @@ export function ProjectThreads({
   onEditProject: (project: Project, tab?: ProjectTabId) => void;
   onOpenThread?: () => void;
   onOpenConflicts?: (place: { projectId: string; worktreeId: string | null }) => void;
-  /** Goes to a checkout and brings a terminal tab there to the front. */
+  /** Goes to a place and brings a terminal tab there to the front. */
   onOpenTerminal?: (place: { projectId: string; worktreeId: string | null }) => void;
 }) {
-  /** Opens the conflicts page for the current branch (null) or a worktree, when the app offers one. */
+  /** Opens the conflicts page for Local (null) or a worktree, when the app offers one. */
   const openConflicts = onOpenConflicts
     ? (worktreeId: string | null) => onOpenConflicts({ projectId: project.id, worktreeId })
     : undefined;
-  /** Opens a terminal tab in the project folder (null) or a worktree, when the app offers them. */
+  /** Opens a terminal tab in Local (null) or a worktree, when the app offers them. */
   const openTerminal = onOpenTerminal
     ? (worktreeId: string | null) => () => onOpenTerminal({ projectId: project.id, worktreeId })
     : undefined;
@@ -136,34 +123,25 @@ export function ProjectThreads({
   const drafting = active && workspace.activeThreadId === null;
   const draftWorktree = workspace.activeWorktreeId;
 
-  // Anything that changes a group's state: a turn finishing, a worktree added or removed.
+  // Anything that changes a place's state: a turn finishing, a worktree added or removed.
   const signature = [
     project.worktrees.map((w) => w.id).join(),
     ...workspace.threads.filter((t) => t.projectId === project.id).map((t) => `${t.id}${t.status}${t.updatedAt}`),
   ].join("|");
   const [status, reload] = useWorktreeStatus(project.id, open, signature);
   const [busy, setBusy] = useState(false);
-  /** The groups as last drawn while idle. A move changes the workspace and the status in separate steps, and drawing
-   * between them shows half-updated groups, so the sidebar holds still until both are in. */
+  /** The places as last drawn while idle. A move changes the workspace and the status in separate steps, and drawing
+   * between them shows half-updated places, so the sidebar holds still until both are in. */
   const settled = useRef<ReactNode[] | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [naming, setNaming] = useState(false);
-  /** The project folder's group just after its branch changed, highlighted for a moment so the user sees it moved. */
-  const [flash, setFlash] = useState(false);
-  const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(flashTimer.current), []);
+  /** The worktree whose name is being edited in place. */
+  const [renaming, setRenaming] = useState<string | null>(null);
 
-  const run: Run = async (fn, worktreeId = null, inMain = false, again) => {
+  const run: Run = async (fn, worktreeId = null, inLocal = false, again) => {
     setBusy(true);
     try {
-      const result = await fn();
-      setNotice({ result, worktreeId, inMain, again });
-      if (result.switchBack) {
-        // Switching back right after restarts the highlight instead of having the first timer cut it short.
-        clearTimeout(flashTimer.current);
-        setFlash(true);
-        flashTimer.current = setTimeout(() => setFlash(false), 2500);
-      }
+      setNotice({ result: await fn(), worktreeId, inLocal, again });
     } catch (err) {
       setNotice({ error: cleanError(err) });
     } finally {
@@ -191,45 +169,21 @@ export function ProjectThreads({
     );
   }
 
-  /** The project's first folder, where its branch is checked out and where a terminal would be opened. */
+  /** The project's first folder: Local's path, where its terminal opens. */
   const folder = project.artifacts.find((a) => a.kind === "folder")?.path ?? null;
-  const where = folder ? displayPath(folder) : "The project folder";
-  const showing = status?.showing ? project.worktrees.find((w) => w.id === status.showing?.worktreeId) : undefined;
-  const showingBranch = showing?.repos.map((r) => r.branch).join(", ");
-  const branchLabel = status?.branch ?? showingBranch ?? "detached HEAD";
+  const defaultBranch = status?.defaultBranch ?? null;
+  const localBranch = status?.branch ?? null;
+  /** What Local updates from and merges into: the default branch, unless Local is on it. */
+  const localBase = localBranch && defaultBranch && localBranch !== defaultBranch ? defaultBranch : null;
+  /**
+   * A worktree holding the default branch while Local is on another one. Older versions of the app left projects like
+   * this; git won't check a branch out twice, so Local can't switch to the default branch or merge into it until the
+   * two trade branches.
+   */
+  const stuck = (w: Worktree) =>
+    !!defaultBranch && localBranch !== defaultBranch && !w.problem && w.repos.some((r) => r.branch === defaultBranch);
 
-  // Threads in the folder belong to a branch. Those whose branch the folder isn't on stay with the folder, dimmed and
-  // tagged with their branch, until the folder is set to it again.
-  const inFolder = threads.filter((t) => t.worktreeId === null);
-  const waitingFor = (t: ThreadSummary) => (status?.git && t.branch && t.branch !== status.branch ? t.branch : null);
-
-  /** Sets what the project folder shows, asking first to stash its uncommitted changes. */
-  const setFolder = (target: FolderTarget, label: string) => {
-    const go = (stash: boolean) => void run(() => window.rokura.setFolderBranch(project.id, target, { stash }));
-    const dirty = status?.current.dirty ?? 0;
-    if (dirty === 0) return go(false);
-    const on = status?.branch ?? showingBranch;
-    setNotice({
-      ask: {
-        headline: `${where} has ${dirty} uncommitted ${dirty === 1 ? "change" : "changes"}${on ? ` on ${on}` : ""}.`,
-        detail: status?.branch
-          ? `Stash them to switch to ${label}. They stay saved with ${status.branch}, and come back when the folder returns to it.`
-          : `Stash them to switch to ${label}. They're kept in the stash list (git stash list).`,
-        action: "Stash and switch",
-        run: () => {
-          setNotice(null);
-          go(true);
-        },
-      },
-    });
-  };
-  const labelOf = (target: FolderTarget) =>
-    target.kind === "branch"
-      ? target.branch
-      : (project.worktrees.find((w) => w.id === target.worktreeId)?.repos[0]?.branch ?? "the worktree");
-  const folderNewThread = () => void window.rokura.newThread(project.id, showing?.id);
-
-  /** Opens a thread where the conflicts are (a worktree, or the current branch with null) and asks the agent to fix them. */
+  /** Opens a thread where the conflicts are (a worktree, or Local with null) and asks the agent to fix them. */
   const askAgent = async (worktreeId: string | null) => {
     const latest = threads.find((t) => t.worktreeId === worktreeId);
     if (latest) await window.rokura.openThread(latest.id);
@@ -241,173 +195,178 @@ export function ProjectThreads({
     setNotice(null);
   };
 
-  const currentGroup = (
-    <div key="current">
-      <FolderHeader
-        label={branchLabel}
-        where={where}
-        showing={!!showing}
-        highlight={flash}
-        status={status?.current}
-        onConflicts={openConflicts && (() => openConflicts(null))}
-        picker={
-          <FolderPicker
+  const localNewThread = () => void window.rokura.newThread(project.id);
+  const localGroup = (
+    <div key="local">
+      <PlaceHeader
+        kind="local"
+        name="Local"
+        tooltip={[
+          `Local · ${folder ? displayPath(folder) : "the project's folders"}`,
+          "Your own checkout: what your terminal and editor see.",
+          localBranch ? `On ${localBranch}.` : "Not on a branch (detached HEAD).",
+        ].join("\n")}
+        branch={
+          <BranchPicker
             projectId={project.id}
-            where={where}
-            current={status?.branch ?? null}
-            showingId={showing?.id ?? null}
-            worktrees={project.worktrees}
+            current={localBranch}
             disabled={busy}
-            onPick={(target) => setFolder(target, labelOf(target))}
+            onPick={(branch) => void run(() => window.rokura.checkoutLocal(project.id, branch))}
+            onNewWorktree={() => setNaming(true)}
           />
         }
+        status={status?.current}
+        base={localBase}
+        merged={false}
+        onConflicts={openConflicts && (() => openConflicts(null))}
+        onNewThread={localNewThread}
         menu={
           <>
-            <DropdownMenuItem onClick={folderNewThread}>
+            <DropdownMenuItem onClick={localNewThread}>
               <ComposeIcon size={13} />
               New thread
             </DropdownMenuItem>
-            {placeItems(project.id, null, folder, openTerminal?.(null))}
-            <DropdownMenuSeparator />
-            {openConflicts && status && hasConflicts(status.current) && (
-              <DropdownMenuItem onClick={() => openConflicts(null)}>
-                <GitMergeIcon size={13} />
-                Resolve conflicts…
-              </DropdownMenuItem>
-            )}
-            {status?.defaultBranch && status.branch && status.branch !== status.defaultBranch && (
-              <DropdownMenuItem
-                disabled={busy || status.current.behind === 0}
-                onClick={() => {
-                  // Conflicts land in the main checkout, which is where the agent is sent to resolve them.
-                  const sync = (commit: boolean) =>
-                    window.rokura.syncCurrent(project.id, { strategy: "merge", commit });
-                  void run(() => sync(false), null, true, { verb: "update", run: (b) => sync(b.commit) });
-                }}
-              >
-                <RefreshCwIcon size={13} />
-                Update from {status.defaultBranch}
-                {status.current.behind ? ` (${status.current.behind} new)` : ""}
-              </DropdownMenuItem>
-            )}
-            {status?.defaultBranch && status.branch && status.branch !== status.defaultBranch && (
-              <DropdownMenuItem
-                disabled={busy || status.current.ahead === 0}
-                onClick={() => {
-                  const branch = status.branch;
-                  const target = status.defaultBranch;
-                  if (
-                    !confirm(
-                      `Merge ${branch} into ${target}?\nThe main checkout switches to ${target} for the merge and stays on it.`,
-                    )
-                  )
-                    return;
-                  const merge = (commit: boolean, setAside: boolean) =>
-                    window.rokura.mergeCurrent(project.id, { commit, setAside });
-                  void run(() => merge(false, false), null, true, {
-                    verb: "merge",
-                    run: (b) => merge(b.commit, b.setAside !== null),
-                  });
-                }}
-              >
-                <GitMergeIcon size={13} />
-                Merge into {status.defaultBranch}
-              </DropdownMenuItem>
-            )}
             <DropdownMenuItem disabled={busy} onClick={() => setNaming(true)}>
-              <GitBranchIcon size={13} />
+              <PlusIcon size={13} />
               New worktree…
             </DropdownMenuItem>
+            {placeItems(project.id, null, folder, openTerminal?.(null))}
+            {openConflicts && status && hasConflicts(status.current) && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => openConflicts(null)}>
+                  <GitMergeIcon size={13} />
+                  Resolve conflicts…
+                </DropdownMenuItem>
+              </>
+            )}
+            {localBranch && localBase && status && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  disabled={busy || status.current.behind === 0}
+                  onClick={() => {
+                    // Conflicts land in Local, which is where the agent is sent to resolve them.
+                    const sync = (commit: boolean) =>
+                      window.rokura.syncCurrent(project.id, { strategy: "merge", commit });
+                    void run(() => sync(false), null, true, { verb: "update", run: (b) => sync(b.commit) });
+                  }}
+                >
+                  <RefreshCwIcon size={13} />
+                  Update from {localBase}
+                  {status.current.behind ? ` (${status.current.behind} new)` : ""}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={busy || status.current.ahead === 0 || project.worktrees.some(stuck)}
+                  onClick={() => {
+                    if (
+                      !confirm(
+                        `Merge ${localBranch} into ${localBase}?\nLocal switches to ${localBase} for the merge and stays on it.`,
+                      )
+                    )
+                      return;
+                    const merge = (commit: boolean) => window.rokura.mergeCurrent(project.id, { commit });
+                    void run(() => merge(false), null, true, { verb: "merge", run: (b) => merge(b.commit) });
+                  }}
+                >
+                  <GitMergeIcon size={13} />
+                  Merge into {localBase}
+                </DropdownMenuItem>
+              </>
+            )}
           </>
         }
-        onNewThread={folderNewThread}
       />
-      {showing && status?.showing && (
-        <div className="mt-0.5 mb-1 flex flex-wrap items-center gap-1.5 pr-2 pl-[30px]">
-          {status.showing.newCommits > 0 && (
-            <button
-              type="button"
-              disabled={busy}
-              className={STRIP_BUTTON}
-              title={`${showingBranch} has ${status.showing.newCommits} new ${status.showing.newCommits === 1 ? "commit" : "commits"} in its worktree. Show them in ${where}`}
-              onClick={() => setFolder({ kind: "worktree", worktreeId: showing.id }, showingBranch ?? "the worktree")}
-            >
-              <RefreshCwIcon size={11} />
-              {status.showing.newCommits} new {status.showing.newCommits === 1 ? "commit" : "commits"}
-            </button>
-          )}
-          {status.defaultBranch && (
-            <button
-              type="button"
-              disabled={busy}
-              className={STRIP_BUTTON}
-              onClick={() => {
-                const back = status.defaultBranch;
-                if (back) setFolder({ kind: "branch", branch: back }, back);
-              }}
-            >
-              <ArrowLeftIcon size={11} />
-              Back to {status.defaultBranch}
-            </button>
-          )}
-        </div>
-      )}
       <ul>
         <ThreadList
           project={project}
-          threads={inFolder}
+          threads={threads.filter((t) => t.worktreeId === null)}
           worktreeId={null}
           drafting={drafting && !draftWorktree}
           depth={1}
           activeThreadId={workspace.activeThreadId}
           onOpenThread={onOpenThread}
           onMore={() => onEditProject(project, "threads")}
-          branchOf={waitingFor}
-          onSwitchBranch={(branch) => setFolder({ kind: "branch", branch }, branch)}
         />
       </ul>
     </div>
   );
 
-  const worktreeGroups = project.worktrees.map((w) => {
-    const repo = w.repos[0];
-    const ws = status?.worktrees[w.id];
-    const base = repo?.baseBranch ?? null;
-    const own = threads.filter((t) => t.worktreeId === w.id);
-    // Nothing left that its base lacks, after threads worked in it: a fresh worktree with no threads isn't "merged".
-    const merged =
-      !!base && !!ws && !ws.missing && ws.ahead === 0 && ws.dirty === 0 && !hasConflicts(ws) && own.length > 0;
-    return {
-      branch: repo?.branch ?? "",
-      node: (
+  // Worktrees follow Local in the order they were made, so a new one doesn't reshuffle the others.
+  const worktreeGroups = [...project.worktrees]
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .map((w) => {
+      const ws = status?.worktrees[w.id];
+      const branch = branchesOf(w);
+      const base = w.repos[0]?.baseBranch ?? null;
+      const own = threads.filter((t) => t.worktreeId === w.id);
+      // Nothing left that its base lacks, after threads worked in it: a fresh worktree with no threads isn't "merged".
+      const merged =
+        !!base && !!ws && !ws.missing && ws.ahead === 0 && ws.dirty === 0 && !hasConflicts(ws) && own.length > 0;
+      const blocked = stuck(w);
+      const last = Math.max(0, ...own.map((t) => t.updatedAt));
+      return (
         <div key={w.id}>
-          <GroupHeader
-            label={repo?.branch ?? "worktree"}
-            isDefault={!!status?.defaultBranch && repo?.branch === status.defaultBranch}
-            base={base}
-            defaultBranch={status?.defaultBranch ?? null}
-            threads={own}
-            merged={merged}
-            shownIn={showing?.id === w.id ? where : null}
+          <PlaceHeader
+            kind="worktree"
+            name={w.name}
+            tooltip={[
+              `${w.name} · worktree`,
+              "A separate folder Rokura keeps for its threads.",
+              `On ${branch}${base && base !== defaultBranch ? `, made from ${base}` : ""}.`,
+              own.length
+                ? `${own.length} ${own.length === 1 ? "thread" : "threads"}, last active ${relativeTime(last)}`
+                : "No threads yet",
+            ].join("\n")}
+            branch={
+              // A worktree named after its branch doesn't need the branch twice.
+              w.name !== branch && (
+                <span className={BRANCH_CHIP} title={`On ${branch}`}>
+                  <GitBranchIcon size={9} className="shrink-0" />
+                  <span className="truncate">{branch}</span>
+                </span>
+              )
+            }
+            renaming={renaming === w.id}
+            onRename={(name) => {
+              setRenaming(null);
+              if (name === null || name === w.name) return;
+              void window.rokura
+                .renameWorktree(project.id, w.id, name)
+                .catch((err) => setNotice({ error: cleanError(err) }));
+            }}
+            onStartRename={() => setRenaming(w.id)}
             status={ws}
-            problem={w.problem}
+            base={base}
+            merged={merged}
+            problem={w.problem ?? (blocked ? `${defaultBranch} is checked out here, so Local can't use it` : null)}
             onConflicts={openConflicts && (() => openConflicts(w.id))}
+            onNewThread={() => void window.rokura.newThread(project.id, w.id)}
             menu={worktreeMenu({
               project,
               worktree: w,
+              branch,
               base,
+              defaultBranch,
               busy,
               ws,
               run,
               own,
               merged,
-              shown: showing?.id === w.id,
-              onShow: () => setFolder({ kind: "worktree", worktreeId: w.id }, repo?.branch ?? "the worktree"),
+              blocked,
+              onRename: () => setRenaming(w.id),
               openConflicts: openConflicts && (() => openConflicts(w.id)),
               openTerminal: openTerminal?.(w.id),
             })}
-            onNewThread={() => void window.rokura.newThread(project.id, w.id)}
           />
+          {blocked && localBranch && (
+            <RepairCard
+              text={`${defaultBranch} is checked out in this worktree, so Local can't switch to it or merge into it. Swap them: Local takes ${defaultBranch} and this worktree takes ${localBranch}, each with its threads.`}
+              action="Swap with Local"
+              disabled={busy}
+              onRun={() => void run(() => window.rokura.swapWithLocal(project.id, w.id))}
+            />
+          )}
           <ul>
             <ThreadList
               project={project}
@@ -421,34 +380,10 @@ export function ProjectThreads({
             />
           </ul>
         </div>
-      ),
-    };
-  });
+      );
+    });
 
-  // The current branch comes first, on its own: it is what the user's terminal and editor see in the project's folder.
-  // The worktrees follow under a divider, the default branch first, then by name, so a new one doesn't reshuffle them.
-  const isDefaultBranch = (branch: string) => !!status?.defaultBranch && branch === status.defaultBranch;
-  const sortedWorktrees = [...worktreeGroups].sort(
-    (a, b) => Number(isDefaultBranch(b.branch)) - Number(isDefaultBranch(a.branch)) || a.branch.localeCompare(b.branch),
-  );
-
-  // The divider only shows when there are worktrees under it.
-  const nodes = [
-    currentGroup,
-    sortedWorktrees.length > 0 ? (
-      <div key="worktrees" className="flex items-center gap-2 pt-1.5 pr-2 pl-[8px]">
-        <span
-          className="type-caption font-medium text-muted-soft"
-          title="Separate folders Rokura keeps, one branch each, for threads to work in. Your terminal won't see them unless you open them."
-        >
-          Worktrees
-        </span>
-        <hr className="h-px flex-1 border-0 bg-hairline-soft" />
-      </div>
-    ) : null,
-    ...sortedWorktrees.map((g) => g.node),
-  ];
-
+  const nodes = [localGroup, ...worktreeGroups];
   if (!busy) settled.current = nodes;
 
   return (
@@ -456,7 +391,7 @@ export function ProjectThreads({
       <div className="relative space-y-1" aria-busy={busy}>
         {busy && settled.current ? settled.current : nodes}
         {busy && (
-          // A frosted layer over the groups: they stay readable but can't be clicked while the move runs.
+          // A frosted layer over the places: they stay readable but can't be clicked while the change runs.
           <div
             role="status"
             aria-label="Working"
@@ -470,7 +405,7 @@ export function ProjectThreads({
       {naming && (
         <NewWorktreeDialog
           projectId={project.id}
-          current={status?.branch ?? null}
+          current={localBranch}
           onClose={() => setNaming(false)}
           onCreate={async (input) => {
             // Errors stay in the dialog, so the user can fix the name or pick another branch.
@@ -489,24 +424,15 @@ export function ProjectThreads({
         <NoticeCard
           notice={notice}
           onDismiss={() => setNotice(null)}
-          onSwitchBack={
-            notice.result?.switchBack
-              ? () => {
-                  const back = notice.result!.switchBack!;
-                  setNotice(null);
-                  setFolder(back, labelOf(back));
-                }
-              : undefined
-          }
           onResolve={
-            notice.inMain || notice.worktreeId
-              ? () => void askAgent(notice.inMain ? null : (notice.worktreeId ?? null))
+            notice.inLocal || notice.worktreeId
+              ? () => void askAgent(notice.inLocal ? null : (notice.worktreeId ?? null))
               : undefined
           }
           onResolveManually={
-            openConflicts && (notice.inMain || notice.worktreeId)
+            openConflicts && (notice.inLocal || notice.worktreeId)
               ? () => {
-                  openConflicts(notice.inMain ? null : (notice.worktreeId ?? null));
+                  openConflicts(notice.inLocal ? null : (notice.worktreeId ?? null));
                   setNotice(null);
                 }
               : undefined
@@ -517,7 +443,7 @@ export function ProjectThreads({
                   const blocked = notice.result?.blocked;
                   const again = notice.again;
                   if (!blocked || !again) return;
-                  void run(() => again.run(blocked), notice.worktreeId, notice.inMain, again);
+                  void run(() => again.run(blocked), notice.worktreeId, notice.inLocal, again);
                 }
               : undefined
           }
@@ -530,45 +456,50 @@ export function ProjectThreads({
 function worktreeMenu({
   project,
   worktree,
+  branch,
   base,
+  defaultBranch,
   busy,
   ws,
   run,
   own,
   merged,
-  shown,
-  onShow,
+  blocked,
+  onRename,
   openConflicts,
   openTerminal,
 }: {
   project: Project;
   worktree: Worktree;
+  /** Its branches, as shown. */
+  branch: string;
   base: string | null;
+  defaultBranch: string | null;
   busy: boolean;
   ws: BranchStatus | undefined;
   run: Run;
   own: ThreadSummary[];
   /** Its work is all in its base, so removing it is the likely next step and comes first. */
   merged: boolean;
-  /** The project folder is showing its latest commit. */
-  shown: boolean;
-  /** Sets the project folder to show its latest commit. */
-  onShow: () => void;
+  /** It holds the default branch, so nothing can be merged into it until it swaps with Local. */
+  blocked: boolean;
+  onRename: () => void;
   openConflicts?: () => void;
   /** Goes to the worktree and brings a terminal tab there to the front. */
   openTerminal?: () => void;
 }) {
-  const branch = worktree.repos.map((r) => r.branch).join(", ");
   const usable = !busy && !worktree.problem;
+  const target = defaultBranch ?? "the default branch";
   const remove = (
     <DropdownMenuItem
       variant="destructive"
       disabled={busy}
       onClick={() => {
         const dirty = ws?.dirty ?? 0;
+        const threads = own.length === 1 ? "Its thread moves" : `Its ${own.length} threads move`;
         if (
           !confirm(
-            `Remove the worktree for ${branch}?\nIts ${own.length} thread(s) move to the project folder. The branch is kept unless it is merged.`,
+            `Remove ${worktree.name}?\n${threads} to Local. Its branch ${branch} is deleted only if everything on it is merged.`,
           )
         )
           return;
@@ -580,11 +511,11 @@ function worktreeMenu({
           )
         )
           return;
-        void run(() => window.rokura.removeWorktree(project.id, worktree.id, { threads: "current", force }));
+        void run(() => window.rokura.removeWorktree(project.id, worktree.id, { threads: "local", force }));
       }}
     >
       <TrashIcon size={13} />
-      Remove worktree{merged ? " (merged)" : ""}
+      Remove worktree{merged ? " (merged)" : ""}…
     </DropdownMenuItem>
   );
   return (
@@ -596,9 +527,9 @@ function worktreeMenu({
         <ComposeIcon size={13} />
         New thread
       </DropdownMenuItem>
-      <DropdownMenuItem disabled={!usable || shown} onClick={onShow}>
-        <GitBranchIcon size={13} />
-        {shown ? "Shown in project folder" : "Show in project folder"}
+      <DropdownMenuItem onClick={onRename}>
+        <PencilIcon size={13} />
+        Rename
       </DropdownMenuItem>
       {placeItems(project.id, worktree.id, worktree.repos[0]?.path ?? null, openTerminal)}
       <DropdownMenuSeparator />
@@ -628,25 +559,32 @@ function worktreeMenu({
           {ws?.behind ? ` (${ws.behind} new)` : ""}
         </DropdownMenuItem>
       )}
-      <DropdownMenuItem
-        // `ahead` is counted against the worktree's base, which some worktrees don't have, so only trust a known zero.
-        disabled={!usable || (!!base && ws?.ahead === 0)}
-        onClick={() => {
-          if (!confirm(`Merge ${branch} into the default branch?\nThe merge happens in the project folder.`)) return;
-          const merge = (b: MergeBlocked) =>
-            window.rokura.mergeWorktree(project.id, worktree.id, {
-              commit: b.commit,
-              switchMain: b.switchTo !== null,
+      {!blocked && (
+        <DropdownMenuItem
+          // `ahead` is counted against the worktree's base, which some worktrees don't have, so only trust a known zero.
+          disabled={!usable || (!!base && ws?.ahead === 0)}
+          onClick={() => {
+            if (
+              !confirm(
+                `Merge ${branch} into ${target}?\nThe merge happens in Local. Then ${worktree.name} is removed and its threads move to Local.`,
+              )
+            )
+              return;
+            const merge = (b: MergeBlocked) =>
+              window.rokura.mergeWorktree(project.id, worktree.id, {
+                commit: b.commit,
+                switchMain: b.switchTo !== null,
+              });
+            void run(() => merge({ commit: false, switchTo: null }), worktree.id, true, {
+              verb: "merge",
+              run: merge,
             });
-          void run(() => merge({ commit: false, switchTo: null, setAside: null }), worktree.id, true, {
-            verb: "merge",
-            run: merge,
-          });
-        }}
-      >
-        <GitMergeIcon size={13} />
-        Merge into default branch
-      </DropdownMenuItem>
+          }}
+        >
+          <GitMergeIcon size={13} />
+          Merge into {target}
+        </DropdownMenuItem>
+      )}
       {!merged && (
         <>
           <DropdownMenuSeparator />
@@ -686,11 +624,7 @@ function placeItems(projectId: string, worktreeId: string | null, path: string |
 /** Files conflict, or a merge or rebase waits to be finished. */
 const hasConflicts = (s: BranchStatus) => s.conflicts > 0 || s.unfinished;
 
-/** What keeps a group's folder from being used, if anything: a worktree's own problem, or its folder gone. */
-const problemOf = (status?: BranchStatus, problem?: string | null) =>
-  problem ?? (status?.missing ? "Folder missing" : null);
-
-/** A problem with a group's folder, as a mark on its row; the words are in its tooltip. */
+/** A problem with a place's folder, as a mark on its row; the words are in its tooltip. */
 function ProblemMark({ text }: { text: string }) {
   return (
     <span className="flex shrink-0 items-center text-attention" title={text} role="img" aria-label={text}>
@@ -699,7 +633,7 @@ function ProblemMark({ text }: { text: string }) {
   );
 }
 
-/** A group's conflicts, as a badge that opens the page to resolve them. The row's actions cover it on hover. */
+/** A place's conflicts, as a badge that opens the page to resolve them. The row's actions cover it on hover. */
 function ConflictBadge({
   status,
   label,
@@ -718,7 +652,7 @@ function ConflictBadge({
           ? `${status.conflicts} ${status.conflicts === 1 ? "file has" : "files have"} conflicts. Resolve them`
           : "A merge is waiting to be finished"
       }
-      aria-label={`Resolve conflicts on ${label}`}
+      aria-label={`Resolve conflicts in ${label}`}
       disabled={!onConflicts}
       onClick={onConflicts}
       className="mr-2 flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 type-caption text-attention tabular-nums hover:bg-hairline-soft"
@@ -726,24 +660,6 @@ function ConflictBadge({
       <GitMergeIcon size={11} />
       {status.conflicts || "!"}
     </button>
-  );
-}
-
-function GroupActions({ label, menu, onNewThread }: { label: string; menu: ReactNode; onNewThread: () => void }) {
-  return (
-    <SidebarRowActions header>
-      <DropdownMenu>
-        <DropdownMenuTrigger render={<SidebarAction title="Branch actions" aria-label={`Actions for ${label}`} />}>
-          <MoreIcon size={14} />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" sideOffset={6} className="min-w-56">
-          {menu}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <SidebarAction onClick={onNewThread} title="New thread" aria-label={`New thread on ${label}`}>
-        <ComposeIcon size={14} />
-      </SidebarAction>
-    </SidebarRowActions>
   );
 }
 
@@ -756,7 +672,7 @@ function useWorktreeStatus(projectId: string, enabled: boolean, signature: strin
     const next = await window.rokura.getWorktreeStatus(projectId).catch(() => undefined);
     if (next && id === latest.current) setStatus(next);
   }, [projectId]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` is what says the groups changed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` is what says the places changed.
   useEffect(() => {
     if (enabled) load();
   }, [enabled, load, signature]);
@@ -769,247 +685,236 @@ function useWorktreeStatus(projectId: string, enabled: boolean, signature: strin
   return [status, load] as const;
 }
 
-/** A worktree's row: its branch, where it comes from and how it stands, with its actions on hover. */
-function GroupHeader({
-  label,
-  isDefault,
-  base,
-  defaultBranch,
-  threads,
-  merged,
-  shownIn,
+/**
+ * A place's row: Local or a worktree, its name, the branch it has checked out and how it stands, with its actions on
+ * hover. Local and worktrees look alike on purpose: both are places threads work in.
+ */
+function PlaceHeader({
+  kind,
+  name,
+  tooltip,
+  branch,
+  renaming,
+  onRename,
+  onStartRename,
   status,
+  base,
+  merged,
   problem,
   menu,
   onNewThread,
   onConflicts,
 }: {
-  label: string;
-  /** The group holds the default branch. */
-  isDefault: boolean;
-  /** The branch it was made from, which merged is judged against. */
-  base: string | null;
-  defaultBranch: string | null;
-  /** Its threads, counted in the tooltip. */
-  threads: ThreadSummary[];
-  merged?: boolean;
-  /** The project folder's path, while it shows this worktree's latest commit. */
-  shownIn?: string | null;
+  kind: "local" | "worktree";
+  name: string;
+  tooltip: string;
+  /** The branch beside the name: Local's picker, or a worktree's label. */
+  branch: ReactNode;
+  /** The name is being edited in place. */
+  renaming?: boolean;
+  /** The new name, or null when editing was cancelled. */
+  onRename?: (name: string | null) => void;
+  onStartRename?: () => void;
   status?: BranchStatus;
+  /** What it is measured against for ahead and behind, if anything. */
+  base: string | null;
+  merged: boolean;
   problem?: string | null;
   menu: ReactNode;
   onNewThread: () => void;
-  /** Opens the page to resolve the group's conflicts; shown as a badge while it has any. */
   onConflicts?: () => void;
 }) {
-  const trouble = problemOf(status, problem);
-  const last = Math.max(0, ...threads.map((t) => t.updatedAt));
-  const tooltip = [
-    `${label} · worktree`,
-    isDefault && "The default branch",
-    base && base !== defaultBranch && `Made from ${base}`,
-    threads.length
-      ? `${threads.length} ${threads.length === 1 ? "thread" : "threads"}, last active ${relativeTime(last)}`
-      : "No threads yet",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const [draft, setDraft] = useState(name);
+  const Icon = kind === "local" ? LaptopIcon : GitForkIcon;
+  const trouble = problem ?? (status?.missing ? "Folder missing" : null);
   return (
     <SidebarRow header>
-      <div
-        className="flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 pl-[4px] type-small text-muted-ink"
-        title={tooltip}
-      >
-        <span className="flex size-5 shrink-0 items-center justify-center">
-          <GitForkIcon size={12} />
+      <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 pl-[4px] type-small text-body-strong">
+        <span className="flex size-5 shrink-0 items-center justify-center text-muted-ink" title={tooltip}>
+          <Icon size={12} />
         </span>
-        <SidebarLabel>{label}</SidebarLabel>
-        {shownIn && (
-          <span
-            className={cn("flex shrink-0 items-center gap-0.5 rounded-full px-1.5 type-caption leading-4", SOFT_TILE)}
-            title={`Its latest commit is showing in ${shownIn}`}
-          >
-            <GitBranchIcon size={9} />
-            shown
-          </span>
+        {renaming ? (
+          <input
+            className="mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border border-hairline-strong bg-surface px-1 type-small text-ink outline-3 outline-focus-ring outline-solid"
+            aria-label="Worktree name"
+            value={draft}
+            // biome-ignore lint/a11y/noAutofocus: renaming starts from an explicit action, so the field should take focus.
+            autoFocus
+            onFocus={(e) => {
+              setDraft(name);
+              e.currentTarget.select();
+            }}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => onRename?.(draft.trim() || null)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape") onRename?.(null);
+            }}
+          />
+        ) : (
+          <>
+            {onStartRename ? (
+              <button
+                type="button"
+                className="min-w-0 shrink cursor-default truncate text-left font-medium"
+                title={`${tooltip}\nDouble-click to rename.`}
+                onDoubleClick={onStartRename}
+              >
+                {name}
+              </button>
+            ) : (
+              <span className="min-w-0 shrink truncate font-medium" title={tooltip}>
+                {name}
+              </span>
+            )}
+            {branch}
+            <span className="flex-1" />
+            {trouble ? (
+              <ProblemMark text={trouble} />
+            ) : (
+              status && <Badges status={status} base={base} merged={merged} />
+            )}
+          </>
         )}
-        {trouble ? <ProblemMark text={trouble} /> : status && <Badges status={status} base={base} merged={!!merged} />}
       </div>
-      <ConflictBadge status={status} label={label} onConflicts={onConflicts} />
-      <GroupActions label={label} menu={menu} onNewThread={onNewThread} />
+      {!renaming && (
+        <>
+          <ConflictBadge status={status} label={name} onConflicts={onConflicts} />
+          <SidebarRowActions header>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={<SidebarAction title={`${name} actions`} aria-label={`Actions for ${name}`} />}
+              >
+                <MoreIcon size={14} />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" sideOffset={6} className="min-w-56">
+                {menu}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <SidebarAction onClick={onNewThread} title={`New thread in ${name}`} aria-label={`New thread in ${name}`}>
+              <ComposeIcon size={14} />
+            </SidebarAction>
+          </SidebarRowActions>
+        </>
+      )}
     </SidebarRow>
   );
 }
 
 /**
- * The project folder's row: the branch it is on, which the name sets as a picker, or the worktree whose commit it shows.
- * Its path and what it means are in the icon's tooltip.
+ * Local's branch, as a picker that checks out another one the way `git checkout` would. Local's threads stay in Local;
+ * only the files change. Branches are loaded each time it opens.
  */
-function FolderHeader({
-  label,
-  where,
-  showing,
-  highlight,
-  status,
-  picker,
-  menu,
-  onNewThread,
-  onConflicts,
-}: {
-  /** The folder's branch, or the branch of the worktree it shows. */
-  label: string;
-  /** The folder's path, as the user would type it. */
-  where: string;
-  /** It shows a worktree's latest commit rather than a branch of its own. */
-  showing: boolean;
-  /** Briefly tinted after its branch changed; only a background, so it fades out and isn't mistaken for the selected row. */
-  highlight?: boolean;
-  status?: BranchStatus;
-  /** The branch name as a trigger, for setting the folder's branch. */
-  picker: ReactNode;
-  menu: ReactNode;
-  onNewThread: () => void;
-  onConflicts?: () => void;
-}) {
-  const explain = showing
-    ? `${where} shows ${label}'s latest commit.\nThe branch stays in its worktree; commit there.`
-    : `${label} is checked out in ${where}.\nThat's what your terminal and editor see there.\nWorktrees run in their own folders, so they don't touch it.`;
-  const trouble = problemOf(status);
-  return (
-    <div className={cn("rounded-(--radius-sm) transition-colors duration-500", highlight && "bg-hairline-soft")}>
-      <SidebarRow header>
-        <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 pl-[4px] type-small text-muted-ink">
-          <span
-            className={cn("flex size-5 shrink-0 items-center justify-center rounded-(--radius-xs)", CURRENT_MARK)}
-            title={explain}
-          >
-            <GitBranchIcon size={12} />
-          </span>
-          {picker}
-          <span className="flex-1" />
-          {trouble ? <ProblemMark text={trouble} /> : status && <Badges status={status} base={null} merged={false} />}
-        </div>
-        <ConflictBadge status={status} label={label} onConflicts={onConflicts} />
-        <SidebarRowActions header>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={<SidebarAction title="Project folder actions" aria-label="Project folder actions" />}
-            >
-              <MoreIcon size={14} />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" sideOffset={6} className="min-w-56">
-              {menu}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <SidebarAction onClick={onNewThread} title="New thread" aria-label="New thread in the project folder">
-            <ComposeIcon size={14} />
-          </SidebarAction>
-        </SidebarRowActions>
-      </SidebarRow>
-    </div>
-  );
-}
-
-/**
- * Sets the project folder's branch: any branch no worktree has, checked out the usual way, or a worktree's latest
- * commit, which leaves its branch in the worktree. Branches are loaded each time it opens.
- */
-function FolderPicker({
+function BranchPicker({
   projectId,
-  where,
   current,
-  showingId,
-  worktrees,
   disabled,
   onPick,
+  onNewWorktree,
 }: {
   projectId: string;
-  where: string;
-  /** The folder's branch; null while it shows a worktree or is detached. */
+  /** Local's branch; null while detached. */
   current: string | null;
-  showingId: string | null;
-  worktrees: Worktree[];
   disabled: boolean;
-  onPick: (target: FolderTarget) => void;
+  onPick: (branch: string) => void;
+  onNewWorktree: () => void;
 }) {
-  const [branches, setBranches] = useState<FolderBranch[] | null>(null);
-  const showing = worktrees.find((w) => w.id === showingId);
-  const label = current ?? showing?.repos.map((r) => r.branch).join(", ") ?? "detached HEAD";
-  const usable = worktrees.filter((w) => !w.problem && w.repos.length > 0);
+  const [branches, setBranches] = useState<LocalBranch[] | null>(null);
   return (
     <DropdownMenu
       onOpenChange={(open) => {
         if (!open) return;
         void window.rokura
-          .listFolderBranches(projectId)
+          .listLocalBranches(projectId)
           .then(setBranches)
           .catch(() => setBranches([]));
       }}
     >
       <DropdownMenuTrigger
         disabled={disabled}
-        title="Set project folder branch"
-        className="-ml-1 flex min-w-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 hover:bg-hairline-soft hover:text-ink aria-expanded:bg-hairline-soft aria-expanded:text-ink"
+        title="Check out another branch in Local"
+        className={cn(BRANCH_CHIP, "cursor-pointer hover:bg-hairline-strong hover:text-ink aria-expanded:text-ink")}
       >
-        {showing && <EyeIcon size={12} className="mr-0.5 shrink-0 text-muted-ink" />}
-        <span className="truncate">{label}</span>
-        <ChevronDownIcon size={12} className="shrink-0 text-muted-ink" />
+        <GitBranchIcon size={9} className="shrink-0" />
+        <span className="truncate">{current ?? "detached HEAD"}</span>
+        <ChevronDownIcon size={10} className="shrink-0" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" sideOffset={4} className="w-72">
         <DropdownMenuGroup>
-          <DropdownMenuLabel>Set project folder branch</DropdownMenuLabel>
-          <p className="px-2 pb-1.5 type-caption text-muted-soft">What your terminal and editor see in {where}.</p>
+          <DropdownMenuLabel>Check out in Local</DropdownMenuLabel>
+          <p className="px-2 pb-1.5 type-caption text-muted-soft">
+            Same as git checkout in your terminal. Threads in Local stay in Local.
+          </p>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
-          <DropdownMenuLabel>Branches</DropdownMenuLabel>
           {branches === null && (
             <p className="flex items-center gap-1.5 px-2 py-1.5 type-caption text-muted-soft">
               <SpinnerIcon size={11} />
               Loading branches
             </p>
           )}
-          {branches?.length === 0 && <p className="px-2 py-1.5 type-caption text-muted-soft">No other branches</p>}
+          {branches?.length === 0 && <p className="px-2 py-1.5 type-caption text-muted-soft">No branches</p>}
           {branches?.map((b) => (
-            <DropdownMenuItem key={b.name} onClick={() => onPick({ kind: "branch", branch: b.name })}>
+            <DropdownMenuItem
+              key={b.name}
+              disabled={b.heldBy !== null}
+              onClick={() => b.name !== current && onPick(b.name)}
+            >
               <GitBranchIcon size={13} />
               <span className="flex-1 truncate">{b.name}</span>
-              {b.isDefault && <span className="type-caption text-muted-soft">default</span>}
+              {b.heldBy ? (
+                <span className="max-w-28 truncate type-caption text-muted-soft">in {b.heldBy}</span>
+              ) : (
+                b.isDefault && <span className="type-caption text-muted-soft">default</span>
+              )}
               {b.name === current && <CheckIcon size={12} />}
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>
-        {usable.length > 0 && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>From a worktree</DropdownMenuLabel>
-              <p className="px-2 pb-1 type-caption text-muted-soft">
-                Shows its latest commit. The branch stays in its worktree.
-              </p>
-              {usable.map((w) => (
-                <DropdownMenuItem key={w.id} onClick={() => onPick({ kind: "worktree", worktreeId: w.id })}>
-                  <GitForkIcon size={13} />
-                  <span className="flex-1 truncate">{w.repos.map((r) => r.branch).join(", ")}</span>
-                  {w.id === showingId && <CheckIcon size={12} />}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-          </>
-        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={onNewWorktree}>
+          <PlusIcon size={13} />
+          New worktree…
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-/** Uncommitted files, or a check once the branch's work is all in its base. How far it is ahead of or behind its base
- * is left to the menu, where updating and merging happen. */
+/** Something to fix in a project's layout, under the place it concerns, with the one action that fixes it. */
+function RepairCard({
+  text,
+  action,
+  disabled,
+  onRun,
+}: {
+  text: string;
+  action: string;
+  disabled: boolean;
+  onRun: () => void;
+}) {
+  return (
+    <div className="my-1 mr-1 ml-[26px] rounded-(--radius-sm) border border-hairline-soft bg-surface-card px-2 py-1.5 type-caption text-body-strong">
+      <p>{text}</p>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onRun}
+        className="mt-1.5 cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface px-2 py-0.5 text-ink transition-colors hover:bg-hairline-soft disabled:cursor-default disabled:opacity-50"
+      >
+        {action}
+      </button>
+    </div>
+  );
+}
+
+/** Uncommitted files, or a check once all its work is in its base. */
 function Badges({ status, base, merged }: { status: BranchStatus; base: string | null; merged: boolean }) {
   if (status.missing) return null;
-  const against = base ?? "the base branch";
   if (merged)
     return (
-      <SidebarMeta title={`Merged into ${against}`} className="flex items-center">
+      <SidebarMeta title={`Merged into ${base ?? "its base branch"}`} className="flex items-center">
         <CheckIcon size={11} />
       </SidebarMeta>
     );
@@ -1037,8 +942,6 @@ function ThreadList({
   activeThreadId,
   onOpenThread,
   onMore,
-  branchOf,
-  onSwitchBranch,
 }: {
   project: Project;
   threads: ThreadSummary[];
@@ -1048,10 +951,6 @@ function ThreadList({
   activeThreadId: string | null;
   onOpenThread?: () => void;
   onMore: () => void;
-  /** The branch a thread is on when the project folder has left it, or null when it can continue here. */
-  branchOf?: (thread: ThreadSummary) => string | null;
-  /** Sets the project folder to a thread's branch. */
-  onSwitchBranch?: (branch: string) => void;
 }) {
   const pad = depth ? "pl-[30px]" : "pl-[11px]";
   // Newest first by creation, so a thread keeps its place when it gets new activity.
@@ -1072,20 +971,15 @@ function ThreadList({
           </SidebarRow>
         </li>
       )}
-      {ordered.slice(0, THREAD_LIMIT).map((thread) => {
-        const branch = branchOf?.(thread) ?? null;
-        return (
-          <ThreadRow
-            key={thread.id}
-            thread={thread}
-            active={activeThreadId === thread.id}
-            onOpen={onOpenThread}
-            depth={depth}
-            branch={branch}
-            onSwitchBranch={branch && onSwitchBranch ? () => onSwitchBranch(branch) : undefined}
-          />
-        );
-      })}
+      {ordered.slice(0, THREAD_LIMIT).map((thread) => (
+        <ThreadRow
+          key={thread.id}
+          thread={thread}
+          active={activeThreadId === thread.id}
+          onOpen={onOpenThread}
+          depth={depth}
+        />
+      ))}
       {threads.length > THREAD_LIMIT && (
         <li>
           <button
@@ -1102,7 +996,7 @@ function ThreadList({
           </button>
         </li>
       )}
-      {/* Under a group header, its compose button starts a thread; only an ungrouped project needs a row for it. */}
+      {/* Under a place's row, its compose button starts a thread; only an ungrouped project needs a row for it. */}
       {threads.length === 0 && !drafting && depth === 0 && (
         <li>
           <button
@@ -1124,15 +1018,12 @@ function ThreadList({
 function NoticeCard({
   notice,
   onDismiss,
-  onSwitchBack,
   onResolve,
   onResolveManually,
   onFix,
 }: {
   notice: Notice;
   onDismiss: () => void;
-  /** Puts the project folder back to what it showed before. */
-  onSwitchBack?: () => void;
   onResolve?: () => void;
   /** Opens the page to resolve the conflicts by hand. */
   onResolveManually?: () => void;
@@ -1143,15 +1034,10 @@ function NoticeCard({
   const blocked = result?.blocked ?? null;
   const conflicts = result?.conflicts ?? [];
   const warnings = result?.warnings ?? [];
-  const warn = Boolean(error) || blocked !== null || warnings.length > 0 || !!notice.ask;
+  const warn = Boolean(error) || blocked !== null || warnings.length > 0;
   const verb = notice.again?.verb ?? "merge";
   const fixLabel = blocked
-    ? [
-        blocked.commit && "commit",
-        blocked.setAside && `set aside ${blocked.setAside}'s changes`,
-        blocked.switchTo && `switch to ${blocked.switchTo}`,
-        verb,
-      ]
+    ? [blocked.commit && "commit", blocked.switchTo && `switch Local to ${blocked.switchTo}`, verb]
         .filter(Boolean)
         .join(", ")
         .replace(new RegExp(`, ${verb}$`), ` and ${verb}`)
@@ -1161,8 +1047,7 @@ function NoticeCard({
     "cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface/70 px-2.5 py-1 type-small text-ink transition-colors hover:bg-surface";
   // Conflicts, a blocked action and warnings need a look, so those stay; anything else lingers a while, and holds still
   // while the pointer is on it.
-  const ask = notice.ask;
-  const sticky = conflicts.length > 0 || blocked !== null || warnings.length > 0 || !!ask;
+  const sticky = conflicts.length > 0 || blocked !== null || warnings.length > 0;
   const duration = error ? 14000 : 9000;
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
@@ -1194,14 +1079,8 @@ function NoticeCard({
   // A blocked merge reads "Can't merge yet: <reason>."; the part before the colon is the headline.
   const colon = blocked ? text.indexOf(": ") : -1;
   const cut = error ? -1 : colon > 0 ? colon : text.indexOf(". ");
-  const headline = ask
-    ? ask.headline
-    : colon > 0
-      ? `${text.slice(0, colon)}.`
-      : cut > 0
-        ? text.slice(0, cut + 1)
-        : text;
-  const detail = ask ? ask.detail : cut > 0 ? text.slice(cut + 2).replace(/^./, (c) => c.toUpperCase()) : "";
+  const headline = colon > 0 ? `${text.slice(0, colon)}.` : cut > 0 ? text.slice(0, cut + 1) : text;
+  const detail = cut > 0 ? text.slice(cut + 2).replace(/^./, (c) => c.toUpperCase()) : "";
   return createPortal(
     <div
       role="status"
@@ -1229,16 +1108,6 @@ function NoticeCard({
           {conflicts.length > 0 && (
             <p className="whitespace-normal text-muted-ink">Conflicts: {conflicts.join(", ")}</p>
           )}
-          {ask && (
-            <div className="flex flex-wrap gap-1.5 pt-1.5">
-              <button type="button" className={buttonClass} onClick={ask.run}>
-                {ask.action}
-              </button>
-              <button type="button" className={buttonClass} onClick={onDismiss}>
-                Cancel
-              </button>
-            </div>
-          )}
           {blocked && onFix && (
             <div className="pt-1.5">
               <button type="button" className={buttonClass} onClick={onFix}>
@@ -1261,21 +1130,14 @@ function NoticeCard({
             </div>
           )}
         </div>
-        <div className="-mr-1 flex shrink-0 items-center gap-1 self-center">
-          {onSwitchBack && (
-            <button type="button" className={buttonClass} onClick={onSwitchBack}>
-              Switch back
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onDismiss}
-            aria-label="Dismiss"
-            className="flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-hairline-soft hover:text-ink"
-          >
-            <XIcon size={13} />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss"
+          className="-mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center self-center rounded-full text-muted-ink transition-colors hover:bg-hairline-soft hover:text-ink"
+        >
+          <XIcon size={13} />
+        </button>
       </div>
       {!sticky && (
         // Time left before it goes away; it stops while the pointer is on the card.
