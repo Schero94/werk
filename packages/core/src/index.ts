@@ -43,6 +43,7 @@ export {
   configFromCatalog,
   configFromCustom,
   DEFAULT_MODELS,
+  effectiveContextWindow,
   findApiKey,
   type KeySource,
   type ModelConfig,

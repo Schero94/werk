@@ -67,7 +67,15 @@ function describeSettings(r: SettingsRequest, subject: string | undefined): stri
     case "settings.updateModel":
       return r.update.effort
         ? `Set ${subject ?? r.modelId} to ${r.update.effort} effort`
-        : `Change how ${subject ?? r.modelId} connects`;
+        : r.update.contextLimit !== undefined
+          ? r.update.contextLimit === null
+            ? `Let ${subject ?? r.modelId} use its full context window`
+            : `Cap ${subject ?? r.modelId}'s context window at ${r.update.contextLimit} tokens`
+          : `Change how ${subject ?? r.modelId} connects`;
+    case "settings.setThreadContext":
+      return r.contextLimit === null
+        ? "Use the model's context window in this thread"
+        : `Cap this thread's context window at ${r.contextLimit} tokens`;
     case "settings.removeModel":
       return `Remove ${subject ?? r.modelId}`;
     case "settings.addCredential":

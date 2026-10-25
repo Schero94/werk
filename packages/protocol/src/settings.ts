@@ -49,7 +49,10 @@ export const ModelSummary = z.object({
   source: z.enum(["catalog", "custom"]),
   adapter: AdapterId,
   baseURL: z.string().optional(),
+  /** The most the model accepts, from the catalog or as entered for a custom model. */
   contextWindow: z.number(),
+  /** The user's cap below `contextWindow` for threads on this model, or null to use all of it. */
+  contextLimit: z.number().nullable(),
   reasoning: ModelReasoning.nullable(),
   /** The chosen level, or null when the model has no reasoning control. */
   effort: z.string().nullable(),
@@ -127,8 +130,13 @@ export const AddModelInput = z.discriminatedUnion("kind", [
 ]);
 export type AddModelInput = z.infer<typeof AddModelInput>;
 
+/** A context-window cap in tokens. It can only lower a model's window, never raise it. */
+export const ContextLimit = z.number().int().min(1000).max(100_000_000);
+
 export const ModelUpdate = z.strictObject({
   effort: text(40).optional(),
+  /** Caps the context window threads on this model use; null lifts the cap. Can't exceed the model's window. */
+  contextLimit: ContextLimit.nullable().optional(),
   /** The credential to connect with; null disconnects it. */
   credentialId: Id.nullable().optional(),
 });
@@ -144,6 +152,8 @@ export const SettingsRequest = z.discriminatedUnion("type", [
     threadId: Id.optional(),
     effort: text(40).optional(),
   }),
+  /** Caps the thread's context window below its model's setting; null goes back to the model's. */
+  z.object({ type: z.literal("settings.setThreadContext"), threadId: Id, contextLimit: ContextLimit.nullable() }),
   z.object({ type: z.literal("settings.addModels"), models: z.array(AddModelInput).min(1).max(200) }),
   z.object({ type: z.literal("settings.updateModel"), modelId: Id, update: ModelUpdate }),
   z.object({ type: z.literal("settings.removeModel"), modelId: Id }),

@@ -24,6 +24,8 @@ export interface ModelConfig {
   /** Environment variable that can supply the key when none is stored. */
   envKey?: string;
   contextWindow: number;
+  /** The user's cap below `contextWindow`; absent to use all of it. */
+  contextLimit?: number;
   maxOutput: number;
   reasoning: ReasoningControl | null;
   /** The chosen reasoning level; always one of `reasoning.levels`, or null without reasoning. */
@@ -65,6 +67,17 @@ export function findApiKey(
   const fromEnv = config.envKey ? env[config.envKey] : undefined;
   if (fromEnv) return { key: fromEnv, source: "env" };
   return undefined;
+}
+
+/**
+ * The context window a thread gets: the model's, lowered by the model's cap and then the thread's, if set.
+ * A cap can never raise the window above what the model accepts.
+ */
+export function effectiveContextWindow(
+  config: Pick<ModelConfig, "contextWindow" | "contextLimit">,
+  threadLimit?: number | null,
+): number {
+  return Math.min(config.contextWindow, threadLimit ?? config.contextLimit ?? Number.POSITIVE_INFINITY);
 }
 
 /** Builds a config for a catalog model, starting at its lowest reasoning effort. */

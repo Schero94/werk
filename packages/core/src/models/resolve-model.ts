@@ -1,7 +1,13 @@
 import { adapters } from "./adapters/registry.ts";
 import { validEffort } from "./catalog.ts";
 import { modelHarnessFor } from "./harness/registry.ts";
-import { findApiKey, type ModelConfig, type ModelKeys, type ResolvedModel } from "./model-config.ts";
+import {
+  effectiveContextWindow,
+  findApiKey,
+  type ModelConfig,
+  type ModelKeys,
+  type ResolvedModel,
+} from "./model-config.ts";
 
 /** Builds the callable model for a config. Throws a user-readable error when no key can be found. */
 export function resolveModel(
@@ -26,7 +32,7 @@ export function resolveModel(
   return {
     model,
     label: `${config.providerName}: ${config.name}`,
-    contextWindow: config.contextWindow,
+    contextWindow: effectiveContextWindow(config),
     modelHarness,
     ...(Object.keys(options).length > 0 ? { providerOptions: options } : {}),
   };

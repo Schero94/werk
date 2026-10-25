@@ -202,6 +202,7 @@ export class AppContext {
         ? (settings.modelFor(store.thread(threadId)?.modelId)?.id ?? null)
         : (settings.modelFor(null)?.id ?? null),
       contextWindow: null,
+      threadContextLimit: null,
       pricing: this.pricing(threadId),
       sandbox: null,
       error: null,
@@ -211,8 +212,8 @@ export class AppContext {
     };
     if (!projectId) return info;
     try {
-      const { label, contextWindow, sandbox } = this.runtime(projectId, threadId);
-      return { ...info, modelLabel: label, contextWindow, sandbox: sandbox.description };
+      const { label, contextWindow, threadContextLimit, sandbox } = this.runtime(projectId, threadId);
+      return { ...info, modelLabel: label, contextWindow, threadContextLimit, sandbox: sandbox.description };
     } catch (err) {
       return {
         ...info,

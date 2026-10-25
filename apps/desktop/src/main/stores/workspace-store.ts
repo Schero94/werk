@@ -38,6 +38,8 @@ export interface ThreadMeta {
   updatedAt: number;
   /** The model this thread runs on; absent for threads from before models were per-thread. */
   modelId?: string;
+  /** Caps this thread's context window below its model's setting; absent to use the model's. */
+  contextLimit?: number;
   archivedAt?: number;
   /** A turn finished while the user wasn't looking at the thread, and they haven't opened it since. */
   unread?: boolean;
@@ -289,7 +291,7 @@ export class WorkspaceStore {
 
   updateThread(
     id: string,
-    patch: Partial<Pick<ThreadMeta, "title" | "updatedAt" | "modelId" | "archivedAt" | "unread">>,
+    patch: Partial<Pick<ThreadMeta, "title" | "updatedAt" | "modelId" | "contextLimit" | "archivedAt" | "unread">>,
   ): void {
     this.refresh();
     const thread = this.thread(id);

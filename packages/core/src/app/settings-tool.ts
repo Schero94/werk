@@ -355,8 +355,18 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
           `Switched to ${name}`,
         );
       }
+      case "settings.setThreadContext":
+        return ok(
+          `This thread's context window is now ${request.contextLimit === null ? "its model's setting" : `capped at ${request.contextLimit} tokens`}, from the user's next message.${note}`,
+          "Context window changed",
+        );
       case "settings.updateModel": {
         const m = model(request.modelId);
+        if (request.update.effort === undefined && request.update.contextLimit !== undefined)
+          return ok(
+            `${m?.name} now uses ${m?.contextLimit ?? m?.contextWindow} tokens of context, from the user's next message.${note}`,
+            `${m?.name}: context window`,
+          );
         return ok(
           `${m?.name} now uses ${m?.effort} effort, from the user's next message.${note}`,
           `${m?.name}: ${m?.effort}`,

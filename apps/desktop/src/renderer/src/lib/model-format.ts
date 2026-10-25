@@ -6,6 +6,20 @@ export function formatTokens(n: number): string {
   return `${Math.round(n / 1000)}K`;
 }
 
+/** The one smaller size offered: the usual window, for models that accept much more at a higher price. */
+const CONTEXT_STEP = 200_000;
+
+/**
+ * Context-window sizes to offer for a model, smallest first: 200K when it's below the model's window, the full
+ * window, and `current` if it's something else (e.g. set by the agent).
+ */
+export function contextLimitOptions(contextWindow: number, current?: number): number[] {
+  const sizes = new Set([contextWindow]);
+  if (CONTEXT_STEP < contextWindow) sizes.add(CONTEXT_STEP);
+  if (current && current < contextWindow) sizes.add(current);
+  return [...sizes].sort((a, b) => a - b);
+}
+
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** "low -> max", or "On/off" for a toggle; null when the model has no reasoning control. */

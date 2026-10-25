@@ -374,8 +374,10 @@ export interface SessionInfo {
   modelLabel: string | null;
   /** The model this thread runs on, matching `ModelSummary.id`. */
   modelId: string | null;
-  /** The model's context window in tokens. */
+  /** The context window this thread gets in tokens: the model's, lowered by any cap. */
   contextWindow: number | null;
+  /** This thread's own cap, or null when it uses the model's setting. */
+  threadContextLimit: number | null;
   /** The thread model's prices, for showing what the thread cost. Null when the catalog doesn't list them. */
   pricing: ModelPricing | null;
   sandbox: string | null;

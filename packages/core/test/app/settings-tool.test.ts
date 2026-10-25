@@ -51,6 +51,7 @@ const model = (id: string, name: string, providerId = "anthropic"): ModelSummary
   source: "catalog",
   adapter: providerId === "anthropic" ? "anthropic" : "openai",
   contextWindow: 200_000,
+  contextLimit: null,
   reasoning,
   effort: "high",
   credentialId: null,

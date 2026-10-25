@@ -1,4 +1,4 @@
-import { type Catalog, modelInputs, resolveModel } from "@rokura/core";
+import { type Catalog, effectiveContextWindow, modelInputs, resolveModel } from "@rokura/core";
 import { LocalSandbox } from "@rokura/sandbox";
 import { artifactProblem, worktreeProblem } from "./artifacts";
 import type { SettingsStore } from "./stores/settings-store";
@@ -30,12 +30,16 @@ export function resolveRuntime(
   }
   const mounts = store.mounts(projectId, threadId);
   if (mounts.length === 0) throw new ProjectError("This project has no folders. Edit it to add one.");
-  const config = settings.modelFor(threadId ? store.thread(threadId)?.modelId : undefined);
+  const thread = threadId ? store.thread(threadId) : undefined;
+  const config = settings.modelFor(thread?.modelId);
   if (!config) throw new Error("No models are enabled. Add one in Settings.");
   const { config: connected, keys, env } = settings.connection(config.id)!;
   const resolved = resolveModel(connected, keys, env);
   return {
     ...resolved,
+    contextWindow: effectiveContextWindow(config, thread?.contextLimit),
+    /** The thread's own cap, if it has one, which the composer's picker shows as chosen. */
+    threadContextLimit: thread?.contextLimit ?? null,
     modelId: config.id,
     /** The model's name on its own, e.g. "Claude Sonnet 4.5", where `label` also names the provider. */
     modelName: config.name,

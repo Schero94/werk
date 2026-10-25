@@ -37,6 +37,15 @@ export function applySettings(ctx: AppContext, req: SettingsRequest): void {
       settings.update({ defaultModelId: req.modelId });
       if (req.threadId) store.updateThread(req.threadId, { modelId: req.modelId });
       break;
+    case "settings.setThreadContext": {
+      const thread = store.thread(req.threadId);
+      if (!thread) throw new Error("Thread not found.");
+      const model = settings.modelFor(thread.modelId);
+      // Kept even at the full window, since it then overrides a lower cap set on the model.
+      const limit = req.contextLimit === null || !model ? undefined : Math.min(req.contextLimit, model.contextWindow);
+      store.updateThread(req.threadId, { contextLimit: limit });
+      break;
+    }
     case "settings.addModels":
       settings.addModels(req.models, ctx.catalog);
       break;
@@ -59,6 +68,8 @@ export function applySettings(ctx: AppContext, req: SettingsRequest): void {
   // Picking a model only changes the thread's; a new effort applies wherever the model runs.
   if (req.type === "settings.selectModel" && req.effort === undefined) {
     if (req.threadId) threads.invalidate(req.threadId);
+  } else if (req.type === "settings.setThreadContext") {
+    threads.invalidate(req.threadId);
   } else {
     threads.invalidateAll();
   }

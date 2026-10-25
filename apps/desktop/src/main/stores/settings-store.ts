@@ -292,6 +292,11 @@ export class SettingsStore {
         throw new Error(`${model.name} doesn't support effort "${u.effort}".`);
       model.effort = u.effort;
     }
+    if (u.contextLimit !== undefined) {
+      if (u.contextLimit === null || u.contextLimit >= model.contextWindow) delete model.contextLimit;
+      else if (u.contextLimit < 1000) throw new Error("Context window must be at least 1000 tokens.");
+      else model.contextLimit = Math.floor(u.contextLimit);
+    }
     if (u.credentialId !== undefined) {
       const credentialId = this.checkedCredential(u.credentialId ?? undefined, model.adapter);
       if (credentialId) model.credentialId = credentialId;
@@ -376,6 +381,7 @@ export class SettingsStore {
         adapter: config.adapter,
         baseURL: config.baseURL,
         contextWindow: config.contextWindow,
+        contextLimit: config.contextLimit ?? null,
         reasoning: config.reasoning,
         effort: validEffort(config.reasoning, config.effort),
         credentialId: config.credentialId ?? null,

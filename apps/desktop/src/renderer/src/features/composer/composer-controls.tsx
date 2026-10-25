@@ -19,7 +19,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { POLICIES } from "@/features/settings";
-import { capitalize, effortBars } from "@/lib/model-format";
+import { capitalize, contextLimitOptions, effortBars, formatTokens } from "@/lib/model-format";
 
 type ModelInfo = AppSettings["models"][number];
 
@@ -45,6 +45,41 @@ export function ComposerControls({
     let next = await window.rokura.selectModel(model.id);
     if (effort && effort !== model.effort) next = await window.rokura.updateModel(model.id, { effort });
     onSettings(next);
+  };
+
+  // In a thread the choice is that thread's; before the first message there's no thread yet, so it sets the model's.
+  const threadId = session.threadId;
+  const setContext = async (m: ModelInfo, value: string) => {
+    const n = Number(value);
+    // Picking the model's own setting drops the thread's override, so later changes in Settings still apply.
+    const next = threadId
+      ? await window.rokura.settings({
+          type: "settings.setThreadContext",
+          threadId,
+          contextLimit: n === (m.contextLimit ?? m.contextWindow) ? null : n,
+        })
+      : await window.rokura.updateModel(m.id, { contextLimit: n >= m.contextWindow ? null : n });
+    onSettings(next);
+  };
+  const contextMenu = (m: ModelInfo) => {
+    const current = (threadId ? session.threadContextLimit : null) ?? m.contextLimit ?? m.contextWindow;
+    const sizes = contextLimitOptions(m.contextWindow, current);
+    if (sizes.length < 2) return null;
+    return (
+      <DropdownMenuGroup>
+        <DropdownMenuLabel>Context window</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={String(current)}
+          onValueChange={(v) => typeof v === "string" && setContext(m, v)}
+        >
+          {sizes.map((n) => (
+            <DropdownMenuRadioItem key={n} value={String(n)}>
+              {formatTokens(n)}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuGroup>
+    );
   };
 
   return (
@@ -82,7 +117,9 @@ export function ComposerControls({
                   .filter((m) => m.providerName === provider)
                   .map((m) => {
                     const selected = m.id === session.modelId;
-                    if (!m.reasoning || m.reasoning.levels.length === 0) {
+                    const context = selected ? contextMenu(m) : null;
+                    const hasEffort = Boolean(m.reasoning && m.reasoning.levels.length > 0);
+                    if (!hasEffort && !context) {
                       return (
                         <DropdownMenuItem key={m.id} onClick={() => selectModel(m)}>
                           {m.name}
@@ -97,16 +134,21 @@ export function ComposerControls({
                           {selected && <CheckIcon className="ml-auto" />}
                         </DropdownMenuSubTrigger>
                         <DropdownMenuSubContent>
-                          <DropdownMenuRadioGroup
-                            value={selected ? (m.effort ?? "") : ""}
-                            onValueChange={(level) => typeof level === "string" && selectModel(m, level)}
-                          >
-                            {m.reasoning.levels.map((l) => (
-                              <DropdownMenuRadioItem key={l} value={l}>
-                                {effortLabel(m, l)}
-                              </DropdownMenuRadioItem>
-                            ))}
-                          </DropdownMenuRadioGroup>
+                          {m.reasoning && hasEffort ? (
+                            <DropdownMenuRadioGroup
+                              value={selected ? (m.effort ?? "") : ""}
+                              onValueChange={(level) => typeof level === "string" && selectModel(m, level)}
+                            >
+                              {context && <DropdownMenuLabel>Effort</DropdownMenuLabel>}
+                              {m.reasoning.levels.map((l) => (
+                                <DropdownMenuRadioItem key={l} value={l}>
+                                  {effortLabel(m, l)}
+                                </DropdownMenuRadioItem>
+                              ))}
+                            </DropdownMenuRadioGroup>
+                          ) : null}
+                          {hasEffort && context && <DropdownMenuSeparator />}
+                          {context}
                         </DropdownMenuSubContent>
                       </DropdownMenuSub>
                     );
