@@ -30,6 +30,15 @@ export {
   validEffort,
 } from "./models/catalog.ts";
 export {
+  type CallInfo,
+  composeModelHarness,
+  type ModelHarness,
+  type ModelHarnessLayer,
+  type ModelHarnessMatch,
+  type ModelTools,
+} from "./models/harness/harness.ts";
+export { baseModelHarness, MODEL_HARNESS_LAYERS, modelHarnessFor } from "./models/harness/registry.ts";
+export {
   type CustomModelInput,
   configFromCatalog,
   configFromCustom,

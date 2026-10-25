@@ -1,6 +1,7 @@
 import type { LanguageModel, streamText } from "ai";
 import type { ModelInputs } from "../session/attachments.ts";
 import { type AdapterId, type Catalog, defaultEffort, type ReasoningControl } from "./catalog.ts";
+import type { ModelHarness } from "./harness/harness.ts";
 
 export type ProviderOptions = NonNullable<Parameters<typeof streamText>[0]["providerOptions"]>;
 
@@ -46,6 +47,8 @@ export interface ResolvedModel {
   label: string;
   contextWindow: number;
   providerOptions?: ProviderOptions;
+  /** How to shape each call for this model; pass it to the session with the model. */
+  modelHarness: ModelHarness;
 }
 
 export type KeySource = "model" | "provider" | "env" | "missing";

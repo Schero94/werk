@@ -1,5 +1,6 @@
 import { adapters } from "./adapters/registry.ts";
 import { validEffort } from "./catalog.ts";
+import { modelHarnessFor } from "./harness/registry.ts";
 import { findApiKey, type ModelConfig, type ModelKeys, type ResolvedModel } from "./model-config.ts";
 
 /** Builds the callable model for a config. Throws a user-readable error when no key can be found. */
@@ -20,10 +21,13 @@ export function resolveModel(
     baseURL: keys.baseURL || config.baseURL,
     providerName: config.providerName,
   });
+  const modelHarness = modelHarnessFor(config);
+  const options = modelHarness.providerOptions({ ...config, effort });
   return {
     model,
     label: `${config.providerName}: ${config.name}`,
     contextWindow: config.contextWindow,
-    providerOptions: adapter.providerOptions({ ...config, effort }),
+    modelHarness,
+    ...(Object.keys(options).length > 0 ? { providerOptions: options } : {}),
   };
 }

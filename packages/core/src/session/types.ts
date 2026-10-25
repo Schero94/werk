@@ -2,6 +2,7 @@ import type { ApprovalPolicy, CoreEvent, TurnStatus, Usage } from "@rokura/proto
 import type { Sandbox } from "@rokura/sandbox";
 import type { LanguageModel, ModelMessage, ToolResultPart } from "ai";
 import type { AgentRole } from "../context/system-prompt.ts";
+import type { ModelHarness } from "../models/harness/harness.ts";
 import type { ProviderOptions } from "../models/model-config.ts";
 import type { Tools } from "../tools/registry.ts";
 
@@ -45,6 +46,8 @@ export interface ChildOptions {
   policy?: ApprovalPolicy;
   model?: LanguageModel;
   providerOptions?: ProviderOptions;
+  /** The harness for `model`; required in practice when `model` differs from the parent's. */
+  modelHarness?: ModelHarness;
   sandbox?: Sandbox;
   cacheKey?: string;
   history?: ModelMessage[];

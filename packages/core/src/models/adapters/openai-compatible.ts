@@ -6,9 +6,4 @@ export const openaiCompatible: Adapter = {
     if (!baseURL) throw new Error(`${providerName} needs a base URL.`);
     return createOpenAICompatible({ name: "openaiCompatible", apiKey, baseURL })(id);
   },
-  providerOptions({ reasoning, effort }) {
-    // Most compatible servers ignore unknown options, and those that support effort use this field.
-    if (reasoning?.via !== "effort" || !effort) return undefined;
-    return { openaiCompatible: { reasoningEffort: effort } };
-  },
 };

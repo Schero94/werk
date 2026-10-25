@@ -50,8 +50,8 @@ export function resolveSubagentModel(settings: SettingsStore) {
   if (!config) return undefined;
   const { config: connected, keys, env } = settings.connection(config.id)!;
   try {
-    const { model, providerOptions } = resolveModel(connected, keys, env);
-    return { model, modelName: config.name, providerOptions };
+    const { model, providerOptions, modelHarness } = resolveModel(connected, keys, env);
+    return { model, modelName: config.name, providerOptions, modelHarness };
   } catch (err) {
     // A subagent model without a key shouldn't stop the thread itself from running.
     console.warn(`Subagents fall back to the thread's model: ${(err as Error).message}`);

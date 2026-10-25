@@ -90,11 +90,15 @@ export class ThreadRegistry {
     if (t.session) return t.session;
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error("Thread not found.");
-    const { model, providerOptions, sandbox, inputs, contextWindow } = this.deps.runtime(meta.projectId, threadId);
+    const { model, providerOptions, modelHarness, sandbox, inputs, contextWindow } = this.deps.runtime(
+      meta.projectId,
+      threadId,
+    );
     t.session = new Session({
       id: threadId,
       model,
       providerOptions,
+      modelHarness,
       sandbox,
       readAttachment: attachmentReader(this.deps.store.attachmentsDir(threadId)),
       modelInputs: inputs,

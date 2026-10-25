@@ -11,6 +11,7 @@ import type { Sandbox } from "@rokura/sandbox";
 import type { LanguageModel, ModelMessage, ToolResultPart } from "ai";
 import { z } from "zod";
 import type { AgentRole } from "../context/system-prompt.ts";
+import type { ModelHarness } from "../models/harness/harness.ts";
 import type { ProviderOptions } from "../models/model-config.ts";
 import { agentIdFor } from "../session/history.ts";
 import type { ToolProvider } from "../setup/providers.ts";
@@ -95,6 +96,8 @@ export interface AgentToolsOptions {
   /** `model`'s name as people know it, e.g. "Claude Sonnet 4.5", for showing which model a subagent ran on. */
   modelName?: string;
   providerOptions?: ProviderOptions;
+  /** `model`'s harness, from `resolveModel`. */
+  modelHarness?: ModelHarness;
   /** Where subagents work; the parent session's sandbox by default. */
   sandbox?: Sandbox;
   store: AgentStore;
@@ -242,6 +245,7 @@ async function runAgent(
     id,
     ...(opts.model ? { model: opts.model } : {}),
     ...(opts.providerOptions ? { providerOptions: opts.providerOptions } : {}),
+    ...(opts.modelHarness ? { modelHarness: opts.modelHarness } : {}),
     ...(opts.sandbox ? { sandbox: opts.sandbox } : {}),
     policy: "read-only",
     maxSteps: type.maxSteps,

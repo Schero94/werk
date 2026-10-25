@@ -26,6 +26,8 @@ import {
 import { contextBreakdown, type PromptSizes, promptSizes, toolSizes } from "../context/context-breakdown.ts";
 import { type AgentRole, buildSystemPrompt } from "../context/system-prompt.ts";
 import { describeChanges, type WorkspaceState, workspaceState } from "../context/workspace-watch.ts";
+import type { CallInfo, ModelHarness } from "../models/harness/harness.ts";
+import { baseModelHarness } from "../models/harness/registry.ts";
 import type { ProviderOptions } from "../models/model-config.ts";
 import { assembleTools, NO_PROVIDER, type ToolProvider } from "../setup/providers.ts";
 import type { Gate, ToolContext, ToolResult } from "../tools/define-tool.ts";
@@ -48,6 +50,8 @@ export interface SessionOptions {
   model: LanguageModel;
   /** Provider-specific request options, e.g. the reasoning effort. */
   providerOptions?: ProviderOptions;
+  /** Shapes each call for `model`: prompt, tools, messages, request options. From `resolveModel`; the base harness by default. */
+  modelHarness?: ModelHarness;
   sandbox: Sandbox;
   policy?: ApprovalPolicy;
   /** Maximum model calls per user turn. */
@@ -100,7 +104,10 @@ type ApprovalDecision = { approved: boolean; note?: string; revised?: PendingAct
 
 interface PendingCall {
   toolCallId: string;
+  /** Rokura's name for the tool. */
   toolName: string;
+  /** The name the model called it by, when the model harness renamed it. */
+  modelToolName?: string;
   input: unknown;
   error?: string;
 }
@@ -203,6 +210,8 @@ export class Session {
       id: opts.id,
       model: opts.model ?? this.opts.model,
       providerOptions: opts.providerOptions ?? this.opts.providerOptions,
+      // A child on another model mustn't inherit this model's quirks.
+      modelHarness: opts.modelHarness ?? (opts.model ? undefined : this.opts.modelHarness),
       sandbox: opts.sandbox ?? this.opts.sandbox,
       policy: narrowerPolicy(opts.policy ?? "read-only", this.opts.policy),
       maxSteps: opts.maxSteps,
@@ -326,7 +335,7 @@ export class Session {
           (m) => m.model,
           { sessionId: this.id, step, usage: { ...usage }, signal: abort.signal },
           async () => {
-            calls = await this.modelStep(abort.signal, usage);
+            calls = await this.modelStep(abort.signal, usage, step);
           },
         );
         this.checkpoint();
@@ -463,15 +472,24 @@ export class Session {
   }
 
   /** One model call. Streams text to the client and returns the tool calls the model made. */
-  private async modelStep(signal: AbortSignal, usage: Usage): Promise<PendingCall[]> {
+  private async modelStep(signal: AbortSignal, usage: Usage, step: number): Promise<PendingCall[]> {
+    const harness = this.opts.modelHarness ?? baseModelHarness;
+    const call: CallInfo = {
+      sessionId: this.id,
+      cacheKey: this.opts.cacheKey ?? this.id,
+      step,
+      ...(this.opts.contextWindow ? { contextWindow: this.opts.contextWindow } : {}),
+    };
+    const messages = this.opts.readAttachment
+      ? await resolveAttachments(this.messages, this.opts.readAttachment)
+      : this.messages;
+    const { tools, names } = harness.tools(modelToolSet(this.tools), call);
     const result = streamText({
       model: this.opts.model,
-      providerOptions: withCacheKey(this.opts.providerOptions, this.opts.cacheKey ?? this.id),
-      system: this.systemPrompt,
-      messages: this.opts.readAttachment
-        ? await resolveAttachments(this.messages, this.opts.readAttachment)
-        : this.messages,
-      tools: modelToolSet(this.tools),
+      providerOptions: harness.request({ ...this.opts.providerOptions }, call),
+      system: harness.system(this.systemPrompt ?? "", call),
+      messages: harness.messages(messages, call),
+      tools,
       abortSignal: signal,
     });
 
@@ -485,7 +503,8 @@ export class Session {
         case "tool-call":
           calls.push({
             toolCallId: part.toolCallId,
-            toolName: part.toolName,
+            toolName: names[part.toolName] ?? part.toolName,
+            ...(names[part.toolName] ? { modelToolName: part.toolName } : {}),
             input: part.input,
             error: part.invalid ? errorMessage(part.error) : undefined,
           });
@@ -573,7 +592,8 @@ export class Session {
     const reply = (output: ToolResultPart["output"]): ToolResultPart => ({
       type: "tool-result",
       toolCallId,
-      toolName,
+      // History keeps the model's name, so its calls and results match on the next request.
+      toolName: call.modelToolName ?? toolName,
       output,
     });
     const finish = (r: ToolResult) => {
@@ -715,6 +735,3 @@ function errorMessage(err: unknown): string {
  * OpenAI caches long prompts by itself, but spreads requests over machines; a per-thread key keeps a thread's calls on the
  * machine that holds its cache. Options are keyed by provider, so other providers ignore it.
  */
-function withCacheKey(options: ProviderOptions | undefined, key: string): ProviderOptions {
-  return { ...options, openai: { promptCacheKey: key, ...options?.openai } };
-}
