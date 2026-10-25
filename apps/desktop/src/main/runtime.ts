@@ -26,8 +26,7 @@ export function resolveRuntime(
     const worktree = project.worktrees?.find((w) => w.id === worktreeId);
     if (!worktree) throw new ProjectError("This thread's worktree no longer exists.");
     const broken = worktreeProblem(worktree, project.artifacts);
-    if (broken)
-      throw new ProjectError(`${broken}. Remove the worktree to move its threads to Local.`);
+    if (broken) throw new ProjectError(`${broken}. Remove the worktree to move its threads to Local.`);
   }
   const mounts = store.mounts(projectId, threadId);
   if (mounts.length === 0) throw new ProjectError("This project has no folders. Edit it to add one.");

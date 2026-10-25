@@ -68,6 +68,13 @@ export {
   lastCalls,
   type Unanswered,
 } from "./session/history.ts";
+export {
+  applyGates,
+  type Middleware,
+  type ModelCallInfo,
+  type ToolCallInfo,
+  tokenBudget,
+} from "./session/middleware.ts";
 export { Session, type SessionOptions } from "./session/session.ts";
 export type { Checkpoint, ChildOptions, ChildRun, Spawn, TurnResult } from "./session/types.ts";
 export {

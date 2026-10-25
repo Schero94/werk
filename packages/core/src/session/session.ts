@@ -32,6 +32,7 @@ import type { Gate, ToolContext, ToolResult } from "../tools/define-tool.ts";
 import { builtinTools, modelToolSet, type Tools } from "../tools/registry.ts";
 import { type AttachmentReader, type ModelInputs, resolveAttachments, userContent } from "./attachments.ts";
 import { closeUnansweredCalls, lastAssistantText } from "./history.ts";
+import { applyGates, chain, type Middleware, type ToolCallInfo } from "./middleware.ts";
 import type { Checkpoint, ChildOptions, ChildRun, TurnResult } from "./types.ts";
 
 export { type ExtraTools, mergeExtraTools } from "../setup/providers.ts";
@@ -78,6 +79,8 @@ export interface SessionOptions {
    * sessions with extra tools (the main agent's), off for subagents.
    */
   watchWorkspace?: boolean;
+  /** Wraps model calls, tool runs and approval decisions, first one outermost. Subagents get the same. */
+  middleware?: Middleware[];
   onEvent: (event: CoreEvent) => void;
   /**
    * Called each time the conversation moves on: the user's message, each model reply, each tool result. A host that
@@ -206,6 +209,7 @@ export class Session {
       tools: opts.tools,
       role: opts.role,
       cacheKey: opts.cacheKey,
+      middleware: this.opts.middleware,
       history: opts.history,
       firstSeq: opts.firstSeq,
       onEvent: opts.onEvent,
@@ -316,7 +320,15 @@ export class Session {
       };
 
       for (let step = 0; step < this.opts.maxSteps; step++) {
-        const calls = await this.modelStep(abort.signal, usage);
+        let calls: PendingCall[] = [];
+        await chain(
+          this.opts.middleware ?? [],
+          (m) => m.model,
+          { sessionId: this.id, step, usage: { ...usage }, signal: abort.signal },
+          async () => {
+            calls = await this.modelStep(abort.signal, usage);
+          },
+        );
         this.checkpoint();
         if (calls.length === 0) {
           // The user steered while the agent was giving its final reply: it answers that before finishing.
@@ -604,8 +616,11 @@ export class Session {
       },
     };
 
+    const middleware = this.opts.middleware ?? [];
+    const info: ToolCallInfo = { sessionId: this.id, callId: toolCallId, toolName, input, signal };
     try {
-      const gate = def.approval ? await def.approval(input, ctx) : null;
+      const own = def.approval ? await def.approval(input, ctx) : null;
+      const gate = middleware.length ? await applyGates(middleware, info, own) : own;
       if (gate?.decision === "deny") {
         this.emit({ type: "tool.finished", callId: toolCallId, ok: false, summary: "Blocked by read-only policy" });
         return reply({
@@ -622,7 +637,14 @@ export class Session {
         }
         ctx.approved = decision.action;
       }
-      return finish(await def.run(input, ctx));
+      return finish(
+        await chain(
+          middleware,
+          (m) => m.tool,
+          info,
+          () => def.run(input, ctx),
+        ),
+      );
     } catch (err) {
       if (signal.aborted) throw err;
       return finish(failure(errorMessage(err)));

@@ -21,8 +21,12 @@ const DANGEROUS_COMMANDS = [
   /\bmkfs\b|\bdd\s+if=/,
 ];
 
-// Shell metacharacters that could chain or redirect a "safe" command into something else.
-const CHAINING = /[;&|><`$()]/;
+// Shell features that could turn a "safe" command into something else: redirects, substitution, subshells, background.
+const UNSAFE_SHELL = /[><`$()]|(?<!&)&(?!&)/;
+// Ways to chain commands; a chain is safe when every command in it is.
+const CHAIN_SPLIT = /\s*(?:&&|\|\||;|\|)\s*/;
+// Options that make an otherwise read-only command write or run something.
+const UNSAFE_OPTIONS = /\s-(exec|execdir|ok|okdir|delete|fprint\w*)\b|\s--output\b/;
 
 export function decideExec(policy: ApprovalPolicy, command: string): Decision {
   const cmd = command.trim();
@@ -38,10 +42,14 @@ export function decideWrite(policy: ApprovalPolicy): Decision {
   return policy === "auto" || policy === "yolo" ? "allow" : "ask";
 }
 
-/** MCP tools can't be inspected, so only the server's own read-only hint lets them skip a question. */
+/**
+ * MCP tools can't be inspected, so only the server's own read-only hint lets them skip a question. That hint is the
+ * server's claim, not something Rokura checked, so under the "read-only" policy it isn't enough on its own: those calls
+ * are asked about, and the rest refused.
+ */
 export function decideMcp(policy: ApprovalPolicy, readOnly: boolean): Decision {
+  if (policy === "read-only") return readOnly ? "ask" : "deny";
   if (readOnly) return "allow";
-  if (policy === "read-only") return "deny";
   return policy === "auto" || policy === "yolo" ? "allow" : "ask";
 }
 
@@ -54,6 +62,14 @@ export function decideApp(): Decision {
   return "ask";
 }
 
+/** Each command in a chain like `cd src && ls | head` is on the safe list, with no redirects or substitution. */
 function isSafe(cmd: string): boolean {
-  return !CHAINING.test(cmd) && SAFE_COMMANDS.some((re) => re.test(cmd));
+  if (UNSAFE_SHELL.test(cmd)) return false;
+  const parts = cmd.split(CHAIN_SPLIT);
+  return parts.every((part) => isSafeOne(part.trim()));
+}
+
+function isSafeOne(cmd: string): boolean {
+  if (/^cd(\s|$)/.test(cmd)) return true;
+  return !UNSAFE_OPTIONS.test(` ${cmd}`) && SAFE_COMMANDS.some((re) => re.test(cmd));
 }
