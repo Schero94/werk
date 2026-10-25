@@ -185,7 +185,7 @@ export const APP_TOOL_LABELS: Record<string, string> = {
 export type LabelPart = { text: string; mcp?: { server: string; tools: string[]; count: number } };
 
 export function activityLabel(items: ActivityItem[]): LabelPart[] {
-  const counts = new Map<string, number>();
+  const counts = new Map<string, { tool: string; calls: number; paths: Set<string> }>();
   const servers = new Map<string, { tools: Set<string>; count: number }>();
   for (const i of items) {
     if (i.kind !== "tool") continue;
@@ -195,15 +195,26 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
       s.tools.add(mcp.tool.replace(/_/g, " "));
       s.count++;
       servers.set(mcp.server, s);
-    } else counts.set(i.tool, (counts.get(i.tool) ?? 0) + 1);
+    } else {
+      // Tools that read the same ("edited" for edit_file and multi_edit) share one entry, and file tools count
+      // distinct files rather than calls, so five edits to one file read "edited 1 file".
+      const verbs = TOOL_VERBS[i.tool];
+      const key = verbs ? verbs.join(" ") : i.tool;
+      const path = verbs?.[1] === "file" ? filePath(i.input) : undefined;
+      const entry = counts.get(key) ?? { tool: i.tool, calls: 0, paths: new Set<string>() };
+      entry.calls++;
+      if (path) entry.paths.add(path);
+      counts.set(key, entry);
+    }
   }
-  const parts = [...counts].map(([tool, n]): LabelPart => {
+  const parts = [...counts.values()].map(({ tool, calls, paths }): LabelPart => {
     if (tool in APP_TOOL_LABELS) return { text: APP_TOOL_LABELS[tool]! };
     if (tool === LOAD_SKILL) {
       const names = new Set(items.flatMap((i) => (i.kind === "tool" && i.tool === tool ? [skillName(i.input)] : [])));
       return { text: `loaded ${names.size === 1 ? "skill" : "skills"} ${[...names].join(", ")}` };
     }
     const [verb, noun] = TOOL_VERBS[tool] ?? [tool.replace(/_/g, " "), "time"];
+    const n = paths.size > 0 ? paths.size : calls;
     return { text: `${verb} ${n} ${noun}${n === 1 ? "" : "s"}` };
   });
   // Built-in work reads first ("Ran 7 commands"), then one entry per MCP server.
@@ -214,6 +225,11 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
   const first = parts[0]!;
   if (!first.mcp) parts[0] = { text: first.text.charAt(0).toUpperCase() + first.text.slice(1) };
   return parts;
+}
+
+function filePath(input: unknown): string | undefined {
+  const path = input && typeof input === "object" ? (input as { path?: unknown }).path : undefined;
+  return typeof path === "string" ? path : undefined;
 }
 
 function skillName(input: unknown): string {

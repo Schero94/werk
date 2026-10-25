@@ -62,9 +62,22 @@ function seatbeltProfile(mounts: readonly Mount[], network: NetworkMode): string
     "/private/var/folders",
   ];
   const home = process.env.HOME;
-  // Package managers and build tools write to these caches.
+  // Package managers and build tools write to these caches. pnpm's standalone install keeps its
+  // store and the pnpm versions it switches to for a repo's `packageManager` in Library/pnpm, so
+  // without it every pnpm (and turbo-through-pnpm) command fails before it starts.
   if (home) {
-    for (const dir of [".cache", ".npm", "Library/Caches", ".cargo/registry", ".local/share/pnpm"]) {
+    const dirs = [
+      ".cache",
+      ".npm",
+      "Library/Caches",
+      ".cargo/registry",
+      ".local/share/pnpm",
+      "Library/pnpm",
+      ".yarn",
+      ".bun/install/cache",
+      "Library/Application Support/turborepo",
+    ];
+    for (const dir of dirs) {
       const p = path.join(home, dir);
       if (existsSync(p)) writable.push(realpathSync(p));
     }
