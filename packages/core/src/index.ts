@@ -68,14 +68,17 @@ export {
   lastCalls,
   type Unanswered,
 } from "./session/history.ts";
+export { Session, type SessionOptions } from "./session/session.ts";
+export type { Checkpoint, ChildOptions, ChildRun, Spawn, TurnResult } from "./session/types.ts";
 export {
-  type Checkpoint,
+  assembleTools,
   type ExtraTools,
   mergeExtraTools,
-  Session,
-  type SessionOptions,
-  type TurnResult,
-} from "./session/session.ts";
+  mergeProviders,
+  NO_PROVIDER,
+  ToolNameClash,
+  type ToolProvider,
+} from "./setup/providers.ts";
 export { skillsForSession } from "./skills/skill-tools.ts";
 export { listSkills, type SkillRoot, skillRoots } from "./skills/skills.ts";
 export { askUserTools } from "./tools/ask-user.ts";

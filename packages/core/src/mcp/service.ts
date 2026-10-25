@@ -11,7 +11,7 @@ import type {
   McpView,
 } from "@rokura/protocol";
 import { mcpToolName } from "@rokura/protocol";
-import type { ExtraTools } from "../session/session.ts";
+import type { ToolProvider } from "../setup/providers.ts";
 import type { ToolNamespace } from "../tools/tool-catalog.ts";
 import { type McpCatalogOptions, McpCatalogSource } from "./catalog.ts";
 import {
@@ -263,7 +263,7 @@ export class McpService {
    * context section naming every server and its state, so the agent can say why one isn't working instead of
    * searching the workspace for config files.
    */
-  async forSession(project: McpProject): Promise<ExtraTools> {
+  async forSession(project: McpProject): Promise<ToolProvider> {
     const conns = await this.connections(project);
     const deferred: ToolNamespace[] = conns.map((conn) => ({
       name: conn.server,

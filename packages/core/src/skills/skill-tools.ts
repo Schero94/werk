@@ -3,7 +3,7 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { LOAD_SKILL, type SkillInfo } from "@rokura/protocol";
 import { z } from "zod";
-import type { ExtraTools } from "../session/session.ts";
+import type { ToolProvider } from "../setup/providers.ts";
 import { clip, defineTool, fail, ok, toolFromDef } from "../tools/define-tool.ts";
 import { frontmatter, listSkills, skillRoots } from "./skills.ts";
 
@@ -17,7 +17,7 @@ const MAX_DEPTH = 4;
  * files when called, so edits to a skill show up without a new session. The tool and its guidance are there even
  * without skills, so saving the first one changes the context rather than the system prompt and tool list.
  */
-export async function skillsForSession(projectDirs: readonly string[], home?: string): Promise<ExtraTools> {
+export async function skillsForSession(projectDirs: readonly string[], home?: string): Promise<ToolProvider> {
   const { skills } = await listSkills(null, skillRoots(projectDirs, home));
   const byName = new Map<string, SkillInfo>();
   for (const s of skills) {

@@ -250,7 +250,10 @@ export class ThreadRegistry {
 
   /** Drops a thread's session, keeping its history, so the next message starts one with current settings. */
   private retire(t: LiveThread): void {
-    if (t.session) t.history = [...t.session.history];
+    if (t.session) {
+      t.history = [...t.session.history];
+      t.session.dispose();
+    }
     t.session = null;
     t.stale = false;
   }

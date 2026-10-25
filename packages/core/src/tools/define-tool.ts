@@ -3,6 +3,7 @@ import type { Sandbox } from "@rokura/sandbox";
 import type { FlexibleSchema } from "ai";
 import { toJSONSchema, type z } from "zod";
 import type { Decision } from "../policy/approval-policy.ts";
+import type { Spawn } from "../session/types.ts";
 
 export interface ToolContext {
   sandbox: Sandbox;
@@ -15,6 +16,8 @@ export interface ToolContext {
   onAgent?: (event: AgentEventInput) => void;
   /** The action the user approved for this call, possibly changed from the one the tool asked about. */
   approved?: PendingAction;
+  /** Starts a child run, such as a subagent, on the same engine. */
+  spawn?: Spawn;
 }
 
 export interface ToolResult {

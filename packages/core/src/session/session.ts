@@ -24,42 +24,24 @@ import {
   withContextState,
 } from "../context/context-block.ts";
 import { contextBreakdown, type PromptSizes, promptSizes, toolSizes } from "../context/context-breakdown.ts";
-import { type AgentRole, buildSystemPrompt, type PromptSection } from "../context/system-prompt.ts";
+import { type AgentRole, buildSystemPrompt } from "../context/system-prompt.ts";
 import { describeChanges, type WorkspaceState, workspaceState } from "../context/workspace-watch.ts";
 import type { ProviderOptions } from "../models/model-config.ts";
+import { assembleTools, NO_PROVIDER, type ToolProvider } from "../setup/providers.ts";
 import type { Gate, ToolContext, ToolResult } from "../tools/define-tool.ts";
 import { builtinTools, modelToolSet, type Tools } from "../tools/registry.ts";
-import { catalogTools, type ToolNamespace } from "../tools/tool-catalog.ts";
 import { type AttachmentReader, type ModelInputs, resolveAttachments, userContent } from "./attachments.ts";
 import { closeUnansweredCalls, lastAssistantText } from "./history.ts";
+import type { Checkpoint, ChildOptions, ChildRun, TurnResult } from "./types.ts";
+
+export { type ExtraTools, mergeExtraTools } from "../setup/providers.ts";
+export type { Checkpoint, TurnResult } from "./types.ts";
 
 /** Cap on tool output copied into events, so large reads don't flood clients. */
 const MAX_EVENT_OUTPUT = 50_000;
 
 /** Most calls from one model reply that run at the same time. */
 const MAX_PARALLEL_CALLS = 8;
-
-/**
- * The conversation as it changed since the last checkpoint: `messages` replace the history from index `at` on (see
- * `applyCheckpoint`). It almost always only grows, so `at` is usually where the last checkpoint ended. `pending` holds the
- * results already in for the calls of a model reply still being worked through; it replaces the previous checkpoint's, and
- * is empty once the step's results are in `messages`.
- */
-export interface Checkpoint {
-  at: number;
-  messages: ModelMessage[];
-  pending: ToolResultPart[];
-}
-
-/** How a turn ended, for hosts that run one and wait for it, such as a subagent's parent. */
-export interface TurnResult {
-  status: TurnStatus;
-  /** The final reply's text. */
-  text: string;
-  usage: Usage;
-  durationMs: number;
-  error?: string;
-}
 
 export interface SessionOptions {
   model: LanguageModel;
@@ -76,8 +58,11 @@ export interface SessionOptions {
   firstSeq?: number;
   /** The built-in tools to offer; all of them by default. */
   tools?: Tools;
-  /** Tools beyond the built-in ones, such as MCP tools, loaded when the first turn starts. */
-  loadTools?: () => Promise<ExtraTools>;
+  /**
+   * Tools beyond the built-in ones (subagents, skills, MCP, the host's), loaded when the first turn starts and again at
+   * the start of the turn after `reloadTools` or a provider's `onChange`.
+   */
+  loadTools?: () => Promise<ToolProvider>;
   /** Who the agent is and how it works; the main agent's by default. */
   role?: AgentRole;
   /** Groups model calls that share a prompt prefix, for providers that route on it; the session id by default. */
@@ -101,26 +86,11 @@ export interface SessionOptions {
   onCheckpoint?: (checkpoint: Checkpoint) => void;
 }
 
-export interface ExtraTools {
-  /** Offered to the model with every request. */
-  tools: Tools;
-  /** Loaded only when the model looks them up in the tool catalog. */
-  deferred?: ToolNamespace[];
-  /** What the model should know about these tools: guidance for the system prompt, facts for the context. */
-  sections?: PromptSection[];
-}
+/** How far each policy lets the agent go, so a child run never gets more than its parent. */
+const POLICY_RANK: Record<ApprovalPolicy, number> = { "read-only": 0, ask: 1, auto: 2, yolo: 3 };
 
-const NO_EXTRA_TOOLS: ExtraTools = { tools: {} };
-
-/** Several sources of extra tools as one. */
-export function mergeExtraTools(...parts: ExtraTools[]): ExtraTools {
-  const sections = parts.flatMap((p) => p.sections ?? []);
-  const deferred = parts.flatMap((p) => p.deferred ?? []);
-  return {
-    tools: Object.assign({}, ...parts.map((p) => p.tools)),
-    ...(deferred.length ? { deferred } : {}),
-    ...(sections.length ? { sections } : {}),
-  };
+function narrowerPolicy(a: ApprovalPolicy, b: ApprovalPolicy): ApprovalPolicy {
+  return POLICY_RANK[a] <= POLICY_RANK[b] ? a : b;
 }
 
 type ApprovalDecision = { approved: boolean; note?: string; revised?: PendingAction };
@@ -138,7 +108,9 @@ export class Session {
   private readonly messages: ModelMessage[] = [];
   private readonly approvals = new Map<string, (d: ApprovalDecision) => void>();
   private tools: Tools;
-  private extra: ExtraTools = NO_EXTRA_TOOLS;
+  private extra: ToolProvider = NO_PROVIDER;
+  /** Stops the current provider's change notifications. */
+  private unwatch: (() => void) | undefined;
   private systemPrompt: string | undefined;
   private promptSizes: PromptSizes | undefined;
   private toolsStale = false;
@@ -208,9 +180,37 @@ export class Session {
     }
   }
 
-  /** Loads the extra tools and their prompt sections again when the next turn starts, e.g. after MCP servers changed. */
+  /**
+   * Loads the extra tools and their prompt sections again when the next turn starts, e.g. after MCP servers changed.
+   * Never mid-turn: a turn keeps one system prompt and tool list throughout, which keeps the prompt cache warm.
+   */
   reloadTools(): void {
     this.toolsStale = true;
+  }
+
+  /** Stops listening to tool providers. The session can still run; it just won't hear about changes. */
+  dispose(): void {
+    this.unwatch?.();
+    this.unwatch = undefined;
+  }
+
+  /** A child run on this session's engine, e.g. a subagent: same ports, no more permissive than this session. */
+  private spawn(opts: ChildOptions): ChildRun {
+    return new Session({
+      id: opts.id,
+      model: opts.model ?? this.opts.model,
+      providerOptions: opts.providerOptions ?? this.opts.providerOptions,
+      sandbox: opts.sandbox ?? this.opts.sandbox,
+      policy: narrowerPolicy(opts.policy ?? "read-only", this.opts.policy),
+      maxSteps: opts.maxSteps,
+      tools: opts.tools,
+      role: opts.role,
+      cacheKey: opts.cacheKey,
+      history: opts.history,
+      firstSeq: opts.firstSeq,
+      onEvent: opts.onEvent,
+      onCheckpoint: opts.onCheckpoint,
+    });
   }
 
   /**
@@ -296,10 +296,10 @@ export class Session {
       this.checkpoint();
       if (!this.systemPrompt || this.toolsStale) {
         this.toolsStale = false;
-        this.extra = await (this.opts.loadTools?.() ?? NO_EXTRA_TOOLS);
-        // Sessions with extra tools always offer the catalog's two, so the tool list is the same whatever is deferred.
-        const catalog = this.opts.loadTools ? catalogTools(this.extra.deferred ?? []) : {};
-        this.tools = { ...this.extra.tools, ...catalog, ...(this.opts.tools ?? builtinTools) };
+        this.unwatch?.();
+        this.extra = await (this.opts.loadTools?.() ?? NO_PROVIDER);
+        this.unwatch = this.extra.onChange?.(() => this.reloadTools());
+        this.tools = assembleTools(this.extra, this.opts.tools ?? builtinTools, Boolean(this.opts.loadTools));
         this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
           catalog: Boolean(this.opts.loadTools),
         });
@@ -593,6 +593,7 @@ export class Session {
       signal,
       callId: toolCallId,
       onOutput: (chunk) => this.emit({ type: "tool.output", callId: toolCallId, chunk }),
+      spawn: (child) => this.spawn(child),
       onAgent: (event) => {
         // A subagent's tokens are part of what this turn cost.
         if (event.type === "agent.step") {

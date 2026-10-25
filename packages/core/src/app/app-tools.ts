@@ -1,5 +1,5 @@
 import { APP_TOOLS } from "@rokura/protocol";
-import type { ExtraTools } from "../session/session.ts";
+import type { ToolProvider } from "../setup/providers.ts";
 import type { Tools } from "../tools/registry.ts";
 import type { ToolNamespace } from "../tools/tool-catalog.ts";
 import { type McpAppToolOptions, mcpAppTool } from "./mcp-tool.ts";
@@ -19,7 +19,7 @@ export interface AppToolsOptions {
  * The tools that let the agent manage Rokura itself, and what the system prompt says about them. The MCP tool is
  * always loaded, since connecting a service comes up often; the settings tool is deferred to the tool catalog.
  */
-export function appTools(opts: AppToolsOptions): ExtraTools {
+export function appTools(opts: AppToolsOptions): ToolProvider {
   const tools: Tools = {};
   const deferred: Tools = {};
   if (opts.mcp) tools[APP_TOOLS.mcp] = mcpAppTool(opts.mcp);

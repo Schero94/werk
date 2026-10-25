@@ -13,7 +13,7 @@ import { z } from "zod";
 import type { AgentRole } from "../context/system-prompt.ts";
 import type { ProviderOptions } from "../models/model-config.ts";
 import { agentIdFor } from "../session/history.ts";
-import { type ExtraTools, Session } from "../session/session.ts";
+import type { ToolProvider } from "../setup/providers.ts";
 import { clip, defineTool, fail, ok, type ToolContext, type ToolResult, toolFromDef } from "../tools/define-tool.ts";
 import { builtinTools, type Tools } from "../tools/registry.ts";
 
@@ -90,11 +90,13 @@ export class MemoryAgentStore implements AgentStore {
 }
 
 export interface AgentToolsOptions {
-  model: LanguageModel;
+  /** The model subagents run on; the parent session's by default. */
+  model?: LanguageModel;
   /** `model`'s name as people know it, e.g. "Claude Sonnet 4.5", for showing which model a subagent ran on. */
   modelName?: string;
   providerOptions?: ProviderOptions;
-  sandbox: Sandbox;
+  /** Where subagents work; the parent session's sandbox by default. */
+  sandbox?: Sandbox;
   store: AgentStore;
   /** The parent session's id; subagents of the same kind share a prompt cache key under it. */
   parentId: string;
@@ -121,7 +123,7 @@ const SECTION = `${SPAWN_AGENT} hands a task to a subagent that works in its own
 const HOW_TO_WORK = `When exploring would mean reading across many files, or there are several independent questions, hand that to subagents with ${SPAWN_AGENT} instead of reading it all into this conversation; do small, targeted lookups yourself, since subagents cost far more (see Subagents).`;
 
 /** The `spawn_agent` tool and the system prompt section that says when to use it. */
-export function agentTools(opts: AgentToolsOptions): ExtraTools {
+export function agentTools(opts: AgentToolsOptions): ToolProvider {
   const limit = semaphore(opts.maxConcurrent ?? 4);
   const active = new Set<string>();
   const names = Object.keys(AGENT_TYPES) as [string, ...string[]];
@@ -155,6 +157,7 @@ export function agentTools(opts: AgentToolsOptions): ExtraTools {
       const id = saved?.id ?? agentIdFor(ctx.callId ?? randomUUID());
       if (active.has(id)) return fail(`Subagent ${id} is already running.`);
       const report = (e: AgentEventInput) => ctx.onAgent?.(e);
+      if (!ctx.spawn) return fail("This session can't start subagents.");
 
       // It finished before the app stopped; its report was saved, so there's nothing to redo or pay for again.
       if (saved?.status === "completed" && saved.report !== undefined) {
@@ -234,11 +237,12 @@ async function runAgent(
 
   const history = [...record.history];
   if (record.pending.length) history.push({ role: "tool", content: record.pending });
-  const child = new Session({
+  if (!ctx.spawn) throw new Error("No engine to spawn a subagent on");
+  const child = ctx.spawn({
     id,
-    model: opts.model,
-    providerOptions: opts.providerOptions,
-    sandbox: opts.sandbox,
+    ...(opts.model ? { model: opts.model } : {}),
+    ...(opts.providerOptions ? { providerOptions: opts.providerOptions } : {}),
+    ...(opts.sandbox ? { sandbox: opts.sandbox } : {}),
     policy: "read-only",
     maxSteps: type.maxSteps,
     tools: type.tools,

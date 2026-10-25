@@ -1,4 +1,4 @@
-import type { ExtraTools } from "../session/session.ts";
+import { assembleTools, type ToolProvider } from "../setup/providers.ts";
 import { builtinTools } from "../tools/registry.ts";
 import { catalogTools } from "../tools/tool-catalog.ts";
 import { buildSystemPrompt } from "./system-prompt.ts";
@@ -26,7 +26,7 @@ export interface RequestPreamble {
  * it can reach through the catalog, for showing what the model sees. The context the session adds lives in the
  * conversation's user messages.
  */
-export function requestPreamble(extra: ExtraTools): RequestPreamble {
+export function requestPreamble(extra: ToolProvider): RequestPreamble {
   const catalog = catalogTools(extra.deferred ?? []);
   const info = (name: string, t: { description: string; jsonSchema: unknown }): ToolInfo => ({
     name,
@@ -35,7 +35,7 @@ export function requestPreamble(extra: ExtraTools): RequestPreamble {
   });
   const group = (name: string): ToolGroup =>
     Object.hasOwn(builtinTools, name) ? "built-in" : Object.hasOwn(catalog, name) ? "catalog" : "rokura";
-  const tools = { ...extra.tools, ...catalog, ...builtinTools };
+  const tools = assembleTools(extra, builtinTools, true);
   return {
     system: buildSystemPrompt(extra.sections, undefined, { catalog: true }),
     tools: Object.entries(tools).map(([name, t]) => ({ ...info(name, t), group: group(name) })),

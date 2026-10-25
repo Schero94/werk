@@ -8,7 +8,7 @@ import {
   type QuestionAnswer,
 } from "@rokura/protocol";
 import { z } from "zod";
-import type { ExtraTools } from "../session/session.ts";
+import type { ToolProvider } from "../setup/providers.ts";
 import { ok, toolFromDef } from "./define-tool.ts";
 
 type QuestionAction = Extract<PendingAction, { kind: "question" }>;
@@ -30,7 +30,7 @@ The user may skip the card; then decide yourself and say what you assumed.`;
 const SECTION = `${ASK_USER} shows the user a card with questions and returns their answers. Use it when you need a decision or a detail only the user has, rather than ending your turn with a question. Prefer choice questions with concrete options over open text. Don't use it for what you can find out by reading the code, to approve edits or commands (those are asked about automatically), or for secrets such as API keys.`;
 
 /** The tool that lets the agent ask the user questions, for hosts with a user to answer them. */
-export function askUserTools(): ExtraTools {
+export function askUserTools(): ToolProvider {
   const tool = toolFromDef({
     description: DESCRIPTION,
     schema,
