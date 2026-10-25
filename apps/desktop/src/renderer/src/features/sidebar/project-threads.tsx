@@ -38,12 +38,11 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { ProjectTabId } from "@/features/projects";
 import { relativeTime } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
@@ -52,9 +51,8 @@ import { SidebarAction, SidebarLabel, SidebarMeta, SidebarRow, SidebarRowActions
 import { ThreadRow } from "./thread-row";
 
 const THREAD_LIMIT = 5;
-/** A branch, as a small pill beside a place's name. */
-const BRANCH_CHIP =
-  "flex min-w-0 shrink items-center gap-0.5 rounded-full bg-hairline-soft px-1.5 type-caption leading-4 text-muted-ink";
+/** A branch, as a caption on its own line under a place's name. */
+const BRANCH_LINE = "flex max-w-full min-w-0 items-center gap-1 self-start type-caption leading-4";
 
 /** A folder as the user would type it in a terminal, with the home folder as ~. */
 const displayPath = (path: string) => path.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/, "~");
@@ -183,6 +181,14 @@ export function ProjectThreads({
   const stuck = (w: Worktree) =>
     !!defaultBranch && localBranch !== defaultBranch && !w.problem && w.repos.some((r) => r.branch === defaultBranch);
 
+  /** Goes to a worktree: its latest thread, or a new one there when it has none. */
+  const goTo = async (worktreeId: string) => {
+    const own = threads.filter((t) => t.worktreeId === worktreeId);
+    const latest = own.reduce<ThreadSummary | null>((a, t) => (!a || t.updatedAt > a.updatedAt ? t : a), null);
+    if (latest) await window.rokura.openThread(latest.id);
+    else await window.rokura.newThread(project.id, worktreeId);
+  };
+
   /** Opens a thread where the conflicts are (a worktree, or Local with null) and asks the agent to fix them. */
   const askAgent = async (worktreeId: string | null) => {
     const latest = threads.find((t) => t.worktreeId === worktreeId);
@@ -210,8 +216,14 @@ export function ProjectThreads({
           <BranchPicker
             projectId={project.id}
             current={localBranch}
+            dirty={status?.current.dirty ?? 0}
             disabled={busy}
-            onPick={(branch) => void run(() => window.rokura.checkoutLocal(project.id, branch))}
+            onSwitch={(branch) => void run(() => window.rokura.checkoutLocal(project.id, branch))}
+            onWorktree={(branch) => void run(() => window.rokura.createWorktree(project.id, { existing: branch }))}
+            onGoTo={(name) => {
+              const w = project.worktrees.find((x) => x.name === name);
+              if (w) void goTo(w.id);
+            }}
             onNewWorktree={() => setNaming(true)}
           />
         }
@@ -319,11 +331,19 @@ export function ProjectThreads({
                 : "No threads yet",
             ].join("\n")}
             branch={
-              // A worktree named after its branch doesn't need the branch twice.
-              w.name !== branch && (
-                <span className={BRANCH_CHIP} title={`On ${branch}`}>
-                  <GitBranchIcon size={9} className="shrink-0" />
-                  <span className="truncate">{branch}</span>
+              // Its branch and the branch it was made from, which it's measured and merged against. A worktree named
+              // after its branch doesn't need the branch twice, so it shows only where it came from.
+              (w.name !== branch || base) && (
+                <span
+                  className={cn(BRANCH_LINE, "text-muted-soft")}
+                  title={`On ${branch}${base ? `, made from ${base}` : ""}`}
+                >
+                  <GitBranchIcon size={10} className="shrink-0" />
+                  {/* The branch gives way first, and faster; where it came from is the short, stable part. A max
+                      width in % would resolve against this content-sized line and truncate it for no reason. */}
+                  {w.name !== branch && <span className="min-w-0 shrink-[4] truncate">{branch}</span>}
+                  {w.name !== branch && base && <span className="shrink-0">·</span>}
+                  {base && <span className="min-w-0 truncate">from {base}</span>}
                 </span>
               )
             }
@@ -655,7 +675,7 @@ function ConflictBadge({
       aria-label={`Resolve conflicts in ${label}`}
       disabled={!onConflicts}
       onClick={onConflicts}
-      className="mr-2 flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 type-caption text-attention tabular-nums hover:bg-hairline-soft"
+      className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 type-caption text-attention tabular-nums hover:bg-hairline-soft"
     >
       <GitMergeIcon size={11} />
       {status.conflicts || "!"}
@@ -708,7 +728,7 @@ function PlaceHeader({
   kind: "local" | "worktree";
   name: string;
   tooltip: string;
-  /** The branch beside the name: Local's picker, or a worktree's label. */
+  /** The branch, on a line under the name: Local's picker, or a worktree's label. */
   branch: ReactNode;
   /** The name is being edited in place. */
   renaming?: boolean;
@@ -727,9 +747,16 @@ function PlaceHeader({
   const [draft, setDraft] = useState(name);
   const Icon = kind === "local" ? LaptopIcon : GitForkIcon;
   const trouble = problem ?? (status?.missing ? "Folder missing" : null);
+  // The branch gets its own line, so neither it nor the name squeezes the other. Renaming keeps the row one line.
+  const twoLines = !!branch && !renaming;
   return (
-    <SidebarRow header>
-      <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 pl-[4px] type-small text-body-strong">
+    <SidebarRow header className={cn(twoLines && "h-[42px]")}>
+      <div
+        className={cn(
+          "flex h-full min-w-0 flex-1 gap-1.5 pr-2 pl-[4px] type-small text-body-strong",
+          twoLines ? "items-start py-[3px]" : "items-center",
+        )}
+      >
         <span className="flex size-5 shrink-0 items-center justify-center text-muted-ink" title={tooltip}>
           <Icon size={12} />
         </span>
@@ -752,133 +779,238 @@ function PlaceHeader({
             }}
           />
         ) : (
-          <>
-            {onStartRename ? (
-              <button
-                type="button"
-                className="min-w-0 shrink cursor-default truncate text-left font-medium"
-                title={`${tooltip}\nDouble-click to rename.`}
-                onDoubleClick={onStartRename}
-              >
-                {name}
-              </button>
-            ) : (
-              <span className="min-w-0 shrink truncate font-medium" title={tooltip}>
-                {name}
-              </span>
-            )}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex h-5 min-w-0 items-center gap-1.5">
+              {onStartRename ? (
+                <button
+                  type="button"
+                  className="min-w-0 shrink cursor-default truncate text-left font-medium"
+                  title={`${tooltip}\nDouble-click to rename.`}
+                  onDoubleClick={onStartRename}
+                >
+                  {name}
+                </button>
+              ) : (
+                <span className="min-w-0 shrink truncate font-medium" title={tooltip}>
+                  {name}
+                </span>
+              )}
+              <span className="flex-1" />
+              {trouble ? (
+                <ProblemMark text={trouble} />
+              ) : (
+                status && <Badges status={status} base={base} merged={merged} />
+              )}
+              <ConflictBadge status={status} label={name} onConflicts={onConflicts} />
+            </div>
             {branch}
-            <span className="flex-1" />
-            {trouble ? (
-              <ProblemMark text={trouble} />
-            ) : (
-              status && <Badges status={status} base={base} merged={merged} />
-            )}
-          </>
+          </div>
         )}
       </div>
       {!renaming && (
-        <>
-          <ConflictBadge status={status} label={name} onConflicts={onConflicts} />
-          <SidebarRowActions header>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={<SidebarAction title={`${name} actions`} aria-label={`Actions for ${name}`} />}
-              >
-                <MoreIcon size={14} />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" sideOffset={6} className="min-w-56">
-                {menu}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <SidebarAction onClick={onNewThread} title={`New thread in ${name}`} aria-label={`New thread in ${name}`}>
-              <ComposeIcon size={14} />
-            </SidebarAction>
-          </SidebarRowActions>
-        </>
+        <SidebarRowActions header>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={<SidebarAction title={`${name} actions`} aria-label={`Actions for ${name}`} />}
+            >
+              <MoreIcon size={14} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" sideOffset={6} className="min-w-56">
+              {menu}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <SidebarAction onClick={onNewThread} title={`New thread in ${name}`} aria-label={`New thread in ${name}`}>
+            <ComposeIcon size={14} />
+          </SidebarAction>
+        </SidebarRowActions>
       )}
     </SidebarRow>
   );
 }
 
 /**
- * Local's branch, as a picker that checks out another one the way `git checkout` would. Local's threads stay in Local;
- * only the files change. Branches are loaded each time it opens.
+ * Local's branch, as a popover listing the project's branches with what each can do: switch Local to it the way
+ * `git checkout` would, open it in a new worktree, or go to the worktree that already has it. The actions show on
+ * hover or keyboard focus, so each row says what a click does instead of the menu explaining it. Branches are loaded
+ * each time it opens.
  */
 function BranchPicker({
   projectId,
   current,
+  dirty,
   disabled,
-  onPick,
+  onSwitch,
+  onWorktree,
+  onGoTo,
   onNewWorktree,
 }: {
   projectId: string;
   /** Local's branch; null while detached. */
   current: string | null;
+  /** Local's uncommitted files, which come along when it switches. */
+  dirty: number;
   disabled: boolean;
-  onPick: (branch: string) => void;
+  onSwitch: (branch: string) => void;
+  onWorktree: (branch: string) => void;
+  /** Goes to the worktree that has a branch checked out, by its name. */
+  onGoTo: (worktree: string) => void;
   onNewWorktree: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   const [branches, setBranches] = useState<LocalBranch[] | null>(null);
+  const then = (fn: () => void) => () => {
+    setOpen(false);
+    fn();
+  };
+  // Local's own branch first: it's where you are, and the one row with nothing to do.
+  const ordered = branches && [
+    ...branches.filter((b) => b.name === current),
+    ...branches.filter((b) => b.name !== current),
+  ];
   return (
-    <DropdownMenu
-      onOpenChange={(open) => {
-        if (!open) return;
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) return;
+        setBranches(null);
         void window.rokura
           .listLocalBranches(projectId)
           .then(setBranches)
           .catch(() => setBranches([]));
       }}
     >
-      <DropdownMenuTrigger
+      <PopoverTrigger
         disabled={disabled}
-        title="Check out another branch in Local"
-        className={cn(BRANCH_CHIP, "cursor-pointer hover:bg-hairline-strong hover:text-ink aria-expanded:text-ink")}
+        title="Branches"
+        className={cn(
+          BRANCH_LINE,
+          "-ml-1 cursor-pointer rounded-(--radius-xs) px-1 text-muted-ink hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink",
+        )}
       >
-        <GitBranchIcon size={9} className="shrink-0" />
+        <GitBranchIcon size={10} className="shrink-0" />
         <span className="truncate">{current ?? "detached HEAD"}</span>
         <ChevronDownIcon size={10} className="shrink-0" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" sideOffset={4} className="w-72">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Check out in Local</DropdownMenuLabel>
-          <p className="px-2 pb-1.5 type-caption text-muted-soft">
-            Same as git checkout in your terminal. Threads in Local stay in Local.
-          </p>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          {branches === null && (
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        sideOffset={4}
+        className="w-80 gap-0 rounded-(--radius-sm) border border-hairline bg-surface p-1 text-ink shadow-none ring-0"
+      >
+        <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-2 type-caption text-muted-ink">
+          <LaptopIcon size={12} className="shrink-0" />
+          <span className="min-w-0 truncate">
+            {current ? (
+              <>
+                Local is on <span className="font-medium text-ink">{current}</span>
+              </>
+            ) : (
+              "Local isn't on a branch"
+            )}
+          </span>
+          <span className="flex-1" />
+          {dirty > 0 && (
+            <span
+              className="flex shrink-0 items-center gap-0.5"
+              title={`${dirty} uncommitted ${dirty === 1 ? "file comes" : "files come"} along when Local switches`}
+            >
+              <FileDiffIcon size={11} className="text-accent-1" />
+              {dirty} uncommitted
+            </span>
+          )}
+        </div>
+        <div className="-mx-1 my-1 h-px bg-hairline-soft" />
+        <div className="max-h-72 overflow-y-auto">
+          {ordered === null && (
             <p className="flex items-center gap-1.5 px-2 py-1.5 type-caption text-muted-soft">
               <SpinnerIcon size={11} />
               Loading branches
             </p>
           )}
-          {branches?.length === 0 && <p className="px-2 py-1.5 type-caption text-muted-soft">No branches</p>}
-          {branches?.map((b) => (
-            <DropdownMenuItem
+          {ordered?.length === 0 && <p className="px-2 py-1.5 type-caption text-muted-soft">No branches</p>}
+          {ordered?.map((b) => (
+            <BranchRow
               key={b.name}
-              disabled={b.heldBy !== null}
-              onClick={() => b.name !== current && onPick(b.name)}
-            >
-              <GitBranchIcon size={13} />
-              <span className="flex-1 truncate">{b.name}</span>
-              {b.heldBy ? (
-                <span className="max-w-28 truncate type-caption text-muted-soft">in {b.heldBy}</span>
-              ) : (
-                b.isDefault && <span className="type-caption text-muted-soft">default</span>
-              )}
-              {b.name === current && <CheckIcon size={12} />}
-            </DropdownMenuItem>
+              branch={b}
+              current={b.name === current}
+              onSwitch={then(() => onSwitch(b.name))}
+              onWorktree={then(() => onWorktree(b.name))}
+              onGoTo={then(() => b.heldBy && onGoTo(b.heldBy))}
+            />
           ))}
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={onNewWorktree}>
-          <PlusIcon size={13} />
+        </div>
+        <div className="-mx-1 my-1 h-px bg-hairline-soft" />
+        <button
+          type="button"
+          onClick={then(onNewWorktree)}
+          className="flex w-full cursor-pointer items-center gap-2 rounded-(--radius-xs) px-2 py-1.5 text-left type-small text-ink outline-hidden hover:bg-surface-card focus-visible:bg-surface-card"
+        >
+          <PlusIcon size={13} className="shrink-0 text-muted-ink" />
           New worktree…
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </button>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A branch in Local's picker: what it is at rest, and on hover or focus, the buttons for what it can do. */
+function BranchRow({
+  branch: b,
+  current,
+  onSwitch,
+  onWorktree,
+  onGoTo,
+}: {
+  branch: LocalBranch;
+  current: boolean;
+  onSwitch: () => void;
+  onWorktree: () => void;
+  onGoTo: () => void;
+}) {
+  const button =
+    "cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface px-1.5 type-caption leading-5 text-body-strong outline-hidden hover:border-hairline-strong hover:text-ink focus-visible:border-hairline-strong focus-visible:text-ink";
+  const Icon = b.heldBy ? GitForkIcon : GitBranchIcon;
+  // Git checks a branch out in one place at a time, so Local's own branch can't get a worktree and has no actions.
+  const actions = !current;
+  return (
+    <div className="group/branch relative flex h-8 items-center gap-2 rounded-(--radius-xs) px-2 type-small text-ink hover:bg-surface-card has-focus-visible:bg-surface-card">
+      <Icon size={13} className="shrink-0 text-muted-ink" />
+      <span className={cn("min-w-0 flex-1 truncate", current && "font-medium")} title={b.name}>
+        {b.name}
+      </span>
+      <span
+        className={cn(
+          "max-w-28 shrink-0 truncate type-caption text-muted-soft",
+          actions && "group-hover/branch:invisible group-has-focus-visible/branch:invisible",
+        )}
+      >
+        {current ? "current" : b.heldBy ? `in ${b.heldBy}` : b.isDefault ? "default" : ""}
+      </span>
+      {actions && (
+        // Always in the tab order; shown over the label on hover or focus.
+        <span className="absolute inset-y-0 right-1 flex items-center gap-1 bg-[linear-gradient(to_right,transparent,var(--color-surface-card)_12px)] pl-4 opacity-0 group-hover/branch:opacity-100 group-has-focus-visible/branch:opacity-100">
+          {b.heldBy ? (
+            <button type="button" className={button} onClick={onGoTo} title={`Go to the ${b.heldBy} worktree`}>
+              Go to worktree
+            </button>
+          ) : (
+            <>
+              <button type="button" className={button} onClick={onSwitch} title={`Check out ${b.name} in Local`}>
+                Switch
+              </button>
+              <button
+                type="button"
+                className={button}
+                onClick={onWorktree}
+                title={`Open ${b.name} in a new worktree, beside Local`}
+              >
+                Worktree
+              </button>
+            </>
+          )}
+        </span>
+      )}
+    </div>
   );
 }
 
