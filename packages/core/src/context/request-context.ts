@@ -3,20 +3,47 @@ import { builtinTools } from "../tools/registry.ts";
 import { catalogTools } from "../tools/tool-catalog.ts";
 import { buildSystemPrompt } from "./system-prompt.ts";
 
+/** Where a tool sent with every request comes from. */
+export type ToolGroup = "built-in" | "rokura" | "catalog";
+
+export interface ToolInfo {
+  name: string;
+  description: string;
+  schema: unknown;
+}
+
 /** What every model request starts with, before the conversation: the system prompt and the tool definitions. */
 export interface RequestPreamble {
   system: string;
-  tools: { name: string; description: string; schema: unknown }[];
+  /** Sent with every request. */
+  tools: (ToolInfo & { group: ToolGroup })[];
+  /** Deferred tools, by namespace: listed by name in the context, loaded when the model looks them up. */
+  catalog: { name: string; summary?: string; instructions?: string; tools: ToolInfo[] }[];
 }
 
 /**
- * The system prompt and tool definitions a session with these extra tools sends with each model call, for showing
- * what the model sees. The context the session adds lives in the conversation's user messages.
+ * The system prompt and tool definitions a session with these extra tools sends with each model call, and the tools
+ * it can reach through the catalog, for showing what the model sees. The context the session adds lives in the
+ * conversation's user messages.
  */
 export function requestPreamble(extra: ExtraTools): RequestPreamble {
-  const tools = { ...extra.tools, ...catalogTools(extra.deferred ?? []), ...builtinTools };
+  const catalog = catalogTools(extra.deferred ?? []);
+  const info = (name: string, t: { description: string; jsonSchema: unknown }): ToolInfo => ({
+    name,
+    description: t.description,
+    schema: t.jsonSchema,
+  });
+  const group = (name: string): ToolGroup =>
+    Object.hasOwn(builtinTools, name) ? "built-in" : Object.hasOwn(catalog, name) ? "catalog" : "rokura";
+  const tools = { ...extra.tools, ...catalog, ...builtinTools };
   return {
     system: buildSystemPrompt(extra.sections, undefined, { catalog: true }),
-    tools: Object.entries(tools).map(([name, t]) => ({ name, description: t.description, schema: t.jsonSchema })),
+    tools: Object.entries(tools).map(([name, t]) => ({ ...info(name, t), group: group(name) })),
+    catalog: (extra.deferred ?? []).map((ns) => ({
+      name: ns.name,
+      ...(ns.summary ? { summary: ns.summary } : {}),
+      ...(ns.instructions ? { instructions: ns.instructions } : {}),
+      tools: Object.entries(ns.tools).map(([name, t]) => info(name, t)),
+    })),
   };
 }

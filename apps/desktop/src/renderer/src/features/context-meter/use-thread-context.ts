@@ -1,6 +1,7 @@
 import { isSteered } from "@rokura/protocol";
 import type { ContextMessage, ThreadContext } from "@shared/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { typedText } from "./context-model";
 
 export interface Step {
   /** Index in `messages` of the assistant message this model call produced. */
@@ -26,9 +27,9 @@ export function turnsOf(messages: ContextMessage[]): Turn[] {
   return turns;
 }
 
+/** What the user typed in a message, leaving out the context and reminders Rokura put before it. */
 export function textOf(message: ContextMessage): string {
-  if (typeof message.content === "string") return message.content;
-  return message.content.map((p) => (p.type === "text" ? String(p.text ?? "") : `[${p.type}]`)).join(" ");
+  return typedText(message);
 }
 
 /** Loads what the model was sent in a thread, and which turn is being looked at. Idle while `threadId` is null. */

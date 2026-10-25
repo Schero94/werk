@@ -41,5 +41,13 @@ shot (chat, approval, settings, usage, context). Copy it into a preview's `src/`
 `pnpm exec electron --no-sandbox --force-device-scale-factor=2 --user-data-dir=$TMPDIR/shoot ../../.agents/skills/preview/shoot.cjs <abs out dir> <abs png dir> chat approval settings usage context`.
 It saves 2880×1800 PNGs and prints each page's text, so you can check what rendered. Copy them to `apps/web/public/screens/`.
 
+If `pnpm exec` fails with "create the temporary package manager install directory" (the agent's sandbox), run the
+same tools without pnpm from `apps/desktop`: `node --import tsx <script>`, `npx vite build --config …`,
+`npx electron …`. A fixture script kept in the preview folder sits outside the workspace packages, so import
+workspace code by relative path (`../../../../packages/core/src/index.ts`, and zod from
+`packages/core/node_modules/zod/index.js`) rather than by package name. For the context page, see
+`.rokura/previews/9c284c11-e6d8-4150-a8de-3d5e4c6ad044/context-page/make-fixture.ts`, which builds a fixture from a
+saved thread with the real system prompt and tools.
+
 Notes: the preview has no network, so remote images (avatars) fall back to initials. Bare imports in the preview's
 own files resolve from the renderer's dependencies through the config's `resolve-from-desktop` plugin.

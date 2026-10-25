@@ -1,32 +1,22 @@
-import type { StepUsage } from "@rokura/protocol";
+import { CALL_TOOL, FIND_TOOLS, type StepUsage } from "@rokura/protocol";
 import type { ContextMessage, ModelPricing, ThreadContext } from "@shared/types";
-import { createContext, type ReactNode, type SyntheticEvent, useContext, useMemo, useState } from "react";
+import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
 import { CodeBlock, CodePre, languageFor } from "@/components/code-block";
 import { InfoHint } from "@/components/info-hint";
 import { Page, PageBody, PageDescription, PageHeader, PageTitle } from "@/components/page";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { McpLogo } from "@/features/mcp";
 import { CommandTerminal } from "@/features/terminal/command-terminal";
 import { commandInput, EditDiff, editStrings, FileExcerpt, multiEditStrings } from "@/features/transcript";
 import { stepCost, usd } from "@/lib/cost";
 import { cn } from "@/lib/utils";
-import type { Step, Turn } from "./use-thread-context";
+import { type Activity, activityOf, type Block, parseBlock, splitResult } from "./context-model";
+import { approx, Collapsible, compact, json, Pill, tokens, useOpened } from "./parts";
+import { noteTopic, ReminderView, ToldPanel } from "./told-panel";
+import { ToolsPanel } from "./tools-panel";
+import { type Step, type Turn, turnsOf } from "./use-thread-context";
 
 type Part = Exclude<ContextMessage["content"], string>[number];
-
-function json(value: unknown): string {
-  return JSON.stringify(value, null, 2) ?? "";
-}
-
-/**
- * Renders a <details> body only once it has been opened. React renders closed <details> content anyway,
- * and every step holds the whole conversation with highlighted code, so eager rendering made switching messages slow.
- */
-function useOpened(initiallyOpen = false) {
-  const [opened, setOpened] = useState(initiallyOpen);
-  const onToggle = (e: SyntheticEvent<HTMLDetailsElement>) => {
-    if (e.currentTarget.open) setOpened(true);
-  };
-  return [opened, onToggle] as const;
-}
 
 /** Character counts measured once per context, so each step's sizes are a subtraction instead of re-serializing. */
 interface Sizes {
@@ -46,29 +36,40 @@ function measure(context: ThreadContext): Sizes {
 
 const SizesContext = createContext<Sizes>({ system: 0, tools: 0, before: [0] });
 
-/** Everything the model saw for the selected turn: each model call and the context it was sent. */
+type Tab = "steps" | "context" | "tools";
+
+/** Everything the model saw for the selected turn: each model call, what Rokura told it, and the tools it had. */
 export function ContextPage({
   context,
   error,
   turn,
   usageIndex,
+  onSelectTurn,
 }: {
   context: ThreadContext | null;
   error: string | null;
   turn: Turn | undefined;
   /** Index of the selected turn in `context.usage`. */
   usageIndex: number;
+  /** Selects another turn, e.g. from the tool timeline. */
+  onSelectTurn?: (turn: number) => void;
 }) {
+  const [tab, setTab] = useState<Tab>("steps");
   const sizes = useMemo(() => (context ? measure(context) : null), [context]);
   const usage = context?.usage[usageIndex];
   const inputs = useMemo(() => (context ? callInputs(context.messages) : new Map<string, unknown>()), [context]);
+  const turns = useMemo(() => (context ? turnsOf(context.messages) : []), [context]);
+  const activity = useMemo(() => (context ? activityOf(context.messages, turns) : []), [context, turns]);
+  const turnIndex = turn ? turns.findIndex((t) => t.user === turn.user) : -1;
+
   return (
     <Page wide>
       <PageBody>
         <PageHeader>
           <PageTitle>Context</PageTitle>
           <PageDescription>
-            What the model was sent for this message: the system prompt, tools and conversation behind each step.
+            What the model was sent for this message: each step's conversation, what Rokura told it, and the tools it
+            had.
           </PageDescription>
         </PageHeader>
 
@@ -81,22 +82,40 @@ export function ContextPage({
         ) : (
           <CallInputs.Provider value={inputs}>
             <SizesContext.Provider value={sizes!}>
-              <div className="flex min-w-0 flex-col gap-3">
+              <div className="flex min-w-0 flex-col gap-4">
                 <TurnCost threadUsage={context.usage} turnIndex={usageIndex} pricing={context.pricing} />
-                {turn.steps.length === 0 && (
-                  <p className="type-small text-muted-ink">The agent hasn't answered this message yet.</p>
-                )}
-                {turn.steps.map((step, i) => (
-                  <StepView
-                    key={step.reply}
-                    number={i + 1}
-                    step={step}
-                    previous={turn.steps[i - 1]}
-                    turnStart={turn.user}
-                    context={context}
-                    usage={usage?.[i] ?? null}
-                  />
-                ))}
+                <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
+                  <TabsList variant="line">
+                    <TabsTrigger value="steps">Steps · {turn.steps.length}</TabsTrigger>
+                    <TabsTrigger value="context">What Rokura told it</TabsTrigger>
+                    <TabsTrigger value="tools">Tools</TabsTrigger>
+                  </TabsList>
+                  <TabsContent value="steps" className="pt-2">
+                    <div className="flex flex-col gap-3">
+                      <PrefixLine context={context} onOpen={setTab} />
+                      {turn.steps.length === 0 && (
+                        <p className="type-small text-muted-ink">The agent hasn't answered this message yet.</p>
+                      )}
+                      {turn.steps.map((step, i) => (
+                        <StepView
+                          key={step.reply}
+                          number={i + 1}
+                          step={step}
+                          previous={turn.steps[i - 1]}
+                          turnStart={turn.user}
+                          context={context}
+                          usage={usage?.[i] ?? null}
+                        />
+                      ))}
+                    </div>
+                  </TabsContent>
+                  <TabsContent value="context" className="pt-2">
+                    <ToldPanel context={context} activity={activity} turn={turnIndex} onSelectTurn={onSelectTurn} />
+                  </TabsContent>
+                  <TabsContent value="tools" className="pt-2">
+                    <ToolsPanel context={context} activity={activity} turn={turnIndex} onSelectTurn={onSelectTurn} />
+                  </TabsContent>
+                </Tabs>
               </div>
             </SizesContext.Provider>
           </CallInputs.Provider>
@@ -106,15 +125,24 @@ export function ContextPage({
   );
 }
 
-/** Rough token count from characters, the same ~4 chars per token the context meter assumes. */
-function tokens(chars: number): number {
-  return Math.round(chars / 4);
-}
-
-function compact(n: number): string {
-  if (n < 1000) return String(n);
-  const k = n / 1000;
-  return `${k >= 100 ? Math.round(k) : Math.round(k * 10) / 10}K`;
+/** What starts every request, in one line, since it's the same for every step: details are on the other tabs. */
+function PrefixLine({ context, onOpen }: { context: ThreadContext; onOpen: (tab: Tab) => void }) {
+  const chars = useContext(SizesContext);
+  const link = "cursor-pointer text-ink underline decoration-hairline underline-offset-2 hover:decoration-ink";
+  return (
+    <p className="m-0 flex flex-wrap items-center gap-x-1.5 type-caption text-muted-ink">
+      <span className={cn("size-2 rounded-[2px]", BAR[0].color)} />
+      Every step starts with the same
+      <button type="button" className={link} onClick={() => onOpen("context")}>
+        system prompt
+      </button>
+      ({approx(chars.system)}) and
+      <button type="button" className={link} onClick={() => onOpen("tools")}>
+        {context.tools.length} tools
+      </button>
+      ({approx(chars.tools)}), so they're shown once, on their own tabs.
+    </p>
+  );
 }
 
 const BAR = [
@@ -123,6 +151,51 @@ const BAR = [
   { key: "history", label: "Earlier messages", color: "bg-[#cbb6ff]" },
   { key: "fresh", label: "New in this step", color: "bg-[#3d86d9]" },
 ] as const;
+
+/** The deferred tool a call_tool call ran, as "namespace › tool". */
+function deferredName(input: unknown): { namespace: string; tool: string } | null {
+  const o = input as { namespace?: unknown; tool?: unknown } | undefined;
+  if (typeof o?.namespace !== "string" || typeof o.tool !== "string") return null;
+  return { namespace: o.namespace, tool: o.tool.replace(/^mcp__.+?__/, "") };
+}
+
+/** A call as the summary names it: deferred calls by the tool they ran. */
+function callLabel(part: Part): string {
+  if (part.toolName === CALL_TOOL) {
+    const d = deferredName(part.input);
+    if (d) return `${d.namespace} › ${d.tool}`;
+  }
+  if (part.toolName === FIND_TOOLS) return "looked up tools";
+  return String(part.toolName);
+}
+
+/** What's notable in a step's new messages: blocks Rokura added, and results saved to a file. */
+function notable(messages: readonly ContextMessage[]) {
+  let context = false;
+  let reminders = 0;
+  let spilled = 0;
+  for (const m of messages) {
+    if (typeof m.content === "string") {
+      if (parseBlock(m.content)?.kind === "context") context = true;
+      continue;
+    }
+    for (const p of m.content) {
+      if (p.type === "text") {
+        const b = parseBlock(String(p.text ?? ""));
+        if (b?.kind === "context") context = true;
+        else if (b) reminders++;
+      } else if (p.type === "tool-result") {
+        const text = resultText(p.output);
+        if (splitResult(text).block) reminders++;
+        if (SPILLED.test(text)) spilled++;
+      }
+    }
+  }
+  return { context, reminders, spilled };
+}
+
+/** The note a large output ends with when it was saved to a file. */
+const SPILLED = /All of it is saved at \S+: page through it/;
 
 function StepView({
   number,
@@ -148,6 +221,7 @@ function StepView({
   const fresh = context.messages.slice(freshFrom, step.reply);
   const chars = useContext(SizesContext);
   const [opened, onToggle] = useOpened();
+  const marks = useMemo(() => notable(fresh), [fresh]);
 
   const sizes = {
     system: tokens(chars.system),
@@ -166,8 +240,13 @@ function StepView({
             <span className="text-muted-ink transition-transform group-open:rotate-90">›</span>
             <span className="type-body-strong text-ink">Step {number}</span>
             <span className="truncate type-caption text-muted-ink">
-              {calls.length ? `called ${calls.map((c) => String(c.toolName)).join(", ")}` : "answered"}
+              {calls.length ? `called ${calls.map(callLabel).join(", ")}` : "answered"}
             </span>
+            {marks.context && <Pill tone="blue">context block</Pill>}
+            {marks.reminders > 0 && (
+              <Pill tone="blue">{marks.reminders === 1 ? "reminder" : `${marks.reminders} reminders`}</Pill>
+            )}
+            {marks.spilled > 0 && <Pill tone="amber">saved to file</Pill>}
           </span>
           <span className="flex shrink-0 items-baseline gap-2 type-caption text-muted-ink tabular-nums">
             {usage && <CacheBadge usage={usage} />}
@@ -193,16 +272,6 @@ function StepView({
 
       {opened && (
         <div className="flex flex-col gap-2 border-hairline-soft border-t p-4">
-          <Collapsible color={BAR[0].color} title="System prompt" meta={`~${compact(sizes.system)}`}>
-            <CodePre>{context.system}</CodePre>
-          </Collapsible>
-          <Collapsible color={BAR[1].color} title="Tools" meta={`${context.tools.length} · ~${compact(sizes.tools)}`}>
-            <div className="flex flex-col gap-1">
-              {context.tools.map((t) => (
-                <ToolDetails key={t.name} tool={t} />
-              ))}
-            </div>
-          </Collapsible>
           {history.length > 0 && (
             <Collapsible
               color={BAR[2].color}
@@ -226,48 +295,6 @@ function StepView({
             </Collapsible>
           )}
         </div>
-      )}
-    </details>
-  );
-}
-
-function Collapsible({
-  title,
-  meta,
-  color,
-  open,
-  children,
-}: {
-  title: string;
-  meta?: string;
-  color?: string;
-  open?: boolean;
-  children: ReactNode;
-}) {
-  const [opened, onToggle] = useOpened(open);
-  return (
-    <details open={open} onToggle={onToggle} className="group/c rounded-(--radius-control) border border-hairline-soft">
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 type-small [&::-webkit-details-marker]:hidden">
-        <span className="text-muted-ink transition-transform group-open/c:rotate-90">›</span>
-        {color && <span className={cn("size-2.5 shrink-0 rounded-[3px]", color)} />}
-        <span className="text-ink">{title}</span>
-        {meta && <span className="ml-auto type-caption text-muted-ink tabular-nums">{meta}</span>}
-      </summary>
-      {opened && <div className="px-3 pb-3">{children}</div>}
-    </details>
-  );
-}
-
-function ToolDetails({ tool }: { tool: ThreadContext["tools"][number] }) {
-  const [opened, onToggle] = useOpened();
-  return (
-    <details onToggle={onToggle} className="rounded-(--radius-control) border border-hairline-soft px-3 py-1.5">
-      <summary className="cursor-pointer type-small text-ink">{tool.name}</summary>
-      {opened && (
-        <>
-          <p className="my-2 type-caption whitespace-pre-wrap text-body">{tool.description}</p>
-          <CodePre>{json(tool.schema)}</CodePre>
-        </>
       )}
     </details>
   );
@@ -303,6 +330,7 @@ function argSummary(input: unknown): string {
   for (const key of ["path", "command", "pattern", "query", "name", "id", "url"]) {
     if (typeof o[key] === "string" && o[key]) return o[key] as string;
   }
+  if (Array.isArray(o.tools)) return o.tools.join(", ");
   const text = JSON.stringify(input);
   return text === "{}" ? "" : text;
 }
@@ -334,20 +362,23 @@ function Row({
   title,
   detail,
   meta,
+  badge,
   children,
 }: {
-  icon: string;
-  title: string;
+  icon: ReactNode;
+  title: ReactNode;
   detail?: string;
   meta?: string;
+  badge?: ReactNode;
   children: ReactNode;
 }) {
   const [opened, onToggle] = useOpened();
   return (
     <details onToggle={onToggle} className="group/r rounded-(--radius-xs)">
       <summary className="flex cursor-pointer list-none items-center gap-2 rounded-(--radius-xs) px-1.5 py-1 type-small hover:bg-surface-soft [&::-webkit-details-marker]:hidden">
-        <span className="w-3 shrink-0 text-center text-muted-ink">{icon}</span>
+        <span className="flex w-3 shrink-0 justify-center text-muted-ink">{icon}</span>
         <span className="shrink-0 text-ink">{title}</span>
+        {badge}
         {detail && <span className="min-w-0 truncate font-mono type-caption text-muted-ink">{detail}</span>}
         {meta && <span className="ml-auto shrink-0 type-caption text-muted-soft tabular-nums">{meta}</span>}
       </summary>
@@ -356,12 +387,66 @@ function Row({
   );
 }
 
+/** A context block or reminder Rokura put in a message, apart from what the user typed. */
+function BlockRow({ block }: { block: Block }) {
+  if (block.kind === "reminder") {
+    const reminder = { kind: "reminder", block, onResult: false, turn: 0, step: 0, message: 0 } as Extract<
+      Activity,
+      { kind: "reminder" }
+    >;
+    return (
+      <Row
+        icon="◆"
+        title="Reminder"
+        badge={<Pill tone="blue">from Rokura</Pill>}
+        detail={[...block.sections.map((s) => s.title), ...block.notes.map(noteTopic)].join(" · ")}
+        meta={approx(block.chars)}
+      >
+        <ReminderView reminder={reminder} />
+      </Row>
+    );
+  }
+  return (
+    <Row
+      icon="◆"
+      title="Context"
+      badge={<Pill tone="blue">from Rokura</Pill>}
+      detail={block.sections.map((s) => s.title).join(" · ")}
+      meta={approx(block.chars)}
+    >
+      <div className="flex flex-col gap-1.5">
+        {block.sections.map((s) => (
+          <Collapsible key={s.title} title={s.title} meta={approx(s.body.length)}>
+            <pre className="m-0 type-caption whitespace-pre-wrap text-body">{s.body}</pre>
+          </Collapsible>
+        ))}
+      </div>
+    </Row>
+  );
+}
+
+/** A call's title: deferred calls show the tool they ran, with its server's logo. */
+function CallTitle({ tool, input }: { tool: string; input: unknown }) {
+  const d = tool === CALL_TOOL ? deferredName(input) : null;
+  if (d) {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <McpLogo server={d.namespace} size={12} />
+        {d.namespace} › {d.tool}
+      </span>
+    );
+  }
+  return <>{tool === FIND_TOOLS ? "Looked up tools" : tool}</>;
+}
+
 function PartView({ role, part }: { role: ContextMessage["role"]; part: Part }) {
   const inputs = useContext(CallInputs);
   switch (part.type) {
     case "text":
     case "reasoning": {
       const text = String(part.text ?? "");
+      const block = part.type === "text" ? parseBlock(text) : null;
+      if (block) return <BlockRow block={block} />;
       const who =
         part.type === "reasoning" ? "Thinking" : role === "user" ? "You" : role === "assistant" ? "Agent" : role;
       return (
@@ -370,29 +455,41 @@ function PartView({ role, part }: { role: ContextMessage["role"]; part: Part }) 
         </Row>
       );
     }
-    case "tool-call":
-      return (
-        <Row icon="→" title={String(part.toolName)} detail={argSummary(part.input)}>
-          <ToolBody tool={String(part.toolName)} input={part.input} output="" fallback={json(part.input)} />
-        </Row>
-      );
-    case "tool-result": {
-      const text = resultText(part.output);
-      const lines = text.split("\n").length;
+    case "tool-call": {
+      const tool = String(part.toolName);
+      const d = tool === CALL_TOOL ? deferredName(part.input) : null;
+      const input = d ? (part.input as { arguments?: unknown }).arguments : part.input;
       return (
         <Row
-          icon="←"
-          title={String(part.toolName)}
-          detail={argSummary(inputs.get(String(part.toolCallId)))}
-          meta={`${lines} ${lines === 1 ? "line" : "lines"} · ~${compact(tokens(text.length))}`}
+          icon="→"
+          title={<CallTitle tool={tool} input={part.input} />}
+          badge={d ? <Pill>deferred</Pill> : undefined}
+          detail={argSummary(input)}
         >
-          <ToolBody
-            tool={String(part.toolName)}
-            input={inputs.get(String(part.toolCallId))}
-            output={text}
-            fallback={text}
-          />
+          <ToolBody tool={d?.tool ?? tool} input={input} output="" fallback={json(part.input)} />
         </Row>
+      );
+    }
+    case "tool-result": {
+      const tool = String(part.toolName);
+      const callInput = inputs.get(String(part.toolCallId));
+      const d = tool === CALL_TOOL ? deferredName(callInput) : null;
+      const input = d ? (callInput as { arguments?: unknown }).arguments : callInput;
+      const { text, block } = splitResult(resultText(part.output));
+      const lines = text.split("\n").length;
+      return (
+        <>
+          <Row
+            icon="←"
+            title={<CallTitle tool={tool} input={callInput} />}
+            badge={SPILLED.test(text) ? <Pill tone="amber">saved to file</Pill> : undefined}
+            detail={argSummary(input)}
+            meta={`${lines} ${lines === 1 ? "line" : "lines"} · ~${compact(tokens(text.length))}`}
+          >
+            <ToolBody tool={d?.tool ?? tool} input={input} output={text} fallback={text} />
+          </Row>
+          {block && <BlockRow block={block} />}
+        </>
       );
     }
     default:
@@ -522,6 +619,13 @@ function Figure({ label, value, strong }: { label: string; value: ReturnType<typ
   );
 }
 
+/** Share of input tokens read from the prompt cache, over the given calls. */
+function cacheRate(usage: (StepUsage | null)[]): number | null {
+  const known = usage.filter((u): u is StepUsage => u !== null);
+  const input = known.reduce((n, u) => n + u.inputTokens, 0);
+  return input > 0 ? known.reduce((n, u) => n + u.cacheReadTokens, 0) / input : null;
+}
+
 /** What this message cost, what the thread had cost by the end of it, and the thread's total so far. */
 function TurnCost({
   threadUsage,
@@ -552,6 +656,7 @@ function TurnCost({
   const thread = sumCosts(threadUsage.flat(), pricing);
   const isLast = turnIndex >= threadUsage.length - 1;
   const shown = COST.filter((c) => message.parts[c.key] > 0);
+  const cached = cacheRate(turnUsage);
   return (
     <section className="flex flex-col gap-3 rounded-[12px] border border-hairline bg-surface px-4 py-3">
       <div className="flex items-center gap-1">
@@ -560,11 +665,20 @@ function TurnCost({
           <Rates pricing={pricing} />
         </InfoHint>
       </div>
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-4 gap-4">
         <Figure label="This message" value={message} strong />
         {/* On the latest message, the running total is the thread total, so skip the repeat. */}
         {!isLast && <Figure label="Thread up to here" value={upTo} />}
         <Figure label="Thread total" value={thread} />
+        {cached !== null && (
+          <div
+            className="flex flex-col gap-0.5"
+            title="Share of this message's input tokens read from the prompt cache"
+          >
+            <span className="type-caption text-muted-ink">From cache</span>
+            <span className="type-body text-body tabular-nums">{Math.round(cached * 100)}%</span>
+          </div>
+        )}
       </div>
       <div className="flex flex-col gap-1.5">
         <div className="flex h-1 gap-px overflow-hidden rounded-(--radius-pill) bg-surface-card opacity-70" aria-hidden>

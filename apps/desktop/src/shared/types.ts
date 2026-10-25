@@ -319,9 +319,19 @@ export interface AgentStaging {
   otherStaged: string[];
 }
 
+/** A tool as the model sees it. */
+export interface ContextTool {
+  name: string;
+  description: string;
+  schema: unknown;
+}
+
 export interface ThreadContext {
   system: string;
-  tools: { name: string; description: string; schema: unknown }[];
+  /** Sent with every request: Rokura's own tools, the built-in ones, and the two that reach the catalog. */
+  tools: (ContextTool & { group: "built-in" | "rokura" | "catalog" })[];
+  /** Deferred tools by namespace (each MCP server, and Rokura's own), loaded only when the model looks them up. */
+  catalog: { name: string; summary?: string; instructions?: string; tools: ContextTool[] }[];
   messages: ContextMessage[];
   /** Per turn, in order, the provider-reported usage of each model call; null for calls made before it was recorded. */
   usage: (StepUsage | null)[][];
