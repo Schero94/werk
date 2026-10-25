@@ -3,7 +3,14 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-const server = new McpServer({ name: "fixture", version: "1.0.0" });
+const server = new McpServer(
+  {
+    name: "fixture",
+    version: "1.0.0",
+    ...(process.env.FIXTURE_NO_DESCRIPTION ? {} : { description: "Echoes and shouts text." }),
+  },
+  { instructions: "Fixture instructions. More detail here." },
+);
 
 server.registerTool(
   "echo",

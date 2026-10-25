@@ -1,33 +1,26 @@
-import { readdir, readFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import type { ApprovalPolicy } from "@rokura/protocol";
-import type { Sandbox } from "@rokura/sandbox";
+import { CATALOG_GUIDANCE } from "../tools/tool-catalog.ts";
 
-const INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md", ".cursorrules"];
-const MAX_INSTRUCTIONS_CHARS = 20_000;
-
-/** Where sections from outside the base prompt go, in prompt order: after the workspace, before project instructions. */
+/** Where sections from outside the base prompt go, in order. */
 const SLOTS = ["agents", "skills", "mcp", "ask", "app"] as const;
 export type PromptSlot = (typeof SLOTS)[number];
 
-/** A system prompt section from a source of extra tools, such as MCP servers. */
+/**
+ * What a source of extra tools, such as MCP servers, tells the model. Guidance that never changes goes in the system
+ * prompt; facts that do (lists, states, paths) go in the context, so the system prompt stays the same and cached.
+ */
 export interface PromptSection {
   slot: PromptSlot;
   /** Heading, without the leading `#`. */
   title: string;
-  body: string;
+  /** Guidance for the system prompt. Must not depend on the project, thread or anything that changes. */
+  body?: string;
+  /** Facts for the context block, given again in a reminder when they change. */
+  context?: string;
   /**
    * A bullet for "How to work", without the leading "- ", for habits that only apply while these tools are offered.
    * It goes right after the first bullet, which is about exploring the code.
    */
   howToWork?: string;
-}
-
-export interface SystemPrompt {
-  prompt: string;
-  /** Characters contributed by project instruction files (AGENTS.md and the like). */
-  instructionChars: number;
 }
 
 /** Who the agent is and how it works, in place of the main agent's; subagents have their own. */
@@ -58,80 +51,34 @@ const REPLY = `Your final message is read by someone who didn't watch you work. 
 - Say once, briefly, what you didn't check or aren't sure of, instead of hedging every point.
 - After changing code, say what you changed and how you verified it.`;
 
-const INSTRUCTIONS_PREAMBLE =
-  "These come from the project's own files. Follow them; where they conflict with the guidance above, they win.";
+const CONTEXT = `Rokura adds context to user messages. The first one starts with a <context> block: the environment, the workspace, the project's instructions and what's available to you. When any of that changes, a later user message starts with a <system_reminder> block giving the new version, which replaces the old. Heed both, but don't mention them to the user: Rokura added them, the user didn't type them.`;
 
-export async function buildSystemPrompt(
-  sandbox: Sandbox,
-  policy: ApprovalPolicy,
+export const DEFAULT_ROLE: AgentRole = { intro: INTRO, howToWork: HOW_TO_WORK, reply: REPLY };
+
+/**
+ * The system prompt: who the agent is, how it works, and the fixed guidance for its tools. Nothing in it depends on
+ * the project, the thread or the time, so every request of every thread starts the same and hits the prompt cache;
+ * all of that goes in the context block instead (see `context-block.ts`).
+ */
+export function buildSystemPrompt(
   extra: readonly PromptSection[] = [],
-  role: AgentRole = { intro: INTRO, howToWork: HOW_TO_WORK, reply: REPLY },
-): Promise<SystemPrompt> {
-  const mounts = sandbox.mounts;
-  const multi = mounts.length > 1;
-  const folders = await Promise.all(
-    mounts.map(async (m) => {
-      const prefix = multi ? `${m.name}/` : "";
-      const [entries, instructions] = await Promise.all([listTopLevel(m.path), readInstructions(m.path, prefix)]);
-      return { prefix, entries, instructions };
-    }),
-  );
-  const topLevel = multi ? folders.map((f) => `## ${f.prefix}\n${f.entries}`).join("\n\n") : folders[0]!.entries;
-  const instructions = folders
-    .map((f) => f.instructions)
-    .filter(Boolean)
-    .join("\n\n")
-    .slice(0, MAX_INSTRUCTIONS_CHARS);
-  const first = mounts[0]!;
-  const workspace = multi
-    ? [
-        "- Workspace folders:",
-        ...mounts.map((m) => `  - ${m.name}/ (${m.path})`),
-        `- Paths start with a folder name, e.g. ${first.name}/README.md. The workspace root itself only holds these folders.`,
-        `- Shell commands run in ${first.name}/ unless you pass cwd.`,
-      ].join("\n")
-    : `- Workspace root: ${first.path}\n- All paths are relative to the workspace root.`;
-  const environment = `${workspace}
-- Platform: ${process.platform} (${os.release()}), shell commands run via ${process.platform === "win32" ? "cmd.exe" : (process.env.SHELL ?? "/bin/sh")}
-- Sandbox: ${sandbox.description}
-- Approval policy: ${policy}${policy === "read-only" ? " (file writes and non-read-only commands will be rejected)" : ""}`;
-
+  role: AgentRole = DEFAULT_ROLE,
+  opts: { catalog?: boolean } = {},
+): string {
   const [firstHabit, ...habits] = role.howToWork.split("\n");
   const extraHabits = extra.flatMap((s) => (s.howToWork ? [`- ${s.howToWork}`] : []));
   const howToWork = [firstHabit, ...extraHabits, ...habits].join("\n");
 
+  const guidance = [...extra]
+    .filter((s) => s.body)
+    .sort((a, b) => SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot))
+    .map((s) => ({ title: s.title, body: s.body! }));
   const sections: { title: string; body: string }[] = [
     { title: "How to work", body: howToWork },
     ...(role.reply ? [{ title: "Your reply", body: role.reply }] : []),
-    { title: "Environment", body: environment },
-    { title: "Top-level entries", body: topLevel },
-    ...[...extra].sort((a, b) => SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot)),
+    { title: "Context", body: CONTEXT },
+    ...(opts.catalog ? [{ title: "Tool catalog", body: CATALOG_GUIDANCE }] : []),
+    ...guidance,
   ];
-  if (instructions) sections.push({ title: "Project instructions", body: `${INSTRUCTIONS_PREAMBLE}\n${instructions}` });
-
-  const prompt = [role.intro, ...sections.map((s) => `# ${s.title}\n${s.body}`)].join("\n\n");
-  return { prompt, instructionChars: instructions.length };
-}
-
-async function listTopLevel(root: string): Promise<string> {
-  const entries = await readdir(root, { withFileTypes: true });
-  return (
-    entries
-      .filter((e) => e.name !== ".git" && e.name !== "node_modules")
-      .map((e) => (e.isDirectory() ? `${e.name}/` : e.name))
-      .sort()
-      .slice(0, 100)
-      .join("\n") || "(empty)"
-  );
-}
-
-async function readInstructions(root: string, prefix: string): Promise<string> {
-  const parts: string[] = [];
-  for (const name of INSTRUCTION_FILES) {
-    try {
-      const text = await readFile(path.join(root, name), "utf8");
-      parts.push(`## ${prefix}${name}\n${text.trim()}`);
-    } catch {}
-  }
-  return parts.join("\n\n");
+  return [role.intro, ...sections.map((s) => `# ${s.title}\n${s.body}`)].join("\n\n");
 }

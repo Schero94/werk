@@ -1,4 +1,6 @@
 import {
+  CALL_TOOL,
+  FIND_TOOLS,
   type McpCatalog,
   type McpCatalogEntry,
   type McpRequest,
@@ -327,7 +329,7 @@ function outcome(s: McpServerStatus): string {
   const tools = s.tools.map((t) => t.name).join(", ");
   switch (s.state) {
     case "connected":
-      return `Connected with ${s.tools.length} tool${s.tools.length === 1 ? "" : "s"}${tools ? `: ${tools}` : ""}. They're available from the user's next message, as mcp__${s.name}__<tool>.`;
+      return `Connected with ${s.tools.length} tool${s.tools.length === 1 ? "" : "s"}${tools ? `: ${tools}` : ""}. From the user's next message they're in the tool catalog as the ${s.name} namespace, through ${FIND_TOOLS} and ${CALL_TOOL}.`;
     case "needs-auth":
       return s.error
         ? `Signing in didn't finish (${s.error}). Ask the user to click Sign in on the card to try again.`

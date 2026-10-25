@@ -22,7 +22,7 @@ function setup() {
 
 const ctx = {} as ToolContext;
 
-test("skills are listed in the prompt, a project skill replacing a global one of the same name", async () => {
+test("skills are listed in the context, a project skill replacing a global one of the same name", async () => {
   const { home, project } = setup();
   write(path.join(home, ".agents/skills/deploy/SKILL.md"), "---\ndescription: Global deploy.\n---\nGlobal.");
   write(path.join(home, ".agents/skills/review/SKILL.md"), "---\ndescription: Reviews code.\n---\nReview.");
@@ -31,13 +31,22 @@ test("skills are listed in the prompt, a project skill replacing a global one of
   const { tools, sections } = await skillsForSession([project], home);
   assert.deepEqual(Object.keys(tools), [LOAD_SKILL]);
   assert.equal(sections?.[0]?.slot, "skills");
-  const lines = sections?.[0]?.body.split("\n").slice(1);
-  assert.deepEqual(lines, ["- deploy: Ships it. (this project)", "- review: Reviews code."]);
+  assert.deepEqual(sections?.[0]?.context?.split("\n"), [
+    "- deploy: Ships it. (this project)",
+    "- review: Reviews code.",
+  ]);
+  assert.doesNotMatch(sections?.[0]?.body ?? "", /deploy/);
 });
 
-test("without skills there is no tool and no section", async () => {
+test("without skills the tool and its guidance stay, so the first skill only changes the context", async () => {
   const { home, project } = setup();
-  assert.deepEqual(await skillsForSession([project], home), { tools: {} });
+  const withNone = await skillsForSession([project], home);
+  write(path.join(project, ".agents/skills/deploy/SKILL.md"), "---\ndescription: Ships it.\n---\nProject.");
+  const withOne = await skillsForSession([project], home);
+  assert.deepEqual(Object.keys(withNone.tools), [LOAD_SKILL]);
+  assert.equal(withNone.sections?.[0]?.context, "No skills saved.");
+  assert.equal(withNone.sections?.[0]?.body, withOne.sections?.[0]?.body);
+  assert.equal(withNone.tools[LOAD_SKILL]?.description, withOne.tools[LOAD_SKILL]?.description);
 });
 
 test("load_skill returns the instructions and files, and only reads inside the skill's folder", async () => {

@@ -1,12 +1,12 @@
-import { type ApprovalPolicy, type ContextBreakdown, LOAD_SKILL, parseMcpToolName } from "@rokura/protocol";
-import type { Sandbox } from "@rokura/sandbox";
+import { CALL_TOOL, type ContextBreakdown, FIND_TOOLS, LOAD_SKILL, parseMcpToolName } from "@rokura/protocol";
 import type { ModelMessage } from "ai";
 import { countAttachmentRefs, IMAGE_CHARS } from "../session/attachments.ts";
 import { type Tools, toolDefinitionChars, toolDefinitionSize } from "../tools/registry.ts";
-import { buildSystemPrompt, type PromptSection } from "./system-prompt.ts";
+import type { ContextSection } from "./context-block.ts";
+import { buildSystemPrompt } from "./system-prompt.ts";
 
 export interface PromptSizes {
-  /** System prompt characters, excluding project rules. */
+  /** Characters of the system prompt and of the context that isn't counted elsewhere. */
   system: number;
   /** Characters from project rule files such as AGENTS.md. */
   rules: number;
@@ -14,25 +14,30 @@ export interface PromptSizes {
   tools?: number;
   /** Characters from the skills list and the `load_skill` tool. */
   skills?: number;
-  /** Characters from MCP tool definitions and the MCP prompt section, in total. */
+  /** Characters from the tool catalog, the MCP servers list and the tools that reach them, in total. */
   mcp?: number;
-  /** The tool-definition part of `mcp`, per server. */
+  /** The part of `mcp` from tools defined per server. */
   mcpServers?: Record<string, number>;
+  /** How much of `rules`, `skills` and `mcp` is context the conversation holds, so it isn't counted twice. */
+  inMessages?: number;
 }
 
 /** Tool definition characters, grouped by where the tools come from. */
 export function toolSizes(set: Tools): Pick<PromptSizes, "tools" | "skills" | "mcp" | "mcpServers"> {
   let tools = 0;
   let skills = 0;
+  /** The tools that look up and call deferred tools, which are mostly MCP servers'. */
+  let catalog = 0;
   const mcpServers: Record<string, number> = {};
   for (const [name, t] of Object.entries(set)) {
     const size = toolDefinitionSize(name, t);
     const mcp = parseMcpToolName(name);
     if (mcp) mcpServers[mcp.server] = (mcpServers[mcp.server] ?? 0) + size;
+    else if (name === FIND_TOOLS || name === CALL_TOOL) catalog += size;
     else if (name === LOAD_SKILL) skills += size;
     else tools += size;
   }
-  const mcp = Object.values(mcpServers).reduce((n, v) => n + v, 0);
+  const mcp = Object.values(mcpServers).reduce((n, v) => n + v, catalog);
   return { tools, skills, mcp, mcpServers };
 }
 
@@ -51,7 +56,7 @@ export function contextBreakdown(
     toolChars,
     sizes.skills ?? 0,
     sizes.mcp ?? 0,
-    textLength(messages),
+    Math.max(0, textLength(messages) - (sizes.inMessages ?? 0)),
   ]);
   const mcp = shares[4] ?? 0;
   const perServer = allocate(
@@ -73,31 +78,26 @@ export function contextBreakdown(
 }
 
 /** Breakdown for a saved conversation whose total was recorded before breakdowns existed. */
-export async function estimateContextBreakdown(
-  sandbox: Sandbox,
-  policy: ApprovalPolicy,
-  messages: readonly ModelMessage[],
-  contextTokens: number,
-): Promise<ContextBreakdown> {
-  const built = await buildSystemPrompt(sandbox, policy);
-  return contextBreakdown(promptSizes(built), messages, contextTokens, 0);
+export function estimateContextBreakdown(messages: readonly ModelMessage[], contextTokens: number): ContextBreakdown {
+  return contextBreakdown({ system: buildSystemPrompt().length, rules: 0 }, messages, contextTokens, 0);
 }
 
+/**
+ * The system prompt's size and the context's, by slice. Context sections count toward their slice (the project's
+ * instructions as rules, the skills list as skills, the catalog and MCP servers as MCP); the rest counts as system.
+ */
 export function promptSizes(
-  built: { prompt: string; instructionChars: number },
-  sections: readonly PromptSection[] = [],
-): PromptSizes {
-  // Skills and MCP sections are counted with their own slices, not the system prompt's.
-  const chars = (slot: PromptSection["slot"]) =>
-    sections.filter((x) => x.slot === slot).reduce((n, x) => n + `# ${x.title}\n${x.body}\n\n`.length, 0);
-  const skills = chars("skills");
-  const mcp = chars("mcp");
-  return {
-    system: Math.max(0, built.prompt.length - built.instructionChars - skills - mcp),
-    rules: built.instructionChars,
-    skills,
-    mcp,
-  };
+  system: string,
+  context: readonly ContextSection[] = [],
+): PromptSizes & Required<Pick<PromptSizes, "skills" | "mcp" | "inMessages">> {
+  const sizes = { system: system.length, rules: 0, skills: 0, mcp: 0, inMessages: 0 };
+  for (const s of context) {
+    const chars = `# ${s.title}\n${s.body}\n\n`.length;
+    sizes.inMessages += chars;
+    if (s.kind) sizes[s.kind] += chars;
+    else sizes.system += chars;
+  }
+  return sizes;
 }
 
 /** Spread `total` across weights, keeping the sum exact. A zero weight stays zero. */

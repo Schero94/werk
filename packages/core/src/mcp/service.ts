@@ -10,8 +10,9 @@ import type {
   McpServerStatus,
   McpView,
 } from "@rokura/protocol";
+import { mcpToolName } from "@rokura/protocol";
 import type { ExtraTools } from "../session/session.ts";
-import type { Tools } from "../tools/registry.ts";
+import type { ToolNamespace } from "../tools/tool-catalog.ts";
 import { type McpCatalogOptions, McpCatalogSource } from "./catalog.ts";
 import {
   expandConfig,
@@ -26,7 +27,7 @@ import {
   updateMcpFile,
 } from "./config.ts";
 import { IconFinder } from "./icons.ts";
-import { connectionTools, type Launch, McpManager } from "./manager.ts";
+import { type Connection, connectionTools, type Launch, McpManager } from "./manager.ts";
 import {
   type AuthStore,
   authKey,
@@ -69,6 +70,24 @@ export interface McpServiceOptions {
 }
 
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
+const SUMMARY_CHARS = 120;
+
+/**
+ * What a server is, in a line for the tool catalog: its own description, else the first sentence of its instructions,
+ * so the model can tell what a namespace is for without looking it up.
+ */
+function mcpSummary(conn: Connection): string {
+  const instructions = conn.instructions
+    ?.replace(/^#+.*$/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const text =
+    conn.description?.replace(/\s+/g, " ").trim() ||
+    (/^(.+?[.!?])(\s|$)/.exec(instructions ?? "")?.[1] ?? instructions);
+  if (!text) return "MCP server";
+  const short = text.length > SUMMARY_CHARS ? `${text.slice(0, SUMMARY_CHARS).trimEnd()}…` : text.replace(/\.$/, "");
+  return `MCP server: ${short}`;
+}
 
 type SignIn = { url?: string; pending: boolean; error?: string };
 
@@ -226,30 +245,38 @@ export class McpService {
     await this.sync(project, this.autoStart);
   }
 
-  /** Starts the project's enabled, trusted servers and returns their tools once they've connected or failed. */
-  async tools(project: McpProject): Promise<Tools> {
+  /** Starts the project's enabled, trusted servers and returns the ones that connected, once each has connected or failed. */
+  async connections(project: McpProject): Promise<Connection[]> {
     const plans = await this.sync(project, true, true);
-    const tools: Tools = {};
+    const out: Connection[] = [];
     for (const p of plans) {
       const conn = this.manager.get(p.key);
       if (!conn || !p.launch) continue;
       await conn.ready;
-      Object.assign(tools, connectionTools(conn));
+      if (conn.state === "connected") out.push(conn);
     }
-    return tools;
+    return out;
   }
 
   /**
-   * The project's MCP tools, plus a system prompt section naming every server and its state,
-   * so the agent can say why one isn't working instead of searching the workspace for config files.
+   * Each connected server as a namespace of the tool catalog, loaded only when the model looks its tools up, plus a
+   * context section naming every server and its state, so the agent can say why one isn't working instead of
+   * searching the workspace for config files.
    */
   async forSession(project: McpProject): Promise<ExtraTools> {
-    const tools = await this.tools(project);
+    const conns = await this.connections(project);
+    const deferred: ToolNamespace[] = conns.map((conn) => ({
+      name: conn.server,
+      summary: mcpSummary(conn),
+      instructions: conn.instructions,
+      tools: connectionTools(conn),
+      displayName: (tool) => mcpToolName(conn.server, tool),
+    }));
     const lines = this.view(project).servers.flatMap((s) => {
       const where = s.scope === "global" ? "Rokura's settings" : "this project's settings";
       switch (s.state) {
         case "connected":
-          return [`- ${s.name}: connected, tools named mcp__${s.name}__*`];
+          return [`- ${s.name}: connected; its tools are in the tool catalog`];
         case "disabled":
           return [];
         case "untrusted":
@@ -263,12 +290,12 @@ export class McpService {
           return [`- ${s.name}: not connected yet`];
       }
     });
-    if (lines.length === 0) return { tools };
-    const body = [
-      "The user connected these MCP servers to Rokura. Use their tools when a task involves their service. When asked about one, answer from this list; don't look for MCP config files in the workspace.",
-      ...lines,
-    ].join("\n");
-    return { tools, sections: [{ slot: "mcp", title: "MCP servers", body }] };
+    if (lines.length === 0) return { tools: {}, deferred };
+    return {
+      tools: {},
+      deferred,
+      sections: [{ slot: "mcp", title: "MCP servers", context: lines.join("\n") }],
+    };
   }
 
   /**

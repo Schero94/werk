@@ -43,6 +43,14 @@ export interface ToolDef<S extends z.ZodType> {
   /** Returns the action to approve, or null if the call never needs approval. */
   approval?: (input: z.infer<S>, ctx: ToolContext) => Promise<Gate | null>;
   run: (input: z.infer<S>, ctx: ToolContext) => Promise<ToolResult>;
+  /** See `Tool.display`. */
+  display?: (input: unknown) => ToolDisplay | undefined;
+}
+
+/** The tool name and input a call is shown with to clients, in place of the ones the model used. */
+export interface ToolDisplay {
+  tool: string;
+  input: unknown;
 }
 
 export const defineTool = <S extends z.ZodType>(def: ToolDef<S>) => def;
@@ -60,6 +68,11 @@ export interface Tool {
   parse(input: unknown): { ok: true; input: unknown } | { ok: false; error: string };
   approval?: (input: unknown, ctx: ToolContext) => Promise<Gate | null>;
   run: (input: unknown, ctx: ToolContext) => Promise<ToolResult>;
+  /**
+   * How a call shows in client events, for tools that stand in for others: an `mcp_call` shows as the MCP tool it
+   * ran. Gets the model's raw input; undefined keeps the call as the model made it.
+   */
+  display?: (input: unknown) => ToolDisplay | undefined;
 }
 
 export function toolFromDef<S extends z.ZodType>(def: ToolDef<S>): Tool {
@@ -74,6 +87,7 @@ export function toolFromDef<S extends z.ZodType>(def: ToolDef<S>): Tool {
     },
     approval: def.approval as Tool["approval"],
     run: def.run as Tool["run"],
+    ...(def.display ? { display: def.display } : {}),
   };
 }
 

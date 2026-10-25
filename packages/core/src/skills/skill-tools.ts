@@ -12,9 +12,10 @@ const MAX_LISTED_FILES = 100;
 const MAX_DEPTH = 4;
 
 /**
- * The skills in the home folder's and the project's `.agents/skills`, as a list in the system prompt and a tool
- * that loads one. A project skill replaces a global one of the same name. The list is read once; the tool reads
- * the files when called, so edits to a skill show up without a new session.
+ * The skills in the home folder's and the project's `.agents/skills`, as a list in the context and a tool that loads
+ * one. A project skill replaces a global one of the same name. The list is read once per session; the tool reads the
+ * files when called, so edits to a skill show up without a new session. The tool and its guidance are there even
+ * without skills, so saving the first one changes the context rather than the system prompt and tool list.
  */
 export async function skillsForSession(projectDirs: readonly string[], home?: string): Promise<ExtraTools> {
   const { skills } = await listSkills(null, skillRoots(projectDirs, home));
@@ -23,17 +24,15 @@ export async function skillsForSession(projectDirs: readonly string[], home?: st
     const prev = byName.get(s.name);
     if (!prev || (prev.scope === "global" && s.scope === "project")) byName.set(s.name, s);
   }
-  if (byName.size === 0) return { tools: {} };
-
   const listed = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
-  const body = [
-    `Skills are instructions the user saved for specific kinds of tasks. Before starting a task that matches a skill's description, call ${LOAD_SKILL} with its name and follow what it says.`,
-    ...listed.map((s) => `- ${s.name}: ${s.description}${s.scope === "project" ? " (this project)" : ""}`),
-  ].join("\n");
+  const body = `Skills are instructions the user saved for specific kinds of tasks; the context lists them. Before starting a task that matches a skill's description, call ${LOAD_SKILL} with its name and follow what it says.`;
+  const context = listed.length
+    ? listed.map((s) => `- ${s.name}: ${s.description}${s.scope === "project" ? " (this project)" : ""}`).join("\n")
+    : "No skills saved.";
 
   const loadSkill = defineTool({
     description:
-      "Load a skill from the Skills list in the system prompt: its instructions and the other files in its folder. " +
+      "Load a skill from the Skills list in the context: its instructions and the other files in its folder. " +
       "Pass file to read one of those files.",
     schema: z.object({
       name: z.string().describe("The skill's name, as listed"),
@@ -41,7 +40,7 @@ export async function skillsForSession(projectDirs: readonly string[], home?: st
     }),
     async run({ name, file }) {
       const skill = byName.get(name);
-      if (!skill) return fail(`No skill named "${name}". Skills: ${listed.map((s) => s.name).join(", ")}`);
+      if (!skill) return fail(`No skill named "${name}". Skills: ${listed.map((s) => s.name).join(", ") || "(none)"}`);
       const dir = await realpath(path.dirname(skill.file));
       if (file) {
         let target: string;
@@ -70,7 +69,7 @@ export async function skillsForSession(projectDirs: readonly string[], home?: st
 
   return {
     tools: { [LOAD_SKILL]: toolFromDef(loadSkill) },
-    sections: [{ slot: "skills", title: "Skills", body }],
+    sections: [{ slot: "skills", title: "Skills", body, context }],
   };
 }
 

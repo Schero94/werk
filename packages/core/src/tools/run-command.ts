@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { decideExec } from "../policy/approval-policy.ts";
 import { defineTool } from "./define-tool.ts";
+import { INLINE_CHARS, spillLargeOutput } from "./tool-output.ts";
+
+/** Most of a command's output kept in memory to save; beyond it, the saved file has the sandbox's head and tail. */
+const MAX_KEPT_CHARS = 16 * 1024 * 1024;
 
 export const runCommand = defineTool({
   description:
@@ -14,10 +18,23 @@ export const runCommand = defineTool({
   async approval({ command }, { policy }) {
     return { decision: decideExec(policy, command), action: { kind: "exec", command } };
   },
-  async run({ command, cwd, timeout_ms }, { sandbox, signal, onOutput }) {
-    const r = await sandbox.exec(command, { cwd, timeoutMs: timeout_ms, signal, onChunk: onOutput });
+  async run({ command, cwd, timeout_ms }, { sandbox, signal, onOutput, callId }) {
+    // The sandbox keeps only the start and end of a long output; keep all of it here, so it can be saved whole.
+    let full = "";
+    let overflow = false;
+    const onChunk = (chunk: string) => {
+      onOutput(chunk);
+      if (full.length + chunk.length <= MAX_KEPT_CHARS) full += chunk;
+      else overflow = true;
+    };
+    const r = await sandbox.exec(command, { cwd, timeoutMs: timeout_ms, signal, onChunk });
     const status = r.timedOut ? "timed out" : `exit code ${r.exitCode}`;
-    const output = `${r.output || "(no output)"}\n\n[${status}]`;
+    const whole = r.truncated && !overflow && full ? full : r.output;
+    const shown =
+      whole.length > INLINE_CHARS || r.truncated
+        ? await spillLargeOutput(whole, { id: callId, preview: "ends", force: r.truncated })
+        : whole;
+    const output = `${shown || "(no output)"}\n\n[${status}]`;
     // The call fails only if it couldn't run the command to the end; the command's own exit code is its result.
     return { ok: !r.timedOut, output, summary: `\`${command}\` → ${status}` };
   },

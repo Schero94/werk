@@ -13,11 +13,23 @@ import {
 } from "@rokura/protocol";
 import type { Sandbox } from "@rokura/sandbox";
 import { type LanguageModel, type ModelMessage, streamText, type ToolResultPart } from "ai";
+import {
+  announcedContext,
+  buildContext,
+  type ContextSection,
+  renderContext,
+  renderNotes,
+  renderReminder,
+  stateOf,
+  withContextState,
+} from "../context/context-block.ts";
 import { contextBreakdown, type PromptSizes, promptSizes, toolSizes } from "../context/context-breakdown.ts";
 import { type AgentRole, buildSystemPrompt, type PromptSection } from "../context/system-prompt.ts";
+import { describeChanges, type WorkspaceState, workspaceState } from "../context/workspace-watch.ts";
 import type { ProviderOptions } from "../models/model-config.ts";
 import type { Gate, ToolContext, ToolResult } from "../tools/define-tool.ts";
 import { builtinTools, modelToolSet, type Tools } from "../tools/registry.ts";
+import { catalogTools, type ToolNamespace } from "../tools/tool-catalog.ts";
 import { type AttachmentReader, type ModelInputs, resolveAttachments, userContent } from "./attachments.ts";
 import { closeUnansweredCalls, lastAssistantText } from "./history.ts";
 
@@ -74,6 +86,13 @@ export interface SessionOptions {
   readAttachment?: AttachmentReader;
   /** What the model accepts beyond text; other attachments reach it as text or as a note naming the file. */
   modelInputs?: ModelInputs;
+  /** The model's context window in tokens, so the agent can be told when the conversation nears it. */
+  contextWindow?: number;
+  /**
+   * Tell the agent which files changed between its turns, which the user or another program did. On by default for
+   * sessions with extra tools (the main agent's), off for subagents.
+   */
+  watchWorkspace?: boolean;
   onEvent: (event: CoreEvent) => void;
   /**
    * Called each time the conversation moves on: the user's message, each model reply, each tool result. A host that
@@ -83,8 +102,11 @@ export interface SessionOptions {
 }
 
 export interface ExtraTools {
+  /** Offered to the model with every request. */
   tools: Tools;
-  /** What the model should know about where these tools come from, placed in the system prompt by slot. */
+  /** Loaded only when the model looks them up in the tool catalog. */
+  deferred?: ToolNamespace[];
+  /** What the model should know about these tools: guidance for the system prompt, facts for the context. */
   sections?: PromptSection[];
 }
 
@@ -93,7 +115,12 @@ const NO_EXTRA_TOOLS: ExtraTools = { tools: {} };
 /** Several sources of extra tools as one. */
 export function mergeExtraTools(...parts: ExtraTools[]): ExtraTools {
   const sections = parts.flatMap((p) => p.sections ?? []);
-  return { tools: Object.assign({}, ...parts.map((p) => p.tools)), ...(sections.length ? { sections } : {}) };
+  const deferred = parts.flatMap((p) => p.deferred ?? []);
+  return {
+    tools: Object.assign({}, ...parts.map((p) => p.tools)),
+    ...(deferred.length ? { deferred } : {}),
+    ...(sections.length ? { sections } : {}),
+  };
 }
 
 type ApprovalDecision = { approved: boolean; note?: string; revised?: PendingAction };
@@ -111,6 +138,7 @@ export class Session {
   private readonly messages: ModelMessage[] = [];
   private readonly approvals = new Map<string, (d: ApprovalDecision) => void>();
   private tools: Tools;
+  private extra: ExtraTools = NO_EXTRA_TOOLS;
   private systemPrompt: string | undefined;
   private promptSizes: PromptSizes | undefined;
   private toolsStale = false;
@@ -120,6 +148,12 @@ export class Session {
   private seq: number;
   /** How much of `messages` the last checkpoint covered. */
   private checkpointed: number;
+  /** The last model call's context size, in tokens. */
+  private contextTokens = 0;
+  /** The share of the context window the agent was last warned about. */
+  private contextWarned = 0;
+  /** The workspace's git state when the last turn ended, to tell what changed before the next one. */
+  private workspace: WorkspaceState | undefined;
 
   constructor({ id, history, firstSeq, ...opts }: SessionOptions) {
     this.id = id ?? randomUUID();
@@ -225,7 +259,9 @@ export class Session {
     const turnStart = this.messages.length;
     /** Results of the current step's calls, before they join the history as one tool message. */
     const pending: ToolResultPart[] = [];
-    const finish = (status: TurnStatus, error?: string, withdrawn?: boolean): TurnResult => {
+    const finish = async (status: TurnStatus, error?: string, withdrawn?: boolean): Promise<TurnResult> => {
+      // Before the turn reports finishing, which can start the next one right away.
+      await this.snapshotWorkspace();
       const result: TurnResult = {
         status,
         text: lastAssistantText(this.messages.slice(turnStart)),
@@ -260,20 +296,24 @@ export class Session {
       this.checkpoint();
       if (!this.systemPrompt || this.toolsStale) {
         this.toolsStale = false;
-        const extra = await (this.opts.loadTools?.() ?? NO_EXTRA_TOOLS);
-        const built = await buildSystemPrompt(this.opts.sandbox, this.opts.policy, extra.sections, this.opts.role);
-        this.tools = { ...extra.tools, ...(this.opts.tools ?? builtinTools) };
-        this.systemPrompt = built.prompt;
-        const prompt = promptSizes(built, extra.sections);
-        const toolParts = toolSizes(this.tools);
-        this.promptSizes = {
-          ...prompt,
-          ...toolParts,
-          // The skills and MCP prompt sections count with the tool definitions they describe.
-          skills: (prompt.skills ?? 0) + (toolParts.skills ?? 0),
-          mcp: (prompt.mcp ?? 0) + (toolParts.mcp ?? 0),
-        };
+        this.extra = await (this.opts.loadTools?.() ?? NO_EXTRA_TOOLS);
+        // Sessions with extra tools always offer the catalog's two, so the tool list is the same whatever is deferred.
+        const catalog = this.opts.loadTools ? catalogTools(this.extra.deferred ?? []) : {};
+        this.tools = { ...this.extra.tools, ...catalog, ...(this.opts.tools ?? builtinTools) };
+        this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
+          catalog: Boolean(this.opts.loadTools),
+        });
       }
+      const context = await this.addContext(turnStart);
+      const prompt = promptSizes(this.systemPrompt, context);
+      const toolParts = toolSizes(this.tools);
+      this.promptSizes = {
+        ...prompt,
+        ...toolParts,
+        // The skills list and the tool catalog count with the tool definitions they describe.
+        skills: prompt.skills + (toolParts.skills ?? 0),
+        mcp: prompt.mcp + (toolParts.mcp ?? 0),
+      };
 
       for (let step = 0; step < this.opts.maxSteps; step++) {
         const calls = await this.modelStep(abort.signal, usage);
@@ -286,6 +326,10 @@ export class Session {
         await this.runTools(calls, abort.signal, usage, pending);
         const order = new Map(calls.map((c, i) => [c.toolCallId, i]));
         pending.sort((a, b) => (order.get(a.toolCallId) ?? 0) - (order.get(b.toolCallId) ?? 0));
+        // Things the agent should know before its next call ride on this step's results, which keeps the history's
+        // shape (a user message here would read as a new turn).
+        const notes = [...this.contextNotes(), ...this.stepNotes(step)];
+        if (notes.length) appendToResults(pending, renderNotes(notes));
         this.messages.push({ role: "tool", content: pending.splice(0) });
         this.checkpoint();
         await this.takeSteers();
@@ -309,6 +353,80 @@ export class Session {
       this.abort = undefined;
       this.steers.length = 0;
     }
+  }
+
+  /**
+   * Starts the user message at `index` with what the model should know about where it works: the whole context when
+   * the conversation hasn't had it yet, else a reminder of what changed since it was last given, if anything did.
+   * The message keeps what it told the model, so a session resumed later knows what's already been said. Returns the
+   * context as it stands.
+   */
+  private async addContext(index: number): Promise<ContextSection[]> {
+    const before = announcedContext(this.messages.slice(0, index));
+    const notes = before ? [...(await this.workspaceNotes()), ...this.contextNotes()] : [];
+    const sections = await buildContext(
+      {
+        sandbox: this.opts.sandbox,
+        policy: this.opts.policy,
+        sections: this.extra.sections,
+        namespaces: this.opts.loadTools ? (this.extra.deferred ?? []) : undefined,
+      },
+      { snapshots: !before },
+    );
+    const block = before ? renderReminder(before, sections, notes) : renderContext(sections);
+    const message = this.messages[index];
+    if (!block || message?.role !== "user") return sections;
+    const content =
+      typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
+    this.messages[index] = withContextState(
+      { ...message, content: [{ type: "text", text: block }, ...content] },
+      stateOf(sections),
+    );
+    this.checkpointed = Math.min(this.checkpointed, index);
+    this.checkpoint();
+    return sections;
+  }
+
+  private get watching(): boolean {
+    return this.opts.watchWorkspace ?? Boolean(this.opts.loadTools);
+  }
+
+  private async snapshotWorkspace(): Promise<void> {
+    if (!this.watching) return;
+    this.workspace = await workspaceState(this.opts.sandbox.mounts).catch(() => undefined);
+  }
+
+  /** What changed in the workspace since the last turn ended, while the agent wasn't working. */
+  private async workspaceNotes(): Promise<string[]> {
+    if (!this.watching || !this.workspace) return [];
+    const now = await workspaceState(this.opts.sandbox.mounts).catch(() => undefined);
+    const note = now && describeChanges(this.workspace, now, this.opts.sandbox.mounts.length > 1);
+    return note ? [note] : [];
+  }
+
+  /** A warning when the conversation takes most of the context window, once per threshold. */
+  private contextNotes(): string[] {
+    const window = this.opts.contextWindow;
+    if (!window || this.contextTokens <= 0) return [];
+    const share = this.contextTokens / window;
+    const threshold = CONTEXT_WARNINGS.find((t) => share >= t);
+    if (threshold === undefined || threshold <= this.contextWarned) return [];
+    this.contextWarned = threshold;
+    const used = `${Math.round(share * 100)}% of the model's context window (${this.contextTokens} of ${window} tokens)`;
+    return [
+      threshold >= 0.95
+        ? `The conversation now takes ${used} and is nearly full. Wrap up now: finish the step you're on, then report what's done and what remains, and suggest continuing in a new thread.`
+        : `The conversation now takes ${used}. Keep what you read focused (search, read_file with offset and limit, no large outputs), and if a lot of work remains, tell the user it may be better to continue in a new thread.`,
+    ];
+  }
+
+  /** A warning when the turn is about to run out of model calls. */
+  private stepNotes(step: number): string[] {
+    const left = this.opts.maxSteps - (step + 1);
+    if (this.opts.maxSteps < 10 || left !== STEPS_WARNING) return [];
+    return [
+      `Only ${left} model calls are left in this turn. Wrap up: finish what you're doing and report what's done and what remains, so the user can continue.`,
+    ];
   }
 
   /** Adds the messages the user steered with to the conversation, between two steps. False when there were none. */
@@ -367,6 +485,7 @@ export class Session {
           usage.outputTokens += output;
           // Each call resends the whole conversation, so this call's input plus its reply is the context size.
           if (input > 0) {
+            this.contextTokens = input + output;
             this.emit({
               type: "context.updated",
               contextTokens: input + output,
@@ -452,9 +571,15 @@ export class Session {
       return reply({ type: "text", value: r.output });
     };
 
-    this.emit({ type: "tool.started", callId: toolCallId, tool: toolName, input: call.input });
-
     const def = Object.hasOwn(this.tools, toolName) ? this.tools[toolName] : undefined;
+    const shown = call.error ? undefined : def?.display?.(call.input);
+    this.emit({
+      type: "tool.started",
+      callId: toolCallId,
+      tool: shown?.tool ?? toolName,
+      input: shown ? shown.input : call.input,
+    });
+
     if (!def) return finish(failure(`Unknown tool "${toolName}"`));
     if (call.error) return finish(failure(`Invalid arguments: ${call.error}`));
 
@@ -530,6 +655,27 @@ export class Session {
       });
       this.emit({ type: "approval.request", requestId, callId, action: gate.action });
     });
+  }
+}
+
+/** Shares of the context window that warn the agent, highest first. */
+const CONTEXT_WARNINGS = [0.95, 0.8];
+/** Model calls left in a turn when the agent is told to wrap up. */
+const STEPS_WARNING = 5;
+
+/** Adds `text` to the last result it can go with: a text output, or a refusal's reason. */
+function appendToResults(results: ToolResultPart[], text: string): void {
+  for (let i = results.length - 1; i >= 0; i--) {
+    const part = results[i]!;
+    const out = part.output;
+    if (out.type === "text") {
+      results[i] = { ...part, output: { ...out, value: `${out.value}\n\n${text}` } };
+      return;
+    }
+    if (out.type === "execution-denied") {
+      results[i] = { ...part, output: { ...out, reason: `${out.reason ?? ""}\n\n${text}` } };
+      return;
+    }
   }
 }
 

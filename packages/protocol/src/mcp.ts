@@ -205,7 +205,18 @@ export function mcpSecretRefs(config: McpServerConfig): string[] {
   return [...new Set(names)];
 }
 
-/** The model-facing tool name for an MCP tool: `mcp__<server>__<tool>`, within providers' 64-character limit. */
+/**
+ * The tools through which the agent reaches deferred tools (every MCP server's, and some of Rokura's own): one looks
+ * tools up (descriptions and input schemas), the other calls one. Deferred tools aren't offered to the model one by
+ * one, so they cost a line of the tool catalog rather than their full schemas, and the tool list never changes.
+ */
+export const FIND_TOOLS = "find_tools";
+export const CALL_TOOL = "call_tool";
+
+/**
+ * The display name for an MCP tool: `mcp__<server>__<tool>`, within providers' 64-character limit. A `call_tool` on
+ * an MCP server shows in transcripts under this name, so clients draw it as a call to that server's tool.
+ */
 export function mcpToolName(server: string, tool: string): string {
   return `mcp__${server}__${tool.replace(/[^A-Za-z0-9_-]/g, "_")}`.slice(0, 64);
 }

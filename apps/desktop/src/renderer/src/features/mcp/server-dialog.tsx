@@ -130,7 +130,7 @@ export function ServerDialog({
         hint={
           mode === "json"
             ? "Only needed when the JSON is a single server's entry."
-            : "Letters, digits, - and _. The agent sees its tools as mcp__name__tool."
+            : "Letters, digits, - and _. The agent finds the server's tools by this name."
         }
       >
         Name

@@ -5,15 +5,15 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { CallToolResult, Tool as McpToolInfo } from "@modelcontextprotocol/sdk/types.js";
-import { type McpServerConfig, type McpServerState, mcpToolName } from "@rokura/protocol";
+import type { McpServerConfig, McpServerState } from "@rokura/protocol";
 import { type JSONSchema7, jsonSchema } from "ai";
 import { decideMcp } from "../policy/approval-policy.ts";
-import { clip, fail, ok, type Tool } from "../tools/define-tool.ts";
+import { fail, ok, type Tool, type ToolResult } from "../tools/define-tool.ts";
 import type { Tools } from "../tools/registry.ts";
+import { spillLargeOutput } from "../tools/tool-output.ts";
 
 const CONNECT_TIMEOUT_MS = 60_000;
 const CALL_TIMEOUT_MS = 10 * 60_000;
-const MAX_OUTPUT = 100_000;
 const STDERR_TAIL = 2_000;
 
 /** What a server is started with once `${NAME}` values are filled in. */
@@ -30,6 +30,10 @@ export interface Connection {
   state: Extract<McpServerState, "starting" | "connected" | "needs-auth" | "error">;
   error?: string;
   tools: McpToolInfo[];
+  /** How to use the server's tools, as the server described it when it connected. */
+  instructions?: string;
+  /** What the server is, from its own description or title. */
+  description?: string;
   /** Settles once the connection is up or has failed. */
   readonly ready: Promise<void>;
   client?: Client;
@@ -132,6 +136,9 @@ export class McpManager {
       }
       conn.client = client;
       conn.tools = await listAllTools(client);
+      conn.instructions = client.getInstructions()?.trim() || undefined;
+      const info = client.getServerVersion();
+      conn.description = info?.description?.trim() || info?.title?.trim() || undefined;
       conn.state = "connected";
       client.onclose = () => {
         if (!current() || conn.state !== "connected") return;
@@ -203,24 +210,20 @@ function withStderr(message: string, stderr: string): string {
   return tail ? `${message}\n${tail}` : message;
 }
 
-/** The connection's tools, named `mcp__<server>__<tool>` for the model. */
+/** The connection's tools, by their names on the server. */
 export function connectionTools(conn: Connection): Tools {
   const out: Tools = {};
   if (conn.state !== "connected") return out;
-  for (const info of conn.tools) {
-    const name = mcpToolName(conn.server, info.name);
-    if (out[name]) continue;
-    out[name] = mcpTool(conn, info);
-  }
+  for (const info of conn.tools) out[info.name] ??= mcpTool(conn, info);
   return out;
 }
 
 function mcpTool(conn: Connection, info: McpToolInfo): Tool {
   const schema = { ...info.inputSchema, type: "object" } as JSONSchema7;
   const readOnly = info.annotations?.readOnlyHint === true;
-  const label = `${conn.server} › ${info.name}`;
+  const description = info.description || info.title || `${info.name} from the ${conn.server} MCP server.`;
   return {
-    description: info.description || info.title || `${info.name} from the ${conn.server} MCP server.`,
+    description: readOnly ? `${description}\n(Read-only.)` : description,
     inputSchema: jsonSchema(schema),
     jsonSchema: schema,
     parse: (input) =>
@@ -233,18 +236,31 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
         action: { kind: "mcp", server: conn.server, tool: info.name, input },
       };
     },
-    async run(input, { signal }) {
-      const client = conn.client;
-      if (conn.state !== "connected" || !client) return fail(`The ${conn.server} MCP server isn't connected.`);
-      const result = (await client.callTool(
-        { name: info.name, arguments: input as Record<string, unknown> },
-        undefined,
-        { signal, timeout: CALL_TIMEOUT_MS, resetTimeoutOnProgress: true },
-      )) as CallToolResult;
-      const output = clip(formatResult(result), MAX_OUTPUT);
-      return result.isError ? { ok: false, output, summary: `${label} failed` } : ok(output, label);
-    },
+    run: (input, { signal, callId }) => callTool(conn, info.name, input as Record<string, unknown>, signal, callId),
   };
+}
+
+/**
+ * Calls one of the connection's tools. Output too large to hand the model whole is saved to a file, and the model
+ * gets its start and the file's path; `callId` names the file.
+ */
+export async function callTool(
+  conn: Connection,
+  tool: string,
+  input: Record<string, unknown>,
+  signal: AbortSignal,
+  callId?: string,
+): Promise<ToolResult> {
+  const client = conn.client;
+  if (conn.state !== "connected" || !client) return fail(`The ${conn.server} MCP server isn't connected.`);
+  const label = `${conn.server} › ${tool}`;
+  const result = (await client.callTool({ name: tool, arguments: input }, undefined, {
+    signal,
+    timeout: CALL_TIMEOUT_MS,
+    resetTimeoutOnProgress: true,
+  })) as CallToolResult;
+  const output = await spillLargeOutput(formatResult(result), callId);
+  return result.isError ? { ok: false, output, summary: `${label} failed` } : ok(output, label);
 }
 
 function formatResult(result: CallToolResult): string {

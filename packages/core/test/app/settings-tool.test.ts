@@ -20,9 +20,15 @@ const usage = {
   outputTokens: { total: 5, text: 5, reasoning: 0 },
 };
 const step = (chunks: LanguageModelV4StreamPart[]) => ({ stream: simulateReadableStream({ chunks }) });
+/** rokura_settings is deferred, so the model reaches it through the tool catalog. */
 const call = (input: object, id = "c1") =>
   step([
-    { type: "tool-call", toolCallId: id, toolName: "rokura_settings", input: JSON.stringify(input) },
+    {
+      type: "tool-call",
+      toolCallId: id,
+      toolName: "call_tool",
+      input: JSON.stringify({ namespace: "rokura", tool: "rokura_settings", arguments: input }),
+    },
     { type: "finish", usage, finishReason: { unified: "tool-calls", raw: "tool_use" } },
   ]);
 const done = () =>
@@ -222,8 +228,15 @@ test("reads run without asking and show the thread's model, the policy and the k
   assert.match(output, /Approval policy: Ask before changes/);
   assert.match(output, /This thread runs on: Claude Sonnet 5\.5/);
   assert.match(output, /Claude Opus 4\.5 · Anthropic .* no API key/);
-  assert.ok(model.doStreamCalls[0]?.tools?.some((t) => t.name === "rokura_settings"));
-  assert.match(JSON.stringify(model.doStreamCalls[0]?.prompt), /Rokura's own setup.*rokura_settings/);
+  // Deferred: not in the tool list, but in the catalog, and the call shows as the tool it ran.
+  assert.ok(!model.doStreamCalls[0]?.tools?.some((t) => t.name === "rokura_settings"));
+  const [system, first] = model.doStreamCalls[0]?.prompt ?? [];
+  assert.match(
+    JSON.stringify(system),
+    /Rokura's own setup.*rokura_settings \(in the tool catalog's rokura namespace\)/,
+  );
+  assert.match(JSON.stringify(first), /# Tool catalog\\n- rokura \(Rokura's settings: .*\): rokura_settings/);
+  assert.ok(events.some((e) => e.type === "tool.started" && e.tool === "rokura_settings"));
 });
 
 test("switching model is a proposal for this thread; approving switches it there whatever the card sent", async () => {

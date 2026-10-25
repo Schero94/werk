@@ -1,5 +1,5 @@
 import type { StepUsage } from "@rokura/protocol";
-import { APP_TOOLS, LOAD_SKILL, parseMcpToolName, SPAWN_AGENT } from "@rokura/protocol";
+import { APP_TOOLS, FIND_TOOLS, LOAD_SKILL, parseMcpToolName, SPAWN_AGENT } from "@rokura/protocol";
 // Relative, not @shared: the main process's tests load this file without the renderer's path aliases.
 import { SHOW_PREVIEW } from "../../../../shared/preview";
 import type { Item } from "./transcript-reducer";
@@ -159,10 +159,15 @@ export const TOOL_VERBS: Record<string, [string, string]> = {
   [SHOW_PREVIEW]: ["showed", "preview"],
 };
 
-/** How reads by the tools that manage Rokura are summed up; their changes show as cards instead. */
+/**
+ * How reads by the tools that manage Rokura are summed up; their changes show as cards instead. Lookups in the tool
+ * catalog read the same way. (Calls through the catalog arrive named after the tool they ran: an MCP server's shows
+ * with its logo, Rokura's own as that tool.)
+ */
 export const APP_TOOL_LABELS: Record<string, string> = {
   [APP_TOOLS.mcp]: "checked MCP servers",
   [APP_TOOLS.settings]: "checked settings",
+  [FIND_TOOLS]: "looked up tools",
 };
 
 /**

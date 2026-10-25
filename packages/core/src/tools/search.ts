@@ -3,10 +3,9 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { defineTool, fail, ok } from "./define-tool.ts";
+import { isToolOutput, spillLargeOutput } from "./tool-output.ts";
 
 const execFileAsync = promisify(execFile);
-
-const MAX_SEARCH_CHARS = 30_000;
 
 export const search = defineTool({
   description:
@@ -18,7 +17,7 @@ export const search = defineTool({
     glob: z.string().optional().describe("Only search files matching this glob, e.g. '*.ts'"),
     ignore_case: z.boolean().optional(),
   }),
-  async run({ pattern, path: p = ".", glob, ignore_case }, { sandbox, signal }) {
+  async run({ pattern, path: p = ".", glob, ignore_case }, { sandbox, signal, callId }) {
     const args = [
       "-n",
       "--no-heading",
@@ -33,15 +32,22 @@ export const search = defineTool({
     if (glob) args.push("-g", glob);
     const multi = sandbox.mounts.length > 1;
     let stdout = "";
-    for (const { mount, abs } of sandbox.locate(p)) {
-      try {
-        const target = path.relative(mount.path, abs) || ".";
-        const r = await execFileAsync("rg", [...args, "-e", pattern, target], {
+    // A saved tool output, outside the workspace, is searched where it is.
+    const targets = (await isToolOutput(p))
+      ? [{ cwd: path.dirname(p), target: path.basename(p), name: "" }]
+      : sandbox.locate(p).map(({ mount, abs }) => ({
           cwd: mount.path,
+          target: path.relative(mount.path, abs) || ".",
+          name: mount.name,
+        }));
+    for (const { cwd, target, name } of targets) {
+      try {
+        const r = await execFileAsync("rg", [...args, "-e", pattern, target], {
+          cwd,
           signal,
           maxBuffer: 16 * 1024 * 1024,
         });
-        stdout += multi ? r.stdout.replace(/^(?:\.\/)?(?=.)/gm, `${mount.name}/`) : r.stdout;
+        stdout += multi && name ? r.stdout.replace(/^(?:\.\/)?(?=.)/gm, `${name}/`) : r.stdout;
       } catch (err) {
         const e = err as { code?: unknown; stderr?: string };
         // rg exits 1 when nothing matches.
@@ -57,7 +63,7 @@ export const search = defineTool({
     }
     if (!stdout) return ok("(no matches)", `No matches for /${pattern}/`);
     const count = stdout.split("\n").filter(Boolean).length;
-    const out = stdout.length > MAX_SEARCH_CHARS ? `${stdout.slice(0, MAX_SEARCH_CHARS)}\n[output truncated]` : stdout;
-    return ok(out, `Found ${count} matches for /${pattern}/`);
+    // Many matches are saved whole rather than cut off, so the model can narrow them down without searching again.
+    return ok(await spillLargeOutput(stdout, { id: callId }), `Found ${count} matches for /${pattern}/`);
   },
 });

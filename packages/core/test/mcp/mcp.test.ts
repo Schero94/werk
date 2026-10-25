@@ -10,10 +10,12 @@ import type { CoreEvent } from "@rokura/protocol";
 import { LocalSandbox } from "@rokura/sandbox";
 import { simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import { FileTrustStore, McpService, type SecretStore, Session } from "../../src/index.ts";
+import { FileTrustStore, type McpProject, McpService, type SecretStore, Session } from "../../src/index.ts";
 import { expandConfig, mergeServers, readMcpFile } from "../../src/mcp/config.ts";
 import { iconLinks, siteOf } from "../../src/mcp/icons.ts";
+import { callTool } from "../../src/mcp/manager.ts";
 import { FileAuthStore, OAuthCallbackServer } from "../../src/mcp/oauth.ts";
+import { catalogTools } from "../../src/tools/tool-catalog.ts";
 
 const fixture = path.join(import.meta.dirname, "fixture-server.mjs");
 const server = (extra: object = {}) => ({ command: process.execPath, args: [fixture], ...extra });
@@ -40,6 +42,11 @@ function setup(opts: { secrets?: SecretStore } = {}) {
   services.push(service);
   const projectFile = (i = 0) => path.join(project.dirs[i]!, ".rokura", "mcp.json");
   return { base, project, globalFile, projectFile, service };
+}
+
+/** The tools a project's sessions can reach, as `server/tool`. */
+async function toolNames(service: McpService, project: McpProject): Promise<string[]> {
+  return (await service.connections(project)).flatMap((c) => c.tools.map((t) => `${c.server}/${t.name}`));
 }
 
 test("project entries replace global ones, a bare disabled flag turns a global one off, and the first folder wins", () => {
@@ -90,26 +97,26 @@ test("global servers are available everywhere; a project's only once trusted", a
   writeJson(globalFile, { mcpServers: { shared: server() } });
   writeJson(projectFile(), { mcpServers: { local: server() } });
 
-  const before = await service.tools(project);
-  assert.ok(before.mcp__shared__echo);
-  assert.equal(before.mcp__local__echo, undefined);
+  const before = await toolNames(service, project);
+  assert.ok(before.includes("shared/echo"));
+  assert.ok(!before.includes("local/echo"));
   assert.deepEqual(service.view(project).untrustedFiles, [projectFile()]);
   assert.equal(service.view(project).servers.find((s) => s.name === "local")?.state, "untrusted");
 
-  const elsewhere = await service.tools({ id: "p2", dirs: [] });
-  assert.ok(elsewhere.mcp__shared__echo);
-  assert.equal(elsewhere.mcp__local__echo, undefined);
+  const elsewhere = await toolNames(service, { id: "p2", dirs: [] });
+  assert.ok(elsewhere.includes("shared/echo"));
+  assert.ok(!elsewhere.includes("local/echo"));
 
   await service.handle({ type: "mcp.trust", projectId: project.id }, project);
-  const after = await service.tools(project);
-  assert.ok(after.mcp__local__shout);
+  const after = await toolNames(service, project);
+  assert.ok(after.includes("local/shout"));
   const local = service.view(project).servers.find((s) => s.name === "local");
   assert.equal(local?.state, "connected");
   assert.deepEqual(local?.tools.map((t) => t.name).sort(), ["echo", "shout"]);
 
   // Changing the file behind Rokura's back needs trusting again.
   writeJson(projectFile(), { mcpServers: { local: server({ env: { FIXTURE_PREFIX: "!" } }) } });
-  assert.equal((await service.tools(project)).mcp__local__echo, undefined);
+  assert.ok(!(await toolNames(service, project)).includes("local/echo"));
 });
 
 test("editing through the service keeps trusted files trusted but never trusts an untrusted one", async () => {
@@ -120,7 +127,7 @@ test("editing through the service keeps trusted files trusted but never trusts a
     project,
   );
   assert.deepEqual(service.view(project).untrustedFiles, []);
-  assert.ok((await service.tools(project)).mcp__mine__echo);
+  assert.ok((await toolNames(service, project)).includes("mine/echo"));
 
   writeJson(projectFile(), { mcpServers: { sneaky: server() } });
   await service.handle(
@@ -137,13 +144,13 @@ test("a project can turn a global server off and back on without touching the gl
   await service.handle({ type: "mcp.setDisabled", scope: "global", name: "shared", disabled: true }, project);
   assert.equal(service.view(project).servers[0]?.state, "disabled");
   assert.equal(service.view(project).servers[0]?.disabledInProject, true);
-  assert.equal((await service.tools(project)).mcp__shared__echo, undefined);
-  assert.ok((await service.tools({ id: "p2", dirs: [] })).mcp__shared__echo);
+  assert.ok(!(await toolNames(service, project)).includes("shared/echo"));
+  assert.ok((await toolNames(service, { id: "p2", dirs: [] })).includes("shared/echo"));
   assert.deepEqual(JSON.parse(readFileSync(globalFile, "utf8")).mcpServers.shared.disabled, undefined);
 
   await service.handle({ type: "mcp.setDisabled", scope: "global", name: "shared", disabled: false }, project);
   assert.deepEqual(JSON.parse(readFileSync(projectFile(), "utf8")).mcpServers, {});
-  assert.ok((await service.tools(project)).mcp__shared__echo);
+  assert.ok((await toolNames(service, project)).includes("shared/echo"));
 });
 
 test("saved secrets fill ${NAME} values, and a missing one is an error rather than a launch", async () => {
@@ -157,17 +164,11 @@ test("saved secrets fill ${NAME} values, and a missing one is an error rather th
   writeJson(globalFile, { mcpServers: { s: server({ env: { FIXTURE_PREFIX: "${ROKURA_TEST_PREFIX}" } }) } });
 
   assert.match(service.view(project).servers[0]?.error ?? "", /ROKURA_TEST_PREFIX/);
-  assert.deepEqual(await service.tools(project), {});
+  assert.deepEqual(await service.connections(project), []);
 
   await service.handle({ type: "mcp.setSecret", name: "ROKURA_TEST_PREFIX", value: "> " }, project);
-  const tools = await service.tools(project);
-  const ctx = {
-    sandbox: null as never,
-    policy: "ask" as const,
-    signal: AbortSignal.timeout(10_000),
-    onOutput: () => {},
-  };
-  const result = await tools.mcp__s__echo!.run({ text: "hi" }, ctx);
+  const [conn] = await service.connections(project);
+  const result = await callTool(conn!, "echo", { text: "hi" }, AbortSignal.timeout(10_000));
   assert.equal(result.output, "> hi");
   assert.deepEqual(service.view(project).secrets, ["ROKURA_TEST_PREFIX"]);
 });
@@ -175,7 +176,7 @@ test("saved secrets fill ${NAME} values, and a missing one is an error rather th
 test("a server that can't start reports why", async () => {
   const { project, globalFile, service } = setup();
   writeJson(globalFile, { mcpServers: { broken: { command: "rokura-no-such-command" } } });
-  assert.deepEqual(await service.tools(project), {});
+  assert.deepEqual(await service.connections(project), []);
   const status = service.view(project).servers[0];
   assert.equal(status?.state, "error");
   assert.ok(status?.error);
@@ -184,7 +185,7 @@ test("a server that can't start reports why", async () => {
 test("a command that exits instead of serving MCP says so", async () => {
   const { project, globalFile, service } = setup();
   writeJson(globalFile, { mcpServers: { wizard: { command: process.execPath, args: ["-e", ""] } } });
-  await service.tools(project);
+  await service.connections(project);
   assert.match(service.view(project).servers[0]?.error ?? "", /exited without starting an MCP server/);
 });
 
@@ -197,14 +198,14 @@ test("a server that answers 401 asks for a sign-in, unless a token header was se
     writeJson(globalFile, {
       mcpServers: { oauth: { url }, token: { url, headers: { Authorization: "Bearer wrong" } } },
     });
-    await service.tools(project);
+    await service.connections(project);
     const [oauth, token] = service.view(project).servers;
     assert.equal(oauth?.state, "needs-auth");
     assert.equal(oauth?.signedIn, false);
     assert.equal(token?.state, "error");
     assert.match(token?.error ?? "", /check the Authorization header/);
     assert.match(
-      (await service.forSession(project)).sections?.[0]?.body ?? "",
+      (await service.forSession(project)).sections?.[0]?.context ?? "",
       /oauth: not connected until the user signs in/,
     );
   } finally {
@@ -265,11 +266,16 @@ const done = step([
   { type: "finish", usage, finishReason: { unified: "stop", raw: "end_turn" } },
 ]);
 
-test("a session offers MCP tools to the model and asks before running ones that aren't read-only", async () => {
+test("a session reaches MCP tools through call_tool and asks before running ones that aren't read-only", async () => {
   const { project, globalFile, service } = setup();
   writeJson(globalFile, { mcpServers: { fx: server() } });
   const model = new MockLanguageModelV4({
-    doStream: [call("mcp__fx__echo", { text: "a" }, "c1"), call("mcp__fx__shout", { text: "b" }, "c2"), done],
+    doStream: [
+      call("call_tool", { namespace: "fx", tool: "echo", arguments: { text: "a" } }, "c1"),
+      // Arguments as a JSON string, and the tool as the transcript names it, both still work.
+      call("call_tool", { namespace: "fx", tool: "mcp__fx__shout", arguments: '{"text":"b"}' }, "c2"),
+      done,
+    ],
   });
   const events: CoreEvent[] = [];
   const session: Session = new Session({
@@ -286,13 +292,83 @@ test("a session offers MCP tools to the model and asks before running ones that 
 
   await session.handle({ type: "session.message", text: "go" });
 
+  // The MCP tools themselves stay out of the tool list; their names are in the context's catalog.
   const offered = model.doStreamCalls[0]?.tools?.map((t) => t.name) ?? [];
-  assert.ok(offered.includes("mcp__fx__echo") && offered.includes("read_file"));
+  assert.ok(offered.includes("find_tools") && offered.includes("call_tool") && offered.includes("read_file"));
+  assert.ok(!offered.some((n) => n.startsWith("mcp__")));
+  const [system, first] = model.doStreamCalls[0]?.prompt ?? [];
+  assert.doesNotMatch(JSON.stringify(system), /echo/);
+  assert.match(JSON.stringify(first), /# Tool catalog\\n- fx \(MCP server: Echoes and shouts text\): echo, shout/);
+
   const approvals = events.flatMap((e) => (e.type === "approval.request" ? [e.action] : []));
   assert.deepEqual(approvals, [{ kind: "mcp", server: "fx", tool: "shout", input: { text: "b" } }]);
   const outputs = events.flatMap((e) => (e.type === "tool.finished" ? [e.output] : []));
   assert.deepEqual(outputs, ["a", "B"]);
-  assert.match(JSON.stringify(model.doStreamCalls[0]?.prompt), /# MCP servers.*fx: connected/);
+  // Clients see each call as the MCP tool it ran.
+  const started = events.flatMap((e) => (e.type === "tool.started" ? [[e.tool, e.input]] : []));
+  assert.deepEqual(started, [
+    ["mcp__fx__echo", { text: "a" }],
+    ["mcp__fx__shout", { text: "b" }],
+  ]);
+});
+
+test("find_tools gives schemas and the server's instructions once, and suggests names for unknown tools", async () => {
+  const { project, globalFile, service } = setup();
+  writeJson(globalFile, { mcpServers: { fx: server() } });
+  const tools = catalogTools((await service.forSession(project)).deferred ?? []);
+  const ctx = {
+    sandbox: null as never,
+    policy: "ask" as const,
+    signal: AbortSignal.timeout(10_000),
+    onOutput: () => {},
+  };
+  const lookup = (input: object) => tools.find_tools!.run(input, ctx);
+
+  const first = await lookup({ namespace: "fx", tools: ["shout"] });
+  assert.ok(first.ok);
+  assert.match(first.output, /## How to use fx\nFixture instructions\./);
+  assert.match(first.output, /## shout\nShouts text\.\nInput schema: \{.*"text"/);
+
+  const second = await lookup({ pattern: "^ec" });
+  assert.doesNotMatch(second.output, /How to use fx/);
+  assert.match(second.output, /## echo\nEchoes text back\.\n\(Read-only\.\)/);
+
+  const missing = await lookup({ namespace: "fx", tools: ["shou"] });
+  assert.equal(missing.ok, false);
+  assert.match(missing.output, /No tool "shou" in fx\. Did you mean: shout\?/);
+
+  // Keywords find tools by what they do, best match first.
+  const query = await lookup({ query: "repeat my text back" });
+  assert.ok(query.ok);
+  assert.match(query.output, /## echo\n/);
+  assert.ok(query.output.indexOf("## echo") < (query.output.indexOf("## shout") + 1 || Infinity));
+  assert.equal((await lookup({ query: "zebra unicorn" })).ok, false);
+});
+
+test("a server without a description is summed up by its instructions' first sentence", async () => {
+  const { project, globalFile, service } = setup();
+  writeJson(globalFile, { mcpServers: { fx: server({ env: { FIXTURE_NO_DESCRIPTION: "1" } }) } });
+  const [ns] = (await service.forSession(project)).deferred ?? [];
+  assert.equal(ns?.summary, "MCP server: Fixture instructions");
+});
+
+test("call_tool answers a wrong call with the tool's schema, so the model can fix it in one step", async () => {
+  const { project, globalFile, service } = setup();
+  writeJson(globalFile, { mcpServers: { fx: server() } });
+  const tools = catalogTools((await service.forSession(project)).deferred ?? []);
+  const ctx = {
+    sandbox: null as never,
+    policy: "yolo" as const,
+    signal: AbortSignal.timeout(10_000),
+    onOutput: () => {},
+  };
+  // The server checks the input itself and refuses it.
+  const wrong = await tools.call_tool!.run({ namespace: "fx", tool: "echo", arguments: { txt: "a" } }, ctx);
+  assert.equal(wrong.ok, false);
+  assert.match(wrong.output, /Input schema: \{.*"text"/);
+  // Arguments that aren't an object never reach it.
+  const notObject = await tools.call_tool!.run({ namespace: "fx", tool: "echo", arguments: "[1]" }, ctx);
+  assert.match(notObject.output, /must be an object matching echo's input schema\.\nInput schema:/);
 });
 
 test("the agent is told about servers that couldn't start, so it can explain instead of searching", async () => {
@@ -300,9 +376,11 @@ test("the agent is told about servers that couldn't start, so it can explain ins
   writeJson(globalFile, { mcpServers: { broken: { command: "rokura-no-such-command" } } });
   writeJson(projectFile(), { mcpServers: { waiting: server() } });
 
-  const { tools, sections } = await service.forSession(project);
+  const { tools, deferred, sections } = await service.forSession(project);
   assert.deepEqual(tools, {});
-  const body = sections?.[0]?.body ?? "";
+  assert.deepEqual(deferred, []);
+  assert.equal(sections?.[0]?.body, undefined);
+  const body = sections?.[0]?.context ?? "";
   assert.match(body, /- broken: couldn't start \(Command not found.*Rokura's settings/);
   assert.match(body, /- waiting: not started; the user must trust/);
 });

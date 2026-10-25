@@ -90,7 +90,7 @@ export class ThreadRegistry {
     if (t.session) return t.session;
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error("Thread not found.");
-    const { model, providerOptions, sandbox, inputs } = this.deps.runtime(meta.projectId, threadId);
+    const { model, providerOptions, sandbox, inputs, contextWindow } = this.deps.runtime(meta.projectId, threadId);
     t.session = new Session({
       id: threadId,
       model,
@@ -98,6 +98,7 @@ export class ThreadRegistry {
       sandbox,
       readAttachment: attachmentReader(this.deps.store.attachmentsDir(threadId)),
       modelInputs: inputs,
+      ...(contextWindow ? { contextWindow } : {}),
       policy: this.deps.settings.policy,
       history: [...t.history],
       firstSeq: (t.events.at(-1)?.seq ?? -1) + 1,
@@ -113,9 +114,8 @@ export class ThreadRegistry {
     const t = this.get(threadId);
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error("Thread not found.");
-    const { sandbox } = this.deps.runtime(meta.projectId, threadId);
     const extra = await this.deps.extraTools(meta.projectId, threadId);
-    const preamble = await requestPreamble(sandbox, this.deps.settings.policy, extra);
+    const preamble = requestPreamble(extra);
     const messages = t.session ? t.session.history : t.history;
     const usage: ThreadContext["usage"] = [];
     for (const e of t.events) {
@@ -259,19 +259,8 @@ export class ThreadRegistry {
   private async backfillContextBreakdown(threadId: string, t: LiveThread): Promise<void> {
     const last = t.events.findLast((e) => e.type === "context.updated");
     if (last?.type !== "context.updated" || last.breakdown) return;
-    const meta = this.deps.store.thread(threadId);
-    if (!meta) return;
-    try {
-      const { sandbox } = this.deps.runtime(meta.projectId, threadId);
-      last.breakdown = await estimateContextBreakdown(
-        sandbox,
-        this.deps.settings.policy,
-        t.history,
-        last.contextTokens,
-      );
-    } catch {
-      return;
-    }
+    if (!this.deps.store.thread(threadId)) return;
+    last.breakdown = estimateContextBreakdown(t.history, last.contextTokens);
     this.deps.onThreadChanged(threadId);
   }
 }
