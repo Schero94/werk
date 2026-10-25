@@ -125,6 +125,13 @@ export const ChevronRightIcon = (p: IconProps) => (
   </Svg>
 );
 
+export const DollarIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 2v20" />
+    <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+  </Svg>
+);
+
 export const AlertIcon = (p: IconProps) => (
   <Svg {...p}>
     <circle cx="12" cy="12" r="9" />
