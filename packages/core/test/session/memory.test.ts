@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { LanguageModelV4CallOptions, LanguageModelV4Prompt } from "@ai-sdk/provider";
+import type { CoreEvent } from "@rokura/protocol";
 import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 import {
@@ -68,7 +69,7 @@ test("the Observer turns each turn into observations, and a turn after the cache
   const session = new Session({
     model,
     // A cache that has always expired by the next turn, so every turn after an observation resumes from it.
-    memory: { model: { model: observer.model }, minTokens: 0, maxKeptChars: 0, cacheTtlMs: -1 },
+    memory: { model: { model: observer.model }, minTokens: 0, cacheTtlMs: -1 },
     onMemory: (e) => events.push(e),
     sandbox,
     onEvent: () => {},
@@ -126,13 +127,16 @@ test("the Observer turns each turn into observations, and a turn after the cache
 test("the Reflector rewrites the log once it takes more than 60% of the model's context window", async () => {
   const { sandbox } = tempSandbox();
   const memory = memoryModel(
-    { text: "<observations>\n* 🔴 (10:00) a long, detailed observation of everything\n</observations>", tokens: 70 },
+    {
+      text: "<observations>\n* 🔴 (10:00) a long, detailed observation of everything\n</observations>",
+      tokens: 70_000,
+    },
     { text: "<observations>\n* 🔴 User asked things\n</observations>", tokens: 10 },
   );
   const session = new Session({
     model: new MockLanguageModelV4({ doStream: [textStep("Hi.")] }),
-    // 60% of 100 tokens: the 70-token log is over.
-    contextWindow: 100,
+    // 60% of 100K tokens: the 70K-token log is over.
+    contextWindow: 100_000,
     memory: { model: { model: memory.model }, minTokens: 0 },
     sandbox,
     onEvent: () => {},
@@ -147,9 +151,9 @@ test("the Reflector rewrites the log once it takes more than 60% of the model's 
 });
 
 test("a log within 60% of the context window, or with no window known, isn't reflected", async () => {
-  for (const contextWindow of [200, undefined]) {
+  for (const contextWindow of [200_000, undefined]) {
     const { sandbox } = tempSandbox();
-    const memory = memoryModel({ text: "<observations>\n* 🔴 a\n</observations>", tokens: 70 });
+    const memory = memoryModel({ text: "<observations>\n* 🔴 a\n</observations>", tokens: 70_000 });
     const session = new Session({
       model: new MockLanguageModelV4({ doStream: [textStep("Hi.")] }),
       ...(contextWindow && { contextWindow }),
@@ -169,7 +173,7 @@ test("a turn within 5 minutes of the last call keeps the whole history", async (
   const model = new MockLanguageModelV4({ doStream: [textStep("One."), textStep("Two.")] });
   const session = new Session({
     model,
-    memory: { model: { model: memory.model }, minTokens: 0, maxKeptChars: 0 },
+    memory: { model: { model: memory.model }, minTokens: 0 },
     sandbox,
     onEvent: () => {},
   });
@@ -180,6 +184,96 @@ test("a turn within 5 minutes of the last call keeps the whole history", async (
   assert.doesNotMatch(textOf(second), /<observations>/);
   assert.match(textOf(second), /first/);
   await session.settled();
+});
+
+/** A user message of about 100K tokens, too big for a 50K window. */
+const HUGE = `please read this: ${"x".repeat(400_000)}`;
+
+test("a history over the context window continues from observations, even while the cache is warm", async () => {
+  const { sandbox } = tempSandbox();
+  const memory = memoryModel("<observations>\n* 🔴 User pasted a huge text\n</observations>");
+  const first = new Session({
+    model: new MockLanguageModelV4({ doStream: [textStep("Got it.")] }),
+    memory: { model: { model: memory.model }, minTokens: 0 },
+    sandbox,
+    onEvent: () => {},
+  });
+  await first.handle({ type: "session.message", text: HUGE });
+  await first.settled();
+
+  // The user lowers the window: the thread's session is rebuilt with it.
+  const events: CoreEvent[] = [];
+  const model = new MockLanguageModelV4({ doStream: [textStep("Sure.")] });
+  const session = new Session({
+    model,
+    history: [...first.history],
+    contextWindow: 50_000,
+    memory: { model: { model: memory.model }, minTokens: 0 },
+    sandbox,
+    onEvent: (e) => events.push(e),
+  });
+  await session.handle({ type: "session.message", text: "what next?" });
+  await session.settled();
+
+  const sent = textOf(model.doStreamCalls[0]!.prompt);
+  assert.match(sent, /<observations>[^"]*huge text/);
+  assert.doesNotMatch(sent, /xxxx/);
+  assert.ok(events.some((e) => e.type === "memory.updated" && e.phase === "resumed" && e.reason === "limit"));
+  assert.ok(events.some((e) => e.type === "turn.finished" && e.status === "completed"));
+});
+
+test("a history over the context window with no observations yet is condensed before the turn's first call", async () => {
+  const { sandbox } = tempSandbox();
+  const first = new Session({
+    model: new MockLanguageModelV4({ doStream: [textStep("Got it.")] }),
+    memory: false,
+    sandbox,
+    onEvent: () => {},
+  });
+  await first.handle({ type: "session.message", text: HUGE });
+
+  const memory = memoryModel("<observations>\n* 🔴 User pasted a huge text\n</observations>");
+  const phases: string[] = [];
+  const model = new MockLanguageModelV4({ doStream: [textStep("Continuing.")] });
+  const session = new Session({
+    model,
+    history: [...first.history],
+    contextWindow: 50_000,
+    memory: { model: { model: memory.model }, minTokens: 1_000_000 },
+    sandbox,
+    onEvent: (e) => e.type === "memory.updated" && phases.push(e.phase),
+  });
+  const result = await session.run("continue");
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(phases, ["observing", "observed", "resumed"]);
+  // The observation covers the earlier turn, not the message that continues.
+  assert.doesNotMatch(userOf(memory.calls[0]!), /continue"/);
+  assert.match(textOf(model.doStreamCalls[0]!.prompt), /<observations>[^"]*huge text/);
+  assert.doesNotMatch(textOf(model.doStreamCalls[0]!.prompt), /xxxx/);
+});
+
+test("a request over the context window isn't sent: the turn stops as context-full, and observations are written", async () => {
+  const { sandbox } = tempSandbox();
+  const memory = memoryModel("<observations>\n* 🔴 User pasted a huge text\n</observations>");
+  const events: CoreEvent[] = [];
+  const model = new MockLanguageModelV4({ doStream: [textStep("unused")] });
+  const session = new Session({
+    model,
+    contextWindow: 50_000,
+    // Too short to observe normally; a full window is observed anyway, so the next turn can continue.
+    memory: { model: { model: memory.model }, minTokens: 1_000_000 },
+    sandbox,
+    onEvent: (e) => events.push(e),
+  });
+  const result = await session.run(HUGE);
+  await session.settled();
+
+  assert.equal(model.doStreamCalls.length, 0);
+  assert.equal(result.status, "context-full");
+  assert.match(result.error ?? "", /needs about \d+ tokens, and the window is 50000/);
+  assert.equal(memory.calls.length, 1);
+  assert.ok(latestObservation(session.history));
 });
 
 test("with memory off there are no observations and no read_history", async () => {

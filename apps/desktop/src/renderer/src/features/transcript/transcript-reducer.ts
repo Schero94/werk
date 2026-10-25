@@ -68,6 +68,22 @@ export type Item =
       text: string;
       /** Offers to continue the interrupted turn; only on the latest turn, while nothing came after it. */
       resumable?: boolean;
+      /**
+       * The turn stopped because the conversation outgrew the context window. `offer` while it can still be continued
+       * from observations: only on the latest turn, while nothing came after it.
+       */
+      contextFull?: { offer: boolean };
+    }
+  /** Observational memory changed the agent's context: shown as a divider. */
+  | {
+      kind: "memory";
+      id: string;
+      phase: "observing" | "observed" | "resumed" | "failed";
+      /** Continued from observations to fit the context window, rather than because the cache expired. */
+      limit?: boolean;
+      reflected?: boolean;
+      tokensBefore?: number;
+      tokensAfter?: number;
     }
   /** Marks the end of a turn; its items fold into a "Worked for…" block. */
   | { kind: "turn-end"; id: string; durationMs?: number; steps: StepUsage[] };
@@ -142,9 +158,12 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         running: true,
         turnSteps: [],
         items: [
-          // A new turn takes over from an interrupted one, so it can't be continued any more.
+          // A new turn takes over from an interrupted or full one, so it can't be continued any more.
           ...state.items.map(
-            (item): Item => (item.kind === "notice" && item.resumable ? { ...item, resumable: false } : item),
+            (item): Item =>
+              item.kind === "notice" && (item.resumable || item.contextFull?.offer)
+                ? { ...item, resumable: false, ...(item.contextFull && { contextFull: { offer: false } }) }
+                : item,
           ),
           {
             kind: "user",
@@ -172,6 +191,32 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           },
         ],
       };
+
+    case "memory.updated": {
+      const item: Item = {
+        kind: "memory",
+        id: localId(),
+        phase: e.phase,
+        ...(e.reason === "limit" && { limit: true }),
+        ...(e.reflected !== undefined && { reflected: e.reflected }),
+        ...(e.tokensBefore !== undefined && { tokensBefore: e.tokensBefore }),
+        ...(e.tokensAfter !== undefined && { tokensAfter: e.tokensAfter }),
+      };
+      const items = [...state.items];
+      // Writing finished (or failed): the "writing" divider becomes the result.
+      const writing = items.findLastIndex((i) => i.kind === "memory" && i.phase === "observing");
+      if (e.phase !== "observing" && e.phase !== "resumed" && writing !== -1) {
+        if (e.phase === "failed") items.splice(writing, 1);
+        else items[writing] = { ...item, id: items[writing]!.id };
+        return { ...state, items };
+      }
+      if (e.phase === "failed") return state;
+      // The context changed before the user's message was sent, so the divider goes above it.
+      const user = items.findLastIndex((i) => i.kind === "user" && !i.steered);
+      if (e.phase === "resumed" && user !== -1) items.splice(user, 0, item);
+      else items.push(item);
+      return { ...state, items };
+    }
 
     case "assistant.delta": {
       const last = state.items.at(-1);
@@ -311,6 +356,15 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           id: localId(),
           tone: "info",
           text: "Stopped after reaching the step limit. Send a message to continue.",
+        });
+      }
+      if (e.status === "context-full") {
+        items.push({
+          kind: "notice",
+          id: localId(),
+          tone: "info",
+          text: e.error ?? "The conversation no longer fits this thread's context window.",
+          contextFull: { offer: true },
         });
       }
       items.push({ kind: "turn-end", id: localId(), durationMs: e.durationMs, steps: state.turnSteps });

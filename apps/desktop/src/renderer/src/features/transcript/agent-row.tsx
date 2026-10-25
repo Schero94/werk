@@ -23,6 +23,7 @@ const STATUS_TEXT: Record<Status, string> = {
   cancelled: "Stopped",
   "step-limit": "Ran out of steps",
   interrupted: "Interrupted",
+  "context-full": "Context full",
 };
 
 /** How a subagent's call reads while it runs, and once it ran. */

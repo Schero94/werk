@@ -1,13 +1,13 @@
 import type { Attachment } from "@rokura/protocol";
 import type { ModelPricing } from "@shared/types";
-import { CircleAlertIcon, SquareIcon } from "lucide-react";
+import { CircleAlertIcon, GaugeIcon, SquareIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { AttachmentChip } from "@/components/attachment-chip";
 import { CostTag } from "@/components/cost-tag";
 import { ChevronRightIcon, ForkIcon } from "@/components/icons";
 import { Markdown } from "@/components/markdown";
 import { Mascot } from "@/components/mascot";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { totalCost } from "@/lib/cost";
@@ -23,8 +23,71 @@ import { QuestionCard } from "./question-card";
 import { ReviewMessageCard } from "./review-message";
 import { type Answer, awaitingUser, type Item } from "./transcript-reducer";
 
+/** "12.3K" for a token count. */
+function kilo(n: number): string {
+  return n < 1000 ? String(n) : `${Math.round(n / 100) / 10}K`;
+}
+
+/** What a memory divider says: the agent's context is being, or was, replaced by observations. */
+function memoryLabel(item: Extract<Item, { kind: "memory" }>): { text: string; hint: string } {
+  const size =
+    item.tokensAfter !== undefined
+      ? ` · ${item.tokensBefore ? `${kilo(item.tokensBefore)} → ` : ""}${kilo(item.tokensAfter)} tokens`
+      : "";
+  switch (item.phase) {
+    case "observing":
+      return {
+        text: "Writing observations…",
+        hint: "A separate model is condensing this conversation into observations, in the background.",
+      };
+    case "resumed":
+      if (item.limit) {
+        return {
+          text: `Continued from observations to fit the context window${size}`,
+          hint: "The conversation had outgrown this thread's context window, so the agent got observations of the earlier conversation instead of all of it. The full history is kept.",
+        };
+      }
+      return {
+        text: `Continued from observations${size}`,
+        hint: "The prompt cache had expired, so the agent got observations of the earlier conversation instead of all of it. The full history is kept.",
+      };
+    default:
+      return item.reflected
+        ? {
+            text: `Observations condensed${size}`,
+            hint: "The observations had grown too long, so they were rewritten shorter. They're used if you come back after the prompt cache expires.",
+          }
+        : {
+            text: `Observations updated${size}`,
+            hint: "This conversation was added to the observations. They're used if you come back after the prompt cache expires.",
+          };
+  }
+}
+
+/** A dotted divider marking where observational memory changed, or is changing, the agent's context. */
+function MemoryDivider({ item }: { item: Extract<Item, { kind: "memory" }> }) {
+  const { text, hint } = memoryLabel(item);
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <div className="flex items-center gap-3 py-1 type-caption text-muted-soft">
+            <span className="h-px flex-1 border-hairline border-t border-dotted" />
+            <span className={item.phase === "observing" ? "animate-pulse" : undefined}>{text}</span>
+            <span className="h-px flex-1 border-hairline border-t border-dotted" />
+          </div>
+        }
+      />
+      <TooltipContent>{hint}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** Continues the open thread's interrupted turn; absent where that isn't possible, e.g. in a subagent's transcript. */
 const ResumeContext = createContext<(() => void) | undefined>(undefined);
+
+/** Condenses a thread whose context window filled up into observations and continues from them; absent where it can't. */
+const CondenseContext = createContext<(() => void) | undefined>(undefined);
 
 export function TranscriptView({
   threadId = null,
@@ -34,6 +97,7 @@ export function TranscriptView({
   onShowCost,
   onFork,
   onResume,
+  onCondense,
   onAnswer,
   onDraft,
   previewHost,
@@ -51,6 +115,8 @@ export function TranscriptView({
   onFork?: (turns: number) => void;
   /** Continues a turn that was interrupted; absent hides the button. */
   onResume?: () => void;
+  /** Continues a turn that filled the context window from observations; absent hides the button. */
+  onCondense?: () => void;
   onAnswer: Answer;
   /** Puts text in the composer for the user to send, e.g. the version they chose in a preview. */
   onDraft?: (text: string) => void;
@@ -102,32 +168,40 @@ export function TranscriptView({
       sidebarHost={previewSidebarHost}
     >
       <ResumeContext.Provider value={running ? undefined : onResume}>
-        <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
-          {segments.map((seg) => (
-            <div key={seg.key} className="group/turn flex flex-col gap-3">
-              {seg.items.map((item) => (
-                <GroupedItem key={item.id} item={item} pricing={pricing} onShowCost={onShowCost} onAnswer={onAnswer} />
-              ))}
-              {onFork && seg.fork && <ForkButton onClick={() => onFork(seg.fork as number)} />}
-            </div>
-          ))}
-          {running && (
-            <div className="-ml-1 inline-flex items-center gap-2.5 type-small text-muted-ink">
-              {awaiting ? (
-                <>
-                  <Mascot size={36} />
-                  <span>{awaiting === "answers" ? "Waiting for your answers" : "Waiting for your approval"}</span>
-                </>
-              ) : (
-                <>
-                  <Mascot size={36} expression="thinking" />
-                  <span className="animate-thinking">Working…</span>
-                </>
-              )}
-            </div>
-          )}
-          <div ref={end} />
-        </div>
+        <CondenseContext.Provider value={running ? undefined : onCondense}>
+          <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
+            {segments.map((seg) => (
+              <div key={seg.key} className="group/turn flex flex-col gap-3">
+                {seg.items.map((item) => (
+                  <GroupedItem
+                    key={item.id}
+                    item={item}
+                    pricing={pricing}
+                    onShowCost={onShowCost}
+                    onAnswer={onAnswer}
+                  />
+                ))}
+                {onFork && seg.fork && <ForkButton onClick={() => onFork(seg.fork as number)} />}
+              </div>
+            ))}
+            {running && (
+              <div className="-ml-1 inline-flex items-center gap-2.5 type-small text-muted-ink">
+                {awaiting ? (
+                  <>
+                    <Mascot size={36} />
+                    <span>{awaiting === "answers" ? "Waiting for your answers" : "Waiting for your approval"}</span>
+                  </>
+                ) : (
+                  <>
+                    <Mascot size={36} expression="thinking" />
+                    <span className="animate-thinking">Working…</span>
+                  </>
+                )}
+              </div>
+            )}
+            <div ref={end} />
+          </div>
+        </CondenseContext.Provider>
       </ResumeContext.Provider>
     </PreviewProvider>
   );
@@ -187,7 +261,7 @@ function GroupedItem({
       if (item.intent?.kind === "resume") {
         return (
           <div className="flex items-center gap-1.5 self-end px-1.5 py-[3px] type-small text-muted-soft">
-            Continued after the interruption
+            {item.intent.after === "context-full" ? "Continued where it stopped" : "Continued after the interruption"}
           </div>
         );
       }
@@ -231,8 +305,11 @@ function GroupedItem({
       return <QuestionCard item={item.approval} onAnswer={onAnswer} />;
     case "preview":
       return <PreviewCard call={item.call} />;
+    case "memory":
+      return <MemoryDivider item={item} />;
     case "notice":
       if (item.resumable) return <ResumeNotice text={item.text} />;
+      if (item.contextFull) return <ContextFullNotice text={item.text} offer={item.contextFull.offer} />;
       if (item.tone === "info") {
         const row = (
           <div className="flex w-fit items-center gap-1.5 px-1.5 py-[3px] type-small text-muted-soft">
@@ -311,6 +388,32 @@ function ResumeNotice({ text }: { text: string }) {
           <Button size="sm" onClick={onResume}>
             Continue
           </Button>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** The turn stopped short of the context window: why, and how to go on. */
+function ContextFullNotice({ text, offer }: { text: string; offer: boolean }) {
+  const onCondense = useContext(CondenseContext);
+  const canContinue = offer && onCondense;
+  return (
+    <Alert>
+      <GaugeIcon />
+      <AlertTitle>Context window full</AlertTitle>
+      <AlertDescription className="flex flex-col gap-3">
+        <span>
+          {text}
+          {canContinue &&
+            " The earlier conversation can be condensed into observations, and the agent continues from those. The full history is kept."}
+        </span>
+        {canContinue && (
+          <div className="flex">
+            <Button size="sm" onClick={onCondense}>
+              Condense and continue
+            </Button>
+          </div>
         )}
       </AlertDescription>
     </Alert>

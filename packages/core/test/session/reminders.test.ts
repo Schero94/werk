@@ -62,20 +62,26 @@ test("the agent is told when the turn is about to run out of model calls", async
 test("the agent is warned once as the conversation nears the context window, and again when it's nearly full", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "rokura-reminders-"));
   const model = new MockLanguageModelV4({
-    doStream: [listCall("a", 500), listCall("b", 820), listCall("c", 850), listCall("d", 960), reply("Done.", 970)],
+    doStream: [
+      listCall("a", 50_000),
+      listCall("b", 82_000),
+      listCall("c", 85_000),
+      listCall("d", 96_000),
+      reply("Done.", 97_000),
+    ],
   });
   const session = new Session({
     model,
-    contextWindow: 1000,
+    contextWindow: 100_000,
     sandbox: new LocalSandbox({ root: dir, isolation: "none" }),
     onEvent: () => {},
   });
   await session.handle({ type: "session.message", text: "go" });
   const notes = results(session.history).map((r) => /<system_reminder>[\s\S]*<\/system_reminder>$/.exec(r)?.[0] ?? "");
   assert.equal(notes[0], "");
-  assert.match(notes[1]!, /takes 83% of the model's context window \(825 of 1000 tokens\)/);
+  assert.match(notes[1]!, /takes 82% of the model's context window \(82005 of 100000 tokens\)/);
   assert.equal(notes[2], "");
-  assert.match(notes[3]!, /takes 97%.*nearly full\. Wrap up now/);
+  assert.match(notes[3]!, /takes 96%.*nearly full\. Wrap up now/);
 });
 
 test("files the user changed between turns are named at the start of the next one; the agent's own changes aren't", async () => {

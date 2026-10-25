@@ -118,7 +118,8 @@ function allocate(total: number, weights: number[]): number[] {
   return floors;
 }
 
-function textLength(messages: readonly ModelMessage[]): number {
+/** Characters a model is sent for these messages, counting each attachment as a typical image. */
+export function textLength(messages: readonly ModelMessage[]): number {
   const text = messages.reduce((n, message) => {
     const content = message.content;
     return n + (typeof content === "string" ? content.length : JSON.stringify(content).length);

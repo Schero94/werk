@@ -23,7 +23,13 @@ import {
   stateOf,
   withContextState,
 } from "../context/context-block.ts";
-import { contextBreakdown, type PromptSizes, promptSizes, toolSizes } from "../context/context-breakdown.ts";
+import {
+  contextBreakdown,
+  type PromptSizes,
+  promptSizes,
+  textLength,
+  toolSizes,
+} from "../context/context-breakdown.ts";
 import { type AgentRole, buildSystemPrompt } from "../context/system-prompt.ts";
 import { describeChanges, type WorkspaceState, workspaceState } from "../context/workspace-watch.ts";
 import type { CallInfo, ModelHarness } from "../models/harness/harness.ts";
@@ -68,8 +74,6 @@ export interface MemoryOptions {
    * a known context window, the log is never reflected.
    */
   reflectAtShare?: number;
-  /** Most characters of the previous turn kept verbatim after a resume; a bigger turn is condensed too. */
-  maxKeptChars?: number;
   /** How long after the last model call the prompt cache is taken to have expired. */
   cacheTtlMs?: number;
 }
@@ -81,7 +85,6 @@ export interface MemoryOptions {
 const MEMORY_DEFAULTS = {
   minTokens: 30_000,
   reflectAtShare: 0.6,
-  maxKeptChars: 40_000,
   cacheTtlMs: 5 * 60_000,
 } satisfies Omit<MemoryOptions, "model">;
 
@@ -186,6 +189,10 @@ export class Session {
   private checkpointed: number;
   /** The last model call's context size, in tokens. */
   private contextTokens = 0;
+  /** How many messages `contextTokens` covers; what came after is estimated. */
+  private measuredAt = 0;
+  /** Characters of the tool definitions the model is sent. */
+  private toolChars = 0;
   /** The share of the context window the agent was last warned about. */
   private contextWarned = 0;
   /** The workspace's git state when the last turn ended, to tell what changed before the next one. */
@@ -356,7 +363,8 @@ export class Session {
         durationMs: result.durationMs,
         ...(withdrawn ? { withdrawn } : {}),
       });
-      if (status === "completed") this.observe();
+      // A full window needs observations to continue from, however small the last measured call was.
+      if (status === "completed" || status === "context-full") this.observe(status === "context-full");
       return result;
     };
 
@@ -388,10 +396,15 @@ export class Session {
           catalog: Boolean(this.opts.loadTools),
         });
       }
-      const resumed = await this.resume(turnStart);
+      const toolParts = toolSizes(this.tools);
+      this.toolChars = (toolParts.tools ?? 0) + (toolParts.skills ?? 0) + (toolParts.mcp ?? 0);
+      // Over the window, continuing from observations is the one way to fit, whether or not the cache expired: they're
+      // brought up to date first, so they cover everything before this message.
+      const over = this.overLimit() > 0;
+      if (over) await this.condense(turnStart);
+      const resumed = await this.resume(turnStart, over);
       const context = await this.addContext(turnStart, resumed);
       const prompt = promptSizes(this.systemPrompt, context);
-      const toolParts = toolSizes(this.tools);
       this.promptSizes = {
         ...prompt,
         ...toolParts,
@@ -401,6 +414,8 @@ export class Session {
       };
 
       for (let step = 0; step < this.opts.maxSteps; step++) {
+        const over = this.overLimit();
+        if (over > 0) return finish("context-full", this.contextFullMessage(over));
         let calls: PendingCall[] = [];
         await chain(
           this.opts.middleware ?? [],
@@ -514,6 +529,26 @@ export class Session {
     ];
   }
 
+  /**
+   * By how many tokens the next request would go over the context window, estimated: the last call's measured size
+   * plus what was added since, or when nothing's measured (a new session, or after a resume) the whole request.
+   * Zero or less when it fits or there's no window.
+   */
+  private overLimit(): number {
+    const window = this.opts.contextWindow;
+    if (!window) return 0;
+    const estimate =
+      this.contextTokens > 0
+        ? this.contextTokens + tokens(textLength(this.messages.slice(this.measuredAt)))
+        : tokens((this.systemPrompt?.length ?? 0) + this.toolChars + textLength(modelView(this.messages)));
+    return estimate - window;
+  }
+
+  private contextFullMessage(over: number): string {
+    const window = this.opts.contextWindow ?? 0;
+    return `The conversation no longer fits this thread's context window: the next request needs about ${window + over} tokens, and the window is ${window}.`;
+  }
+
   /** A warning when the turn is about to run out of model calls. */
   private stepNotes(step: number): string[] {
     const left = this.opts.maxSteps - (step + 1);
@@ -596,20 +631,29 @@ export class Session {
    * since the last model call, so sending the history again would mean caching all of it again. The last call is this
    * session's, or after a restart the one the observation recorded. Returns whether it did.
    */
-  private async resume(turnStart: number): Promise<boolean> {
+  private async resume(turnStart: number, overLimit = false): Promise<boolean> {
     const memory = this.memory;
     if (!memory) return false;
     const found = latestObservation(this.messages.slice(0, turnStart));
     if (!found) return false;
     const idleMs = Date.now() - Math.max(this.lastCallAt ?? 0, found.observation.at);
-    if (idleMs <= memory.cacheTtlMs) return false;
-    const from = resumeFrom(this.messages, turnStart, found.observation.covers, memory.maxKeptChars);
+    if (idleMs <= memory.cacheTtlMs && !overLimit) return false;
+    const from = resumeFrom(this.messages, found.observation.covers);
     if (from === undefined) return false;
     const changed = await changedFiles(this.opts.sandbox, found.observation.files).catch(() => []);
     this.messages[turnStart] = withResume(this.messages[turnStart]!, { from, observation: found.index, changed });
     this.checkpointed = Math.min(this.checkpointed, turnStart);
     this.checkpoint();
     this.opts.onMemory?.({ type: MEMORY_EVENT.resumed, from, observation: found.index, idleMs, changed });
+    this.emit({
+      type: "memory.updated",
+      phase: "resumed",
+      ...(overLimit && { reason: "limit" as const }),
+      ...(this.contextTokens > 0 && { tokensBefore: this.contextTokens }),
+      tokensAfter: found.observation.tokens,
+    });
+    // The request is smaller now; until the next call measures it, it's estimated whole.
+    this.contextTokens = 0;
     return true;
   }
 
@@ -617,23 +661,39 @@ export class Session {
    * After a turn on a long thread, has the Observer add what happened since the last observation to the log, and the
    * Reflector condense it if it grew too big. In the background; the next turn can start meanwhile.
    */
-  private observe(): void {
+  private observe(force = false, covers = this.messages.length): void {
     const memory = this.memory;
     if (!memory || this.observing) return;
     // Only worth it for a history big enough to condense.
-    if (this.contextTokens < memory.minTokens) return;
-    const covers = this.messages.length;
+    if (this.contextTokens < memory.minTokens && !force) return;
     if (latestObservation(this.messages)?.observation.covers === covers) return;
+    this.emit({ type: "memory.updated", phase: "observing" });
     this.observing = this.writeObservation(memory, covers)
-      .catch((err) => this.opts.onMemory?.({ type: MEMORY_EVENT.failed, error: errorMessage(err) }))
+      .then((written) => {
+        // The turn it would cover was taken back meanwhile.
+        if (!written) this.emit({ type: "memory.updated", phase: "failed" });
+      })
+      .catch((err) => {
+        this.emit({ type: "memory.updated", phase: "failed" });
+        this.opts.onMemory?.({ type: MEMORY_EVENT.failed, error: errorMessage(err) });
+      })
       .finally(() => {
         this.observing = undefined;
       });
   }
 
-  private async writeObservation(memory: MemorySettings, covers: number): Promise<void> {
+  /** Waits for observations of everything before `turnStart`, writing them if no observation covers it yet. */
+  private async condense(turnStart: number): Promise<void> {
+    await this.observing;
+    if (latestObservation(this.messages.slice(0, turnStart))?.observation.covers === turnStart) return;
+    this.observe(true, turnStart);
+    await this.observing;
+  }
+
+  /** Writes the observation of the first `covers` messages; false when there was nothing left to write it on. */
+  private async writeObservation(memory: MemorySettings, covers: number): Promise<boolean> {
     const last = this.messages[covers - 1];
-    if (!last) return;
+    if (!last) return false;
     // The turn's last call, which the cache's age counts from; the Observer's own calls don't refresh it.
     const lastCallAt = this.lastCallAt ?? Date.now();
     const previous = latestObservation(this.messages.slice(0, covers))?.observation;
@@ -649,13 +709,28 @@ export class Session {
     const touched = touchedFiles(this.messages.slice(0, covers), (name) => this.toolByModelName(name));
     const files = await hashFiles(this.opts.sandbox, touched);
     // The turn it covers was taken back meanwhile.
-    if (this.messages[covers - 1] !== last) return;
+    if (this.messages[covers - 1] !== last) return false;
     const { reflected, usage, ...memoryState } = result;
-    this.messages[covers - 1] = withObservation(last, { ...memoryState, covers, at: lastCallAt, files });
+    this.messages[covers - 1] = withObservation(last, {
+      ...memoryState,
+      covers,
+      at: lastCallAt,
+      files,
+      reflected,
+      usage,
+    });
     this.checkpointed = Math.min(this.checkpointed, covers - 1);
     // A running turn's next checkpoint covers it, with that turn's pending results.
     if (!this.running) this.checkpoint();
+    this.emit({
+      type: "memory.updated",
+      phase: "observed",
+      reflected,
+      tokensBefore: previous?.tokens ?? 0,
+      tokensAfter: memoryState.tokens,
+    });
     this.opts.onMemory?.({ type: MEMORY_EVENT.observed, covers, tokens: memoryState.tokens, reflected, usage });
+    return true;
   }
 
   /** One model call. Streams text to the client and returns the tool calls the model made. */
@@ -712,6 +787,7 @@ export class Session {
 
     const responseMessages = await result.responseMessages;
     this.messages.push(...responseMessages);
+    if (this.contextTokens > 0) this.measuredAt = this.messages.length;
 
     // The SDK already answers some invalid calls itself; don't answer those twice.
     const answered = new Set(
@@ -880,6 +956,11 @@ export class Session {
 
 /** Shares of the context window that warn the agent, highest first. */
 const CONTEXT_WARNINGS = [0.95, 0.8];
+
+/** Tokens in this many characters, roughly; errs high, so the window isn't overrun. */
+function tokens(chars: number): number {
+  return Math.ceil(chars / 3.5);
+}
 /** Model calls left in a turn when the agent is told to wrap up. */
 const STEPS_WARNING = 5;
 

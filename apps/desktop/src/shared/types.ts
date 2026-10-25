@@ -276,7 +276,7 @@ export interface AgentTranscript {
   description: string;
   task: string;
   /** `interrupted` when it was running as the app stopped and hasn't been resumed. */
-  status: "running" | "completed" | "failed" | "cancelled" | "step-limit" | "interrupted";
+  status: "running" | "completed" | "failed" | "cancelled" | "step-limit" | "interrupted" | "context-full";
   events: CoreEvent[];
   usage: { inputTokens: number; outputTokens: number };
 }

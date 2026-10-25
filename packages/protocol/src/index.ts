@@ -4,6 +4,7 @@ import { MAX_QUESTIONS, Question, QuestionAnswer } from "./question.ts";
 
 export * from "./app.ts";
 export * from "./mcp.ts";
+export * from "./memory.ts";
 export * from "./question.ts";
 export * from "./settings.ts";
 export * from "./skills.ts";
@@ -83,8 +84,11 @@ export const MessageIntent = z.discriminatedUnion("kind", [
     /** The agent was also asked to push once it committed. */
     push: z.boolean().optional(),
   }),
-  /** Picking up a turn that was interrupted, e.g. because the app quit or crashed while it ran. */
-  z.object({ kind: z.literal("resume") }),
+  /**
+   * Picking up a turn that was interrupted, e.g. because the app quit or crashed while it ran; `after: "context-full"`
+   * when it stopped because the conversation outgrew the context window, and continues from observations.
+   */
+  z.object({ kind: z.literal("resume"), after: z.literal("context-full").optional() }),
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;
 
@@ -118,9 +122,10 @@ const base = { sessionId: z.string(), seq: z.number().int().nonnegative() };
 
 /**
  * How a turn ended. `interrupted` means it never got to finish, because the app quit or crashed while it ran; the work up
- * to its last saved step is kept, and it can be continued. `cancelled` means the user stopped it.
+ * to its last saved step is kept, and it can be continued. `cancelled` means the user stopped it. `context-full` means
+ * the next model call wouldn't fit the thread's context window, so it wasn't made.
  */
-export const TurnStatus = z.enum(["completed", "failed", "cancelled", "step-limit", "interrupted"]);
+export const TurnStatus = z.enum(["completed", "failed", "cancelled", "step-limit", "interrupted", "context-full"]);
 export type TurnStatus = z.infer<typeof TurnStatus>;
 
 /** Ties a subagent's progress to the `spawn_agent` call in the parent that runs it. */
@@ -153,6 +158,21 @@ export const CoreEvent = z.discriminatedUnion("type", [
     at: z.number().int().nonnegative(),
     text: z.string(),
     attachments: z.array(Attachment).optional(),
+  }),
+  /**
+   * Observational memory changed what the agent's context is made of: the Observer started or finished writing
+   * observations (`reflected` when the Reflector condensed the log), or a turn continued from observations instead of
+   * the earlier messages (`reason: "limit"` when that was to fit the context window, not because the cache expired).
+   * Sizes are in tokens.
+   */
+  z.object({
+    ...base,
+    type: z.literal("memory.updated"),
+    phase: z.enum(["observing", "observed", "resumed", "failed"]),
+    reason: z.literal("limit").optional(),
+    reflected: z.boolean().optional(),
+    tokensBefore: z.number().optional(),
+    tokensAfter: z.number().optional(),
   }),
   z.object({ ...base, type: z.literal("assistant.delta"), text: z.string() }),
   z.object({
