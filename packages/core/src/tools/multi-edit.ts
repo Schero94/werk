@@ -58,6 +58,7 @@ export const multiEdit = defineTool({
       action: { kind: "write", path: input.path, preview: multiPreview(input.edits) },
     };
   },
+  files: ({ path }) => [path],
   async run({ path: p, edits }, { sandbox }) {
     const text = await sandbox.readFile(p);
     const result = applyEdits(text, edits);

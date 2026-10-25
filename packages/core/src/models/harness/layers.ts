@@ -19,6 +19,16 @@ export const anthropic: ModelHarnessLayer = {
     ...prev,
     anthropic: { ...prev.anthropic, cacheControl: { type: "ephemeral" }, ...thinking(config) },
   }),
+  // The tools and system prompt rarely change, so they get a cache point of their own that lasts an hour: after a
+  // break longer than the conversation's 5 minutes, only the conversation is cached again. Hour-long points must come
+  // before 5-minute ones, which the request-level point at the end always does.
+  systemMessage: (message) => ({
+    ...message,
+    providerOptions: {
+      ...message.providerOptions,
+      anthropic: { ...message.providerOptions?.anthropic, cacheControl: { type: "ephemeral", ttl: "1h" } },
+    },
+  }),
 };
 
 export const openai: ModelHarnessLayer = {

@@ -46,6 +46,8 @@ export interface ToolDef<S extends z.ZodType> {
   /** Returns the action to approve, or null if the call never needs approval. */
   approval?: (input: z.infer<S>, ctx: ToolContext) => Promise<Gate | null>;
   run: (input: z.infer<S>, ctx: ToolContext) => Promise<ToolResult>;
+  /** See `Tool.files`. */
+  files?: (input: z.infer<S>) => string[];
   /** See `Tool.display`. */
   display?: (input: unknown) => ToolDisplay | undefined;
 }
@@ -72,6 +74,11 @@ export interface Tool {
   approval?: (input: unknown, ctx: ToolContext) => Promise<Gate | null>;
   run: (input: unknown, ctx: ToolContext) => Promise<ToolResult>;
   /**
+   * The workspace files a call reads or changes, from its parsed input; e.g. so observational memory can tell which
+   * files its observations rely on.
+   */
+  files?: (input: unknown) => string[];
+  /**
    * How a call shows in client events, for tools that stand in for others: an `mcp_call` shows as the MCP tool it
    * ran. Gets the model's raw input; undefined keeps the call as the model made it.
    */
@@ -90,6 +97,7 @@ export function toolFromDef<S extends z.ZodType>(def: ToolDef<S>): Tool {
     },
     approval: def.approval as Tool["approval"],
     run: def.run as Tool["run"],
+    ...(def.files ? { files: def.files as Tool["files"] } : {}),
     ...(def.display ? { display: def.display } : {}),
   };
 }

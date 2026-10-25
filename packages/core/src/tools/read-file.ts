@@ -15,6 +15,7 @@ export const readFile = defineTool({
     offset: z.number().int().min(1).optional().describe("First line to read (1-based)"),
     limit: z.number().int().min(1).max(MAX_READ_LINES).optional(),
   }),
+  files: ({ path }) => [path],
   async run({ path: p, offset = 1, limit = MAX_READ_LINES }, { sandbox }) {
     // Large tool outputs are saved outside the workspace; their notes point here to page through them.
     const text = (await isToolOutput(p)) ? await sandbox.readAbsolute(p) : await sandbox.readFile(p);

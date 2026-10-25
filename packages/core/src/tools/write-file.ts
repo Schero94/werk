@@ -10,6 +10,7 @@ export const writeFile = defineTool({
     const preview = `${exists ? "Overwrite" : "Create"} (${input.content.split("\n").length} lines)\n\n${clip(input.content, 1500)}`;
     return { decision: decideWrite(policy), action: { kind: "write", path: input.path, preview } };
   },
+  files: ({ path }) => [path],
   async run({ path: p, content }, { sandbox }) {
     await sandbox.writeFile(p, content);
     return ok(`Wrote ${p}.`, `Wrote ${p}`);

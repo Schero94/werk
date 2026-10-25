@@ -1,0 +1,140 @@
+import type { ModelMessage } from "ai";
+import { formatTranscript } from "./transcript.ts";
+import type { Memory } from "./types.ts";
+
+/*
+ * The Observer's and the Reflector's prompts, adapted from Mastra's observational memory to a coding agent's threads.
+ */
+
+const OUTPUT_FORMAT = `Use priority levels:
+- 🔴 High: the user's requests, decisions, constraints and preferences; unresolved goals; critical context
+- 🟡 Medium: project details, what was learned, tool results
+- 🟢 Low: minor details, uncertain observations
+- ✅ Completed: a concrete task finished, question answered or issue resolved, so the agent knows it is done
+
+Group related observations (like a sequence of tool calls) by indenting:
+* 🔴 (14:33) Agent debugging auth failure the user reported
+  * -> ran git status, found 3 modified files
+  * -> read src/auth.ts:45-60, found missing null check on session
+  * -> edited src/auth.ts:52 to add the check; pnpm test passes
+  * ✅ Auth failure fixed
+
+Group observations by date. Within a date, list them in the order things happened (not by importance), each with
+its 24-hour time.
+
+<observations>
+Date: Dec 4, 2025
+* 🔴 (14:30) User asked to add dark mode to the settings page, "keep it behind a flag"
+* 🟡 (14:31) Theme tokens live in packages/ui/src/theme.ts
+</observations>
+
+<current-task>
+- Primary: what the agent is working on now
+- Secondary: other pending tasks (mark "waiting for user" where it applies)
+</current-task>
+
+<suggested-response>
+A hint for the agent's next message, e.g. "Wait for the user to confirm the flag name before continuing." or
+"Run pnpm test in packages/ui to check the change."
+</suggested-response>`;
+
+const GUIDELINES = `- Be specific enough for the agent to act on. Good: "User wants errors logged, not thrown, in the sync job". Bad: "User stated a preference"
+- Add 1 to 5 observations per exchange; use terse, dense language
+- Don't repeat what's already observed. Group repeated similar actions (reads, searches) under one parent with sub-bullets for new results
+- When the agent calls tools, observe what was called, why, and what was learned; keep file paths, line numbers, symbols, commands and their outcomes
+- Keep exact identifiers: file paths, function names, error messages, ids, versions, numbers
+- Capture the user's words closely: short messages near-verbatim, long ones summarized with key quotes. The user's statements are authoritative
+- When something changes or replaces an earlier state, say so: "Switched the cache to Redis (replacing the in-memory map)"
+- If the agent gave a detailed answer, observe its content so it could be given again
+- Make ✅ observations say exactly what is now done; prefer concrete outcomes over progress summaries
+- Start each observation with a priority emoji (🔴, 🟡, 🟢) or ✅`;
+
+export const OBSERVER_SYSTEM = `You are the memory of an AI coding agent. Your observations will be the ONLY information the agent has about earlier parts of this conversation with the user: anything you leave out is forgotten.
+
+Extract observations that will help the agent continue the work.
+
+=== OUTPUT FORMAT ===
+
+Your output MUST use these XML tags.
+
+${OUTPUT_FORMAT}
+
+=== GUIDELINES ===
+
+${GUIDELINES}
+
+Remember: these observations are the agent's ONLY memory of this conversation. Make them count.
+
+User messages are extremely important. If the user asks a question or gives a new task, make clear in <current-task> that it is the priority. If the agent needs a reply from the user, say in <suggested-response> that it should wait for it before continuing other work.`;
+
+export const REFLECTOR_SYSTEM = `You are the memory of an AI coding agent, in your reflective role. Another part of you, the observer, writes observations of the conversation with these instructions:
+
+<observer-instructions>
+=== OUTPUT FORMAT ===
+
+${OUTPUT_FORMAT}
+
+=== GUIDELINES ===
+
+${GUIDELINES}
+</observer-instructions>
+
+The observations have grown too long. Rewrite them: re-organize and streamline them, merge duplicates and related items, and draw connections and conclusions. Think about what the goal at hand is, whether the work got off track, and how to get back on track.
+
+IMPORTANT: your reflection becomes the ENTIRE memory. Anything you leave out is forgotten, so assume the agent knows nothing else.
+- Keep every concrete fact: file paths, symbols, commands, errors, decisions, the user's requests and words, dates and times. Merge duplicates, but never drop specifics
+- Condense older, completed work more aggressively than recent work
+- Keep the same output format, including <current-task> and <suggested-response>`;
+
+/**
+ * The Observer's request: the memory so far, then the new messages, then the task. All in one message, with the task
+ * last, so the model doesn't take the task for something the user said.
+ */
+export function observerPrompt(previous: Memory | undefined, messages: readonly ModelMessage[]): string {
+  return sections(
+    previous && `## Previous Observations\n\n${previous.observations}`,
+    previous && "Do not repeat these existing observations. Your new observations will be appended to them.",
+    previous && priorHints(previous),
+    previous && "---",
+    `## New Message History to Observe\n\n${formatTranscript(messages)}`,
+    "---",
+    "## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations. Use the format in your instructions: <observations>, then <current-task> and <suggested-response>.",
+  );
+}
+
+/** The Reflector's request: the whole memory, then the task. */
+export function reflectorPrompt(memory: Memory): string {
+  return sections(
+    `## Observations\n\n${memory.observations}`,
+    memory.currentTask && `## Current Task\n\n${memory.currentTask}`,
+    memory.suggestedResponse && `## Suggested Response\n\n${memory.suggestedResponse}`,
+    "---",
+    "## Your Task\n\nRewrite these observations as your reflection, shorter but without losing any specifics, in the format in your instructions.",
+  );
+}
+
+function priorHints({ currentTask, suggestedResponse }: Memory): string | undefined {
+  const hints = sections(
+    currentTask && `- prior current-task: ${currentTask}`,
+    suggestedResponse && `- prior suggested-response: ${suggestedResponse}`,
+  );
+  if (!hints) return undefined;
+  return `## Prior Thread Metadata\n\n${hints}\n\nUse these as continuity hints, then update them based on the new messages.`;
+}
+
+function sections(...parts: (string | false | undefined)[]): string {
+  return parts.filter(Boolean).join("\n\n");
+}
+
+/** The sections of an Observer's or Reflector's reply. A reply without tags is taken as the observations. */
+export function parseOutput(text: string): Omit<Memory, "tokens"> {
+  const section = (tag: string) => text.match(new RegExp(`<${tag}>([\\s\\S]*?)(?:</${tag}>|$)`))?.[1]?.trim();
+  const observations = section("observations") ?? text.replace(/<(current-task|suggested-response)>[\s\S]*/, "").trim();
+  const currentTask = section("current-task");
+  const suggestedResponse = section("suggested-response");
+  return {
+    observations,
+    ...(currentTask && { currentTask }),
+    ...(suggestedResponse && { suggestedResponse }),
+  };
+}

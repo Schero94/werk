@@ -1,5 +1,6 @@
 import type { Attachment } from "@rokura/protocol";
 import type { FilePart, ImagePart, ModelMessage, TextPart, UserContent } from "ai";
+import { PART, ROLE } from "./constants.ts";
 
 /** Reads an attachment's stored bytes. Each host keeps them its own way, outside the saved history. */
 export type AttachmentReader = (id: string) => Promise<Uint8Array>;
@@ -28,14 +29,14 @@ export async function userContent(
 ): Promise<UserContent> {
   if (attachments.length === 0) return text;
   const parts: UserContent = [];
-  if (text.trim()) parts.push({ type: "text", text });
+  if (text.trim()) parts.push({ type: PART.text, text });
   for (const a of attachments) {
     const ref = `${REF_PREFIX}${a.id}`;
     const readable = IMAGE_TYPES.has(a.mediaType) ? inputs.image : a.mediaType === "application/pdf" && inputs.pdf;
     if (readable) {
-      parts.push({ type: "file", data: ref, mediaType: a.mediaType, filename: a.name });
+      parts.push({ type: PART.file, data: ref, mediaType: a.mediaType, filename: a.name });
     } else {
-      parts.push({ type: "text", text: await describe(a, read) });
+      parts.push({ type: PART.text, text: await describe(a, read) });
     }
   }
   return parts;
@@ -48,7 +49,7 @@ export async function resolveAttachments(
 ): Promise<ModelMessage[]> {
   return Promise.all(
     messages.map(async (m) => {
-      if (m.role !== "user" || typeof m.content === "string" || !m.content.some(isRef)) return m;
+      if (m.role !== ROLE.user || typeof m.content === "string" || !m.content.some(isRef)) return m;
       const content = await Promise.all(
         m.content.map(async (p): Promise<TextPart | ImagePart | FilePart> => {
           const id = refId(p);
@@ -57,7 +58,7 @@ export async function resolveAttachments(
           try {
             bytes = await read(id);
           } catch {
-            return { type: "text", text: "[An attached file is no longer available.]" };
+            return { type: PART.text, text: "[An attached file is no longer available.]" };
           }
           return { ...(p as FilePart), data: bytes };
         }),
@@ -70,12 +71,13 @@ export async function resolveAttachments(
 /** How many attachment references the messages hold, for sizing the context. */
 export function countAttachmentRefs(messages: readonly ModelMessage[]): number {
   let n = 0;
-  for (const m of messages) if (m.role === "user" && typeof m.content !== "string") n += m.content.filter(isRef).length;
+  for (const m of messages)
+    if (m.role === ROLE.user && typeof m.content !== "string") n += m.content.filter(isRef).length;
   return n;
 }
 
 function refId(p: TextPart | ImagePart | FilePart): string | undefined {
-  return p.type === "file" && typeof p.data === "string" && p.data.startsWith(REF_PREFIX)
+  return p.type === PART.file && typeof p.data === "string" && p.data.startsWith(REF_PREFIX)
     ? p.data.slice(REF_PREFIX.length)
     : undefined;
 }

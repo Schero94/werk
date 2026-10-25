@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { LanguageModelV4CallOptions, LanguageModelV4Prompt } from "@ai-sdk/provider";
+import { MockLanguageModelV4 } from "ai/test";
+import { z } from "zod";
+import {
+  latestObservation,
+  MEMORY_EVENT,
+  type MemoryEvent,
+  modelHarnessFor,
+  ROLE,
+  Session,
+  type Tool,
+} from "../../src/index.ts";
+import { OBSERVER_SYSTEM, parseOutput, REFLECTOR_SYSTEM, touchedFiles } from "../../src/session/memory/index.ts";
+import { defineTool, ok, toolFromDef } from "../../src/tools/define-tool.ts";
+import { builtinTools } from "../../src/tools/registry.ts";
+import { callsStep, tempSandbox, textStep, usage } from "../helpers.ts";
+
+/** A model reply of `text`, counted as `tokens` output tokens. */
+const reply = (text: string, tokens = 5) => ({
+  content: [{ type: "text" as const, text }],
+  finishReason: { unified: "stop" as const, raw: "end_turn" },
+  usage: { ...usage, outputTokens: { total: tokens, text: tokens, reasoning: 0 } },
+  warnings: [],
+});
+
+type Reply = string | { text: string; tokens: number };
+
+/** An Observer/Reflector model that answers with `replies` in turn and keeps what it was asked. */
+function memoryModel(...replies: Reply[]) {
+  const calls: LanguageModelV4CallOptions[] = [];
+  const model = new MockLanguageModelV4({
+    doGenerate: async (options) => {
+      calls.push(options);
+      const r = replies[Math.min(calls.length - 1, replies.length - 1)]!;
+      return typeof r === "string" ? reply(r) : reply(r.text, r.tokens);
+    },
+  });
+  return { model, calls };
+}
+
+const systemOf = (o: LanguageModelV4CallOptions) => {
+  const s = o.prompt.find((m) => m.role === ROLE.system);
+  return s?.role === ROLE.system ? s.content : "";
+};
+const userOf = (o: LanguageModelV4CallOptions) => JSON.stringify(o.prompt.filter((m) => m.role === ROLE.user));
+const textOf = (prompt: LanguageModelV4Prompt) => JSON.stringify(prompt.filter((m) => m.role !== ROLE.system));
+
+test("the Observer turns each turn into observations, and a turn after the cache expired resumes from them", async () => {
+  const { dir, sandbox } = tempSandbox();
+  writeFileSync(path.join(dir, "a.txt"), "alpha\n");
+  const events: MemoryEvent[] = [];
+  const observer = memoryModel(
+    "<observations>\nDate: Oct 25, 2026\n* 🔴 (10:00) User asked to read a.txt\n  * -> it says alpha\n</observations>\n<current-task>\n- Primary: report what a.txt says\n</current-task>",
+    "<observations>\n* 🔴 (10:20) User asked whether a.txt still says alpha\n</observations>",
+  );
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep(["read_file", { path: "a.txt" }, "c1"]),
+      textStep("Read it."),
+      callsStep(["read_history", { toolCallId: "c1" }, "c2"]),
+      textStep("Still alpha."),
+    ],
+  });
+  const session = new Session({
+    model,
+    // A cache that has always expired by the next turn, so every turn after an observation resumes from it.
+    memory: { model: { model: observer.model }, minTokens: 0, maxKeptChars: 0, cacheTtlMs: -1 },
+    onMemory: (e) => events.push(e),
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.handle({ type: "session.message", text: "read a.txt" });
+  await session.settled();
+
+  // The Observer is its own call, with its own prompt, reading a dated transcript of the turn.
+  const first = observer.calls[0]!;
+  assert.equal(systemOf(first), OBSERVER_SYSTEM);
+  assert.match(userOf(first), /New Message History to Observe/);
+  assert.match(userOf(first), /Date: /);
+  assert.match(userOf(first), /read a\.txt/);
+  assert.match(userOf(first), /Result of read_file \(c1\)[^"]*alpha/);
+  assert.doesNotMatch(userOf(first), /Previous Observations/);
+  const found = latestObservation(session.history);
+  assert.equal(found?.observation.covers, session.history.length);
+  assert.match(found?.observation.observations ?? "", /it says alpha/);
+  assert.match(found?.observation.currentTask ?? "", /report what a\.txt says/);
+  assert.deepEqual(Object.keys(found?.observation.files ?? {}), ["a.txt"]);
+
+  writeFileSync(path.join(dir, "a.txt"), "changed\n");
+  await session.handle({ type: "session.message", text: "is it still alpha?" });
+
+  // Resumed: one user message carrying the observations, the current task and the full context; not the earlier turn.
+  const resumed = model.doStreamCalls[2]!.prompt.filter((m) => m.role !== "system");
+  assert.equal(resumed.length, 1);
+  assert.match(textOf(resumed), /<observations>[^"]*it says alpha/);
+  assert.match(textOf(resumed), /<current-task>/);
+  assert.match(textOf(resumed), /changed since the observations were written[^"]*a\.txt/);
+  assert.doesNotMatch(textOf(resumed), /"toolCallId":"c1"/);
+  // The history itself is whole, and read_history gives back what the observations left out.
+  assert.match(JSON.stringify(session.history), /"toolCallId":"c1"/);
+  assert.match(textOf(model.doStreamCalls[3]!.prompt), /Result of read_file \(c1\)[^"]*alpha/);
+  // Later calls in the resumed turn keep the same prefix, so it stays cached.
+  assert.deepEqual(model.doStreamCalls[3]!.prompt.slice(0, 2), model.doStreamCalls[2]!.prompt.slice(0, 2));
+
+  await session.settled();
+  // The next observation reads the log so far and only what's new, and appends to the log.
+  const second = observer.calls[1]!;
+  assert.match(userOf(second), /Previous Observations[^"]*it says alpha/);
+  assert.match(userOf(second), /is it still alpha/);
+  assert.doesNotMatch(userOf(second), /Read it\./);
+  const log = latestObservation(session.history)?.observation;
+  assert.match(log?.observations ?? "", /it says alpha[\s\S]*still says alpha/);
+  // A newer Observer reply without a current task keeps the last one.
+  assert.match(log?.currentTask ?? "", /report what a\.txt says/);
+  assert.deepEqual(
+    events.map((e) => e.type),
+    [MEMORY_EVENT.observed, MEMORY_EVENT.resumed, MEMORY_EVENT.observed],
+  );
+});
+
+test("the Reflector rewrites the log once it takes more than 60% of the model's context window", async () => {
+  const { sandbox } = tempSandbox();
+  const memory = memoryModel(
+    { text: "<observations>\n* 🔴 (10:00) a long, detailed observation of everything\n</observations>", tokens: 70 },
+    { text: "<observations>\n* 🔴 User asked things\n</observations>", tokens: 10 },
+  );
+  const session = new Session({
+    model: new MockLanguageModelV4({ doStream: [textStep("Hi.")] }),
+    // 60% of 100 tokens: the 70-token log is over.
+    contextWindow: 100,
+    memory: { model: { model: memory.model }, minTokens: 0 },
+    sandbox,
+    onEvent: () => {},
+  });
+  await session.handle({ type: "session.message", text: "hello" });
+  await session.settled();
+  assert.equal(systemOf(memory.calls[1]!), REFLECTOR_SYSTEM);
+  assert.match(userOf(memory.calls[1]!), /a long, detailed observation/);
+  const log = latestObservation(session.history)?.observation;
+  assert.equal(log?.observations, "* 🔴 User asked things");
+  assert.equal(log?.tokens, 10);
+});
+
+test("a log within 60% of the context window, or with no window known, isn't reflected", async () => {
+  for (const contextWindow of [200, undefined]) {
+    const { sandbox } = tempSandbox();
+    const memory = memoryModel({ text: "<observations>\n* 🔴 a\n</observations>", tokens: 70 });
+    const session = new Session({
+      model: new MockLanguageModelV4({ doStream: [textStep("Hi.")] }),
+      ...(contextWindow && { contextWindow }),
+      memory: { model: { model: memory.model }, minTokens: 0 },
+      sandbox,
+      onEvent: () => {},
+    });
+    await session.handle({ type: "session.message", text: "hello" });
+    await session.settled();
+    assert.equal(memory.calls.length, 1);
+  }
+});
+
+test("a turn within 5 minutes of the last call keeps the whole history", async () => {
+  const { sandbox } = tempSandbox();
+  const memory = memoryModel("<observations>\n* 🔴 notes\n</observations>");
+  const model = new MockLanguageModelV4({ doStream: [textStep("One."), textStep("Two.")] });
+  const session = new Session({
+    model,
+    memory: { model: { model: memory.model }, minTokens: 0, maxKeptChars: 0 },
+    sandbox,
+    onEvent: () => {},
+  });
+  await session.handle({ type: "session.message", text: "first" });
+  await session.settled();
+  await session.handle({ type: "session.message", text: "second" });
+  const second = model.doStreamCalls[1]!.prompt.filter((m) => m.role !== "system");
+  assert.doesNotMatch(textOf(second), /<observations>/);
+  assert.match(textOf(second), /first/);
+  await session.settled();
+});
+
+test("with memory off there are no observations and no read_history", async () => {
+  const { sandbox } = tempSandbox();
+  const model = new MockLanguageModelV4({ doStream: [textStep("Hi.")], doGenerate: reply("unused") });
+  const session = new Session({ model, memory: false, sandbox, onEvent: () => {} });
+  await session.handle({ type: "session.message", text: "hello" });
+  await session.settled();
+  assert.equal(model.doGenerateCalls.length, 0);
+  assert.ok(!model.doStreamCalls[0]!.tools?.some((t) => t.name === "read_history"));
+});
+
+test("short threads aren't observed", async () => {
+  const { sandbox } = tempSandbox();
+  const memory = memoryModel("unused");
+  const model = new MockLanguageModelV4({ doStream: [textStep("Hi.")] });
+  const session = new Session({
+    model,
+    memory: { model: { model: memory.model }, minTokens: 1000 },
+    sandbox,
+    onEvent: () => {},
+  });
+  await session.handle({ type: "session.message", text: "hello" });
+  await session.settled();
+  assert.equal(memory.calls.length, 0);
+  assert.ok(model.doStreamCalls[0]!.tools?.some((t) => t.name === "read_history"));
+});
+
+test("Observer replies are split into observations, current task and suggested response", () => {
+  assert.deepEqual(
+    parseOutput(
+      "<observations>\n* 🔴 a\n</observations>\n\n<current-task>\nfix b\n</current-task>\n<suggested-response>\nask c\n</suggested-response>",
+    ),
+    { observations: "* 🔴 a", currentTask: "fix b", suggestedResponse: "ask c" },
+  );
+  // Without tags, the reply is the observations.
+  assert.deepEqual(parseOutput("* 🔴 a"), { observations: "* 🔴 a" });
+});
+
+test("the files observations rely on come from each tool's own files hook, whatever the tool is called", () => {
+  const opens = toolFromDef(
+    defineTool({
+      description: "opens a file",
+      schema: z.object({ target: z.string() }),
+      files: ({ target }) => [target],
+      run: async () => ok("", ""),
+    }),
+  );
+  const call = (toolName: string, input: object, id: string) => ({
+    role: "assistant" as const,
+    content: [{ type: "tool-call" as const, toolCallId: id, toolName, input }],
+  });
+  const tools: Record<string, Tool> = { open_it: opens, run_command: builtinTools.run_command! };
+  const files = touchedFiles(
+    [
+      call("open_it", { target: "b.ts" }, "1"),
+      call("run_command", { command: "cat c.ts" }, "2"),
+      call("open_it", { target: "a.ts" }, "3"),
+      call("open_it", { target: "b.ts" }, "4"),
+      call("open_it", { wrong: 1 }, "5"),
+    ],
+    (name) => tools[name],
+  );
+  assert.deepEqual(files, ["a.ts", "b.ts"]);
+});
+
+test("Anthropic's system prompt and tools get an hour-long cache point of their own", async () => {
+  const { sandbox } = tempSandbox();
+  const harness = modelHarnessFor({ adapter: "anthropic", providerId: "anthropic", modelId: "claude-x" });
+  const model = new MockLanguageModelV4({ doStream: [textStep("Hi.")] });
+  const session = new Session({ model, modelHarness: harness, memory: false, sandbox, onEvent: () => {} });
+  await session.handle({ type: "session.message", text: "hello" });
+  const system = model.doStreamCalls[0]!.prompt[0]!;
+  assert.equal(system.role, "system");
+  assert.deepEqual(system.providerOptions?.anthropic?.cacheControl, { type: "ephemeral", ttl: "1h" });
+});

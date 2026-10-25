@@ -1,4 +1,14 @@
-import { type Catalog, effectiveContextWindow, modelInputs, resolveModel } from "@rokura/core";
+import {
+  type Catalog,
+  effectiveContextWindow,
+  type MemoryModel,
+  type ModelConfig,
+  type ModelKeys,
+  minimalReasoning,
+  modelInputs,
+  resolveModel,
+  titleModelConfig,
+} from "@rokura/core";
 import { LocalSandbox } from "@rokura/sandbox";
 import { artifactProblem, worktreeProblem } from "./artifacts";
 import type { SettingsStore } from "./stores/settings-store";
@@ -45,7 +55,30 @@ export function resolveRuntime(
     modelName: config.name,
     inputs: modelInputs(catalog, config),
     sandbox: new LocalSandbox({ mounts, allowNetwork: settings.network }),
+    memoryModel: resolveMemoryModel(settings, catalog, { config: connected, keys, env }),
   };
+}
+
+/**
+ * The model observational memory's Observer and Reflector run on: the small model the user picked, else the thread
+ * provider's own small one, as for thread titles. Undefined to run them on the thread's model.
+ */
+function resolveMemoryModel(
+  settings: SettingsStore,
+  catalog: Catalog,
+  thread: { config: ModelConfig; keys?: ModelKeys; env?: NodeJS.ProcessEnv },
+): MemoryModel | undefined {
+  try {
+    const chosen = settings.smallModel;
+    const connection = chosen ? settings.connection(chosen.id) : thread;
+    if (!connection) return undefined;
+    const config = chosen ? minimalReasoning(connection.config) : titleModelConfig(catalog, connection.config);
+    const { model, providerOptions } = resolveModel(config, connection.keys, connection.env);
+    return { model, providerOptions };
+  } catch (err) {
+    console.warn(`Observational memory falls back to the thread's model: ${(err as Error).message}`);
+    return undefined;
+  }
 }
 
 /** The model the user picked for subagents, ready to call, or undefined to run them on the thread's model. */

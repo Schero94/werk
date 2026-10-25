@@ -1,5 +1,6 @@
 import { SPAWN_AGENT } from "@rokura/protocol";
 import type { ModelMessage, ToolResultPart } from "ai";
+import { OUTPUT, PART, ROLE } from "./constants.ts";
 
 /** A tool call as the model made it. */
 export interface CallRef {
@@ -47,18 +48,18 @@ export function unansweredNote(call: CallRef, why: Unanswered): string {
 
 /** The calls of the last assistant message, and which of them have results in the tool messages after it. */
 export function lastCalls(messages: readonly ModelMessage[]): { calls: CallRef[]; answered: Set<string> } {
-  const at = messages.findLastIndex((m) => m.role === "assistant");
+  const at = messages.findLastIndex((m) => m.role === ROLE.assistant);
   const assistant = messages[at];
   const calls: CallRef[] =
-    assistant?.role === "assistant" && Array.isArray(assistant.content)
+    assistant?.role === ROLE.assistant && Array.isArray(assistant.content)
       ? assistant.content.flatMap((p) =>
-          p.type === "tool-call" ? [{ toolCallId: p.toolCallId, toolName: p.toolName, input: p.input }] : [],
+          p.type === PART.toolCall ? [{ toolCallId: p.toolCallId, toolName: p.toolName, input: p.input }] : [],
         )
       : [];
   const answered = new Set<string>();
   for (const m of messages.slice(at + 1)) {
-    if (m.role !== "tool") continue;
-    for (const p of m.content) if (p.type === "tool-result") answered.add(p.toolCallId);
+    if (m.role !== ROLE.tool) continue;
+    for (const p of m.content) if (p.type === PART.toolResult) answered.add(p.toolCallId);
   }
   return { calls, answered };
 }
@@ -74,20 +75,20 @@ export function closeUnansweredCalls(messages: ModelMessage[], why: (call: CallR
   const missing = calls.filter((c) => !answered.has(c.toolCallId));
   if (missing.length === 0) return -1;
   const results: ToolResultPart[] = missing.map((call) => ({
-    type: "tool-result",
+    type: PART.toolResult,
     toolCallId: call.toolCallId,
     toolName: call.toolName,
-    output: { type: "text", value: unansweredNote(call, why(call)) },
+    output: { type: OUTPUT.text, value: unansweredNote(call, why(call)) },
   }));
-  const at = messages.findLastIndex((m) => m.role === "assistant");
+  const at = messages.findLastIndex((m) => m.role === ROLE.assistant);
   let end = at + 1;
-  while (messages[end]?.role === "tool") end++;
+  while (messages[end]?.role === ROLE.tool) end++;
   const last = messages[end - 1];
-  if (end > at + 1 && last?.role === "tool") {
+  if (end > at + 1 && last?.role === ROLE.tool) {
     messages[end - 1] = { ...last, content: [...last.content, ...results] };
     return end - 1;
   }
-  messages.splice(at + 1, 0, { role: "tool", content: results });
+  messages.splice(at + 1, 0, { role: ROLE.tool, content: results });
   return at + 1;
 }
 
@@ -99,11 +100,11 @@ export function applyCheckpoint(history: ModelMessage[], checkpoint: { at: numbe
 
 /** The text of the last assistant message: a turn's answer, or a subagent's report. */
 export function lastAssistantText(messages: readonly ModelMessage[]): string {
-  const last = messages.findLast((m) => m.role === "assistant");
+  const last = messages.findLast((m) => m.role === ROLE.assistant);
   if (!last) return "";
   if (typeof last.content === "string") return last.content;
   return last.content
-    .flatMap((p) => (p.type === "text" ? [p.text] : []))
+    .flatMap((p) => (p.type === PART.text ? [p.text] : []))
     .join("")
     .trim();
 }

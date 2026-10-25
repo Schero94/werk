@@ -1,0 +1,54 @@
+import type { ModelMessage } from "ai";
+import { ROLE } from "../constants.ts";
+import type { Observation, Resume } from "./types.ts";
+
+/**
+ * The memory lives in the history, as marks under `providerOptions.rokura` of its messages, so it's saved and restored
+ * with them and never sent to a provider:
+ * - `at` on user messages: when they were sent, so observations can be dated.
+ * - `observation` on the last message of a turn: the memory as of the end of that turn.
+ * - `resume` on a turn's user message: that turn and the ones after it continue from an observation.
+ */
+interface Marks {
+  at?: number;
+  observation?: Observation;
+  resume?: Resume;
+  steered?: boolean;
+}
+
+export function marksOf(message: ModelMessage | undefined): Marks {
+  return (message?.providerOptions as { rokura?: Marks } | undefined)?.rokura ?? {};
+}
+
+function withMarks(message: ModelMessage, marks: Marks): ModelMessage {
+  const options = (message.providerOptions ?? {}) as Record<string, Record<string, unknown>>;
+  const providerOptions = { ...options, rokura: { ...options.rokura, ...marks } };
+  return { ...message, providerOptions } as unknown as ModelMessage;
+}
+
+export const withTime = (message: ModelMessage, at: number) => withMarks(message, { at });
+export const withObservation = (message: ModelMessage, observation: Observation) => withMarks(message, { observation });
+export const withResume = (message: ModelMessage, resume: Resume) => withMarks(message, { resume });
+
+/** The newest observation among `messages`, and the index of the message carrying it. */
+export function latestObservation(messages: readonly ModelMessage[]) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const observation = marksOf(messages[i]).observation;
+    if (typeof observation?.observations === "string") return { observation, index: i };
+  }
+  return undefined;
+}
+
+/** The newest resume point among `messages`. */
+export function latestResume(messages: readonly ModelMessage[]): Resume | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const { resume } = marksOf(messages[i]);
+    if (resume) return resume;
+  }
+  return undefined;
+}
+
+/** Where each turn starts: the user messages, except those that steered a running turn. */
+export function turnStarts(messages: readonly ModelMessage[]): number[] {
+  return messages.flatMap((m, i) => (m.role === ROLE.user && !marksOf(m).steered ? [i] : []));
+}

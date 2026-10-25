@@ -18,6 +18,7 @@ export const editFile = defineTool({
       action: { kind: "write", path: input.path, preview: editPreview(input.old_string, input.new_string) },
     };
   },
+  files: ({ path }) => [path],
   async run({ path: p, old_string, new_string, replace_all }, { sandbox }) {
     const text = await sandbox.readFile(p);
     const count = text.split(old_string).length - 1;

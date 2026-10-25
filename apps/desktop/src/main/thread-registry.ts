@@ -90,7 +90,7 @@ export class ThreadRegistry {
     if (t.session) return t.session;
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error("Thread not found.");
-    const { model, providerOptions, modelHarness, sandbox, inputs, contextWindow } = this.deps.runtime(
+    const { model, providerOptions, modelHarness, sandbox, inputs, contextWindow, memoryModel } = this.deps.runtime(
       meta.projectId,
       threadId,
     );
@@ -109,6 +109,14 @@ export class ThreadRegistry {
       loadTools: () => this.deps.extraTools(meta.projectId, threadId),
       onEvent: (event) => this.onSessionEvent(threadId, event),
       onCheckpoint: (checkpoint) => this.journal(threadId, checkpoint),
+      memory: memoryModel ? { model: memoryModel } : true,
+      onMemory: (event) => {
+        console.info(`[memory] thread ${threadId}:`, event);
+        // An observation lands after its turn was saved; save it too, unless the next turn is running and will.
+        if (event.type === "memory.observed" && !this.quitting && !this.live.get(threadId)?.session?.running) {
+          this.persist(threadId);
+        }
+      },
     });
     return t.session;
   }

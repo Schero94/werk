@@ -64,6 +64,7 @@ export {
 } from "./models/thread-title.ts";
 export { type Decision, decideApp, decideExec, decideMcp, decideWrite } from "./policy/approval-policy.ts";
 export type { AttachmentReader, ModelInputs } from "./session/attachments.ts";
+export { MEMORY_EVENT, OUTPUT, PART, ROLE } from "./session/constants.ts";
 export {
   agentIdFor,
   applyCheckpoint,
@@ -73,13 +74,21 @@ export {
   type Unanswered,
 } from "./session/history.ts";
 export {
+  latestObservation,
+  type MemoryEvent,
+  type MemoryModel,
+  modelView,
+  type Observation,
+  type Resume,
+} from "./session/memory/index.ts";
+export {
   applyGates,
   type Middleware,
   type ModelCallInfo,
   type ToolCallInfo,
   tokenBudget,
 } from "./session/middleware.ts";
-export { Session, type SessionOptions } from "./session/session.ts";
+export { type MemoryOptions, Session, type SessionOptions } from "./session/session.ts";
 export type { Checkpoint, ChildOptions, ChildRun, Spawn, TurnResult } from "./session/types.ts";
 export {
   assembleTools,

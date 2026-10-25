@@ -30,15 +30,62 @@ import type { CallInfo, ModelHarness } from "../models/harness/harness.ts";
 import { baseModelHarness } from "../models/harness/registry.ts";
 import type { ProviderOptions } from "../models/model-config.ts";
 import { assembleTools, NO_PROVIDER, type ToolProvider } from "../setup/providers.ts";
-import type { Gate, ToolContext, ToolResult } from "../tools/define-tool.ts";
+import type { Gate, Tool, ToolContext, ToolResult } from "../tools/define-tool.ts";
 import { builtinTools, modelToolSet, type Tools } from "../tools/registry.ts";
 import { type AttachmentReader, type ModelInputs, resolveAttachments, userContent } from "./attachments.ts";
+import { MEMORY_EVENT, OUTPUT, PART, ROLE } from "./constants.ts";
 import { closeUnansweredCalls, lastAssistantText } from "./history.ts";
+import {
+  changedFiles,
+  hashFiles,
+  historyTool,
+  latestObservation,
+  type MemoryEvent,
+  type MemoryModel,
+  modelView,
+  observe,
+  resumeFrom,
+  touchedFiles,
+  withObservation,
+  withResume,
+  withTime,
+} from "./memory/index.ts";
 import { applyGates, chain, type Middleware, type ToolCallInfo } from "./middleware.ts";
 import type { Checkpoint, ChildOptions, ChildRun, TurnResult } from "./types.ts";
 
 export { type ExtraTools, mergeExtraTools } from "../setup/providers.ts";
+export type { MemoryEvent, MemoryModel } from "./memory/index.ts";
 export type { Checkpoint, TurnResult } from "./types.ts";
+
+/** When to write observations and resume from them; see memory/index.ts. */
+export interface MemoryOptions {
+  /** The model the Observer and Reflector run on; the session's own by default. A cheap, fast one is best. */
+  model?: MemoryModel;
+  /** Context size, in tokens, below which a thread isn't worth observing. */
+  minTokens?: number;
+  /**
+   * Share of the model's context window the observation log may take before the Reflector rewrites it shorter. Without
+   * a known context window, the log is never reflected.
+   */
+  reflectAtShare?: number;
+  /** Most characters of the previous turn kept verbatim after a resume; a bigger turn is condensed too. */
+  maxKeptChars?: number;
+  /** How long after the last model call the prompt cache is taken to have expired. */
+  cacheTtlMs?: number;
+}
+
+/**
+ * Every provider is taken to cache the prompt, and to keep it 5 minutes after the last call: one rule for all of them,
+ * rather than per-provider figures that change with the model and over time.
+ */
+const MEMORY_DEFAULTS = {
+  minTokens: 30_000,
+  reflectAtShare: 0.6,
+  maxKeptChars: 40_000,
+  cacheTtlMs: 5 * 60_000,
+} satisfies Omit<MemoryOptions, "model">;
+
+type MemorySettings = typeof MEMORY_DEFAULTS & { model: MemoryModel };
 
 /** Cap on tool output copied into events, so large reads don't flood clients. */
 const MAX_EVENT_OUTPUT = 50_000;
@@ -83,6 +130,13 @@ export interface SessionOptions {
    * sessions with extra tools (the main agent's), off for subagents.
    */
   watchWorkspace?: boolean;
+  /**
+   * Observational memory: condense long threads while their prompt cache is warm, and resume from that after the cache
+   * expires. On by default for sessions with extra tools (the main agent's), off for subagents.
+   */
+  memory?: boolean | MemoryOptions;
+  /** What the memory did and what it cost, e.g. for logging. */
+  onMemory?: (event: MemoryEvent) => void;
   /** Wraps model calls, tool runs and approval decisions, first one outermost. Subagents get the same. */
   middleware?: Middleware[];
   onEvent: (event: CoreEvent) => void;
@@ -136,6 +190,13 @@ export class Session {
   private contextWarned = 0;
   /** The workspace's git state when the last turn ended, to tell what changed before the next one. */
   private workspace: WorkspaceState | undefined;
+  /** When the last model call ended, which is when the provider's cache was last refreshed. */
+  private lastCallAt: number | undefined;
+  /** The observation being written, if any. */
+  private observing: Promise<void> | undefined;
+  private readonly historyTool = historyTool(() => this.messages);
+  /** Rokura's tool names by the names the model sees, for tools the model harness renamed. */
+  private modelNames: Record<string, string> = {};
 
   constructor({ id, history, firstSeq, ...opts }: SessionOptions) {
     this.id = id ?? randomUUID();
@@ -196,6 +257,11 @@ export class Session {
    */
   reloadTools(): void {
     this.toolsStale = true;
+  }
+
+  /** Resolves once the observation being written, if any, is done; for hosts and tests that need it settled. */
+  async settled(): Promise<void> {
+    await this.observing;
   }
 
   /** Stops listening to tool providers. The session can still run; it just won't hear about changes. */
@@ -290,6 +356,7 @@ export class Session {
         durationMs: result.durationMs,
         ...(withdrawn ? { withdrawn } : {}),
       });
+      if (status === "completed") this.observe();
       return result;
     };
 
@@ -305,7 +372,9 @@ export class Session {
 
     try {
       const inputs = this.opts.modelInputs ?? { image: true, pdf: false };
-      this.messages.push({ role: "user", content: read ? await userContent(text, attachments, read, inputs) : text });
+      const content = read ? await userContent(text, attachments, read, inputs) : text;
+      // Dated, so observations can say when things happened.
+      this.messages.push(withTime({ role: ROLE.user, content }, startedAt));
       this.checkpoint();
       if (!this.systemPrompt || this.toolsStale) {
         this.toolsStale = false;
@@ -313,11 +382,14 @@ export class Session {
         this.extra = await (this.opts.loadTools?.() ?? NO_PROVIDER);
         this.unwatch = this.extra.onChange?.(() => this.reloadTools());
         this.tools = assembleTools(this.extra, this.opts.tools ?? builtinTools, Boolean(this.opts.loadTools));
+        // Always offered when memory is on, so the tool list doesn't change (and break the cache) on a resume.
+        if (this.memory) this.tools = { ...this.tools, read_history: this.historyTool };
         this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
           catalog: Boolean(this.opts.loadTools),
         });
       }
-      const context = await this.addContext(turnStart);
+      const resumed = await this.resume(turnStart);
+      const context = await this.addContext(turnStart, resumed);
       const prompt = promptSizes(this.systemPrompt, context);
       const toolParts = toolSizes(this.tools);
       this.promptSizes = {
@@ -351,7 +423,7 @@ export class Session {
         // shape (a user message here would read as a new turn).
         const notes = [...this.contextNotes(), ...this.stepNotes(step)];
         if (notes.length) appendToResults(pending, renderNotes(notes));
-        this.messages.push({ role: "tool", content: pending.splice(0) });
+        this.messages.push({ role: ROLE.tool, content: pending.splice(0) });
         this.checkpoint();
         await this.takeSteers();
       }
@@ -366,7 +438,7 @@ export class Session {
         return finish("cancelled", undefined, true);
       }
       // Keep the results already in, and tell the model what happened to the rest.
-      if (pending.length) this.messages.push({ role: "tool", content: pending.splice(0) });
+      if (pending.length) this.messages.push({ role: ROLE.tool, content: pending.splice(0) });
       this.closeCalls(() => (abort.signal.aborted ? "cancelled" : "interrupted"));
       this.checkpoint();
       return abort.signal.aborted ? finish("cancelled") : finish("failed", errorMessage(err));
@@ -382,8 +454,9 @@ export class Session {
    * The message keeps what it told the model, so a session resumed later knows what's already been said. Returns the
    * context as it stands.
    */
-  private async addContext(index: number): Promise<ContextSection[]> {
-    const before = announcedContext(this.messages.slice(0, index));
+  private async addContext(index: number, fresh = false): Promise<ContextSection[]> {
+    // After a resume, the model no longer sees where it was first told, so it's told everything again.
+    const before = fresh ? undefined : announcedContext(this.messages.slice(0, index));
     const notes = before ? [...(await this.workspaceNotes()), ...this.contextNotes()] : [];
     const sections = await buildContext(
       {
@@ -396,11 +469,11 @@ export class Session {
     );
     const block = before ? renderReminder(before, sections, notes) : renderContext(sections);
     const message = this.messages[index];
-    if (!block || message?.role !== "user") return sections;
+    if (!block || message?.role !== ROLE.user) return sections;
     const content =
-      typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
+      typeof message.content === "string" ? [{ type: PART.text, text: message.content }] : message.content;
     this.messages[index] = withContextState(
-      { ...message, content: [{ type: "text", text: block }, ...content] },
+      { ...message, content: [{ type: PART.text, text: block }, ...content] },
       stateOf(sections),
     );
     this.checkpointed = Math.min(this.checkpointed, index);
@@ -465,33 +538,130 @@ export class Session {
         text,
         ...(attachments.length ? { attachments } : {}),
       });
-      this.messages.push({ role: "user", content, providerOptions: STEERED });
+      this.messages.push(withTime({ role: ROLE.user, content, providerOptions: STEERED }, Date.now()));
     }
     this.checkpoint();
     return true;
   }
 
-  /** One model call. Streams text to the client and returns the tool calls the model made. */
-  private async modelStep(signal: AbortSignal, usage: Usage, step: number): Promise<PendingCall[]> {
-    const harness = this.opts.modelHarness ?? baseModelHarness;
+  private get harness(): ModelHarness {
+    return this.opts.modelHarness ?? baseModelHarness;
+  }
+
+  /** The memory settings, or undefined when it's off. */
+  private get memory(): MemorySettings | undefined {
+    const opt = this.opts.memory ?? Boolean(this.opts.loadTools);
+    if (opt === false) return undefined;
+    const own = { model: this.opts.model, providerOptions: this.opts.providerOptions };
+    return { ...MEMORY_DEFAULTS, model: own, ...(opt === true ? {} : opt) };
+  }
+
+  /**
+   * The request for a model call: the system prompt (in a message, so the harness can give it its own cache point), the
+   * conversation as the model sees it, and the tools.
+   */
+  private async request(step: number) {
+    const harness = this.harness;
     const call: CallInfo = {
       sessionId: this.id,
       cacheKey: this.opts.cacheKey ?? this.id,
       step,
       ...(this.opts.contextWindow ? { contextWindow: this.opts.contextWindow } : {}),
+      ...(this.lastCallAt !== undefined ? { idleMs: Date.now() - this.lastCallAt } : {}),
     };
+    const view = modelView(this.messages);
     const messages = this.opts.readAttachment
-      ? await resolveAttachments(this.messages, this.opts.readAttachment)
-      : this.messages;
+      ? await resolveAttachments([...view], this.opts.readAttachment)
+      : [...view];
     const { tools, names } = harness.tools(modelToolSet(this.tools), call);
-    const result = streamText({
-      model: this.opts.model,
-      providerOptions: harness.request({ ...this.opts.providerOptions }, call),
-      system: harness.system(this.systemPrompt ?? "", call),
-      messages: harness.messages(messages, call),
-      tools,
-      abortSignal: signal,
+    this.modelNames = names;
+    const system = harness.systemMessage(
+      { role: ROLE.system, content: harness.system(this.systemPrompt ?? "", call) },
+      call,
+    );
+    return {
+      names,
+      params: {
+        model: this.opts.model,
+        providerOptions: harness.request({ ...this.opts.providerOptions }, call),
+        system,
+        messages: harness.messages(messages, call),
+        tools,
+      },
+    };
+  }
+
+  /**
+   * Starts the turn at `turnStart` from the newest observation instead of the whole history, when the cache has expired
+   * since the last model call, so sending the history again would mean caching all of it again. The last call is this
+   * session's, or after a restart the one the observation recorded. Returns whether it did.
+   */
+  private async resume(turnStart: number): Promise<boolean> {
+    const memory = this.memory;
+    if (!memory) return false;
+    const found = latestObservation(this.messages.slice(0, turnStart));
+    if (!found) return false;
+    const idleMs = Date.now() - Math.max(this.lastCallAt ?? 0, found.observation.at);
+    if (idleMs <= memory.cacheTtlMs) return false;
+    const from = resumeFrom(this.messages, turnStart, found.observation.covers, memory.maxKeptChars);
+    if (from === undefined) return false;
+    const changed = await changedFiles(this.opts.sandbox, found.observation.files).catch(() => []);
+    this.messages[turnStart] = withResume(this.messages[turnStart]!, { from, observation: found.index, changed });
+    this.checkpointed = Math.min(this.checkpointed, turnStart);
+    this.checkpoint();
+    this.opts.onMemory?.({ type: MEMORY_EVENT.resumed, from, observation: found.index, idleMs, changed });
+    return true;
+  }
+
+  /**
+   * After a turn on a long thread, has the Observer add what happened since the last observation to the log, and the
+   * Reflector condense it if it grew too big. In the background; the next turn can start meanwhile.
+   */
+  private observe(): void {
+    const memory = this.memory;
+    if (!memory || this.observing) return;
+    // Only worth it for a history big enough to condense.
+    if (this.contextTokens < memory.minTokens) return;
+    const covers = this.messages.length;
+    if (latestObservation(this.messages)?.observation.covers === covers) return;
+    this.observing = this.writeObservation(memory, covers)
+      .catch((err) => this.opts.onMemory?.({ type: MEMORY_EVENT.failed, error: errorMessage(err) }))
+      .finally(() => {
+        this.observing = undefined;
+      });
+  }
+
+  private async writeObservation(memory: MemorySettings, covers: number): Promise<void> {
+    const last = this.messages[covers - 1];
+    if (!last) return;
+    // The turn's last call, which the cache's age counts from; the Observer's own calls don't refresh it.
+    const lastCallAt = this.lastCallAt ?? Date.now();
+    const previous = latestObservation(this.messages.slice(0, covers))?.observation;
+    const result = await observe({
+      memory: memory.model,
+      previous,
+      messages: this.messages.slice(previous?.covers ?? 0, covers),
+      ...(this.opts.contextWindow && {
+        reflectAboveTokens: Math.floor(this.opts.contextWindow * memory.reflectAtShare),
+      }),
+      signal: AbortSignal.timeout(300_000),
     });
+    const touched = touchedFiles(this.messages.slice(0, covers), (name) => this.toolByModelName(name));
+    const files = await hashFiles(this.opts.sandbox, touched);
+    // The turn it covers was taken back meanwhile.
+    if (this.messages[covers - 1] !== last) return;
+    const { reflected, usage, ...memoryState } = result;
+    this.messages[covers - 1] = withObservation(last, { ...memoryState, covers, at: lastCallAt, files });
+    this.checkpointed = Math.min(this.checkpointed, covers - 1);
+    // A running turn's next checkpoint covers it, with that turn's pending results.
+    if (!this.running) this.checkpoint();
+    this.opts.onMemory?.({ type: MEMORY_EVENT.observed, covers, tokens: memoryState.tokens, reflected, usage });
+  }
+
+  /** One model call. Streams text to the client and returns the tool calls the model made. */
+  private async modelStep(signal: AbortSignal, usage: Usage, step: number): Promise<PendingCall[]> {
+    const { params, names } = await this.request(step);
+    const result = streamText({ ...params, abortSignal: signal });
 
     const calls: PendingCall[] = [];
     let streamError: unknown;
@@ -500,7 +670,7 @@ export class Session {
         case "text-delta":
           this.emit({ type: "assistant.delta", text: part.text });
           break;
-        case "tool-call":
+        case PART.toolCall:
           calls.push({
             toolCallId: part.toolCallId,
             toolName: names[part.toolName] ?? part.toolName,
@@ -514,6 +684,7 @@ export class Session {
           const output = part.totalUsage.outputTokens ?? 0;
           usage.inputTokens += input;
           usage.outputTokens += output;
+          this.lastCallAt = Date.now();
           // Each call resends the whole conversation, so this call's input plus its reply is the context size.
           if (input > 0) {
             this.contextTokens = input + output;
@@ -545,7 +716,7 @@ export class Session {
     // The SDK already answers some invalid calls itself; don't answer those twice.
     const answered = new Set(
       responseMessages.flatMap((m) =>
-        m.role === "tool" ? m.content.flatMap((p) => (p.type === "tool-result" ? [p.toolCallId] : [])) : [],
+        m.role === ROLE.tool ? m.content.flatMap((p) => (p.type === PART.toolResult ? [p.toolCallId] : [])) : [],
       ),
     );
     return calls.filter((c) => !answered.has(c.toolCallId));
@@ -582,6 +753,12 @@ export class Session {
     }
   }
 
+  /** A tool by the name the model called it by, which the history keeps. */
+  private toolByModelName(name: string): Tool | undefined {
+    const own = this.modelNames[name] ?? name;
+    return Object.hasOwn(this.tools, own) ? this.tools[own] : undefined;
+  }
+
   private concurrent(call: PendingCall): boolean {
     const def = Object.hasOwn(this.tools, call.toolName) ? this.tools[call.toolName] : undefined;
     return Boolean(def?.concurrent && !call.error);
@@ -590,7 +767,7 @@ export class Session {
   private async runTool(call: PendingCall, signal: AbortSignal, usage: Usage): Promise<ToolResultPart> {
     const { toolCallId, toolName } = call;
     const reply = (output: ToolResultPart["output"]): ToolResultPart => ({
-      type: "tool-result",
+      type: PART.toolResult,
       toolCallId,
       // History keeps the model's name, so its calls and results match on the next request.
       toolName: call.modelToolName ?? toolName,
@@ -600,7 +777,7 @@ export class Session {
       const output =
         r.output.length > MAX_EVENT_OUTPUT ? `${r.output.slice(0, MAX_EVENT_OUTPUT)}\n[truncated]` : r.output;
       this.emit({ type: "tool.finished", callId: toolCallId, ok: r.ok, summary: r.summary, output });
-      return reply({ type: "text", value: r.output });
+      return reply({ type: OUTPUT.text, value: r.output });
     };
 
     const def = Object.hasOwn(this.tools, toolName) ? this.tools[toolName] : undefined;
@@ -644,7 +821,7 @@ export class Session {
       if (gate?.decision === "deny") {
         this.emit({ type: "tool.finished", callId: toolCallId, ok: false, summary: "Blocked by read-only policy" });
         return reply({
-          type: "execution-denied",
+          type: OUTPUT.executionDenied,
           reason: `The "${this.opts.policy}" approval policy does not allow this action.`,
         });
       }
@@ -653,7 +830,7 @@ export class Session {
         if (!decision.approved) {
           this.emit({ type: "tool.finished", callId: toolCallId, ok: false, summary: "Rejected by user" });
           const note = decision.note ? ` User's note: ${decision.note}` : "";
-          return reply({ type: "execution-denied", reason: `The user rejected this action.${note}` });
+          return reply({ type: OUTPUT.executionDenied, reason: `The user rejected this action.${note}` });
         }
         ctx.approved = decision.action;
       }
@@ -711,11 +888,11 @@ function appendToResults(results: ToolResultPart[], text: string): void {
   for (let i = results.length - 1; i >= 0; i--) {
     const part = results[i]!;
     const out = part.output;
-    if (out.type === "text") {
+    if (out.type === OUTPUT.text) {
       results[i] = { ...part, output: { ...out, value: `${out.value}\n\n${text}` } };
       return;
     }
-    if (out.type === "execution-denied") {
+    if (out.type === OUTPUT.executionDenied) {
       results[i] = { ...part, output: { ...out, reason: `${out.reason ?? ""}\n\n${text}` } };
       return;
     }

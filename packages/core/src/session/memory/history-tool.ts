@@ -1,0 +1,82 @@
+import type { ModelMessage } from "ai";
+import { z } from "zod";
+import { clip, defineTool, fail, ok, type Tool, type ToolResult, toolFromDef } from "../../tools/define-tool.ts";
+import { turnStarts } from "./marks.ts";
+import { renderMessage, renderPart } from "./transcript.ts";
+
+const MAX_OUTPUT = 30_000;
+const MAX_MATCHES = 50;
+
+/** `read_history`: the thread's whole history, for details the observations left out. */
+export function historyTool(history: () => readonly ModelMessage[]): Tool {
+  return toolFromDef(
+    defineTool({
+      description:
+        "Read this thread's earlier conversation in full, for details your observations of earlier turns left out. " +
+        "Give one of: turn (1-based) for a whole turn, toolCallId for one tool call and its result, or search " +
+        "(a regular expression) to find the turns that mention something.",
+      concurrent: true,
+      schema: z.object({
+        turn: z.number().int().min(1).optional(),
+        toolCallId: z.string().optional(),
+        search: z.string().optional(),
+      }),
+      async run({ turn, toolCallId, search }) {
+        const messages = history();
+        if (turn !== undefined) return readTurn(messages, turn);
+        if (toolCallId) return readToolCall(messages, toolCallId);
+        if (search) return searchHistory(messages, search);
+        return fail("Give turn, toolCallId or search.");
+      },
+    }),
+  );
+}
+
+function readTurn(messages: readonly ModelMessage[], turn: number): ToolResult {
+  const starts = turnStarts(messages);
+  const start = starts[turn - 1];
+  if (start === undefined) return fail(`There are ${starts.length} turns.`);
+  const end = starts[turn] ?? messages.length;
+  const text = messages
+    .slice(start, end)
+    .map((m) => `[${m.role}]\n${renderMessage(m)}`)
+    .join("\n\n");
+  return ok(clip(text, MAX_OUTPUT), `Read turn ${turn}`);
+}
+
+function readToolCall(messages: readonly ModelMessage[], toolCallId: string): ToolResult {
+  const turnOf = turnFinder(messages);
+  const found = messages.flatMap((m, i) => {
+    if (typeof m.content === "string") return [];
+    const parts = (m.content as ({ type: string; toolCallId?: string } & Record<string, unknown>)[]).filter(
+      (p) => p.toolCallId === toolCallId,
+    );
+    return parts.map((p) => `(turn ${turnOf(i)}) ${renderPart(p)}`);
+  });
+  if (!found.length) return fail(`No tool call with id ${toolCallId}.`);
+  return ok(clip(found.join("\n\n"), MAX_OUTPUT), `Read tool call ${toolCallId}`);
+}
+
+function searchHistory(messages: readonly ModelMessage[], search: string): ToolResult {
+  let re: RegExp;
+  try {
+    re = new RegExp(search, "i");
+  } catch (err) {
+    return fail(`Invalid regular expression: ${(err as Error).message}`);
+  }
+  const turnOf = turnFinder(messages);
+  const hits: string[] = [];
+  messages.forEach((m, i) => {
+    for (const line of renderMessage(m).split("\n")) {
+      if (hits.length >= MAX_MATCHES) return;
+      if (re.test(line)) hits.push(`turn ${turnOf(i)}: ${clip(line, 300)}`);
+    }
+  });
+  return ok(hits.join("\n") || "No matches.", `Searched history for ${search}`);
+}
+
+/** The 1-based turn a message index belongs to. */
+function turnFinder(messages: readonly ModelMessage[]) {
+  const starts = turnStarts(messages);
+  return (index: number) => starts.filter((s) => s <= index).length;
+}
