@@ -1,4 +1,3 @@
-import { stat } from "node:fs/promises";
 import { z } from "zod";
 import { decideWrite } from "../policy/approval-policy.ts";
 import { clip, defineTool, ok } from "./define-tool.ts";
@@ -7,10 +6,7 @@ export const writeFile = defineTool({
   description: "Create a file or overwrite it entirely. Prefer edit_file for changes to existing files.",
   schema: z.object({ path: z.string(), content: z.string() }),
   async approval(input, { policy, sandbox }) {
-    const exists = await stat(sandbox.resolve(input.path)).then(
-      () => true,
-      () => false,
-    );
+    const exists = (await sandbox.stat(sandbox.resolve(input.path))) !== undefined;
     const preview = `${exists ? "Overwrite" : "Create"} (${input.content.split("\n").length} lines)\n\n${clip(input.content, 1500)}`;
     return { decision: decideWrite(policy), action: { kind: "write", path: input.path, preview } };
   },

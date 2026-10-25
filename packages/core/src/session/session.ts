@@ -405,13 +405,13 @@ export class Session {
 
   private async snapshotWorkspace(): Promise<void> {
     if (!this.watching) return;
-    this.workspace = await workspaceState(this.opts.sandbox.mounts).catch(() => undefined);
+    this.workspace = await workspaceState(this.opts.sandbox).catch(() => undefined);
   }
 
   /** What changed in the workspace since the last turn ended, while the agent wasn't working. */
   private async workspaceNotes(): Promise<string[]> {
     if (!this.watching || !this.workspace) return [];
-    const now = await workspaceState(this.opts.sandbox.mounts).catch(() => undefined);
+    const now = await workspaceState(this.opts.sandbox).catch(() => undefined);
     const note = now && describeChanges(this.workspace, now, this.opts.sandbox.mounts.length > 1);
     return note ? [note] : [];
   }

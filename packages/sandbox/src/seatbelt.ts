@@ -10,12 +10,7 @@ export function seatbeltAvailable(): boolean {
 }
 
 /** Arguments for `sandbox-exec` that run `shell -c command` under a write-limited profile. */
-export function seatbeltArgs(
-  shell: string,
-  command: string,
-  mounts: readonly Mount[],
-  network: NetworkMode,
-): string[] {
+export function seatbeltArgs(shell: string, command: string, mounts: readonly Mount[], network: NetworkMode): string[] {
   return ["-p", seatbeltProfile(mounts, network), shell, "-c", command];
 }
 

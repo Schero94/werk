@@ -1,11 +1,7 @@
-import { execFile } from "node:child_process";
 import path from "node:path";
-import { promisify } from "node:util";
 import { z } from "zod";
 import { defineTool, fail, ok } from "./define-tool.ts";
 import { isToolOutput, spillLargeOutput } from "./tool-output.ts";
-
-const execFileAsync = promisify(execFile);
 
 export const search = defineTool({
   description:
@@ -41,25 +37,22 @@ export const search = defineTool({
           name: mount.name,
         }));
     for (const { cwd, target, name } of targets) {
+      let r: Awaited<ReturnType<typeof sandbox.run>>;
       try {
-        const r = await execFileAsync("rg", [...args, "-e", pattern, target], {
-          cwd,
-          signal,
-          maxBuffer: 16 * 1024 * 1024,
-        });
-        stdout += multi && name ? r.stdout.replace(/^(?:\.\/)?(?=.)/gm, `${name}/`) : r.stdout;
+        r = await sandbox.run("rg", [...args, "-e", pattern, target], { cwd, signal });
       } catch (err) {
         const e = err as { code?: unknown; stderr?: string };
-        // rg exits 1 when nothing matches.
-        if (e.code === 1) continue;
         if (e.code === "ENOENT") return fail("ripgrep (rg) is not installed");
-        // ripgrep ran but reported a problem, such as a missing path: that's the search's result, not a failed call.
-        if (typeof e.code === "number") {
-          const message = e.stderr?.trim() || `ripgrep exited with code ${e.code}`;
-          return ok(`Error: ${message}`, message);
-        }
         return fail(e.stderr?.trim() || String(err));
       }
+      // rg exits 1 when nothing matches.
+      if (r.exitCode === 1) continue;
+      // ripgrep ran but reported a problem, such as a missing path: that's the search's result, not a failed call.
+      if (r.exitCode !== 0) {
+        const message = r.stderr.trim() || `ripgrep exited with code ${r.exitCode}`;
+        return ok(`Error: ${message}`, message);
+      }
+      stdout += multi && name ? r.stdout.replace(/^(?:\.\/)?(?=.)/gm, `${name}/`) : r.stdout;
     }
     if (!stdout) return ok("(no matches)", `No matches for /${pattern}/`);
     const count = stdout.split("\n").filter(Boolean).length;

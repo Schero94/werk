@@ -1,11 +1,24 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { CappedBuffer } from "./capped-buffer.ts";
 import { commandEnv } from "./env.ts";
 import { type NetworkMode, SEATBELT_BIN, seatbeltArgs, seatbeltAvailable } from "./seatbelt.ts";
-import type { ExecOptions, ExecResult, LocalSandboxOptions, Location, Mount, Sandbox } from "./types.ts";
+import type {
+  DirEntry,
+  ExecOptions,
+  ExecResult,
+  FileStat,
+  LocalSandboxOptions,
+  Location,
+  Mount,
+  Platform,
+  RunOptions,
+  RunResult,
+  Sandbox,
+} from "./types.ts";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_OUTPUT = 64 * 1024;
@@ -13,6 +26,11 @@ const DEFAULT_MAX_OUTPUT = 64 * 1024;
 export class LocalSandbox implements Sandbox {
   readonly mounts: readonly Mount[];
   readonly description: string;
+  readonly platform: Platform = {
+    os: process.platform,
+    release: os.release(),
+    shell: process.platform === "win32" ? "cmd.exe" : (process.env.SHELL ?? "/bin/sh"),
+  };
   private readonly useSeatbelt: boolean;
   private readonly network: NetworkMode;
   private readonly maxOutputBytes: number;
@@ -64,6 +82,44 @@ export class LocalSandbox implements Sandbox {
     const abs = this.resolve(workspacePath);
     await mkdir(path.dirname(abs), { recursive: true });
     await writeFile(abs, data, "utf8");
+  }
+
+  run(file: string, args: readonly string[], opts: RunOptions): Promise<RunResult> {
+    return new Promise((resolve, reject) => {
+      execFile(
+        file,
+        [...args],
+        {
+          cwd: opts.cwd,
+          signal: opts.signal,
+          timeout: opts.timeoutMs,
+          maxBuffer: opts.maxBuffer ?? 16 * 1024 * 1024,
+          encoding: "utf8",
+        },
+        (err, stdout, stderr) => {
+          if (!err) return resolve({ exitCode: 0, stdout, stderr });
+          const code = (err as { code?: unknown }).code;
+          if (typeof code === "number") return resolve({ exitCode: code, stdout, stderr });
+          reject(Object.assign(err, { stderr }));
+        },
+      );
+    });
+  }
+
+  async readDir(abs: string): Promise<DirEntry[]> {
+    const entries = await readdir(abs, { withFileTypes: true });
+    return entries.map((e) => ({ name: e.name, dir: e.isDirectory() }));
+  }
+
+  async stat(abs: string): Promise<FileStat | undefined> {
+    return stat(abs).then(
+      (s) => ({ size: s.size, mtimeMs: s.mtimeMs }),
+      () => undefined,
+    );
+  }
+
+  readAbsolute(abs: string): Promise<string> {
+    return readFile(abs, "utf8");
   }
 
   private locateOne(workspacePath: string): Location {

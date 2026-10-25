@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import { z } from "zod";
 import { defineTool, ok } from "./define-tool.ts";
 import { isToolOutput } from "./tool-output.ts";
@@ -18,7 +17,7 @@ export const readFile = defineTool({
   }),
   async run({ path: p, offset = 1, limit = MAX_READ_LINES }, { sandbox }) {
     // Large tool outputs are saved outside the workspace; their notes point here to page through them.
-    const text = (await isToolOutput(p)) ? await fs.readFile(p, "utf8") : await sandbox.readFile(p);
+    const text = (await isToolOutput(p)) ? await sandbox.readAbsolute(p) : await sandbox.readFile(p);
     const lines = text.split("\n");
     const slice = lines.slice(offset - 1, offset - 1 + limit);
     const body = slice

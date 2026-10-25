@@ -1,15 +1,9 @@
-import { execFile } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import type { ApprovalPolicy } from "@rokura/protocol";
 import type { Sandbox } from "@rokura/sandbox";
 import type { ModelMessage } from "ai";
 import { catalogContext, type ToolNamespace } from "../tools/tool-catalog.ts";
 import type { PromptSection } from "./system-prompt.ts";
-
-const execFileAsync = promisify(execFile);
 
 const INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md", ".cursorrules"];
 const MAX_INSTRUCTIONS_CHARS = 20_000;
@@ -62,9 +56,9 @@ export async function buildContext(
     mounts.map(async (m) => {
       const prefix = multi ? `${m.name}/` : "";
       const [entries, instructions, status] = await Promise.all([
-        snapshots ? listTopLevel(m.path) : "",
-        readInstructions(m.path, prefix),
-        snapshots ? gitStatus(m.path) : undefined,
+        snapshots ? listTopLevel(sandbox, m.path) : "",
+        readInstructions(sandbox, m.path, prefix),
+        snapshots ? gitStatus(sandbox, m.path) : undefined,
       ]);
       return { prefix, entries, instructions, status };
     }),
@@ -80,7 +74,7 @@ export async function buildContext(
       ].join("\n")
     : `- Workspace root: ${first.path}\n- All paths are relative to the workspace root.`;
   const environment = `${workspace}
-- Platform: ${process.platform} (${os.release()}), shell commands run via ${process.platform === "win32" ? "cmd.exe" : (process.env.SHELL ?? "/bin/sh")}
+- Platform: ${sandbox.platform.os} (${sandbox.platform.release}), shell commands run via ${sandbox.platform.shell}
 - Sandbox: ${sandbox.description}
 - Approval policy: ${policy}${policy === "read-only" ? " (file writes and non-read-only commands will be rejected)" : ""}
 - Today's date: ${new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}`;
@@ -176,12 +170,12 @@ export function announcedContext(messages: readonly ModelMessage[]): ContextStat
   return undefined;
 }
 
-async function listTopLevel(root: string): Promise<string> {
-  const entries = await readdir(root, { withFileTypes: true });
+async function listTopLevel(sandbox: Sandbox, root: string): Promise<string> {
+  const entries = await sandbox.readDir(root);
   return (
     entries
       .filter((e) => e.name !== ".git" && e.name !== "node_modules")
-      .map((e) => (e.isDirectory() ? `${e.name}/` : e.name))
+      .map((e) => (e.dir ? `${e.name}/` : e.name))
       .sort()
       .slice(0, 100)
       .join("\n") || "(empty)"
@@ -192,17 +186,16 @@ async function listTopLevel(root: string): Promise<string> {
  * The folder's branch and changed files, or undefined when it isn't in a git repository. Without optional locks, so it
  * never touches the index while the user's own git commands run.
  */
-async function gitStatus(root: string): Promise<string | undefined> {
-  let stdout: string;
-  try {
-    ({ stdout } = await execFileAsync("git", ["--no-optional-locks", "status", "--porcelain=v1", "--branch"], {
+async function gitStatus(sandbox: Sandbox, root: string): Promise<string | undefined> {
+  const r = await sandbox
+    .run("git", ["--no-optional-locks", "status", "--porcelain=v1", "--branch"], {
       cwd: root,
-      timeout: GIT_TIMEOUT_MS,
+      timeoutMs: GIT_TIMEOUT_MS,
       maxBuffer: 4 * 1024 * 1024,
-    }));
-  } catch {
-    return undefined;
-  }
+    })
+    .catch(() => undefined);
+  if (!r || r.exitCode !== 0) return undefined;
+  const stdout = r.stdout;
   const [branch = "", ...changes] = stdout.split("\n").filter(Boolean);
   const head = branch.replace(/^## /, "Branch: ");
   if (changes.length === 0) return `${head}\nNo uncommitted changes.`;
@@ -211,11 +204,11 @@ async function gitStatus(root: string): Promise<string | undefined> {
   return [head, ...shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n");
 }
 
-async function readInstructions(root: string, prefix: string): Promise<string> {
+async function readInstructions(sandbox: Sandbox, root: string, prefix: string): Promise<string> {
   const parts: string[] = [];
   for (const name of INSTRUCTION_FILES) {
     try {
-      const text = await readFile(path.join(root, name), "utf8");
+      const text = await sandbox.readAbsolute(path.join(root, name));
       parts.push(`## ${prefix}${name}\n${text.trim()}`);
     } catch {}
   }

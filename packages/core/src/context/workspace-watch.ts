@@ -1,10 +1,5 @@
-import { execFile } from "node:child_process";
-import { stat } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
-import type { Mount } from "@rokura/sandbox";
-
-const execFileAsync = promisify(execFile);
+import type { Sandbox } from "@rokura/sandbox";
 
 const GIT_TIMEOUT_MS = 3_000;
 /** Changed files tracked per folder; a tree with more is too busy to report file by file. */
@@ -22,11 +17,11 @@ interface FolderState {
 export type WorkspaceState = Map<string, FolderState>;
 
 /** The git state of each folder that's in a repository. Cheap enough to take at the end of every turn. */
-export async function workspaceState(mounts: readonly Mount[]): Promise<WorkspaceState> {
+export async function workspaceState(sandbox: Sandbox): Promise<WorkspaceState> {
   const state: WorkspaceState = new Map();
   await Promise.all(
-    mounts.map(async (m) => {
-      const folder = await folderState(m.path);
+    sandbox.mounts.map(async (m) => {
+      const folder = await folderState(sandbox, m.path);
       if (folder) state.set(m.name, folder);
     }),
   );
@@ -69,9 +64,17 @@ export function describeChanges(before: WorkspaceState, after: WorkspaceState, m
   ].join("\n");
 }
 
-async function folderState(dir: string): Promise<FolderState | undefined> {
-  const git = (args: string[]) =>
-    execFileAsync("git", ["--no-optional-locks", ...args], { cwd: dir, timeout: GIT_TIMEOUT_MS, maxBuffer: 8 << 20 });
+async function folderState(sandbox: Sandbox, dir: string): Promise<FolderState | undefined> {
+  // Rejects on a non-zero exit, like a failed lookup, so callers can treat both the same.
+  const git = async (args: string[]) => {
+    const r = await sandbox.run("git", ["--no-optional-locks", ...args], {
+      cwd: dir,
+      timeoutMs: GIT_TIMEOUT_MS,
+      maxBuffer: 8 << 20,
+    });
+    if (r.exitCode !== 0) throw new Error(r.stderr.trim() || `git exited with code ${r.exitCode}`);
+    return r;
+  };
   let top: string;
   let status: string;
   try {
@@ -102,10 +105,8 @@ async function folderState(dir: string): Promise<FolderState | undefined> {
     entries.map(async ({ code, file }) => {
       const abs = path.join(top, file);
       const rel = path.relative(dir, abs).split(path.sep).join("/");
-      const sig = await stat(abs).then(
-        (s) => `${code}:${s.size}:${s.mtimeMs}`,
-        () => `${code}:gone`,
-      );
+      const s = await sandbox.stat(abs);
+      const sig = s ? `${code}:${s.size}:${s.mtimeMs}` : `${code}:gone`;
       files.set(rel, sig);
     }),
   );
