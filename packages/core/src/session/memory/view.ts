@@ -43,21 +43,10 @@ function renderMemory(observation: Observation, resume: Resume): string {
 }
 
 /**
- * Where a resume starts sending the history verbatim: the previous turn, so the agent keeps the exchange it's most
- * likely to build on, unless that turn alone is too big to be worth keeping; then the current one. Never past what
- * the observation covers. Undefined when that leaves nothing to condense.
+ * Where a resume starts sending the history verbatim: right where the observation ends, so what it covers is sent
+ * once, as observations, and only what came after it as messages. Undefined when that leaves nothing to condense.
  */
-export function resumeFrom(
-  messages: readonly ModelMessage[],
-  turnStart: number,
-  covers: number,
-  maxKeptChars: number,
-): number | undefined {
-  const starts = turnStarts(messages).filter((i) => i <= Math.min(turnStart, covers));
-  const previous = starts.filter((i) => i < turnStart).at(-1);
-  const keepPrevious =
-    previous !== undefined && JSON.stringify(messages.slice(previous, turnStart)).length <= maxKeptChars;
-  const from = keepPrevious ? previous : starts.at(-1);
-  if (!from || messages[from]?.role !== ROLE.user) return undefined;
-  return from;
+export function resumeFrom(messages: readonly ModelMessage[], covers: number): number | undefined {
+  if (covers <= 0 || !turnStarts(messages).includes(covers) || messages[covers]?.role !== ROLE.user) return undefined;
+  return covers;
 }

@@ -47,7 +47,10 @@ same tools without pnpm from `apps/desktop`: `node --import tsx <script>`, `npx 
 workspace code by relative path (`../../../../packages/core/src/index.ts`, and zod from
 `packages/core/node_modules/zod/index.js`) rather than by package name. For the context page, see
 `.rokura/previews/9c284c11-e6d8-4150-a8de-3d5e4c6ad044/context-page/make-fixture.ts`, which builds a fixture from a
-saved thread with the real system prompt and tools.
+saved thread with the real system prompt and tools. For observational memory (observations, reflection, a resumed
+turn), `.rokura/previews/03ff546c-c45a-4ef3-bc06-b211f0af88b3/memory-context/make-fixture.ts` runs a real Session on
+mock models so the history carries real memory marks; agent sessions in fixture scripts need `policy: "yolo"`, or a
+write waits forever for approval.
 
 Notes: the preview has no network, so remote images (avatars) fall back to initials. Bare imports in the preview's
 own files resolve from the renderer's dependencies through the config's `resolve-from-desktop` plugin.

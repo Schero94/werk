@@ -11,6 +11,8 @@ import { commandInput, EditDiff, editStrings, FileExcerpt, multiEditStrings } fr
 import { stepCost, usd } from "@/lib/cost";
 import { cn } from "@/lib/utils";
 import { type Activity, activityOf, type Block, parseBlock, splitResult } from "./context-model";
+import { type MemoryView, type TurnMemory, turnMemory } from "./memory-model";
+import { MEMORY_COLOR, ObservationsBlock, ObserverCard, ResumeBanner } from "./memory-view";
 import { approx, Collapsible, compact, json, Pill, tokens, useOpened } from "./parts";
 import { noteTopic, ReminderView, ToldPanel } from "./told-panel";
 import { ToolsPanel } from "./tools-panel";
@@ -61,6 +63,11 @@ export function ContextPage({
   const turns = useMemo(() => (context ? turnsOf(context.messages) : []), [context]);
   const activity = useMemo(() => (context ? activityOf(context.messages, turns) : []), [context, turns]);
   const turnIndex = turn ? turns.findIndex((t) => t.user === turn.user) : -1;
+  const memory = useMemo<TurnMemory>(() => {
+    if (!context || !turn) return { previousTokens: 0 };
+    const end = turns[turnIndex + 1]?.user ?? context.messages.length;
+    return turnMemory(context.messages, turn, end);
+  }, [context, turn, turns, turnIndex]);
 
   return (
     <Page wide>
@@ -92,6 +99,12 @@ export function ContextPage({
                   </TabsList>
                   <TabsContent value="steps" className="pt-2">
                     <div className="flex flex-col gap-3">
+                      {memory.view?.startedHere && (
+                        <ResumeBanner
+                          view={memory.view}
+                          replacedTokens={tokens(sizes!.before[memory.view.resume.from]!)}
+                        />
+                      )}
                       <PrefixLine context={context} onOpen={setTab} />
                       {turn.steps.length === 0 && (
                         <p className="type-small text-muted-ink">The agent hasn't answered this message yet.</p>
@@ -105,8 +118,12 @@ export function ContextPage({
                           turnStart={turn.user}
                           context={context}
                           usage={usage?.[i] ?? null}
+                          memory={memory.view}
                         />
                       ))}
+                      {memory.observed && (
+                        <ObserverCard observation={memory.observed} previousTokens={memory.previousTokens} />
+                      )}
                     </div>
                   </TabsContent>
                   <TabsContent value="context" className="pt-2">
@@ -148,6 +165,7 @@ function PrefixLine({ context, onOpen }: { context: ThreadContext; onOpen: (tab:
 const BAR = [
   { key: "system", label: "System prompt", color: "bg-[#8d8d8d]" },
   { key: "tools", label: "Tools", color: "bg-[#7a4ea3]" },
+  { key: "memory", label: "Observations", color: MEMORY_COLOR },
   { key: "history", label: "Earlier messages", color: "bg-[#cbb6ff]" },
   { key: "fresh", label: "New in this step", color: "bg-[#3d86d9]" },
 ] as const;
@@ -204,6 +222,7 @@ function StepView({
   turnStart,
   context,
   usage,
+  memory,
 }: {
   number: number;
   step: Step;
@@ -213,11 +232,15 @@ function StepView({
   turnStart: number;
   context: ThreadContext;
   usage: StepUsage | null;
+  /** The observations the conversation started with, in place of the messages before `memory.resume.from`. */
+  memory: MemoryView | undefined;
 }) {
   const reply = context.messages[step.reply];
   // What this call added on top of the one before: the user message for the first step, tool results after that.
   const freshFrom = previous ? previous.reply + 1 : turnStart;
-  const history = context.messages.slice(0, freshFrom);
+  // After a resume, the model saw observations, then the messages from where the resume started.
+  const historyFrom = memory?.resume.from ?? 0;
+  const history = context.messages.slice(historyFrom, freshFrom);
   const fresh = context.messages.slice(freshFrom, step.reply);
   const chars = useContext(SizesContext);
   const [opened, onToggle] = useOpened();
@@ -226,10 +249,11 @@ function StepView({
   const sizes = {
     system: tokens(chars.system),
     tools: tokens(chars.tools),
-    history: tokens(chars.before[freshFrom]!),
+    memory: memory?.observation.tokens ?? 0,
+    history: tokens(chars.before[freshFrom]! - chars.before[historyFrom]!),
     fresh: tokens(chars.before[step.reply]! - chars.before[freshFrom]!),
   };
-  const total = sizes.system + sizes.tools + sizes.history + sizes.fresh;
+  const total = sizes.system + sizes.tools + sizes.memory + sizes.history + sizes.fresh;
   const calls = reply && typeof reply.content !== "string" ? reply.content.filter((p) => p.type === "tool-call") : [];
 
   return (
@@ -242,6 +266,7 @@ function StepView({
             <span className="truncate type-caption text-muted-ink">
               {calls.length ? `called ${calls.map(callLabel).join(", ")}` : "answered"}
             </span>
+            {memory && <Pill tone="green">observations</Pill>}
             {marks.context && <Pill tone="blue">context block</Pill>}
             {marks.reminders > 0 && (
               <Pill tone="blue">{marks.reminders === 1 ? "reminder" : `${marks.reminders} reminders`}</Pill>
@@ -272,10 +297,13 @@ function StepView({
 
       {opened && (
         <div className="flex flex-col gap-2 border-hairline-soft border-t p-4">
+          {memory && <ObservationsBlock observation={memory.observation} replaced={historyFrom} />}
           {history.length > 0 && (
             <Collapsible
-              color={BAR[2].color}
-              title={previous ? "Same as the previous step" : "Earlier conversation"}
+              color={BAR[3].color}
+              title={
+                previous ? "Same as the previous step" : memory ? "Since the observations" : "Earlier conversation"
+              }
               meta={`${history.length} messages · ~${compact(sizes.history)}`}
             >
               <Messages messages={history} />
@@ -283,7 +311,7 @@ function StepView({
           )}
           <Collapsible
             open
-            color={BAR[3].color}
+            color={BAR[4].color}
             title={previous ? "New: tool results" : "New: your message"}
             meta={`${fresh.length} · ~${compact(sizes.fresh)}`}
           >

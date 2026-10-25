@@ -1,4 +1,11 @@
-import { type Checkpoint, type ExtraTools, estimateContextBreakdown, requestPreamble, Session } from "@rokura/core";
+import {
+  type Checkpoint,
+  type ExtraTools,
+  estimateContextBreakdown,
+  MEMORY_EVENT,
+  requestPreamble,
+  Session,
+} from "@rokura/core";
 import type { CoreEvent } from "@rokura/protocol";
 import type { ThreadContext, ThreadStatus } from "../shared/types";
 import { attachmentReader } from "./attachments";
@@ -113,7 +120,7 @@ export class ThreadRegistry {
       onMemory: (event) => {
         console.info(`[memory] thread ${threadId}:`, event);
         // An observation lands after its turn was saved; save it too, unless the next turn is running and will.
-        if (event.type === "memory.observed" && !this.quitting && !this.live.get(threadId)?.session?.running) {
+        if (event.type === MEMORY_EVENT.observed && !this.quitting && !this.live.get(threadId)?.session?.running) {
           this.persist(threadId);
         }
       },
@@ -213,6 +220,8 @@ export class ThreadRegistry {
       if (event.status !== "cancelled") this.deps.onTurnFinished(threadId);
       if (event.withdrawn) this.deps.onTurnWithdrawn(threadId, t.events.length === 0);
     }
+    // The memory works in the background after a turn; it doesn't make the thread busy.
+    if (event.type === "memory.updated") return;
     if (status !== t.status || event.type === "turn.started") {
       t.status = status;
       this.deps.onStatusChanged();
