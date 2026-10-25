@@ -26,20 +26,13 @@ export type StoredProject = Omit<Project, "artifacts" | "worktrees"> & {
   artifacts: StoredArtifact[];
   /** Absent in projects saved before worktrees existed. */
   worktrees?: StoredWorktree[];
-  /** The worktree whose latest commit the project folder was set to show, and that commit; see `FolderTarget`. */
-  showing?: { worktreeId: string; commit: string };
-  /** The branch the project folder was on when last looked at, or null when detached; absent until then. A change
-   * from it that the app didn't make was made outside it, and the folder's threads follow it. */
-  folderBranch?: string | null;
 };
 
 export interface ThreadMeta {
   id: string;
   projectId: string;
-  /** The worktree the thread works in; absent for the project's current branch. */
+  /** The worktree the thread works in; absent for Local, the project's own folders. */
   worktreeId?: string;
-  /** The branch the thread works on. Where that branch is checked out decides `worktreeId`; see thread-branches.ts. */
-  branch?: string;
   title: string;
   createdAt: number;
   updatedAt: number;
@@ -59,16 +52,16 @@ export interface ThreadData {
   events: CoreEvent[];
 }
 
-const VERSION = 2;
+const VERSION = 3;
 
 interface StoredWorkspace {
-  /** 1 (absent) stored `folders` on projects; 2 stores `artifacts`. */
+  /** 1 (absent) stored `folders` on projects; 2 stores `artifacts`; 3 drops the branch each thread was tied to. */
   version: number;
   projects: StoredProject[];
   threads: ThreadMeta[];
   activeProjectId: string | null;
   activeThreadId: string | null;
-  /** Where the blank thread will work, when it isn't the current branch. */
+  /** Where the blank thread will work, when it isn't Local. */
   draftWorktreeId?: string | null;
 }
 
@@ -136,7 +129,7 @@ export class WorkspaceStore {
     return this.data.activeThreadId;
   }
 
-  /** The worktree a blank thread will be created in, or null for the current branch. */
+  /** The worktree a blank thread will be created in, or null for Local. */
   get draftWorktreeId(): string | null {
     return this.data.draftWorktreeId ?? null;
   }
@@ -153,7 +146,11 @@ export class WorkspaceStore {
     return {
       ...p,
       artifacts: p.artifacts.map(toPublicArtifact),
-      worktrees: (p.worktrees ?? []).map((w) => ({ ...w, problem: worktreeProblem(w, p.artifacts) })),
+      worktrees: (p.worktrees ?? []).map((w) => ({
+        ...w,
+        name: w.name ?? w.repos[0]?.branch ?? "Worktree",
+        problem: worktreeProblem(w, p.artifacts),
+      })),
     };
   }
 
@@ -166,7 +163,7 @@ export class WorkspaceStore {
     return sandboxMounts(project.artifacts, worktree);
   }
 
-  /** Opens a project, and a thread in it or a blank one, which works in `worktreeId` (default: the current branch). */
+  /** Opens a project, and a thread in it or a blank one, which works in `worktreeId` (default: Local). */
   setActive(projectId: string | null, threadId: string | null, worktreeId: string | null = null): void {
     this.refresh();
     this.data.activeProjectId = projectId;
@@ -184,7 +181,7 @@ export class WorkspaceStore {
     this.save();
   }
 
-  /** Saves which branches a worktree's repositories now hold, after a swap. */
+  /** Saves which branches a worktree's repositories now hold, e.g. after a checkout made outside the app. */
   updateWorktreeRepos(projectId: string, worktreeId: string, repos: StoredWorktree["repos"]): void {
     this.refresh();
     const worktree = this.project(projectId)?.worktrees?.find((w) => w.id === worktreeId);
@@ -193,46 +190,29 @@ export class WorkspaceStore {
     this.save();
   }
 
-  /** Notes what the project folder is on now, and the worktree it shows, if any; see `StoredProject`. */
-  setFolderState(projectId: string, folderBranch: string | null, showing?: StoredProject["showing"]): void {
+  /** A blank name goes back to the worktree's branch. */
+  renameWorktree(projectId: string, worktreeId: string, name: string): void {
     this.refresh();
-    const project = this.project(projectId);
-    if (!project) return;
-    project.folderBranch = folderBranch;
-    if (showing) project.showing = showing;
-    else delete project.showing;
+    const worktree = this.project(projectId)?.worktrees?.find((w) => w.id === worktreeId);
+    if (!worktree) throw new Error("Worktree not found.");
+    const trimmed = name.trim();
+    if (trimmed) worktree.name = trimmed;
+    else delete worktree.name;
     this.save();
   }
 
-  /** Forgets a worktree; its threads go to the current branch. */
+  /** Forgets a worktree; its threads move to Local. */
   removeWorktree(projectId: string, worktreeId: string): void {
     this.refresh();
     const project = this.project(projectId);
     if (!project) return;
     project.worktrees = (project.worktrees ?? []).filter((w) => w.id !== worktreeId);
-    if (project.showing?.worktreeId === worktreeId) delete project.showing;
-    for (const t of this.data.threads) {
-      if (t.worktreeId !== worktreeId) continue;
-      delete t.worktreeId;
-      // The thread now works in the current folder, on whatever is checked out there.
-      delete t.branch;
-    }
+    for (const t of this.data.threads) if (t.worktreeId === worktreeId) delete t.worktreeId;
     this.checkActive();
     this.save();
   }
 
-  /** Records the branch each thread works on. */
-  setThreadBranches(branches: ReadonlyMap<string, string>): void {
-    if (branches.size === 0) return;
-    this.refresh();
-    for (const [id, branch] of branches) {
-      const t = this.thread(id);
-      if (t) t.branch = branch;
-    }
-    this.save();
-  }
-
-  /** Points threads at a worktree, or at the current branch with null. */
+  /** Points threads at a worktree, or at Local with null. */
   setThreadsWorktree(threadIds: readonly string[], worktreeId: string | null): void {
     this.refresh();
     for (const id of threadIds) {
@@ -333,7 +313,6 @@ export class WorkspaceStore {
       id,
       projectId: source.projectId,
       ...(source.worktreeId && { worktreeId: source.worktreeId }),
-      ...(source.branch && { branch: source.branch }),
       title: source.title,
       createdAt: now,
       updatedAt: now,
@@ -477,11 +456,27 @@ export class WorkspaceStore {
 
   private migrate(): void {
     this.data.projects = this.data.projects.map((p) => {
-      const legacy = p as StoredProject & { folders?: { name: string; path: string }[] };
-      const artifacts = migrateLegacyFolders(legacy);
-      if (!artifacts) return p;
-      const { folders: _, ...rest } = legacy;
-      return { ...rest, artifacts };
+      const legacy = p as StoredProject & {
+        folders?: { name: string; path: string }[];
+        showing?: unknown;
+        folderBranch?: unknown;
+      };
+      const { folders: _, showing: _s, folderBranch: _f, ...rest } = legacy;
+      const worktrees = rest.worktrees?.map((w) => {
+        // Worktrees used to record how they were made, and a branch to send the project folder back to.
+        const { origin: _o, ...kept } = w as StoredWorktree & { origin?: unknown };
+        const repos = kept.repos.map((r) => {
+          const { returnBranch: _r, ...repo } = r as typeof r & { returnBranch?: unknown };
+          return repo;
+        });
+        return { ...kept, repos };
+      });
+      return { ...rest, ...(worktrees && { worktrees }), artifacts: migrateLegacyFolders(legacy) ?? rest.artifacts };
+    });
+    // Threads used to be tied to a branch and moved between places after it; now they stay in their place.
+    this.data.threads = this.data.threads.map((t) => {
+      const { branch: _, ...rest } = t as ThreadMeta & { branch?: unknown };
+      return rest;
     });
     this.data.version = VERSION;
     this.save();

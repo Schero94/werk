@@ -185,7 +185,7 @@ export function App() {
     if (!workspace.projects.some((p) => p.id === editor.projectId)) setEditor(undefined);
   }, [workspace, editor, setEditor]);
 
-  // Tool tabs belong to the checkout the thread works in: its worktree, or the main checkout.
+  // Tool tabs belong to the place the thread works in: its worktree, or Local.
   const placeWorktreeId = session?.threadId
     ? (workspace?.threads.find((t) => t.id === session.threadId)?.worktreeId ?? null)
     : (workspace?.activeWorktreeId ?? null);

@@ -64,8 +64,8 @@ export function toPublicArtifact(a: StoredArtifact): Artifact {
   return { ...a, problem: artifactProblem(a) };
 }
 
-/** A worktree as saved; `problem` is worked out when it's read. */
-export type StoredWorktree = Omit<Worktree, "problem">;
+/** A worktree as saved; `problem` is worked out when it's read, and `name` defaults to its branch. */
+export type StoredWorktree = Omit<Worktree, "problem" | "name"> & { name?: string };
 
 const realOrSelf = (p: string) => {
   try {

@@ -8,11 +8,11 @@ import { sandboxMounts, worktreeProblem } from "../src/main/artifacts.ts";
 import { currentBranch, git, listWorktrees } from "../src/main/git.ts";
 import {
   branchStatus,
+  checkoutLocal,
   createWorktrees,
   existingBranchWorktrees,
   removeWorktrees,
   swapWorktrees,
-  switchFolder,
   syncWorktrees,
 } from "../src/main/worktrees.ts";
 
@@ -139,7 +139,7 @@ test("a worktree whose folder was deleted can still be removed, and is reported 
   const [r] = await createWorktrees([root], dir("g"), "feat");
   execFileSync("rm", ["-rf", r!.path]);
   assert.equal((await branchStatus([r!])).missing, true);
-  const stored = { id: "w", origin: "created" as const, createdAt: 0, repos: [r!] };
+  const stored = { id: "w", createdAt: 0, repos: [r!] };
   assert.match(worktreeProblem(stored, []) ?? "", /not found/);
   await removeWorktrees([r!], { deleteBranch: true, force: true });
   assert.ok(!(await listWorktrees(root)).some((w) => w.path === r!.path));
@@ -153,7 +153,7 @@ test("a thread in a worktree mounts the worktree's copy of each git folder, and 
   const plain = path.join(base, "plain");
   execFileSync("mkdir", ["-p", plain]);
   const folder = (name: string, p: string) => ({ id: name, kind: "folder" as const, name, path: p });
-  const stored = { id: "w", origin: "created" as const, createdAt: 0, repos: [r!] };
+  const stored = { id: "w", createdAt: 0, repos: [r!] };
   const mounts = sandboxMounts(
     [folder("app", root), folder("pkg", path.join(root, "pkg")), folder("plain", plain)],
     stored,
@@ -191,30 +191,31 @@ test("swapping trades the branches between the main checkout and the worktree, e
   assert.equal(back.repos[0]!.baseBranch, "main", "the branch coming back is based on the default branch again");
 });
 
-test("the project folder shows a worktree's commit without taking its branch, and its own changes wait for it", async () => {
+test("checking out in Local works like git checkout: uncommitted work comes along, and nothing is stashed", async () => {
   const { root, dir } = repo();
   sh(root, "branch", "other");
-  const [r] = await createWorktrees([root], dir("show"), "feat");
-  commit(r!.path, "f.txt", "from feat\n");
+  const [r] = await createWorktrees([root], dir("co"), "feat");
   writeFileSync(path.join(root, "wip.txt"), "main work");
 
-  await assert.rejects(switchFolder([{ root, detach: "feat" }], false), /uncommitted changes/);
-  assert.equal(await currentBranch(root), "main", "a refusal changes nothing");
-
-  await switchFolder([{ root, detach: "feat" }], true);
-  assert.equal(await currentBranch(root), null, "the folder is detached at the commit");
-  assert.equal(sh(root, "rev-parse", "HEAD"), sh(r!.path, "rev-parse", "HEAD"));
-  assert.equal(await currentBranch(r!.path), "feat", "the worktree keeps its branch");
-  assert.ok(existsSync(path.join(root, "f.txt")) && !existsSync(path.join(root, "wip.txt")));
-
-  await switchFolder([{ root, branch: "other" }], false);
+  await checkoutLocal([root], "other");
   assert.equal(await currentBranch(root), "other");
-  assert.ok(!existsSync(path.join(root, "wip.txt")), "main's changes stay stashed while the folder is elsewhere");
-
-  await switchFolder([{ root, branch: "main" }], false);
-  assert.equal(await currentBranch(root), "main");
-  assert.ok(existsSync(path.join(root, "wip.txt")), "main's changes come back with it");
+  assert.ok(existsSync(path.join(root, "wip.txt")), "the uncommitted file comes along");
   assert.equal(sh(root, "stash", "list"), "");
+
+  await assert.rejects(checkoutLocal([root], "feat"), /already (checked out|used by worktree)/);
+  assert.equal(await currentBranch(root), "other", "a branch a worktree has stays there");
+  assert.equal(await currentBranch(r!.path), "feat");
+});
+
+test("a Local checkout that clashes with uncommitted work changes nothing", async () => {
+  const { root } = repo();
+  sh(root, "checkout", "-q", "-b", "other");
+  commit(root, "a.txt", "other\n");
+  sh(root, "checkout", "-q", "main");
+  writeFileSync(path.join(root, "a.txt"), "mine\n");
+  await assert.rejects(checkoutLocal([root], "other"));
+  assert.equal(await currentBranch(root), "main");
+  assert.equal(sh(root, "status", "--porcelain"), "M a.txt");
 });
 
 test("a worktree opens on an existing local branch, or on a remote one through a new tracking branch", async () => {
@@ -255,20 +256,11 @@ test("removing a worktree that holds the default branch keeps the branch", async
   sh(root, "checkout", "-q", "-b", "feat");
   const target = dir("def");
   sh(root, "worktree", "add", "-q", target, "main");
-  await removeWorktrees([{ repoRoot: root, path: target, branch: "main", baseBranch: null, returnBranch: null }], {
+  await removeWorktrees([{ repoRoot: root, path: target, branch: "main", baseBranch: null }], {
     deleteBranch: true,
     force: false,
   });
   assert.equal(sh(root, "branch", "--list", "main"), "main");
-});
-
-test("a folder switch that fails puts the folder back as it was", async () => {
-  const { root } = repo();
-  writeFileSync(path.join(root, "wip.txt"), "main work");
-  await assert.rejects(switchFolder([{ root, branch: "missing" }], true));
-  assert.equal(await currentBranch(root), "main");
-  assert.ok(existsSync(path.join(root, "wip.txt")));
-  assert.equal(sh(root, "stash", "list"), "");
 });
 
 test("a swap that can't happen changes nothing", async () => {

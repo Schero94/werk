@@ -95,17 +95,18 @@ export interface WorktreeRepo {
   branch: string;
   /** The branch the worktree is kept up to date with and lands into, or null when it has none (e.g. it is the default branch). */
   baseBranch: string | null;
-  /** The branch the main checkout was switched to when this worktree was converted from it; null otherwise. */
-  returnBranch: string | null;
 }
 
-/** A second checkout of the project's git folders, where threads can work without touching the current branch. */
+/**
+ * A place a project's threads work in, besides Local (the project's own folders): a second checkout of its git
+ * folders that Rokura keeps. Threads belong to the place, whatever branch it has checked out.
+ */
 export interface Worktree {
   id: string;
-  /** `converted` when it was the project's current branch, `created` when it was made fresh. */
-  origin: "created" | "converted";
+  /** What the user calls it; its branch until they rename it. */
+  name: string;
   createdAt: number;
-  /** One per git repository among the project's folders; folders outside git are shared with the current branch. */
+  /** One per git repository among the project's folders; folders outside git are shared with Local. */
   repos: WorktreeRepo[];
   /** Why threads can't run in it right now, e.g. its folder was deleted. */
   problem: string | null;
@@ -129,10 +130,8 @@ export type ThreadStatus = "idle" | "running" | "waiting";
 export interface ThreadSummary {
   id: string;
   projectId: string;
-  /** The worktree the thread works in, or null for the project's current branch. */
+  /** The worktree the thread works in, or null for Local, the project's own folders. */
   worktreeId: string | null;
-  /** The branch the thread works on, once recorded. A thread whose branch isn't checked out anywhere waits for it. */
-  branch: string | null;
   title: string;
   createdAt: number;
   updatedAt: number;
@@ -149,11 +148,11 @@ export interface Workspace {
   activeProjectId: string | null;
   /** Null while a project is selected but its next thread hasn't started yet. */
   activeThreadId: string | null;
-  /** Where the blank thread will work: a worktree, or null for the current branch. Meaningless once a thread is open. */
+  /** Where the blank thread will work: a worktree, or null for Local. Meaningless once a thread is open. */
   activeWorktreeId: string | null;
 }
 
-/** How a worktree or the current branch stands: its changes, and how far it is from its base branch. */
+/** How a place (Local or a worktree) stands: its changes, and how far its branch is from its base branch. */
 export interface BranchStatus {
   /** Files with uncommitted changes, across the repositories. */
   dirty: number;
@@ -200,23 +199,15 @@ export interface ConflictState {
 export interface WorktreeStatus {
   /** False when none of the project's folders is a git repository, so worktrees aren't offered. */
   git: boolean;
-  /** The branch checked out in the project's folders now; null when detached. */
+  /** The branch Local has checked out now; null when detached. */
   branch: string | null;
   /** The repository's default branch (main or master), if it can be found. */
   defaultBranch: string | null;
+  /** Local's status, measured against the default branch. */
   current: BranchStatus;
   /** By worktree id. */
   worktrees: Record<string, BranchStatus>;
-  /** The worktree whose latest commit the project folder is showing, and how many commits it has made since; null
-   * while the folder is on a branch of its own. */
-  showing: { worktreeId: string; newCommits: number } | null;
 }
-
-/**
- * What the project folder shows: a branch checked out the usual way, or a worktree's branch at its latest commit. The
- * worktree keeps its branch; the folder only shows the commit, detached, so nothing moves between folders.
- */
-export type FolderTarget = { kind: "branch"; branch: string } | { kind: "worktree"; worktreeId: string };
 
 /** A branch a new worktree can start from, or be opened on. */
 export interface BranchChoice {
@@ -225,26 +216,25 @@ export interface BranchChoice {
   kind: "local" | "remote";
   /** When it was last committed to, in ms. */
   committedAt: number;
-  /** Why a worktree can't be opened on it, e.g. it is checked out in the project folder; null when it can. */
+  /** Why a worktree can't be opened on it, e.g. Local has it checked out; null when it can. */
   taken: string | null;
   isDefault: boolean;
 }
 
-/** A branch the project folder can be set to: one no worktree has checked out. */
-export interface FolderBranch {
+/** A local branch Local could check out. */
+export interface LocalBranch {
   name: string;
   isDefault: boolean;
+  /** The worktree that has it checked out, which keeps Local from checking it out too, by name; null when it is free. */
+  heldBy: string | null;
 }
 
 /** What a merge needs before it can go ahead; the user agrees by running it again with these turned on. */
 export interface MergeBlocked {
   /** The worktree has uncommitted changes, which would be committed first. */
   commit: boolean;
-  /** The main checkout is on another branch; this is the default branch it would be switched to. */
+  /** Local is on another branch; this is the default branch it would be switched to. */
   switchTo: string | null;
-  /** The default branch has uncommitted changes in the worktree holding it; this is that branch. They would be set
-   * aside for the merge and put back on it afterwards. */
-  setAside: string | null;
 }
 
 export interface WorktreeResult {
@@ -255,10 +245,8 @@ export interface WorktreeResult {
   warnings: string[];
   /** Files that conflict while updating; the worktree is left mid-merge for the agent or the user to resolve. */
   conflicts: string[];
-  /** The worktree that was created or converted to, if any. */
+  /** The worktree that was created, if any. */
   worktreeId: string | null;
-  /** After the project folder changed, what it showed before, to switch back to. */
-  switchBack: FolderTarget | null;
 }
 
 /** A message in the conversation as the model receives it. Content is a string or a list of typed parts. */
@@ -420,7 +408,7 @@ export interface TerminalTab {
   exited: boolean;
 }
 
-/** The tabs of one checkout: a project's main checkout (`worktreeId` null) or one of its worktrees. */
+/** The tabs of one place: a project's Local (`worktreeId` null) or one of its worktrees. */
 export interface PlaceTabs {
   projectId: string;
   worktreeId: string | null;

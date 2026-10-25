@@ -52,7 +52,7 @@ export function NewWorktreeDialog({
   onCreate,
 }: {
   projectId: string;
-  /** The project folder's branch, which a new branch starts from unless another is picked. */
+  /** Local's branch, which a new branch starts from unless another is picked. */
   current: string | null;
   onClose: () => void;
   /** Creates it; a failure is shown in the dialog, which stays open. */
@@ -126,7 +126,10 @@ export function NewWorktreeDialog({
         >
           <DialogHeader>
             <DialogTitle>New worktree</DialogTitle>
-            <DialogDescription>A separate folder with its own branch, for threads to work in.</DialogDescription>
+            <DialogDescription>
+              A separate folder Rokura keeps for threads to work in, beside Local. Your terminal and editor stay on
+              Local.
+            </DialogDescription>
           </DialogHeader>
           <div className="flex gap-1 rounded-(--radius-sm) bg-surface-card p-1">
             {segment("new", "New branch")}
@@ -158,9 +161,7 @@ export function NewWorktreeDialog({
                   searchPlaceholder="Search branches"
                 />
                 <FieldDescription>
-                  {start === current
-                    ? "The branch your project folder is on."
-                    : "The new branch starts at its latest commit."}
+                  {start === current ? "The branch Local is on." : "The new branch starts at its latest commit."}
                 </FieldDescription>
               </Field>
             </>

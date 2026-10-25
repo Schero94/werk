@@ -175,7 +175,6 @@ export class AppContext {
         .map((t) => ({
           ...t,
           worktreeId: t.worktreeId ?? null,
-          branch: t.branch ?? null,
           status: this.threads.status(t.id),
           archivedAt: t.archivedAt ?? null,
           unread: t.unread ?? false,
@@ -238,7 +237,7 @@ export class AppContext {
     this.window.push("settingsChanged", this.settings.toPublic(this.catalog));
   }
 
-  /** Opens a project, and a thread in it or a blank one, which will work in `worktreeId` (default: the current branch). */
+  /** Opens a project, and a thread in it or a blank one, which will work in `worktreeId` (default: Local). */
   activate(projectId: string | null, threadId: string | null, worktreeId: string | null = null): void {
     this.store.setActive(projectId, threadId, worktreeId);
     if (threadId && this.store.thread(threadId)?.unread) this.store.updateThread(threadId, { unread: false });

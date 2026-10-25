@@ -1,5 +1,5 @@
 import type { ThreadSummary } from "@shared/types";
-import { ArchiveIcon, GitBranchIcon } from "lucide-react";
+import { ArchiveIcon } from "lucide-react";
 import { useState } from "react";
 import { PencilIcon, SpinnerIcon } from "@/components/icons";
 import { Input } from "@/components/ui/input";
@@ -20,17 +20,11 @@ export function ThreadRow({
   active,
   onOpen,
   depth = 0,
-  branch,
-  onSwitchBranch,
 }: {
   thread: ThreadSummary;
   active: boolean;
   onOpen?: () => void;
   depth?: 0 | 1;
-  /** The branch the thread is on, when the project folder has left it: the thread is dimmed and tagged with it. */
-  branch?: string | null;
-  /** Sets the project folder back to `branch`, so the thread can continue. */
-  onSwitchBranch?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(thread.title);
@@ -77,31 +71,14 @@ export function ThreadRow({
                 void window.rokura.openThread(thread.id);
               }}
               onDoubleClick={startEditing}
-              title={branch ? `${thread.title}\nOn ${branch}, which the project folder isn't on` : thread.title}
+              title={thread.title}
             >
-              <SidebarLabel
-                className={cn(branch && "text-muted-soft", thread.unread && !active && "font-medium text-ink")}
-              >
+              <SidebarLabel className={cn(thread.unread && !active && "font-medium text-ink")}>
                 {thread.title}
               </SidebarLabel>
-              {branch && (
-                <span className="flex max-w-20 shrink-0 items-center gap-0.5 rounded-full bg-hairline-soft px-1.5 type-caption leading-4 text-muted-ink">
-                  <GitBranchIcon size={9} className="shrink-0" />
-                  <span className="truncate">{branch}</span>
-                </span>
-              )}
               <ThreadStatusMark thread={thread} />
             </SidebarRowMain>
             <SidebarRowActions>
-              {branch && onSwitchBranch && (
-                <SidebarAction
-                  onClick={onSwitchBranch}
-                  title={`Switch the project folder to ${branch}`}
-                  aria-label={`Switch the project folder to ${branch}`}
-                >
-                  <GitBranchIcon size={12} />
-                </SidebarAction>
-              )}
               <SidebarAction onClick={startEditing} title="Rename" aria-label="Rename thread">
                 <PencilIcon size={12} />
               </SidebarAction>

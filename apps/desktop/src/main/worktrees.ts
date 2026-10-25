@@ -9,8 +9,6 @@ import {
   checkout,
   currentBranch,
   defaultBranch,
-  detachAt,
-  findStash,
   git,
   headCommit,
   integrate,
@@ -28,8 +26,8 @@ import {
 } from "./git";
 
 /**
- * Worktrees: creating, swapping with the current branch, updating, landing and removing them. A branch can only be
- * checked out in one place. Every step that can fail undoes what it did, and a stash is only dropped once it has
+ * Worktrees: creating, updating, landing and removing them, and swapping one's branch with Local's. A branch can only
+ * be checked out in one place. Every step that can fail undoes what it did, and a stash is only dropped once it has
  * applied.
  */
 
@@ -126,7 +124,7 @@ async function addWorktrees(
       const path = join(dir, uniqueName(name(root), used));
       await git(root, p.args(path));
       done.push({
-        repo: { repoRoot: root, path, branch: p.branch, baseBranch: p.base, returnBranch: null },
+        repo: { repoRoot: root, path, branch: p.branch, baseBranch: p.base },
         created: p.created,
       });
     }
@@ -141,69 +139,25 @@ async function addWorktrees(
   }
 }
 
-/** What a project folder's uncommitted changes are stashed as while it is away from `branch`. */
-export const folderStash = (branch: string) => `rokura: project folder on ${branch}`;
-
-/** Where a repository's main checkout should go: a branch to check out, or a ref whose commit to show detached. */
-export type FolderMove = { root: string; branch: string } | { root: string; detach: string };
-
 /**
- * Points each repository's main checkout somewhere else, for "set the project folder's branch". Uncommitted changes stop
- * it unless `stashChanges`; then they are stashed under the branch they were on, and a branch's stash comes back when
- * the folder returns to it. Showing a worktree's commit detached leaves its branch where it is. A failure puts every
- * repository back as it was, its changes included.
+ * Checks out `branch` in each repository's main checkout (Local), as `git checkout` would: uncommitted changes come
+ * along unless they clash with it, in which case git refuses. A failure puts the repositories already switched back.
  */
-export async function switchFolder(moves: FolderMove[], stashChanges: boolean): Promise<Report> {
-  const report: Report = { warnings: [], conflicts: [] };
-  const before = await Promise.all(
-    moves.map(async (m) => ({
-      branch: await currentBranch(m.root),
-      commit: await headCommit(m.root),
-      dirty: (await changedFiles(m.root)).length > 0,
-    })),
-  );
-  // Checked for every repository first, so a refusal leaves all of them alone.
-  const dirty = moves.filter((_, i) => before[i]!.dirty).map((m) => name(m.root));
-  if (dirty.length && !stashChanges) throw new Error(`${dirty.join(", ")} has uncommitted changes. Stash them first.`);
-
-  const done: { move: FolderMove; was: (typeof before)[number]; sha: string | null }[] = [];
+export async function checkoutLocal(roots: string[], branch: string): Promise<void> {
+  // Where each one was: its branch, or the commit it was detached at.
+  const done: { root: string; was: string }[] = [];
   try {
-    for (const [i, move] of moves.entries()) {
-      const was = before[i]!;
-      const label = was.branch ? folderStash(was.branch) : `rokura: project folder at ${was.commit.slice(0, 8)}`;
-      const sha = was.dirty ? await stash(move.root, label) : null;
-      done.push({ move, was, sha });
-      if (sha && !was.branch) {
-        report.warnings.push(
-          `${name(move.root)}'s changes were made while showing a worktree, so they were kept in the stash list (git stash list).`,
-        );
-      }
-      if ("branch" in move) await git(move.root, ["checkout", move.branch, "--"]);
-      else await detachAt(move.root, move.detach);
+    for (const root of roots) {
+      const on = await currentBranch(root);
+      if (on === branch) continue;
+      const was = on ?? (await headCommit(root));
+      await git(root, ["checkout", branch, "--"]);
+      done.push({ root, was });
     }
   } catch (err) {
-    for (const { move, was, sha } of done.reverse()) {
-      await (was.branch ? git(move.root, ["checkout", was.branch, "--"]) : detachAt(move.root, was.commit)).catch(
-        () => undefined,
-      );
-      await restore(move.root, sha, "The project folder's changes", { warnings: [], conflicts: [] });
-    }
+    for (const { root, was } of done.reverse()) await git(root, ["checkout", was, "--"]).catch(() => undefined);
     throw err;
   }
-  // Back on a branch: whatever was stashed when the folder left it comes back.
-  for (const move of moves) {
-    if (!("branch" in move)) continue;
-    const sha = await findStash(move.root, folderStash(move.branch));
-    if (!sha) continue;
-    if (await stashApply(move.root, sha)) await stashDrop(move.root, sha);
-    else {
-      await undoStashApply(move.root, sha, await headCommit(move.root));
-      report.warnings.push(
-        `${move.branch}'s stashed changes in ${name(move.root)} clash with it now, so they were kept in the stash list (git stash list).`,
-      );
-    }
-  }
-  return report;
 }
 
 function uniqueName(base: string, used: Set<string>): string {
@@ -331,7 +285,7 @@ export async function mergeWorktrees(
     }
     if (here !== target && !options.switchMain) {
       switchTo = target;
-      blocked.push(`the current branch is ${here ?? "a detached HEAD"}, not ${target}`);
+      blocked.push(`Local is on ${here ?? "a detached HEAD"}, not ${target}`);
     }
     plan.push({ r, target, dirty, here });
   }
@@ -399,7 +353,7 @@ export async function mergeCurrent(
     const elsewhere = (await listWorktrees(root)).find((w) => w.branch === target);
     if (elsewhere) {
       throw new Error(
-        `${target} is checked out in another folder (${elsewhere.path}), so ${name(root)} can't switch to it. Merge from there instead.`,
+        `${target} is checked out in another folder (${elsewhere.path}), so Local can't switch to it. Swap that worktree with Local first.`,
       );
     }
     const dirty = (await changedFiles(root)).length > 0;

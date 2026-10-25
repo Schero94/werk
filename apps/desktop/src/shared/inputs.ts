@@ -114,39 +114,33 @@ export const CreateWorktreeInput = z
   .strictObject({
     /** A new branch to cut. Omitted lets Rokura pick one. */
     branch: BranchName.optional(),
-    /** The branch, local or remote, to cut it from; omitted starts from the current one. */
+    /** The branch, local or remote, to cut it from; omitted starts from the one Local is on. */
     from: ExistingBranch.optional(),
     /** An existing branch to open the worktree on instead of cutting a new one. A remote branch (`origin/x`) gets a
      * local branch of the same name that tracks it. */
     existing: ExistingBranch.optional(),
+    /** What to call it; defaults to its branch. */
+    name: z.string().trim().min(1).max(100).optional(),
   })
   .refine((i) => !i.existing || (!i.branch && !i.from), "Pick an existing branch or name a new one, not both.");
 export type CreateWorktreeInput = z.infer<typeof CreateWorktreeInput>;
 
-export const FolderTargetInput = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("branch"), branch: ExistingBranch }),
-  z.strictObject({ kind: z.literal("worktree"), worktreeId: Id }),
-]);
+/** A local branch to check out. */
+export const LocalBranchName = ExistingBranch;
 
-export const SetFolderBranchInput = z.strictObject({
-  /** Stash the folder's uncommitted changes first; without it, uncommitted changes stop the switch. */
-  stash: z.boolean(),
-});
-export type SetFolderBranchInput = z.infer<typeof SetFolderBranchInput>;
+export const WorktreeName = z.string().trim().min(1, "Give it a name.").max(100);
 
 export const MergeWorktreeInput = z.strictObject({
   /** Commit the worktree's uncommitted changes first. */
   commit: z.boolean(),
-  /** Switch the main checkout to the default branch first, if it is on another one. */
+  /** Switch Local to the default branch first, if it is on another one. */
   switchMain: z.boolean(),
 });
 export type MergeWorktreeInput = z.infer<typeof MergeWorktreeInput>;
 
 export const MergeCurrentInput = z.strictObject({
-  /** Commit the current branch's uncommitted changes first. */
+  /** Commit Local's uncommitted changes first. */
   commit: z.boolean(),
-  /** Set aside the default branch's uncommitted changes, when a worktree holds it, and put them back after the merge. */
-  setAside: z.boolean(),
 });
 export type MergeCurrentInput = z.infer<typeof MergeCurrentInput>;
 
@@ -205,8 +199,8 @@ export const PullReviewInput = z.strictObject({
 export type PullReviewInput = z.infer<typeof PullReviewInput>;
 
 export const RemoveWorktreeInput = z.strictObject({
-  /** What happens to the worktree's threads. */
-  threads: z.enum(["archive", "current"]),
+  /** What happens to the worktree's threads: archived, or moved to Local. */
+  threads: z.enum(["archive", "local"]),
   /** Remove it even with uncommitted changes. */
   force: z.boolean(),
 });

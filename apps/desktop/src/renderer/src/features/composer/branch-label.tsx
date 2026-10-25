@@ -4,7 +4,7 @@ import { BranchIcon, TerminalIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 
 /**
- * The branch the thread works on: its worktree's branch, or what the project's main checkout has checked out. With
+ * The branch the thread's place has checked out: its worktree's, or Local's (the project's own folders). With
  * `onOpenTerminal`, a button beside it opens a terminal there.
  */
 export function BranchLabel({
@@ -17,7 +17,8 @@ export function BranchLabel({
   onOpenTerminal?: () => void;
 }) {
   const projectId = project?.id;
-  const worktreeBranch = worktreeId ? project?.worktrees.find((w) => w.id === worktreeId)?.repos[0]?.branch : undefined;
+  const worktree = worktreeId ? project?.worktrees.find((w) => w.id === worktreeId) : undefined;
+  const worktreeBranch = worktree?.repos[0]?.branch;
   const [mainBranch, setMainBranch] = useState<string | null>(null);
 
   useEffect(() => {
@@ -53,7 +54,7 @@ export function BranchLabel({
     <span className="flex min-w-0 items-center gap-0.5">
       <span
         className="flex min-w-0 items-center gap-1 text-[12.5px] text-muted-ink"
-        title={worktreeId ? `Worktree on ${branch}` : `Current branch: ${branch}`}
+        title={worktree ? `Worktree ${worktree.name}, on ${branch}` : `Local, on ${branch}`}
       >
         <BranchIcon size={12} className="shrink-0" />
         <span className="truncate">{branch}</span>

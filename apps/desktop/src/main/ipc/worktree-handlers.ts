@@ -1,26 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { app, shell } from "electron";
-import type { BranchChoice, FolderTarget, WorktreeRepo, WorktreeResult, WorktreeStatus } from "../../shared/types";
+import type { BranchChoice, WorktreeRepo, WorktreeResult, WorktreeStatus } from "../../shared/types";
 import type { AppContext } from "../app-context";
 import { sandboxMounts } from "../artifacts";
-import { gitRoots, moving, reconcile, rehomeThreads } from "../branch-sync";
+import { gitRoots, moving, refreshWorktreeBranches } from "../branch-sync";
 import * as conflicts from "../conflicts";
 import {
-  aheadBehind,
   allBranches,
   branchExists,
   changedFiles,
   currentBranch,
   defaultBranch,
-  headCommit,
   listWorktrees,
   localBranches,
   remoteNames,
   splitRemoteRef,
-  stash,
 } from "../git";
 import type { StoredProject } from "../stores/workspace-store";
 import * as wt from "../worktrees";
@@ -31,8 +27,10 @@ type WorktreeHandlers = Pick<
   | "getWorktreeStatus"
   | "createWorktree"
   | "listBranches"
-  | "listFolderBranches"
-  | "setFolderBranch"
+  | "listLocalBranches"
+  | "checkoutLocal"
+  | "renameWorktree"
+  | "swapWithLocal"
   | "openPlace"
   | "syncWorktree"
   | "syncCurrent"
@@ -45,6 +43,11 @@ type WorktreeHandlers = Pick<
   | "abortConflicts"
 >;
 
+/**
+ * A project's threads work in places: Local (the project's own folders, `worktreeId` null) or one of its worktrees.
+ * A thread stays in its place whatever branch the place has checked out; only removing a worktree, or the swap that
+ * repairs an old layout, moves threads.
+ */
 export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
   const { store } = ctx;
 
@@ -60,13 +63,15 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     return w;
   }
 
+  const nameOf = (w: { name?: string; repos: WorktreeRepo[] }) => w.name ?? w.repos[0]?.branch ?? "the worktree";
+
   async function requireRoots(p: StoredProject): Promise<string[]> {
     const roots = await gitRoots(p);
     if (roots.length === 0) throw new Error("None of this project's folders is a git repository.");
     return roots;
   }
 
-  /** The project's threads working in a worktree, or on the current branch with null. */
+  /** The project's threads working in a worktree, or in Local with null. */
   function threadsIn(projectId: string, worktreeId: string | null) {
     return store.threads.filter((t) => t.projectId === projectId && (t.worktreeId ?? null) === worktreeId);
   }
@@ -115,32 +120,24 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
   const dirFor = (projectId: string, worktreeId: string) =>
     join(app.getPath("userData"), "worktrees", projectId, worktreeId);
 
-  /** Sessions rebuild so their sandbox points at the new folders; the sidebar and open thread follow. */
+  /** Sessions rebuild so their sandbox points at the right folders; the sidebar and open thread follow. */
   function changed(threadIds: readonly string[]): void {
     for (const id of threadIds) ctx.threads.invalidate(id);
     ctx.broadcastWorkspace();
     ctx.broadcastSession();
   }
 
-  /** The main checkouts as repos on their current branch, based on the default branch unless they are on it. */
+  /** Local's checkouts as repos on their current branch, based on the default branch unless they are on it. */
   async function currentRepos(roots: string[]): Promise<WorktreeRepo[]> {
     const repos: WorktreeRepo[] = [];
     for (const root of roots) {
       const branch = await currentBranch(root);
       if (!branch) continue;
       const base = await defaultBranch(root);
-      repos.push({
-        repoRoot: root,
-        path: root,
-        branch,
-        baseBranch: base && base !== branch ? base : null,
-        returnBranch: null,
-      });
+      repos.push({ repoRoot: root, path: root, branch, baseBranch: base && base !== branch ? base : null });
     }
     return repos;
   }
-
-  const report0 = (): wt.Report => ({ warnings: [], conflicts: [] });
 
   const result = (
     message: string,
@@ -150,23 +147,11 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     warnings: [],
     conflicts: [],
     worktreeId: null,
-    switchBack: null,
     blocked: null,
     ...parts,
   });
 
-  /** What the project folder shows now: its branch, the worktree it was set to show (if it still shows that commit), or
-   * null when it is detached somewhere else. */
-  async function folderNow(p: StoredProject, root: string): Promise<FolderTarget | null> {
-    const branch = await currentBranch(root);
-    if (branch) return { kind: "branch", branch };
-    const showing = p.showing;
-    if (!showing || !p.worktrees?.some((w) => w.id === showing.worktreeId)) return null;
-    const head = await headCommit(root).catch(() => null);
-    return head === showing.commit ? { kind: "worktree", worktreeId: showing.worktreeId } : null;
-  }
-
-  /** What an update from the base branch says, in the worktree or main checkout named by `where`. */
+  /** What an update from the base branch says, in the place named by `where`. */
   function synced(report: Awaited<ReturnType<typeof wt.syncWorktrees>>, where: string, done: string): WorktreeResult {
     const { blocked, ...rest } = report;
     if (report.conflicts.length) {
@@ -178,7 +163,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         report.updated
           ? "Updated partly: your uncommitted changes got in the way in one place."
           : "Can't update yet: your uncommitted changes clash with it.",
-        { ...rest, blocked: { commit: true, switchTo: null, setAside: null } },
+        { ...rest, blocked: { commit: true, switchTo: null } },
       );
     }
     const message = report.updated ? done : "Already up to date.";
@@ -189,7 +174,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
   async function closeWorktree(
     projectId: string,
     worktreeId: string,
-    input: { threads: string; force: boolean },
+    input: { threads: "archive" | "local"; force: boolean },
   ): Promise<{ warnings: string[]; conflicts: string[] }> {
     const p = project(projectId);
     const w = worktree(p, worktreeId);
@@ -211,30 +196,6 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     return removed;
   }
 
-  /**
-   * Trades the current branch and a worktree's branch, and moves threads after them. Callers hold the project's lock.
-   * Only a merge into a default branch that an older version of the app left in a worktree still needs it; the folder's
-   * branch is otherwise set with `setFolderBranch`, which never moves branches between folders.
-   */
-  async function swap(projectId: string, worktreeId: string): Promise<WorktreeResult> {
-    const p = project(projectId);
-    const w = worktree(p, worktreeId);
-    assertIdle(projectId, [null, worktreeId]);
-    // The stored worktree is updated in place below, so note its branches before that.
-    const nowInMain = w.repos.map((r) => r.branch).join(", ");
-    const swapped = await wt.swapWorktrees(w.repos);
-    store.updateWorktreeRepos(projectId, worktreeId, swapped.repos);
-    // Threads belong to their branch, so each one goes to wherever its branch is checked out now.
-    const main = w.repos[0] ? await currentBranch(w.repos[0].repoRoot) : null;
-    const moved = rehomeThreads(ctx, projectId, main);
-    changed(moved);
-    const nowInWorktree = swapped.repos.map((r) => r.branch).join(", ");
-    return result(`${nowInMain} is now the current branch. ${nowInWorktree} moved to the worktree.`, {
-      warnings: swapped.warnings,
-      worktreeId,
-    });
-  }
-
   /** Merges a worktree's branch into the default branch, then closes the worktree. Callers hold the project's lock. */
   async function land(
     projectId: string,
@@ -249,20 +210,20 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     } catch (err) {
       // Not a failure: the user is asked, and agrees by running it again.
       if (err instanceof wt.MergeBlockedError) {
-        return result(err.message, { blocked: { commit: err.commit, switchTo: err.switchTo, setAside: null } });
+        return result(err.message, { blocked: { commit: err.commit, switchTo: err.switchTo } });
       }
       throw err;
     }
     changed(threadsIn(projectId, null).map((t) => t.id));
     if (report.conflicts.length) {
-      return result("The merge hit conflicts. Resolve them in the main checkout, or ask the agent to.", report);
+      return result("The merge hit conflicts. Resolve them in Local, or ask the agent to.", report);
     }
     const target = report.target ?? "the default branch";
     const message = report.merged ? `Merged into ${target}.` : `${target} already has everything.`;
-    // Everything is in the target now, so the worktree is done: close it, and its threads carry on in the current branch.
+    // Everything is in the target now, so the worktree is done: close it, and its threads carry on in Local.
     try {
-      const removed = await closeWorktree(projectId, worktreeId, { threads: "current", force: false });
-      return result(`${message} Closed the worktree.`, {
+      const removed = await closeWorktree(projectId, worktreeId, { threads: "local", force: false });
+      return result(`${message} Removed the worktree; its threads moved to Local.`, {
         warnings: [...report.warnings, ...removed.warnings],
         conflicts: [],
       });
@@ -277,89 +238,92 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
 
   return {
     async getWorktreeStatus(projectId): Promise<WorktreeStatus> {
-      await reconcile(ctx, projectId);
+      await refreshWorktreeBranches(ctx, projectId);
       const p = project(projectId);
       const roots = await gitRoots(p);
       const repos = await currentRepos(roots);
       const worktrees: WorktreeStatus["worktrees"] = {};
       for (const w of p.worktrees ?? []) worktrees[w.id] = await wt.branchStatus(w.repos);
-      const now = roots[0] ? await folderNow(p, roots[0]) : null;
-      let showing: WorktreeStatus["showing"] = null;
-      if (now?.kind === "worktree" && p.showing) {
-        const branch = p.worktrees?.find((w) => w.id === now.worktreeId)?.repos[0]?.branch;
-        const { ahead } = branch ? await aheadBehind(roots[0]!, p.showing.commit, branch) : { ahead: 0 };
-        showing = { worktreeId: now.worktreeId, newCommits: ahead };
-      }
       const current = await wt.branchStatus(repos);
       return {
         git: roots.length > 0,
         branch: roots[0] ? await currentBranch(roots[0]) : null,
         defaultBranch: roots[0] ? await defaultBranch(roots[0]) : null,
         // Mid-rebase a checkout is on no branch, so it isn't in `repos`; its conflicts are counted all the same.
-        // Uncommitted changes count while detached too, as they stop the folder from switching.
+        // Uncommitted changes count while detached too.
         current: {
           ...current,
           dirty: repos.length ? current.dirty : await uncommitted(roots),
           ...(await wt.conflictSummary(roots)),
         },
         worktrees,
-        showing,
       };
     },
 
-    async listFolderBranches(projectId) {
+    async listLocalBranches(projectId) {
       const p = project(projectId);
       const root = (await gitRoots(p))[0];
       if (!root) return [];
-      // git lists the main checkout first; a branch any other checkout has can't be checked out in the folder too.
-      const held = new Set((await listWorktrees(root)).slice(1).map((w) => w.branch));
+      // git lists the main checkout first; a branch another checkout has can't be checked out in Local too.
+      const held = new Map<string, string>();
+      for (const c of (await listWorktrees(root)).slice(1)) {
+        if (!c.branch) continue;
+        const ours = p.worktrees?.find((w) => w.repos.some((r) => r.path === c.path));
+        held.set(c.branch, ours ? nameOf(ours) : basename(c.path));
+      }
       const fallback = await defaultBranch(root);
-      const names = (await localBranches(root, 60)).filter((b) => !held.has(b) && b !== fallback);
-      const all = fallback && !held.has(fallback) ? [fallback, ...names] : names;
-      return all.slice(0, 30).map((name) => ({ name, isDefault: name === fallback }));
+      const names = (await localBranches(root, 60)).filter((b) => b !== fallback);
+      const all = fallback ? [fallback, ...names] : names;
+      return all.slice(0, 30).map((name) => ({ name, isDefault: name === fallback, heldBy: held.get(name) ?? null }));
     },
 
-    async setFolderBranch(projectId, target, input) {
-      await reconcile(ctx, projectId);
+    async checkoutLocal(projectId, branch) {
       return exclusive(projectId, async () => {
         const p = project(projectId);
         const roots = await requireRoots(p);
         assertIdle(projectId, [null]);
-        const before = await folderNow(p, roots[0]!);
-        let moves: wt.FolderMove[];
+        if (!(await branchExists(roots[0]!, branch))) throw new Error(`There's no branch called ${branch}.`);
         const warnings: string[] = [];
-        let label: string;
-        if (target.kind === "branch") {
-          if (!(await branchExists(roots[0]!, target.branch)))
-            throw new Error(`There's no branch called ${target.branch}.`);
-          moves = [];
-          for (const root of roots) {
-            if (await branchExists(root, target.branch)) moves.push({ root, branch: target.branch });
-            else warnings.push(`${root} has no ${target.branch} branch, so it stayed where it was.`);
-          }
-          label = target.branch;
-        } else {
-          const w = worktree(p, target.worktreeId);
-          moves = w.repos.map((r) => ({ root: r.repoRoot, detach: r.branch }));
-          label = w.repos.map((r) => r.branch).join(", ");
+        const switching: string[] = [];
+        for (const root of roots) {
+          if (await branchExists(root, branch)) switching.push(root);
+          else warnings.push(`${basename(root)} has no ${branch} branch, so it stayed where it was.`);
         }
-        const report = await wt.switchFolder(moves, input.stash);
-        const main = await currentBranch(roots[0]!);
-        store.setFolderState(
-          projectId,
-          main,
-          target.kind === "worktree"
-            ? { worktreeId: target.worktreeId, commit: await headCommit(roots[0]!) }
-            : undefined,
+        try {
+          await wt.checkoutLocal(switching, branch);
+        } finally {
+          // Local's threads stay; their sessions pick up the files as they are now.
+          changed(threadsIn(projectId, null).map((t) => t.id));
+        }
+        return result(`Local is on ${branch} now.`, { warnings });
+      });
+    },
+
+    async renameWorktree(projectId, worktreeId, name) {
+      const w = worktree(project(projectId), worktreeId);
+      store.renameWorktree(projectId, worktreeId, name === w.repos[0]?.branch ? "" : name);
+      ctx.broadcastWorkspace();
+    },
+
+    swapWithLocal(projectId, worktreeId) {
+      return exclusive(projectId, async () => {
+        const p = project(projectId);
+        const w = worktree(p, worktreeId);
+        assertIdle(projectId, [null, worktreeId]);
+        const toLocal = w.repos.map((r) => r.branch).join(", ");
+        const swapped = await wt.swapWorktrees(w.repos);
+        store.updateWorktreeRepos(projectId, worktreeId, swapped.repos);
+        // Each branch's threads go with it, so their work stays where they left it.
+        const fromLocal = threadsIn(projectId, null).map((t) => t.id);
+        const fromWorktree = threadsIn(projectId, worktreeId).map((t) => t.id);
+        store.setThreadsWorktree(fromLocal, worktreeId);
+        store.setThreadsWorktree(fromWorktree, null);
+        changed([...fromLocal, ...fromWorktree]);
+        const toWorktree = swapped.repos.map((r) => r.branch).join(", ");
+        return result(
+          `Local is on ${toLocal} now, and ${nameOf(w)} is on ${toWorktree}. Their threads moved with them.`,
+          { warnings: swapped.warnings },
         );
-        // Threads on the branch the folder is on now come to it; the ones on the branch it left wait for that branch.
-        changed([...threadsIn(projectId, null).map((t) => t.id), ...rehomeThreads(ctx, projectId, main)]);
-        const where = folderPath(p) ?? "The project folder";
-        const message =
-          target.kind === "worktree"
-            ? `${where} now shows ${label}'s latest commit. The branch stays in its worktree; commit there.`
-            : `${where} is now on ${label}.`;
-        return result(message, { warnings: [...warnings, ...report.warnings], switchBack: before });
       });
     },
 
@@ -381,13 +345,12 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         const repos = input.existing
           ? await wt.existingBranchWorktrees(roots, dirFor(projectId, id), input.existing)
           : await wt.createWorktrees(roots, dirFor(projectId, id), branch, input.from);
-        store.addWorktree(projectId, { id, origin: "created", createdAt: Date.now(), repos });
-        // Threads that were waiting for that branch carry on in its worktree.
-        changed(rehomeThreads(ctx, projectId, await currentBranch(roots[0]!)));
-        ctx.activate(projectId, null, id);
         const on = repos[0]?.branch ?? branch;
+        const name = input.name && input.name !== on ? input.name : undefined;
+        store.addWorktree(projectId, { id, ...(name && { name }), createdAt: Date.now(), repos });
+        ctx.activate(projectId, null, id);
         const tracking = input.existing && on !== input.existing ? `, tracking ${input.existing}` : "";
-        return result(`Created a worktree on ${on}${tracking}.`, { worktreeId: id });
+        return result(`Created ${name ?? "a worktree"} on ${on}${tracking}.`, { worktreeId: id });
       });
     },
 
@@ -396,8 +359,8 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       const root = (await gitRoots(p))[0];
       if (!root) return [];
       const checkouts = await listWorktrees(root);
-      // git lists the main checkout first: its branch is the project folder's, the others are in worktrees.
-      const where = new Map(checkouts.map((w, i) => [w.branch, i === 0 ? "in project folder" : "has a worktree"]));
+      // git lists the main checkout first: its branch is Local's, the others are in worktrees.
+      const where = new Map(checkouts.map((w, i) => [w.branch, i === 0 ? "in Local" : "has a worktree"]));
       const main = await defaultBranch(root);
       const all = await allBranches(root);
       const locals = new Set(all.filter((b) => b.kind === "local").map((b) => b.name));
@@ -426,7 +389,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         const w = worktree(project(projectId), worktreeId);
         assertIdle(projectId, [worktreeId]);
         const report = await wt.syncWorktrees(w.repos, input.strategy, { commit: input.commit });
-        return synced(report, "the worktree", "Brought the base branch in.");
+        return synced(report, nameOf(w), "Brought the base branch in.");
       });
     },
 
@@ -435,7 +398,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         const repos = await currentRepos(await requireRoots(project(projectId)));
         assertIdle(projectId, [null]);
         const report = await wt.syncWorktrees(repos, input.strategy, { commit: input.commit });
-        return synced(report, "the main checkout", "Brought the default branch in.");
+        return synced(report, "Local", "Brought the default branch in.");
       });
     },
 
@@ -443,101 +406,26 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       return exclusive(projectId, () => land(projectId, worktreeId, input));
     },
 
-    async mergeCurrent(projectId, input) {
-      await reconcile(ctx, projectId);
+    mergeCurrent(projectId, input) {
       return exclusive(projectId, async () => {
-        const p = project(projectId);
-        const roots = await requireRoots(p);
+        const roots = await requireRoots(project(projectId));
         assertIdle(projectId, [null]);
-
-        // When one of the project's worktrees holds the default branch (e.g. after "Set to current branch"), git can't
-        // check it out in the main checkout too. Swap them back, so the current branch becomes that worktree, and land it.
-        const targets = await Promise.all(roots.map((root) => defaultBranch(root)));
-        const home = (p.worktrees ?? []).find(
-          (w) =>
-            w.repos.length === roots.length &&
-            roots.every((root, i) => w.repos.some((r) => r.repoRoot === root && r.branch === targets[i])),
-        );
-        if (home) {
-          assertIdle(projectId, [home.id]);
-          // Check what would stop the merge before swapping, so a blocked merge leaves everything where it was.
-          const dirty = await Promise.all(roots.map(async (root) => (await changedFiles(root)).length > 0));
-          const needCommit = dirty.some(Boolean) && !input.commit;
-          // The default branch's own uncommitted work would get in the merge's way, so it is set aside and put back after.
-          const held: WorktreeRepo[] = [];
-          for (const r of home.repos) if ((await changedFiles(r.path)).length > 0) held.push(r);
-          const heldBranches = held.map((r) => r.branch).join(", ");
-          const needSetAside = held.length > 0 && !input.setAside;
-          if (needCommit || needSetAside) {
-            const reasons: string[] = [];
-            if (needCommit) {
-              const branches = (await Promise.all(roots.map((root) => currentBranch(root)))).filter(Boolean).join(", ");
-              reasons.push(`${branches} has uncommitted changes that wouldn't be merged`);
-            }
-            if (needSetAside) reasons.push(`${heldBranches} has uncommitted changes in its worktree`);
-            return result(`Can't merge yet: ${reasons.join(", and ")}.`, {
-              blocked: { commit: needCommit, switchTo: null, setAside: needSetAside ? heldBranches : null },
-            });
-          }
-
-          const stashes: { r: WorktreeRepo; sha: string | null }[] = [];
-          try {
-            for (const r of held) stashes.push({ r, sha: await stash(r.path, `rokura: merging into ${r.branch}`) });
-          } catch (err) {
-            for (const { r, sha } of stashes)
-              await wt.restore(r.path, sha, `${r.branch}'s uncommitted changes`, report0());
-            throw err;
-          }
-          let swapped: WorktreeResult;
-          try {
-            swapped = await swap(projectId, home.id);
-          } catch (err) {
-            // The swap undid itself, so the default branch is still in the worktree; its changes go back there.
-            for (const { r, sha } of stashes)
-              await wt.restore(r.path, sha, `${r.branch}'s uncommitted changes`, report0());
-            throw err;
-          }
-          // From here the default branch is in the main checkout, so that is where its changes go back.
-          const putBack = report0();
-          let landed: WorktreeResult;
-          try {
-            landed = await land(projectId, home.id, { commit: input.commit, switchMain: false });
-          } catch (err) {
-            for (const { r, sha } of stashes) {
-              await wt.restore(r.repoRoot, sha, `${r.branch}'s uncommitted changes`, putBack);
-            }
-            throw err;
-          }
-          if (stashes.some((s) => s.sha) && landed.conflicts.length) {
-            putBack.warnings.push(
-              `${heldBranches}'s uncommitted changes are in the stash list (git stash list) until the merge is resolved.`,
-            );
-          } else {
-            for (const { r, sha } of stashes) {
-              await wt.restore(r.repoRoot, sha, `${r.branch}'s uncommitted changes`, putBack);
-            }
-          }
-          return { ...landed, warnings: [...swapped.warnings, ...landed.warnings, ...putBack.warnings] };
-        }
-
         let report: Awaited<ReturnType<typeof wt.mergeCurrent>>;
         try {
           report = await wt.mergeCurrent(roots, input);
         } catch (err) {
           if (err instanceof wt.MergeBlockedError) {
-            return result(err.message, { blocked: { commit: err.commit, switchTo: err.switchTo, setAside: null } });
+            return result(err.message, { blocked: { commit: err.commit, switchTo: err.switchTo } });
           }
           throw err;
         }
-        // The main checkout is on the default branch now; threads follow their branches.
-        const main = roots[0] ? await currentBranch(roots[0]) : null;
-        changed([...threadsIn(projectId, null).map((t) => t.id), ...rehomeThreads(ctx, projectId, main)]);
+        changed(threadsIn(projectId, null).map((t) => t.id));
         if (report.conflicts.length) {
-          return result("The merge hit conflicts. Resolve them in the main checkout, or ask the agent to.", report);
+          return result("The merge hit conflicts. Resolve them in Local, or ask the agent to.", report);
         }
         const target = report.target ?? "the default branch";
         const message = report.merged
-          ? `Merged ${report.branch} into ${target}. ${target} is now the current branch.`
+          ? `Merged ${report.branch} into ${target}. Local is on ${target} now.`
           : `${target} already has everything.`;
         return result(message, report);
       });
@@ -562,21 +450,16 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     removeWorktree(projectId, worktreeId, input) {
       return exclusive(projectId, async () => {
         const removed = await closeWorktree(projectId, worktreeId, input);
-        return result("Removed the worktree.", removed);
+        return result(
+          input.threads === "local" ? "Removed the worktree; its threads moved to Local." : "Removed the worktree.",
+          removed,
+        );
       });
     },
   };
 }
 
-/** The project's first folder, where its branch is checked out, as the user would type it (home as ~). */
-function folderPath(p: StoredProject): string | null {
-  const dir = sandboxMounts(p.artifacts)[0]?.path;
-  if (!dir) return null;
-  const home = homedir();
-  return dir === home || dir.startsWith(`${home}/`) ? `~${dir.slice(home.length)}` : dir;
-}
-
-/** Uncommitted files across the repositories, for a folder that isn't on a branch (`branchStatus` skips those). */
+/** Uncommitted files across the repositories, for a checkout that isn't on a branch (`branchStatus` skips those). */
 async function uncommitted(roots: string[]): Promise<number> {
   let n = 0;
   for (const root of roots) n += (await changedFiles(root).catch(() => [])).length;

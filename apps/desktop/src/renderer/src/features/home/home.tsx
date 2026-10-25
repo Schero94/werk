@@ -102,7 +102,7 @@ export function NewThread({
   composer,
 }: {
   project: Project;
-  /** The worktree the thread will work in, or null for the current branch. */
+  /** The worktree the thread will work in, or null for Local. */
   worktreeId: string | null;
   composer: ReactNode;
 }) {
@@ -145,11 +145,11 @@ export function NewThread({
           {branch && (
             <span
               className="inline-flex items-center gap-[5px]"
-              title={worktree ? `Worktree on ${branch}` : `Current branch: ${branch}`}
+              title={worktree ? `Worktree ${worktree.name}, on ${branch}` : `Local, on ${branch}`}
             >
               <GitBranchIcon size={11} />
               {branch}
-              {worktree && <span className="opacity-70">(worktree)</span>}
+              <span className="opacity-70">({worktree ? worktree.name : "Local"})</span>
             </span>
           )}
         </p>

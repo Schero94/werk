@@ -17,8 +17,8 @@ import {
   CreateWorktreeInput,
   CredentialInput,
   CredentialUpdate,
-  FolderTargetInput,
   Id,
+  LocalBranchName,
   MergeCurrentInput,
   MergeWorktreeInput,
   MessageInput,
@@ -31,10 +31,10 @@ import {
   RemoveWorktreeInput,
   RepoName,
   ResolveConflictInput,
-  SetFolderBranchInput,
   SettingsUpdate,
   SharedChoice,
   SyncInput,
+  WorktreeName,
 } from "./inputs";
 import type { invokeChannels, pushChannels } from "./ipc-channels";
 import type {
@@ -45,8 +45,8 @@ import type {
   CatalogProviderSummary,
   ConflictState,
   FileDiff,
-  FolderBranch,
   GitState,
+  LocalBranch,
   PlaceTabs,
   ProviderSummary,
   PullDetail,
@@ -104,7 +104,7 @@ export const invokes = {
   deleteProject: returns()(z.tuple([Id])),
   /**
    * Selects the project with a blank thread; the thread is created when its first message is sent. With a worktree id
-   * the thread will work there, else on the current branch.
+   * the thread will work there, else in Local.
    */
   newThread: returns()(z.tuple([Id, Id.optional()])),
   openThread: returns()(z.tuple([Id])),
@@ -156,7 +156,7 @@ export const invokes = {
   ),
   /** Pushes the current branch of every project folder that has unpushed commits. */
   pushChanges: returns<GitState>()(z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)])),
-  /** How the current branch and each worktree of a project stand: changes, and commits ahead of or behind the base. */
+  /** How Local and each worktree of a project stand: changes, and commits ahead of or behind the base. */
   getWorktreeStatus: returns<WorktreeStatus>()(z.tuple([Id])),
   /**
    * A worktree on a new branch, or on an existing local or remote one, with a blank thread open in it. Uncommitted work
@@ -165,31 +165,33 @@ export const invokes = {
   createWorktree: returns<WorktreeResult>()(z.tuple([Id, CreateWorktreeInput])),
   /** Local and remote branches whose name has the query in it, the most recently committed to first; a few dozen each. */
   listBranches: returns<BranchChoice[]>()(z.tuple([Id, z.string().max(200)])),
-  /** The branches the project folder can be set to: the default first, then the most recently committed to. */
-  listFolderBranches: returns<FolderBranch[]>()(z.tuple([Id])),
+  /** Local branches for Local to check out: the default first, then the most recently committed to. */
+  listLocalBranches: returns<LocalBranch[]>()(z.tuple([Id])),
   /**
-   * Sets what the project folder shows: a branch, checked out the usual way, or a worktree's latest commit, which leaves
-   * the branch in its worktree. Uncommitted changes stop it unless `stash`; they are stashed with the branch they were
-   * on and put back when the folder returns to it.
+   * Checks out a branch in Local, as `git checkout` would: uncommitted changes come along unless they clash, and Local's
+   * threads stay in Local.
    */
-  setFolderBranch: returns<WorktreeResult>()(z.tuple([Id, FolderTargetInput, SetFolderBranchInput])),
-  /** Shows the project folder (null) or a worktree's folder in the file manager. */
+  checkoutLocal: returns<WorktreeResult>()(z.tuple([Id, LocalBranchName])),
+  renameWorktree: returns()(z.tuple([Id, Id, WorktreeName])),
+  /**
+   * Trades branches between Local and a worktree, threads included: a repair for a worktree that holds the default
+   * branch, which older versions of the app could leave behind.
+   */
+  swapWithLocal: returns<WorktreeResult>()(z.tuple([Id, Id])),
+  /** Shows Local (null) or a worktree's folder in the file manager. */
   openPlace: returns()(z.tuple([Place, z.enum(["reveal"])])),
   /**
    * Brings a worktree's base branch into it. When uncommitted work clashes with the update, nothing changes and the
    * result is `blocked` until it is run again with `commit`.
    */
   syncWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, SyncInput])),
-  /** Brings the default branch into the branch checked out in the main checkout; blocked like `syncWorktree`. */
+  /** Brings the default branch into the branch Local has checked out; blocked like `syncWorktree`. */
   syncCurrent: returns<WorktreeResult>()(z.tuple([Id, SyncInput])),
-  /** Merges a worktree's branch into the default branch, which must be the one checked out in the main checkout. */
+  /** Merges a worktree's branch into the default branch, which must be the one Local has checked out. */
   mergeWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, MergeWorktreeInput])),
-  /**
-   * Merges the branch checked out in the main checkout into the default branch. When the default branch is in one of
-   * the project's worktrees, the two swap first, so the main checkout ends up on the default branch either way.
-   */
+  /** Merges the branch Local has checked out into the default branch, leaving Local on the default branch. */
   mergeCurrent: returns<WorktreeResult>()(z.tuple([Id, MergeCurrentInput])),
-  /** The conflicts in a place's checkouts (the main checkout, or a worktree), and any merge or rebase in progress. */
+  /** The conflicts in a place's checkouts (Local, or a worktree), and any merge or rebase in progress. */
   getConflicts: returns<ConflictState>()(z.tuple([Place])),
   /** Saves one conflicted file's resolution and marks it resolved (git add). */
   resolveConflict: returns<ConflictState>()(z.tuple([Place, ResolveConflictInput])),
@@ -197,7 +199,7 @@ export const invokes = {
   finishConflicts: returns<ConflictState>()(z.tuple([Place])),
   /** Aborts the merge or rebase in each checkout of the place, putting it back as it was before. */
   abortConflicts: returns<ConflictState>()(z.tuple([Place])),
-  /** Removes a worktree and its checkout; its branch stays unless it was merged into its base. */
+  /** Removes a worktree and its folder; its branch is deleted only when everything on it is merged. */
   removeWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, RemoveWorktreeInput])),
   /** Any MCP request, as every client sends it; returns the view for the request's project, or the global one. */
   mcp: returns<McpView>()(z.tuple([McpRequest])),
