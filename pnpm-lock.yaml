@@ -29,6 +29,9 @@ importers:
       '@rokura/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@rokura/mcp':
+        specifier: workspace:*
+        version: link:../../packages/mcp
       '@rokura/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -146,9 +149,6 @@ importers:
       '@ai-sdk/openai-compatible':
         specifier: ^3.0.61
         version: 3.0.62(zod@4.6.5)
-      '@modelcontextprotocol/sdk':
-        specifier: ^1.32.0
-        version: 1.32.0(zod@4.6.5)
       '@rokura/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -168,6 +168,34 @@ importers:
       '@rokura/config':
         specifier: workspace:*
         version: link:../config
+
+  packages/mcp:
+    dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.0
+        version: 1.32.0(zod@4.6.5)
+      '@rokura/core':
+        specifier: workspace:*
+        version: link:../core
+      '@rokura/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      zod:
+        specifier: ^4.6.5
+        version: 4.6.5
+    devDependencies:
+      '@ai-sdk/provider':
+        specifier: ^4.0.19
+        version: 4.0.21
+      '@rokura/config':
+        specifier: workspace:*
+        version: link:../config
+      '@rokura/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
+      ai:
+        specifier: ^7.0.120
+        version: 7.0.127(zod@4.6.5)
 
   packages/protocol:
     dependencies:

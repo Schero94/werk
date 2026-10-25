@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
+import { appTools, mergeProviders, Session } from "@rokura/core";
 import type {
   ApprovalPolicy,
   ClientMsg,
@@ -15,18 +16,10 @@ import type {
 import { LocalSandbox } from "@rokura/sandbox";
 import { simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import {
-  appTools,
-  FileTrustStore,
-  McpService,
-  type McpServiceOptions,
-  mergeExtraTools,
-  type SecretStore,
-  Session,
-} from "../../src/index.ts";
-import { FileAuthStore } from "../../src/mcp/oauth.ts";
+import { FileTrustStore, McpService, type McpServiceOptions, mcpAppTool, type SecretStore } from "../src/index.ts";
+import { FileAuthStore } from "../src/oauth.ts";
 
-const fixture = path.join(import.meta.dirname, "..", "mcp", "fixture-server.mjs");
+const fixture = path.join(import.meta.dirname, "fixture-server.mjs");
 
 const services: McpService[] = [];
 after(() => Promise.all(services.map((s) => s.close())));
@@ -86,9 +79,11 @@ function setup(
     policy,
     sandbox: new LocalSandbox({ root: project.dirs[0]!, isolation: "none" }),
     loadTools: async () =>
-      mergeExtraTools(
+      mergeProviders(
         await service.forSession(project),
-        appTools({ mcp: { service, project, onChanged: (req) => changes.push(req), connectTimeoutMs: 10_000 } }),
+        appTools({
+          mcp: mcpAppTool({ service, project, onChanged: (req) => changes.push(req), connectTimeoutMs: 10_000 }),
+        }),
       ),
     onEvent: (e) => {
       events.push(e);

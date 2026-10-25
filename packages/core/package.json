@@ -14,7 +14,6 @@
     "@ai-sdk/anthropic": "^4.0.67",
     "@ai-sdk/openai": "^4.0.79",
     "@ai-sdk/openai-compatible": "^3.0.61",
-    "@modelcontextprotocol/sdk": "^1.32.0",
     "@rokura/protocol": "workspace:*",
     "@rokura/sandbox": "workspace:*",
     "ai": "^7.0.120",

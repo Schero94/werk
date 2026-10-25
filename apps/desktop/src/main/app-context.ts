@@ -3,14 +3,12 @@ import {
   appTools,
   askUserTools,
   type Catalog,
-  type McpProject,
-  McpRegistry,
-  McpService,
-  mergeExtraTools,
+  mergeProviders,
   type SettingsHost,
   skillsForSession,
   snapshotCatalog,
 } from "@rokura/core";
+import { type McpProject, McpRegistry, McpService, mcpAppTool } from "@rokura/mcp";
 import type { McpRequest } from "@rokura/protocol";
 import { shell } from "electron";
 import type { ModelPricing, SessionInfo, Workspace } from "../shared/types";
@@ -76,7 +74,7 @@ export class AppContext {
         // so they can be resumed.
         const runtime = this.runtime(projectId, threadId);
         const { model, modelName, providerOptions } = resolveSubagentModel(settings) ?? runtime;
-        return mergeExtraTools(
+        return mergeProviders(
           agentTools({
             model,
             modelName,
@@ -90,7 +88,10 @@ export class AppContext {
           askUserTools(),
           diagramTools(),
           previewTools({ threadId, threadDir: store.attachmentsDir(threadId), mounts: runtime.sandbox.mounts }),
-          appTools({ mcp: { service: this.mcp, project, onChanged }, settings: { host: this.settingsHost, threadId } }),
+          appTools({
+            mcp: mcpAppTool({ service: this.mcp, project, onChanged }),
+            settings: { host: this.settingsHost, threadId },
+          }),
         );
       },
       onEvent: (event) => {

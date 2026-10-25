@@ -1,8 +1,8 @@
 import { APP_TOOLS } from "@rokura/protocol";
 import type { ToolProvider } from "../setup/providers.ts";
+import type { Tool } from "../tools/define-tool.ts";
 import type { Tools } from "../tools/registry.ts";
 import type { ToolNamespace } from "../tools/tool-catalog.ts";
-import { type McpAppToolOptions, mcpAppTool } from "./mcp-tool.ts";
 import { type SettingsAppToolOptions, settingsAppTool } from "./settings-tool.ts";
 
 /** The namespace of the tool catalog holding Rokura's own deferred tools. */
@@ -10,7 +10,8 @@ export const ROKURA_NAMESPACE = "rokura";
 
 /** The domains of Rokura's setup a host lets the agent manage, each with what its tool needs. */
 export interface AppToolsOptions {
-  mcp?: McpAppToolOptions;
+  /** The tool that manages MCP servers, e.g. `mcpAppTool` from @rokura/mcp. Core doesn't know MCP itself. */
+  mcp?: Tool;
   /** Only for hosts that keep settings, such as the desktop app. */
   settings?: SettingsAppToolOptions;
 }
@@ -22,7 +23,7 @@ export interface AppToolsOptions {
 export function appTools(opts: AppToolsOptions): ToolProvider {
   const tools: Tools = {};
   const deferred: Tools = {};
-  if (opts.mcp) tools[APP_TOOLS.mcp] = mcpAppTool(opts.mcp);
+  if (opts.mcp) tools[APP_TOOLS.mcp] = opts.mcp;
   if (opts.settings) deferred[APP_TOOLS.settings] = settingsAppTool(opts.settings);
   if (!opts.mcp && !opts.settings) return { tools };
   const where = [

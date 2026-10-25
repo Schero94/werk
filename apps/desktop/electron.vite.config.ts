@@ -7,7 +7,7 @@ import { defineConfig } from "electron-vite";
 const root = path.dirname(fileURLToPath(import.meta.url));
 
 // Workspace packages ship TypeScript source, so they must be bundled rather than required at runtime.
-const bundled = ["@rokura/core", "@rokura/protocol", "@rokura/sandbox"];
+const bundled = ["@rokura/core", "@rokura/mcp", "@rokura/protocol", "@rokura/sandbox"];
 
 export default defineConfig({
   main: {

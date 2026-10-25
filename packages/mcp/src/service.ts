@@ -1,5 +1,6 @@
 import os from "node:os";
 import { auth } from "@modelcontextprotocol/sdk/client/auth.js";
+import type { ToolNamespace, ToolProvider } from "@rokura/core";
 import type {
   McpCatalog,
   McpCatalogEntry,
@@ -11,8 +12,6 @@ import type {
   McpView,
 } from "@rokura/protocol";
 import { mcpToolName } from "@rokura/protocol";
-import type { ToolProvider } from "../setup/providers.ts";
-import type { ToolNamespace } from "../tools/tool-catalog.ts";
 import { type McpCatalogOptions, McpCatalogSource } from "./catalog.ts";
 import {
   expandConfig,

@@ -1,3 +1,4 @@
+import { type Approved, appTool, fail, ok, type ProposalOf, type ToolResult } from "@rokura/core";
 import {
   CALL_TOOL,
   FIND_TOOLS,
@@ -13,9 +14,7 @@ import {
   mcpSecretRefs,
 } from "@rokura/protocol";
 import { z } from "zod";
-import type { McpProject, McpService } from "../mcp/service.ts";
-import { fail, ok, type ToolResult } from "../tools/define-tool.ts";
-import { type Approved, appTool, type ProposalOf } from "./app-tool.ts";
+import type { McpProject, McpService } from "./service.ts";
 
 export interface McpAppToolOptions {
   service: McpService;

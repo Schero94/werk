@@ -5,12 +5,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { CallToolResult, Tool as McpToolInfo } from "@modelcontextprotocol/sdk/types.js";
+import { decideMcp, fail, ok, spillLargeOutput, type Tool, type ToolResult, type Tools } from "@rokura/core";
 import type { McpServerConfig, McpServerState } from "@rokura/protocol";
 import { type JSONSchema7, jsonSchema } from "ai";
-import { decideMcp } from "../policy/approval-policy.ts";
-import { fail, ok, type Tool, type ToolResult } from "../tools/define-tool.ts";
-import type { Tools } from "../tools/registry.ts";
-import { spillLargeOutput } from "../tools/tool-output.ts";
 
 const CONNECT_TIMEOUT_MS = 60_000;
 const CALL_TIMEOUT_MS = 10 * 60_000;

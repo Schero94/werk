@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  type AuthStore,
   baseURLProblem,
   type Catalog,
   configFromCatalog,
@@ -13,10 +12,10 @@ import {
   type ModelConfig,
   type ModelKeys,
   modelFromSpec,
-  type SecretStore,
   snapshotCatalog,
   validEffort,
 } from "@rokura/core";
+import type { AuthStore, SecretStore } from "@rokura/mcp";
 import type { AdapterId, ApprovalPolicy, NetworkAccess } from "@rokura/protocol";
 import { app, safeStorage } from "electron";
 import type {

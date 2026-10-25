@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type McpCatalogEntry, McpServerConfig, mcpSecretRefs } from "@rokura/protocol";
-import { CURATED, McpCatalogSource, McpRegistry, registryEntry, searchCurated } from "../../src/mcp/catalog.ts";
+import { CURATED, McpCatalogSource, McpRegistry, registryEntry, searchCurated } from "../src/catalog.ts";
 
 test("every curated entry is a valid catalog entry whose secrets are the ones its config uses", () => {
   const source = new McpCatalogSource();

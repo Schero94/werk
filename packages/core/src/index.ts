@@ -9,15 +9,9 @@ export {
 } from "./agents/agents.ts";
 export { type Approved, type AppToolDef, appTool, type ProposalOf } from "./app/app-tool.ts";
 export { type AppToolsOptions, appTools } from "./app/app-tools.ts";
-export type { McpAppToolOptions } from "./app/mcp-tool.ts";
 export type { SettingsAppToolOptions, SettingsHost } from "./app/settings-tool.ts";
 export { estimateContextBreakdown } from "./context/context-breakdown.ts";
 export { type RequestPreamble, requestPreamble } from "./context/request-context.ts";
-export { McpRegistry, type McpRegistryOptions } from "./mcp/catalog.ts";
-export { globalMcpFile, PROJECT_MCP_FILE, rokuraHome } from "./mcp/config.ts";
-export type { AuthStore } from "./mcp/oauth.ts";
-export { type McpProject, type McpRef, McpService, type McpServiceOptions } from "./mcp/service.ts";
-export { FileTrustStore, type SecretStore, type TrustStore } from "./mcp/trust.ts";
 export {
   type AdapterId,
   baseURLProblem,
@@ -91,3 +85,5 @@ export { listSkills, type SkillRoot, skillRoots } from "./skills/skills.ts";
 export { askUserTools } from "./tools/ask-user.ts";
 export { fail, ok, type Tool, type ToolContext, type ToolResult, toolFromDef } from "./tools/define-tool.ts";
 export { builtinTools, type ToolName, type Tools, tools } from "./tools/registry.ts";
+export { catalogTools, type ToolNamespace } from "./tools/tool-catalog.ts";
+export { spillLargeOutput } from "./tools/tool-output.ts";

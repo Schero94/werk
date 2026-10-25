@@ -1,4 +1,4 @@
-import type { McpProject } from "@rokura/core";
+import type { McpProject } from "@rokura/mcp";
 import type { McpRequest } from "@rokura/protocol";
 import type { AppContext } from "../app-context";
 import type { Handlers } from "./register";
