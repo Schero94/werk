@@ -8,9 +8,6 @@ export const base: ModelHarnessLayer = {
   match: {},
   // OpenAI routes on a prompt cache key; other providers ignore the option.
   request: (options, { cacheKey }) => ({ ...options, openai: { promptCacheKey: cacheKey, ...options.openai } }),
-  // On a small window, a fixed token floor would only be reached when the window is nearly full; a quarter of it is.
-  memory: (policy, { contextWindow }) =>
-    contextWindow ? { ...policy, minTokens: Math.min(policy.minTokens, Math.floor(contextWindow / 4)) } : policy,
 };
 
 export const anthropic: ModelHarnessLayer = {

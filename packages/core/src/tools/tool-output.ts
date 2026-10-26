@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { safeSlice } from "../context/text.ts";
 import { clip } from "./define-tool.ts";
 
 /** Where outputs too large to hand the model whole are saved, for it to page through with read_file. */
@@ -46,8 +47,8 @@ export async function spillLargeOutput(output: string, opts: SpillOptions | stri
     "tool or run_command (rg, jq), rather than running it again.";
   if (text.length <= PREVIEW_CHARS) return `${text}\n\n[${where}]`;
   if (preview === "ends") {
-    const head = text.slice(0, PREVIEW_CHARS / 4);
-    const tail = text.slice(-(PREVIEW_CHARS * 3) / 4);
+    const head = safeSlice(text, 0, PREVIEW_CHARS / 4);
+    const tail = safeSlice(text, -(PREVIEW_CHARS * 3) / 4);
     const omitted = text.length - head.length - tail.length;
     return [
       head,

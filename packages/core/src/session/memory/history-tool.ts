@@ -1,5 +1,6 @@
 import type { ModelMessage } from "ai";
 import { z } from "zod";
+import { safeCut, safeSlice } from "../../context/text.ts";
 import { clip, defineTool, fail, ok, type Tool, type ToolResult, toolFromDef } from "../../tools/define-tool.ts";
 import { turnStarts } from "./marks.ts";
 import { renderMessage, renderPart } from "./transcript.ts";
@@ -37,8 +38,9 @@ export function historyTool(history: () => readonly ModelMessage[]): Tool {
 /** `text` from `offset`, at most MAX_OUTPUT characters, saying where to read on when there's more. */
 function page(text: string, offset: number, summary: string): ToolResult {
   if (offset >= text.length && offset > 0) return fail(`Offset ${offset} is past the end (${text.length} characters).`);
-  const end = offset + MAX_OUTPUT;
-  const body = text.slice(offset, end);
+  // Pages end between characters, so the next one, from `end`, starts on one too.
+  const end = safeCut(text, offset + MAX_OUTPUT);
+  const body = safeSlice(text, offset, end);
   if (end >= text.length) return ok(body, summary);
   const more = `\n… [${text.length - end} more characters; call again with offset ${end}]`;
   return ok(body + more, `${summary} (from ${offset})`);

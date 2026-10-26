@@ -1,4 +1,5 @@
 import { generateText, type ModelMessage } from "ai";
+import { wellFormed } from "../../context/text.ts";
 import { ROLE } from "../constants.ts";
 import { OBSERVER_SYSTEM, observerPrompt, parseOutput, REFLECTOR_SYSTEM, reflectorPrompt } from "./prompts.ts";
 import { formatTranscript } from "./transcript.ts";
@@ -46,7 +47,8 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
       model: input.memory.model,
       providerOptions: input.memory.providerOptions,
       system,
-      messages: [{ role: ROLE.user, content: prompt }],
+      // The transcript quotes tool output, which may hold a string cut mid-character; one would fail the request.
+      messages: [{ role: ROLE.user, content: wellFormed(prompt) }],
       temperature: 0.3,
       abortSignal: input.signal,
     });

@@ -31,6 +31,7 @@ import {
   toolSizes,
 } from "../context/context-breakdown.ts";
 import { type AgentRole, buildSystemPrompt } from "../context/system-prompt.ts";
+import { wellFormedDeep } from "../context/text.ts";
 import { describeChanges, type WorkspaceState, workspaceState } from "../context/workspace-watch.ts";
 import type { CallInfo, MemoryPolicy, ModelHarness } from "../models/harness/harness.ts";
 import { baseModelHarness } from "../models/harness/registry.ts";
@@ -66,7 +67,8 @@ export type { Checkpoint, TurnResult } from "./types.ts";
 
 /**
  * When to write observations and resume from them, over the model harness's policy; see memory/index.ts. Without a
- * known context window, the shares never apply: the log is never reflected and turns don't observe mid-way.
+ * known context window, the shares never apply: turns aren't observed (unless one would overrun), the log is never
+ * reflected, and an expired cache always resumes from what observations there are.
  */
 export interface MemoryOptions extends Partial<MemoryPolicy> {
   /** The model the Observer and Reflector run on; the session's own by default. A cheap, fast one is best. */
@@ -78,11 +80,11 @@ export interface MemoryOptions extends Partial<MemoryPolicy> {
  * minutes after the last call, unless a harness layer knows better.
  */
 const MEMORY_DEFAULTS: MemoryPolicy = {
-  minTokens: 30_000,
-  observeNewShare: 0.2,
-  observeAtShare: 0.6,
+  // Half of observeAtShare: when the cache expires, at most this much history isn't observed yet and is sent whole.
+  observeNewShare: 0.1,
+  observeMidTurnAtShare: 0.6,
   waitAtShare: 0.9,
-  resumeAtShare: 0.2,
+  observeAtShare: 0.2,
   reflectAtShare: 0.6,
   cacheTtlMs: 5 * 60_000,
 };
@@ -619,6 +621,22 @@ export class Session {
     return { ...policy, model: own, ...(opt === true ? {} : opt) };
   }
 
+  /** The conversation before `upTo` as it's sent now, in tokens, roughly. */
+  private sentTokens(upTo: number): number {
+    return tokens(
+      (this.systemPrompt?.length ?? 0) + this.toolChars + textLength(modelView(this.messages.slice(0, upTo))),
+    );
+  }
+
+  /**
+   * Whether a conversation this big takes `observeAtShare` of the window: below that, a small one costs little to cache
+   * again, and observations would lose detail for nothing. Always, with no window known.
+   */
+  private worthResuming(sent: number, memory: MemorySettings): boolean {
+    const window = this.opts.contextWindow;
+    return !window || sent >= window * memory.observeAtShare;
+  }
+
   /**
    * The window the memory's sizes are shares of: the thread model's, or the memory model's when that's smaller, as the
    * Observer and Reflector must be able to read what they're given. Undefined when neither is known.
@@ -657,7 +675,8 @@ export class Session {
         model: this.opts.model,
         providerOptions: harness.request({ ...this.opts.providerOptions }, call),
         system,
-        messages: harness.messages(messages, call),
+        // A string cut mid-character anywhere in the history would fail every request from then on.
+        messages: wellFormedDeep(harness.messages(messages, call)),
         tools,
       },
     };
@@ -680,11 +699,8 @@ export class Session {
     if (idleMs <= memory.cacheTtlMs && !overLimit && !switched) return false;
     // The whole conversation as it's sent now; a small one costs little to cache again, and observations would lose
     // detail for nothing.
-    const window = this.opts.contextWindow;
-    const tokensBefore = tokens(
-      (this.systemPrompt?.length ?? 0) + this.toolChars + textLength(modelView(this.messages.slice(0, turnStart))),
-    );
-    if (!overLimit && window && tokensBefore < window * memory.resumeAtShare) return false;
+    const tokensBefore = this.sentTokens(turnStart);
+    if (!overLimit && !this.worthResuming(tokensBefore, memory)) return false;
     // An observation still being written covers more; resuming from the one before would leave it unused.
     if (this.observing) {
       await this.observing;
@@ -716,8 +732,9 @@ export class Session {
   private observe(force = false, covers = this.messages.length): void {
     const memory = this.memory;
     if (!memory || this.observing) return;
-    // Only worth it for a history big enough to condense.
-    if (this.contextTokens < memory.minTokens && !force) return;
+    // Observations are of use once a resume may start from them, so not before the thread is big enough for one; that
+    // takes knowing the window.
+    if (!force && (!this.opts.contextWindow || !this.worthResuming(this.sentTokens(covers), memory))) return;
     const previous = latestObservation(this.messages)?.observation;
     if (previous?.covers === covers) return;
     // After the first observation, wait until enough has happened since to be worth writing up, as a share of the
@@ -745,7 +762,7 @@ export class Session {
   }
 
   /**
-   * Between the steps of a long turn, keeps it inside the context window: past `observeAtShare` the Observer writes up
+   * Between the steps of a long turn, keeps it inside the context window: past `observeMidTurnAtShare` the Observer writes up
    * the turn so far in the background, past `waitAtShare` (or over the window) the turn waits for that, and once
    * observations of part of this turn are ready, it continues from them and the steps since.
    */
@@ -762,7 +779,7 @@ export class Session {
       this.observe(true);
       await this.observing;
       await this.continueMidTurn(turnStart);
-    } else if (this.windowShare() >= memory.observeAtShare) {
+    } else if (this.windowShare() >= memory.observeMidTurnAtShare) {
       this.observe(true);
     }
   }

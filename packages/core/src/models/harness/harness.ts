@@ -24,22 +24,21 @@ export interface CallInfo {
 
 /** When observational memory writes observations and continues from them; see session/memory/index.ts. */
 export interface MemoryPolicy {
-  /** Context size, in tokens, below which a thread isn't worth observing after a turn. */
-  minTokens: number;
   /**
    * Share of the context window the messages since the last observation must take before a finished turn observes
    * again, so short exchanges are written up together rather than one at a time.
    */
   observeNewShare: number;
   /** Share of the context window at which a running turn starts observing in the background, to swap in when ready. */
-  observeAtShare: number;
+  observeMidTurnAtShare: number;
   /** Share of the context window at which a running turn waits for those observations rather than go on. */
   waitAtShare: number;
   /**
-   * Share of the context window the conversation must take before an expired cache makes a turn continue from
-   * observations; below it, the whole conversation is sent again.
+   * Share of the context window the conversation must take before finished turns are observed, and before an expired
+   * cache makes a turn continue from those observations: below it, the whole conversation costs little to send again,
+   * and observations would go unused.
    */
-  resumeAtShare: number;
+  observeAtShare: number;
   /** Share of the context window the observation log may take before the Reflector rewrites it shorter. */
   reflectAtShare: number;
   /** How long after the last model call the prompt cache is taken to have expired. */

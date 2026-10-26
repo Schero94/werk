@@ -75,8 +75,10 @@ test("the Observer turns each turn into observations, and a turn after the cache
   });
   const session = new Session({
     model,
-    // A cache that has always expired by the next turn, so every turn after an observation resumes from it.
-    memory: { model: { model: observer.model }, minTokens: 0, cacheTtlMs: -1 },
+    // A cache that has always expired by the next turn, and no size too small, so every turn after an observation
+    // resumes from it.
+    contextWindow: 1_000_000,
+    memory: { model: { model: observer.model }, cacheTtlMs: -1, observeAtShare: 0, observeNewShare: 0 },
     onMemory: (e) => events.push(e),
     sandbox,
     onEvent: () => {},
@@ -144,7 +146,7 @@ test("the Reflector rewrites the log once it takes more than 60% of the model's 
     model: new MockLanguageModelV4({ doStream: [textStep("Hi.")] }),
     // 60% of 100K tokens: the 70K-token log is over.
     contextWindow: 100_000,
-    memory: { model: { model: memory.model }, minTokens: 0 },
+    memory: { model: { model: memory.model }, observeAtShare: 0 },
     sandbox,
     onEvent: () => {},
   });
@@ -157,14 +159,14 @@ test("the Reflector rewrites the log once it takes more than 60% of the model's 
   assert.equal(log?.tokens, 10);
 });
 
-test("a log within 60% of the context window, or with no window known, isn't reflected", async () => {
-  for (const contextWindow of [200_000, undefined]) {
+test("a log within 60% of the context window isn't reflected", async () => {
+  for (const contextWindow of [200_000]) {
     const { sandbox } = tempSandbox();
     const memory = memoryModel({ text: "<observations>\n* 🔴 a\n</observations>", tokens: 70_000 });
     const session = new Session({
       model: new MockLanguageModelV4({ doStream: [textStep("Hi.")] }),
       ...(contextWindow && { contextWindow }),
-      memory: { model: { model: memory.model }, minTokens: 0 },
+      memory: { model: { model: memory.model }, observeAtShare: 0 },
       sandbox,
       onEvent: () => {},
     });
@@ -174,14 +176,14 @@ test("a log within 60% of the context window, or with no window known, isn't ref
   }
 });
 
-test("after the first observation, a turn observes again only once what's new takes 20% of the window", async () => {
+test("after the first observation, a turn observes again only once what's new takes 10% of the window", async () => {
   const { sandbox } = tempSandbox();
   const memory = memoryModel("<observations>\n* 🔴 notes\n</observations>");
   const session = new Session({
     model: new MockLanguageModelV4({ doStream: [textStep("One."), textStep("Two."), textStep("Three.")] }),
-    // 20% of 10K: about 2K tokens, or 8K characters, of new messages.
+    // 10% of 10K: about 1K tokens, or 3.5K characters, of new messages.
     contextWindow: 10_000,
-    memory: { model: { model: memory.model }, minTokens: 0 },
+    memory: { model: { model: memory.model }, observeAtShare: 0 },
     sandbox,
     onEvent: () => {},
   });
@@ -204,7 +206,8 @@ test("a turn within 5 minutes of the last call keeps the whole history", async (
   const model = new MockLanguageModelV4({ doStream: [textStep("One."), textStep("Two.")] });
   const session = new Session({
     model,
-    memory: { model: { model: memory.model }, minTokens: 0 },
+    contextWindow: 1_000_000,
+    memory: { model: { model: memory.model }, observeAtShare: 0 },
     sandbox,
     onEvent: () => {},
   });
@@ -232,7 +235,7 @@ test("after the cache expired, a conversation under 20% of the window is sent wh
     const session = new Session({
       model,
       contextWindow,
-      memory: { model: { model: memory.model }, minTokens: 0, cacheTtlMs: -1 },
+      memory: { model: { model: memory.model }, cacheTtlMs: -1 },
       sandbox,
       onEvent: () => {},
     });
@@ -254,7 +257,8 @@ test("a resume waits for the observation still being written, rather than use th
   const model = new MockLanguageModelV4({ doStream: [textStep("One."), textStep("Two."), textStep("Three.")] });
   const session = new Session({
     model,
-    memory: { model: { model: memory.model }, minTokens: 0, cacheTtlMs: -1 },
+    contextWindow: 1_000_000,
+    memory: { model: { model: memory.model }, cacheTtlMs: -1, observeAtShare: 0, observeNewShare: 0 },
     sandbox,
     onEvent: () => {},
   });
@@ -275,7 +279,7 @@ test("a history over the context window continues from observations, even while 
   const memory = memoryModel("<observations>\n* 🔴 User pasted a huge text\n</observations>");
   const first = new Session({
     model: new MockLanguageModelV4({ doStream: [textStep("Got it.")] }),
-    memory: { model: { model: memory.model }, minTokens: 0 },
+    memory: { model: { model: memory.model } },
     sandbox,
     onEvent: () => {},
   });
@@ -289,7 +293,7 @@ test("a history over the context window continues from observations, even while 
     model,
     history: [...first.history],
     contextWindow: 50_000,
-    memory: { model: { model: memory.model }, minTokens: 0 },
+    memory: { model: { model: memory.model } },
     sandbox,
     onEvent: (e) => events.push(e),
   });
@@ -320,7 +324,8 @@ test("a history over the context window with no observations yet is condensed be
     model,
     history: [...first.history],
     contextWindow: 50_000,
-    memory: { model: { model: memory.model }, minTokens: 1_000_000 },
+    // Never observed after a turn: past 100% of the window, only a full one is.
+    memory: { model: { model: memory.model }, observeAtShare: 1 },
     sandbox,
     onEvent: (e) => e.type === "memory.updated" && phases.push(e.phase),
   });
@@ -343,7 +348,8 @@ test("a request over the context window isn't sent: the turn stops as context-fu
     model,
     contextWindow: 50_000,
     // Too short to observe normally; a full window is observed anyway, so the next turn can continue.
-    memory: { model: { model: memory.model }, minTokens: 1_000_000 },
+    // Never observed after a turn: past 100% of the window, only a full one is.
+    memory: { model: { model: memory.model }, observeAtShare: 1 },
     sandbox,
     onEvent: (e) => events.push(e),
   });
@@ -388,7 +394,8 @@ test("a turn nearly filling the window waits for observations of its steps and c
     // About 48K tokens of output in a 50K window: past the 90% where the turn waits.
     tools: longTurnTools(192_000),
     contextWindow: 50_000,
-    memory: { model: { model: memory.model }, minTokens: 1_000_000 },
+    // Never observed after a turn: past 100% of the window, only a full one is.
+    memory: { model: { model: memory.model }, observeAtShare: 1 },
     sandbox,
     onEvent: (e) => events.push(e),
   });
@@ -424,7 +431,8 @@ test("past 60% of the window a turn observes in the background, and swaps in the
     // About 35K tokens of output in a 50K window: past 60%, short of 90%.
     tools: longTurnTools(140_000),
     contextWindow: 50_000,
-    memory: { model: { model: memory.model }, minTokens: 1_000_000 },
+    // Never observed after a turn: past 100% of the window, only a full one is.
+    memory: { model: { model: memory.model }, observeAtShare: 1 },
     sandbox,
     onEvent: () => {},
   });
@@ -457,7 +465,8 @@ test("short threads aren't observed", async () => {
   const model = new MockLanguageModelV4({ doStream: [textStep("Hi.")] });
   const session = new Session({
     model,
-    memory: { model: { model: memory.model }, minTokens: 1000 },
+    contextWindow: 1_000_000,
+    memory: { model: { model: memory.model } },
     sandbox,
     onEvent: () => {},
   });
@@ -563,7 +572,7 @@ test("messages too big for the Observer's own window are observed in batches, ea
     history: pastTurns(3),
     // The thread's model reads a million tokens; the Observer only 1.2K, so one turn per call.
     contextWindow: 1_000_000,
-    memory: { model: { model: memory.model, contextWindow: 1_200 }, minTokens: 0 },
+    memory: { model: { model: memory.model, contextWindow: 1_200 }, observeAtShare: 0 },
     sandbox,
     onEvent: () => {},
   });
@@ -583,7 +592,7 @@ test("after a turn, a backlog takes at most 5 Observer calls; the rest waits for
     model: new MockLanguageModelV4({ doStream: [textStep("Ok.")] }),
     history: pastTurns(8),
     contextWindow: 1_000_000,
-    memory: { model: { model: memory.model, contextWindow: 1_200 }, minTokens: 0 },
+    memory: { model: { model: memory.model, contextWindow: 1_200 }, observeAtShare: 0 },
     sandbox,
     onEvent: () => {},
   });
@@ -606,7 +615,7 @@ test("the Reflector runs at 60% of the Observer's window when that's smaller, re
   const session = new Session({
     model: new MockLanguageModelV4({ doStream: [textStep("Hi.")] }),
     contextWindow: 1_000_000,
-    memory: { model: { model: memory.model, contextWindow: 100_000 }, minTokens: 0 },
+    memory: { model: { model: memory.model, contextWindow: 100_000 }, observeAtShare: 0 },
     sandbox,
     onEvent: () => {},
   });
@@ -633,7 +642,7 @@ test("a thread continued on another model resumes from observations, however soo
       model: new MockLanguageModelV4({ doStream: [textStep("One.")] }),
       modelId: "anthropic/claude-sonnet-4-5",
       contextWindow: 20_000,
-      memory: { model: { model: memory.model }, minTokens: 0 },
+      memory: { model: { model: memory.model } },
       sandbox,
       onEvent: () => {},
     });
@@ -648,7 +657,7 @@ test("a thread continued on another model resumes from observations, however soo
       modelId,
       history: [...first.history],
       contextWindow: 20_000,
-      memory: { model: { model: memory.model }, minTokens: 0 },
+      memory: { model: { model: memory.model } },
       sandbox,
       onEvent: () => {},
     });

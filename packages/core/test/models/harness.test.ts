@@ -24,20 +24,17 @@ test("the base layer adds the cache key without overriding one already set", () 
   });
 });
 
-test("the memory policy runs through the layers, and the base scales its floor to small windows", () => {
+test("the memory policy runs through the layers", () => {
   const policy = {
-    minTokens: 30_000,
-    observeNewShare: 0.2,
-    observeAtShare: 0.6,
+    observeNewShare: 0.1,
+    observeMidTurnAtShare: 0.6,
     waitAtShare: 0.9,
-    resumeAtShare: 0.2,
+    observeAtShare: 0.2,
     reflectAtShare: 0.6,
     cacheTtlMs: 300_000,
   };
   const p = modelHarnessFor({ adapter: "openai", providerId: "openai", modelId: "gpt" });
-  assert.equal(p.memory(policy, { contextWindow: 32_000 }).minTokens, 8000);
-  assert.equal(p.memory(policy, { contextWindow: 400_000 }).minTokens, 30_000);
-  assert.deepEqual(p.memory(policy, {}), policy);
+  assert.deepEqual(p.memory(policy, { contextWindow: 200_000 }), policy);
   const longCache: ModelHarnessLayer = { name: "long", match: {}, memory: (m) => ({ ...m, cacheTtlMs: 3_600_000 }) };
   const composed = composeModelHarness([
     longCache,

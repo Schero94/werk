@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { safeSlice } from "../context/text.ts";
 import { defineTool, ok } from "./define-tool.ts";
 import { isToolOutput } from "./tool-output.ts";
 
@@ -23,7 +24,7 @@ export const readFile = defineTool({
     const slice = lines.slice(offset - 1, offset - 1 + limit);
     const body = slice
       .map((line, i) => {
-        const clipped = line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}…` : line;
+        const clipped = line.length > MAX_LINE_CHARS ? `${safeSlice(line, 0, MAX_LINE_CHARS)}…` : line;
         return `${String(offset + i).padStart(6)}|${clipped}`;
       })
       .join("\n");

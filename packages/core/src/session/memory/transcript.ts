@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai";
+import { safeSlice } from "../../context/text.ts";
 import { OUTPUT, PART, ROLE } from "../constants.ts";
 import { marksOf } from "./marks.ts";
 
@@ -63,7 +64,7 @@ export function renderMessage(message: ModelMessage, opts: RenderOptions = {}): 
 type Part = { type: string } & Record<string, unknown>;
 
 export function renderPart(part: Part, { maxPart = Number.POSITIVE_INFINITY, reasoning = true }: RenderOptions = {}) {
-  const clip = (s: string) => (s.length > maxPart ? `${s.slice(0, maxPart)}… [clipped]` : s);
+  const clip = (s: string) => (s.length > maxPart ? `${safeSlice(s, 0, maxPart)}… [clipped]` : s);
   switch (part.type) {
     case PART.text:
       return String(part.text ?? "");

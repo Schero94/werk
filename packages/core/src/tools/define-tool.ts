@@ -2,6 +2,7 @@ import type { AgentEventInput, ApprovalPolicy, PendingAction } from "@rokura/pro
 import type { Sandbox } from "@rokura/sandbox";
 import type { FlexibleSchema } from "ai";
 import { toJSONSchema, type z } from "zod";
+import { safeSlice } from "../context/text.ts";
 import type { Decision } from "../policy/approval-policy.ts";
 import type { Spawn } from "../session/types.ts";
 
@@ -106,5 +107,5 @@ export const ok = (output: string, summary: string): ToolResult => ({ ok: true, 
 export const fail = (message: string): ToolResult => ({ ok: false, output: `Error: ${message}`, summary: message });
 
 export function clip(s: string, max: number): string {
-  return s.length > max ? `${s.slice(0, max)}\n…` : s;
+  return s.length > max ? `${safeSlice(s, 0, max)}\n…` : s;
 }
