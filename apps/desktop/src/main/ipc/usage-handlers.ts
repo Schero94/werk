@@ -9,7 +9,7 @@ export function usageHandlers(ctx: AppContext): Pick<Handlers, "getUsage"> {
     getUsage() {
       const { store, threads } = ctx;
       store.refresh();
-      const report: UsageReport = { entries: [], pricing: {} };
+      const report: UsageReport = { entries: [], pricing: {}, modelPricing: {} };
       for (const meta of store.threads) {
         const running = threads.runningEvents(meta.id);
         const entries = running
@@ -18,6 +18,9 @@ export function usageHandlers(ctx: AppContext): Pick<Handlers, "getUsage"> {
         if (entries.length === 0) continue;
         report.entries.push(...entries);
         report.pricing[meta.id] = ctx.pricing(meta.id);
+        for (const e of entries) {
+          if (e.model && !(e.model in report.modelPricing)) report.modelPricing[e.model] = ctx.modelPricing(e.model);
+        }
       }
       cache.keep(new Set(store.threads.map((t) => t.id)));
       return report;

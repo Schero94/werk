@@ -74,7 +74,7 @@ function resolveMemoryModel(
     if (!connection) return undefined;
     const config = chosen ? minimalReasoning(connection.config) : titleModelConfig(catalog, connection.config);
     const { model, providerOptions } = resolveModel(config, connection.keys, connection.env);
-    return { model, providerOptions };
+    return { id: config.id, model, providerOptions };
   } catch (err) {
     console.warn(`Observational memory falls back to the thread's model: ${(err as Error).message}`);
     return undefined;

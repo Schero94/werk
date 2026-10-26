@@ -25,7 +25,7 @@ export interface ObserveResult extends Memory {
  */
 export async function observe(input: ObserveInput): Promise<ObserveResult> {
   const { previous, messages, reflectAboveTokens } = input;
-  const usage: MemoryUsage = { inputTokens: 0, outputTokens: 0 };
+  const usage: MemoryUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
   const ask = async (system: string, prompt: string): Promise<Memory> => {
     const result = await generateText({
       model: input.memory.model,
@@ -35,9 +35,11 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
       temperature: 0.3,
       abortSignal: input.signal,
     });
-    const { inputTokens = 0, outputTokens = 0, outputTokenDetails } = result.totalUsage;
+    const { inputTokens = 0, outputTokens = 0, inputTokenDetails, outputTokenDetails } = result.totalUsage;
     usage.inputTokens += inputTokens;
     usage.outputTokens += outputTokens;
+    usage.cacheReadTokens += inputTokenDetails?.cacheReadTokens ?? 0;
+    usage.cacheWriteTokens += inputTokenDetails?.cacheWriteTokens ?? 0;
     // What the reply's text took, without any reasoning before it: the size it adds to the log.
     const tokens = outputTokenDetails?.textTokens ?? outputTokens;
     return { ...parseOutput(result.text), tokens };

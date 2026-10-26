@@ -22,8 +22,10 @@ export interface Observation {
   files: Record<string, string>;
   /** Whether the Reflector rewrote the log this time, because it had grown too big. */
   reflected?: boolean;
-  /** What writing it took: the Observer's call, and the Reflector's when it ran. */
-  usage?: { inputTokens: number; outputTokens: number };
+  /** What writing it took: the Observer's call, and the Reflector's when it ran. Cache tokens are absent in older ones. */
+  usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
+  /** The id of the model that wrote it, e.g. "anthropic/claude-haiku-4-5"; absent when it was the thread's own. */
+  model?: string;
 }
 
 /** On a turn's user message: from this turn on, the model gets the observation, then the history from `from` on. */

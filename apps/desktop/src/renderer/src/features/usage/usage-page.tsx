@@ -166,7 +166,12 @@ function BreakdownPanel({
   projectName: (id: string) => string;
   onOpenThread: (threadId: string) => void;
 }) {
-  const shown = COST_PARTS.filter((p) => parts.parts[p.key] > 0);
+  // The agent's own calls, apart from observational memory's, which get a row of their own.
+  const agentParts = Object.fromEntries(
+    COST_PARTS.map((p) => [p.key, parts.parts[p.key] - parts.memory.parts[p.key]]),
+  ) as Breakdown["parts"];
+  const agentCost = parts.total - parts.memory.cost;
+  const agentCalls = parts.calls - parts.memory.calls;
   // A dimension with one entry is a fact, not a ranking: name it next to the title instead of drawing a full bar.
   const lists = [
     { title: "By model", slices: parts.models },
@@ -215,31 +220,36 @@ function BreakdownPanel({
         {parts.calls === 0 ? (
           <p className="type-small text-muted-ink">No model calls on this day.</p>
         ) : (
-          parts.total > 0 && (
-            <div className="flex flex-col gap-2">
-              <div className="flex h-2 gap-px overflow-hidden rounded-(--radius-pill) bg-surface-card" aria-hidden>
-                {shown.map((p) => (
-                  <div
-                    key={p.key}
-                    className={cn("h-full min-w-0.5 opacity-75", p.color)}
-                    style={{ width: `${(parts.parts[p.key] / parts.total) * 100}%` }}
-                  />
-                ))}
-              </div>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 type-caption text-muted-ink tabular-nums">
-                {shown.map((p) => (
-                  <span key={p.key} className="inline-flex items-center gap-1.5">
-                    <span className={cn("size-1.5 rounded-full opacity-75", p.color)} />
-                    {p.label}
-                    <span className="text-body-strong" title={usd(parts.parts[p.key])}>
-                      {usdCents(parts.parts[p.key])}
-                    </span>
-                    <span className="text-muted-soft">{percent(parts.parts[p.key], parts.total)}</span>
-                  </span>
-                ))}
+          parts.total > 0 &&
+          (parts.memory.calls > 0 ? (
+            // The agent's calls and observational memory's on one scale, so memory's share reads at a glance.
+            <div className="flex flex-col gap-2.5">
+              <CostRow
+                label={`Agent · ${plural(agentCalls, "call")}`}
+                cost={agentCost}
+                total={parts.total}
+                title="The agent's own model calls, subagents included"
+              >
+                <PartsBar parts={agentParts} total={agentCost} />
+              </CostRow>
+              <CostRow
+                label={`Memory · ${plural(parts.memory.calls, "observation")}`}
+                cost={parts.memory.cost}
+                total={parts.total}
+                title="The Observer and Reflector condensing long threads into observations, on separate model calls"
+              >
+                <div className={cn("h-2 min-w-0.5 rounded-(--radius-pill) opacity-75", MEMORY_COST_COLOR)} />
+              </CostRow>
+              <div className="pl-[192px]">
+                <PartsLegend parts={agentParts} total={agentCost} />
               </div>
             </div>
-          )
+          ) : (
+            <div className="flex flex-col gap-2">
+              <PartsBar parts={agentParts} total={agentCost} />
+              <PartsLegend parts={agentParts} total={agentCost} />
+            </div>
+          ))
         )}
 
         {notes.length > 0 && (
@@ -278,6 +288,75 @@ function BreakdownPanel({
         />
       )}
     </Fragment>
+  );
+}
+
+/** Observational memory's calls in the cost rows; apart from the token colours, which it isn't one of. */
+const MEMORY_COST_COLOR = "bg-[#8a6fd1]";
+
+function plural(n: number, word: string): string {
+  return `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** A bar split by kind of token. */
+function PartsBar({ parts, total }: { parts: Breakdown["parts"]; total: number }) {
+  return (
+    <div className="flex h-2 gap-px overflow-hidden rounded-(--radius-pill) bg-surface-card" aria-hidden>
+      {COST_PARTS.filter((p) => parts[p.key] > 0).map((p) => (
+        <div
+          key={p.key}
+          className={cn("h-full min-w-0.5 opacity-75", p.color)}
+          style={{ width: `${(parts[p.key] / Math.max(total, Number.EPSILON)) * 100}%` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function PartsLegend({ parts, total }: { parts: Breakdown["parts"]; total: number }) {
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1 type-caption text-muted-ink tabular-nums">
+      {COST_PARTS.filter((p) => parts[p.key] > 0).map((p) => (
+        <span key={p.key} className="inline-flex items-center gap-1.5">
+          <span className={cn("size-1.5 rounded-full opacity-75", p.color)} />
+          {p.label}
+          <span className="text-body-strong" title={usd(parts[p.key])}>
+            {usdCents(parts[p.key])}
+          </span>
+          <span className="text-muted-soft">{percent(parts[p.key], total)}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** One labelled row of the cost, its bar as wide as its share of `total`. */
+function CostRow({
+  label,
+  cost,
+  total,
+  title,
+  children,
+}: {
+  label: string;
+  cost: number;
+  total: number;
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="grid grid-cols-[180px_1fr_120px] items-center gap-3 type-caption" title={title}>
+      <span className="truncate text-muted-ink">{label}</span>
+      <div className="flex">
+        <div style={{ width: `${(cost / Math.max(total, Number.EPSILON)) * 100}%` }}>{children}</div>
+      </div>
+      <span className="flex justify-end gap-1.5 tabular-nums">
+        <span className="text-body-strong" title={usd(cost)}>
+          {usdCents(cost)}
+        </span>
+        <span className="w-8 text-right text-muted-soft">{percent(cost, total)}</span>
+      </span>
+    </div>
   );
 }
 

@@ -32,7 +32,7 @@ import {
 } from "../context/context-breakdown.ts";
 import { type AgentRole, buildSystemPrompt } from "../context/system-prompt.ts";
 import { describeChanges, type WorkspaceState, workspaceState } from "../context/workspace-watch.ts";
-import type { CallInfo, ModelHarness } from "../models/harness/harness.ts";
+import type { CallInfo, MemoryPolicy, ModelHarness } from "../models/harness/harness.ts";
 import { baseModelHarness } from "../models/harness/registry.ts";
 import type { ProviderOptions } from "../models/model-config.ts";
 import { assembleTools, NO_PROVIDER, type ToolProvider } from "../setup/providers.ts";
@@ -46,6 +46,7 @@ import {
   hashFiles,
   historyTool,
   latestObservation,
+  latestResume,
   type MemoryEvent,
   type MemoryModel,
   modelView,
@@ -63,32 +64,30 @@ export { type ExtraTools, mergeExtraTools } from "../setup/providers.ts";
 export type { MemoryEvent, MemoryModel } from "./memory/index.ts";
 export type { Checkpoint, TurnResult } from "./types.ts";
 
-/** When to write observations and resume from them; see memory/index.ts. */
-export interface MemoryOptions {
+/**
+ * When to write observations and resume from them, over the model harness's policy; see memory/index.ts. Without a
+ * known context window, the shares never apply: the log is never reflected and turns don't observe mid-way.
+ */
+export interface MemoryOptions extends Partial<MemoryPolicy> {
   /** The model the Observer and Reflector run on; the session's own by default. A cheap, fast one is best. */
   model?: MemoryModel;
-  /** Context size, in tokens, below which a thread isn't worth observing. */
-  minTokens?: number;
-  /**
-   * Share of the model's context window the observation log may take before the Reflector rewrites it shorter. Without
-   * a known context window, the log is never reflected.
-   */
-  reflectAtShare?: number;
-  /** How long after the last model call the prompt cache is taken to have expired. */
-  cacheTtlMs?: number;
 }
 
 /**
- * Every provider is taken to cache the prompt, and to keep it 5 minutes after the last call: one rule for all of them,
- * rather than per-provider figures that change with the model and over time.
+ * The policy before the model harness adjusts it. Every provider is taken to cache the prompt, and to keep it 5
+ * minutes after the last call, unless a harness layer knows better.
  */
-const MEMORY_DEFAULTS = {
+const MEMORY_DEFAULTS: MemoryPolicy = {
   minTokens: 30_000,
+  observeNewShare: 0.2,
+  observeAtShare: 0.6,
+  waitAtShare: 0.9,
+  resumeAtShare: 0.2,
   reflectAtShare: 0.6,
   cacheTtlMs: 5 * 60_000,
-} satisfies Omit<MemoryOptions, "model">;
+};
 
-type MemorySettings = typeof MEMORY_DEFAULTS & { model: MemoryModel };
+type MemorySettings = MemoryPolicy & { model: MemoryModel };
 
 /** Cap on tool output copied into events, so large reads don't flood clients. */
 const MAX_EVENT_OUTPUT = 50_000;
@@ -414,6 +413,7 @@ export class Session {
       };
 
       for (let step = 0; step < this.opts.maxSteps; step++) {
+        if (step > 0) await this.keepFitting(turnStart);
         const over = this.overLimit();
         if (over > 0) return finish("context-full", this.contextFullMessage(over));
         let calls: PendingCall[] = [];
@@ -537,11 +537,20 @@ export class Session {
   private overLimit(): number {
     const window = this.opts.contextWindow;
     if (!window) return 0;
-    const estimate =
-      this.contextTokens > 0
-        ? this.contextTokens + tokens(textLength(this.messages.slice(this.measuredAt)))
-        : tokens((this.systemPrompt?.length ?? 0) + this.toolChars + textLength(modelView(this.messages)));
-    return estimate - window;
+    return this.nextRequestTokens() - window;
+  }
+
+  /** The next request's size in tokens, estimated as `overLimit` describes. */
+  private nextRequestTokens(): number {
+    return this.contextTokens > 0
+      ? this.contextTokens + tokens(textLength(this.messages.slice(this.measuredAt)))
+      : tokens((this.systemPrompt?.length ?? 0) + this.toolChars + textLength(modelView(this.messages)));
+  }
+
+  /** The next request's share of the context window; 0 without a window. */
+  private windowShare(): number {
+    const window = this.opts.contextWindow;
+    return window ? this.nextRequestTokens() / window : 0;
   }
 
   private contextFullMessage(over: number): string {
@@ -588,7 +597,8 @@ export class Session {
     const opt = this.opts.memory ?? Boolean(this.opts.loadTools);
     if (opt === false) return undefined;
     const own = { model: this.opts.model, providerOptions: this.opts.providerOptions };
-    return { ...MEMORY_DEFAULTS, model: own, ...(opt === true ? {} : opt) };
+    const policy = this.harness.memory({ ...MEMORY_DEFAULTS }, { contextWindow: this.opts.contextWindow });
+    return { ...policy, model: own, ...(opt === true ? {} : opt) };
   }
 
   /**
@@ -634,10 +644,22 @@ export class Session {
   private async resume(turnStart: number, overLimit = false): Promise<boolean> {
     const memory = this.memory;
     if (!memory) return false;
-    const found = latestObservation(this.messages.slice(0, turnStart));
+    let found = latestObservation(this.messages.slice(0, turnStart));
     if (!found) return false;
     const idleMs = Date.now() - Math.max(this.lastCallAt ?? 0, found.observation.at);
     if (idleMs <= memory.cacheTtlMs && !overLimit) return false;
+    // The whole conversation as it's sent now; a small one costs little to cache again, and observations would lose
+    // detail for nothing.
+    const window = this.opts.contextWindow;
+    const tokensBefore = tokens(
+      (this.systemPrompt?.length ?? 0) + this.toolChars + textLength(modelView(this.messages.slice(0, turnStart))),
+    );
+    if (!overLimit && window && tokensBefore < window * memory.resumeAtShare) return false;
+    // An observation still being written covers more; resuming from the one before would leave it unused.
+    if (this.observing) {
+      await this.observing;
+      found = latestObservation(this.messages.slice(0, turnStart)) ?? found;
+    }
     const from = resumeFrom(this.messages, found.observation.covers);
     if (from === undefined) return false;
     const changed = await changedFiles(this.opts.sandbox, found.observation.files).catch(() => []);
@@ -649,7 +671,7 @@ export class Session {
       type: "memory.updated",
       phase: "resumed",
       ...(overLimit && { reason: "limit" as const }),
-      ...(this.contextTokens > 0 && { tokensBefore: this.contextTokens }),
+      tokensBefore: this.contextTokens > 0 ? this.contextTokens : tokensBefore,
       tokensAfter: found.observation.tokens,
     });
     // The request is smaller now; until the next call measures it, it's estimated whole.
@@ -666,7 +688,14 @@ export class Session {
     if (!memory || this.observing) return;
     // Only worth it for a history big enough to condense.
     if (this.contextTokens < memory.minTokens && !force) return;
-    if (latestObservation(this.messages)?.observation.covers === covers) return;
+    const previous = latestObservation(this.messages)?.observation;
+    if (previous?.covers === covers) return;
+    // After the first observation, wait until enough has happened since to be worth writing up.
+    const window = this.opts.contextWindow;
+    if (!force && previous && window) {
+      const fresh = tokens(textLength(this.messages.slice(previous.covers, covers)));
+      if (fresh < window * memory.observeNewShare) return;
+    }
     this.emit({ type: "memory.updated", phase: "observing" });
     this.observing = this.writeObservation(memory, covers)
       .then((written) => {
@@ -680,6 +709,59 @@ export class Session {
       .finally(() => {
         this.observing = undefined;
       });
+  }
+
+  /**
+   * Between the steps of a long turn, keeps it inside the context window: past `observeAtShare` the Observer writes up
+   * the turn so far in the background, past `waitAtShare` (or over the window) the turn waits for that, and once
+   * observations of part of this turn are ready, it continues from them and the steps since.
+   */
+  private async keepFitting(turnStart: number): Promise<void> {
+    const memory = this.memory;
+    if (!memory || !this.opts.contextWindow) return;
+    await this.continueMidTurn(turnStart);
+    const tooFull = () => this.windowShare() >= memory.waitAtShare || this.overLimit() > 0;
+    if (tooFull() && this.observing) {
+      await this.observing;
+      await this.continueMidTurn(turnStart);
+    }
+    if (tooFull()) {
+      this.observe(true);
+      await this.observing;
+      await this.continueMidTurn(turnStart);
+    } else if (this.windowShare() >= memory.observeAtShare) {
+      this.observe(true);
+    }
+  }
+
+  /**
+   * Continues the running turn from the newest observation, when it covers part of this turn that the model is still
+   * sent in full: the model gets the observations, then the steps after them. Returns whether it did.
+   */
+  private async continueMidTurn(turnStart: number): Promise<boolean> {
+    const found = latestObservation(this.messages);
+    if (!found) return false;
+    const { covers } = found.observation;
+    const carrier = this.messages[covers - 1];
+    if (covers <= turnStart || carrier?.role !== ROLE.tool || found.index !== covers - 1) return false;
+    if ((latestResume(this.messages)?.from ?? 0) >= covers) return false;
+    const tokensBefore = this.nextRequestTokens();
+    const changed = await changedFiles(this.opts.sandbox, found.observation.files).catch(() => []);
+    this.messages[covers - 1] = withResume(carrier, { from: covers, observation: found.index, changed });
+    this.checkpointed = Math.min(this.checkpointed, covers - 1);
+    this.checkpoint();
+    // The request is smaller now; until the next call measures it, it's estimated whole.
+    this.contextTokens = 0;
+    this.opts.onMemory?.({ type: MEMORY_EVENT.resumed, from: covers, observation: found.index, idleMs: 0, changed });
+    this.emit({
+      type: "memory.updated",
+      phase: "resumed",
+      reason: "limit",
+      midTurn: true,
+      tokensBefore,
+      tokensAfter: this.nextRequestTokens(),
+    });
+    return true;
   }
 
   /** Waits for observations of everything before `turnStart`, writing them if no observation covers it yet. */
@@ -711,6 +793,7 @@ export class Session {
     // The turn it covers was taken back meanwhile.
     if (this.messages[covers - 1] !== last) return false;
     const { reflected, usage, ...memoryState } = result;
+    const model = memory.model.id;
     this.messages[covers - 1] = withObservation(last, {
       ...memoryState,
       covers,
@@ -718,6 +801,7 @@ export class Session {
       files,
       reflected,
       usage,
+      ...(model && { model }),
     });
     this.checkpointed = Math.min(this.checkpointed, covers - 1);
     // A running turn's next checkpoint covers it, with that turn's pending results.
@@ -728,6 +812,8 @@ export class Session {
       reflected,
       tokensBefore: previous?.tokens ?? 0,
       tokensAfter: memoryState.tokens,
+      step: usage,
+      ...(model && { model }),
     });
     this.opts.onMemory?.({ type: MEMORY_EVENT.observed, covers, tokens: memoryState.tokens, reflected, usage });
     return true;

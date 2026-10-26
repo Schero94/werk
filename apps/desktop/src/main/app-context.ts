@@ -230,6 +230,19 @@ export class AppContext {
     return model && cost ? { modelName: model.name, ...cost } : null;
   }
 
+  /**
+   * The prices of a model by its id, e.g. "anthropic/claude-haiku-4-5": one the user added, or else straight from the
+   * catalog, as the provider's small models that observational memory can run on needn't be added.
+   */
+  modelPricing(id: string): ModelPricing | null {
+    const added = this.settings.model(id);
+    const slash = id.indexOf("/");
+    const providerId = added?.providerId ?? id.slice(0, slash);
+    const modelId = added?.modelId ?? id.slice(slash + 1);
+    const listed = this.catalog[providerId]?.models.find((m) => m.id === modelId);
+    return listed?.cost ? { modelName: added?.name ?? listed.name, ...listed.cost } : null;
+  }
+
   broadcastWorkspace(): void {
     this.window.push("workspaceChanged", this.workspace());
   }

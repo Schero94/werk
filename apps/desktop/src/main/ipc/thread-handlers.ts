@@ -170,7 +170,9 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       const meta = store.thread(threadId);
       if (!meta) throw new Error("Thread not found.");
       const context = await ctx.threads.context(threadId);
-      return { ...context, pricing: ctx.pricing(threadId) };
+      const models = new Set(context.memory.flat().flatMap((c) => (c.model ? [c.model] : [])));
+      const memoryPricing = Object.fromEntries([...models].map((id) => [id, ctx.modelPricing(id)]));
+      return { ...context, pricing: ctx.pricing(threadId), memoryPricing };
     },
 
     getAgentTranscript(threadId, agentId) {

@@ -129,7 +129,7 @@ export class ThreadRegistry {
   }
 
   /** What the model is sent in this thread: the current system prompt and tools, and the conversation so far. */
-  async context(threadId: string): Promise<Omit<ThreadContext, "pricing">> {
+  async context(threadId: string): Promise<Omit<ThreadContext, "pricing" | "memoryPricing">> {
     const t = this.get(threadId);
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error("Thread not found.");
@@ -137,11 +137,17 @@ export class ThreadRegistry {
     const preamble = requestPreamble(extra);
     const messages = t.session ? t.session.history : t.history;
     const usage: ThreadContext["usage"] = [];
+    const memory: ThreadContext["memory"] = [];
     for (const e of t.events) {
-      if (e.type === "turn.started") usage.push([]);
-      else if (e.type === "context.updated") usage.at(-1)?.push(e.step ?? null);
+      if (e.type === "turn.started") {
+        usage.push([]);
+        memory.push([]);
+      } else if (e.type === "context.updated") usage.at(-1)?.push(e.step ?? null);
+      else if (e.type === "memory.updated" && e.step) {
+        memory.at(-1)?.push({ step: e.step, ...(e.model && { model: e.model }), reflected: e.reflected ?? false });
+      }
     }
-    return { ...preamble, messages: structuredClone([...messages]) as ThreadContext["messages"], usage };
+    return { ...preamble, messages: structuredClone([...messages]) as ThreadContext["messages"], usage, memory };
   }
 
   /** Rebuilds sessions with current settings, after their turn if one is running. */

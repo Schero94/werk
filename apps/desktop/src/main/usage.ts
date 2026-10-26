@@ -31,14 +31,26 @@ export function threadUsage(
       when = e.at ?? (i === lastStart ? meta.updatedAt : when);
       return;
     }
-    // Subagents' model calls are the thread's too.
-    if ((e.type !== "context.updated" && e.type !== "agent.step") || !e.step) return;
+    // Subagents' model calls are the thread's too, and so are observational memory's.
+    const memory = e.type === "memory.updated";
+    if ((e.type !== "context.updated" && e.type !== "agent.step" && !memory) || !e.step) return;
     if (turn < (meta.inheritedTurns ?? 0)) return;
     const day = dayKey(when);
-    let entry = byDay.get(day);
+    const model = memory ? e.model : undefined;
+    const key = memory ? `${day} memory ${model ?? ""}` : day;
+    let entry = byDay.get(key);
     if (!entry) {
-      entry = { day, threadId: meta.id, projectId: meta.projectId, usage: emptyUsage(), calls: 0, approximate: false };
-      byDay.set(day, entry);
+      entry = {
+        day,
+        threadId: meta.id,
+        projectId: meta.projectId,
+        usage: emptyUsage(),
+        calls: 0,
+        approximate: false,
+        ...(memory && { memory: true }),
+        ...(model && { model }),
+      };
+      byDay.set(key, entry);
     }
     addUsage(entry.usage, e.step);
     entry.calls++;

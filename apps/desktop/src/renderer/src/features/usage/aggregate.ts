@@ -41,7 +41,8 @@ export interface PricedEntry extends UsageEntry {
 
 export function priceEntries(report: UsageReport): PricedEntry[] {
   return report.entries.map((e) => {
-    const pricing = report.pricing[e.threadId] ?? null;
+    // Memory calls may run on a smaller model than the thread's; priced at its rates.
+    const pricing = (e.model ? report.modelPricing[e.model] : report.pricing[e.threadId]) ?? null;
     return { ...e, cost: pricing ? stepCost(e.usage, pricing) : null, modelName: pricing?.modelName ?? null };
   });
 }
@@ -86,6 +87,8 @@ export interface Breakdown {
   models: Slice[];
   projects: Slice[];
   threads: (Slice & { projectId: string })[];
+  /** What observational memory's Observer and Reflector cost; part of the total. */
+  memory: { cost: number; calls: number; parts: Record<CostPart, number> };
   calls: number;
   /** Calls on models without listed prices; their tokens aren't in the totals. */
   unpricedCalls: number;
@@ -107,6 +110,7 @@ export function breakdown(
     models: [],
     projects: [],
     threads: [],
+    memory: { cost: 0, calls: 0, parts: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } },
     calls: 0,
     unpricedCalls: 0,
     estimated: false,
@@ -132,6 +136,11 @@ export function breakdown(
     }
     const cost = e.cost.total;
     result.total += cost;
+    if (e.memory) {
+      result.memory.cost += cost;
+      result.memory.calls += e.calls;
+      for (const p of COST_PARTS) result.memory.parts[p.key] += e.cost[p.key];
+    }
     result.estimated ||= e.cost.estimated;
     for (const p of COST_PARTS) result.parts[p.key] += e.cost[p.key];
     const model = e.modelName ?? "Unknown model";

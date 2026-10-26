@@ -335,8 +335,20 @@ export interface ThreadContext {
   messages: ContextMessage[];
   /** Per turn, in order, the provider-reported usage of each model call; null for calls made before it was recorded. */
   usage: (StepUsage | null)[][];
+  /** Per turn, in order, what observational memory's Observer (and Reflector) used after or during it. */
+  memory: MemoryCall[][];
   /** Prices of the model the thread runs on now, or null when they aren't known (e.g. a custom model). */
   pricing: ModelPricing | null;
+  /** Prices of the models memory calls ran on, by model id; calls without one ran on the thread's model. */
+  memoryPricing: Record<string, ModelPricing | null>;
+}
+
+/** One time the Observer wrote observations: its call and the Reflector's, when it ran, summed. */
+export interface MemoryCall {
+  step: StepUsage;
+  /** The model's id; absent when it was the thread's own. */
+  model?: string;
+  reflected: boolean;
 }
 
 /** USD per million tokens. Cache prices are absent when the catalog doesn't list them. */
@@ -356,6 +368,10 @@ export interface UsageEntry {
   projectId: string;
   usage: StepUsage;
   calls: number;
+  /** Observational memory's calls rather than the agent's; kept apart so they can be shown and priced on their own. */
+  memory?: boolean;
+  /** The id of the model the calls ran on, when not the thread's (memory may run on a smaller one). */
+  model?: string;
   /** Some turns predate start times being recorded, so they were dated from the thread instead. */
   approximate: boolean;
 }
@@ -365,6 +381,8 @@ export interface UsageReport {
   entries: UsageEntry[];
   /** Prices of the model each thread runs on, by thread id; null when the catalog doesn't list them. */
   pricing: Record<string, ModelPricing | null>;
+  /** Prices of the other models entries ran on, by model id (see `UsageEntry.model`). */
+  modelPricing: Record<string, ModelPricing | null>;
 }
 
 /** The agent context for the active project and thread. */

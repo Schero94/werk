@@ -22,6 +22,7 @@ import { ProposalCard } from "./proposal-card";
 import { QuestionCard } from "./question-card";
 import { ReviewMessageCard } from "./review-message";
 import { type Answer, awaitingUser, type Item } from "./transcript-reducer";
+import { UserMessageText } from "./user-message-text";
 
 /** "12.3K" for a token count. */
 function kilo(n: number): string {
@@ -281,11 +282,7 @@ function GroupedItem({
           ) : review ? (
             <ReviewMessageCard review={review} />
           ) : (
-            item.text && (
-              <div className="rounded-[20px] rounded-br-[6px] bg-surface-card px-4 py-2.5 whitespace-pre-wrap wrap-break-word text-ink">
-                {item.text}
-              </div>
-            )
+            item.text && <UserMessageText text={item.text} />
           )}
           {item.steered && <span className="px-1.5 type-caption text-muted-soft">Steered while working</span>}
         </div>

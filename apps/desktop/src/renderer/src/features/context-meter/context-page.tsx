@@ -1,5 +1,5 @@
 import { CALL_TOOL, FIND_TOOLS, type StepUsage } from "@rokura/protocol";
-import type { ContextMessage, ModelPricing, ThreadContext } from "@shared/types";
+import type { ContextMessage, MemoryCall, ModelPricing, ThreadContext } from "@shared/types";
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
 import { CodeBlock, CodePre, languageFor } from "@/components/code-block";
 import { InfoHint } from "@/components/info-hint";
@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { McpLogo } from "@/features/mcp";
 import { CommandTerminal } from "@/features/terminal/command-terminal";
 import { commandInput, EditDiff, editStrings, FileExcerpt, multiEditStrings } from "@/features/transcript";
-import { stepCost, usd } from "@/lib/cost";
+import { type Cost, stepCost, usd } from "@/lib/cost";
 import { cn } from "@/lib/utils";
 import { type Activity, activityOf, type Block, parseBlock, splitResult } from "./context-model";
 import { type MemoryView, type TurnMemory, turnMemory } from "./memory-model";
@@ -90,7 +90,7 @@ export function ContextPage({
           <CallInputs.Provider value={inputs}>
             <SizesContext.Provider value={sizes!}>
               <div className="flex min-w-0 flex-col gap-4">
-                <TurnCost threadUsage={context.usage} turnIndex={usageIndex} pricing={context.pricing} />
+                <TurnCost context={context} turnIndex={usageIndex} />
                 <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
                   <TabsList variant="line">
                     <TabsTrigger value="steps">Steps · {turn.steps.length}</TabsTrigger>
@@ -122,7 +122,11 @@ export function ContextPage({
                         />
                       ))}
                       {memory.observed && (
-                        <ObserverCard observation={memory.observed} previousTokens={memory.previousTokens} />
+                        <ObserverCard
+                          observation={memory.observed}
+                          previousTokens={memory.previousTokens}
+                          pricing={memoryPricing(context, memory.observed.model)}
+                        />
                       )}
                     </div>
                   </TabsContent>
@@ -619,8 +623,24 @@ function Rates({ pricing }: { pricing: ModelPricing }) {
   );
 }
 
-function sumCosts(usage: (StepUsage | null)[], pricing: ModelPricing) {
-  const costs = usage.filter((u): u is StepUsage => u !== null).map((u) => stepCost(u, pricing));
+/** The prices memory calls on `model` are charged at: its own, or the thread's when they ran on the thread's model. */
+function memoryPricing(context: ThreadContext, model: string | undefined): ModelPricing | null {
+  return (model ? context.memoryPricing[model] : context.pricing) ?? null;
+}
+
+function agentCosts(usage: (StepUsage | null)[], pricing: ModelPricing): Cost[] {
+  return usage.filter((u): u is StepUsage => u !== null).map((u) => stepCost(u, pricing));
+}
+
+/** What memory calls cost; those on models without listed prices are left out. */
+function memoryCosts(calls: MemoryCall[], context: ThreadContext): Cost[] {
+  return calls.flatMap((c) => {
+    const pricing = memoryPricing(context, c.model);
+    return pricing ? [stepCost(c.step, pricing)] : [];
+  });
+}
+
+function sumCosts(costs: Cost[]) {
   const parts = Object.fromEntries(COST.map((c) => [c.key, costs.reduce((n, x) => n + x[c.key], 0)])) as Record<
     (typeof COST)[number]["key"],
     number
@@ -635,7 +655,18 @@ function sumCosts(usage: (StepUsage | null)[], pricing: ModelPricing) {
 
 const ESTIMATE_NOTE = "Estimate: cache prices aren't listed, so cached tokens are counted at the input rate";
 
-function Figure({ label, value, strong }: { label: string; value: ReturnType<typeof sumCosts>; strong?: boolean }) {
+function Figure({
+  label,
+  value,
+  strong,
+  note,
+}: {
+  label: string;
+  value: ReturnType<typeof sumCosts>;
+  strong?: boolean;
+  /** A quiet line under the amount, e.g. how much of it was memory. */
+  note?: string;
+}) {
   return (
     <div className="flex flex-col gap-0.5" title={value.estimated ? ESTIMATE_NOTE : undefined}>
       <span className="type-caption text-muted-ink">{label}</span>
@@ -643,6 +674,7 @@ function Figure({ label, value, strong }: { label: string; value: ReturnType<typ
         {value.estimated ? "~" : ""}
         {usd(value.total)}
       </span>
+      {note && <span className="type-caption text-muted-soft tabular-nums">{note}</span>}
     </div>
   );
 }
@@ -654,18 +686,81 @@ function cacheRate(usage: (StepUsage | null)[]): number | null {
   return input > 0 ? known.reduce((n, u) => n + u.cacheReadTokens, 0) / input : null;
 }
 
-/** What this message cost, what the thread had cost by the end of it, and the thread's total so far. */
-function TurnCost({
-  threadUsage,
-  turnIndex,
-  pricing,
+/** Observational memory's calls in the cost rows; apart from the token colours, which it isn't one of. */
+const MEMORY_COST_COLOR = "bg-[#8a6fd1]";
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+type CostParts = ReturnType<typeof sumCosts>["parts"];
+
+/** A thin bar split by kind of token. */
+function PartsBar({ parts, total }: { parts: CostParts; total: number }) {
+  return (
+    <div className="flex h-1 gap-px overflow-hidden rounded-(--radius-pill) bg-surface-card opacity-70" aria-hidden>
+      {COST.filter((c) => parts[c.key] > 0).map((c) => (
+        <div
+          key={c.key}
+          className={cn("h-full min-w-0.5", c.color)}
+          style={{ width: `${(parts[c.key] / Math.max(total, Number.EPSILON)) * 100}%` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function PartsLegend({ parts }: { parts: CostParts }) {
+  return (
+    <div className="flex flex-wrap gap-x-3 type-caption text-muted-ink tabular-nums">
+      {COST.filter((c) => parts[c.key] > 0).map((c) => (
+        <span key={c.key} className="inline-flex items-center gap-1.5">
+          <span className={cn("size-1.5 rounded-full opacity-70", c.color)} />
+          {c.label} {usd(parts[c.key])}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** One labelled row of the message's cost, its bar as wide as its share of `of`. */
+function CostRow({
+  label,
+  value,
+  of,
+  title,
+  children,
 }: {
-  /** Usage of every turn in the thread, in order. */
-  threadUsage: (StepUsage | null)[][];
-  /** Index of the selected turn in `threadUsage`. */
-  turnIndex: number;
-  pricing: ModelPricing | null;
+  label: string;
+  value: ReturnType<typeof sumCosts>;
+  of: number;
+  title: string;
+  children: ReactNode;
 }) {
+  return (
+    <div className="grid grid-cols-[150px_1fr_72px] items-center gap-3 type-caption" title={title}>
+      <span className="truncate text-muted-ink">{label}</span>
+      <div className="flex">
+        <div style={{ width: `${(value.total / Math.max(of, Number.EPSILON)) * 100}%` }}>{children}</div>
+      </div>
+      <span className="text-right text-body tabular-nums" title={value.estimated ? ESTIMATE_NOTE : undefined}>
+        {value.estimated ? "~" : ""}
+        {usd(value.total)}
+      </span>
+    </div>
+  );
+}
+
+/** What this message cost, what the thread had cost by the end of it, and the thread's total so far. */
+export function TurnCost({
+  context,
+  turnIndex,
+}: {
+  context: ThreadContext;
+  /** Index of the selected turn in `context.usage`. */
+  turnIndex: number;
+}) {
+  const { usage: threadUsage, memory: threadMemory, pricing } = context;
   const turnUsage = threadUsage[turnIndex] ?? [];
   if (!turnUsage.some((u) => u !== null)) {
     return (
@@ -679,11 +774,21 @@ function TurnCost({
       <p className="type-caption text-muted-ink">Cost isn't available: the catalog has no prices for this model.</p>
     );
   }
-  const message = sumCosts(turnUsage, pricing);
-  const upTo = sumCosts(threadUsage.slice(0, turnIndex + 1).flat(), pricing);
-  const thread = sumCosts(threadUsage.flat(), pricing);
+  // Each figure counts the agent's calls and observational memory's, which may run on another model.
+  const costs = (turns: [number, number?]) => [
+    ...agentCosts(threadUsage.slice(...turns).flat(), pricing),
+    ...memoryCosts(threadMemory.slice(...turns).flat(), context),
+  ];
+  const message = sumCosts(costs([turnIndex, turnIndex + 1]));
+  const upTo = sumCosts(costs([0, turnIndex + 1]));
+  const thread = sumCosts(costs([0]));
+  const agent = sumCosts(agentCosts(turnUsage, pricing));
+  const memory = sumCosts(memoryCosts(threadMemory[turnIndex] ?? [], context));
+  const upToMemory = sumCosts(memoryCosts(threadMemory.slice(0, turnIndex + 1).flat(), context));
+  const threadMemoryCost = sumCosts(memoryCosts(threadMemory.flat(), context));
+  // Memory note under a running total, when memory has cost anything by then.
+  const memoryNote = (m: typeof memory) => (m.calls > 0 ? `${usd(m.total)} memory` : undefined);
   const isLast = turnIndex >= threadUsage.length - 1;
-  const shown = COST.filter((c) => message.parts[c.key] > 0);
   const cached = cacheRate(turnUsage);
   return (
     <section className="flex flex-col gap-3 rounded-[12px] border border-hairline bg-surface px-4 py-3">
@@ -696,8 +801,8 @@ function TurnCost({
       <div className="grid grid-cols-4 gap-4">
         <Figure label="This message" value={message} strong />
         {/* On the latest message, the running total is the thread total, so skip the repeat. */}
-        {!isLast && <Figure label="Thread up to here" value={upTo} />}
-        <Figure label="Thread total" value={thread} />
+        {!isLast && <Figure label="Thread up to here" value={upTo} note={memoryNote(upToMemory)} />}
+        <Figure label="Thread total" value={thread} note={memoryNote(threadMemoryCost)} />
         {cached !== null && (
           <div
             className="flex flex-col gap-0.5"
@@ -708,25 +813,39 @@ function TurnCost({
           </div>
         )}
       </div>
-      <div className="flex flex-col gap-1.5">
-        <div className="flex h-1 gap-px overflow-hidden rounded-(--radius-pill) bg-surface-card opacity-70" aria-hidden>
-          {shown.map((c) => (
-            <div
-              key={c.key}
-              className={cn("h-full min-w-0.5", c.color)}
-              style={{ width: `${(message.parts[c.key] / Math.max(message.total, Number.EPSILON)) * 100}%` }}
-            />
-          ))}
+      {threadMemoryCost.calls > 0 ? (
+        // The agent's calls and observational memory's, on one scale, so their share of the message reads at a glance.
+        <div className="flex flex-col gap-2">
+          <CostRow
+            label={`Agent · ${plural(agent.calls, "call")}`}
+            value={agent}
+            of={message.total}
+            title="The agent's own model calls for this message"
+          >
+            <PartsBar parts={agent.parts} total={agent.total} />
+          </CostRow>
+          <CostRow
+            label={
+              memory.calls > 0 ? `Memory · ${plural(memory.calls, "observation")}` : "Memory · none for this message"
+            }
+            value={memory}
+            of={message.total}
+            title="The Observer and Reflector condensing the thread into observations, on a separate model call"
+          >
+            {memory.calls > 0 && (
+              <div className={cn("h-1 min-w-0.5 rounded-(--radius-pill) opacity-70", MEMORY_COST_COLOR)} />
+            )}
+          </CostRow>
+          <div className="pl-[162px]">
+            <PartsLegend parts={agent.parts} />
+          </div>
         </div>
-        <div className="flex flex-wrap gap-x-3 type-caption text-muted-ink tabular-nums">
-          {shown.map((c) => (
-            <span key={c.key} className="inline-flex items-center gap-1.5">
-              <span className={cn("size-1.5 rounded-full opacity-70", c.color)} />
-              {c.label} {usd(message.parts[c.key])}
-            </span>
-          ))}
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          <PartsBar parts={agent.parts} total={agent.total} />
+          <PartsLegend parts={agent.parts} />
         </div>
-      </div>
+      )}
     </section>
   );
 }

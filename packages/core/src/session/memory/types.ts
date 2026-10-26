@@ -1,4 +1,4 @@
-import type { Observation } from "@rokura/protocol";
+import type { Observation, StepUsage } from "@rokura/protocol";
 import type { LanguageModel } from "ai";
 import type { ProviderOptions } from "../../models/model-config.ts";
 import type { MEMORY_EVENT } from "../constants.ts";
@@ -11,14 +11,14 @@ export type Memory = Pick<Observation, "observations" | "tokens" | "currentTask"
 
 /** The model the Observer and the Reflector run on. */
 export interface MemoryModel {
+  /** The model's id, e.g. "anthropic/claude-haiku-4-5", so what it costs can be priced; absent when unknown. */
+  id?: string;
   model: LanguageModel;
   providerOptions?: ProviderOptions;
 }
 
-export interface MemoryUsage {
-  inputTokens: number;
-  outputTokens: number;
-}
+/** The Observer's call and the Reflector's, when it ran, summed. */
+export type MemoryUsage = StepUsage;
 
 /** What the session reports about its memory, e.g. for logging what observations cost and save. */
 export type MemoryEvent =

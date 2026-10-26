@@ -1,4 +1,6 @@
 import type { Observation } from "@rokura/protocol";
+import type { ModelPricing } from "@shared/types";
+import { stepCost, usd } from "@/lib/cost";
 import type { MemoryView } from "./memory-model";
 import { compact, Pill, useOpened } from "./parts";
 
@@ -58,9 +60,19 @@ export function ObservationsBlock({ observation, replaced }: { observation: Obse
 }
 
 /** At the end of a turn the Observer ran after: what it wrote, and whether the Reflector condensed the log. */
-export function ObserverCard({ observation, previousTokens }: { observation: Observation; previousTokens: number }) {
+export function ObserverCard({
+  observation,
+  previousTokens,
+  pricing,
+}: {
+  observation: Observation;
+  previousTokens: number;
+  /** Prices of the model it ran on; null when not listed. */
+  pricing: ModelPricing | null;
+}) {
   const [opened, onToggle] = useOpened();
   const usage = observation.usage;
+  const cost = usage && pricing ? stepCost({ cacheReadTokens: 0, cacheWriteTokens: 0, ...usage }, pricing) : null;
   return (
     <details onToggle={onToggle} className="group rounded-[12px] border border-hairline bg-surface">
       <summary className="flex cursor-pointer list-none flex-col gap-1 px-4 py-3 [&::-webkit-details-marker]:hidden">
@@ -76,6 +88,12 @@ export function ObserverCard({ observation, previousTokens }: { observation: Obs
             {observation.reflected ? <Pill tone="green">reflected</Pill> : <Pill tone="green">observed</Pill>}
           </span>
           <span className="flex shrink-0 items-baseline gap-2 type-caption text-muted-ink tabular-nums">
+            {cost && (
+              <span title={`${pricing!.modelName}${cost.estimated ? " · cache prices not listed, estimated" : ""}`}>
+                {cost.estimated ? "~" : ""}
+                {usd(cost.total)} ·
+              </span>
+            )}
             {usage && `${usage.inputTokens.toLocaleString()} in · ${usage.outputTokens.toLocaleString()} out ·`}
             <span>
               log {compact(previousTokens)} → {compact(observation.tokens)} tokens

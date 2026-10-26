@@ -15,7 +15,13 @@ import {
   Session,
   type Tool,
 } from "../../src/index.ts";
-import { OBSERVER_SYSTEM, parseOutput, REFLECTOR_SYSTEM, touchedFiles } from "../../src/session/memory/index.ts";
+import {
+  historyTool,
+  OBSERVER_SYSTEM,
+  parseOutput,
+  REFLECTOR_SYSTEM,
+  touchedFiles,
+} from "../../src/session/memory/index.ts";
 import { defineTool, ok, toolFromDef } from "../../src/tools/define-tool.ts";
 import { builtinTools } from "../../src/tools/registry.ts";
 import { callsStep, tempSandbox, textStep, usage } from "../helpers.ts";
@@ -167,6 +173,30 @@ test("a log within 60% of the context window, or with no window known, isn't ref
   }
 });
 
+test("after the first observation, a turn observes again only once what's new takes 20% of the window", async () => {
+  const { sandbox } = tempSandbox();
+  const memory = memoryModel("<observations>\n* 🔴 notes\n</observations>");
+  const session = new Session({
+    model: new MockLanguageModelV4({ doStream: [textStep("One."), textStep("Two."), textStep("Three.")] }),
+    // 20% of 10K: about 2K tokens, or 8K characters, of new messages.
+    contextWindow: 10_000,
+    memory: { model: { model: memory.model }, minTokens: 0 },
+    sandbox,
+    onEvent: () => {},
+  });
+  await session.handle({ type: "session.message", text: "first" });
+  await session.settled();
+  assert.equal(memory.calls.length, 1);
+  await session.handle({ type: "session.message", text: "a short second message" });
+  await session.settled();
+  assert.equal(memory.calls.length, 1);
+  await session.handle({ type: "session.message", text: "x".repeat(10_000) });
+  await session.settled();
+  assert.equal(memory.calls.length, 2);
+  // The second observation covers both turns since the first.
+  assert.match(userOf(memory.calls[1]!), /a short second message/);
+});
+
 test("a turn within 5 minutes of the last call keeps the whole history", async () => {
   const { sandbox } = tempSandbox();
   const memory = memoryModel("<observations>\n* 🔴 notes\n</observations>");
@@ -183,6 +213,56 @@ test("a turn within 5 minutes of the last call keeps the whole history", async (
   const second = model.doStreamCalls[1]!.prompt.filter((m) => m.role !== "system");
   assert.doesNotMatch(textOf(second), /<observations>/);
   assert.match(textOf(second), /first/);
+  await session.settled();
+});
+
+test("after the cache expired, a conversation under 20% of the window is sent whole, not resumed", async () => {
+  for (const [contextWindow, resumed] of [
+    [1_000_000, false],
+    // About 5K tokens of message: over 20% of this one.
+    [20_000, true],
+  ] as const) {
+    const { sandbox } = tempSandbox();
+    const memory = memoryModel(
+      "<observations>\n* 🔴 notes\n</observations>",
+      "<observations>\n* 🔴 more\n</observations>",
+    );
+    const model = new MockLanguageModelV4({ doStream: [textStep("One."), textStep("Two.")] });
+    const session = new Session({
+      model,
+      contextWindow,
+      memory: { model: { model: memory.model }, minTokens: 0, cacheTtlMs: -1 },
+      sandbox,
+      onEvent: () => {},
+    });
+    await session.handle({ type: "session.message", text: `first ${"x".repeat(20_000)}` });
+    await session.settled();
+    await session.handle({ type: "session.message", text: "second" });
+    await session.settled();
+    const second = textOf(model.doStreamCalls[1]!.prompt);
+    assert.equal(/<observations>/.test(second), resumed, `window ${contextWindow}`);
+  }
+});
+
+test("a resume waits for the observation still being written, rather than use the one before", async () => {
+  const { sandbox } = tempSandbox();
+  const memory = memoryModel(
+    "<observations>\n* 🔴 old log\n</observations>",
+    "<observations>\n* 🔴 new log\n</observations>",
+  );
+  const model = new MockLanguageModelV4({ doStream: [textStep("One."), textStep("Two."), textStep("Three.")] });
+  const session = new Session({
+    model,
+    memory: { model: { model: memory.model }, minTokens: 0, cacheTtlMs: -1 },
+    sandbox,
+    onEvent: () => {},
+  });
+  await session.handle({ type: "session.message", text: "first" });
+  await session.settled();
+  await session.handle({ type: "session.message", text: "second" });
+  // No settled(): the second observation is still being written as the third turn starts.
+  await session.handle({ type: "session.message", text: "third" });
+  assert.match(textOf(model.doStreamCalls[2]!.prompt), /new log/);
   await session.settled();
 });
 
@@ -276,6 +356,90 @@ test("a request over the context window isn't sent: the turn stops as context-fu
   assert.ok(latestObservation(session.history));
 });
 
+/** Tools for a long turn: `dump` returns `size` characters, `ping` takes a moment. */
+function longTurnTools(size: number): Record<string, Tool> {
+  return {
+    dump: toolFromDef(
+      defineTool({ description: "dumps", schema: z.object({}), run: async () => ok("y".repeat(size), "dumped") }),
+    ),
+    ping: toolFromDef(
+      defineTool({
+        description: "pings",
+        schema: z.object({}),
+        run: async () => {
+          await new Promise((r) => setTimeout(r, 30));
+          return ok("pong", "pinged");
+        },
+      }),
+    ),
+  };
+}
+
+test("a turn nearly filling the window waits for observations of its steps and continues from them", async () => {
+  const { sandbox } = tempSandbox();
+  const memory = memoryModel("<observations>\n* 🔴 Agent dumped the build log; it ends in yes\n</observations>");
+  const events: CoreEvent[] = [];
+  const model = new MockLanguageModelV4({
+    doStream: [callsStep(["dump", {}, "c1"]), callsStep(["ping", {}, "c2"]), textStep("Done.")],
+  });
+  const session = new Session({
+    model,
+    // About 48K tokens of output in a 50K window: past the 90% where the turn waits.
+    tools: longTurnTools(192_000),
+    contextWindow: 50_000,
+    memory: { model: { model: memory.model }, minTokens: 1_000_000 },
+    sandbox,
+    onEvent: (e) => events.push(e),
+  });
+  const result = await session.run("do the big thing");
+  await session.settled();
+
+  assert.equal(result.status, "completed");
+  // The Observer read the turn so far: the request and the dump.
+  assert.match(userOf(memory.calls[0]!), /do the big thing[\s\S]*Result of dump \(c1\)/);
+  const second = textOf(model.doStreamCalls[1]!.prompt);
+  assert.match(second, /<observations>[^"]*build log/);
+  assert.match(second, /partway through the user's request/);
+  assert.match(second, /do the big thing/);
+  assert.doesNotMatch(second, /yyyy/);
+  assert.doesNotMatch(second, /"toolCallId":"c1"/);
+  // Later calls keep the same prefix and add the steps since.
+  const third = model.doStreamCalls[2]!.prompt;
+  assert.deepEqual(third.slice(0, 2), model.doStreamCalls[1]!.prompt.slice(0, 2));
+  assert.match(textOf(third), /"toolCallId":"c2"/);
+  // The history is whole.
+  assert.match(JSON.stringify(session.history), /yyyy/);
+  assert.ok(events.some((e) => e.type === "memory.updated" && e.phase === "resumed" && e.midTurn));
+});
+
+test("past 60% of the window a turn observes in the background, and swaps in the result while keeping later steps", async () => {
+  const { sandbox } = tempSandbox();
+  const memory = memoryModel("<observations>\n* 🔴 Agent dumped the build log\n</observations>");
+  const model = new MockLanguageModelV4({
+    doStream: [callsStep(["dump", {}, "c1"]), callsStep(["ping", {}, "c2"]), textStep("Done.")],
+  });
+  const session = new Session({
+    model,
+    // About 35K tokens of output in a 50K window: past 60%, short of 90%.
+    tools: longTurnTools(140_000),
+    contextWindow: 50_000,
+    memory: { model: { model: memory.model }, minTokens: 1_000_000 },
+    sandbox,
+    onEvent: () => {},
+  });
+  await session.run("do the big thing");
+  await session.settled();
+
+  // The call right after the dump didn't wait: it still had everything.
+  assert.match(textOf(model.doStreamCalls[1]!.prompt), /yyyy/);
+  // The observation covers up to the dump; the ping step after it is still sent as it was.
+  const third = textOf(model.doStreamCalls[2]!.prompt);
+  assert.match(third, /<observations>[^"]*build log/);
+  assert.doesNotMatch(third, /yyyy/);
+  assert.match(third, /"toolCallId":"c2"/);
+  assert.equal(latestObservation(session.history)?.observation.covers, 3);
+});
+
 test("with memory off there are no observations and no read_history", async () => {
   const { sandbox } = tempSandbox();
   const model = new MockLanguageModelV4({ doStream: [textStep("Hi.")], doGenerate: reply("unused") });
@@ -338,6 +502,37 @@ test("the files observations rely on come from each tool's own files hook, whate
     (name) => tools[name],
   );
   assert.deepEqual(files, ["a.ts", "b.ts"]);
+});
+
+test("read_history pages through a tool result longer than one read", async () => {
+  const big = `${"a".repeat(30_000)}${"b".repeat(10_000)}`;
+  const history = [
+    { role: "user" as const, content: "go" },
+    {
+      role: "assistant" as const,
+      content: [{ type: "tool-call" as const, toolCallId: "c1", toolName: "x", input: {} }],
+    },
+    {
+      role: "tool" as const,
+      content: [
+        {
+          type: "tool-result" as const,
+          toolCallId: "c1",
+          toolName: "x",
+          output: { type: "text" as const, value: big },
+        },
+      ],
+    },
+  ];
+  const tool = historyTool(() => history);
+  const run = (input: object) => tool.run(input, {} as never);
+  const first = await run({ toolCallId: "c1" });
+  const next = Number(/offset (\d+)\]$/.exec(first.output)?.[1]);
+  assert.equal(next, 30_000);
+  const second = await run({ toolCallId: "c1", offset: next });
+  assert.match(second.output, /b{10000}$/);
+  assert.doesNotMatch(second.output, /more characters/);
+  assert.equal((await run({ toolCallId: "c1", offset: 999_999 })).ok, false);
 });
 
 test("Anthropic's system prompt and tools get an hour-long cache point of their own", async () => {

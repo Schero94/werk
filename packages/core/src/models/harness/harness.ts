@@ -22,6 +22,36 @@ export interface CallInfo {
   idleMs?: number;
 }
 
+/** When observational memory writes observations and continues from them; see session/memory/index.ts. */
+export interface MemoryPolicy {
+  /** Context size, in tokens, below which a thread isn't worth observing after a turn. */
+  minTokens: number;
+  /**
+   * Share of the context window the messages since the last observation must take before a finished turn observes
+   * again, so short exchanges are written up together rather than one at a time.
+   */
+  observeNewShare: number;
+  /** Share of the context window at which a running turn starts observing in the background, to swap in when ready. */
+  observeAtShare: number;
+  /** Share of the context window at which a running turn waits for those observations rather than go on. */
+  waitAtShare: number;
+  /**
+   * Share of the context window the conversation must take before an expired cache makes a turn continue from
+   * observations; below it, the whole conversation is sent again.
+   */
+  resumeAtShare: number;
+  /** Share of the context window the observation log may take before the Reflector rewrites it shorter. */
+  reflectAtShare: number;
+  /** How long after the last model call the prompt cache is taken to have expired. */
+  cacheTtlMs: number;
+}
+
+/** What a memory policy hook knows about the model. */
+export interface MemoryInfo {
+  /** The model's context window in tokens, when known. */
+  contextWindow?: number;
+}
+
 /** The tools as the model sees them. `names` maps a name the model sees back to Rokura's own, for renamed tools. */
 export interface ModelTools {
   tools: ToolSet;
@@ -47,6 +77,8 @@ export interface ModelHarnessLayer {
   messages?: (messages: ModelMessage[], call: CallInfo) => ModelMessage[];
   /** Per-call request options, e.g. a cache key. */
   request?: (options: ProviderOptions, call: CallInfo) => ProviderOptions;
+  /** When observational memory runs for this model, e.g. a provider whose prompt cache lasts longer. */
+  memory?: (policy: MemoryPolicy, info: MemoryInfo) => MemoryPolicy;
 }
 
 /** The layers that apply to one model, folded into one set of hooks. */
@@ -59,6 +91,7 @@ export interface ModelHarness {
   tools(tools: ToolSet, call: CallInfo): ModelTools;
   messages(messages: ModelMessage[], call: CallInfo): ModelMessage[];
   request(options: ProviderOptions, call: CallInfo): ProviderOptions;
+  memory(policy: MemoryPolicy, info: MemoryInfo): MemoryPolicy;
 }
 
 export function matches(
@@ -90,5 +123,6 @@ export function composeModelHarness(layers: readonly ModelHarnessLayer[]): Model
     tools: (set, call) => tools({ tools: set, names: {} }, call),
     messages: pipe("messages"),
     request: pipe("request"),
+    memory: (policy, info) => layers.reduce((v, l) => (l.memory ? l.memory(v, info) : v), policy),
   };
 }
