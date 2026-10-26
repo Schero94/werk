@@ -61,23 +61,33 @@ export function resolveRuntime(
 
 /**
  * The model observational memory's Observer and Reflector run on: the observer model the user picked, else the small
- * model they picked, else the thread provider's own small one, as for thread titles. Undefined to run them on the
- * thread's model.
+ * model they picked, else the thread provider's own small one, as for thread titles. When none of those can be called,
+ * the thread's model, at its lowest reasoning effort: the memory's calls are quick jobs.
  */
 function resolveMemoryModel(
   settings: SettingsStore,
   catalog: Catalog,
   thread: { config: ModelConfig; keys?: ModelKeys; env?: NodeJS.ProcessEnv },
 ): MemoryModel | undefined {
+  const ready = (config: ModelConfig, keys?: ModelKeys, env?: NodeJS.ProcessEnv): MemoryModel => {
+    const { model, providerOptions } = resolveModel(config, keys, env);
+    // Its own window, not the thread's cap: that limits what the agent is sent, not what the Observer can read.
+    return { id: config.id, model, providerOptions, contextWindow: effectiveContextWindow(config) };
+  };
   try {
     const chosen = settings.observerModel ?? settings.smallModel;
     const connection = chosen ? settings.connection(chosen.id) : thread;
-    if (!connection) return undefined;
-    const config = chosen ? minimalReasoning(connection.config) : titleModelConfig(catalog, connection.config);
-    const { model, providerOptions } = resolveModel(config, connection.keys, connection.env);
-    return { id: config.id, model, providerOptions };
+    if (connection) {
+      const config = chosen ? minimalReasoning(connection.config) : titleModelConfig(catalog, connection.config);
+      return ready(config, connection.keys, connection.env);
+    }
   } catch (err) {
     console.warn(`Observational memory falls back to the thread's model: ${(err as Error).message}`);
+  }
+  try {
+    return ready(minimalReasoning(thread.config), thread.keys, thread.env);
+  } catch {
+    // The thread can't run on it either; its own resolution reports why.
     return undefined;
   }
 }

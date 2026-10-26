@@ -26,6 +26,11 @@ export interface Observation {
   usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
   /** The id of the model that wrote it, e.g. "anthropic/claude-haiku-4-5"; absent when it was the thread's own. */
   model?: string;
+  /**
+   * The id of the thread's model when it was written, whose prompt cache `at` dates; after a switch to another model,
+   * that cache is no use. Absent in older ones.
+   */
+  cacheModel?: string;
 }
 
 /**

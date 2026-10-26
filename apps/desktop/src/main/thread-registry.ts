@@ -97,13 +97,12 @@ export class ThreadRegistry {
     if (t.session) return t.session;
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error("Thread not found.");
-    const { model, providerOptions, modelHarness, sandbox, inputs, contextWindow, memoryModel } = this.deps.runtime(
-      meta.projectId,
-      threadId,
-    );
+    const { model, modelId, providerOptions, modelHarness, sandbox, inputs, contextWindow, memoryModel } =
+      this.deps.runtime(meta.projectId, threadId);
     t.session = new Session({
       id: threadId,
       model,
+      modelId,
       providerOptions,
       modelHarness,
       sandbox,

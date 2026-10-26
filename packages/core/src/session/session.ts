@@ -97,6 +97,11 @@ const MAX_PARALLEL_CALLS = 8;
 
 export interface SessionOptions {
   model: LanguageModel;
+  /**
+   * The model's id, e.g. "anthropic/claude-sonnet-4-5". Observations record it, so a thread continued on another model,
+   * whose prompt cache holds nothing of it, resumes from them.
+   */
+  modelId?: string;
   /** Provider-specific request options, e.g. the reasoning effort. */
   providerOptions?: ProviderOptions;
   /** Shapes each call for `model`: prompt, tools, messages, request options. From `resolveModel`; the base harness by default. */
@@ -605,9 +610,22 @@ export class Session {
   private get memory(): MemorySettings | undefined {
     const opt = this.opts.memory ?? Boolean(this.opts.loadTools);
     if (opt === false) return undefined;
-    const own = { model: this.opts.model, providerOptions: this.opts.providerOptions };
+    const own = {
+      model: this.opts.model,
+      providerOptions: this.opts.providerOptions,
+      ...(this.opts.contextWindow && { contextWindow: this.opts.contextWindow }),
+    };
     const policy = this.harness.memory({ ...MEMORY_DEFAULTS }, { contextWindow: this.opts.contextWindow });
     return { ...policy, model: own, ...(opt === true ? {} : opt) };
+  }
+
+  /**
+   * The window the memory's sizes are shares of: the thread model's, or the memory model's when that's smaller, as the
+   * Observer and Reflector must be able to read what they're given. Undefined when neither is known.
+   */
+  private memoryWindow(memory: MemorySettings): number | undefined {
+    const windows = [this.opts.contextWindow, memory.model.contextWindow].filter((w): w is number => Boolean(w));
+    return windows.length ? Math.min(...windows) : undefined;
   }
 
   /**
@@ -656,7 +674,10 @@ export class Session {
     let found = latestObservation(this.messages.slice(0, turnStart));
     if (!found) return false;
     const idleMs = Date.now() - Math.max(this.lastCallAt ?? 0, found.observation.at);
-    if (idleMs <= memory.cacheTtlMs && !overLimit) return false;
+    // Written while the thread ran on another model, and no call on this one yet: nothing of it is cached here.
+    const { cacheModel } = found.observation;
+    const switched = this.lastCallAt === undefined && Boolean(cacheModel) && cacheModel !== this.opts.modelId;
+    if (idleMs <= memory.cacheTtlMs && !overLimit && !switched) return false;
     // The whole conversation as it's sent now; a small one costs little to cache again, and observations would lose
     // detail for nothing.
     const window = this.opts.contextWindow;
@@ -699,14 +720,17 @@ export class Session {
     if (this.contextTokens < memory.minTokens && !force) return;
     const previous = latestObservation(this.messages)?.observation;
     if (previous?.covers === covers) return;
-    // After the first observation, wait until enough has happened since to be worth writing up.
-    const window = this.opts.contextWindow;
+    // After the first observation, wait until enough has happened since to be worth writing up, as a share of the
+    // smaller window: the Observer must be able to read it.
+    const window = this.memoryWindow(memory);
     if (!force && previous && window) {
       const fresh = tokens(textLength(this.messages.slice(previous.covers, covers)));
       if (fresh < window * memory.observeNewShare) return;
     }
     this.emit({ type: "memory.updated", phase: "observing" });
-    this.observing = this.writeObservation(memory, covers)
+    // After a turn, a backlog too big for a few Observer calls is caught up over the next turns; when the turn needs
+    // the room, all of it at once.
+    this.observing = this.writeObservation(memory, covers, force ? undefined : MAX_OBSERVER_BATCHES)
       .then((written) => {
         // The turn it would cover was taken back meanwhile.
         if (!written) this.emit({ type: "memory.updated", phase: "failed" });
@@ -782,27 +806,31 @@ export class Session {
   }
 
   /** Writes the observation of the first `covers` messages; false when there was nothing left to write it on. */
-  private async writeObservation(memory: MemorySettings, covers: number): Promise<boolean> {
-    const last = this.messages[covers - 1];
-    if (!last) return false;
+  private async writeObservation(memory: MemorySettings, upTo: number, maxBatches?: number): Promise<boolean> {
+    if (!this.messages[upTo - 1]) return false;
+    const before = this.messages.slice(0, upTo);
     // The turn's last call, which the cache's age counts from; the Observer's own calls don't refresh it.
     const lastCallAt = this.lastCallAt ?? Date.now();
-    const previous = latestObservation(this.messages.slice(0, covers))?.observation;
+    const previous = latestObservation(before)?.observation;
+    const start = previous?.covers ?? 0;
+    const window = this.memoryWindow(memory);
     const result = await observe({
       memory: memory.model,
       previous,
-      messages: this.messages.slice(previous?.covers ?? 0, covers),
-      ...(this.opts.contextWindow && {
-        reflectAboveTokens: Math.floor(this.opts.contextWindow * memory.reflectAtShare),
-      }),
+      messages: before.slice(start),
+      ...(window && { reflectAboveTokens: Math.floor(window * memory.reflectAtShare) }),
+      ...(maxBatches !== undefined && { maxBatches }),
       signal: AbortSignal.timeout(300_000),
     });
+    const covers = start + result.count;
+    const last = before[covers - 1]!;
     const touched = touchedFiles(this.messages.slice(0, covers), (name) => this.toolByModelName(name));
     const files = await hashFiles(this.opts.sandbox, touched);
     // The turn it covers was taken back meanwhile.
     if (this.messages[covers - 1] !== last) return false;
-    const { reflected, usage, ...memoryState } = result;
+    const { reflected, usage, count: _, ...memoryState } = result;
     const model = memory.model.id;
+    const cacheModel = this.opts.modelId;
     this.messages[covers - 1] = withObservation(last, {
       ...memoryState,
       covers,
@@ -811,6 +839,7 @@ export class Session {
       reflected,
       usage,
       ...(model && { model }),
+      ...(cacheModel && { cacheModel }),
     });
     this.checkpointed = Math.min(this.checkpointed, covers - 1);
     // A running turn's next checkpoint covers it, with that turn's pending results.
@@ -1048,6 +1077,9 @@ export class Session {
     });
   }
 }
+
+/** Most Observer calls for one observation after a turn; see `observe`. */
+const MAX_OBSERVER_BATCHES = 5;
 
 /** Shares of the context window that warn the agent, highest first. */
 const CONTEXT_WARNINGS = [0.95, 0.8];

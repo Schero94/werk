@@ -15,6 +15,8 @@ export interface MemoryModel {
   id?: string;
   model: LanguageModel;
   providerOptions?: ProviderOptions;
+  /** Its context window in tokens, so what it's sent fits; when absent, it's taken to fit whatever the thread's does. */
+  contextWindow?: number;
 }
 
 /** The Observer's call and the Reflector's, when it ran, summed. */
