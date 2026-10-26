@@ -1,9 +1,11 @@
+import { ChevronDownIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
+import { cn } from "@/lib/utils";
 
 /** Height a user message is cut to before it fades out behind "Show more" (about 10 lines). */
 const COLLAPSED_PX = 240;
 
-/** A sent user message's text bubble; long ones collapse with a fade and a "Show more" toggle. */
+/** A sent user message's text bubble; long ones collapse behind a fade that is itself the "Show more" toggle. */
 export function UserMessageText({ text }: { text: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
@@ -22,27 +24,34 @@ export function UserMessageText({ text }: { text: string }) {
 
   const collapsed = overflows && !open;
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className="flex flex-col items-end">
       <div
         ref={ref}
-        className="relative overflow-hidden rounded-[20px] rounded-br-[6px] bg-surface-card px-4 py-2.5 whitespace-pre-wrap wrap-break-word text-ink"
+        className={cn(
+          "relative overflow-hidden rounded-[20px] rounded-br-[6px] bg-surface-card px-4 py-2.5 whitespace-pre-wrap wrap-break-word text-ink",
+          overflows && "pb-10",
+        )}
         style={collapsed ? { maxHeight: COLLAPSED_PX } : undefined}
       >
         {text}
-        {collapsed && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-surface-card to-transparent" />
+        {overflows && (
+          // The faded bottom edge is the toggle, so the whole strip is clickable.
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className={cn(
+              "absolute inset-x-0 bottom-0 flex cursor-pointer items-end justify-end px-4 pb-2.5 type-small font-medium text-muted-ink transition-[color] duration-(--duration-fast) hover:text-ink",
+              collapsed ? "h-20 bg-gradient-to-t from-surface-card from-40% to-transparent" : "h-10",
+            )}
+          >
+            <span className="flex items-center gap-1">
+              {open ? "Show less" : "Show more"}
+              <ChevronDownIcon size={14} className={cn(open && "rotate-180")} />
+            </span>
+          </button>
         )}
       </div>
-      {overflows && (
-        <button
-          type="button"
-          className="px-1.5 type-small text-muted hover:text-ink"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          {open ? "Show less" : "Show more"}
-        </button>
-      )}
     </div>
   );
 }
