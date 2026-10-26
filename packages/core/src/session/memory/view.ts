@@ -1,5 +1,5 @@
 import type { ModelMessage } from "ai";
-import { renderNotes } from "../../context/context-block.ts";
+import { announcedContext, renderNotes, renderState } from "../../context/context-block.ts";
 import { PART, ROLE } from "../constants.ts";
 import { latestResume, marksOf, turnStarts } from "./marks.ts";
 import type { Observation, Resume } from "./types.ts";
@@ -13,16 +13,41 @@ export function modelView(messages: readonly ModelMessage[]): readonly ModelMess
   const resume = latestResume(messages);
   if (!resume) return messages;
   const { observation } = marksOf(messages[resume.observation]);
+  if (!observation) return messages;
+  if (!turnStarts(messages).includes(resume.from)) return midTurnView(messages, resume, observation);
   const first = messages[resume.from];
-  if (!observation || first?.role !== ROLE.user) return messages;
+  if (first?.role !== ROLE.user) return messages;
 
   const memory = { type: PART.text, text: renderMemory(observation, resume) };
-  const content = typeof first.content === "string" ? [{ type: PART.text, text: first.content }] : first.content;
-  return [{ ...first, content: [memory, ...content] }, ...messages.slice(resume.from + 1)];
+  return [{ ...first, content: [memory, ...partsOf(first)] }, ...messages.slice(resume.from + 1)];
+}
+
+/**
+ * After a resume in the middle of a turn: one user message with the observations, the context as last told and the
+ * request the turn is working on, then the turn's steps from where the observations end.
+ */
+function midTurnView(messages: readonly ModelMessage[], resume: Resume, observation: Observation) {
+  const start = turnStarts(messages)
+    .filter((s) => s < resume.from)
+    .at(-1);
+  const request = start === undefined ? undefined : messages[start];
+  if (request?.role !== ROLE.user || messages[resume.from - 1]?.role !== ROLE.tool) return messages;
+  const content = partsOf(request);
+  const first = content[0];
+  // A request that tells the whole context itself needs no other copy of it.
+  const toldHere = first?.type === PART.text && "text" in first && first.text.startsWith("<context>");
+  const state = toldHere ? undefined : announcedContext(messages.slice(0, resume.from));
+  const memory = { type: PART.text, text: renderMemory(observation, resume, true) };
+  const context = state ? [{ type: PART.text, text: renderState(state) }] : [];
+  return [{ ...request, content: [memory, ...context, ...content] }, ...messages.slice(resume.from)] as ModelMessage[];
+}
+
+function partsOf(message: ModelMessage & { role: "user" }) {
+  return typeof message.content === "string" ? [{ type: PART.text, text: message.content }] : message.content;
 }
 
 /** The observations as the agent is given them, and how to use them; after Mastra's context prompt. */
-function renderMemory(observation: Observation, resume: Resume): string {
+function renderMemory(observation: Observation, resume: Resume, midTurn = false): string {
   const { observations, currentTask, suggestedResponse } = observation;
   const notes = [
     "The following observations block contains your memory of earlier parts of this current conversation. Everything recorded here (including file paths, ids and tool results) came from this conversation and is available for you to reuse.",
@@ -37,7 +62,9 @@ function renderMemory(observation: Observation, resume: Resume): string {
     );
   }
   notes.push(
-    "Continue naturally with the conversation and respond to the latest message, which takes priority. Don't mention memory, observations or missing messages.",
+    midTurn
+      ? "You were partway through the user's request below when these observations were written; they cover your work on it so far. Carry on from where they end, without redoing what's done. Don't mention memory, observations or missing messages."
+      : "Continue naturally with the conversation and respond to the latest message, which takes priority. Don't mention memory, observations or missing messages.",
   );
   return renderNotes(notes);
 }

@@ -14,7 +14,7 @@ export interface Observation {
   currentTask?: string;
   /** A hint for the agent's next message, per the Observer. */
   suggestedResponse?: string;
-  /** How many messages, from the first, it covers; always where a turn ended. */
+  /** How many messages, from the first, it covers: where a turn ended, or mid-turn, where a step's tool results ended. */
   covers: number;
   /** When the last model call it covers ended, which is when the prompt cache was last refreshed. */
   at: number;
@@ -28,9 +28,12 @@ export interface Observation {
   model?: string;
 }
 
-/** On a turn's user message: from this turn on, the model gets the observation, then the history from `from` on. */
+/**
+ * From here on, the model gets the observation, then the history from `from` on. On a turn's user message; or mid-turn,
+ * on the tool message the observation ends with, when a long turn continued from observations of its own work.
+ */
 export interface Resume {
-  /** First message sent verbatim; a turn's user message. */
+  /** First message sent verbatim: a turn's user message, or mid-turn, the message after the observed tool results. */
   from: number;
   /** Index of the message carrying the observation. */
   observation: number;

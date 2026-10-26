@@ -54,6 +54,7 @@ interface StoredSettings {
   /** Absent or null: chosen automatically. */
   smallModelId?: string | null;
   subagentModelId?: string | null;
+  observerModelId?: string | null;
   /** Values for `${NAME}` in MCP server configs, encrypted like API keys. */
   mcpSecrets?: Record<string, string>;
   /** OAuth registrations and tokens for MCP servers, by server URL, encrypted like API keys. */
@@ -123,6 +124,11 @@ export class SettingsStore {
     return this.model(this.data.subagentModelId);
   }
 
+  /** The model the user picked for observational memory, if it's still enabled. */
+  get observerModel(): ModelConfig | undefined {
+    return this.model(this.data.observerModelId);
+  }
+
   get models(): readonly ModelConfig[] {
     return this.data.models;
   }
@@ -172,7 +178,7 @@ export class SettingsStore {
     if (u.policy !== undefined) this.data.policy = u.policy;
     if (u.network !== undefined) this.data.network = u.network;
     if (u.defaultModelId !== undefined && this.model(u.defaultModelId)) this.data.defaultModelId = u.defaultModelId;
-    for (const key of ["smallModelId", "subagentModelId"] as const) {
+    for (const key of ["smallModelId", "subagentModelId", "observerModelId"] as const) {
       const id = u[key];
       if (id === undefined) continue;
       if (id !== null && !this.model(id)) throw new Error("Model not found.");
@@ -321,6 +327,7 @@ export class SettingsStore {
     if (this.data.defaultModelId === id) this.data.defaultModelId = this.data.models[0]?.id ?? null;
     if (this.data.smallModelId === id) this.data.smallModelId = null;
     if (this.data.subagentModelId === id) this.data.subagentModelId = null;
+    if (this.data.observerModelId === id) this.data.observerModelId = null;
     this.save();
   }
 
@@ -396,6 +403,7 @@ export class SettingsStore {
       defaultModelId: this.data.defaultModelId,
       smallModelId: this.smallModel?.id ?? null,
       subagentModelId: this.subagentModel?.id ?? null,
+      observerModelId: this.observerModel?.id ?? null,
     };
   }
 

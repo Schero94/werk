@@ -14,17 +14,19 @@ export function historyTool(history: () => readonly ModelMessage[]): Tool {
       description:
         "Read this thread's earlier conversation in full, for details your observations of earlier turns left out. " +
         "Give one of: turn (1-based) for a whole turn, toolCallId for one tool call and its result, or search " +
-        "(a regular expression) to find the turns that mention something.",
+        "(a regular expression) to find the turns that mention something. Long turns and tool results come in pages; " +
+        "pass offset (a character position) to read on from where the last page ended.",
       concurrent: true,
       schema: z.object({
         turn: z.number().int().min(1).optional(),
         toolCallId: z.string().optional(),
         search: z.string().optional(),
+        offset: z.number().int().min(0).optional(),
       }),
-      async run({ turn, toolCallId, search }) {
+      async run({ turn, toolCallId, search, offset = 0 }) {
         const messages = history();
-        if (turn !== undefined) return readTurn(messages, turn);
-        if (toolCallId) return readToolCall(messages, toolCallId);
+        if (turn !== undefined) return readTurn(messages, turn, offset);
+        if (toolCallId) return readToolCall(messages, toolCallId, offset);
         if (search) return searchHistory(messages, search);
         return fail("Give turn, toolCallId or search.");
       },
@@ -32,7 +34,17 @@ export function historyTool(history: () => readonly ModelMessage[]): Tool {
   );
 }
 
-function readTurn(messages: readonly ModelMessage[], turn: number): ToolResult {
+/** `text` from `offset`, at most MAX_OUTPUT characters, saying where to read on when there's more. */
+function page(text: string, offset: number, summary: string): ToolResult {
+  if (offset >= text.length && offset > 0) return fail(`Offset ${offset} is past the end (${text.length} characters).`);
+  const end = offset + MAX_OUTPUT;
+  const body = text.slice(offset, end);
+  if (end >= text.length) return ok(body, summary);
+  const more = `\n… [${text.length - end} more characters; call again with offset ${end}]`;
+  return ok(body + more, `${summary} (from ${offset})`);
+}
+
+function readTurn(messages: readonly ModelMessage[], turn: number, offset: number): ToolResult {
   const starts = turnStarts(messages);
   const start = starts[turn - 1];
   if (start === undefined) return fail(`There are ${starts.length} turns.`);
@@ -41,10 +53,10 @@ function readTurn(messages: readonly ModelMessage[], turn: number): ToolResult {
     .slice(start, end)
     .map((m) => `[${m.role}]\n${renderMessage(m)}`)
     .join("\n\n");
-  return ok(clip(text, MAX_OUTPUT), `Read turn ${turn}`);
+  return page(text, offset, `Read turn ${turn}`);
 }
 
-function readToolCall(messages: readonly ModelMessage[], toolCallId: string): ToolResult {
+function readToolCall(messages: readonly ModelMessage[], toolCallId: string, offset: number): ToolResult {
   const turnOf = turnFinder(messages);
   const found = messages.flatMap((m, i) => {
     if (typeof m.content === "string") return [];
@@ -54,7 +66,7 @@ function readToolCall(messages: readonly ModelMessage[], toolCallId: string): To
     return parts.map((p) => `(turn ${turnOf(i)}) ${renderPart(p)}`);
   });
   if (!found.length) return fail(`No tool call with id ${toolCallId}.`);
-  return ok(clip(found.join("\n\n"), MAX_OUTPUT), `Read tool call ${toolCallId}`);
+  return page(found.join("\n\n"), offset, `Read tool call ${toolCallId}`);
 }
 
 function searchHistory(messages: readonly ModelMessage[], search: string): ToolResult {

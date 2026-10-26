@@ -32,6 +32,8 @@ export {
 export {
   type CallInfo,
   composeModelHarness,
+  type MemoryInfo,
+  type MemoryPolicy,
   type ModelHarness,
   type ModelHarnessLayer,
   type ModelHarnessMatch,

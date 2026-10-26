@@ -167,6 +167,7 @@ const settings: AppSettings = {
   defaultModelId: "claude-opus-4-5",
   smallModelId: "claude-sonnet-4-5",
   subagentModelId: "claude-sonnet-4-5",
+  observerModelId: null,
 };
 
 let seq = 0;

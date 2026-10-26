@@ -233,6 +233,11 @@ test("small and subagent models are picked from enabled ones and reset when remo
   store.update({ subagentModelId: null });
   assert.equal(store.subagentModel, undefined);
 
+  assert.equal(store.toPublic(catalog).observerModelId, null);
+  store.update({ observerModelId: "openai/gpt-5-mini" });
+  assert.equal(store.observerModel?.id, "openai/gpt-5-mini");
+
   store.removeModel("openai/gpt-5-mini");
   assert.equal(store.toPublic(catalog).smallModelId, null);
+  assert.equal(store.toPublic(catalog).observerModelId, null);
 });

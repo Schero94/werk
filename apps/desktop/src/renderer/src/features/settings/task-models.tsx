@@ -40,6 +40,16 @@ export function TaskModels({ settings, onSave }: { settings: AppSettings; onSave
           settings={settings}
           onChange={(id) => onSave({ subagentModelId: id })}
         />
+        <TaskModelRow
+          icon={<SparkIcon size={16} />}
+          name="Memory model"
+          detail="What condenses long threads into observations in the background. It reads much of the thread at once, so a large context window helps. Runs with as little reasoning as the model allows."
+          autoLabel="Same as small model"
+          autoDetail="Uses the small model."
+          value={settings.observerModelId}
+          settings={settings}
+          onChange={(id) => onSave({ observerModelId: id })}
+        />
       </SettingsCard>
     </SettingsGroup>
   );

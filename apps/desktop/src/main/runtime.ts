@@ -60,8 +60,9 @@ export function resolveRuntime(
 }
 
 /**
- * The model observational memory's Observer and Reflector run on: the small model the user picked, else the thread
- * provider's own small one, as for thread titles. Undefined to run them on the thread's model.
+ * The model observational memory's Observer and Reflector run on: the observer model the user picked, else the small
+ * model they picked, else the thread provider's own small one, as for thread titles. Undefined to run them on the
+ * thread's model.
  */
 function resolveMemoryModel(
   settings: SettingsStore,
@@ -69,7 +70,7 @@ function resolveMemoryModel(
   thread: { config: ModelConfig; keys?: ModelKeys; env?: NodeJS.ProcessEnv },
 ): MemoryModel | undefined {
   try {
-    const chosen = settings.smallModel;
+    const chosen = settings.observerModel ?? settings.smallModel;
     const connection = chosen ? settings.connection(chosen.id) : thread;
     if (!connection) return undefined;
     const config = chosen ? minimalReasoning(connection.config) : titleModelConfig(catalog, connection.config);

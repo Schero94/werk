@@ -25,6 +25,7 @@ export const SettingsUpdate = z.strictObject({
   /** null goes back to choosing automatically. */
   smallModelId: Id.nullable().optional(),
   subagentModelId: Id.nullable().optional(),
+  observerModelId: Id.nullable().optional(),
 });
 export type SettingsUpdate = z.infer<typeof SettingsUpdate>;
 

@@ -90,6 +90,8 @@ export const SettingsView = z.object({
   smallModelId: z.string().nullable(),
   /** The model subagents run on; null runs them on the thread's own model. */
   subagentModelId: z.string().nullable(),
+  /** The model observational memory's Observer and Reflector run on; null uses the small model. */
+  observerModelId: z.string().nullable(),
 });
 export type SettingsView = z.infer<typeof SettingsView>;
 

@@ -127,6 +127,7 @@ function memoryHost() {
     defaultModelId: "anthropic/claude-sonnet-5-5",
     smallModelId: null,
     subagentModelId: null,
+    observerModelId: null,
   };
   const keys = new Map<string, string>();
   const threads = new Map<string, string>();

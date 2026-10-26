@@ -211,9 +211,10 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         return { ...state, items };
       }
       if (e.phase === "failed") return state;
-      // The context changed before the user's message was sent, so the divider goes above it.
+      // The context changed before the user's message was sent, so the divider goes above it; mid-turn, it goes where
+      // the turn is now.
       const user = items.findLastIndex((i) => i.kind === "user" && !i.steered);
-      if (e.phase === "resumed" && user !== -1) items.splice(user, 0, item);
+      if (e.phase === "resumed" && !e.midTurn && user !== -1) items.splice(user, 0, item);
       else items.push(item);
       return { ...state, items };
     }

@@ -6,6 +6,10 @@
  * Reflector rewrites it shorter. When the user comes back after the prompt cache has expired, the agent gets the log
  * and the latest messages instead of the whole history, so only that much has to be cached again.
  *
+ * A long turn doesn't wait for its end: once the context passes a share of the window, the Observer writes up the turn
+ * so far in the background, and the turn continues from that and the steps since, instead of running out of room. When
+ * and at what sizes is the model harness's memory policy.
+ *
  * The history itself is never cut. Observations and resume points are marks on its messages, saved with them, and
  * `read_history` gives the agent back anything the log left out.
  *

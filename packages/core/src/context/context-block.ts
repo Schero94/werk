@@ -116,6 +116,11 @@ export function renderContext(sections: readonly ContextSection[]): string {
   return `<context>\n${sections.map(render).join("\n\n")}\n</context>`;
 }
 
+/** The context as last told, from its tracked sections; snapshots, which aren't tracked, are left out. */
+export function renderState(state: ContextState): string {
+  return renderContext(Object.entries(state).map(([title, body]) => ({ title, body }) as ContextSection));
+}
+
 /**
  * What changed since `before`, plus any `notes` (e.g. files the user changed), as a block for the next user message,
  * or undefined when there's nothing to say. Snapshots are never given again.
