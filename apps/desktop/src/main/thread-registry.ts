@@ -277,6 +277,16 @@ export class ThreadRegistry {
 
   /** Drops a thread's session, keeping its history, so the next message starts one with current settings. */
   private retire(t: LiveThread): void {
+    const session = t.session;
+    // An observation still being written would land in the dropped session's history and be lost; wait for it.
+    const observing = session?.memorySettled;
+    if (session && observing) {
+      t.stale = true;
+      void observing.then(() => {
+        if (t.session === session && t.stale && !session.running) this.retire(t);
+      });
+      return;
+    }
     if (t.session) {
       t.history = [...t.session.history];
       t.session.dispose();

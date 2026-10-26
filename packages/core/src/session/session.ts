@@ -219,6 +219,15 @@ export class Session {
     return this.abort !== undefined;
   }
 
+  /**
+   * Settles once the Observer (and Reflector) writing in the background are done; undefined when they aren't running. An
+   * observation lands in this session's history after its turn ended; whoever replaces the session waits for this so
+   * it isn't lost.
+   */
+  get memorySettled(): Promise<void> | undefined {
+    return this.observing;
+  }
+
   /** The conversation so far, in a form that can be passed back as `history`. */
   get history(): readonly ModelMessage[] {
     return this.messages;
