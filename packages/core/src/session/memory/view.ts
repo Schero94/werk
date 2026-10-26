@@ -37,7 +37,9 @@ function midTurnView(messages: readonly ModelMessage[], resume: Resume, observat
   // A request that tells the whole context itself needs no other copy of it.
   const toldHere = first?.type === PART.text && "text" in first && first.text.startsWith("<context>");
   const state = toldHere ? undefined : announcedContext(messages.slice(0, resume.from));
-  const memory = { type: PART.text, text: renderMemory(observation, resume, true) };
+  // Once a later turn has started, the request the observations stopped partway through is finished.
+  const midTurn = !turnStarts(messages).some((s) => s > resume.from);
+  const memory = { type: PART.text, text: renderMemory(observation, resume, midTurn) };
   const context = state ? [{ type: PART.text, text: renderState(state) }] : [];
   return [{ ...request, content: [memory, ...context, ...content] }, ...messages.slice(resume.from)] as ModelMessage[];
 }
@@ -71,9 +73,11 @@ function renderMemory(observation: Observation, resume: Resume, midTurn = false)
 
 /**
  * Where a resume starts sending the history verbatim: right where the observation ends, so what it covers is sent
- * once, as observations, and only what came after it as messages. Undefined when that leaves nothing to condense.
+ * once, as observations, and only what came after it as messages. That's a turn's start, or for observations written
+ * partway through a turn, right after a tool result (sent as in `midTurnView`). Undefined when neither fits.
  */
 export function resumeFrom(messages: readonly ModelMessage[], covers: number): number | undefined {
-  if (covers <= 0 || !turnStarts(messages).includes(covers) || messages[covers]?.role !== ROLE.user) return undefined;
-  return covers;
+  if (covers <= 0 || covers >= messages.length) return undefined;
+  if (turnStarts(messages).includes(covers)) return messages[covers]?.role === ROLE.user ? covers : undefined;
+  return messages[covers - 1]?.role === ROLE.tool ? covers : undefined;
 }
