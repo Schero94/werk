@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
 import { CodeBlock, languageFor } from "./code-block";
 import { FileLink, hrefPath, looksLikePath } from "./file-link";
+import { remarkFileLinks } from "./remark-file-links";
 
 /** Renders `tag` with `classes`, keeping any class react-markdown adds (task lists, footnotes). */
 function styled<T extends keyof JSX.IntrinsicElements>(tag: T, classes: string) {
@@ -93,7 +94,7 @@ const components: Components = {
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="[&>:first-child]:mt-0 [&>:last-child]:mb-0">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkFileLinks]} components={components}>
         {text}
       </ReactMarkdown>
     </div>
