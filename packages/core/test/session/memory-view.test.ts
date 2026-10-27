@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ModelMessage } from "ai";
-import { modelView, resumeFrom, withObservation, withResume } from "../../src/session/memory/index.ts";
 import type { Observation } from "../../src/session/memory/index.ts";
+import { modelView, resumeFrom, withObservation, withResume } from "../../src/session/memory/index.ts";
 
 const observation = (covers: number): Observation =>
   ({ observations: "* 🔴 Agent ran the build", tokens: 10, covers, at: 0, files: {} }) as unknown as Observation;
