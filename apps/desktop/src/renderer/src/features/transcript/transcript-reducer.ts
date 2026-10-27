@@ -220,8 +220,13 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       // The context changed before the user's message was sent, so the divider goes above it; mid-turn, it goes where
       // the turn is now.
       const user = items.findLastIndex((i) => i.kind === "user" && !i.steered);
-      if (e.phase === "resumed" && !e.midTurn && user !== -1) items.splice(user, 0, item);
-      else items.push(item);
+      const at = e.phase === "resumed" && !e.midTurn && user !== -1 ? user : items.length;
+      // Continuing right after the observations were updated: the update's divider becomes this one, in place, so the
+      // two read as one line and nothing below shifts.
+      const before = items[at - 1];
+      if (e.phase === "resumed" && before?.kind === "memory" && before.phase === "observed") {
+        items[at - 1] = { ...item, id: before.id };
+      } else items.splice(at, 0, item);
       return { ...state, items };
     }
 
