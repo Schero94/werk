@@ -1,12 +1,11 @@
 export { ChangeCard, editStats, type SnippetEdit } from "./change-card";
 export { ChangesBar } from "./changes-bar";
 export { anchor, ChangesPage, CopyButton, ERROR_BANNER, ViewedToggle } from "./changes-page";
-export { codeEditorOptions } from "./code-theme";
 export { DiffStat, FilePath } from "./diff-stat";
-export { type DiffNote, DiffViewer, type Draft } from "./diff-viewer";
+export type { DiffNote, Draft } from "./diff-viewer";
 export { type FileChange, fileChanges } from "./file-changes";
 export { buildTree, ChangedFiles, FileTree, treeOrder } from "./file-tree";
-export { languageFor, monaco } from "./monaco";
+export { DiffViewer } from "./lazy-viewers";
 export { formatReview, lineLabel, type ReviewComment } from "./review";
 export { type FileStatus, fileStatus, useFileDiffs } from "./use-file-diffs";
 export { type GitActions, useGitState } from "./use-git-state";

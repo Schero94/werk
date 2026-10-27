@@ -306,7 +306,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       (t.worktreeId ?? null) === (meta.worktreeId ?? null);
     return store.threads
       .filter(sameCheckout)
-      .map((t) => ({ id: t.id, title: t.title, events: ctx.threads.peekEvents(t.id) }));
+      .map((t) => ({ id: t.id, title: t.title, edits: ctx.threads.peekEdits(t.id) }));
   }
 
   /** The thread's files that other threads working in the same checkout changed too. */

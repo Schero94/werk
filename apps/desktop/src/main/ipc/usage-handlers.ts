@@ -1,10 +1,12 @@
+import { join } from "node:path";
+import { app } from "electron";
 import type { UsageReport } from "../../shared/types";
 import type { AppContext } from "../app-context";
 import { UsageCache } from "../usage";
 import type { Handlers } from "./register";
 
 export function usageHandlers(ctx: AppContext): Pick<Handlers, "getUsage"> {
-  const cache = new UsageCache();
+  const cache = new UsageCache(join(app.getPath("userData"), "usage-cache.json"));
   return {
     getUsage() {
       const { store, threads } = ctx;
@@ -23,6 +25,7 @@ export function usageHandlers(ctx: AppContext): Pick<Handlers, "getUsage"> {
         }
       }
       cache.keep(new Set(store.threads.map((t) => t.id)));
+      cache.flush();
       return report;
     },
   };

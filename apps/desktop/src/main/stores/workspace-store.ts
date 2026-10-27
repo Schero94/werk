@@ -385,6 +385,11 @@ export class WorkspaceStore {
     return fileVersion(this.threadFile(id));
   }
 
+  /** The version of the thread's file and its journal together: what peekEvents reads. */
+  eventsVersion(id: string): string {
+    return `${fileVersion(this.threadFile(id))}:${fileVersion(this.journalFile(id))}`;
+  }
+
   /** Saves the whole thread, atomically; a running turn's journal is folded in, so it can be cleared after. */
   saveThread(id: string, data: ThreadData): void {
     this.refresh();

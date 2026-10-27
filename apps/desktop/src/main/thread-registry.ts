@@ -12,6 +12,7 @@ import { attachmentReader } from "./attachments";
 import type { Runtime } from "./runtime";
 import type { SettingsStore } from "./stores/settings-store";
 import type { History, ThreadData, WorkspaceStore } from "./stores/workspace-store";
+import { editsIn, type PathEdits } from "./thread-commit";
 
 /** A thread that has been opened since launch. Its session is created lazily and dropped when settings change. */
 interface LiveThread {
@@ -46,13 +47,17 @@ export interface ThreadRegistryDeps {
   onTurnWithdrawn(threadId: string, empty: boolean): void;
 }
 
+/** How many recently used threads stay loaded; older idle ones are dropped and reloaded from disk when needed. */
+export const KEEP_LOADED = 5;
+
 /**
- * Owns the sessions of threads opened since launch, and keeps their history and events saved: a running turn step by
+ * Owns the sessions of recently opened threads, and keeps their history and events saved: a running turn step by
  * step in its journal, so a crash or quit loses at most the step in progress, and the whole thread when the turn ends.
  */
 export class ThreadRegistry {
   private readonly live = new Map<string, LiveThread>();
   private quitting = false;
+  private readonly edits = new Map<string, { key: string; edits: PathEdits[] }>();
 
   constructor(private readonly deps: ThreadRegistryDeps) {}
 
@@ -77,6 +82,21 @@ export class ThreadRegistry {
   peekEvents(id: string): readonly CoreEvent[] {
     const t = this.live.get(id);
     return t?.session?.running ? t.events : this.deps.store.peekEvents(id);
+  }
+
+  /**
+   * A thread's file edits, as peekEvents would give them. They're kept per version of the thread's files, so checking
+   * which files threads share doesn't read every thread in the project again each time.
+   */
+  peekEdits(id: string): PathEdits[] {
+    const running = this.runningEvents(id);
+    if (running) return editsIn(running);
+    const key = this.deps.store.eventsVersion(id);
+    const hit = this.edits.get(id);
+    if (hit?.key === key) return hit.edits;
+    const edits = editsIn(this.deps.store.peekEvents(id));
+    this.edits.set(id, { key, edits });
+    return edits;
   }
 
   /** The events of a thread whose turn is running, which are ahead of its saved file; null otherwise. */
@@ -183,7 +203,11 @@ export class ThreadRegistry {
   private get(id: string): LiveThread {
     let t = this.live.get(id);
     if (t && !t.session?.running && t.version !== this.deps.store.threadVersion(id)) t = undefined;
-    if (!t) {
+    if (t) {
+      // Map order is recency order: move it to the end.
+      this.live.delete(id);
+      this.live.set(id, t);
+    } else {
       const version = this.deps.store.threadVersion(id);
       const data = this.deps.store.loadThread(id);
       t = {
@@ -198,8 +222,32 @@ export class ThreadRegistry {
       };
       this.live.set(id, t);
       void this.backfillContextBreakdown(id, t);
+      this.evict(id);
     }
     return t;
+  }
+
+  /**
+   * Drops the least recently used threads beyond `KEEP_LOADED`, keeping any that are busy: running or waiting, not
+   * fully saved, or still writing a memory observation. Everything they hold is on disk, so they reload as they were.
+   */
+  private evict(keep: string): void {
+    let excess = this.live.size - KEEP_LOADED;
+    for (const [id, t] of this.live) {
+      if (excess <= 0) break;
+      const busy =
+        id === keep ||
+        t.status !== "idle" ||
+        t.session?.running ||
+        t.session?.memorySettled ||
+        t.stale ||
+        t.saved < t.events.length ||
+        t.unsavedFrom !== undefined;
+      if (busy) continue;
+      t.session?.dispose();
+      this.live.delete(id);
+      excess--;
+    }
   }
 
   private onSessionEvent(threadId: string, event: CoreEvent): void {

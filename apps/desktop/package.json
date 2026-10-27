@@ -8,6 +8,7 @@
     "dev": "electron-vite dev --watch",
     "build": "electron-vite build",
     "start": "electron-vite preview",
+    "bench:memory": "electron --js-flags=--expose-gc scripts/bench-memory.cjs",
     "stable": "node scripts/stable.mjs",
     "test": "node --import tsx --experimental-test-module-mocks --test test/*.test.ts",
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json"

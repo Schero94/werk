@@ -1,7 +1,6 @@
 import { Fragment } from "react";
-import { CodeViewer } from "./code-viewer";
 import { DiffStat, FilePath } from "./diff-stat";
-import { DiffViewer } from "./diff-viewer";
+import { CodeViewer, DiffViewer } from "./lazy-viewers";
 
 export interface SnippetEdit {
   oldString: string;

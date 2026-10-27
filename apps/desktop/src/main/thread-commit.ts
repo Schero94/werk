@@ -13,11 +13,20 @@ type Folder = { name: string; path: string };
 /** One change a thread's agent made to a file with its editing tools. */
 export type Edit = { kind: "write" } | { kind: "edit"; old: string; new: string; all: boolean };
 
-/** A thread whose edits might overlap with the committing thread's. */
+/** A thread's edits to one file, by the path its tool call gave. */
+export interface PathEdits {
+  path: string;
+  edits: Edit[];
+}
+
+/**
+ * A thread whose edits might overlap with the committing thread's. Only its edits are kept, which are a small part of
+ * its events, so they can be cached instead of reading the whole thread again.
+ */
 export interface OtherThread {
   id: string;
   title: string;
-  events: readonly CoreEvent[];
+  edits: PathEdits[];
 }
 
 /** A file to commit: all of it as it is on disk, or `content`, which holds just the thread's own edits. */
@@ -29,8 +38,13 @@ interface Planned {
 
 /** Every successful edit_file, multi_edit and write_file call in a thread's events, in order, by absolute path. */
 export function threadEdits(folders: Folder[], events: readonly CoreEvent[]): Map<string, Edit[]> {
+  return resolveEdits(folders, editsIn(events));
+}
+
+/** Every successful edit_file, multi_edit and write_file call in a thread's events, in order, by the path it gave. */
+export function editsIn(events: readonly CoreEvent[]): PathEdits[] {
   const ok = new Set(events.flatMap((e) => (e.type === "tool.finished" && e.ok ? [e.callId] : [])));
-  const byFile = new Map<string, Edit[]>();
+  const out: PathEdits[] = [];
   for (const e of events) {
     if (e.type !== "tool.started" || !ok.has(e.callId)) continue;
     const input = e.input as Record<string, unknown> | null;
@@ -39,10 +53,18 @@ export function threadEdits(folders: Folder[], events: readonly CoreEvent[]): Ma
     if (e.tool === "write_file") edits.push({ kind: "write" });
     else if (e.tool === "edit_file") pushEdit(edits, input);
     else if (e.tool === "multi_edit" && Array.isArray(input.edits)) for (const x of input.edits) pushEdit(edits, x);
-    if (edits.length === 0) continue;
-    const file = locateFile(folders, input.path);
+    if (edits.length > 0) out.push({ path: input.path, edits });
+  }
+  return out;
+}
+
+/** The edits by absolute path, leaving out paths outside the folders. */
+function resolveEdits(folders: Folder[], edits: PathEdits[]): Map<string, Edit[]> {
+  const byFile = new Map<string, Edit[]>();
+  for (const { path, edits: list } of edits) {
+    const file = locateFile(folders, path);
     if (!file) continue;
-    byFile.set(file.absolute, [...(byFile.get(file.absolute) ?? []), ...edits]);
+    byFile.set(file.absolute, [...(byFile.get(file.absolute) ?? []), ...list]);
   }
   return byFile;
 }
@@ -104,7 +126,7 @@ export async function sharedFiles(
 ): Promise<SharedDetail[]> {
   const byOthers = new Map<string, { threads: { id: string; title: string }[]; edits: Edit[] }>();
   for (const t of others) {
-    for (const [file, edits] of threadEdits(folders, t.events)) {
+    for (const [file, edits] of resolveEdits(folders, t.edits)) {
       const entry = byOthers.get(file) ?? { threads: [], edits: [] };
       entry.threads.push({ id: t.id, title: t.title });
       entry.edits.push(...edits);
@@ -149,7 +171,7 @@ export async function othersOnly(
     if (head !== null && ownVersion(head, edits) === head) candidates.push({ path, absolute: file.absolute });
   }
   if (candidates.length === 0) return new Set();
-  const touched = new Set(others().flatMap((t) => [...threadEdits(folders, t.events).keys()]));
+  const touched = new Set(others().flatMap((t) => [...resolveEdits(folders, t.edits).keys()]));
   return new Set(candidates.filter((c) => touched.has(c.absolute)).map((c) => c.path));
 }
 

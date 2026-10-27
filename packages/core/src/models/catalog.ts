@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { AdapterId } from "@rokura/protocol";
 import snapshot from "./catalog-snapshot.json" with { type: "json" };
@@ -238,6 +238,9 @@ export interface LoadCatalogOptions {
  * The catalog, freshest source first: a cache younger than a day, then models.dev,
  * then a stale cache, then the bundled snapshot. Never throws.
  */
+/** The key a cache file holds an already parsed catalog under, rather than models.dev's raw file. */
+const TRIMMED = "rokura:parsed";
+
 export async function loadCatalog(opts: LoadCatalogOptions = {}): Promise<Catalog> {
   const { cacheFile, offline = false, timeoutMs = 8000 } = opts;
   const doFetch = opts.fetch ?? fetch;
@@ -247,7 +250,15 @@ export async function loadCatalog(opts: LoadCatalogOptions = {}): Promise<Catalo
   if (cacheFile) {
     try {
       const [text, info] = await Promise.all([readFile(cacheFile, "utf8"), stat(cacheFile)]);
-      cached = parseCatalog(JSON.parse(text));
+      const data = JSON.parse(text) as { [TRIMMED]?: Catalog };
+      cached = data[TRIMMED] ?? parseCatalog(data);
+      // A raw file from an older version is trimmed once, so later launches read the small one.
+      if (!data[TRIMMED] && Object.keys(cached).length > 0) {
+        // Its time is kept, so it's still refreshed when it would have been.
+        await writeFile(cacheFile, JSON.stringify({ [TRIMMED]: cached }))
+          .then(() => utimes(cacheFile, info.atime, info.mtime))
+          .catch(() => {});
+      }
       fresh = Date.now() - info.mtimeMs < MAX_AGE_MS;
     } catch {}
   }
@@ -262,7 +273,8 @@ export async function loadCatalog(opts: LoadCatalogOptions = {}): Promise<Catalo
       if (Object.keys(parsed).length > 0) {
         if (cacheFile) {
           await mkdir(dirname(cacheFile), { recursive: true });
-          await writeFile(cacheFile, JSON.stringify(raw));
+          // Only what was parsed out is kept: a fraction of models.dev's file, which is quicker to read at launch.
+          await writeFile(cacheFile, JSON.stringify({ [TRIMMED]: parsed }));
         }
         return parsed;
       }

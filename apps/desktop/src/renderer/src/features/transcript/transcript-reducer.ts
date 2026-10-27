@@ -117,7 +117,11 @@ export interface Transcript {
 
 export type Action =
   /** Replaces the transcript with one rebuilt from a thread's saved events. */
-  { type: "load"; events: CoreEvent[] } | { type: "event"; event: CoreEvent } | { type: "error"; text: string };
+  | { type: "load"; events: CoreEvent[] }
+  | { type: "event"; event: CoreEvent }
+  /** Events that arrived within one frame, applied together so a fast stream renders once per frame. */
+  | { type: "events"; events: CoreEvent[] }
+  | { type: "error"; text: string };
 
 export const emptyTranscript: Transcript = {
   items: [],
@@ -147,6 +151,8 @@ export function reduce(state: Transcript, action: Action): Transcript {
       };
     case "event":
       return applyEvent(state, action.event);
+    case "events":
+      return action.events.reduce(applyEvent, state);
   }
 }
 
@@ -379,7 +385,12 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
 }
 
 function update(state: Transcript, id: string, fn: (item: Item) => Item): Transcript {
-  return { ...state, items: state.items.map((item) => (item.id === id ? fn(item) : item)) };
+  // Usually the item is near the end, so search from there and copy the array once.
+  const i = state.items.findLastIndex((item) => item.id === id);
+  if (i === -1) return state;
+  const items = state.items.slice();
+  items[i] = fn(items[i]!);
+  return { ...state, items };
 }
 
 function updateAgent(state: Transcript, callId: string, fn: (agent: AgentInfo) => AgentInfo): Transcript {

@@ -1,7 +1,7 @@
 import type { Attachment } from "@rokura/protocol";
 import type { ModelPricing } from "@shared/types";
 import { CircleAlertIcon, GaugeIcon, SquareIcon } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AttachmentChip } from "@/components/attachment-chip";
 import { CostTag } from "@/components/cost-tag";
 import { ChevronRightIcon, ForkIcon } from "@/components/icons";
@@ -128,6 +128,13 @@ export function TranscriptView({
 }) {
   const end = useRef<HTMLDivElement>(null);
   const following = useFollowEnd(end);
+  // Stable callbacks, so memoized rows don't re-render when the parent passes new closures.
+  const showCost = useLatest(onShowCost);
+  const answer = useLatest(onAnswer) as Answer;
+  const [shown, setShown] = useState(TURNS_SHOWN);
+  const top = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: start from the latest turns in each thread
+  useEffect(() => setShown(TURNS_SHOWN), [threadId]);
   // Sending a message or opening another thread jumps to the end, even from up the transcript.
   const lastUser = items.findLast((item) => item.kind === "user")?.id;
   const awaiting = awaitingUser(items);
@@ -147,7 +154,8 @@ export function TranscriptView({
     fork?: number;
   }[] = [];
   let current: (typeof segments)[number] | null = null;
-  for (const item of groupItems(items)) {
+  const grouped = useMemo(() => groupItems(items), [items]);
+  for (const item of grouped) {
     if (item.kind === "fork-point") {
       if (current) current.fork = item.turns;
       current = null;
@@ -159,6 +167,17 @@ export function TranscriptView({
     }
     current.items.push(item);
   }
+  // Only the latest turns are rendered; scrolling to the top brings in earlier ones.
+  const hidden = Math.max(0, segments.length - shown);
+  useEffect(() => {
+    const el = top.current;
+    if (!el || hidden === 0) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) setShown((n) => n + TURNS_SHOWN);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hidden]);
 
   return (
     <PreviewProvider
@@ -171,16 +190,11 @@ export function TranscriptView({
       <ResumeContext.Provider value={running ? undefined : onResume}>
         <CondenseContext.Provider value={running ? undefined : onCondense}>
           <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
-            {segments.map((seg) => (
+            {hidden > 0 && <div ref={top} className="h-px" />}
+            {segments.slice(hidden).map((seg) => (
               <div key={seg.key} className="group/turn flex flex-col gap-3">
                 {seg.items.map((item) => (
-                  <GroupedItem
-                    key={item.id}
-                    item={item}
-                    pricing={pricing}
-                    onShowCost={onShowCost}
-                    onAnswer={onAnswer}
-                  />
+                  <GroupedItem key={item.id} item={item} pricing={pricing} onShowCost={showCost} onAnswer={answer} />
                 ))}
                 {onFork && seg.fork && <ForkButton onClick={() => onFork(seg.fork as number)} />}
               </div>
@@ -207,6 +221,35 @@ export function TranscriptView({
     </PreviewProvider>
   );
 }
+
+/** How many turns render at first, and how many more each time the reader scrolls to the top. */
+const TURNS_SHOWN = 20;
+
+/** A stable function that calls the latest `fn`, or undefined when there is none. */
+function useLatest<A extends unknown[], R>(fn: ((...args: A) => R) | undefined): ((...args: A) => R) | undefined {
+  const ref = useRef(fn);
+  ref.current = fn;
+  const stable = useCallback((...args: A) => (ref.current as (...args: A) => R)(...args), []);
+  return fn ? stable : undefined;
+}
+
+/**
+ * Whether two grouped items would render the same. Groups are rebuilt on every change, but the items inside them keep
+ * their identity until they change, so compare groups by their contents and everything else by reference.
+ */
+function sameGrouped(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => sameGrouped(x, b[i]));
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const kind = (a as { kind?: unknown }).kind;
+  if (!GROUP_KINDS.has(kind as string) || kind !== (b as { kind?: unknown }).kind) return false;
+  const ka = Object.keys(a);
+  return (
+    ka.length === Object.keys(b).length &&
+    ka.every((k) => sameGrouped((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+  );
+}
+const GROUP_KINDS = new Set(["worked", "activity", "agents", "proposal", "question", "preview"]);
 
 /** How close to the bottom, in pixels, still counts as reading the latest. */
 const FOLLOW_SLACK = 32;
@@ -240,17 +283,23 @@ function useFollowEnd(end: React.RefObject<HTMLElement | null>) {
   return following;
 }
 
-function GroupedItem({
-  item,
-  pricing,
-  onShowCost,
-  onAnswer,
-}: {
+type GroupedItemProps = {
   item: Grouped;
   pricing: ModelPricing | null;
   onShowCost?: (turnsAfter: number) => void;
   onAnswer: Answer;
-}) {
+};
+
+const GroupedItem = memo(
+  GroupedItemBody,
+  (a: GroupedItemProps, b: GroupedItemProps) =>
+    a.pricing === b.pricing &&
+    a.onShowCost === b.onShowCost &&
+    a.onAnswer === b.onAnswer &&
+    sameGrouped(a.item, b.item),
+);
+
+function GroupedItemBody({ item, pricing, onShowCost, onAnswer }: GroupedItemProps) {
   switch (item.kind) {
     case "worked":
       return <WorkedGroup item={item} pricing={pricing} onShowCost={onShowCost} onAnswer={onAnswer} />;

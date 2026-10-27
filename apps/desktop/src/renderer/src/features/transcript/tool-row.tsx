@@ -6,7 +6,7 @@ import { ChevronRightIcon, SpinnerIcon, XIcon } from "@/components/icons";
 // From its own file: the changes index pulls in file-changes, which imports this feature back.
 import { ChangeCard, ExcerptCard } from "@/features/changes/change-card";
 import { McpLogo } from "@/features/mcp";
-import { CommandTerminal } from "@/features/terminal/command-terminal";
+import { CommandTerminal } from "@/features/terminal";
 import { cn } from "@/lib/utils";
 import { type EditStrings, multiEditStrings } from "./edit-input";
 import { APP_TOOL_LABELS } from "./group-items";

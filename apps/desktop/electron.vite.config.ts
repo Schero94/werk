@@ -18,6 +18,8 @@ export default defineConfig({
     build: { externalizeDeps: false },
   },
   renderer: {
+    // electron-vite doesn't minify by default; the renderer parses all of its code at startup, so smaller is cheaper.
+    build: { minify: true },
     resolve: {
       alias: {
         "@": path.resolve(root, "src/renderer/src"),

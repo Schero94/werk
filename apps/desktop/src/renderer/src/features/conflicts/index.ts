@@ -1,2 +1,2 @@
-export { ConflictsPage } from "./conflicts-page";
+export { ConflictsPage } from "./lazy-conflicts-page";
 export { type ConflictsApi, useConflicts } from "./use-conflicts";

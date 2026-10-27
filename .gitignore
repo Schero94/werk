@@ -9,3 +9,5 @@ out/
 .env.local
 *.log
 .DS_Store
+# Local memory benchmark output (pnpm bench:memory)
+apps/desktop/bench/results/

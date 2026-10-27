@@ -1,4 +1,4 @@
-import type { MessageIntent } from "@rokura/protocol";
+import type { CoreEvent, MessageIntent } from "@rokura/protocol";
 import type { AppSettings, QueuedMessage, SessionInfo, Workspace } from "@shared/types";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { type PendingAttachment, toAttachmentInputs } from "@/features/composer";
@@ -47,7 +47,20 @@ export function useAppState(callbacks: Callbacks) {
   const [restored, setRestored] = useState<Restored | null>(null);
 
   useEffect(() => {
+    // Streamed events are applied once per frame rather than one at a time: a reply arrives token by token.
+    let pending: CoreEvent[] = [];
+    let frame = 0;
+    const flush = () => {
+      frame = 0;
+      const events = pending;
+      pending = [];
+      if (events.length) dispatch({ type: "events", events });
+    };
     const showSession = (info: SessionInfo, navigated: boolean) => {
+      // Anything queued is for the thread shown before, or already in its saved events.
+      cancelAnimationFrame(frame);
+      frame = 0;
+      pending = [];
       // The first session is the one we launched into, even if a push beats getSession.
       const first = !seenSession.current;
       seenSession.current = true;
@@ -74,7 +87,12 @@ export function useAppState(callbacks: Callbacks) {
     void window.rokura.getSession().then((info) => showSession(info, false));
     const offEvent = window.rokura.onEvent((event) => {
       if (event.sessionId !== openThread.current) return;
-      dispatch({ type: "event", event });
+      pending.push(event);
+      // Turn boundaries apply at once, so status changes aren't a frame late; deltas wait for the frame.
+      if (event.type === "turn.started" || event.type === "turn.finished") {
+        cancelAnimationFrame(frame);
+        flush();
+      } else if (!frame) frame = requestAnimationFrame(flush);
       if (event.type === "turn.started") {
         turns.current++;
         startedText.current = event.intent ? null : event.text;
@@ -108,6 +126,7 @@ export function useAppState(callbacks: Callbacks) {
     });
     const offSettings = window.rokura.onSettingsChanged(setSettings);
     return () => {
+      cancelAnimationFrame(frame);
       offEvent();
       offSession();
       offQueue();

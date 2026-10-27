@@ -11,7 +11,9 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { codeEditorOptions, ERROR_BANNER, languageFor, monaco } from "@/features/changes";
+import { ERROR_BANNER } from "@/features/changes";
+import { codeEditorOptions } from "@/features/changes/code-theme";
+import { languageFor, monaco } from "@/features/changes/monaco";
 import { cn } from "@/lib/utils";
 import { type Choice, type ConflictBlock, choose, countConflicts, parseConflicts } from "./markers";
 import type { ConflictsApi } from "./use-conflicts";

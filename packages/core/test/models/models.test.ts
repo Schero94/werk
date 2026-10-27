@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   baseURLProblem,
@@ -166,6 +169,25 @@ test("loadCatalog falls back to the snapshot when offline or the network fails",
 
   const served = (async () => new Response(JSON.stringify(raw))) as unknown as typeof fetch;
   assert.deepEqual(Object.keys(await loadCatalog({ fetch: served })), ["acme", "junk"]);
+});
+
+test("the catalog cache keeps only the parsed catalog, and an old raw cache is trimmed in place", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "catalog-"));
+  const cacheFile = join(dir, "catalog.json");
+  const served = (async () => new Response(JSON.stringify(raw))) as unknown as typeof fetch;
+  // As it reads back from JSON, which leaves out fields that aren't set.
+  const fetched = JSON.parse(JSON.stringify(await loadCatalog({ fetch: served, cacheFile })));
+  assert.deepEqual(JSON.parse(readFileSync(cacheFile, "utf8")), { "rokura:parsed": fetched });
+  assert.deepEqual(await loadCatalog({ cacheFile, offline: true }), fetched);
+
+  // A fresh raw cache from an older version: read as before, rewritten trimmed, its time kept.
+  writeFileSync(cacheFile, JSON.stringify(raw));
+  const before = statSync(cacheFile).mtimeMs;
+  assert.deepEqual(JSON.parse(JSON.stringify(await loadCatalog({ cacheFile, offline: true }))), fetched);
+  assert.ok("rokura:parsed" in JSON.parse(readFileSync(cacheFile, "utf8")));
+  // Kept to the millisecond, which is as precise as setting a file's time goes.
+  assert.ok(Math.abs(statSync(cacheFile).mtimeMs - before) < 1);
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test("keys only travel over https, or plain http to this machine", () => {

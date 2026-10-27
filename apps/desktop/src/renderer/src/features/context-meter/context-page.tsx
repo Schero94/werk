@@ -6,7 +6,7 @@ import { InfoHint } from "@/components/info-hint";
 import { Page, PageBody, PageDescription, PageHeader, PageTitle } from "@/components/page";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { McpLogo } from "@/features/mcp";
-import { CommandTerminal } from "@/features/terminal/command-terminal";
+import { CommandTerminal } from "@/features/terminal";
 import { commandInput, EditDiff, editStrings, FileExcerpt, multiEditStrings } from "@/features/transcript";
 import { type Cost, stepCost, usd } from "@/lib/cost";
 import { cn } from "@/lib/utils";

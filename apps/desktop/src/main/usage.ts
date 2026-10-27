@@ -1,5 +1,7 @@
+import { existsSync, readFileSync } from "node:fs";
 import type { CoreEvent, StepUsage } from "@rokura/protocol";
 import type { UsageEntry } from "../shared/types";
+import { writeFileAtomic } from "./stores/durable-file";
 import type { ThreadMeta } from "./stores/workspace-store";
 
 /** A local calendar day as YYYY-MM-DD. */
@@ -70,20 +72,61 @@ function addUsage(into: StepUsage, u: StepUsage): void {
   into.cacheWriteTokens += u.cacheWriteTokens;
 }
 
-/** Remembers each saved thread's usage until its file changes, so reopening the usage page doesn't reread every thread. */
+/** Bump when `threadUsage` changes what it computes, so cached results from before are recomputed. */
+const CACHE_FORMAT = 1;
+
+type Cached = { key: string; entries: UsageEntry[] };
+
+/**
+ * Remembers each saved thread's usage until its file changes, so reopening the usage page doesn't reread every thread.
+ * With a file, it's kept across launches too: otherwise the first report after launch parses every thread in full.
+ */
 export class UsageCache {
-  private readonly saved = new Map<string, { version: number; entries: UsageEntry[] }>();
+  private readonly saved = new Map<string, Cached>();
+  private dirty = false;
+
+  constructor(private readonly file?: string) {
+    if (!file || !existsSync(file)) return;
+    try {
+      const data = JSON.parse(readFileSync(file, "utf8")) as { format?: number; threads?: Record<string, Cached> };
+      if (data.format !== CACHE_FORMAT || !data.threads) return;
+      for (const [id, c] of Object.entries(data.threads)) this.saved.set(id, c);
+    } catch {
+      // A damaged cache is just recomputed.
+    }
+  }
 
   entries(meta: ThreadMeta, version: number, load: () => readonly CoreEvent[]): UsageEntry[] {
+    // The file's version, plus what `threadUsage` reads from the thread's metadata.
+    const key = `${version}:${meta.createdAt}:${meta.updatedAt}:${meta.inheritedTurns ?? 0}`;
     const hit = this.saved.get(meta.id);
-    if (hit && hit.version === version && version !== 0) return hit.entries;
+    if (hit && hit.key === key && version !== 0) return hit.entries;
     const entries = threadUsage(meta, load());
-    this.saved.set(meta.id, { version, entries });
+    if (version !== 0) {
+      this.saved.set(meta.id, { key, entries });
+      this.dirty = true;
+    }
     return entries;
   }
 
   /** Forgets threads that no longer exist. */
   keep(ids: ReadonlySet<string>): void {
-    for (const id of this.saved.keys()) if (!ids.has(id)) this.saved.delete(id);
+    for (const id of this.saved.keys()) {
+      if (!ids.has(id)) {
+        this.saved.delete(id);
+        this.dirty = true;
+      }
+    }
+  }
+
+  /** Writes the cache to its file, if it has one and anything changed. */
+  flush(): void {
+    if (!this.file || !this.dirty) return;
+    try {
+      writeFileAtomic(this.file, JSON.stringify({ format: CACHE_FORMAT, threads: Object.fromEntries(this.saved) }));
+      this.dirty = false;
+    } catch (err) {
+      console.error("Couldn't save the usage cache:", err);
+    }
   }
 }
