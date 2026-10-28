@@ -127,10 +127,9 @@ export function ProjectThreads({
     ...workspace.threads.filter((t) => t.projectId === project.id).map((t) => `${t.id}${t.status}${t.updatedAt}`),
   ].join("|");
   const [status, reload] = useWorktreeStatus(project.id, open, signature);
+  /** A git change (worktree create/remove, switch, merge…) is running. Only the actions that would race it are
+   * disabled; threads and the rest of the sidebar stay usable. */
   const [busy, setBusy] = useState(false);
-  /** The places as last drawn while idle. A move changes the workspace and the status in separate steps, and drawing
-   * between them shows half-updated places, so the sidebar holds still until both are in. */
-  const settled = useRef<ReactNode[] | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [naming, setNaming] = useState(false);
   /** The worktree whose name is being edited in place. */
@@ -404,20 +403,15 @@ export function ProjectThreads({
     });
 
   const nodes = [localGroup, ...worktreeGroups];
-  if (!busy) settled.current = nodes;
 
   return (
     <div className="mt-0.5 space-y-1">
-      <div className="relative space-y-1" aria-busy={busy}>
-        {busy && settled.current ? settled.current : nodes}
+      <div className="space-y-1" aria-busy={busy}>
+        {nodes}
         {busy && (
-          // A frosted layer over the places: they stay readable but can't be clicked while the change runs.
-          <div
-            role="status"
-            aria-label="Working"
-            className="absolute -inset-0.5 z-10 flex cursor-progress items-center justify-center rounded-(--radius-sm) bg-surface-card/40 backdrop-blur-[3px] backdrop-saturate-150"
-          >
-            <SpinnerIcon size={16} className="text-muted-ink" />
+          <div role="status" className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-ink">
+            <SpinnerIcon size={12} />
+            Working…
           </div>
         )}
       </div>
