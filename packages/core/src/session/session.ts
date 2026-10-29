@@ -433,15 +433,18 @@ export class Session {
         const over = this.overLimit();
         if (over > 0) return finish("context-full", this.contextFullMessage(over));
         let calls: PendingCall[] = [];
+        let answered = false;
         await chain(
           this.opts.middleware ?? [],
           (m) => m.model,
           { sessionId: this.id, step, usage: { ...usage }, signal: abort.signal },
           async () => {
-            calls = await this.modelStep(abort.signal, usage, step);
+            ({ calls, answered } = await this.modelStep(abort.signal, usage, step));
           },
         );
         this.checkpoint();
+        // The SDK answered the model's invalid calls itself (e.g. malformed JSON): let the model see the errors and retry.
+        if (calls.length === 0 && answered) continue;
         if (calls.length === 0) {
           // The user steered while the agent was giving its final reply: it answers that before finishing.
           if (await this.takeSteers()) continue;
@@ -875,7 +878,11 @@ export class Session {
   }
 
   /** One model call. Streams text to the client and returns the tool calls the model made. */
-  private async modelStep(signal: AbortSignal, usage: Usage, step: number): Promise<PendingCall[]> {
+  private async modelStep(
+    signal: AbortSignal,
+    usage: Usage,
+    step: number,
+  ): Promise<{ calls: PendingCall[]; answered: boolean }> {
     const { params, names } = await this.request(step);
     const result = streamText({ ...params, abortSignal: signal });
 
@@ -936,7 +943,7 @@ export class Session {
         m.role === ROLE.tool ? m.content.flatMap((p) => (p.type === PART.toolResult ? [p.toolCallId] : [])) : [],
       ),
     );
-    return calls.filter((c) => !answered.has(c.toolCallId));
+    return { calls: calls.filter((c) => !answered.has(c.toolCallId)), answered: answered.size > 0 };
   }
 
   /**
