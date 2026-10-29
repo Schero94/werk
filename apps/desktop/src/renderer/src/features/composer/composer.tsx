@@ -136,7 +136,7 @@ export function Composer({
         />
         <div className="flex items-center justify-between gap-2">
           {/* Pulled left so the chips' text lines up with the textarea. */}
-          <div className="-ml-2 flex min-w-0 items-center gap-0">
+          <div className="-ml-2 flex shrink-0 items-center gap-0">
             <Button
               variant="ghost"
               size="icon-sm"
@@ -159,7 +159,7 @@ export function Composer({
             />
             {left}
           </div>
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
             {right}
             {/* While the agent works, typing something brings back the send button, which queues it. */}
             {(!running || (queueing && canSend)) && (

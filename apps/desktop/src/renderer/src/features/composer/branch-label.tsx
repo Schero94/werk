@@ -53,7 +53,7 @@ export function BranchLabel({
   return (
     <span className="flex min-w-0 items-center gap-0.5">
       <span
-        className="flex min-w-0 items-center gap-1 text-[12.5px] text-muted-ink"
+        className="flex max-w-56 min-w-0 items-center gap-1 text-[12.5px] text-muted-ink"
         title={worktree ? `Worktree ${worktree.name}, on ${branch}` : `Local, on ${branch}`}
       >
         <BranchIcon size={12} className="shrink-0" />
