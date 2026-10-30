@@ -10,6 +10,7 @@ import type {
   WorktreeStatus,
 } from "@shared/types";
 import {
+  ArrowDownToLineIcon,
   ChevronDownIcon,
   CopyIcon,
   FileDiffIcon,
@@ -241,6 +242,15 @@ export function ProjectThreads({
               <PlusIcon size={13} />
               New worktree…
             </DropdownMenuItem>
+            {localBranch && (
+              <DropdownMenuItem
+                disabled={busy}
+                onClick={() => void run(() => window.rokura.pullCurrent(project.id), null, true)}
+              >
+                <ArrowDownToLineIcon size={13} />
+                Pull {localBranch}
+              </DropdownMenuItem>
+            )}
             {placeItems(project.id, null, folder, openTerminal?.(null))}
             {openConflicts && status && hasConflicts(status.current) && (
               <>

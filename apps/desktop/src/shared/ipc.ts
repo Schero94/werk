@@ -187,6 +187,8 @@ export const invokes = {
   syncWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, SyncInput])),
   /** Brings the default branch into the branch Local has checked out; blocked like `syncWorktree`. */
   syncCurrent: returns<WorktreeResult>()(z.tuple([Id, SyncInput])),
+  /** Pulls the branch Local has checked out from its upstream (fast-forward only), in each repository that has one. */
+  pullCurrent: returns<WorktreeResult>()(z.tuple([Id])),
   /** Merges a worktree's branch into the default branch, which must be the one Local has checked out. */
   mergeWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, MergeWorktreeInput])),
   /** Merges the branch Local has checked out into the default branch, leaving Local on the default branch. */

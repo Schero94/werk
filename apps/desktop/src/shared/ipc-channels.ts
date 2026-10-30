@@ -51,6 +51,7 @@ export const invokeChannels = {
   openPlace: "worktree:open-place",
   syncWorktree: "worktree:sync",
   syncCurrent: "worktree:sync-current",
+  pullCurrent: "worktree:pull-current",
   mergeWorktree: "worktree:merge",
   mergeCurrent: "worktree:merge-current",
   removeWorktree: "worktree:remove",

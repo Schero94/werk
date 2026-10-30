@@ -13,6 +13,8 @@ import {
   changedFiles,
   currentBranch,
   defaultBranch,
+  git,
+  hasUpstream,
   listWorktrees,
   localBranches,
   remoteNames,
@@ -34,6 +36,7 @@ type WorktreeHandlers = Pick<
   | "openPlace"
   | "syncWorktree"
   | "syncCurrent"
+  | "pullCurrent"
   | "mergeWorktree"
   | "mergeCurrent"
   | "removeWorktree"
@@ -399,6 +402,48 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         assertIdle(projectId, [null]);
         const report = await wt.syncWorktrees(repos, input.strategy, { commit: input.commit });
         return synced(report, "Local", "Brought the default branch in.");
+      });
+    },
+
+    pullCurrent(projectId) {
+      return exclusive(projectId, async () => {
+        const roots = await requireRoots(project(projectId));
+        assertIdle(projectId, [null]);
+        const warnings: string[] = [];
+        let pulled = 0;
+        let tried = 0;
+        try {
+          for (const root of roots) {
+            const name = basename(root);
+            if (!(await currentBranch(root))) {
+              if (roots.length > 1) warnings.push(`${name} isn't on a branch, so it wasn't pulled.`);
+              continue;
+            }
+            if (!(await hasUpstream(root))) {
+              warnings.push(`${name}'s branch doesn't track a remote branch, so there's nothing to pull.`);
+              continue;
+            }
+            tried++;
+            const before = (await git(root, ["rev-parse", "HEAD"])).trim();
+            try {
+              // Fast-forward only: a pull never makes a merge commit or leaves conflicts behind.
+              await git(root, ["pull", "--ff-only"]);
+            } catch (err) {
+              warnings.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
+              continue;
+            }
+            if ((await git(root, ["rev-parse", "HEAD"])).trim() !== before) pulled++;
+          }
+        } finally {
+          changed(threadsIn(projectId, null).map((t) => t.id));
+        }
+        if (tried === 0) throw new Error(warnings[0] ?? "Nothing to pull.");
+        const message = pulled
+          ? "Pulled the latest changes."
+          : warnings.length
+            ? "Nothing was pulled."
+            : "Already up to date.";
+        return result(message, { warnings });
       });
     },
 
