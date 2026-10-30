@@ -12,10 +12,13 @@ import { cn } from "cn";
 import {
   AppWindowIcon,
   CheckIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CircleAlertIcon,
+  LoaderCircleIcon,
   Maximize2Icon,
+  SparklesIcon,
   SplitIcon,
   SquareIcon,
   XIcon,
@@ -31,6 +34,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SidebarFrame, SidebarNav, SidebarScroll, SidebarSection, SidebarTop } from "@/features/sidebar";
@@ -53,9 +57,22 @@ interface Open {
   page: number;
 }
 
+/** How a preview's error gets to the assistant: sent now, or queued behind the running turn. */
+export interface PreviewFix {
+  /** A turn is running, so a fix queues instead of sending. */
+  busy: boolean;
+  /** Sends `text`, or queues it, replacing a fix for the same preview (`key`) already waiting. */
+  send: (text: string, key: string) => void;
+  /** A fix for `key` is waiting in the queue. */
+  queued: (key: string) => boolean;
+  /** Takes the fix for `key` back out of the queue. */
+  unqueue: (key: string) => void;
+}
+
 const PreviewContext = createContext<{
   threadId: string | null;
   onDraft?: (text: string) => void;
+  fix?: PreviewFix;
   /** Each group's iterations, oldest first. */
   groups: Map<string, Iteration[]>;
   /** The group of each call. */
@@ -71,6 +88,7 @@ export function PreviewProvider({
   threadId,
   items,
   onDraft,
+  fix,
   host,
   sidebarHost,
   children,
@@ -80,6 +98,8 @@ export function PreviewProvider({
   items: Item[];
   /** Puts text in the composer, for the user to send; absent hides the Choose buttons. */
   onDraft?: (text: string) => void;
+  /** Sends or queues a fix for a page that throws; absent hides the Fix it button. */
+  fix?: PreviewFix;
   /** Where the full-size view goes; absent covers the window. */
   host?: HTMLElement | null;
   /** Where the full-size view's versions and controls go, over the app's sidebar; absent keeps them in the view. */
@@ -107,8 +127,8 @@ export function PreviewProvider({
   }, [key]);
 
   const value = useMemo(
-    () => ({ threadId, onDraft, groups, groupOf, open: setAt }),
-    [threadId, onDraft, groups, groupOf],
+    () => ({ threadId, onDraft, fix, groups, groupOf, open: setAt }),
+    [threadId, onDraft, fix, groups, groupOf],
   );
   const iterations = at ? groups.get(at.group) : undefined;
   return (
@@ -304,12 +324,163 @@ export function PreviewCard({ call }: { call: ToolItem }) {
 
 // ------------------------------------------------------------------------------------------------ full-size view
 
+/** Which preview a frame shows, for naming it in a fix. */
+interface FrameOf {
+  title: string;
+  n: number;
+  /** The page's label, when the iteration has several. */
+  label?: string;
+}
+
+/** Names a preview's version in a fix; a queued fix with it is the one a newer error replaces. */
+function fixKey(of: FrameOf): string {
+  return `"${of.title}"${of.label ? ` (${of.label})` : ""} v${of.n}`;
+}
+
+/** The message Fix it sends. */
+function fixText(of: FrameOf, error: string): string {
+  return `The preview ${fixKey(of)} throws an error:\n\n\`\`\`\n${error}\n\`\`\`\n\nFix it and show the preview again.`;
+}
+
+/**
+ * A page's error over the bottom of its frame, as a card with one action: Fix it sends the error to the assistant, or
+ * queues it while a turn runs. Then it says so, until the next version replaces this one.
+ */
+function ErrorToast({ error, of, onDismiss }: { error: string; of?: FrameOf; onDismiss: () => void }) {
+  const { fix } = useContext(PreviewContext);
+  const [details, setDetails] = useState(false);
+  const [sent, setSent] = useState(false);
+  const key = of ? fixKey(of) : null;
+  const queued = !!(fix && key && fix.queued(key));
+  // Sent while idle: the assistant is on it. Sent while busy and since taken out of the queue: offer it again.
+  const fixing = sent && !queued && fix?.busy;
+
+  const icon = (tone: "error" | "quiet", children: ReactNode) => (
+    <span
+      className={cn(
+        "flex size-6 shrink-0 items-center justify-center rounded-full",
+        tone === "error" ? "bg-warning-soft text-danger" : "bg-surface-card text-muted-ink",
+      )}
+    >
+      {children}
+    </span>
+  );
+  const close = (
+    <IconButton label="Dismiss" onClick={onDismiss} className="rounded-(--radius-control)">
+      <XIcon size={13} />
+    </IconButton>
+  );
+
+  let body: ReactNode;
+  if (queued && key && fix) {
+    body = (
+      <>
+        {icon("quiet", <CheckIcon size={13} />)}
+        <div className="min-w-0 flex-1">
+          <div className="type-small font-medium text-ink">Fix queued</div>
+          <div className="type-caption text-muted-ink">Sends after the current response</div>
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="rounded-(--radius-button-sm)"
+          onClick={() => {
+            fix.unqueue(key);
+            setSent(false);
+          }}
+        >
+          Undo
+        </Button>
+        {close}
+      </>
+    );
+  } else if (fixing) {
+    body = (
+      <>
+        {icon("quiet", <LoaderCircleIcon size={13} className="animate-spin" />)}
+        <div className="min-w-0 flex-1">
+          <div className="type-small font-medium text-ink">Assistant is fixing this</div>
+          <div className="type-caption text-muted-ink">A new version will appear in this preview</div>
+        </div>
+        {close}
+      </>
+    );
+  } else {
+    body = (
+      <>
+        {icon("error", <CircleAlertIcon size={13} />)}
+        <div className="min-w-0 flex-1">
+          <div className="type-small font-medium text-ink">This preview hit an error</div>
+          <div
+            className={cn(
+              "type-code text-[11px] text-muted-ink",
+              details ? "wrap-break-word whitespace-pre-wrap" : "truncate",
+            )}
+          >
+            {error}
+          </div>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="rounded-(--radius-button-sm)"
+          aria-expanded={details}
+          onClick={() => setDetails((d) => !d)}
+        >
+          Details
+          <ChevronDownIcon className={cn("transition-transform", details && "rotate-180")} />
+        </Button>
+        {fix && key && of && (
+          <Button
+            size="sm"
+            className="rounded-(--radius-button-sm)"
+            onClick={() => {
+              fix.send(fixText(of, error), key);
+              setSent(true);
+            }}
+          >
+            {!fix.busy && <SparklesIcon />}
+            {fix.busy ? "Queue fix" : "Fix it"}
+          </Button>
+        )}
+        {close}
+      </>
+    );
+  }
+
+  return (
+    <div className="absolute inset-x-0 bottom-3 flex justify-center px-4">
+      <div
+        role="alert"
+        className={cn(
+          "flex w-full max-w-xl gap-2.5 rounded-(--radius-card) border border-hairline bg-surface py-2 pr-2 pl-2.5 shadow-(--shadow-md) animate-in fade-in-0 slide-in-from-bottom-1",
+          details ? "items-start" : "items-center",
+        )}
+      >
+        {body}
+      </div>
+    </div>
+  );
+}
+
 /** A live page laid out at its own size and scaled down to fit its box, with any error it reports. */
-function FitFrame({ src, page, interactive = true }: { src: string; page: PreviewPage; interactive?: boolean }) {
+function FitFrame({
+  src,
+  page,
+  of,
+  interactive = true,
+}: {
+  src: string;
+  page: PreviewPage;
+  /** Which preview this is, for Fix it; absent shows the error without it. */
+  of?: FrameOf;
+  interactive?: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [error, setError] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState(false);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -362,14 +533,7 @@ function FitFrame({ src, page, interactive = true }: { src: string; page: Previe
           />
         </div>
       )}
-      {error && (
-        <div className="absolute inset-x-0 bottom-2 flex justify-center px-4">
-          <div className="flex max-w-xl items-start gap-1.5 rounded-[10px] bg-surface px-2.5 py-1.5 type-caption text-warning-ink shadow-(--shadow-md) ring-1 ring-hairline">
-            <CircleAlertIcon size={12} className="mt-0.5 shrink-0" />
-            <span className="min-w-0 wrap-break-word">{error}</span>
-          </div>
-        </div>
-      )}
+      {error && !dismissed && <ErrorToast error={error} of={of} onDismiss={() => setDismissed(true)} />}
     </div>
   );
 }
@@ -727,7 +891,11 @@ function FullView({
           {comparing ? (
             <SliderCompare key={`${basePage.file}-${page.file}`} shown={frame(page)} base={frame(basePage)} />
           ) : (
-            <FitFrame key={`${it.callId}-${page.file}`} {...frame(page)} />
+            <FitFrame
+              key={`${it.callId}-${page.file}`}
+              {...frame(page)}
+              of={{ title: it.title, n: it.n, label: several ? page.label : undefined }}
+            />
           )}
         </div>
       </div>

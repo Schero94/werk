@@ -18,7 +18,7 @@ import { AgentsCard } from "./agent-row";
 import { ApprovalCard } from "./approval-card";
 import { CommitRequestCard } from "./commit-request";
 import { formatDuration, type Grouped, groupItems } from "./group-items";
-import { PreviewCard, PreviewProvider } from "./preview-card";
+import { PreviewCard, type PreviewFix, PreviewProvider } from "./preview-card";
 import { ProposalCard } from "./proposal-card";
 import { QuestionCard } from "./question-card";
 import { ReviewMessageCard } from "./review-message";
@@ -102,6 +102,7 @@ export function TranscriptView({
   onCondense,
   onAnswer,
   onDraft,
+  previewFix,
   previewHost,
   previewSidebarHost,
 }: {
@@ -122,6 +123,8 @@ export function TranscriptView({
   onAnswer: Answer;
   /** Puts text in the composer for the user to send, e.g. the version they chose in a preview. */
   onDraft?: (text: string) => void;
+  /** Sends or queues a fix for a preview that throws; absent hides the Fix it button. */
+  previewFix?: PreviewFix;
   /** Where a preview opens full size, e.g. over the main area; absent covers the window. */
   previewHost?: HTMLElement | null;
   /** Where a full-size preview's versions and controls go, e.g. over the app's sidebar; absent keeps them in the view. */
@@ -190,6 +193,7 @@ export function TranscriptView({
       threadId={threadId}
       items={items}
       onDraft={onDraft}
+      fix={previewFix}
       host={previewHost}
       sidebarHost={previewSidebarHost}
     >

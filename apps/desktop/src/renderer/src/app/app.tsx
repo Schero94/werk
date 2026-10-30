@@ -1,3 +1,4 @@
+import { memoryMarks } from "@rokura/protocol";
 import type { Project } from "@shared/types";
 import { CircleAlertIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -170,6 +171,30 @@ export function App() {
     session?.threadId ?? null,
     (id) => workspace?.threads.some((t) => t.id === id) ?? false,
   );
+
+  // A preview's Fix it: sends straight away, or queues behind the running turn, replacing a queued fix for the same
+  // preview version instead of piling up another.
+  const busy = transcript.running || sending;
+  const threadId = session?.threadId ?? null;
+  const previewFix = useMemo(() => {
+    const waiting = (key: string) => queued.find((m) => !m.steering && m.text.includes(key));
+    return {
+      busy,
+      send: (text: string, key: string) => {
+        if (!busy || !threadId) return void send(text, []);
+        const old = waiting(key);
+        void (async () => {
+          if (old) await actOnQueued(old.id, "remove");
+          await queue(text, []);
+        })();
+      },
+      queued: (key: string) => !!waiting(key),
+      unqueue: (key: string) => {
+        const old = waiting(key);
+        if (old) void actOnQueued(old.id, "remove");
+      },
+    };
+  }, [busy, queued, threadId, send, queue, actOnQueued]);
 
   const allChanges = useMemo(() => fileChanges(transcript.items), [transcript.items]);
   const warnShared = Boolean(workspace?.projects.find((p) => p.id === session?.projectId)?.warnSharedCommits);
@@ -618,6 +643,11 @@ export function App() {
                         ? textOf(threadContext.context.messages[t.user]!)
                         : "",
                       steps: t.steps.length,
+                      // The turn that switched the model from the earlier messages to observations.
+                      resumed: Boolean(
+                        threadContext.context?.messages[t.user] &&
+                          memoryMarks(threadContext.context.messages[t.user]!).resume,
+                      ),
                     })),
                     selected: threadContext.selected,
                     onSelect: threadContext.setSelected,
@@ -761,6 +791,7 @@ export function App() {
                       onCondense={() => void send(CONDENSE_MESSAGE, [], { kind: "resume", after: "context-full" })}
                       onAnswer={answer}
                       onDraft={draft}
+                      previewFix={previewFix}
                       previewHost={previewHost}
                       previewSidebarHost={sidebarOpen ? previewSidebarHost : null}
                     />
