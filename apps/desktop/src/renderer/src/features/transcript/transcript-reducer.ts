@@ -86,7 +86,14 @@ export type Item =
       tokensAfter?: number;
     }
   /** Marks the end of a turn; its items fold into a "Worked for…" block. */
-  | { kind: "turn-end"; id: string; durationMs?: number; steps: StepUsage[] };
+  | {
+      kind: "turn-end";
+      id: string;
+      durationMs?: number;
+      steps: StepUsage[];
+      /** When the turn finished, in ms since the epoch. Absent in threads saved before turn start times were recorded. */
+      at?: number;
+    };
 
 /** Answers an approval; `revised` carries the action as the user changed it, for actions that allow it. */
 export type Answer = (requestId: string, approved: boolean, note?: string, revised?: PendingAction) => Promise<void>;
@@ -113,6 +120,8 @@ export interface Transcript {
   steps: StepUsage[];
   /** The model calls of the running turn. */
   turnSteps: StepUsage[];
+  /** When the running or latest turn started, in ms since the epoch, if known. */
+  turnStartedAt?: number;
 }
 
 export type Action =
@@ -163,6 +172,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         ...state,
         running: true,
         turnSteps: [],
+        turnStartedAt: e.at,
         items: [
           // A new turn takes over from an interrupted or full one, so it can't be continued any more.
           ...state.items.map(
@@ -379,7 +389,11 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           contextFull: { offer: true },
         });
       }
-      items.push({ kind: "turn-end", id: localId(), durationMs: e.durationMs, steps: state.turnSteps });
+      const at =
+        state.turnStartedAt !== undefined && e.durationMs !== undefined
+          ? state.turnStartedAt + e.durationMs
+          : undefined;
+      items.push({ kind: "turn-end", id: localId(), durationMs: e.durationMs, steps: state.turnSteps, at });
       return { ...state, items, running: false, usage, lastTurn: e.usage, turnSteps: [] };
     }
 

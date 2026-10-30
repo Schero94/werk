@@ -34,7 +34,7 @@ export type Grouped =
   /** A component the agent rendered, live; it stays out of the folded work so the user can keep trying it. */
   | { kind: "preview"; id: string; call: ToolItem }
   /** The end of a finished turn, where a new thread can branch off with the first `turns` turns. */
-  | { kind: "fork-point"; id: string; turns: number };
+  | { kind: "fork-point"; id: string; turns: number; at?: number };
 
 /**
  * Splits finished turns so everything before the last assistant message folds into one "Worked for…" block,
@@ -54,7 +54,12 @@ export function groupItems(items: Item[]): Grouped[] {
       turn = [];
     } else if (item.kind === "turn-end") {
       finished++;
-      out.push(...foldTurn(turn, item, turnsLeft), { kind: "fork-point", id: `fork-${item.id}`, turns: finished });
+      out.push(...foldTurn(turn, item, turnsLeft), {
+        kind: "fork-point",
+        id: `fork-${item.id}`,
+        turns: finished,
+        at: item.at,
+      });
       turn = [];
     } else turn.push(item);
   }

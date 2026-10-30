@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { totalCost } from "@/lib/cost";
 import { parseReviewMessage } from "@/lib/review-message";
+import { cn } from "@/lib/utils";
 import { ActivityGroup } from "./activity-group";
 import { AgentsCard } from "./agent-row";
 import { ApprovalCard } from "./approval-card";
@@ -152,12 +153,17 @@ export function TranscriptView({
     key: string;
     items: Exclude<ReturnType<typeof groupItems>[number], { kind: "fork-point" }>[];
     fork?: number;
+    /** When the turn finished, if known. */
+    at?: number;
   }[] = [];
   let current: (typeof segments)[number] | null = null;
   const grouped = useMemo(() => groupItems(items), [items]);
   for (const item of grouped) {
     if (item.kind === "fork-point") {
-      if (current) current.fork = item.turns;
+      if (current) {
+        current.fork = item.turns;
+        current.at = item.at;
+      }
       current = null;
       continue;
     }
@@ -196,7 +202,9 @@ export function TranscriptView({
                 {seg.items.map((item) => (
                   <GroupedItem key={item.id} item={item} pricing={pricing} onShowCost={showCost} onAnswer={answer} />
                 ))}
-                {onFork && seg.fork && <ForkButton onClick={() => onFork(seg.fork as number)} />}
+                {seg.fork && (onFork || seg.at !== undefined) && (
+                  <TurnFooter at={seg.at} onFork={onFork ? () => onFork(seg.fork as number) : undefined} />
+                )}
               </div>
             ))}
             {running && (
@@ -466,10 +474,44 @@ function ContextFullNotice({ text, offer }: { text: string; offer: boolean }) {
   );
 }
 
-/** Sits under a finished reply; faint until hovered, so it doesn't compete with the conversation. */
+/**
+ * Sits under a finished reply: the fork button and when the turn finished. Hidden until the turn is hovered, so it
+ * doesn't compete with the conversation.
+ */
+function TurnFooter({ at, onFork }: { at?: number; onFork?: () => void }) {
+  return (
+    <div className="-mt-1 flex items-center gap-1">
+      {onFork && <ForkButton onClick={onFork} />}
+      {at !== undefined && (
+        <time
+          dateTime={new Date(at).toISOString()}
+          title={new Date(at).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" })}
+          className={cn(
+            "type-small text-muted-soft opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100",
+            !onFork && "py-1",
+          )}
+        >
+          {finishedAt(at)}
+        </time>
+      )}
+    </div>
+  );
+}
+
+/** "just now", "5 minutes ago" or "3 hours ago" within the last day; otherwise a plain date and time. */
+function finishedAt(ms: number): string {
+  const minutes = Math.floor((Date.now() - ms) / 60_000);
+  if (minutes < 1) return "just now";
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  if (minutes < 60) return rtf.format(-minutes, "minute");
+  if (minutes < 24 * 60) return rtf.format(-Math.floor(minutes / 60), "hour");
+  return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Faint until hovered, so it doesn't compete with the conversation. */
 function ForkButton({ onClick }: { onClick: () => void }) {
   return (
-    <div className="-mt-1 flex">
+    <div className="flex">
       <Tooltip>
         <TooltipTrigger
           render={<button type="button" />}
