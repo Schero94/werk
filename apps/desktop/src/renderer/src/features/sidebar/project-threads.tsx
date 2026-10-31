@@ -688,14 +688,31 @@ function ConflictBadge({
 }
 
 function useWorktreeStatus(projectId: string, enabled: boolean, signature: string) {
-  const [status, setStatus] = useState<WorktreeStatus | null>(null);
+  // Starts from the last status seen, so after a reload the project keeps its shape (Local, branch, badges) while
+  // git is asked again, instead of showing a flat list that jumps once the answer lands.
+  const cacheKey = `rokura.worktreeStatus.${projectId}`;
+  const [status, setStatus] = useState<WorktreeStatus | null>(() => {
+    try {
+      const saved = localStorage.getItem(cacheKey);
+      return saved ? (JSON.parse(saved) as WorktreeStatus) : null;
+    } catch {
+      return null;
+    }
+  });
   const latest = useRef(0);
   const load = useCallback(async () => {
     // Several loads can be in flight at once; only the newest may land, or an old answer overwrites a new one.
     const id = ++latest.current;
     const next = await window.rokura.getWorktreeStatus(projectId).catch(() => undefined);
-    if (next && id === latest.current) setStatus(next);
-  }, [projectId]);
+    if (next && id === latest.current) {
+      setStatus(next);
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify(next));
+      } catch {
+        // A full or unavailable storage only costs the head start on the next reload.
+      }
+    }
+  }, [projectId, cacheKey]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` is what says the places changed.
   useEffect(() => {
     if (enabled) load();
