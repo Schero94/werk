@@ -30,10 +30,20 @@ export function AttachmentChip({
   onRemove?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot + 1).toUpperCase() : "";
+  const base = dot > 0 ? name.slice(0, dot) : name;
   const label = (
     <>
-      <FileIcon size={16} className="shrink-0 text-muted-ink" />
-      <span className="truncate type-small">{name}</span>
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-surface ring-1 ring-hairline">
+        <FileIcon size={15} className="text-muted-ink" />
+      </span>
+      <span className="flex min-w-0 flex-col items-start text-left leading-tight">
+        <span className="max-w-full truncate type-small font-medium text-ink">{base}</span>
+        <span className="text-[11px] text-muted-ink">
+          {ext === "HTML" || ext === "HTM" ? "HTML page" : ext ? `${ext} file` : "File"}
+        </span>
+      </span>
     </>
   );
   const onLabel = page ? () => setOpen(true) : onOpenExternal;
@@ -56,12 +66,12 @@ export function AttachmentChip({
           type="button"
           onClick={onLabel}
           aria-label={`Open ${name}`}
-          className="flex h-full min-w-0 items-center gap-2 px-3 hover:bg-surface"
+          className="flex h-full min-w-0 items-center gap-2.5 pr-3.5 pl-2 transition-colors hover:bg-surface"
         >
           {label}
         </button>
       ) : (
-        <div className="flex min-w-0 items-center gap-2 px-3">{label}</div>
+        <div className="flex min-w-0 items-center gap-2.5 pr-3.5 pl-2">{label}</div>
       )}
       {onRemove && (
         <button

@@ -232,10 +232,36 @@ async function serveAttachment(dir: string, url: URL): Promise<Response> {
   });
 }
 
+/** HTML files the user is about to send, held in memory so they can be viewed before they're stored. */
+const pendingPages = new Map<string, string>();
+const MAX_PENDING_PAGES = 20;
+const PENDING_HOST = `pending.${ATTACHMENT_KEY}`;
+
+/** Holds a not-yet-sent HTML file and returns where it's served, sandboxed like an attachment. */
+export function stagePendingPage(html: string): string {
+  const key = `${crypto.randomUUID()}.html`;
+  pendingPages.set(key, html);
+  while (pendingPages.size > MAX_PENDING_PAGES) pendingPages.delete(pendingPages.keys().next().value!);
+  return `${PREVIEW_SCHEME}://${PENDING_HOST}/${key}`;
+}
+
+function servePending(url: URL): Response {
+  const html = pendingPages.get(url.pathname.slice(1));
+  if (html === undefined) return new Response("This file is no longer there.", { status: 404 });
+  return new Response(injectScript(html, REPORTER), {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": CSP,
+      "cache-control": "no-store",
+    },
+  });
+}
+
 /** Serves the files of saved previews, each from its own host. */
 export function handlePreviews(threadDir: (threadId: string) => string): void {
   protocol.handle(PREVIEW_SCHEME, async (req) => {
     const url = new URL(req.url);
+    if (url.hostname === PENDING_HOST) return servePending(url);
     const attached = ATTACHMENT_HOST.exec(url.hostname);
     if (attached) return serveAttachment(threadDir(attached[1]!), url);
     const host = HOST.exec(url.hostname);

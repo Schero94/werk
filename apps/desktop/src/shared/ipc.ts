@@ -44,6 +44,7 @@ import type {
   BranchChoice,
   CatalogProviderSummary,
   ConflictState,
+  DevDataState,
   FileDiff,
   GitState,
   LocalBranch,
@@ -80,6 +81,10 @@ const returns =
   <Args extends z.ZodTuple>(args: Args): InvokeDef<Args, Result> => ({ args });
 
 const none = z.tuple([]);
+const DevDataId = z
+  .string()
+  .regex(/^[\w.-]+$/)
+  .max(200);
 const Paths = z.array(z.string().min(1).max(4096)).max(10_000);
 
 export const invokes = {
@@ -132,6 +137,8 @@ export const invokes = {
   attachmentImage: returns<string | null>()(z.tuple([Id, Attachment.shape.id])),
   /** Opens an attached file in its default app: the original when it's still there, else the thread's copy. */
   openAttachment: returns()(z.tuple([Id, Attachment.shape.id])),
+  /** Holds an HTML file that's about to be sent and returns a sandboxed URL to view it at. */
+  stagePendingPage: returns<string>()(z.tuple([z.string().max(20_000_000)])),
   /** The system prompt, tool definitions and messages the model works from in a thread. */
   getThreadContext: returns<ThreadContext>()(z.tuple([Id])),
   /** A subagent's own transcript in a thread, or null when it wasn't saved. */
@@ -252,6 +259,14 @@ export const invokes = {
   terminalResize: returns()(z.tuple([Id, z.number().int().min(1).max(2000), z.number().int().min(1).max(1000)])),
   /** Forgets a shell's past output, so a tab shown again later doesn't replay what ⌘K cleared. */
   terminalClear: returns()(z.tuple([Id])),
+  /** Dev build only: the saved databases and which one is in use. */
+  devData: returns<DevDataState>()(none),
+  /** Dev build only: switches to a saved database, a new empty one ("fresh"), or the shared folder (null), then reloads. */
+  devDataUse: returns()(z.tuple([z.union([DevDataId, z.null()])])),
+  /** Dev build only: deletes a saved database that isn't in use. */
+  devDataDelete: returns<DevDataState>()(z.tuple([DevDataId])),
+  /** Dev build only: shows the data folder in use in Finder. */
+  devDataReveal: returns()(none),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 export interface Pushes {

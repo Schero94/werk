@@ -11,6 +11,7 @@ import { attachmentImage, attachmentPreview, openAttachment, saveAttachment } fr
 import { forkThreadData } from "../fork";
 import { git, hasUpstream, isRepo } from "../git";
 import { locateFile } from "../locate-file";
+import { stagePendingPage } from "../preview";
 import {
   commitFiles,
   type OtherThread,
@@ -39,6 +40,7 @@ type ThreadHandlers = Pick<
   | "attachmentPreview"
   | "attachmentImage"
   | "openAttachment"
+  | "stagePendingPage"
   | "getThreadContext"
   | "getAgentTranscript"
   | "getFileDiff"
@@ -265,6 +267,10 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     async openAttachment(threadId, id) {
       if (!store.thread(threadId)) return;
       await openAttachment(store.attachmentsDir(threadId), id);
+    },
+
+    stagePendingPage(html) {
+      return stagePendingPage(html);
     },
   };
 

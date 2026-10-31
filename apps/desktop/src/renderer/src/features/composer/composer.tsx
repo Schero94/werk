@@ -19,16 +19,25 @@ export function ComposerDock({ className, ...props }: React.ComponentProps<"div"
   );
 }
 
-/** A file waiting to be sent; an HTML page can be viewed from a blob URL before it's stored. */
+/**
+ * A file waiting to be sent. An HTML page is handed to main, which serves it sandboxed like a sent one, so it can be
+ * viewed with its scripts running before it's stored.
+ */
 function PendingChip({ attachment, onRemove }: { attachment: PendingAttachment; onRemove: () => void }) {
   const { file } = attachment;
   const isPage = file.type === "text/html" || /\.html?$/i.test(file.name);
   const [page, setPage] = useState<string>();
   useEffect(() => {
     if (!isPage) return;
-    const url = URL.createObjectURL(new Blob([file], { type: "text/html" }));
-    setPage(url);
-    return () => URL.revokeObjectURL(url);
+    let live = true;
+    file
+      .text()
+      .then((html) => window.rokura.stagePendingPage(html))
+      .then((url) => live && setPage(url))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
   }, [file, isPage]);
   return (
     <AttachmentChip name={file.name || "Pasted image"} preview={attachment.preview} page={page} onRemove={onRemove} />
