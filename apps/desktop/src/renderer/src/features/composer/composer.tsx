@@ -19,6 +19,22 @@ export function ComposerDock({ className, ...props }: React.ComponentProps<"div"
   );
 }
 
+/** A file waiting to be sent; an HTML page can be viewed from a blob URL before it's stored. */
+function PendingChip({ attachment, onRemove }: { attachment: PendingAttachment; onRemove: () => void }) {
+  const { file } = attachment;
+  const isPage = file.type === "text/html" || /\.html?$/i.test(file.name);
+  const [page, setPage] = useState<string>();
+  useEffect(() => {
+    if (!isPage) return;
+    const url = URL.createObjectURL(new Blob([file], { type: "text/html" }));
+    setPage(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file, isPage]);
+  return (
+    <AttachmentChip name={file.name || "Pasted image"} preview={attachment.preview} page={page} onRemove={onRemove} />
+  );
+}
+
 export function Composer({
   disabled,
   running,
@@ -94,12 +110,7 @@ export function Composer({
         {attachments.items.length > 0 && (
           <div className="flex gap-2 overflow-x-auto pb-1">
             {attachments.items.map((a) => (
-              <AttachmentChip
-                key={a.key}
-                name={a.file.name || "Pasted image"}
-                preview={a.preview}
-                onRemove={() => attachments.remove(a.key)}
-              />
+              <PendingChip key={a.key} attachment={a} onRemove={() => attachments.remove(a.key)} />
             ))}
           </div>
         )}

@@ -1,7 +1,7 @@
 import { ExternalLinkIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { FileIcon, XIcon } from "@/components/icons";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
 /** The full-size image, or a way to load it when the thumbnail is only a small preview. */
 type FullImage = string | (() => Promise<string | null>);
@@ -90,26 +90,37 @@ export function AttachmentChip({
 /** An HTML page in a sandboxed frame: its scripts run, but it can't reach the app or the network. */
 function PageViewer({ name, src, onOpenExternal }: { name: string; src: string; onOpenExternal?: () => void }) {
   return (
-    <DialogContent className="flex h-[calc(100dvh-6rem)] w-[calc(100vw-6rem)] max-w-none flex-col gap-2 p-3 sm:max-w-none">
-      <div className="flex items-center gap-2 pr-8">
-        <DialogTitle className="min-w-0 flex-1 truncate type-small">{name}</DialogTitle>
+    <DialogContent
+      showCloseButton={false}
+      className="flex h-[calc(100dvh-6rem)] w-[calc(100vw-6rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
+    >
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-hairline bg-surface-soft pr-2 pl-4">
+        <FileIcon size={15} className="shrink-0 text-muted-ink" />
+        <DialogTitle className="min-w-0 flex-1 truncate type-small font-medium text-ink">{name}</DialogTitle>
         {onOpenExternal && (
           <button
             type="button"
             onClick={onOpenExternal}
-            className="flex items-center gap-1 rounded-md px-2 py-1 type-small text-muted-ink hover:bg-surface-soft hover:text-ink"
+            className="flex h-7 items-center gap-1.5 rounded-md px-2 type-small text-muted-ink hover:bg-surface hover:text-ink"
           >
             <ExternalLinkIcon size={13} />
             Open in browser
           </button>
         )}
+        {onOpenExternal && <div className="mx-1 h-4 w-px bg-hairline" />}
+        <DialogClose
+          aria-label="Close"
+          className="flex size-7 items-center justify-center rounded-md text-muted-ink hover:bg-surface hover:text-ink"
+        >
+          <XIcon size={15} />
+        </DialogClose>
       </div>
       <iframe
         title={name}
         src={src}
         // No allow-same-origin: the page gets an opaque origin, so it can't touch the app.
         sandbox="allow-scripts allow-forms"
-        className="min-h-0 flex-1 rounded-md border-0 bg-white ring-1 ring-hairline-soft"
+        className="min-h-0 flex-1 border-0 bg-white"
       />
     </DialogContent>
   );
