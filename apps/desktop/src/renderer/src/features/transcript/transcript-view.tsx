@@ -11,6 +11,7 @@ import { Mascot } from "@/components/mascot";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ArtifactCard } from "@/features/artifacts";
 import { totalCost } from "@/lib/cost";
 import { parseReviewMessage } from "@/lib/review-message";
 import { cn } from "@/lib/utils";
@@ -19,7 +20,7 @@ import { AgentsCard } from "./agent-row";
 import { ApprovalCard } from "./approval-card";
 import { CommitRequestCard } from "./commit-request";
 import { formatDuration, type Grouped, groupItems } from "./group-items";
-import { PreviewCard, type PreviewFix, PreviewProvider } from "./preview-card";
+import { KeyErrorCard, type KeyFix, KeyFixContext } from "./key-error-card";
 import { ProposalCard } from "./proposal-card";
 import { QuestionCard } from "./question-card";
 import { ReviewMessageCard } from "./review-message";
@@ -101,13 +102,10 @@ export function TranscriptView({
   onFork,
   onResume,
   onCondense,
+  keyFix,
   onAnswer,
-  onDraft,
-  previewFix,
-  previewHost,
-  previewSidebarHost,
 }: {
-  /** The thread shown, whose saved previews load; absent hides them. */
+  /** The thread shown. Its artifacts' cards come from the ArtifactsContext around it. */
   threadId?: string | null;
   items: Item[];
   running: boolean;
@@ -121,15 +119,9 @@ export function TranscriptView({
   onResume?: () => void;
   /** Continues a turn that filled the context window from observations; absent hides the button. */
   onCondense?: () => void;
+  /** Fixes a rejected API key from its error; absent shows the error without a fix. */
+  keyFix?: KeyFix;
   onAnswer: Answer;
-  /** Puts text in the composer for the user to send, e.g. the version they chose in a preview. */
-  onDraft?: (text: string) => void;
-  /** Sends or queues a fix for a preview that throws; absent hides the Fix it button. */
-  previewFix?: PreviewFix;
-  /** Where a preview opens full size, e.g. over the main area; absent covers the window. */
-  previewHost?: HTMLElement | null;
-  /** Where a full-size preview's versions and controls go, e.g. over the app's sidebar; absent keeps them in the view. */
-  previewSidebarHost?: HTMLElement | null;
 }) {
   const end = useRef<HTMLDivElement>(null);
   const following = useFollowEnd(end);
@@ -190,16 +182,9 @@ export function TranscriptView({
   }, [hidden]);
 
   return (
-    <PreviewProvider
-      threadId={threadId}
-      items={items}
-      onDraft={onDraft}
-      fix={previewFix}
-      host={previewHost}
-      sidebarHost={previewSidebarHost}
-    >
-      <ResumeContext.Provider value={running ? undefined : onResume}>
-        <CondenseContext.Provider value={running ? undefined : onCondense}>
+    <ResumeContext.Provider value={running ? undefined : onResume}>
+      <CondenseContext.Provider value={running ? undefined : onCondense}>
+        <KeyFixContext.Provider value={running ? undefined : keyFix}>
           <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
             {hidden > 0 && <div ref={top} className="h-px" />}
             {segments.slice(hidden).map((seg) => (
@@ -229,9 +214,9 @@ export function TranscriptView({
             )}
             <div ref={end} />
           </div>
-        </CondenseContext.Provider>
-      </ResumeContext.Provider>
-    </PreviewProvider>
+        </KeyFixContext.Provider>
+      </CondenseContext.Provider>
+    </ResumeContext.Provider>
   );
 }
 
@@ -363,11 +348,12 @@ function GroupedItemBody({ item, pricing, onShowCost, onAnswer }: GroupedItemPro
     case "question":
       return <QuestionCard item={item.approval} onAnswer={onAnswer} />;
     case "preview":
-      return <PreviewCard call={item.call} />;
+      return <ArtifactCard callId={item.call.id} />;
     case "memory":
       return <MemoryDivider item={item} />;
     case "notice":
       if (item.resumable) return <ResumeNotice text={item.text} />;
+      if (item.authFailed) return <KeyErrorCard text={item.text} offer={item.authFailed.offer} />;
       if (item.contextFull) return <ContextFullNotice text={item.text} offer={item.contextFull.offer} />;
       if (item.tone === "info") {
         const row = (

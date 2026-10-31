@@ -5,15 +5,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PaperclipIcon } from "@/components/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
-  type ArtefactFix,
-  ArtefactsContext,
-  type ArtefactsContextValue,
-  ArtefactView,
-  collectArtefacts,
-  isArtefactTabId,
-  useArtefactTabs,
+  type ArtifactFix,
+  ArtifactsContext,
+  type ArtifactsContextValue,
+  ArtifactView,
+  collectArtifacts,
+  isArtifactTabId,
+  useArtifactTabs,
   versionAt,
-} from "@/features/artefacts";
+} from "@/features/artifacts";
 import {
   anchor,
   buildTree,
@@ -95,8 +95,8 @@ export function App() {
   const [editor, setEditor] = useProjectEditor();
   const [contextOpen, setContextOpen] = useState(false);
   const [pageRef, pageFade] = useScrollFade<HTMLElement>();
-  // An artefact's tab puts its versions over the sidebar while it's in front.
-  const [artefactSidebarHost, setArtefactSidebarHost] = useState<HTMLDivElement | null>(null);
+  // An artifact's tab puts its versions over the sidebar while it's in front.
+  const [artifactSidebarHost, setArtifactSidebarHost] = useState<HTMLDivElement | null>(null);
   /** The checkout (by `placeKey`) whose conflicts page is open; it shows while that checkout is the one in view. */
   const [conflictsFor, setConflictsFor] = useState<string | null>(null);
   const [showChanges, setShowChangesState] = useState(() => localStorage.getItem(CHANGES_KEY) === "1");
@@ -128,7 +128,7 @@ export function App() {
     setShowContextState(open);
   };
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
-  // The tab in front: an artefact of the thread, a tool tab of its checkout, or null for the conversation.
+  // The tab in front: an artifact of the thread, a tool tab of its checkout, or null for the conversation.
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   // The tool tab last in front, which Ctrl+` returns to.
   const lastToolTab = useRef<string | null>(null);
@@ -184,11 +184,11 @@ export function App() {
     (id) => workspace?.threads.some((t) => t.id === id) ?? false,
   );
 
-  // An artefact's Fix it: sends straight away, or queues behind the running turn, replacing a queued fix for the same
+  // An artifact's Fix it: sends straight away, or queues behind the running turn, replacing a queued fix for the same
   // version instead of piling up another.
   const busy = transcript.running || sending;
   const threadId = session?.threadId ?? null;
-  const artefactFix = useMemo((): ArtefactFix => {
+  const artifactFix = useMemo((): ArtifactFix => {
     const waiting = (key: string) => queued.find((m) => !m.steering && m.text.includes(key));
     return {
       busy,
@@ -209,18 +209,18 @@ export function App() {
   }, [busy, queued, threadId, send, queue, actOnQueued]);
 
   // The pages the agent showed in this thread, and the ones open in tabs.
-  const artefacts = useMemo(() => collectArtefacts(transcript.items), [transcript.items]);
-  const artefactTabs = useArtefactTabs(threadId, artefacts);
-  const openArtefactTab = artefactTabs.open;
-  const artefactsContext = useMemo(
-    (): ArtefactsContextValue => ({
+  const artifacts = useMemo(() => collectArtifacts(transcript.items), [transcript.items]);
+  const artifactTabs = useArtifactTabs(threadId, artifacts);
+  const openArtifactTab = artifactTabs.open;
+  const artifactsContext = useMemo(
+    (): ArtifactsContextValue => ({
       threadId,
-      artefacts,
+      artifacts,
       onDraft: draft,
-      fix: artefactFix,
-      open: (at) => setActiveTabId(openArtefactTab(at)),
+      fix: artifactFix,
+      open: (at) => setActiveTabId(openArtifactTab(at)),
     }),
-    [threadId, artefacts, draft, artefactFix, openArtefactTab],
+    [threadId, artifacts, draft, artifactFix, openArtifactTab],
   );
 
   const allChanges = useMemo(() => fileChanges(transcript.items), [transcript.items]);
@@ -339,10 +339,10 @@ export function App() {
     Boolean(project) && !showSettings && !showingGithub && !showingUsage && editingProject === undefined;
   const activeTool = toolTabs.find((t) => t.id === activeTabId);
   const showingTool = showingThreadArea && Boolean(activeTool);
-  const activeArtefact = artefactTabs.tabs.find((t) => t.id === activeTabId);
-  const showingArtefact = showingThreadArea && Boolean(activeArtefact);
+  const activeArtifact = artifactTabs.tabs.find((t) => t.id === activeTabId);
+  const showingArtifact = showingThreadArea && Boolean(activeArtifact);
   // A tab other than the conversation is in front, covering it.
-  const showingTab = showingTool || showingArtefact;
+  const showingTab = showingTool || showingArtifact;
   const showingProjectPage =
     editingProject !== undefined ||
     showSettings ||
@@ -357,6 +357,35 @@ export function App() {
     setShowUsage(false);
     setShowSettings(true);
   };
+  // Fixes a rejected key from the error card: saves it for the thread's model, then resends the last message.
+  const threadModel = settings?.models.find((m) => m.id === session.modelId);
+  const keyFix = threadModel
+    ? {
+        provider: threadModel.providerName,
+        openSettings: () => {
+          setSettingsTab("models");
+          openSettings();
+        },
+        save: async (apiKey: string) => {
+          let next = threadModel.credentialId
+            ? await window.rokura.updateCredential(threadModel.credentialId, { apiKey })
+            : await window.rokura.addCredential({
+                name: `${threadModel.providerName} key`,
+                providerId: threadModel.providerId,
+                apiKey,
+              });
+          if (!threadModel.credentialId) {
+            const created = next.credentials.find(
+              (c) => c.providerId === threadModel.providerId && !settings?.credentials.some((o) => o.id === c.id),
+            );
+            if (created) next = await window.rokura.updateModel(threadModel.id, { credentialId: created.id });
+          }
+          setSettings(next);
+          const last = transcript.items.findLast((item) => item.kind === "user" && !item.steered);
+          if (last?.kind === "user") await send(last.text, []);
+        },
+      }
+    : undefined;
   const newThread = () => {
     setShowUsage(false);
     // On the branch or worktree the user is on now: the open thread's checkout, or the draft's.
@@ -451,10 +480,10 @@ export function App() {
   const closeTab = (id: string) => {
     // The neighbour to the left takes its place, or the conversation when it was the first.
     if (id === activeTabId) {
-      const order = [...artefactTabs.tabs, ...toolTabs].map((t) => t.id);
+      const order = [...artifactTabs.tabs, ...toolTabs].map((t) => t.id);
       selectTab(order[order.indexOf(id) - 1] ?? null);
     }
-    if (isArtefactTabId(id)) artefactTabs.close(id);
+    if (isArtifactTabId(id)) artifactTabs.close(id);
     else if (place) void window.rokura.closeTab(place, id).catch((err: unknown) => console.error(err));
   };
 
@@ -529,8 +558,8 @@ export function App() {
   );
 
   return (
-    // Artefacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
-    <ArtefactsContext.Provider value={artefactsContext}>
+    // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
+    <ArtifactsContext.Provider value={artifactsContext}>
       <div data-sidebar={sidebarOpen ? "open" : "hidden"} className="group/app flex h-full flex-col">
         <WindowBar
           sidebarOpen={sidebarOpen}
@@ -572,15 +601,15 @@ export function App() {
                       ? { count: conflicts.count, open: () => openConflicts(place) }
                       : null
                   }
-                  artefacts={artefactTabs.tabs.flatMap((t) => {
-                    const a = artefacts.byGroup.get(t.group);
+                  artifacts={artifactTabs.tabs.flatMap((t) => {
+                    const a = artifacts.byGroup.get(t.group);
                     if (!a) return [];
                     const v = versionAt(a, t.n);
                     return [{ id: t.id, title: v.title, kind: v.kind }];
                   })}
                   tabs={toolTabs}
                   activeId={showingTab ? activeTabId : null}
-                  folders={project?.artifacts.filter((a) => a.kind === "folder").map((a) => a.name) ?? []}
+                  folders={project?.sources.filter((a) => a.kind === "folder").map((a) => a.name) ?? []}
                   onSelect={selectTab}
                   onNewTerminal={(i) => void openTerminalTab(i)}
                   onRename={(id, title) =>
@@ -704,8 +733,8 @@ export function App() {
                   : null
               }
             />
-            {/* An artefact's tab puts its versions and controls here, over the sidebar. */}
-            <div ref={setArtefactSidebarHost} className="absolute inset-0 z-10 empty:hidden" />
+            {/* An artifact's tab puts its versions and controls here, over the sidebar. */}
+            <div ref={setArtifactSidebarHost} className="absolute inset-0 z-10 empty:hidden" />
           </div>
 
           {/* The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome]. With the
@@ -843,6 +872,7 @@ export function App() {
                         onFork={session.threadId ? (turns) => void fork(turns) : undefined}
                         onResume={() => void send(RESUME_MESSAGE, [], { kind: "resume" })}
                         onCondense={() => void send(CONDENSE_MESSAGE, [], { kind: "resume", after: "context-full" })}
+                        keyFix={keyFix}
                         onAnswer={answer}
                       />
                     </McpIconsContext.Provider>
@@ -872,21 +902,21 @@ export function App() {
                 />
               )}
 
-              {/* Every open artefact stays mounted, like tool tabs, so its page keeps its state between visits. */}
-              {artefactTabs.tabs.length > 0 && (
-                <div className={cn("absolute inset-0 overflow-hidden", !showingArtefact && "hidden")}>
-                  {artefactTabs.tabs.map((t) => {
-                    const a = artefacts.byGroup.get(t.group);
-                    const active = showingArtefact && t.id === activeTabId;
+              {/* Every open artifact stays mounted, like tool tabs, so its page keeps its state between visits. */}
+              {artifactTabs.tabs.length > 0 && (
+                <div className={cn("absolute inset-0 overflow-hidden", !showingArtifact && "hidden")}>
+                  {artifactTabs.tabs.map((t) => {
+                    const a = artifacts.byGroup.get(t.group);
+                    const active = showingArtifact && t.id === activeTabId;
                     return (
                       a && (
                         <div key={t.id} className={cn("absolute inset-0", !active && "hidden")}>
-                          <ArtefactView
-                            artefact={a}
+                          <ArtifactView
+                            artifact={a}
                             at={t}
                             active={active}
-                            sidebarHost={sidebarOpen ? artefactSidebarHost : null}
-                            onMove={openArtefactTab}
+                            sidebarHost={sidebarOpen ? artifactSidebarHost : null}
+                            onMove={openArtifactTab}
                             onBack={() => selectTab(null)}
                             onClose={() => closeTab(t.id)}
                           />
@@ -900,6 +930,6 @@ export function App() {
           </div>
         </div>
       </div>
-    </ArtefactsContext.Provider>
+    </ArtifactsContext.Provider>
   );
 }

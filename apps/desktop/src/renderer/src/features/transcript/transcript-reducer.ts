@@ -73,6 +73,8 @@ export type Item =
        * from observations: only on the latest turn, while nothing came after it.
        */
       contextFull?: { offer: boolean };
+      /** The provider rejected the model's API key. `offer` while a new key can still retry it: only on the latest turn. */
+      authFailed?: { offer: boolean };
     }
   /** Observational memory changed the agent's context: shown as a divider. */
   | {
@@ -177,8 +179,13 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           // A new turn takes over from an interrupted or full one, so it can't be continued any more.
           ...state.items.map(
             (item): Item =>
-              item.kind === "notice" && (item.resumable || item.contextFull?.offer)
-                ? { ...item, resumable: false, ...(item.contextFull && { contextFull: { offer: false } }) }
+              item.kind === "notice" && (item.resumable || item.contextFull?.offer || item.authFailed?.offer)
+                ? {
+                    ...item,
+                    resumable: false,
+                    ...(item.contextFull && { contextFull: { offer: false } }),
+                    ...(item.authFailed && { authFailed: { offer: false } }),
+                  }
                 : item,
           ),
           {
@@ -360,8 +367,16 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
             : item.agent;
         return item.status === "running" ? { ...item, status: "error", agent } : { ...item, agent };
       });
-      if (e.status === "failed")
-        items.push({ kind: "notice", id: localId(), tone: "error", text: e.error ?? "The turn failed." });
+      if (e.status === "failed") {
+        const text = e.error ?? "The turn failed.";
+        items.push({
+          kind: "notice",
+          id: localId(),
+          tone: "error",
+          text,
+          ...(isAuthError(text) && { authFailed: { offer: true } }),
+        });
+      }
       if (e.status === "cancelled") items.push({ kind: "notice", id: localId(), tone: "info", text: "Stopped." });
       if (e.status === "interrupted") {
         items.push({
@@ -401,6 +416,11 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
     default:
       return state;
   }
+}
+
+/** Whether a provider error means the API key was missing, wrong or revoked. */
+export function isAuthError(text: string): boolean {
+  return /api[-_ ]?key|\b401\b|unauthori[sz]ed|authentication|invalid.*(token|credential)/i.test(text);
 }
 
 function update(state: Transcript, id: string, fn: (item: Item) => Item): Transcript {
