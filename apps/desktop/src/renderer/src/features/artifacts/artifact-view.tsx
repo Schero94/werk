@@ -24,11 +24,11 @@ import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SidebarFrame, SidebarNav, SidebarScroll, SidebarSection, SidebarTop } from "@/features/sidebar";
-import { useArtefacts } from "./context";
-import { type Artefact, type ArtefactAt, type ArtefactVersion, latest, versionAt } from "./model";
-import { ArtefactIcon, choiceText, IconButton, Thumb } from "./parts";
+import { useArtifacts } from "./context";
+import { type Artifact, type ArtifactAt, type ArtifactVersion, latest, versionAt } from "./model";
+import { ArtifactIcon, choiceText, IconButton, KindTag, Thumb } from "./parts";
 
-/** Which artefact a frame shows, for naming it in a fix. */
+/** Which artifact a frame shows, for naming it in a fix. */
 interface FrameOf {
   title: string;
   n: number;
@@ -36,7 +36,7 @@ interface FrameOf {
   label?: string;
 }
 
-/** Names an artefact's version in a fix; a queued fix with it is the one a newer error replaces. */
+/** Names an artifact's version in a fix; a queued fix with it is the one a newer error replaces. */
 function fixKey(of: FrameOf): string {
   return `"${of.title}"${of.label ? ` (${of.label})` : ""} v${of.n}`;
 }
@@ -51,7 +51,7 @@ function fixText(of: FrameOf, error: string): string {
  * queues it while a turn runs. Then it says so, until the next version replaces this one.
  */
 function ErrorToast({ error, of, onDismiss }: { error: string; of?: FrameOf; onDismiss: () => void }) {
-  const { fix } = useArtefacts();
+  const { fix } = useArtifacts();
   const [details, setDetails] = useState(false);
   const [sent, setSent] = useState(false);
   const key = of ? fixKey(of) : null;
@@ -176,7 +176,7 @@ function FitFrame({
 }: {
   src: string;
   page: PreviewPage;
-  /** Which artefact this is, for Fix it; absent shows the error without it. */
+  /** Which artifact this is, for Fix it; absent shows the error without it. */
   of?: FrameOf;
   interactive?: boolean;
 }) {
@@ -224,7 +224,7 @@ function FitFrame({
             ref={frame}
             title={page.label}
             src={src}
-            // No allow-same-origin: the page gets an opaque origin, so it can't touch the app or other artefacts.
+            // No allow-same-origin: the page gets an opaque origin, so it can't touch the app or other artifacts.
             sandbox="allow-scripts allow-forms"
             className="block border-0"
             style={{
@@ -308,7 +308,7 @@ function SliderCompare({
  */
 function VersionsPanel({
   threadId,
-  artefact,
+  artifact,
   v,
   index,
   mode,
@@ -320,8 +320,8 @@ function VersionsPanel({
   onBack,
 }: {
   threadId: string;
-  artefact: Artefact;
-  v: ArtefactVersion;
+  artifact: Artifact;
+  v: ArtifactVersion;
   index: number;
   mode: Mode;
   onMode: (mode: Mode) => void;
@@ -334,7 +334,7 @@ function VersionsPanel({
   const page = v.pages[index]!;
   const several = v.pages.length > 1;
   const comparing = several && mode === "compare";
-  const versions = artefact.versions;
+  const versions = artifact.versions;
   return (
     <>
       <div className="shrink-0 px-2 pb-2">
@@ -472,12 +472,12 @@ function VersionsPanel({
 }
 
 /**
- * An artefact's tab: one page of one version, full size. Pages of the version flip with the arrow keys or 1–9 and
+ * An artifact's tab: one page of one version, full size. Pages of the version flip with the arrow keys or 1–9 and
  * compare with a slider; a side panel, over the app's sidebar when it's open, reaches every version. A tab that
  * follows the newest version moves to each new one as the assistant shows it.
  */
-export function ArtefactView({
-  artefact,
+export function ArtifactView({
+  artifact,
   at,
   active,
   sidebarHost,
@@ -485,23 +485,23 @@ export function ArtefactView({
   onBack,
   onClose,
 }: {
-  artefact: Artefact;
-  at: ArtefactAt;
+  artifact: Artifact;
+  at: ArtifactAt;
   /** The tab is in front; only then does its panel take the sidebar. */
   active: boolean;
   /** Where the versions panel goes, over the app's sidebar; null puts it at the view's left edge. */
   sidebarHost: HTMLElement | null;
-  onMove: (at: ArtefactAt) => void;
+  onMove: (at: ArtifactAt) => void;
   /** Brings the conversation to the front, leaving the tab open. */
   onBack: () => void;
   onClose: () => void;
 }) {
-  const { threadId, onDraft } = useArtefacts();
-  const v = versionAt(artefact, at.n);
+  const { threadId, onDraft } = useArtifacts();
+  const v = versionAt(artifact, at.n);
   const index = Math.min(at.page, v.pages.length - 1);
   const page = v.pages[index]!;
   const several = v.pages.length > 1;
-  const versions = artefact.versions.length;
+  const versions = artifact.versions.length;
   const [mode, setMode] = useState<Mode>("single");
   const [baseIndex, setBaseIndex] = useState(0);
   const basePage = v.pages[Math.min(baseIndex, v.pages.length - 1)]!;
@@ -515,7 +515,7 @@ export function ArtefactView({
   const frame = (p: PreviewPage) => ({ src: previewUrl(threadId, v.callId, p.file), page: p });
   // Picking the newest version follows it again; picking an older one pins it.
   const pick = (n: number, page: number) =>
-    onMove({ group: artefact.group, n: n === latest(artefact).n ? null : n, page });
+    onMove({ group: artifact.group, n: n === latest(artifact).n ? null : n, page });
   const go = (p: number) => onMove({ ...at, page: p });
   const flip = (d: number) => go((index + d + v.pages.length) % v.pages.length);
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -532,7 +532,7 @@ export function ArtefactView({
   const panel = (
     <VersionsPanel
       threadId={threadId}
-      artefact={artefact}
+      artifact={artifact}
       v={v}
       index={index}
       mode={mode}
@@ -554,7 +554,7 @@ export function ArtefactView({
       onKeyDown={onKeyDown}
       className="absolute inset-0 flex bg-surface-soft outline-none"
     >
-      {/* Shown even for one page with no other versions, so every artefact looks the same when opened. */}
+      {/* Shown even for one page with no other versions, so every artifact looks the same when opened. */}
       {sidebarHost ? (
         active &&
         createPortal(
@@ -572,8 +572,9 @@ export function ArtefactView({
       )}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-3 px-4 py-2">
-          <ArtefactIcon kind={v.kind} className="text-muted-ink" />
+          <ArtifactIcon kind={v.kind} className="text-muted-ink" />
           <span className="min-w-0 truncate type-small font-medium text-ink">{v.title}</span>
+          <KindTag kind={v.kind} />
           <span className="shrink-0 type-caption text-muted-ink">
             {versions > 1 && `v${v.n}`}
             {versions > 1 && at.n !== null && ` of ${versions}`}

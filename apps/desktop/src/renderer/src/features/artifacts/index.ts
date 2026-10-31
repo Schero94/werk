@@ -1,14 +1,14 @@
-export { ArtefactCard } from "./artefact-card";
-export { ArtefactView } from "./artefact-view";
-export { type ArtefactFix, ArtefactsContext, type ArtefactsContextValue, useArtefacts } from "./context";
+export { ArtifactCard } from "./artifact-card";
+export { ArtifactView } from "./artifact-view";
+export { type ArtifactFix, ArtifactsContext, type ArtifactsContextValue, useArtifacts } from "./context";
 export {
-  type Artefact,
-  type ArtefactAt,
-  type Artefacts,
-  type ArtefactTab,
-  collectArtefacts,
-  isArtefactTabId,
+  type Artifact,
+  type ArtifactAt,
+  type Artifacts,
+  type ArtifactTab,
+  collectArtifacts,
+  isArtifactTabId,
   versionAt,
 } from "./model";
-export { ArtefactIcon } from "./parts";
-export { useArtefactTabs } from "./use-artefact-tabs";
+export { ArtifactIcon } from "./parts";
+export { useArtifactTabs } from "./use-artifact-tabs";

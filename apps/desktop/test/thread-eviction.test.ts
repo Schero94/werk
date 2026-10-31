@@ -25,7 +25,7 @@ test("only the most recently used threads stay loaded, and dropped ones reload a
   const { SettingsStore } = await import("../src/main/stores/settings-store.ts");
   const { ThreadRegistry, KEEP_LOADED } = await import("../src/main/thread-registry.ts");
   const store = new WorkspaceStore(null);
-  const project = store.createProject({ name: "p", artifacts: [{ kind: "folder", path: dir }] });
+  const project = store.createProject({ name: "p", sources: [{ kind: "folder", path: dir }] });
   const ids = Array.from({ length: KEEP_LOADED + 2 }, (_, i) => {
     const t = store.createThread(project.id, `t${i}`);
     store.saveThread(t.id, { history: [], events: [message(`hello ${i}`, 0)] });

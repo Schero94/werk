@@ -1,11 +1,11 @@
 import { createContext, useContext } from "react";
-import type { ArtefactAt, Artefacts } from "./model";
+import type { ArtifactAt, Artifacts } from "./model";
 
-/** How an artefact's error gets to the assistant: sent now, or queued behind the running turn. */
-export interface ArtefactFix {
+/** How an artifact's error gets to the assistant: sent now, or queued behind the running turn. */
+export interface ArtifactFix {
   /** A turn is running, so a fix queues instead of sending. */
   busy: boolean;
-  /** Sends `text`, or queues it, replacing a fix for the same artefact (`key`) already waiting. */
+  /** Sends `text`, or queues it, replacing a fix for the same artifact (`key`) already waiting. */
   send: (text: string, key: string) => void;
   /** A fix for `key` is waiting in the queue. */
   queued: (key: string) => boolean;
@@ -13,22 +13,22 @@ export interface ArtefactFix {
   unqueue: (key: string) => void;
 }
 
-export interface ArtefactsContextValue {
-  /** The thread whose saved artefacts load; null hides the cards. */
+export interface ArtifactsContextValue {
+  /** The thread whose saved artifacts load; null hides the cards. */
   threadId: string | null;
-  artefacts: Artefacts;
+  artifacts: Artifacts;
   /** Puts text in the composer, for the user to send; absent hides the Choose buttons. */
   onDraft?: (text: string) => void;
   /** Sends or queues a fix for a page that throws; absent hides the Fix it button. */
-  fix?: ArtefactFix;
-  /** Opens an artefact in its tab and brings the tab to the front. */
-  open: (at: ArtefactAt) => void;
+  fix?: ArtifactFix;
+  /** Opens an artifact in its tab and brings the tab to the front. */
+  open: (at: ArtifactAt) => void;
 }
 
-export const ArtefactsContext = createContext<ArtefactsContextValue>({
+export const ArtifactsContext = createContext<ArtifactsContextValue>({
   threadId: null,
-  artefacts: { byGroup: new Map(), groupOf: new Map() },
+  artifacts: { byGroup: new Map(), groupOf: new Map() },
   open: () => {},
 });
 
-export const useArtefacts = () => useContext(ArtefactsContext);
+export const useArtifacts = () => useContext(ArtifactsContext);

@@ -1,5 +1,5 @@
 import type { AppContext } from "../app-context";
-import { sandboxMounts } from "../artifacts";
+import { sandboxMounts } from "../sources";
 import type { Place } from "../tabs";
 import type { Handlers } from "./register";
 
@@ -26,7 +26,7 @@ export function terminalHandlers(ctx: AppContext): TabHandlers {
     if (!project) throw new Error("Project not found.");
     const worktree = place.worktreeId ? project.worktrees?.find((w) => w.id === place.worktreeId) : undefined;
     if (place.worktreeId && !worktree) throw new Error("Worktree not found.");
-    return sandboxMounts(project.artifacts, worktree);
+    return sandboxMounts(project.sources, worktree);
   }
 
   return {

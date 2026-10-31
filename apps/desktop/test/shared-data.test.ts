@@ -31,7 +31,7 @@ const message = (text: string, seq: number) => ({ type: "assistant.delta", sessi
 test("each copy sees the other's threads after a refresh and keeps its own open thread", async () => {
   const { WorkspaceStore } = await load();
   const stable = new WorkspaceStore(null);
-  const project = stable.createProject({ name: "p", artifacts: [{ kind: "folder", path: dir }] });
+  const project = stable.createProject({ name: "p", sources: [{ kind: "folder", path: dir }] });
   const dev = new WorkspaceStore(null);
   const first = stable.createThread(project.id, "first");
   dev.setActive(project.id, first.id);

@@ -168,7 +168,7 @@ export function ProjectThreads({
   }
 
   /** The project's first folder: Local's path, where its terminal opens. */
-  const folder = project.artifacts.find((a) => a.kind === "folder")?.path ?? null;
+  const folder = project.sources.find((a) => a.kind === "folder")?.path ?? null;
   const defaultBranch = status?.defaultBranch ?? null;
   const localBranch = status?.branch ?? null;
   /** What Local updates from and merges into: the default branch, unless Local is on it. */

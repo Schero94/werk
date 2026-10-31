@@ -81,7 +81,8 @@ export function Sidebar({
   onCloseProject: () => void;
   /** Non-null while the context details page is open; the sidebar then lists the thread's user messages. */
   contextView: {
-    turns: { text: string; steps: number }[];
+    /** `resumed`: the turn where the model got observations in place of the earlier messages. */
+    turns: { text: string; steps: number; resumed?: boolean }[];
     selected: number;
     onSelect: (index: number) => void;
     onClose: () => void;
@@ -154,9 +155,19 @@ export function Sidebar({
                 className="h-auto flex-col items-start gap-0 py-1.5"
               >
                 <span className="line-clamp-2 w-full whitespace-normal">{t.text || "(empty message)"}</span>
-                <SidebarMeta className="text-left">
-                  {t.steps} {t.steps === 1 ? "step" : "steps"}
-                </SidebarMeta>
+                <span className="flex items-center gap-1.5">
+                  <SidebarMeta className="text-left">
+                    {t.steps} {t.steps === 1 ? "step" : "steps"}
+                  </SidebarMeta>
+                  {t.resumed && (
+                    <span
+                      className="inline-flex shrink-0 items-center rounded-(--radius-pill) bg-success-soft px-1.5 py-px type-caption font-medium whitespace-nowrap text-success-ink"
+                      title="From here the model got observations in place of the earlier messages"
+                    >
+                      observations
+                    </span>
+                  )}
+                </span>
               </SidebarNav>
             ))}
           </div>
@@ -268,9 +279,9 @@ export function Sidebar({
                   />
                   <ProjectGlyph icon={project.icon} size={14} className={active ? "text-ink" : "text-muted-ink"} />
                   <SidebarLabel>{project.name}</SidebarLabel>
-                  {project.artifacts.length > 1 && (
-                    <SidebarMeta title={`${project.artifacts.length} artifacts`}>
-                      {project.artifacts.length}
+                  {project.sources.length > 1 && (
+                    <SidebarMeta title={`${project.sources.length} sources`}>
+                      {project.sources.length}
                     </SidebarMeta>
                   )}
                 </SidebarRowMain>

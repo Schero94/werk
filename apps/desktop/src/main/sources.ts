@@ -1,26 +1,26 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
-import type { ArtifactInput } from "../shared/inputs";
-import type { Artifact, Worktree } from "../shared/types";
+import type { SourceInput } from "../shared/inputs";
+import type { Source, Worktree } from "../shared/types";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
-/** An artifact as saved; `problem` is worked out when it's read. */
-export type StoredArtifact = DistributiveOmit<Artifact, "problem">;
+/** An source as saved; `problem` is worked out when it's read. */
+export type StoredSource = DistributiveOmit<Source, "problem">;
 
 /**
- * Turns inputs into stored artifacts. Duplicates are dropped, existing artifacts keep their id
+ * Turns inputs into stored sources. Duplicates are dropped, existing sources keep their id
  * and name, and new ones get a name that's unique across every kind in the project.
  */
-export function normalizeArtifacts(inputs: ArtifactInput[], existing: readonly StoredArtifact[]): StoredArtifact[] {
-  const keyOf = (a: ArtifactInput | StoredArtifact) => `${a.kind}:${resolve(a.path)}`;
+export function normalizeSources(inputs: SourceInput[], existing: readonly StoredSource[]): StoredSource[] {
+  const keyOf = (a: SourceInput | StoredSource) => `${a.kind}:${resolve(a.path)}`;
   const byId = new Map(existing.map((a) => [a.id, a]));
   const byKey = new Map(existing.map((a) => [keyOf(a), a]));
 
   const seen = new Set<string>();
-  const kept: (StoredArtifact | null)[] = [];
-  const fresh: { index: number; input: ArtifactInput }[] = [];
+  const kept: (StoredSource | null)[] = [];
+  const fresh: { index: number; input: SourceInput }[] = [];
   for (const input of inputs) {
     const key = keyOf(input);
     if (seen.has(key)) continue;
@@ -43,25 +43,25 @@ export function normalizeArtifacts(inputs: ArtifactInput[], existing: readonly S
     used.add(name);
     kept[index] = { id: randomUUID(), kind: input.kind, name, path: resolve(input.path) };
   }
-  return kept as StoredArtifact[];
+  return kept as StoredSource[];
 }
 
-function defaultName(input: ArtifactInput): string {
+function defaultName(input: SourceInput): string {
   switch (input.kind) {
     case "folder":
       return basename(resolve(input.path)).replace(/[\\/]/g, "") || "folder";
   }
 }
 
-export function artifactProblem(a: StoredArtifact): string | null {
+export function sourceProblem(a: StoredSource): string | null {
   switch (a.kind) {
     case "folder":
       return existsSync(a.path) ? null : `Folder not found: ${a.path}`;
   }
 }
 
-export function toPublicArtifact(a: StoredArtifact): Artifact {
-  return { ...a, problem: artifactProblem(a) };
+export function toPublicSource(a: StoredSource): Source {
+  return { ...a, problem: sourceProblem(a) };
 }
 
 /** A worktree as saved; `problem` is worked out when it's read, and `name` defaults to its branch. */
@@ -85,12 +85,12 @@ function worktreePath(folder: string, worktree: StoredWorktree): string | null {
   return null;
 }
 
-/** The sandbox folders a project's artifacts provide; with a worktree, its git folders are the worktree's copies. */
+/** The sandbox folders a project's sources provide; with a worktree, its git folders are the worktree's copies. */
 export function sandboxMounts(
-  artifacts: readonly StoredArtifact[],
+  sources: readonly StoredSource[],
   worktree?: StoredWorktree,
 ): { name: string; path: string }[] {
-  return artifacts.flatMap((a) => {
+  return sources.flatMap((a) => {
     switch (a.kind) {
       case "folder":
         return [{ name: a.name, path: (worktree && worktreePath(a.path, worktree)) || a.path }];
@@ -101,22 +101,27 @@ export function sandboxMounts(
 }
 
 /** Why threads can't work in the worktree, or null. */
-export function worktreeProblem(worktree: StoredWorktree, artifacts: readonly StoredArtifact[]): string | null {
+export function worktreeProblem(worktree: StoredWorktree, sources: readonly StoredSource[]): string | null {
   for (const repo of worktree.repos) {
     if (!existsSync(repo.path)) return `Worktree folder not found: ${repo.path}`;
   }
-  for (const a of artifacts) {
+  for (const a of sources) {
     const mounted = worktreePath(a.path, worktree);
     if (mounted && !existsSync(mounted)) return `"${a.name}" doesn't exist on branch ${worktree.repos[0]?.branch}`;
   }
   return null;
 }
 
-/** Projects saved before artifacts listed `folders`; returns their artifacts, or null if already migrated. */
-export function migrateLegacyFolders(project: {
+/**
+ * A project's sources from older saves: version 2 called them `artifacts`, and version 1 listed `folders`. Null when
+ * the project already has `sources`.
+ */
+export function migrateLegacySources(project: {
   folders?: { name: string; path: string }[];
-  artifacts?: StoredArtifact[];
-}): StoredArtifact[] | null {
-  if (project.artifacts) return null;
+  artifacts?: StoredSource[];
+  sources?: StoredSource[];
+}): StoredSource[] | null {
+  if (project.sources) return null;
+  if (project.artifacts) return project.artifacts;
   return (project.folders ?? []).map((f) => ({ id: randomUUID(), kind: "folder", name: f.name, path: f.path }));
 }

@@ -9,7 +9,7 @@ export const moving = new Set<string>();
 /** The git repositories among the project's folders, each once. */
 export async function gitRoots(p: StoredProject): Promise<string[]> {
   const roots = new Set<string>();
-  for (const a of p.artifacts) {
+  for (const a of p.sources) {
     const root = existsSync(a.path) ? await repoRoot(a.path) : null;
     if (root) roots.add(root);
   }

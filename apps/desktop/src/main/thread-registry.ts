@@ -20,7 +20,7 @@ interface LiveThread {
   history: History;
   events: CoreEvent[];
   status: ThreadStatus;
-  /** Rebuild the session after the current turn, because its artifacts or settings changed. */
+  /** Rebuild the session after the current turn, because its sources or settings changed. */
   stale: boolean;
   /** The version of the thread's file this copy last read or wrote. */
   version: number;

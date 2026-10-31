@@ -26,7 +26,7 @@ let workspace: Workspace = {
       name: "Relay",
       createdAt: now - 30 * day,
       icon: { glyph: "bot", color: "pink", background: true },
-      artifacts: [{ id: "a1", kind: "folder", name: "relay", path: "/Users/sam/code/relay", problem: null }],
+      sources: [{ id: "a1", kind: "folder", name: "relay", path: "/Users/sam/code/relay", problem: null }],
       worktrees: [
         {
           id: "w1",
@@ -49,7 +49,7 @@ let workspace: Workspace = {
       name: "Docs site",
       createdAt: now - 20 * day,
       icon: { glyph: "package", color: "gray" },
-      artifacts: [{ id: "a2", kind: "folder", name: "docs", path: "/Users/sam/code/docs", problem: null }],
+      sources: [{ id: "a2", kind: "folder", name: "docs", path: "/Users/sam/code/docs", problem: null }],
       worktrees: [],
     },
   ],

@@ -6,24 +6,24 @@ import type { CoreEvent } from "@rokura/protocol";
 import { app } from "electron";
 import type { ProjectInput } from "../../shared/inputs";
 import type { Project } from "../../shared/types";
+import { threadPreviewRoot } from "../preview-files";
 import {
-  migrateLegacyFolders,
-  normalizeArtifacts,
-  type StoredArtifact,
+  migrateLegacySources,
+  normalizeSources,
+  type StoredSource,
   type StoredWorktree,
   sandboxMounts,
-  toPublicArtifact,
+  toPublicSource,
   worktreeProblem,
-} from "../artifacts";
-import { threadPreviewRoot } from "../preview-files";
+} from "../sources";
 import { type JournalEntry, recoverThread } from "../thread-recovery";
 import { appendLineDurable, readLines, writeFileAtomic } from "./durable-file";
 import { fileVersion } from "./file-version";
 
 export type History = NonNullable<SessionOptions["history"]>;
 
-export type StoredProject = Omit<Project, "artifacts" | "worktrees"> & {
-  artifacts: StoredArtifact[];
+export type StoredProject = Omit<Project, "sources" | "worktrees"> & {
+  sources: StoredSource[];
   /** Absent in projects saved before worktrees existed. */
   worktrees?: StoredWorktree[];
 };
@@ -54,10 +54,11 @@ export interface ThreadData {
   events: CoreEvent[];
 }
 
-const VERSION = 3;
+const VERSION = 4;
 
 interface StoredWorkspace {
-  /** 1 (absent) stored `folders` on projects; 2 stores `artifacts`; 3 drops the branch each thread was tied to. */
+  /** 1 (absent) stored `folders` on projects; 2 stores `artifacts`; 3 drops the branch each thread was tied to;
+   * 4 renames `artifacts` to `sources`. */
   version: number;
   projects: StoredProject[];
   threads: ThreadMeta[];
@@ -95,7 +96,7 @@ export class WorkspaceStore {
         if (this.data.version < VERSION) this.migrate();
       }
     } else if (legacyWorkspace) {
-      this.createProject({ name: basename(legacyWorkspace), artifacts: [{ kind: "folder", path: legacyWorkspace }] });
+      this.createProject({ name: basename(legacyWorkspace), sources: [{ kind: "folder", path: legacyWorkspace }] });
     }
     this.checkActive();
     mkdirSync(this.threadsDir, { recursive: true });
@@ -147,11 +148,11 @@ export class WorkspaceStore {
   toPublicProject(p: StoredProject): Project {
     return {
       ...p,
-      artifacts: p.artifacts.map(toPublicArtifact),
+      sources: p.sources.map(toPublicSource),
       worktrees: (p.worktrees ?? []).map((w) => ({
         ...w,
         name: w.name ?? w.repos[0]?.branch ?? "Worktree",
-        problem: worktreeProblem(w, p.artifacts),
+        problem: worktreeProblem(w, p.sources),
       })),
     };
   }
@@ -162,7 +163,7 @@ export class WorkspaceStore {
     if (!project) return [];
     const worktreeId = threadId ? this.thread(threadId)?.worktreeId : this.draftWorktreeId;
     const worktree = worktreeId ? project.worktrees?.find((w) => w.id === worktreeId) : undefined;
-    return sandboxMounts(project.artifacts, worktree);
+    return sandboxMounts(project.sources, worktree);
   }
 
   /** Opens a project, and a thread in it or a blank one, which works in `worktreeId` (default: Local). */
@@ -228,11 +229,11 @@ export class WorkspaceStore {
 
   createProject(input: ProjectInput): StoredProject {
     this.refresh();
-    const artifacts = normalizeArtifacts(input.artifacts, []);
+    const sources = normalizeSources(input.sources, []);
     const project: StoredProject = {
       id: randomUUID(),
-      name: input.name.trim() || artifacts[0]?.name || "Untitled",
-      artifacts,
+      name: input.name.trim() || sources[0]?.name || "Untitled",
+      sources,
       ...(input.icon && { icon: input.icon }),
       ...(input.warnSharedCommits && { warnSharedCommits: true }),
       createdAt: Date.now(),
@@ -242,15 +243,15 @@ export class WorkspaceStore {
     return project;
   }
 
-  /** Returns whether the artifacts changed. */
+  /** Returns whether the sources changed. */
   updateProject(id: string, input: ProjectInput): boolean {
     this.refresh();
     const project = this.project(id);
     if (!project) throw new Error("Project not found");
-    const artifacts = normalizeArtifacts(input.artifacts, project.artifacts);
-    const changed = JSON.stringify(artifacts) !== JSON.stringify(project.artifacts);
-    project.name = input.name.trim() || artifacts[0]?.name || project.name;
-    project.artifacts = artifacts;
+    const sources = normalizeSources(input.sources, project.sources);
+    const changed = JSON.stringify(sources) !== JSON.stringify(project.sources);
+    project.name = input.name.trim() || sources[0]?.name || project.name;
+    project.sources = sources;
     if (input.icon) project.icon = input.icon;
     else if (input.icon === null) delete project.icon;
     if (input.warnSharedCommits) project.warnSharedCommits = true;
@@ -465,10 +466,11 @@ export class WorkspaceStore {
     this.data.projects = this.data.projects.map((p) => {
       const legacy = p as StoredProject & {
         folders?: { name: string; path: string }[];
+        artifacts?: StoredProject["sources"];
         showing?: unknown;
         folderBranch?: unknown;
       };
-      const { folders: _, showing: _s, folderBranch: _f, ...rest } = legacy;
+      const { folders: _, artifacts: _a, showing: _s, folderBranch: _f, ...rest } = legacy;
       const worktrees = rest.worktrees?.map((w) => {
         // Worktrees used to record how they were made, and a branch to send the project folder back to.
         const { origin: _o, ...kept } = w as StoredWorktree & { origin?: unknown };
@@ -478,7 +480,7 @@ export class WorkspaceStore {
         });
         return { ...kept, repos };
       });
-      return { ...rest, ...(worktrees && { worktrees }), artifacts: migrateLegacyFolders(legacy) ?? rest.artifacts };
+      return { ...rest, ...(worktrees && { worktrees }), sources: migrateLegacySources(legacy) ?? rest.sources };
     });
     // Threads used to be tied to a branch and moved between places after it; now they stay in their place.
     this.data.threads = this.data.threads.map((t) => {

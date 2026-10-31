@@ -8,7 +8,7 @@ import { Page, PageActions, PageBody, PageDescription, PageHeader, PageTitle } f
 import { SettingsCard, SettingsGroup, SettingsGroupHead, SettingsGroupTitle } from "@/components/settings-group";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { ArtifactIcon, artifactDetail } from "@/features/projects";
+import { SourceIcon, sourceDetail } from "@/features/projects";
 
 const STEPS: { title: string; detail: string; icon: typeof FolderIcon }[] = [
   { title: "Add folders", detail: "Choose the folders Rokura can read and edit.", icon: FolderIcon },
@@ -136,9 +136,9 @@ export function NewThread({
         {composer}
         {/* The folders this thread works in, quietly under the composer. */}
         <p className="flex flex-wrap gap-3 px-3 text-[12px] text-muted-soft">
-          {project.artifacts.map((a) => (
-            <span key={a.id} className="inline-flex items-center gap-[5px]" title={a.problem ?? artifactDetail(a)}>
-              <ArtifactIcon kind={a.kind} size={11} />
+          {project.sources.map((a) => (
+            <span key={a.id} className="inline-flex items-center gap-[5px]" title={a.problem ?? sourceDetail(a)}>
+              <SourceIcon kind={a.kind} size={11} />
               {a.name}
             </span>
           ))}

@@ -12,13 +12,13 @@ import { type McpProject, McpRegistry, McpService, mcpAppTool } from "@rokura/mc
 import type { McpRequest } from "@rokura/protocol";
 import { shell } from "electron";
 import type { ModelPricing, SessionInfo, Workspace } from "../shared/types";
-import { sandboxMounts } from "./artifacts";
 import { canvasTools } from "./canvas";
 import { invalidateSessions } from "./ipc/mcp-handlers";
 import { applySettings } from "./ipc/settings-handlers";
 import { MessageQueue, type OutgoingMessage } from "./message-queue";
 import { previewTools } from "./preview";
 import { ProjectError, resolveRuntime, resolveSubagentModel } from "./runtime";
+import { sandboxMounts } from "./sources";
 import type { SettingsStore } from "./stores/settings-store";
 import type { WorkspaceStore } from "./stores/workspace-store";
 import { Tabs } from "./tabs";
@@ -162,7 +162,7 @@ export class AppContext {
   /** The project's folders, where its `.rokura/mcp.json` files and skills folders live. */
   mcpProject(projectId: string): McpProject | undefined {
     const project = this.store.project(projectId);
-    return project && { id: project.id, dirs: sandboxMounts(project.artifacts).map((m) => m.path) };
+    return project && { id: project.id, dirs: sandboxMounts(project.sources).map((m) => m.path) };
   }
 
   /** Picks up what another running copy of the app saved, e.g. a stable build beside the dev server. */

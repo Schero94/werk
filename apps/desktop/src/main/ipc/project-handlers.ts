@@ -15,7 +15,7 @@ export const personalFolder = () => path.join(app.getPath("home"), "Rokura", "Pe
 
 /** Projects need a folder: it is where shell commands run. */
 function requireFolder(input: ProjectInput): ProjectInput {
-  if (!input.artifacts.some((a) => a.kind === "folder")) throw new Error("Add at least one folder.");
+  if (!input.sources.some((a) => a.kind === "folder")) throw new Error("Add at least one folder.");
   return input;
 }
 
@@ -47,9 +47,9 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     createPersonalProject() {
       const folder = personalFolder();
       mkdirSync(folder, { recursive: true });
-      const existing = store.projects.find((p) => p.artifacts.some((a) => a.kind === "folder" && a.path === folder));
+      const existing = store.projects.find((p) => p.sources.some((a) => a.kind === "folder" && a.path === folder));
       const project =
-        existing ?? store.createProject({ name: "Personal", artifacts: [{ kind: "folder", path: folder }] });
+        existing ?? store.createProject({ name: "Personal", sources: [{ kind: "folder", path: folder }] });
       ctx.activate(project.id, null);
     },
 

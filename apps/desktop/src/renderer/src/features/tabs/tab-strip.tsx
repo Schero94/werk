@@ -1,14 +1,25 @@
+import { ARTIFACT_KIND_LABEL, type ArtifactKind } from "@shared/artifacts";
 import type { ToolTab } from "@shared/types";
-import { BotIcon, GitMergeIcon } from "lucide-react";
+import { BotIcon, ChevronDownIcon, GitMergeIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { ChevronRightIcon, PlusIcon, TerminalIcon, XIcon } from "@/components/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ArtifactIcon } from "@/features/artifacts";
 import { cn } from "@/lib/utils";
+
+/** A thread's artifact open in a tab, as the strip shows it. */
+export interface ArtifactTabItem {
+  id: string;
+  title: string;
+  kind: ArtifactKind;
+}
 
 const ICONS: Record<ToolTab["kind"], ReactNode> = {
   terminal: <TerminalIcon size={14} className="shrink-0" />,
@@ -21,14 +32,15 @@ const TAB =
 const ACTIVE = "bg-surface text-ink shadow-(--shadow-card-edge) hover:bg-surface";
 
 /**
- * The thread's tabs, in the title bar after the project name: the conversation first, then the checkout's tool tabs,
- * then + to open another. The conversation's own pages (Context, Code Review) show inside its tab. Double-click a tool
- * tab to rename it.
+ * The thread's tabs, in the title bar after the project name: the conversation first, then the thread's artifacts,
+ * then the checkout's tool tabs, then + to open another. The conversation's own pages (Context, Code Review) show
+ * inside its tab. Double-click a tool tab to rename it.
  */
 export function TabStrip({
   threadTitle,
   subpage,
   conflicts,
+  artifacts,
   tabs,
   activeId,
   folders,
@@ -42,8 +54,10 @@ export function TabStrip({
   subpage: { label: string; close: () => void } | null;
   /** The checkout is mid-merge or has conflicts, and the page to resolve them isn't open: a tab that opens it. */
   conflicts?: { count: number; open: () => void } | null;
+  /** The thread's artifacts open in tabs. */
+  artifacts: ArtifactTabItem[];
   tabs: ToolTab[];
-  /** The tool tab in front, or null for the conversation. */
+  /** The artifact or tool tab in front, or null for the conversation. */
   activeId: string | null;
   /** The project's folder names, in order; a terminal can start in any of them. */
   folders: string[];
@@ -91,51 +105,46 @@ export function TabStrip({
           <span className="truncate">{conflicts.count ? `Conflicts (${conflicts.count})` : "Finish merge"}</span>
         </button>
       )}
-      {tabs.map((t) =>
-        renaming === t.id ? (
-          <RenameField
-            key={t.id}
-            initial={t.title}
-            onDone={(title) => {
-              setRenaming(null);
-              if (title && title !== t.title) onRename(t.id, title);
-            }}
-          />
-        ) : (
-          <div
-            key={t.id}
-            role="tab"
-            tabIndex={0}
-            aria-selected={activeId === t.id}
-            title={t.kind === "terminal" ? t.folder.path : undefined}
-            className={cn(TAB, "pr-1", activeId === t.id && ACTIVE)}
-            onClick={() => onSelect(t.id)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") onSelect(t.id);
-            }}
-            onDoubleClick={() => setRenaming(t.id)}
-          >
-            {ICONS[t.kind]}
-            <span className={cn("truncate", t.kind === "terminal" && t.exited && "text-muted-soft line-through")}>
-              {t.title}
-            </span>
-            <button
-              type="button"
-              title="Close tab"
-              aria-label={`Close ${t.title}`}
-              className={cn(
-                "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink opacity-0 hover:bg-floor-hover hover:text-ink group-hover/tab:opacity-100 focus-visible:opacity-100",
-                activeId === t.id && "opacity-100",
-              )}
-              onClick={(e) => {
-                e.stopPropagation();
-                onClose(t.id);
-              }}
-            >
-              <XIcon size={11} />
-            </button>
-          </div>
-        ),
+      {artifacts.length > 0 && <ChevronRightIcon size={12} className="mx-0.5 shrink-0 text-muted-soft" aria-hidden />}
+      <TabGroup
+        label="Artifacts in this thread"
+        items={artifacts.map((t) => ({
+          id: t.id,
+          title: t.title,
+          note: ARTIFACT_KIND_LABEL[t.kind],
+          icon: <ArtifactIcon kind={t.kind} />,
+        }))}
+        activeId={activeId}
+        onSelect={onSelect}
+        onClose={onClose}
+      />
+      {artifacts.length > 0 && tabs.length > 0 && (
+        <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-hairline-strong" />
+      )}
+      {renaming && tabs.some((t) => t.id === renaming) ? (
+        <RenameField
+          initial={tabs.find((t) => t.id === renaming)?.title ?? ""}
+          onDone={(title) => {
+            const t = tabs.find((x) => x.id === renaming);
+            setRenaming(null);
+            if (t && title && title !== t.title) onRename(t.id, title);
+          }}
+        />
+      ) : (
+        <TabGroup
+          label="Terminals in this checkout"
+          items={tabs.map((t) => ({
+            id: t.id,
+            title: t.title,
+            tooltip: t.kind === "terminal" ? t.folder.path : undefined,
+            icon: ICONS[t.kind],
+            ended: t.kind === "terminal" && t.exited,
+          }))}
+          activeId={activeId}
+          onSelect={onSelect}
+          onRename={setRenaming}
+          onClose={onClose}
+        />
       )}
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -161,6 +170,171 @@ export function TabStrip({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+    </div>
+  );
+}
+
+interface GroupItem {
+  id: string;
+  title: string;
+  tooltip?: string;
+  icon: ReactNode;
+  ended?: boolean;
+  /** Shown muted after the title in the menu, e.g. the artifact's kind. */
+  note?: string;
+}
+
+/**
+ * One kind of tab (the thread's artifacts, or the checkout's terminals) as a single tab, so the strip keeps its width
+ * however many are open. With several, it shows the one in front, or the last one shown, and a count that opens a
+ * menu of them all.
+ */
+function TabGroup({
+  label,
+  items,
+  activeId,
+  onSelect,
+  onRename,
+  onClose,
+}: {
+  label: string;
+  items: GroupItem[];
+  activeId: string | null;
+  onSelect: (id: string) => void;
+  onRename?: (id: string) => void;
+  onClose: (id: string) => void;
+}) {
+  const [last, setLast] = useState<string | null>(null);
+  const inGroup = items.find((t) => t.id === activeId);
+  if (inGroup && last !== inGroup.id) setLast(inGroup.id);
+  const front = inGroup ?? items.find((t) => t.id === last) ?? items[items.length - 1];
+  if (!front) return null;
+
+  const menu = items.length > 1 && (
+    // The menu renders in a portal, but React still bubbles its events to the tab: keep them from selecting it.
+    // biome-ignore lint/a11y/noStaticElementInteractions: only stops events from reaching the tab.
+    <span className="contents" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <button
+              type="button"
+              title={label}
+              aria-label={`${label}: ${items.length} open`}
+              className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 text-muted-ink hover:bg-floor-hover hover:text-ink"
+            />
+          }
+        >
+          <span className="type-caption tabular-nums">{items.length}</span>
+          <ChevronDownIcon size={12} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" sideOffset={6} className="min-w-56">
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>{label}</DropdownMenuLabel>
+            {items.map((t) => (
+              <DropdownMenuItem key={t.id} title={t.tooltip ?? t.title} onClick={() => onSelect(t.id)}>
+                {t.icon}
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate",
+                    t.id === front.id && "font-medium text-ink",
+                    t.ended && "text-muted-soft line-through",
+                  )}
+                >
+                  {t.title}
+                </span>
+                {t.note && <span className="shrink-0 type-caption text-muted-ink">{t.note}</span>}
+                <button
+                  type="button"
+                  title="Close tab"
+                  aria-label={`Close ${t.title}`}
+                  className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-floor-hover hover:text-ink"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClose(t.id);
+                  }}
+                >
+                  <XIcon size={11} />
+                </button>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>
+  );
+
+  return (
+    <Tab
+      title={front.title}
+      tooltip={front.tooltip}
+      icon={front.icon}
+      ended={front.ended}
+      active={front.id === activeId}
+      onSelect={() => onSelect(front.id)}
+      onRename={onRename && (() => onRename(front.id))}
+      onClose={() => onClose(front.id)}
+      menu={menu}
+    />
+  );
+}
+
+/** One closable tab after the conversation's. */
+function Tab({
+  title,
+  tooltip,
+  icon,
+  ended,
+  active,
+  onSelect,
+  onRename,
+  onClose,
+  menu,
+}: {
+  title: string;
+  tooltip?: string;
+  icon: ReactNode;
+  /** What it ran has ended, e.g. a terminal's shell. */
+  ended?: boolean;
+  active: boolean;
+  onSelect: () => void;
+  /** Absent: the tab can't be renamed. */
+  onRename?: () => void;
+  onClose: () => void;
+  /** The group's switcher, after the close button. */
+  menu?: ReactNode;
+}) {
+  return (
+    <div
+      role="tab"
+      tabIndex={0}
+      aria-selected={active}
+      title={tooltip ?? title}
+      className={cn(TAB, "pr-1", active && ACTIVE)}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") onSelect();
+      }}
+      onDoubleClick={onRename}
+    >
+      {icon}
+      <span className={cn("truncate", ended && "text-muted-soft line-through")}>{title}</span>
+      <button
+        type="button"
+        title="Close tab"
+        aria-label={`Close ${title}`}
+        className={cn(
+          "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink opacity-0 hover:bg-floor-hover hover:text-ink group-hover/tab:opacity-100 focus-visible:opacity-100",
+          active && "opacity-100",
+        )}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
+      >
+        <XIcon size={11} />
+      </button>
+      {menu}
     </div>
   );
 }

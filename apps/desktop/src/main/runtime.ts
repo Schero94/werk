@@ -10,7 +10,7 @@ import {
   titleModelConfig,
 } from "@rokura/core";
 import { LocalSandbox } from "@rokura/sandbox";
-import { artifactProblem, worktreeProblem } from "./artifacts";
+import { sourceProblem, worktreeProblem } from "./sources";
 import type { SettingsStore } from "./stores/settings-store";
 import type { WorkspaceStore } from "./stores/workspace-store";
 
@@ -29,13 +29,13 @@ export function resolveRuntime(
 ) {
   const project = store.project(projectId);
   if (!project) throw new ProjectError("Project not found.");
-  const problem = project.artifacts.map(artifactProblem).find(Boolean);
+  const problem = project.sources.map(sourceProblem).find(Boolean);
   if (problem) throw new ProjectError(`${problem}. Edit the project to remove or replace it.`);
   const worktreeId = threadId ? store.thread(threadId)?.worktreeId : store.draftWorktreeId;
   if (worktreeId) {
     const worktree = project.worktrees?.find((w) => w.id === worktreeId);
     if (!worktree) throw new ProjectError("This thread's worktree no longer exists.");
-    const broken = worktreeProblem(worktree, project.artifacts);
+    const broken = worktreeProblem(worktree, project.sources);
     if (broken) throw new ProjectError(`${broken}. Remove the worktree to move its threads to Local.`);
   }
   const mounts = store.mounts(projectId, threadId);

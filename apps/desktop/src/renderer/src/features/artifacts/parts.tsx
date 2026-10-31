@@ -1,23 +1,37 @@
-import type { ArtefactKind } from "@shared/artefacts";
+import { ARTIFACT_KIND_LABEL, type ArtifactKind } from "@shared/artifacts";
 import { DESKTOP_HEIGHT, DESKTOP_WIDTH, type PreviewPage } from "@shared/preview";
 import { cn } from "cn";
 import { AppWindowIcon, PresentationIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { ArtefactVersion } from "./model";
+import type { ArtifactVersion } from "./model";
 
 /** A page the agent built, or a canvas it drew. */
-export function ArtefactIcon({
+export function ArtifactIcon({
   kind,
   size = 14,
   className,
 }: {
-  kind: ArtefactKind;
+  kind: ArtifactKind;
   size?: number;
   className?: string;
 }) {
   const Icon = kind === "canvas" ? PresentationIcon : AppWindowIcon;
-  return <Icon size={size} className={cn("shrink-0", className)} />;
+  return <Icon size={size} aria-label={ARTIFACT_KIND_LABEL[kind]} className={cn("shrink-0", className)} />;
+}
+
+/** The artifact's kind by name, e.g. "Canvas", so users know what they're looking at. */
+export function KindTag({ kind, className }: { kind: ArtifactKind; className?: string }) {
+  return (
+    <span
+      className={cn(
+        "shrink-0 rounded-full border border-hairline-soft px-1.5 type-caption leading-5 text-muted-ink",
+        className,
+      )}
+    >
+      {ARTIFACT_KIND_LABEL[kind]}
+    </span>
+  );
 }
 
 export const pillClass =
@@ -51,7 +65,7 @@ export function IconButton({
 }
 
 /** The message Choose puts in the composer. */
-export function choiceText(page: PreviewPage, v: ArtefactVersion, versions: number): string {
+export function choiceText(page: PreviewPage, v: ArtifactVersion, versions: number): string {
   return `Let's go with "${page.label}" from "${v.title}"${versions > 1 ? ` (v${v.n})` : ""}.`;
 }
 

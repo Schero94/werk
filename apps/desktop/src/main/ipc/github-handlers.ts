@@ -30,7 +30,7 @@ export function githubHandlers(ctx: AppContext): GithubHandlers {
     async githubPulls(projectId) {
       const project = ctx.store.project(projectId);
       if (!project) throw new Error("That project no longer exists.");
-      const folders = project.artifacts.flatMap((a) => (a.kind === "folder" ? [a.path] : []));
+      const folders = project.sources.flatMap((a) => (a.kind === "folder" ? [a.path] : []));
       return pullList(await reposIn(folders));
     },
     githubPull: (repo, number) => pullDetail(repo, number),

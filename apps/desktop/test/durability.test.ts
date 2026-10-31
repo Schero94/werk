@@ -71,7 +71,7 @@ const finish = (unified: string) => ({ type: "finish", usage, finishReason: { un
 test("a turn that dies mid-step keeps its finished steps and is marked interrupted", async () => {
   const { WorkspaceStore, SettingsStore, ThreadRegistry } = await load();
   const store = new WorkspaceStore(null);
-  const project = store.createProject({ name: "p", artifacts: [{ kind: "folder", path: work }] });
+  const project = store.createProject({ name: "p", sources: [{ kind: "folder", path: work }] });
   const thread = store.createThread(project.id, "read and hang");
 
   // A tool that never returns stands in for the app dying while a call runs.

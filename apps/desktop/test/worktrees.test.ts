@@ -4,8 +4,8 @@ import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { sandboxMounts, worktreeProblem } from "../src/main/artifacts.ts";
 import { currentBranch, git, listWorktrees } from "../src/main/git.ts";
+import { sandboxMounts, worktreeProblem } from "../src/main/sources.ts";
 import {
   branchStatus,
   checkoutLocal,

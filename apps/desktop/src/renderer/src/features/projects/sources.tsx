@@ -1,9 +1,9 @@
-import type { ArtifactInput } from "@shared/inputs";
-import type { Artifact, ArtifactKind } from "@shared/types";
+import type { SourceInput } from "@shared/inputs";
+import type { Source, SourceKind } from "@shared/types";
 import { FolderIcon } from "@/components/icons";
 
 /** What the "Add" menu offers, one entry per kind. `pick` returns nothing when the user cancels. */
-export const ADDABLE_KINDS: { kind: ArtifactKind; label: string; pick: () => Promise<ArtifactInput[]> }[] = [
+export const ADDABLE_KINDS: { kind: SourceKind; label: string; pick: () => Promise<SourceInput[]> }[] = [
   {
     kind: "folder",
     label: "Folder…",
@@ -11,23 +11,23 @@ export const ADDABLE_KINDS: { kind: ArtifactKind; label: string; pick: () => Pro
   },
 ];
 
-export function ArtifactIcon({ kind, size = 14 }: { kind: ArtifactKind; size?: number }) {
+export function SourceIcon({ kind, size = 14 }: { kind: SourceKind; size?: number }) {
   switch (kind) {
     case "folder":
       return <FolderIcon size={size} />;
   }
 }
 
-/** A secondary line identifying the artifact, e.g. a folder's path. */
-export function artifactDetail(a: Pick<Artifact, "kind" | "path">): string {
+/** A secondary line identifying the source, e.g. a folder's path. */
+export function sourceDetail(a: Pick<Source, "kind" | "path">): string {
   switch (a.kind) {
     case "folder":
       return a.path;
   }
 }
 
-/** The name an artifact will likely get before the project is saved. */
-export function draftName(a: ArtifactInput): string {
+/** The name an source will likely get before the project is saved. */
+export function draftName(a: SourceInput): string {
   switch (a.kind) {
     case "folder":
       return a.path.split(/[\\/]/).filter(Boolean).at(-1) ?? a.path;

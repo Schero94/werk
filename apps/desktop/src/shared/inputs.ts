@@ -29,15 +29,15 @@ export const SettingsUpdate = z.strictObject({
 });
 export type SettingsUpdate = z.infer<typeof SettingsUpdate>;
 
-/** A new or kept artifact; `id` keeps an existing artifact's identity and name. */
-export const ArtifactInput = z.discriminatedUnion("kind", [
+/** A new or kept source; `id` keeps an existing source's identity and name. */
+export const SourceInput = z.discriminatedUnion("kind", [
   z.strictObject({
     id: Id.optional(),
     kind: z.literal("folder"),
     path: text(4096).refine(isAbsolutePath, "A folder needs an absolute path."),
   }),
 ]);
-export type ArtifactInput = z.infer<typeof ArtifactInput>;
+export type SourceInput = z.infer<typeof SourceInput>;
 
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
@@ -74,7 +74,7 @@ export const ProjectIconInput = z.strictObject({
 
 export const ProjectInput = z.strictObject({
   name: text(200),
-  artifacts: z.array(ArtifactInput).max(100),
+  sources: z.array(SourceInput).max(100),
   /** Omitted keeps the current icon; null goes back to the default. */
   icon: ProjectIconInput.nullable().optional(),
   /** Omitted keeps the current setting. */

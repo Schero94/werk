@@ -1,4 +1,4 @@
-import type { ArtifactInput } from "@shared/inputs";
+import type { SourceInput } from "@shared/inputs";
 import type { Project, ProjectIcon, ThreadSummary } from "@shared/types";
 import { CircleAlertIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
@@ -27,18 +27,18 @@ import { Input } from "@/components/ui/input";
 import { McpPanel } from "@/features/mcp";
 import { SkillsPanel } from "@/features/skills";
 import { ipcErrorMessage } from "@/lib/ipc-error";
-import { ADDABLE_KINDS, ArtifactIcon, artifactDetail, draftName } from "./artifacts";
 import { ProjectIconPicker } from "./project-icon";
 import { PROJECT_TABS, type ProjectTabId } from "./project-tabs";
+import { ADDABLE_KINDS, draftName, SourceIcon, sourceDetail } from "./sources";
 import { ThreadList } from "./thread-list";
 
 interface Draft {
-  input: ArtifactInput;
+  input: SourceInput;
   name: string;
   problem: string | null;
 }
 
-const keyOf = (a: ArtifactInput) => `${a.kind}:${a.path}`;
+const keyOf = (a: SourceInput) => `${a.kind}:${a.path}`;
 
 /** Creates a project, or edits one when `project` is given. Editing uses the settings layout and `tab`. */
 export function ProjectPage({
@@ -57,7 +57,7 @@ export function ProjectPage({
   const [icon, setIcon] = useState<ProjectIcon | null>(project?.icon ?? null);
   const [warnShared, setWarnShared] = useState(project?.warnSharedCommits ?? false);
   const [drafts, setDrafts] = useState<Draft[]>(
-    project?.artifacts.map((a) => ({
+    project?.sources.map((a) => ({
       input: { id: a.id, kind: a.kind, path: a.path },
       name: a.name,
       problem: a.problem,
@@ -67,7 +67,7 @@ export function ProjectPage({
   const firstFolder = drafts.find((d) => d.input.kind === "folder");
   const folderCount = drafts.filter((d) => d.input.kind === "folder").length;
 
-  const add = (inputs: ArtifactInput[]) =>
+  const add = (inputs: SourceInput[]) =>
     setDrafts((current) => {
       const seen = new Set(current.map((d) => keyOf(d.input)));
       const fresh = inputs.filter((i) => !seen.has(keyOf(i)));
@@ -77,7 +77,7 @@ export function ProjectPage({
   const save = async () => {
     if (!firstFolder) return setError("Add at least one folder.");
     try {
-      const input = { name: name.trim(), artifacts: drafts.map((d) => d.input), icon, warnSharedCommits: warnShared };
+      const input = { name: name.trim(), sources: drafts.map((d) => d.input), icon, warnSharedCommits: warnShared };
       if (project) await window.rokura.updateProject(project.id, input);
       else await window.rokura.createProject(input);
       onClose();
@@ -281,7 +281,7 @@ function FolderList({
   drafts: Draft[];
   firstFolder: Draft | undefined;
   folderCount: number;
-  onAdd: (inputs: ArtifactInput[]) => void;
+  onAdd: (inputs: SourceInput[]) => void;
   onRemove: (draft: Draft) => void;
 }) {
   if (drafts.length === 0) {
@@ -303,7 +303,7 @@ function FolderList({
         <ItemRow key={keyOf(d.input)}>
           <ItemMain>
             <ItemIcon>
-              <ArtifactIcon kind={d.input.kind} size={16} />
+              <SourceIcon kind={d.input.kind} size={16} />
             </ItemIcon>
             <ItemText>
               <span className="flex min-w-0 items-center gap-2">
@@ -317,7 +317,7 @@ function FolderList({
                   </span>
                 )}
               </span>
-              <ItemDetail title={artifactDetail(d.input)}>{artifactDetail(d.input)}</ItemDetail>
+              <ItemDetail title={sourceDetail(d.input)}>{sourceDetail(d.input)}</ItemDetail>
             </ItemText>
             <Button type="button" variant="ghost" size="icon-sm" title="Remove" onClick={() => onRemove(d)}>
               <XIcon size={13} />
@@ -357,7 +357,7 @@ function DeleteProjectSection({ name, onDelete }: { name: string; onDelete: () =
   );
 }
 
-function AddMenu({ onAdd, className }: { onAdd: (inputs: ArtifactInput[]) => void; className?: string }) {
+function AddMenu({ onAdd, className }: { onAdd: (inputs: SourceInput[]) => void; className?: string }) {
   if (ADDABLE_KINDS.length === 1) {
     const only = ADDABLE_KINDS[0]!;
     return (
@@ -384,7 +384,7 @@ function AddMenu({ onAdd, className }: { onAdd: (inputs: ArtifactInput[]) => voi
       <DropdownMenuContent align="start">
         {ADDABLE_KINDS.map((k) => (
           <DropdownMenuItem key={k.kind} onClick={async () => onAdd(await k.pick())}>
-            <ArtifactIcon kind={k.kind} size={13} />
+            <SourceIcon kind={k.kind} size={13} />
             {k.label}
           </DropdownMenuItem>
         ))}

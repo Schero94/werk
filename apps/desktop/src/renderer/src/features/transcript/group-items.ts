@@ -1,8 +1,9 @@
 import type { StepUsage } from "@rokura/protocol";
 import { APP_TOOLS, FIND_TOOLS, LOAD_SKILL, parseMcpToolName, SPAWN_AGENT } from "@rokura/protocol";
+import { ARTIFACT_TOOLS } from "../../../../shared/artifacts";
 // Relative, not @shared: the main process's tests load this file without the renderer's path aliases.
 import { SHOW_CANVAS } from "../../../../shared/canvas";
-import { PREVIEW_TOOLS, SHOW_PREVIEW } from "../../../../shared/preview";
+import { SHOW_PREVIEW } from "../../../../shared/preview";
 import type { Item } from "./transcript-reducer";
 
 export type ToolItem = Extract<Item, { kind: "tool" }>;
@@ -89,7 +90,7 @@ function foldTurn(turn: Item[], end: Extract<Item, { kind: "turn-end" }>, turnsA
 }
 
 /** A preview that was shown; one that failed stays a tool row, with the reason. */
-const isPreview = (i: Item): boolean => i.kind === "tool" && PREVIEW_TOOLS.has(i.tool) && i.status === "ok";
+const isPreview = (i: Item): boolean => i.kind === "tool" && ARTIFACT_TOOLS.has(i.tool) && i.status === "ok";
 
 /** "1m 23s", "45s", "2h 5m". */
 export function formatDuration(ms: number): string {

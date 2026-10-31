@@ -4,7 +4,6 @@ import { basename, join } from "node:path";
 import { app, shell } from "electron";
 import type { BranchChoice, WorktreeRepo, WorktreeResult, WorktreeStatus } from "../../shared/types";
 import type { AppContext } from "../app-context";
-import { sandboxMounts } from "../artifacts";
 import { gitRoots, moving, refreshWorktreeBranches } from "../branch-sync";
 import * as conflicts from "../conflicts";
 import {
@@ -20,6 +19,7 @@ import {
   remoteNames,
   splitRemoteRef,
 } from "../git";
+import { sandboxMounts } from "../sources";
 import type { StoredProject } from "../stores/workspace-store";
 import * as wt from "../worktrees";
 import type { Handlers } from "./register";
@@ -333,7 +333,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     async openPlace(place) {
       const p = project(place.projectId);
       const w = place.worktreeId ? worktree(p, place.worktreeId) : undefined;
-      const dir = sandboxMounts(p.artifacts, w)[0]?.path;
+      const dir = sandboxMounts(p.sources, w)[0]?.path;
       if (!dir || !existsSync(dir)) throw new Error("That folder doesn't exist any more.");
       const error = await shell.openPath(dir);
       if (error) throw new Error(error);

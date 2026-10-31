@@ -1,73 +1,73 @@
-import { ARTEFACT_TOOLS, type ArtefactKind, artefactKind } from "@shared/artefacts";
+import { ARTIFACT_TOOLS, type ArtifactKind, artifactKind } from "@shared/artifacts";
 import { type PreviewPage, previewPages } from "@shared/preview";
 import type { Item } from "@/features/transcript/transcript-reducer";
 
-/** One call of show_preview or show_canvas: a version of its artefact. */
-export interface ArtefactVersion {
+/** One call of show_preview or show_canvas: a version of its artifact. */
+export interface ArtifactVersion {
   callId: string;
   /** 1-based, in the order they were shown. */
   n: number;
   title: string;
-  kind: ArtefactKind;
+  kind: ArtifactKind;
   pages: PreviewPage[];
 }
 
 /** Every version the thread showed under one group, oldest first. */
-export interface Artefact {
+export interface Artifact {
   group: string;
-  versions: ArtefactVersion[];
+  versions: ArtifactVersion[];
 }
 
-/** A thread's artefacts by group, and the group of each call. */
-export interface Artefacts {
-  byGroup: Map<string, Artefact>;
+/** A thread's artifacts by group, and the group of each call. */
+export interface Artifacts {
+  byGroup: Map<string, Artifact>;
   groupOf: Map<string, string>;
 }
 
-export const latest = (a: Artefact): ArtefactVersion => a.versions.at(-1)!;
+export const latest = (a: Artifact): ArtifactVersion => a.versions.at(-1)!;
 
-/** Gathers a thread's artefacts from its transcript: each successful call is the next version of its group. */
-export function collectArtefacts(items: Item[]): Artefacts {
-  const byGroup = new Map<string, Artefact>();
+/** Gathers a thread's artifacts from its transcript: each successful call is the next version of its group. */
+export function collectArtifacts(items: Item[]): Artifacts {
+  const byGroup = new Map<string, Artifact>();
   const groupOf = new Map<string, string>();
   for (const item of items) {
-    if (item.kind !== "tool" || item.status !== "ok" || !ARTEFACT_TOOLS.has(item.tool)) continue;
+    if (item.kind !== "tool" || item.status !== "ok" || !ARTIFACT_TOOLS.has(item.tool)) continue;
     const { title, group, pages } = previewPages(item.input);
-    const artefact = byGroup.get(group) ?? { group, versions: [] };
-    artefact.versions.push({
+    const artifact = byGroup.get(group) ?? { group, versions: [] };
+    artifact.versions.push({
       callId: item.id,
-      n: artefact.versions.length + 1,
+      n: artifact.versions.length + 1,
       title,
-      kind: artefactKind(item.tool)!,
+      kind: artifactKind(item.tool)!,
       pages,
     });
-    byGroup.set(group, artefact);
+    byGroup.set(group, artifact);
     groupOf.set(item.id, group);
   }
   return { byGroup, groupOf };
 }
 
-/** Where an artefact is opened at: a version, or null to follow the newest as new ones arrive, and a page of it. */
-export interface ArtefactAt {
+/** Where an artifact is opened at: a version, or null to follow the newest as new ones arrive, and a page of it. */
+export interface ArtifactAt {
   group: string;
   n: number | null;
   page: number;
 }
 
 /**
- * An artefact open in its own tab beside the conversation. Unlike tool tabs, which belong to a checkout and live in
+ * An artifact open in its own tab beside the conversation. Unlike tool tabs, which belong to a checkout and live in
  * the main process, these belong to one thread and live in the renderer: they're views of its transcript.
  */
-export interface ArtefactTab extends ArtefactAt {
-  kind: "artefact";
+export interface ArtifactTab extends ArtifactAt {
+  kind: "artifact";
   id: string;
 }
 
-const PREFIX = "artefact:";
-export const artefactTabId = (group: string): string => PREFIX + group;
-export const isArtefactTabId = (id: string): boolean => id.startsWith(PREFIX);
+const PREFIX = "artifact:";
+export const artifactTabId = (group: string): string => PREFIX + group;
+export const isArtifactTabId = (id: string): boolean => id.startsWith(PREFIX);
 
 /** The version a tab shows: its pinned one, or the newest. */
-export function versionAt(a: Artefact, n: number | null): ArtefactVersion {
+export function versionAt(a: Artifact, n: number | null): ArtifactVersion {
   return (n !== null && a.versions.find((v) => v.n === n)) || latest(a);
 }

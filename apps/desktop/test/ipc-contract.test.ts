@@ -28,10 +28,10 @@ test("ids must be non-empty strings and extra arguments are rejected", () => {
   assert.throws(() => parse("getSettings", "unexpected"));
 });
 
-test("artifact inputs from the renderer are validated", () => {
-  const project = (artifacts: unknown) => parse("createProject", { name: "p", artifacts });
+test("source inputs from the renderer are validated", () => {
+  const project = (sources: unknown) => parse("createProject", { name: "p", sources });
   assert.deepEqual(project([{ kind: "folder", path: "/a" }]), [
-    { name: "p", artifacts: [{ kind: "folder", path: "/a" }] },
+    { name: "p", sources: [{ kind: "folder", path: "/a" }] },
   ]);
   assert.doesNotThrow(() => project([{ kind: "folder", path: "C:\\work" }]));
   assert.throws(() => project([{ kind: "folder", path: "relative" }]), /absolute path/);

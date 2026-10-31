@@ -38,7 +38,7 @@ export interface CatalogProviderSummary {
   models: CatalogModelSummary[];
 }
 
-interface ArtifactBase {
+interface SourceBase {
   id: string;
   /** Unique within the project; how the agent refers to it, e.g. "api" in "api/src/index.ts". */
   name: string;
@@ -47,14 +47,14 @@ interface ArtifactBase {
 }
 
 /** A local folder the agent can read and change. */
-export interface FolderArtifact extends ArtifactBase {
+export interface FolderSource extends SourceBase {
   kind: "folder";
   path: string;
 }
 
 /** Something a project gives the agent to work with. Each kind decides how it reaches the agent. */
-export type Artifact = FolderArtifact;
-export type ArtifactKind = Artifact["kind"];
+export type Source = FolderSource;
+export type SourceKind = Source["kind"];
 
 export const PROJECT_COLORS = [
   "gray",
@@ -116,7 +116,7 @@ export interface Project {
   id: string;
   name: string;
   /** In order; the first folder is where shell commands run by default. */
-  artifacts: Artifact[];
+  sources: Source[];
   /** Absent until the user picks one; the default stack icon is shown instead. */
   icon?: ProjectIcon;
   worktrees: Worktree[];
@@ -409,7 +409,7 @@ export interface SessionInfo {
   /** The thread model's prices, for showing what the thread cost. Null when the catalog doesn't list them. */
   pricing: ModelPricing | null;
   sandbox: string | null;
-  /** Why the agent can't run, e.g. a missing API key or artifact. */
+  /** Why the agent can't run, e.g. a missing API key or source. */
   error: string | null;
   /** Where the fix for `error` lives. */
   errorSource: "project" | "settings" | null;

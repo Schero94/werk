@@ -190,7 +190,7 @@ export function Onboarding({
         const name = folders[0]!.split(/[\\/]/).filter(Boolean).pop() ?? "Project";
         await window.rokura.createProject({
           name,
-          artifacts: folders.map((path) => ({ kind: "folder" as const, path })),
+          sources: folders.map((path) => ({ kind: "folder" as const, path })),
         });
       } else await window.rokura.newThread(project);
       onDone();
@@ -395,7 +395,7 @@ export function Onboarding({
                     <div className="min-w-0 flex-1">
                       <div className="type-body-strong text-ink">{p.name}</div>
                       <div className="truncate type-caption text-muted-ink">
-                        {p.artifacts.map((a) => a.path).join(", ")}
+                        {p.sources.map((a) => a.path).join(", ")}
                       </div>
                     </div>
                   </Choice>
