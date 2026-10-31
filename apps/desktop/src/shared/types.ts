@@ -377,6 +377,16 @@ export interface UsageEntry {
 }
 
 /** Token use across every thread, by day, for the usage page. */
+/** The dev build's switchable data folders (see main/dev-data.ts). */
+export interface DevDataState {
+  /** The saved database in use, or null for the folder shared with the stable app. */
+  active: string | null;
+  sharedPath: string;
+  /** The data folder in use now. */
+  path: string;
+  profiles: { id: string; name: string; createdAt: number; threads: number }[];
+}
+
 export interface UsageReport {
   entries: UsageEntry[];
   /** Prices of the model each thread runs on, by thread id; null when the catalog doesn't list them. */

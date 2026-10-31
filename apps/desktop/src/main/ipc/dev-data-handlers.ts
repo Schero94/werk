@@ -1,0 +1,31 @@
+import { app, shell } from "electron";
+import { DevData } from "../dev-data";
+import type { Handlers } from "./register";
+
+type DevHandlers = Pick<Handlers, "devData" | "devDataUse" | "devDataDelete" | "devDataReveal">;
+
+function devOnly(): never {
+  throw new Error("Only available in the dev build.");
+}
+
+/** `restart` tears the app's state down and builds it again on the folder `userData` now points at. */
+export function devDataHandlers(dev: DevData, restart: () => Promise<void>): DevHandlers {
+  if (!DevData.enabled) {
+    return { devData: devOnly, devDataUse: devOnly, devDataDelete: devOnly, devDataReveal: devOnly };
+  }
+  return {
+    devData: () => dev.state(),
+    async devDataUse(id) {
+      if (id === "fresh") dev.createFresh();
+      else dev.select(id);
+      await restart();
+    },
+    devDataDelete(id) {
+      dev.remove(id);
+      return dev.state();
+    },
+    devDataReveal() {
+      void shell.openPath(app.getPath("userData"));
+    },
+  };
+}

@@ -5,6 +5,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PaperclipIcon } from "@/components/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
+  type ArtefactFix,
+  ArtefactsContext,
+  type ArtefactsContextValue,
+  ArtefactView,
+  collectArtefacts,
+  isArtefactTabId,
+  useArtefactTabs,
+  versionAt,
+} from "@/features/artefacts";
+import {
   anchor,
   buildTree,
   ChangedFiles,
@@ -31,6 +41,7 @@ import { ContextPage, ContextPanel, ContextToggle, textOf, useThreadContext } fr
 import { GithubSidebar, PullListPage, PullPage, useGithub } from "@/features/github";
 import { NewThread, StartError, Welcome } from "@/features/home";
 import { McpIconsContext, useMcpIcons } from "@/features/mcp";
+import { Onboarding } from "@/features/onboarding";
 import { ProjectPage, type ProjectTabId } from "@/features/projects";
 import { SettingsPage, type SettingsTabId } from "@/features/settings";
 import { Sidebar, useSidebarOpen } from "@/features/sidebar";
@@ -70,6 +81,8 @@ const placeKey = (projectId: string, worktreeId: string | null) => `${projectId}
 
 export function App() {
   const [showSettings, setShowSettings] = useState(false);
+  // First-run setup covers the app until it's finished or skipped; shown while no model has a key.
+  const [onboarding, setOnboarding] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
   const [showGithub, setShowGithubState] = useState(() => localStorage.getItem(GITHUB_KEY) === "1");
   // Remembered so a refresh stays in the GitHub section.
@@ -82,9 +95,8 @@ export function App() {
   const [editor, setEditor] = useProjectEditor();
   const [contextOpen, setContextOpen] = useState(false);
   const [pageRef, pageFade] = useScrollFade<HTMLElement>();
-  // Previews open full size over the main area, transcript and composer both.
-  const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null);
-  const [previewSidebarHost, setPreviewSidebarHost] = useState<HTMLDivElement | null>(null);
+  // An artefact's tab puts its versions over the sidebar while it's in front.
+  const [artefactSidebarHost, setArtefactSidebarHost] = useState<HTMLDivElement | null>(null);
   /** The checkout (by `placeKey`) whose conflicts page is open; it shows while that checkout is the one in view. */
   const [conflictsFor, setConflictsFor] = useState<string | null>(null);
   const [showChanges, setShowChangesState] = useState(() => localStorage.getItem(CHANGES_KEY) === "1");
@@ -116,7 +128,7 @@ export function App() {
     setShowContextState(open);
   };
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
-  // The tab in front: a tool tab of the thread's checkout, or null for the conversation.
+  // The tab in front: an artefact of the thread, a tool tab of its checkout, or null for the conversation.
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   // The tool tab last in front, which Ctrl+` returns to.
   const lastToolTab = useRef<string | null>(null);
@@ -142,7 +154,7 @@ export function App() {
     fork,
   } = useAppState({
     onSettingsLoaded: (s) => {
-      if (s.models.every((m) => m.keySource === "missing")) setShowSettings(true);
+      if (s.models.every((m) => m.keySource === "missing")) setOnboarding(true);
     },
     onSessionShown: (_info, navigated) => {
       // A session refresh (settings, a running turn) stays on this page. Opening another thread leaves it.
@@ -172,11 +184,11 @@ export function App() {
     (id) => workspace?.threads.some((t) => t.id === id) ?? false,
   );
 
-  // A preview's Fix it: sends straight away, or queues behind the running turn, replacing a queued fix for the same
-  // preview version instead of piling up another.
+  // An artefact's Fix it: sends straight away, or queues behind the running turn, replacing a queued fix for the same
+  // version instead of piling up another.
   const busy = transcript.running || sending;
   const threadId = session?.threadId ?? null;
-  const previewFix = useMemo(() => {
+  const artefactFix = useMemo((): ArtefactFix => {
     const waiting = (key: string) => queued.find((m) => !m.steering && m.text.includes(key));
     return {
       busy,
@@ -195,6 +207,21 @@ export function App() {
       },
     };
   }, [busy, queued, threadId, send, queue, actOnQueued]);
+
+  // The pages the agent showed in this thread, and the ones open in tabs.
+  const artefacts = useMemo(() => collectArtefacts(transcript.items), [transcript.items]);
+  const artefactTabs = useArtefactTabs(threadId, artefacts);
+  const openArtefactTab = artefactTabs.open;
+  const artefactsContext = useMemo(
+    (): ArtefactsContextValue => ({
+      threadId,
+      artefacts,
+      onDraft: draft,
+      fix: artefactFix,
+      open: (at) => setActiveTabId(openArtefactTab(at)),
+    }),
+    [threadId, artefacts, draft, artefactFix, openArtefactTab],
+  );
 
   const allChanges = useMemo(() => fileChanges(transcript.items), [transcript.items]);
   const warnShared = Boolean(workspace?.projects.find((p) => p.id === session?.projectId)?.warnSharedCommits);
@@ -260,6 +287,15 @@ export function App() {
   }, [pendingTab, placeInView]);
 
   if (!settings || !workspace || !session) return null;
+  if (onboarding)
+    return (
+      <Onboarding
+        settings={settings}
+        workspace={workspace}
+        onSettings={setSettings}
+        onDone={() => setOnboarding(false)}
+      />
+    );
 
   const editingProject: Project | null | undefined = !editor
     ? undefined
@@ -303,6 +339,10 @@ export function App() {
     Boolean(project) && !showSettings && !showingGithub && !showingUsage && editingProject === undefined;
   const activeTool = toolTabs.find((t) => t.id === activeTabId);
   const showingTool = showingThreadArea && Boolean(activeTool);
+  const activeArtefact = artefactTabs.tabs.find((t) => t.id === activeTabId);
+  const showingArtefact = showingThreadArea && Boolean(activeArtefact);
+  // A tab other than the conversation is in front, covering it.
+  const showingTab = showingTool || showingArtefact;
   const showingProjectPage =
     editingProject !== undefined ||
     showSettings ||
@@ -311,7 +351,7 @@ export function App() {
     showingConflicts ||
     showingContextPage ||
     showingChanges;
-  const canAttach = ready && !showingProjectPage && !showingTool;
+  const canAttach = ready && !showingProjectPage && !showingTab;
   // Settings overlays the current view, so closing it returns to where the user was.
   const openSettings = () => {
     setShowUsage(false);
@@ -322,10 +362,10 @@ export function App() {
     // On the branch or worktree the user is on now: the open thread's checkout, or the draft's.
     if (project) void window.rokura.newThread(project.id, placeWorktreeId ?? undefined);
   };
-  const openProject = (next: Project | null) => {
+  const openProject = (next: Project | null, tab: ProjectTabId = "general") => {
     setShowSettings(false);
     setShowUsage(false);
-    setEditor({ projectId: next?.id ?? null, tab: "general" });
+    setEditor({ projectId: next?.id ?? null, tab });
   };
   const closeProject = () => setEditor(undefined);
   /** Opens the conflicts page for a checkout, going to it first (its latest thread, or a new one) if it isn't in view. */
@@ -409,13 +449,13 @@ export function App() {
     }
   };
   const closeTab = (id: string) => {
-    if (!place) return;
     // The neighbour to the left takes its place, or the conversation when it was the first.
     if (id === activeTabId) {
-      const i = toolTabs.findIndex((t) => t.id === id);
-      selectTab(toolTabs[i - 1]?.id ?? null);
+      const order = [...artefactTabs.tabs, ...toolTabs].map((t) => t.id);
+      selectTab(order[order.indexOf(id) - 1] ?? null);
     }
-    void window.rokura.closeTab(place, id).catch((err: unknown) => console.error(err));
+    if (isArtefactTabId(id)) artefactTabs.close(id);
+    else if (place) void window.rokura.closeTab(place, id).catch((err: unknown) => console.error(err));
   };
 
   const composer = (docked: boolean) => (
@@ -489,341 +529,377 @@ export function App() {
   );
 
   return (
-    <div data-sidebar={sidebarOpen ? "open" : "hidden"} className="group/app flex h-full flex-col">
-      <WindowBar
-        sidebarOpen={sidebarOpen}
-        onToggleSidebar={toggleSidebar}
-        canGoBack={history.canGoBack}
-        canGoForward={history.canGoForward}
-        onBack={history.back}
-        onForward={history.forward}
-        onNewThread={project ? newThread : undefined}
-      >
-        <Titlebar
-          settingsTab={showSettings ? settingsTab : null}
-          projectTab={editingProject ? projectTab : null}
-          github={
-            showingGithub
-              ? github.selected
-                ? `${github.selected.repo.split("/")[1]}#${github.selected.number}`
-                : "Pull requests"
-              : null
-          }
-          onGithubHome={github.selected ? () => github.open(null) : undefined}
-          projectSettings={editingProject ?? undefined}
-          project={project}
-          tabs={
-            place && (
-              <TabStrip
-                threadTitle={thread?.title ?? "New thread"}
-                subpage={
-                  showingConflicts
-                    ? { label: "Conflicts", close: () => setConflictsFor(null) }
-                    : showingContextPage
-                      ? { label: "Context", close: () => setShowContext(false) }
-                      : showingChanges
-                        ? { label: "Code Review", close: () => setShowChanges(false) }
-                        : null
-                }
-                conflicts={
-                  conflicts.active && !showingConflicts
-                    ? { count: conflicts.count, open: () => openConflicts(place) }
-                    : null
-                }
-                tabs={toolTabs}
-                activeId={showingTool ? (activeTool?.id ?? null) : null}
-                folders={project?.artifacts.filter((a) => a.kind === "folder").map((a) => a.name) ?? []}
-                onSelect={selectTab}
-                onNewTerminal={(i) => void openTerminalTab(i)}
-                onRename={(id, title) =>
-                  void window.rokura.renameTab(place, id, title).catch((err: unknown) => console.error(err))
-                }
-                onClose={closeTab}
-              />
-            )
-          }
-          showingUsage={showingUsage}
-          cost={
-            !showSettings &&
-            !showingGithub &&
-            !showingUsage &&
-            !editingProject &&
-            session.pricing &&
-            transcript.steps.length > 0
-              ? totalCost(transcript.steps, session.pricing)
-              : undefined
-          }
-          onShowCost={() => {
-            threadContext.selectFromEnd(0);
-            setShowContext(true);
-          }}
-          onNewThread={newThread}
-        />
-      </WindowBar>
-      {/* Sidebar and page are one card on the floor: rounded on the outside, split only by the sidebar's hairline. Each
-        half has the card's edge shadow, clipped off on the side where they meet so the seam doesn't stack three lines. */}
-      <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
-        <AppRail
-          view={showSettings ? "settings" : showGithub ? "github" : "chat"}
-          onChat={() => {
-            // Back to the conversation from any page shown over it.
-            setShowSettings(false);
-            setShowUsage(false);
-            setShowGithub(false);
-            setEditor(undefined);
-          }}
-          onGithub={() => {
-            setShowSettings(false);
-            setShowUsage(false);
-            setEditor(undefined);
-            // Clicking it again from a pull request goes back to the list.
-            if (showingGithub) github.open(null);
-            setShowGithub(true);
-          }}
-          onSettings={openSettings}
-        />
-        {/* Stays mounted so it can slide; inert keeps the hidden sidebar out of tab order. The shell animates its
-          width while the sidebar keeps its own, so content slides out instead of reflowing. */}
-        <div
-          className="relative mb-2 w-[264px] shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0 group-data-[sidebar=hidden]/app:shadow-none"
-          inert={!sidebarOpen}
+    // Artefacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
+    <ArtefactsContext.Provider value={artefactsContext}>
+      <div data-sidebar={sidebarOpen ? "open" : "hidden"} className="group/app flex h-full flex-col">
+        <WindowBar
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={toggleSidebar}
+          canGoBack={history.canGoBack}
+          canGoForward={history.canGoForward}
+          onBack={history.back}
+          onForward={history.forward}
+          onNewThread={project ? newThread : undefined}
         >
-          <Sidebar
-            workspace={workspace}
-            githubView={showingGithub ? <GithubSidebar github={github} workspace={workspace} /> : null}
-            creatingProject={editingProject === null}
-            onNewProject={() => openProject(null)}
-            onEditProject={openProject}
+          <Titlebar
             settingsTab={showSettings ? settingsTab : null}
-            onSettingsTab={setSettingsTab}
-            onCloseSettings={() => setShowSettings(false)}
             projectTab={editingProject ? projectTab : null}
-            projectName={editingProject?.name ?? ""}
-            onProjectTab={selectProjectTab}
-            onCloseProject={closeProject}
-            usage={
-              <UsageCard
-                entries={usage.entries}
-                active={showingUsage}
-                onOpen={() => {
-                  // The card toggles: open the page, or fold it back to where the user was.
-                  if (!showingUsage) {
-                    setShowSettings(false);
-                    setEditor(undefined);
-                  }
-                  setShowUsage(!showingUsage);
-                }}
-              />
-            }
-            onOpenThread={() => setShowUsage(false)}
-            onOpenConflicts={openConflicts}
-            onOpenTerminal={(target) => void openTerminalAt(target)}
-            changesView={
-              showingChanges
-                ? {
-                    files: (
-                      <ChangedFiles
-                        count={changes.length}
-                        nodes={changesTree}
-                        comments={review}
-                        viewed={viewed}
-                        statuses={statuses}
-                        onSelect={(path) => document.getElementById(anchor(path))?.scrollIntoView({ block: "start" })}
-                      />
-                    ),
-                    onClose: () => setShowChanges(false),
-                  }
+            github={
+              showingGithub
+                ? github.selected
+                  ? `${github.selected.repo.split("/")[1]}#${github.selected.number}`
+                  : "Pull requests"
                 : null
             }
-            contextView={
-              showingContextPage
-                ? {
-                    turns: threadContext.turns.map((t) => ({
-                      text: threadContext.context?.messages[t.user]
-                        ? textOf(threadContext.context.messages[t.user]!)
-                        : "",
-                      steps: t.steps.length,
-                      // The turn that switched the model from the earlier messages to observations.
-                      resumed: Boolean(
-                        threadContext.context?.messages[t.user] &&
-                          memoryMarks(threadContext.context.messages[t.user]!).resume,
-                      ),
-                    })),
-                    selected: threadContext.selected,
-                    onSelect: threadContext.setSelected,
-                    onClose: () => setShowContext(false),
+            onGithubHome={github.selected ? () => github.open(null) : undefined}
+            projectSettings={editingProject ?? undefined}
+            project={project}
+            tabs={
+              place && (
+                <TabStrip
+                  threadTitle={thread?.title ?? "New thread"}
+                  subpage={
+                    showingConflicts
+                      ? { label: "Conflicts", close: () => setConflictsFor(null) }
+                      : showingContextPage
+                        ? { label: "Context", close: () => setShowContext(false) }
+                        : showingChanges
+                          ? { label: "Code Review", close: () => setShowChanges(false) }
+                          : null
                   }
-                : null
+                  conflicts={
+                    conflicts.active && !showingConflicts
+                      ? { count: conflicts.count, open: () => openConflicts(place) }
+                      : null
+                  }
+                  artefacts={artefactTabs.tabs.flatMap((t) => {
+                    const a = artefacts.byGroup.get(t.group);
+                    if (!a) return [];
+                    const v = versionAt(a, t.n);
+                    return [{ id: t.id, title: v.title, kind: v.kind }];
+                  })}
+                  tabs={toolTabs}
+                  activeId={showingTab ? activeTabId : null}
+                  folders={project?.artifacts.filter((a) => a.kind === "folder").map((a) => a.name) ?? []}
+                  onSelect={selectTab}
+                  onNewTerminal={(i) => void openTerminalTab(i)}
+                  onRename={(id, title) =>
+                    void window.rokura.renameTab(place, id, title).catch((err: unknown) => console.error(err))
+                  }
+                  onClose={closeTab}
+                />
+              )
             }
+            showingUsage={showingUsage}
+            cost={
+              !showSettings &&
+              !showingGithub &&
+              !showingUsage &&
+              !editingProject &&
+              session.pricing &&
+              transcript.steps.length > 0
+                ? totalCost(transcript.steps, session.pricing)
+                : undefined
+            }
+            onShowCost={() => {
+              threadContext.selectFromEnd(0);
+              setShowContext(true);
+            }}
+            onNewThread={newThread}
           />
-          {/* A full-size preview puts its versions and controls here, over the sidebar. */}
-          <div ref={setPreviewSidebarHost} className="absolute inset-0 z-10 empty:hidden" />
-        </div>
-
-        {/* The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome]. With the
-          sidebar hidden the page is the whole card, so its left corners round too. */}
-        <div
-          data-chrome="main"
-          className="relative mr-2 mb-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] transition-[border-radius] duration-(--duration-sidebar) ease-(--ease-sidebar) [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]"
-          {...(canAttach ? drop.handlers : {})}
-        >
-          {canAttach && drop.dragging && (
-            <div className="pointer-events-none absolute inset-0 z-50 flex animate-in items-center justify-center bg-surface-soft/50 duration-150 fade-in-0 supports-backdrop-filter:backdrop-blur-[1.5px]">
-              <div className="flex animate-in items-center gap-2 rounded-full bg-surface py-2 pr-4 pl-3 type-small text-ink shadow-(--shadow-md) ring-1 ring-hairline duration-200 ease-out zoom-in-95 slide-in-from-bottom-1">
-                <PaperclipIcon size={14} className="text-muted-ink" />
-                Drop to attach
-              </div>
-            </div>
-          )}
-
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            {/* The conversation stays laid out under a tool tab, so it comes back exactly where it was. */}
-            <div className={cn("flex min-h-0 flex-1 flex-col", showingTool && "invisible")} inert={showingTool}>
-              <main ref={pageRef} style={pageFade} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-                {showSettings ? (
-                  <SettingsPage
-                    settings={settings}
-                    tab={settingsTab}
-                    onClose={() => setShowSettings(false)}
-                    onSave={async (update) => {
-                      setSettings(await window.rokura.updateSettings(update));
-                    }}
-                    onCredentials={{
-                      add: async (input) => void setSettings(await window.rokura.addCredential(input)),
-                      update: async (id, update) => void setSettings(await window.rokura.updateCredential(id, update)),
-                      remove: async (id) => void setSettings(await window.rokura.removeCredential(id)),
-                    }}
-                    onModels={{
-                      add: async (inputs) => void setSettings(await window.rokura.addModels(inputs)),
-                      update: async (id, update) => void setSettings(await window.rokura.updateModel(id, update)),
-                      remove: async (id) => void setSettings(await window.rokura.removeModel(id)),
-                    }}
-                  />
-                ) : showingGithub ? (
-                  github.selected ? (
-                    <PullPage pullRef={github.selected} treeSlot={github.treeSlot} />
-                  ) : (
-                    <PullListPage github={github} onOpen={github.open} />
-                  )
-                ) : showingUsage ? (
-                  <UsagePage
-                    entries={usage.entries}
-                    error={usage.error}
-                    workspace={workspace}
-                    onOpenThread={(id) => {
-                      setShowUsage(false);
-                      void window.rokura.openThread(id);
-                    }}
-                  />
-                ) : showingConflicts ? (
-                  <ConflictsPage
-                    conflicts={conflicts}
-                    running={transcript.running}
-                    onAskAgent={() => {
-                      void send(RESOLVE_MESSAGE, []);
-                      setConflictsFor(null);
-                    }}
-                    onClose={() => setConflictsFor(null)}
-                  />
-                ) : showingChanges ? (
-                  <ChangesPage
-                    diffs={diffs}
-                    changes={changes}
-                    comments={review}
-                    viewed={viewed}
-                    onToggleViewed={toggleViewed}
-                    running={transcript.running}
-                    git={git}
-                    onAskAgent={({ text, intent }) => {
-                      void send(text, [], intent);
-                      setShowChanges(false);
-                    }}
-                    onComments={setReview}
-                    onSend={(summary) => {
-                      void send(formatReview(review, summary), []);
-                      setReview([]);
-                      setShowChanges(false);
-                    }}
-                  />
-                ) : showingContextPage ? (
-                  <ContextPage
-                    context={threadContext.context}
-                    error={threadContext.error}
-                    turn={threadContext.turns[threadContext.selected]}
-                    onSelectTurn={threadContext.setSelected}
-                    usageIndex={
-                      // Usage is recorded per started turn; align from the end in case early turns predate it.
-                      threadContext.selected + ((threadContext.context?.usage.length ?? 0) - threadContext.turns.length)
+        </WindowBar>
+        {/* Sidebar and page are one card on the floor: rounded on the outside, split only by the sidebar's hairline. Each
+        half has the card's edge shadow, clipped off on the side where they meet so the seam doesn't stack three lines. */}
+        <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
+          <AppRail
+            view={showSettings ? "settings" : showGithub ? "github" : "chat"}
+            onChat={() => {
+              // Back to the conversation from any page shown over it.
+              setShowSettings(false);
+              setShowUsage(false);
+              setShowGithub(false);
+              setEditor(undefined);
+            }}
+            onGithub={() => {
+              setShowSettings(false);
+              setShowUsage(false);
+              setEditor(undefined);
+              // Clicking it again from a pull request goes back to the list.
+              if (showingGithub) github.open(null);
+              setShowGithub(true);
+            }}
+            onSettings={openSettings}
+          />
+          {/* Stays mounted so it can slide; inert keeps the hidden sidebar out of tab order. The shell animates its
+          width while the sidebar keeps its own, so content slides out instead of reflowing. */}
+          <div
+            className="relative mb-2 w-[264px] shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0 group-data-[sidebar=hidden]/app:shadow-none"
+            inert={!sidebarOpen}
+          >
+            <Sidebar
+              workspace={workspace}
+              githubView={showingGithub ? <GithubSidebar github={github} workspace={workspace} /> : null}
+              creatingProject={editingProject === null}
+              onNewProject={() => openProject(null)}
+              onEditProject={openProject}
+              settingsTab={showSettings ? settingsTab : null}
+              onSettingsTab={setSettingsTab}
+              onCloseSettings={() => setShowSettings(false)}
+              projectTab={editingProject ? projectTab : null}
+              projectName={editingProject?.name ?? ""}
+              onProjectTab={selectProjectTab}
+              onCloseProject={closeProject}
+              usage={
+                <UsageCard
+                  entries={usage.entries}
+                  active={showingUsage}
+                  onOpen={() => {
+                    // The card toggles: open the page, or fold it back to where the user was.
+                    if (!showingUsage) {
+                      setShowSettings(false);
+                      setEditor(undefined);
                     }
-                  />
-                ) : showingProjectPage ? (
-                  <ProjectPage
-                    key={editingProject?.id ?? "new"}
-                    project={editingProject ?? undefined}
-                    threads={editingProject ? workspace.threads.filter((t) => t.projectId === editingProject.id) : []}
-                    tab={projectTab}
-                    onClose={closeProject}
-                  />
-                ) : !project ? (
-                  <Welcome onCreateProject={() => openProject(null)} />
-                ) : session.error && !hasItems ? (
-                  <StartError
-                    error={session.error}
-                    source={session.errorSource}
-                    onOpenSettings={openSettings}
-                    onEditProject={editProject}
-                  />
-                ) : !hasItems ? (
-                  <NewThread project={project} worktreeId={workspace.activeWorktreeId} composer={composer(false)} />
-                ) : (
-                  <McpIconsContext.Provider value={mcpIcons}>
-                    <TranscriptView
-                      threadId={session.threadId}
-                      items={transcript.items}
-                      running={transcript.running}
-                      pricing={session.pricing}
-                      onShowCost={(turnsAfter) => {
-                        threadContext.selectFromEnd(turnsAfter);
-                        setShowContext(true);
-                      }}
-                      onFork={session.threadId ? (turns) => void fork(turns) : undefined}
-                      onResume={() => void send(RESUME_MESSAGE, [], { kind: "resume" })}
-                      onCondense={() => void send(CONDENSE_MESSAGE, [], { kind: "resume", after: "context-full" })}
-                      onAnswer={answer}
-                      onDraft={draft}
-                      previewFix={previewFix}
-                      previewHost={previewHost}
-                      previewSidebarHost={sidebarOpen ? previewSidebarHost : null}
-                    />
-                  </McpIconsContext.Provider>
-                )}
-              </main>
+                    setShowUsage(!showingUsage);
+                  }}
+                />
+              }
+              onOpenThread={() => setShowUsage(false)}
+              onOpenConflicts={openConflicts}
+              onOpenTerminal={(target) => void openTerminalAt(target)}
+              changesView={
+                showingChanges
+                  ? {
+                      files: (
+                        <ChangedFiles
+                          count={changes.length}
+                          nodes={changesTree}
+                          comments={review}
+                          viewed={viewed}
+                          statuses={statuses}
+                          onSelect={(path) => document.getElementById(anchor(path))?.scrollIntoView({ block: "start" })}
+                        />
+                      ),
+                      onClose: () => setShowChanges(false),
+                    }
+                  : null
+              }
+              contextView={
+                showingContextPage
+                  ? {
+                      turns: threadContext.turns.map((t) => ({
+                        text: threadContext.context?.messages[t.user]
+                          ? textOf(threadContext.context.messages[t.user]!)
+                          : "",
+                        steps: t.steps.length,
+                        // The turn that switched the model from the earlier messages to observations.
+                        resumed: Boolean(
+                          threadContext.context?.messages[t.user] &&
+                            memoryMarks(threadContext.context.messages[t.user]!).resume,
+                        ),
+                      })),
+                      selected: threadContext.selected,
+                      onSelect: threadContext.setSelected,
+                      onClose: () => setShowContext(false),
+                    }
+                  : null
+              }
+            />
+            {/* An artefact's tab puts its versions and controls here, over the sidebar. */}
+            <div ref={setArtefactSidebarHost} className="absolute inset-0 z-10 empty:hidden" />
+          </div>
 
-              {!showingProjectPage && project && session.error && hasItems && (
-                <ComposerDock>
-                  <Alert variant="destructive">
-                    <CircleAlertIcon />
-                    <AlertDescription>{session.error}</AlertDescription>
-                  </Alert>
-                </ComposerDock>
-              )}
-
-              {!showingProjectPage && project && !session.error && hasItems && composer(true)}
-            </div>
-
-            {project && place && toolTabs.length > 0 && (
-              <ToolView
-                tabs={toolTabs}
-                activeId={activeTool?.id ?? null}
-                className={cn("absolute inset-0", !showingTool && "hidden")}
-                onRestart={(id) => void window.rokura.restartTab(place, id).catch((err: unknown) => console.error(err))}
-              />
+          {/* The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome]. With the
+          sidebar hidden the page is the whole card, so its left corners round too. */}
+          <div
+            data-chrome="main"
+            className="relative mr-2 mb-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] transition-[border-radius] duration-(--duration-sidebar) ease-(--ease-sidebar) [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]"
+            {...(canAttach ? drop.handlers : {})}
+          >
+            {canAttach && drop.dragging && (
+              <div className="pointer-events-none absolute inset-0 z-50 flex animate-in items-center justify-center bg-surface-soft/50 duration-150 fade-in-0 supports-backdrop-filter:backdrop-blur-[1.5px]">
+                <div className="flex animate-in items-center gap-2 rounded-full bg-surface py-2 pr-4 pl-3 type-small text-ink shadow-(--shadow-md) ring-1 ring-hairline duration-200 ease-out zoom-in-95 slide-in-from-bottom-1">
+                  <PaperclipIcon size={14} className="text-muted-ink" />
+                  Drop to attach
+                </div>
+              </div>
             )}
 
-            <div ref={setPreviewHost} className="absolute inset-0 z-40 empty:hidden" />
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              {/* The conversation stays laid out under a tool tab, so it comes back exactly where it was. */}
+              <div className={cn("flex min-h-0 flex-1 flex-col", showingTab && "invisible")} inert={showingTab}>
+                <main
+                  ref={pageRef}
+                  style={pageFade}
+                  className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
+                >
+                  {showSettings ? (
+                    <SettingsPage
+                      settings={settings}
+                      tab={settingsTab}
+                      onClose={() => setShowSettings(false)}
+                      onSave={async (update) => {
+                        setSettings(await window.rokura.updateSettings(update));
+                      }}
+                      onCredentials={{
+                        add: async (input) => void setSettings(await window.rokura.addCredential(input)),
+                        update: async (id, update) =>
+                          void setSettings(await window.rokura.updateCredential(id, update)),
+                        remove: async (id) => void setSettings(await window.rokura.removeCredential(id)),
+                      }}
+                      onModels={{
+                        add: async (inputs) => void setSettings(await window.rokura.addModels(inputs)),
+                        update: async (id, update) => void setSettings(await window.rokura.updateModel(id, update)),
+                        remove: async (id) => void setSettings(await window.rokura.removeModel(id)),
+                      }}
+                    />
+                  ) : showingGithub ? (
+                    github.selected ? (
+                      <PullPage pullRef={github.selected} treeSlot={github.treeSlot} />
+                    ) : (
+                      <PullListPage github={github} onOpen={github.open} />
+                    )
+                  ) : showingUsage ? (
+                    <UsagePage
+                      entries={usage.entries}
+                      error={usage.error}
+                      workspace={workspace}
+                      onOpenThread={(id) => {
+                        setShowUsage(false);
+                        void window.rokura.openThread(id);
+                      }}
+                    />
+                  ) : showingConflicts ? (
+                    <ConflictsPage
+                      conflicts={conflicts}
+                      running={transcript.running}
+                      onAskAgent={() => {
+                        void send(RESOLVE_MESSAGE, []);
+                        setConflictsFor(null);
+                      }}
+                      onClose={() => setConflictsFor(null)}
+                    />
+                  ) : showingChanges ? (
+                    <ChangesPage
+                      diffs={diffs}
+                      changes={changes}
+                      comments={review}
+                      viewed={viewed}
+                      onToggleViewed={toggleViewed}
+                      running={transcript.running}
+                      git={git}
+                      onAskAgent={({ text, intent }) => {
+                        void send(text, [], intent);
+                        setShowChanges(false);
+                      }}
+                      onComments={setReview}
+                      onSend={(summary) => {
+                        void send(formatReview(review, summary), []);
+                        setReview([]);
+                        setShowChanges(false);
+                      }}
+                    />
+                  ) : showingContextPage ? (
+                    <ContextPage
+                      context={threadContext.context}
+                      error={threadContext.error}
+                      turn={threadContext.turns[threadContext.selected]}
+                      onSelectTurn={threadContext.setSelected}
+                      usageIndex={
+                        // Usage is recorded per started turn; align from the end in case early turns predate it.
+                        threadContext.selected +
+                        ((threadContext.context?.usage.length ?? 0) - threadContext.turns.length)
+                      }
+                    />
+                  ) : showingProjectPage ? (
+                    <ProjectPage
+                      key={editingProject?.id ?? "new"}
+                      project={editingProject ?? undefined}
+                      threads={editingProject ? workspace.threads.filter((t) => t.projectId === editingProject.id) : []}
+                      tab={projectTab}
+                      onClose={closeProject}
+                    />
+                  ) : !project ? (
+                    <Welcome onCreateProject={() => openProject(null)} />
+                  ) : session.error && !hasItems ? (
+                    <StartError
+                      error={session.error}
+                      source={session.errorSource}
+                      onOpenSettings={openSettings}
+                      onEditProject={editProject}
+                    />
+                  ) : !hasItems ? (
+                    <NewThread project={project} worktreeId={workspace.activeWorktreeId} composer={composer(false)} />
+                  ) : (
+                    <McpIconsContext.Provider value={mcpIcons}>
+                      <TranscriptView
+                        threadId={session.threadId}
+                        items={transcript.items}
+                        running={transcript.running}
+                        pricing={session.pricing}
+                        onShowCost={(turnsAfter) => {
+                          threadContext.selectFromEnd(turnsAfter);
+                          setShowContext(true);
+                        }}
+                        onFork={session.threadId ? (turns) => void fork(turns) : undefined}
+                        onResume={() => void send(RESUME_MESSAGE, [], { kind: "resume" })}
+                        onCondense={() => void send(CONDENSE_MESSAGE, [], { kind: "resume", after: "context-full" })}
+                        onAnswer={answer}
+                      />
+                    </McpIconsContext.Provider>
+                  )}
+                </main>
+
+                {!showingProjectPage && project && session.error && hasItems && (
+                  <ComposerDock>
+                    <Alert variant="destructive">
+                      <CircleAlertIcon />
+                      <AlertDescription>{session.error}</AlertDescription>
+                    </Alert>
+                  </ComposerDock>
+                )}
+
+                {!showingProjectPage && project && !session.error && hasItems && composer(true)}
+              </div>
+
+              {project && place && toolTabs.length > 0 && (
+                <ToolView
+                  tabs={toolTabs}
+                  activeId={activeTool?.id ?? null}
+                  className={cn("absolute inset-0", !showingTool && "hidden")}
+                  onRestart={(id) =>
+                    void window.rokura.restartTab(place, id).catch((err: unknown) => console.error(err))
+                  }
+                />
+              )}
+
+              {/* Every open artefact stays mounted, like tool tabs, so its page keeps its state between visits. */}
+              {artefactTabs.tabs.length > 0 && (
+                <div className={cn("absolute inset-0 overflow-hidden", !showingArtefact && "hidden")}>
+                  {artefactTabs.tabs.map((t) => {
+                    const a = artefacts.byGroup.get(t.group);
+                    const active = showingArtefact && t.id === activeTabId;
+                    return (
+                      a && (
+                        <div key={t.id} className={cn("absolute inset-0", !active && "hidden")}>
+                          <ArtefactView
+                            artefact={a}
+                            at={t}
+                            active={active}
+                            sidebarHost={sidebarOpen ? artefactSidebarHost : null}
+                            onMove={openArtefactTab}
+                            onBack={() => selectTab(null)}
+                            onClose={() => closeTab(t.id)}
+                          />
+                        </div>
+                      )
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </ArtefactsContext.Provider>
   );
 }

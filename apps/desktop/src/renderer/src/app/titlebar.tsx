@@ -6,6 +6,7 @@ import { ChevronRightIcon, SettingsIcon } from "@/components/icons";
 import { artifactDetail, PROJECT_TABS, ProjectGlyph, type ProjectTabId } from "@/features/projects";
 import { SETTINGS_TABS, type SettingsTabId } from "@/features/settings";
 import { cn } from "@/lib/utils";
+import { DevDataMenu } from "./dev-data-menu";
 
 /** Where you are, and the thread's cost. Sits in the window's top bar, after its navigation buttons. */
 export function Titlebar({
@@ -115,15 +116,7 @@ export function Titlebar({
         )
       )}
       <div className="flex-1" />
-      {import.meta.env.DEV && (
-        // The same accent as the logo tile in the sidebar, so the two always match.
-        <span
-          title="Development build (pnpm desktop)"
-          className="mr-1.5 shrink-0 rounded-full bg-accent-3 px-2 py-px text-[10px] leading-4 font-semibold tracking-wide text-white uppercase"
-        >
-          Dev
-        </span>
-      )}
+      {import.meta.env.DEV && <DevDataMenu />}
       {cost !== undefined && (
         <CostTag
           usd={cost}

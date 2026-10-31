@@ -1,0 +1,35 @@
+import type { CatalogModelSummary } from "../../../../shared/types";
+
+/** Providers whose catalog is small and well known, so onboarding picks their model instead of asking. */
+export const MAJOR_PROVIDERS = ["anthropic", "openai"] as const;
+
+/** Variants nobody wants as their everyday model: too small, too slow and expensive, or not for chat. */
+const SIDE_VARIANT = /mini|nano|pro|codex|audio|realtime|image|tts|search|preview|latest|chat|oss|-\d{8}$/i;
+
+/** The family each major provider recommends for everyday coding: capable, but not the slowest or priciest. */
+const PREFERRED: Record<string, RegExp> = {
+  anthropic: /sonnet/i,
+  openai: /^gpt-[\d.]+(-[a-z]+)?$/i,
+};
+
+const newestFirst = (a: CatalogModelSummary, b: CatalogModelSummary) => b.releaseDate.localeCompare(a.releaseDate);
+
+/**
+ * The model a new user of the provider starts on: the newest of its preferred family, else its newest everyday model,
+ * else its newest of any kind. Undefined only for a provider with no models.
+ */
+export function defaultModel(providerId: string, models: CatalogModelSummary[]): CatalogModelSummary | undefined {
+  const sorted = [...models].sort(newestFirst);
+  const everyday = sorted.filter((m) => !SIDE_VARIANT.test(m.id));
+  const preferred = PREFERRED[providerId];
+  return (preferred && everyday.find((m) => preferred.test(m.id))) ?? everyday[0] ?? sorted[0];
+}
+
+/** Which provider an API key belongs to, from its prefix, or null when it can't tell. */
+export function providerForKey(key: string): "anthropic" | "openai" | "openrouter" | null {
+  const k = key.trim();
+  if (k.startsWith("sk-ant-")) return "anthropic";
+  if (k.startsWith("sk-or-")) return "openrouter";
+  if (k.startsWith("sk-")) return "openai";
+  return null;
+}

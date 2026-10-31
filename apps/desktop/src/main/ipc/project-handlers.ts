@@ -1,3 +1,5 @@
+import { mkdirSync } from "node:fs";
+import path from "node:path";
 import { app, dialog } from "electron";
 import type { ProjectInput } from "../../shared/inputs";
 import type { AppContext } from "../app-context";
@@ -5,8 +7,11 @@ import type { Handlers } from "./register";
 
 type ProjectHandlers = Pick<
   Handlers,
-  "getWorkspace" | "pickFolders" | "createProject" | "updateProject" | "deleteProject"
+  "getWorkspace" | "pickFolders" | "createProject" | "createPersonalProject" | "updateProject" | "deleteProject"
 >;
+
+/** Where the Personal project lives: a folder Rokura makes for users who don't want to pick one. */
+export const personalFolder = () => path.join(app.getPath("home"), "Rokura", "Personal");
 
 /** Projects need a folder: it is where shell commands run. */
 function requireFolder(input: ProjectInput): ProjectInput {
@@ -35,6 +40,16 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
     createProject(input) {
       const project = store.createProject(requireFolder(input));
+      ctx.activate(project.id, null);
+    },
+
+    // Opens the project on the Personal folder, making both when they don't exist yet.
+    createPersonalProject() {
+      const folder = personalFolder();
+      mkdirSync(folder, { recursive: true });
+      const existing = store.projects.find((p) => p.artifacts.some((a) => a.kind === "folder" && a.path === folder));
+      const project =
+        existing ?? store.createProject({ name: "Personal", artifacts: [{ kind: "folder", path: folder }] });
       ctx.activate(project.id, null);
     },
 

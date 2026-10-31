@@ -105,6 +105,8 @@ export const invokes = {
   getWorkspace: returns<Workspace>()(none),
   pickFolders: returns<string[]>()(none),
   createProject: returns()(z.tuple([ProjectInput])),
+  /** Opens the Personal project on ~/Rokura/Personal, creating the folder and the project when they don't exist. */
+  createPersonalProject: returns()(none),
   updateProject: returns()(z.tuple([Id, ProjectInput])),
   deleteProject: returns()(z.tuple([Id])),
   /**

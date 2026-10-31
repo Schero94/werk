@@ -18,6 +18,7 @@ export const invokeChannels = {
   getWorkspace: "workspace:get",
   pickFolders: "dialog:pick-folders",
   createProject: "project:create",
+  createPersonalProject: "project:create-personal",
   updateProject: "project:update",
   deleteProject: "project:delete",
   newThread: "thread:new",
@@ -85,6 +86,10 @@ export const invokeChannels = {
   terminalWrite: "terminal:write",
   terminalResize: "terminal:resize",
   terminalClear: "terminal:clear",
+  devData: "devdata:get",
+  devDataUse: "devdata:use",
+  devDataDelete: "devdata:delete",
+  devDataReveal: "devdata:reveal",
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */
