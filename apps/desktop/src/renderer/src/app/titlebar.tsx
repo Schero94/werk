@@ -3,7 +3,7 @@ import { ChartColumnIcon, GitPullRequestIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { CostTag } from "@/components/cost-tag";
 import { ChevronRightIcon, SettingsIcon } from "@/components/icons";
-import { artifactDetail, PROJECT_TABS, ProjectGlyph, type ProjectTabId } from "@/features/projects";
+import { PROJECT_TABS, ProjectGlyph, type ProjectTabId, sourceDetail } from "@/features/projects";
 import { SETTINGS_TABS, type SettingsTabId } from "@/features/settings";
 import { cn } from "@/lib/utils";
 import { DevDataMenu } from "./dev-data-menu";
@@ -105,7 +105,7 @@ export function Titlebar({
                 "cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink",
               )}
               onClick={onNewThread}
-              title={project.artifacts.map(artifactDetail).join("\n")}
+              title={project.sources.map(sourceDetail).join("\n")}
             >
               <ProjectGlyph icon={project.icon} size={14} />
               <BreadcrumbText>{project.name}</BreadcrumbText>
