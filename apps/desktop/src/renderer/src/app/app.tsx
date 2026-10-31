@@ -288,14 +288,7 @@ export function App() {
 
   if (!settings || !workspace || !session) return null;
   if (onboarding)
-    return (
-      <Onboarding
-        settings={settings}
-        workspace={workspace}
-        onSettings={setSettings}
-        onDone={() => setOnboarding(false)}
-      />
-    );
+    return <Onboarding settings={settings} onSettings={setSettings} onDone={() => setOnboarding(false)} />;
 
   const editingProject: Project | null | undefined = !editor
     ? undefined

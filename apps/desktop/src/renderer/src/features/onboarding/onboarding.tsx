@@ -1,82 +1,90 @@
-import type { AppSettings, CatalogModelSummary, Workspace } from "@shared/types";
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  CheckIcon,
-  FolderGit2Icon,
-  FolderOpenIcon,
-  Loader2Icon,
-  LockIcon,
-  UserIcon,
-  ZapIcon,
-} from "lucide-react";
+import type { AppSettings, CatalogModelSummary } from "@shared/types";
+import { ArrowLeftIcon, ArrowRightIcon, Loader2Icon, LockIcon, PlugIcon } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { Mascot } from "@/components/mascot";
+import { siAnthropic, siOpenrouter } from "simple-icons";
+import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { defaultModel, MAJOR_PROVIDERS } from "./default-model";
+import { FeatureSlides } from "./feature-slides";
 
 type ProviderId = "anthropic" | "openai" | "openrouter" | "local";
 
-const PROVIDERS: { id: ProviderId; name: string; hint: string; mark: string; color: string; keyUrl?: string }[] = [
+/** simple-icons dropped OpenAI's mark, so it's inlined here (24×24 viewBox, like simple-icons). */
+const OPENAI_PATH =
+  "M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z";
+
+const brand = (path: string) => (
+  <svg viewBox="0 0 24 24" className="size-[18px]" fill="currentColor" aria-hidden>
+    <path d={path} />
+  </svg>
+);
+
+const PROVIDERS: { id: ProviderId; name: string; hint: string; logo: ReactNode; color: string; keyUrl?: string }[] = [
   {
     id: "anthropic",
     name: "Anthropic",
-    hint: "Claude",
-    mark: "A",
+    hint: "Claude Opus, Sonnet, Haiku",
+    logo: brand(siAnthropic.path),
     color: "#d97757",
     keyUrl: "https://console.anthropic.com/settings/keys",
   },
   {
     id: "openai",
     name: "OpenAI",
-    hint: "GPT",
-    mark: "O",
-    color: "#10a37f",
+    hint: "GPT-6 family",
+    logo: brand(OPENAI_PATH),
+    color: "#000000",
     keyUrl: "https://platform.openai.com/api-keys",
   },
   {
     id: "openrouter",
     name: "OpenRouter",
-    hint: "Any model, one key",
-    mark: "R",
+    hint: "Hundreds of models, one key",
+    logo: brand(siOpenrouter.path),
     color: "#6467f2",
     keyUrl: "https://openrouter.ai/keys",
   },
-  { id: "local", name: "Local", hint: "Ollama, LM Studio, any endpoint", mark: "L", color: "#555555" },
+  {
+    id: "local",
+    name: "Custom",
+    hint: "OpenAI-compatible API: Ollama, LM Studio, vLLM…",
+    logo: <PlugIcon className="size-[18px]" />,
+    color: "#555555",
+  },
 ];
 
 const isMajor = (id: ProviderId) => (MAJOR_PROVIDERS as readonly string[]).includes(id);
 /** The window a custom local model gets until the user sets it in Settings. */
 const LOCAL_CONTEXT = 32_768;
 
-type StepId = "welcome" | "connect" | "model" | "project";
+type StepId = "welcome" | "connect" | "model";
 const STEP_INFO: Record<StepId, { label: string; note: string }> = {
-  welcome: { label: "Welcome", note: "What Rokura is" },
+  welcome: { label: "Welcome", note: "What Roku is" },
   connect: { label: "Connect", note: "A model provider" },
   model: { label: "Model", note: "Your default" },
-  project: { label: "Project", note: "Where the agent works" },
 };
 
 const errorText = (err: unknown) =>
   (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 
 /**
- * First-run setup: connect a provider, get a model (picked for the major providers, chosen for the rest), and open a
- * project, which can be a Personal folder Rokura makes. Writes through the same calls as Settings, so leaving halfway
- * keeps what was set up.
+ * First-run setup: connect a provider and get a model (picked for the major providers, chosen for the rest), then open
+ * the Personal workspace (made if it doesn't exist) and land on Home. Writes through the same calls as Settings, so
+ * leaving halfway keeps what was set up.
  */
 export function Onboarding({
   settings,
-  workspace,
   onSettings,
   onDone,
+  initialStep = "welcome",
 }: {
   settings: AppSettings;
-  workspace: Workspace;
   onSettings: (s: AppSettings) => void;
   onDone: () => void;
+  /** Where setup opens; previews jump straight to a step. */
+  initialStep?: StepId;
 }) {
   const [provider, setProvider] = useState<ProviderId>("anthropic");
   const [key, setKey] = useState("");
@@ -87,7 +95,6 @@ export function Onboarding({
   const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
   const [modelId, setModelId] = useState("");
   const [connectedModel, setConnectedModel] = useState<string | null>(null);
-  const [project, setProject] = useState<string>("personal");
   const [hasOpenRouter, setHasOpenRouter] = useState(false);
 
   useEffect(() => {
@@ -95,11 +102,17 @@ export function Onboarding({
   }, []);
 
   const needsModel = !isMajor(provider);
-  const steps: StepId[] = needsModel ? ["welcome", "connect", "model", "project"] : ["welcome", "connect", "project"];
-  const [current, setCurrent] = useState<StepId>("welcome");
+  const steps: StepId[] = needsModel ? ["welcome", "connect", "model"] : ["welcome", "connect"];
+  const [current, setCurrent] = useState<StepId>(initialStep);
   const index = steps.indexOf(current);
   const info = PROVIDERS.find((p) => p.id === provider)!;
   const providers = PROVIDERS.filter((p) => p.id !== "openrouter" || hasOpenRouter);
+
+  /** Opens the Personal workspace (making it when missing) and hands over to Home. */
+  const finish = async () => {
+    await window.rokura.createPersonalProject();
+    onDone();
+  };
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -128,7 +141,7 @@ export function Onboarding({
       const s =
         provider === "local"
           ? await window.rokura.addCredential({
-              name: "Local",
+              name: "Custom",
               providerId: "custom",
               adapter: "openai-compatible",
               baseURL: baseURL.trim(),
@@ -138,8 +151,7 @@ export function Onboarding({
           : await window.rokura.addCredential({ name: info.name, providerId: provider, apiKey: key.trim() });
       onSettings(s);
       const credential = s.credentials.find((c) => !before.has(c.id));
-      if (!credential)
-        throw new Error("The key was saved, but Rokura couldn't find it again. Check Settings → Models.");
+      if (!credential) throw new Error("The key was saved, but Roku couldn't find it again. Check Settings → Models.");
       setCredentialId(credential.id);
       if (provider === "local") {
         setCurrent("model");
@@ -160,6 +172,9 @@ export function Onboarding({
           credential.id,
         ),
       );
+      // Let "Connected" show for a beat, then move on by itself.
+      await new Promise((r) => setTimeout(r, 700));
+      await finish();
     });
 
   const chooseModel = () =>
@@ -178,77 +193,27 @@ export function Onboarding({
           : { kind: "catalog", providerId: provider, modelId, credentialId },
         credentialId,
       );
-      setCurrent("project");
-    });
-
-  const openProject = () =>
-    run(async () => {
-      if (project === "personal") await window.rokura.createPersonalProject();
-      else if (project === "pick") {
-        const folders = await window.rokura.pickFolders();
-        if (folders.length === 0) return;
-        const name = folders[0]!.split(/[\\/]/).filter(Boolean).pop() ?? "Project";
-        await window.rokura.createProject({
-          name,
-          sources: folders.map((path) => ({ kind: "folder" as const, path })),
-        });
-      } else await window.rokura.newThread(project);
-      onDone();
+      await finish();
     });
 
   const connected = connectedModel !== null || (credentialId !== null && needsModel);
 
   return (
     <div className="flex h-full text-body [background:var(--color-surface)]">
-      <aside className="relative flex w-72 shrink-0 flex-col border-r border-hairline-soft bg-surface-soft px-6 pt-14 pb-6 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]">
-        <div className="flex items-center gap-2">
-          <Mascot size={28} animated={false} />
-          <span className="type-body-strong text-ink">Rokura</span>
+      <main className="flex min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
+        <div className="flex h-14 shrink-0 items-end justify-center [-webkit-app-region:drag]">
+          <Progress steps={steps} index={index} />
         </div>
-        <ol className="relative mt-10 flex flex-col gap-6">
-          <span className="absolute top-3 bottom-3 left-[11px] w-px bg-hairline" />
-          {steps.map((s, i) => (
-            <li key={s} className="relative flex items-start gap-3">
-              <span
-                className={cn(
-                  "z-10 flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ring-4 ring-surface-soft transition-colors",
-                  i < index
-                    ? "bg-ink text-surface"
-                    : i === index
-                      ? "bg-cta text-on-cta"
-                      : "border border-hairline bg-surface text-muted-ink",
-                )}
-              >
-                {i < index ? <CheckIcon className="size-3.5" /> : i + 1}
-              </span>
-              <div className="pt-0.5">
-                <div className={cn("type-body-strong", i <= index ? "text-ink" : "text-muted-ink")}>
-                  {STEP_INFO[s].label}
-                </div>
-                <div className="type-caption text-muted-ink">{STEP_INFO[s].note}</div>
-              </div>
-            </li>
-          ))}
-        </ol>
-        <div className="mt-auto flex items-start gap-2 rounded-lg bg-surface p-3 type-caption text-muted-ink">
-          <LockIcon className="mt-0.5 size-3.5 shrink-0" />
-          Keys stay on this computer, encrypted. Nothing is sent to Rokura.
-        </div>
-      </aside>
-
-      <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-        <div className="h-10 shrink-0 [-webkit-app-region:drag]" />
         <div
           key={current}
-          className="mx-auto flex w-full max-w-[560px] flex-1 animate-in flex-col justify-center px-10 pb-10 duration-300 fade-in slide-in-from-bottom-2"
+          className="mx-auto flex w-full max-w-[560px] flex-1 animate-in flex-col px-10 pt-[12vh] pb-10 duration-200 fade-in"
         >
           {current === "welcome" && (
             <>
-              <Mascot size={72} />
-              <h1 className="mt-5 type-h1 text-ink">Welcome to Rokura</h1>
+              <Logo size={80} animated />
+              <h1 className="mt-5 type-h1 text-ink">Hi there, I'm Roku</h1>
               <p className="mt-2 type-body text-muted-ink">
-                A coding agent that works in your folders and repositories. Connect a model and you're chatting in under
-                a minute.
+                I'll help you with your everyday work. Hand your tasks over to me and I'll get them done.
               </p>
               <Footer>
                 <button type="button" className="type-caption text-muted-ink hover:text-ink" onClick={onDone}>
@@ -263,10 +228,9 @@ export function Onboarding({
 
           {current === "connect" && (
             <>
-              <Eyebrow>Step 2 of {steps.length}</Eyebrow>
               <h1 className="type-h2 text-ink">Connect a model provider</h1>
-              <p className="mt-2 type-body text-muted-ink">You can add more later in Settings → Models.</p>
-              <div className="mt-6 grid grid-cols-2 gap-2">
+              <p className="mt-2 type-body text-muted-ink">Pick one to start. You can add others later.</p>
+              <div className="mt-6 flex rounded-lg border border-hairline p-1">
                 {providers.map((p) => (
                   <button
                     key={p.id}
@@ -278,37 +242,58 @@ export function Onboarding({
                       setError(null);
                     }}
                     className={cn(
-                      "flex items-center gap-3 rounded-xl border p-3 text-left transition-all disabled:cursor-default",
-                      p.id === provider ? "border-ink bg-surface shadow-sm" : "border-hairline hover:bg-floor-hover",
+                      "flex min-w-0 flex-1 items-center justify-center gap-2 rounded-md py-2 type-body transition-all disabled:cursor-default",
+                      p.id === provider
+                        ? "bg-surface text-ink shadow-sm ring-1 ring-hairline"
+                        : "text-muted-ink hover:text-ink disabled:opacity-50",
                     )}
                   >
-                    <Mark color={p.color}>{p.mark}</Mark>
-                    <div>
-                      <div className="type-body-strong text-ink">{p.name}</div>
-                      <div className="type-caption text-muted-ink">{p.hint}</div>
-                    </div>
+                    <span
+                      className="flex size-5 shrink-0 items-center justify-center rounded text-white [&_svg]:size-3"
+                      style={{ background: p.color }}
+                    >
+                      {p.logo}
+                    </span>
+                    <span className="truncate">{p.name}</span>
                   </button>
                 ))}
               </div>
+              <p className="mt-2 type-caption text-muted-ink">{info.hint}</p>
               {provider === "local" && (
                 <>
-                  <FieldLabel>Endpoint URL (OpenAI-compatible)</FieldLabel>
+                  <FieldLabel>Base URL (any OpenAI-compatible API)</FieldLabel>
                   <Input
                     className="h-10 font-mono"
+                    placeholder="http://localhost:11434/v1"
                     value={baseURL}
                     disabled={busy || connected}
                     onChange={(e) => setBaseURL(e.target.value)}
                   />
                 </>
               )}
-              <FieldLabel>{provider === "local" ? "API key (optional)" : `${info.name} API key`}</FieldLabel>
+              <div className="mt-5 mb-1.5 flex justify-between type-caption text-muted-ink">
+                <span>{provider === "local" ? "API key (optional)" : "API key"}</span>
+                {info.keyUrl && (
+                  <a href={info.keyUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+                    Open {info.name} console ↗
+                  </a>
+                )}
+              </div>
               <Input
                 autoFocus
-                className="h-10 font-mono"
+                className="h-11 font-mono"
                 type="password"
                 value={key}
                 disabled={busy || connected}
-                placeholder={provider === "anthropic" ? "sk-ant-…" : provider === "openrouter" ? "sk-or-…" : "sk-…"}
+                placeholder={
+                  provider === "anthropic"
+                    ? "sk-ant-…"
+                    : provider === "openrouter"
+                      ? "sk-or-…"
+                      : provider === "local"
+                        ? "optional"
+                        : "sk-…"
+                }
                 onChange={(e) => {
                   setKey(e.target.value);
                   setError(null);
@@ -317,24 +302,31 @@ export function Onboarding({
                   if (e.key === "Enter" && !connected && (key.trim() || provider === "local")) void connect();
                 }}
               />
-              <p className="mt-2 min-h-4 type-caption">
+              <p className="mt-2 min-h-5 type-caption">
                 {error ? (
                   <span className="text-error-ink">{error}</span>
                 ) : connectedModel ? (
                   <span className="text-success-ink">Connected · new threads use {connectedModel}</span>
-                ) : info.keyUrl ? (
-                  <span className="text-muted-ink">
-                    No key?{" "}
-                    <a href={info.keyUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">
-                      Get one from {info.name} ↗
-                    </a>
+                ) : busy ? (
+                  <span className="flex items-center gap-1.5 text-muted-ink">
+                    <Loader2Icon className="size-3 animate-spin" />
+                    Checking key…
                   </span>
-                ) : null}
+                ) : (
+                  <span className="flex items-center gap-1.5 text-muted-soft">
+                    <LockIcon className="size-3 shrink-0" />
+                    Stored encrypted on this computer. Never sent to Rokura.
+                  </span>
+                )}
               </p>
               <Footer>
                 <BackButton onClick={() => setCurrent("welcome")} />
                 {connected ? (
-                  <Button size="lg" onClick={() => setCurrent(needsModel ? "model" : "project")}>
+                  <Button
+                    size="lg"
+                    disabled={busy}
+                    onClick={() => (needsModel ? setCurrent("model") : void run(finish))}
+                  >
                     Continue <ArrowRightIcon />
                   </Button>
                 ) : (
@@ -355,7 +347,6 @@ export function Onboarding({
           {current === "model" && (
             <ModelStep
               provider={provider}
-              steps={steps.length}
               catalog={catalog}
               modelId={modelId}
               setModelId={setModelId}
@@ -365,63 +356,9 @@ export function Onboarding({
               onNext={() => void chooseModel()}
             />
           )}
-
-          {current === "project" && (
-            <>
-              <Eyebrow>
-                Step {steps.length} of {steps.length}
-              </Eyebrow>
-              <h1 className="type-h2 text-ink">Open your first project</h1>
-              <p className="mt-2 type-body text-muted-ink">A folder or repository the agent can read and change.</p>
-              <div className="mt-6 flex flex-col gap-2">
-                <Choice active={project === "personal"} onClick={() => setProject("personal")}>
-                  <span className="flex size-8 items-center justify-center rounded-lg bg-ink text-surface">
-                    <UserIcon className="size-4" />
-                  </span>
-                  <div className="flex-1">
-                    <div className="type-body-strong text-ink">Personal</div>
-                    <div className="type-caption text-muted-ink">
-                      We'll create ~/Rokura/Personal for you. Fastest way to start.
-                    </div>
-                  </div>
-                  <span className="flex items-center gap-1 rounded-full bg-cta px-2 py-0.5 type-caption text-on-cta">
-                    <ZapIcon className="size-3" /> Quick
-                  </span>
-                </Choice>
-                <div className="mt-2 mb-1 type-eyebrow text-muted-ink">Or open an existing folder</div>
-                {workspace.projects.map((p) => (
-                  <Choice key={p.id} active={project === p.id} onClick={() => setProject(p.id)}>
-                    <FolderGit2Icon className="size-5 text-muted-ink" />
-                    <div className="min-w-0 flex-1">
-                      <div className="type-body-strong text-ink">{p.name}</div>
-                      <div className="truncate type-caption text-muted-ink">
-                        {p.sources.map((a) => a.path).join(", ")}
-                      </div>
-                    </div>
-                  </Choice>
-                ))}
-                <Choice active={project === "pick"} dashed onClick={() => setProject("pick")}>
-                  <FolderOpenIcon className="size-5 text-muted-ink" />
-                  <span className="type-body text-ink">Choose a folder…</span>
-                </Choice>
-              </div>
-              {error && <p className="mt-3 type-caption text-error-ink">{error}</p>}
-              <Footer>
-                <BackButton onClick={() => setCurrent(needsModel ? "model" : "connect")} />
-                <div className="flex items-center gap-3">
-                  <button type="button" className="type-caption text-muted-ink hover:text-ink" onClick={onDone}>
-                    Skip
-                  </button>
-                  <Button size="lg" disabled={busy} onClick={() => void openProject()}>
-                    {busy && <Loader2Icon className="animate-spin" />}
-                    {project === "pick" ? "Choose and finish" : "Finish"} <ArrowRightIcon />
-                  </Button>
-                </div>
-              </Footer>
-            </>
-          )}
         </div>
       </main>
+      <FeatureSlides />
     </div>
   );
 }
@@ -429,7 +366,6 @@ export function Onboarding({
 /** OpenRouter picks from its catalog, newest first; a local server's model is typed in, as it names it. */
 function ModelStep(props: {
   provider: ProviderId;
-  steps: number;
   catalog: CatalogModelSummary[];
   modelId: string;
   setModelId: (id: string) => void;
@@ -449,7 +385,6 @@ function ModelStep(props: {
 
   return (
     <>
-      <Eyebrow>Step 3 of {props.steps}</Eyebrow>
       <h1 className="type-h2 text-ink">Pick your default model</h1>
       <p className="mt-2 type-body text-muted-ink">New threads start with it. Switch per thread anytime.</p>
       {props.provider === "local" ? (
@@ -519,25 +454,32 @@ function Choice(props: { active: boolean; dashed?: boolean; onClick: () => void;
   );
 }
 
-const Mark = ({ color, children }: { color: string; children: ReactNode }) => (
-  <span
-    className="flex size-8 shrink-0 items-center justify-center rounded-md text-sm font-semibold text-white"
-    style={{ background: color }}
-  >
-    {children}
-  </span>
-);
-const Eyebrow = ({ children }: { children: ReactNode }) => (
-  <div className="mb-2 type-eyebrow text-muted-ink">{children}</div>
-);
+/** Where the user is in setup: a dot per step, the current one stretched into a pill. */
+function Progress({ steps, index }: { steps: StepId[]; index: number }) {
+  return (
+    <ol className="flex items-center gap-1.5" aria-label={`Step ${index + 1} of ${steps.length}`}>
+      {steps.map((s, i) => (
+        <li
+          key={s}
+          title={STEP_INFO[s].label}
+          aria-current={i === index ? "step" : undefined}
+          className={cn(
+            "h-1.5 rounded-full transition-all duration-300 ease-(--ease-out)",
+            i === index ? "w-6 bg-cta" : i < index ? "w-1.5 bg-ink/60" : "w-1.5 bg-hairline",
+          )}
+        />
+      ))}
+    </ol>
+  );
+}
 const FieldLabel = ({ children }: { children: ReactNode }) => (
   <div className="mt-5 mb-1.5 type-caption text-muted-ink">{children}</div>
 );
 const Footer = ({ children }: { children: ReactNode }) => (
-  <div className="mt-10 flex items-center justify-between">{children}</div>
+  <div className="mt-auto flex items-center justify-between pt-10">{children}</div>
 );
 const BackButton = ({ onClick }: { onClick: () => void }) => (
-  <Button variant="ghost" onClick={onClick}>
+  <Button variant="ghost" size="lg" onClick={onClick}>
     <ArrowLeftIcon /> Back
   </Button>
 );
