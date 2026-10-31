@@ -95,6 +95,8 @@ export const invokes = {
   addCredential: returns<AppSettings>()(z.tuple([CredentialInput])),
   updateCredential: returns<AppSettings>()(z.tuple([Id, CredentialUpdate])),
   removeCredential: returns<AppSettings>()(z.tuple([Id])),
+  /** Tests a replacement key on this model's endpoint, saving it only when the provider accepts the call. */
+  testModelKey: returns<AppSettings>()(z.tuple([Id, z.string().trim().min(1).max(4096)])),
   addModels: returns<AppSettings>()(z.tuple([z.array(AddModelInput).max(200)])),
   updateModel: returns<AppSettings>()(z.tuple([Id, ModelUpdate])),
   removeModel: returns<AppSettings>()(z.tuple([Id])),

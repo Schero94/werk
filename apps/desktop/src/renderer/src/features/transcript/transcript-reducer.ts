@@ -74,7 +74,8 @@ export type Item =
        */
       contextFull?: { offer: boolean };
       /** The provider rejected the model's API key. `offer` while a new key can still retry it: only on the latest turn. */
-      authFailed?: { offer: boolean };
+      /** `resolved` once a later reply came through, so the key works now; it's derived from events, so it survives reloads. */
+      authFailed?: { offer: boolean; resolved?: boolean };
     }
   /** Observational memory changed the agent's context: shown as a divider. */
   | {
@@ -184,7 +185,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
                     ...item,
                     resumable: false,
                     ...(item.contextFull && { contextFull: { offer: false } }),
-                    ...(item.authFailed && { authFailed: { offer: false } }),
+                    ...(item.authFailed && { authFailed: { ...item.authFailed, offer: false } }),
                   }
                 : item,
           ),
@@ -252,7 +253,19 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       if (last?.kind === "assistant") {
         return { ...state, items: [...state.items.slice(0, -1), { ...last, text: last.text + e.text }] };
       }
-      return { ...state, items: [...state.items, { kind: "assistant", id: localId(), text: e.text }] };
+      return {
+        ...state,
+        items: [
+          // A reply means the provider accepted the key, so earlier key errors show as fixed.
+          ...state.items.map(
+            (item): Item =>
+              item.kind === "notice" && item.authFailed && !item.authFailed.resolved
+                ? { ...item, authFailed: { ...item.authFailed, resolved: true } }
+                : item,
+          ),
+          { kind: "assistant", id: localId(), text: e.text },
+        ],
+      };
     }
 
     case "tool.started":

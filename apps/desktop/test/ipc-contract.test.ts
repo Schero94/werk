@@ -21,6 +21,15 @@ test("renderer input is checked for shape before it reaches the store", () => {
   assert.deepEqual(parse("updateModel", "m", { credentialId: null }), ["m", { credentialId: null }]);
 });
 
+test("replacement key tests require an enabled model id and a bounded, non-blank key", () => {
+  assert.deepEqual(parse("testModelKey", "m", " new-key "), ["m", "new-key"]);
+  assert.throws(() => parse("testModelKey", "", "key"));
+  assert.throws(() => parse("testModelKey", "m", "   "));
+  assert.throws(() => parse("testModelKey", "m", "x".repeat(4097)));
+  assert.throws(() => parse("testModelKey", "m", { apiKey: "key" }));
+  assert.throws(() => parse("testModelKey", "m", "key", "https://elsewhere.test"));
+});
+
 test("ids must be non-empty strings and extra arguments are rejected", () => {
   assert.throws(() => parse("removeModel", ""));
   assert.throws(() => parse("removeModel", 5));

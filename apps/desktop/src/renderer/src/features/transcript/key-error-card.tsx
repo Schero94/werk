@@ -1,103 +1,160 @@
-import { ChevronRightIcon, KeyRoundIcon } from "lucide-react";
-import { createContext, useContext, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import { cn } from "cn";
+import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
+import { createContext, useContext, useId, useState } from "react";
+import { pillClass } from "@/features/artifacts/parts";
+import { ipcErrorMessage } from "@/lib/ipc-error";
 
 /** How a rejected API key can be fixed from the transcript; absent where it can't, e.g. in a subagent's transcript. */
 export interface KeyFix {
   /** The provider of the thread's model, e.g. "Anthropic". */
   provider: string;
-  /** Saves the key for the thread's model and resends the last message. */
+  /** Tests the key, then saves it for the thread's model. Never sends a chat message. */
   save: (apiKey: string) => Promise<void>;
   openSettings: () => void;
 }
 
 export const KeyFixContext = createContext<KeyFix | undefined>(undefined);
 
-/** The provider rejected the API key: says so plainly, and lets the user paste a new one and retry. */
-export function KeyErrorCard({ text, offer }: { text: string; offer: boolean }) {
+const linkClass =
+  "cursor-pointer rounded-sm type-caption text-muted-ink underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring";
+
+/** Uses the artifact card's frame, type scale and inset surface for a fixable API key error. */
+export function KeyErrorCard({ text, offer, resolved }: { text: string; offer: boolean; resolved?: boolean }) {
   const fix = useContext(KeyFixContext);
+  const id = useId();
   const [key, setKey] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(false);
+  // `saved` is this card's own fix, before the reply arrives; `resolved` comes from the transcript and survives reloads.
+  const [saved, setVerified] = useState(false);
+  const verified = saved || !!resolved;
   const [error, setError] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
   const canFix = offer && fix;
   const provider = fix?.provider ?? "The provider";
 
   const submit = async () => {
-    if (!fix || !key.trim()) return;
-    setSaving(true);
-    setError(null);
+    if (!fix || !key.trim() || checking || verified) return;
+    setChecking(true);
     try {
       await fix.save(key.trim());
       setKey("");
+      setError(null);
+      setVerified(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(ipcErrorMessage(e));
     } finally {
-      setSaving(false);
+      setChecking(false);
     }
   };
 
   return (
     <div
-      role="alert"
-      className="rounded-[10px] border border-hairline bg-[radial-gradient(var(--color-hairline)_1px,transparent_1px)] bg-size-[12px_12px] px-4 py-3.5"
+      role={verified ? "status" : "alert"}
+      aria-busy={checking}
+      className="max-w-[480px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card"
     >
-      <div className="flex items-start gap-2.5">
-        <span className="mt-px flex size-[22px] shrink-0 items-center justify-center rounded-[6px] bg-destructive/12 text-destructive">
-          <KeyRoundIcon size={13} />
+      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
+        {verified ? (
+          <CircleCheckIcon size={14} className="shrink-0 text-muted-ink" />
+        ) : (
+          <CircleAlertIcon size={14} className="shrink-0 text-muted-ink" />
+        )}
+        <span className="min-w-0 type-small font-medium text-ink">
+          {verified ? "API key verified" : "API key rejected"}
         </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="flex-1 font-medium text-ink">
-              {fix ? `Your ${fix.provider} key didn't work` : "Your API key didn't work"}
-            </span>
-            <button
-              type="button"
-              onClick={() => setDetails((d) => !d)}
-              className="flex items-center gap-0.5 type-small text-muted-soft hover:text-ink"
-            >
-              Details
-              <ChevronRightIcon size={12} className={cn("transition-transform", details && "rotate-90")} />
-            </button>
-          </div>
-          <p className="mt-1 type-small text-muted-ink">
-            {provider} rejected it. It may be mistyped, revoked or expired.
-            {canFix && " Paste a new one and we'll resend your message."}
-          </p>
-          {details && (
-            <pre className="mt-2 rounded-xs bg-surface px-2 py-1.5 font-mono text-xs text-muted-ink">{text}</pre>
+        <span
+          className={cn(
+            "ml-auto inline-flex h-5 shrink-0 items-center rounded-full px-2 type-caption",
+            verified ? "bg-[#a7e3b9] text-[#14532d]" : "bg-[#f9a8b4] text-[#7f1d2d]",
           )}
-          {canFix && (
-            <form
-              className="mt-3 flex flex-col gap-2.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submit();
-              }}
-            >
-              <Input
+        >
+          {verified ? "Connected" : "Error"}
+        </span>
+      </div>
+      <div className="mx-2 mb-2 flex flex-col gap-3 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
+        {/* The line above the field keeps its text while a key is checked, so the field and button don't move. */}
+        <p
+          id={`${id}-error`}
+          className={cn(
+            "type-small text-pretty",
+            // Room for a two-line failure reason, so it doesn't push the field down when it appears.
+            canFix && !verified && "min-h-[2lh]",
+            error && !verified ? "text-error-ink" : "text-muted-ink",
+          )}
+        >
+          {verified
+            ? saved
+              ? `${provider} accepted this API key. Sending your message again.`
+              : `${provider} accepted the new API key.`
+            : (error ??
+              `${provider} didn't accept this API key.${canFix ? " Paste a new one to test the connection." : ""}`)}
+        </p>
+        {canFix && !verified && (
+          <form
+            className="flex flex-col"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
+            }}
+          >
+            <div className="flex items-center gap-2">
+              <input
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="Paste your API key"
+                aria-label={`${provider} API key`}
+                placeholder="Paste a new API key"
                 value={key}
+                disabled={checking}
                 onChange={(e) => setKey(e.target.value)}
                 aria-invalid={error ? true : undefined}
-                className="bg-surface font-mono"
+                aria-describedby={error ? `${id}-error` : undefined}
+                className={cn(
+                  "h-7 min-w-0 flex-1 rounded-[8px] border border-hairline-soft bg-surface-soft px-2.5 type-small text-ink outline-none placeholder:text-muted-soft focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-50",
+                  key && "font-mono",
+                )}
               />
-              {error && <span className="type-small text-destructive">{error}</span>}
-              <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" type="submit" disabled={!key.trim() || saving}>
-                  {saving ? "Saving…" : "Save and retry"}
-                </Button>
-                <Button size="sm" variant="ghost" type="button" onClick={fix.openSettings}>
-                  Open Settings
-                </Button>
-              </div>
-            </form>
+              <button
+                type="submit"
+                disabled={!key.trim() || checking}
+                className={cn(
+                  pillClass,
+                  "h-7 px-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-default disabled:opacity-40",
+                )}
+              >
+                {/* Both labels share one cell, so the button keeps the wider one's width. */}
+                <span className="grid">
+                  <span className={cn("col-start-1 row-start-1", checking && "invisible")}>Retry</span>
+                  <span className={cn("col-start-1 row-start-1", !checking && "invisible")} aria-hidden={!checking}>
+                    Retrying…
+                  </span>
+                </span>
+              </button>
+            </div>
+          </form>
+        )}
+        <pre
+          id={`${id}-details`}
+          hidden={!details}
+          className="font-mono type-caption break-words whitespace-pre-wrap text-muted-ink"
+        >
+          {text}
+        </pre>
+        <div className="flex items-center gap-3">
+          {canFix && (
+            <button type="button" onClick={fix.openSettings} className={linkClass}>
+              Settings
+            </button>
           )}
+          <button
+            type="button"
+            aria-expanded={details}
+            aria-controls={`${id}-details`}
+            onClick={() => setDetails((d) => !d)}
+            className={linkClass}
+          >
+            {details ? "Hide details" : "Show details"}
+          </button>
         </div>
       </div>
     </div>

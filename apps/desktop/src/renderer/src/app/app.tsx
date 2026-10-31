@@ -357,7 +357,7 @@ export function App() {
     setShowUsage(false);
     setShowSettings(true);
   };
-  // Fixes a rejected key from the error card: saves it for the thread's model, then resends the last message.
+  // Tests and saves a replacement key in place; only once it works is the user's last message sent again.
   const threadModel = settings?.models.find((m) => m.id === session.modelId);
   const keyFix = threadModel
     ? {
@@ -367,22 +367,9 @@ export function App() {
           openSettings();
         },
         save: async (apiKey: string) => {
-          let next = threadModel.credentialId
-            ? await window.rokura.updateCredential(threadModel.credentialId, { apiKey })
-            : await window.rokura.addCredential({
-                name: `${threadModel.providerName} key`,
-                providerId: threadModel.providerId,
-                apiKey,
-              });
-          if (!threadModel.credentialId) {
-            const created = next.credentials.find(
-              (c) => c.providerId === threadModel.providerId && !settings?.credentials.some((o) => o.id === c.id),
-            );
-            if (created) next = await window.rokura.updateModel(threadModel.id, { credentialId: created.id });
-          }
-          setSettings(next);
-          const last = transcript.items.findLast((item) => item.kind === "user" && !item.steered);
-          if (last?.kind === "user") await send(last.text, []);
+          setSettings(await window.rokura.testModelKey(threadModel.id, apiKey));
+          const last = transcript.items.findLast((item) => item.kind === "user");
+          if (last?.kind === "user") void send(last.text, []);
         },
       }
     : undefined;

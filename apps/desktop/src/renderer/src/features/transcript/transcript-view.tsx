@@ -353,7 +353,8 @@ function GroupedItemBody({ item, pricing, onShowCost, onAnswer }: GroupedItemPro
       return <MemoryDivider item={item} />;
     case "notice":
       if (item.resumable) return <ResumeNotice text={item.text} />;
-      if (item.authFailed) return <KeyErrorCard text={item.text} offer={item.authFailed.offer} />;
+      if (item.authFailed)
+        return <KeyErrorCard text={item.text} offer={item.authFailed.offer} resolved={item.authFailed.resolved} />;
       if (item.contextFull) return <ContextFullNotice text={item.text} offer={item.contextFull.offer} />;
       if (item.tone === "info") {
         const row = (

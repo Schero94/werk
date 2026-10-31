@@ -56,6 +56,7 @@ export {
   type ResolvedModel,
 } from "./models/model-config.ts";
 export { resolveModel } from "./models/resolve-model.ts";
+export { testModelConnection } from "./models/test-connection.ts";
 export {
   cleanTitle,
   generateThreadTitle,

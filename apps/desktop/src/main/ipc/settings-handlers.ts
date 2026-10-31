@@ -1,4 +1,4 @@
-import { listProviders } from "@rokura/core";
+import { listProviders, minimalReasoning, resolveModel, testModelConnection } from "@rokura/core";
 import type { SettingsRequest } from "@rokura/protocol";
 import type { AppContext } from "../app-context";
 import { PRESET_PROVIDERS } from "../stores/settings-store";
@@ -13,6 +13,7 @@ type SettingsHandlers = Pick<
   | "addCredential"
   | "updateCredential"
   | "removeCredential"
+  | "testModelKey"
   | "addModels"
   | "updateModel"
   | "removeModel"
@@ -142,6 +143,46 @@ export function settingsHandlers(ctx: AppContext): SettingsHandlers {
     addCredential: (credential) => apply({ type: "settings.addCredential", credential }),
     updateCredential: (credentialId, update) => apply({ type: "settings.updateCredential", credentialId, update }),
     removeCredential: (credentialId) => apply({ type: "settings.removeCredential", credentialId }),
+    async testModelKey(modelId, apiKey) {
+      settings.refresh();
+      const connection = settings.connection(modelId);
+      if (!connection) throw new Error("Model not found.");
+      const config = { ...connection.config };
+      await testModelConnection(resolveModel(minimalReasoning(config), { model: apiKey }, {}));
+
+      // Don't overwrite a connection changed in Settings (or another window) while the test was running.
+      settings.refresh();
+      const current = settings.connection(modelId);
+      if (
+        !current ||
+        current.config.credentialId !== config.credentialId ||
+        current.config.baseURL !== config.baseURL ||
+        current.config.adapter !== config.adapter ||
+        current.config.modelId !== config.modelId ||
+        current.keys.model !== connection.keys.model
+      ) {
+        throw new Error("The model's connection changed during the test. Try again.");
+      }
+      if (config.credentialId) {
+        settings.updateCredential(config.credentialId, { apiKey });
+      } else {
+        const credentialId = settings.addCredential(
+          {
+            name: `${config.providerName} key`,
+            providerId: config.providerId,
+            adapter: config.adapter,
+            baseURL: config.baseURL,
+            apiKey,
+          },
+          listProviders(ctx.catalog),
+        );
+        settings.updateModel(modelId, { credentialId });
+      }
+      ctx.threads.invalidateAll();
+      // No session broadcast: reloading the transcript would remount the card and lose its inline result.
+      ctx.broadcastSettings();
+      return publicSettings();
+    },
     addModels: (models) => apply({ type: "settings.addModels", models }),
     updateModel: (modelId, update) => apply({ type: "settings.updateModel", modelId, update }),
     removeModel: (modelId) => apply({ type: "settings.removeModel", modelId }),
