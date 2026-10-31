@@ -33,6 +33,7 @@ export const invokeChannels = {
   queuedMessage: "session:queued-message",
   attachmentPreview: "attachment:preview",
   attachmentImage: "attachment:image",
+  openAttachment: "attachment:open",
   getThreadContext: "thread:context",
   getAgentTranscript: "thread:agent",
   getFileDiff: "thread:file-diff",

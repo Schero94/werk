@@ -130,6 +130,8 @@ export const invokes = {
   attachmentPreview: returns<string | null>()(z.tuple([Id, Attachment.shape.id])),
   /** The full-size data URL of an attached image in a thread, or null when it can't be shown. */
   attachmentImage: returns<string | null>()(z.tuple([Id, Attachment.shape.id])),
+  /** Opens an attached file in its default app: the original when it's still there, else the thread's copy. */
+  openAttachment: returns()(z.tuple([Id, Attachment.shape.id])),
   /** The system prompt, tool definitions and messages the model works from in a thread. */
   getThreadContext: returns<ThreadContext>()(z.tuple([Id])),
   /** A subagent's own transcript in a thread, or null when it wasn't saved. */

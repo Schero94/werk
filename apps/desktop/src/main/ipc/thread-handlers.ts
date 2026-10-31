@@ -7,7 +7,7 @@ import type { Attachment } from "@rokura/protocol";
 import type { AttachmentInput } from "../../shared/inputs";
 import type { GitState } from "../../shared/types";
 import type { AppContext } from "../app-context";
-import { attachmentImage, attachmentPreview, saveAttachment } from "../attachments";
+import { attachmentImage, attachmentPreview, openAttachment, saveAttachment } from "../attachments";
 import { forkThreadData } from "../fork";
 import { git, hasUpstream, isRepo } from "../git";
 import { locateFile } from "../locate-file";
@@ -38,6 +38,7 @@ type ThreadHandlers = Pick<
   | "queuedMessage"
   | "attachmentPreview"
   | "attachmentImage"
+  | "openAttachment"
   | "getThreadContext"
   | "getAgentTranscript"
   | "getFileDiff"
@@ -259,6 +260,11 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     async attachmentImage(threadId, id) {
       if (!store.thread(threadId)) return null;
       return attachmentImage(store.attachmentsDir(threadId), id);
+    },
+
+    async openAttachment(threadId, id) {
+      if (!store.thread(threadId)) return;
+      await openAttachment(store.attachmentsDir(threadId), id);
     },
   };
 

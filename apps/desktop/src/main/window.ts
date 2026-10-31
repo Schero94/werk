@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { existsSync, statSync } from "node:fs";
+import { extname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { BrowserWindow, type IpcMainInvokeEvent, shell } from "electron";
 import type { Pushes } from "../shared/ipc";
 import { pushChannels } from "../shared/ipc-channels";
@@ -14,6 +14,22 @@ export const APP_ICON =
   [join(__dirname, "../../resources/icon.png"), join(__dirname, "../../../resources/icon.png")].find((p) =>
     existsSync(p),
   ) ?? join(__dirname, "../../resources/icon.png");
+
+/** Local files a link may open: ones that only get viewed. Scripts, apps and anything executable stay blocked. */
+const VIEWABLE = new Set(".html .htm .pdf .png .jpg .jpeg .gif .webp .svg .txt .md .csv .json".split(" "));
+
+/** Opens a file:// link in its default app when it names an existing, viewable file; otherwise does nothing. */
+function openViewableFile(url: string): void {
+  let path: string;
+  try {
+    path = fileURLToPath(url);
+  } catch {
+    return;
+  }
+  if (!VIEWABLE.has(extname(path).toLowerCase())) return;
+  if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return;
+  void shell.openPath(path);
+}
 
 /** The app's single window, and the only page allowed to talk to the main process. */
 export class MainWindow {
@@ -49,6 +65,7 @@ export class MainWindow {
     // Links in agent output open in the system browser, never inside the app.
     win.webContents.setWindowOpenHandler(({ url }) => {
       if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+      else if (url.startsWith("file:")) openViewableFile(url);
       return { action: "deny" };
     });
     win.webContents.on("will-navigate", (e) => e.preventDefault());

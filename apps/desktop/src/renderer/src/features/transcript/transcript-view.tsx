@@ -1,4 +1,5 @@
 import type { Attachment } from "@rokura/protocol";
+import { attachmentUrl } from "@shared/preview";
 import type { ModelPricing } from "@shared/types";
 import { CircleAlertIcon, GaugeIcon, SquareIcon } from "lucide-react";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -545,5 +546,18 @@ function SentAttachment({ threadId, attachment }: { threadId: string; attachment
     };
   }, [threadId, attachment]);
   const full = useCallback(() => window.rokura.attachmentImage(threadId, attachment.id), [threadId, attachment.id]);
-  return <AttachmentChip name={attachment.name} preview={preview} full={full} />;
+  const isPage = attachment.mediaType === "text/html" && /\.html?$/i.test(attachment.id);
+  const openExternal = useCallback(
+    () => void window.rokura.openAttachment(threadId, attachment.id).catch(() => {}),
+    [threadId, attachment.id],
+  );
+  return (
+    <AttachmentChip
+      name={attachment.name}
+      preview={preview}
+      full={full}
+      page={isPage ? attachmentUrl(threadId, attachment.id) : undefined}
+      onOpenExternal={attachment.mediaType.startsWith("image/") ? undefined : openExternal}
+    />
+  );
 }

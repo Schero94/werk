@@ -55,6 +55,13 @@ const encodePath = (file: string): string =>
 export const previewUrl = (threadId: string, callId: string, file: string): string =>
   `${PREVIEW_SCHEME}://${threadId.toLowerCase()}.${previewKey(callId)}/${encodePath(file)}`;
 
+/** The host part that serves a thread's attached files instead of a preview. */
+export const ATTACHMENT_KEY = "attachments";
+
+/** An attached HTML file, served sandboxed with no network, like a preview. */
+export const attachmentUrl = (threadId: string, id: string): string =>
+  `${PREVIEW_SCHEME}://${threadId.toLowerCase()}.${ATTACHMENT_KEY}/${encodeURIComponent(id)}`;
+
 /** A PNG of the page as it first renders, made the first time it's asked for. */
 export const previewThumbUrl = (threadId: string, callId: string, page: PreviewPage): string =>
   `${PREVIEW_SCHEME}://${threadId.toLowerCase()}.${previewKey(callId)}${THUMB_PATH}${encodePath(page.file)}?w=${page.width ?? DESKTOP_WIDTH}`;

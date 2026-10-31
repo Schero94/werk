@@ -1,11 +1,12 @@
 import { existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { extname, join, normalize, resolve } from "node:path";
+import { basename, extname, join, normalize, resolve } from "node:path";
 import { type ExtraTools, fail, ok, toolFromDef } from "@rokura/core";
 import type { Mount } from "@rokura/sandbox";
 import { protocol } from "electron";
 import { z } from "zod";
 import {
+  ATTACHMENT_KEY,
   DESKTOP_WIDTH,
   MAX_PREVIEW_PAGES,
   PREVIEW_SCHEME,
@@ -207,10 +208,36 @@ const REPORTER = `(() => {
 // Pages may load what's in their own preview, and nothing from the network.
 const CSP = `default-src ${PREVIEW_SCHEME}: data: blob: 'unsafe-inline' 'unsafe-eval'`;
 
+const ATTACHMENT_HOST = new RegExp(
+  `^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.${ATTACHMENT_KEY}$`,
+);
+
+/** An attached HTML file of a thread, as `rokura-preview://<threadId>.attachments/<id>`, sandboxed like a preview. */
+async function serveAttachment(dir: string, url: URL): Promise<Response> {
+  let id: string;
+  try {
+    id = decodeURIComponent(url.pathname.slice(1));
+  } catch {
+    return new Response(null, { status: 400 });
+  }
+  if (!id || basename(id) !== id || !/\.html?$/i.test(id)) return new Response(null, { status: 404 });
+  const body = await readFile(join(dir, id)).catch(() => null);
+  if (!body) return new Response("This attachment is no longer there.", { status: 404 });
+  return new Response(injectScript(body.toString("utf8"), REPORTER), {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": CSP,
+      "cache-control": "no-store",
+    },
+  });
+}
+
 /** Serves the files of saved previews, each from its own host. */
 export function handlePreviews(threadDir: (threadId: string) => string): void {
   protocol.handle(PREVIEW_SCHEME, async (req) => {
     const url = new URL(req.url);
+    const attached = ATTACHMENT_HOST.exec(url.hostname);
+    if (attached) return serveAttachment(threadDir(attached[1]!), url);
     const host = HOST.exec(url.hostname);
     if (!host) return new Response(null, { status: 404 });
     const root = join(threadDir(host[1]!), "previews", host[2]!);

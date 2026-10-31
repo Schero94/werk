@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import type { AttachmentReader } from "@rokura/core";
 import type { Attachment } from "@rokura/protocol";
-import { type NativeImage, nativeImage } from "electron";
+import { type NativeImage, nativeImage, shell } from "electron";
 import { type AttachmentInput, MAX_ATTACHMENT_BYTES } from "../shared/inputs";
 
 /** Longest image edge sent to the model; larger images cost more tokens without helping it. */
@@ -76,6 +76,16 @@ export async function attachmentImage(dir: string, id: string): Promise<string |
   // Pasted images may be stored without an extension; let Electron sniff them.
   const image = nativeImage.createFromPath(file);
   return image.isEmpty() ? null : image.toDataURL();
+}
+
+/**
+ * Opens the thread's copy of an attachment in its default app. Only types the app knows (images, PDFs, text, HTML) open:
+ * anything else could be an app or a script.
+ */
+export async function openAttachment(dir: string, id: string): Promise<void> {
+  if (!MEDIA_TYPES[extname(id).toLowerCase()]) throw new Error("This kind of file can't be opened from here.");
+  const error = await shell.openPath(storedFile(dir, id));
+  if (error) throw new Error(error);
 }
 
 function storedFile(dir: string, id: string): string {
