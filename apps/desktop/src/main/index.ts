@@ -6,7 +6,6 @@ import { AppContext } from "./app-context";
 import { DevData } from "./dev-data";
 import { devDataHandlers } from "./ipc/dev-data-handlers";
 import { fileHandlers } from "./ipc/file-handlers";
-import { githubHandlers } from "./ipc/github-handlers";
 import { mcpHandlers } from "./ipc/mcp-handlers";
 import { projectHandlers } from "./ipc/project-handlers";
 import { type Handlers, registerHandlers } from "./ipc/register";
@@ -54,7 +53,6 @@ function boot(): AppContext {
     ...usageHandlers(context),
     ...worktreeHandlers(context),
     ...terminalHandlers(context),
-    ...githubHandlers(context),
     ...devDataHandlers(devData, restart),
   };
   // Fresh model data arrives in the background; the bundled catalog covers the first launch and offline use.

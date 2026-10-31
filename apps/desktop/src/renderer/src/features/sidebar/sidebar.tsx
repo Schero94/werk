@@ -60,7 +60,6 @@ export function Sidebar({
   onCloseProject,
   contextView,
   changesView,
-  githubView,
   usage,
   onOpenThread,
   onOpenConflicts,
@@ -89,8 +88,6 @@ export function Sidebar({
   } | null;
   /** Non-null while the code review is open; the sidebar then shows the changed files. */
   changesView: { files: ReactNode; onClose: () => void } | null;
-  /** Non-null while the GitHub section is open; the sidebar then shows it, under the logo. */
-  githubView?: ReactNode;
   /** The spend-at-a-glance card, pinned to the bottom below the projects. */
   usage?: ReactNode;
   /** A thread was clicked, even the one already open, e.g. to leave a page shown over it. */
@@ -107,15 +104,6 @@ export function Sidebar({
     setCollapsed(next);
     localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
   };
-
-  if (githubView) {
-    return (
-      <SidebarFrame>
-        <SidebarTop />
-        {githubView}
-      </SidebarFrame>
-    );
-  }
 
   if (changesView) {
     return (
@@ -280,9 +268,7 @@ export function Sidebar({
                   <ProjectGlyph icon={project.icon} size={14} className={active ? "text-ink" : "text-muted-ink"} />
                   <SidebarLabel>{project.name}</SidebarLabel>
                   {project.sources.length > 1 && (
-                    <SidebarMeta title={`${project.sources.length} sources`}>
-                      {project.sources.length}
-                    </SidebarMeta>
+                    <SidebarMeta title={`${project.sources.length} sources`}>{project.sources.length}</SidebarMeta>
                   )}
                 </SidebarRowMain>
                 {/* A project row's icons stay muted, even on a hovered action. */}

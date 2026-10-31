@@ -38,7 +38,6 @@ import {
 } from "@/features/composer";
 import { ConflictsPage, useConflicts } from "@/features/conflicts";
 import { ContextPage, ContextPanel, ContextToggle, textOf, useThreadContext } from "@/features/context-meter";
-import { GithubSidebar, PullListPage, PullPage, useGithub } from "@/features/github";
 import { NewThread, StartError, Welcome } from "@/features/home";
 import { McpIconsContext, useMcpIcons } from "@/features/mcp";
 import { Onboarding } from "@/features/onboarding";
@@ -60,7 +59,6 @@ import { WindowBar } from "./window-bar";
 
 const CONTEXT_KEY = "rokura.contextPage";
 const CHANGES_KEY = "rokura.changesPage";
-const GITHUB_KEY = "rokura.githubSection";
 
 /**
  * What the model is told when the user continues a turn that filled the context window. The session condenses the
@@ -84,13 +82,6 @@ export function App() {
   // First-run setup covers the app until it's finished or skipped; shown while no model has a key.
   const [onboarding, setOnboarding] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
-  const [showGithub, setShowGithubState] = useState(() => localStorage.getItem(GITHUB_KEY) === "1");
-  // Remembered so a refresh stays in the GitHub section.
-  const setShowGithub = (open: boolean) => {
-    if (open) localStorage.setItem(GITHUB_KEY, "1");
-    else localStorage.removeItem(GITHUB_KEY);
-    setShowGithubState(open);
-  };
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("models");
   const [editor, setEditor] = useProjectEditor();
   const [contextOpen, setContextOpen] = useState(false);
@@ -161,7 +152,6 @@ export function App() {
       if (!navigated) return;
       setShowSettings(false);
       setShowUsage(false);
-      setShowGithub(false);
       setShowContext(false);
       setShowChanges(false);
       setActiveTabId(null);
@@ -172,9 +162,6 @@ export function App() {
     },
   });
   const mcpIcons = useMcpIcons(session?.projectId ?? undefined);
-  // GitHub, like settings, covers the conversation; settings opened from it covers GitHub in turn.
-  const showingGithub = showGithub && !showSettings;
-  const github = useGithub(workspace, showingGithub);
   const usage = useUsage(workspace);
   const contextThread =
     showContext && !showSettings && !showUsage && editor === undefined ? (session?.threadId ?? null) : null;
@@ -301,13 +288,12 @@ export function App() {
   const thread = workspace.threads.find((t) => t.id === session.threadId);
   const ready = Boolean(project && !session.error);
   // Usage, like settings, overlays the current view, so closing it returns to where the user was.
-  const showingUsage = showUsage && !showSettings && !showingGithub && editingProject === undefined;
+  const showingUsage = showUsage && !showSettings && editingProject === undefined;
   // The conflicts page belongs to one checkout, and shows (over the other pages) while that checkout is in view.
   const showingConflicts =
     conflictsFor !== null &&
     conflictsFor === (project ? placeKey(project.id, placeWorktreeId) : null) &&
     !showSettings &&
-    !showingGithub &&
     !showingUsage &&
     editingProject === undefined;
   const showingContextPage =
@@ -315,7 +301,6 @@ export function App() {
     showContext &&
     Boolean(session.threadId) &&
     !showSettings &&
-    !showingGithub &&
     !showingUsage &&
     editingProject === undefined;
   const showingChanges =
@@ -324,12 +309,10 @@ export function App() {
     changes.length > 0 &&
     Boolean(session.threadId) &&
     !showSettings &&
-    !showingGithub &&
     !showingUsage &&
     editingProject === undefined;
   // Tabs sit over the thread; settings, usage and project editing cover them like everything else.
-  const showingThreadArea =
-    Boolean(project) && !showSettings && !showingGithub && !showingUsage && editingProject === undefined;
+  const showingThreadArea = Boolean(project) && !showSettings && !showingUsage && editingProject === undefined;
   const activeTool = toolTabs.find((t) => t.id === activeTabId);
   const showingTool = showingThreadArea && Boolean(activeTool);
   const activeArtifact = artifactTabs.tabs.find((t) => t.id === activeTabId);
@@ -339,7 +322,6 @@ export function App() {
   const showingProjectPage =
     editingProject !== undefined ||
     showSettings ||
-    showingGithub ||
     showingUsage ||
     showingConflicts ||
     showingContextPage ||
@@ -553,14 +535,6 @@ export function App() {
           <Titlebar
             settingsTab={showSettings ? settingsTab : null}
             projectTab={editingProject ? projectTab : null}
-            github={
-              showingGithub
-                ? github.selected
-                  ? `${github.selected.repo.split("/")[1]}#${github.selected.number}`
-                  : "Pull requests"
-                : null
-            }
-            onGithubHome={github.selected ? () => github.open(null) : undefined}
             projectSettings={editingProject ?? undefined}
             project={project}
             tabs={
@@ -601,12 +575,7 @@ export function App() {
             }
             showingUsage={showingUsage}
             cost={
-              !showSettings &&
-              !showingGithub &&
-              !showingUsage &&
-              !editingProject &&
-              session.pricing &&
-              transcript.steps.length > 0
+              !showSettings && !showingUsage && !editingProject && session.pricing && transcript.steps.length > 0
                 ? totalCost(transcript.steps, session.pricing)
                 : undefined
             }
@@ -621,21 +590,12 @@ export function App() {
         half has the card's edge shadow, clipped off on the side where they meet so the seam doesn't stack three lines. */}
         <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
           <AppRail
-            view={showSettings ? "settings" : showGithub ? "github" : "chat"}
+            view={showSettings ? "settings" : "chat"}
             onChat={() => {
               // Back to the conversation from any page shown over it.
               setShowSettings(false);
               setShowUsage(false);
-              setShowGithub(false);
               setEditor(undefined);
-            }}
-            onGithub={() => {
-              setShowSettings(false);
-              setShowUsage(false);
-              setEditor(undefined);
-              // Clicking it again from a pull request goes back to the list.
-              if (showingGithub) github.open(null);
-              setShowGithub(true);
             }}
             onSettings={openSettings}
           />
@@ -647,7 +607,6 @@ export function App() {
           >
             <Sidebar
               workspace={workspace}
-              githubView={showingGithub ? <GithubSidebar github={github} workspace={workspace} /> : null}
               creatingProject={editingProject === null}
               onNewProject={() => openProject(null)}
               onEditProject={openProject}
@@ -761,12 +720,6 @@ export function App() {
                         remove: async (id) => void setSettings(await window.rokura.removeModel(id)),
                       }}
                     />
-                  ) : showingGithub ? (
-                    github.selected ? (
-                      <PullPage pullRef={github.selected} treeSlot={github.treeSlot} />
-                    ) : (
-                      <PullListPage github={github} onOpen={github.open} />
-                    )
                   ) : showingUsage ? (
                     <UsagePage
                       entries={usage.entries}
