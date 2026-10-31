@@ -3,6 +3,7 @@ import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { CheckIcon, ComposeIcon, FolderIcon, PlusIcon, SettingsIcon } from "@/components/icons";
 import { ItemDetail, ItemIcon, ItemMain, ItemName, ItemRow, ItemText } from "@/components/item-row";
+import { Logo } from "@/components/logo";
 import { Mascot } from "@/components/mascot";
 import { Page, PageActions, PageBody, PageDescription, PageHeader, PageTitle } from "@/components/page";
 import { SettingsCard, SettingsGroup, SettingsGroupHead, SettingsGroupTitle } from "@/components/settings-group";
@@ -11,9 +12,9 @@ import { Button } from "@/components/ui/button";
 import { SourceIcon, sourceDetail } from "@/features/projects";
 
 const STEPS: { title: string; detail: string; icon: typeof FolderIcon }[] = [
-  { title: "Add folders", detail: "Choose the folders Rokura can read and edit.", icon: FolderIcon },
+  { title: "Add folders", detail: "Choose the folders Roku can read and edit.", icon: FolderIcon },
   { title: "Describe a task", detail: "Say what you want done, in plain language.", icon: ComposeIcon },
-  { title: "Review the changes", detail: "Look over what Rokura changed before you keep it.", icon: CheckIcon },
+  { title: "Review the changes", detail: "Look over what Roku changed before you keep it.", icon: CheckIcon },
 ];
 
 export function Welcome({ onCreateProject }: { onCreateProject: () => void }) {
@@ -21,9 +22,9 @@ export function Welcome({ onCreateProject }: { onCreateProject: () => void }) {
     <Page>
       <PageBody>
         <PageHeader>
-          <Mascot size={72} className="mb-2" />
+          <Logo size={80} animated className="mb-2" />
           <PageTitle>Start with a folder.</PageTitle>
-          <PageDescription>Rokura reads and edits code only inside the folders you give it.</PageDescription>
+          <PageDescription>Roku reads and edits code only inside the folders you give it.</PageDescription>
         </PageHeader>
 
         <SettingsGroup>
@@ -74,7 +75,7 @@ export function StartError({
       <div className="flex flex-col items-start gap-4">
         <Mascot size={72} expression="worried" />
         <span className="type-eyebrow uppercase text-muted-ink">Almost there</span>
-        <h1 className="max-w-[620px] type-display text-ink">Rokura can't start yet.</h1>
+        <h1 className="max-w-[620px] type-display text-ink">Roku can't start yet.</h1>
         <Alert variant="destructive" className="max-w-[560px]">
           <CircleAlertIcon />
           <AlertDescription>{error}</AlertDescription>
