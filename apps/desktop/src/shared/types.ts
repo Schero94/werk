@@ -267,6 +267,8 @@ export interface FileDiff {
   /** Lines added and removed between the two, as git counts them. */
   additions: number;
   deletions: number;
+  /** Set when other threads edited the file too: `modified` then holds only this thread's edits on top of HEAD. */
+  othersExcluded?: boolean;
 }
 
 /** A subagent's own transcript, as it saved it while it worked. */

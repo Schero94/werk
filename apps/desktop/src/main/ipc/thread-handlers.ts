@@ -17,10 +17,12 @@ import {
   type OtherThread,
   otherStaged,
   othersOnly,
+  ownFileText,
   plan,
   serially,
   sharedFiles,
   stageFiles,
+  textNumstat,
 } from "../thread-commit";
 import type { Handlers } from "./register";
 
@@ -247,10 +249,24 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     async getFileDiff(threadId, path) {
-      const file = locateFile(threadFolders(threadId), path);
+      const folders = threadFolders(threadId);
+      const file = locateFile(folders, path);
       if (!file) throw new Error(`${path} is outside the project's folders.`);
       const modified = existsSync(file.absolute) ? readFileSync(file.absolute, "utf8") : "";
       const original = await gitHead(file.root, file.absolute);
+      // When other threads edited the file too, show only this thread's part of it, if it can be told apart.
+      if (modified !== "") {
+        const own = ownFileText(
+          folders,
+          file.absolute,
+          original,
+          ctx.threads.peekEvents(threadId),
+          otherThreads(threadId),
+        );
+        if (own !== null && own !== modified) {
+          return { original, modified: own, ...(await textNumstat(original, own)), othersExcluded: true };
+        }
+      }
       return { original, modified, ...(await lineCounts(file.root, file.absolute, original, modified)) };
     },
 

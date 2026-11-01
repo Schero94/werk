@@ -88,7 +88,7 @@ export function TabStrip({
       </button>
       {subpage && (
         <>
-          <ChevronRightIcon size={12} className="mx-0.5 shrink-0 text-muted-soft" aria-hidden />
+          <ChevronRightIcon size={12} className="mx-1.5 shrink-0 text-muted-soft" aria-hidden />
           <Tab
             title={subpage.label}
             icon={subpage.icon}
@@ -115,7 +115,7 @@ export function TabStrip({
           <span className="truncate">{conflicts.count ? `Conflicts (${conflicts.count})` : "Finish merge"}</span>
         </button>
       )}
-      {artifacts.length > 0 && <ChevronRightIcon size={12} className="mx-0.5 shrink-0 text-muted-soft" aria-hidden />}
+      {artifacts.length > 0 && <ChevronRightIcon size={12} className="mx-1.5 shrink-0 text-muted-soft" aria-hidden />}
       <TabGroup
         label="Artifacts in this thread"
         items={artifacts.map((t) => ({
@@ -128,6 +128,10 @@ export function TabStrip({
         onSelect={onSelect}
         onClose={onClose}
       />
+      {/* With no artifacts, the terminals take the breadcrumb chevron after the conversation, like artifacts do. */}
+      {artifacts.length === 0 && tabs.length > 0 && (
+        <ChevronRightIcon size={12} className="mx-1.5 shrink-0 text-muted-soft" aria-hidden />
+      )}
       {artifacts.length > 0 && tabs.length > 0 && (
         <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-hairline-strong" />
       )}
@@ -158,7 +162,7 @@ export function TabStrip({
       )}
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={<button type="button" title="New tab" aria-label="New tab" className={cn(TAB, "px-1.5")} />}
+          render={<button type="button" title="New tab" aria-label="New tab" className={cn(TAB, "ml-1 px-1.5")} />}
         >
           <PlusIcon size={14} />
         </DropdownMenuTrigger>

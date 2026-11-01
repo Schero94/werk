@@ -78,7 +78,8 @@ export function Titlebar({
               title={project.sources.map(sourceDetail).join("\n")}
             >
               <ProjectGlyph icon={project.icon} size={14} />
-              <BreadcrumbText>{project.name}</BreadcrumbText>
+              {/* Muted like the inactive tabs beside it, darkening on hover with them. */}
+              <BreadcrumbText className="text-inherit">{project.name}</BreadcrumbText>
             </button>
             <BreadcrumbSeparator />
             {tabs}
@@ -121,5 +122,5 @@ function BreadcrumbCurrent({ className, ...props }: ComponentProps<"span">) {
 }
 
 function BreadcrumbSeparator() {
-  return <ChevronRightIcon size={12} className="text-muted-soft" />;
+  return <ChevronRightIcon size={12} className="mx-1 text-muted-soft" />;
 }

@@ -23,6 +23,9 @@ export interface GitActions {
   version: number;
 }
 
+/** Each thread's last known git state, so switching back shows it at once instead of the previous thread's. */
+const stateCache = new Map<string, GitState | null>();
+
 /** Whether the thread's changed files are committed and pushed, and the actions that get them there. */
 export function useGitState(
   threadId: string | null,
@@ -30,7 +33,19 @@ export function useGitState(
   running: boolean,
   warnShared: boolean,
 ): GitActions {
-  const [state, setState] = useState<GitState | null>(null);
+  const [entry, setEntry] = useState<{ threadId: string | null; state: GitState | null }>(() => ({
+    threadId,
+    state: (threadId && stateCache.get(threadId)) || null,
+  }));
+  // Until the new thread's state arrives, show what it was last time, never the thread before's.
+  const state = entry.threadId === threadId ? entry.state : (threadId && stateCache.get(threadId)) || null;
+  const setState = useCallback(
+    (s: GitState | null) => {
+      if (threadId) stateCache.set(threadId, s);
+      setEntry({ threadId, state: s });
+    },
+    [threadId],
+  );
   const [busy, setBusy] = useState<GitActions["busy"]>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
@@ -72,7 +87,7 @@ export function useGitState(
         setBusy(null);
       }
     },
-    [threadId, paths],
+    [threadId, paths, setState],
   );
 
   const sharedChanges = useCallback(async () => {
@@ -112,7 +127,7 @@ export function useGitState(
     } finally {
       setBusy(null);
     }
-  }, [threadId, paths]);
+  }, [threadId, paths, setState]);
 
   return { state, busy, error, warnShared, commit, sharedChanges, stageForAgent, push, version };
 }

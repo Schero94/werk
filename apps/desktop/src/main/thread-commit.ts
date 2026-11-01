@@ -152,6 +152,46 @@ export async function sharedFiles(
 }
 
 /**
+ * The file as it would be with only this thread's edits made to `head`, for showing the thread its own changes when
+ * other threads in the checkout edited the same file. Null when nobody else touched it, or when the thread's part
+ * can't be told apart (it wrote the whole file, or its edits no longer match), so the caller shows the file on disk.
+ */
+export function ownFileText(
+  folders: Folder[],
+  absolute: string,
+  head: string,
+  events: readonly CoreEvent[],
+  others: OtherThread[],
+): string | null {
+  const touched = others.some((t) => resolveEdits(folders, t.edits).has(absolute));
+  if (!touched) return null;
+  const edits = threadEdits(folders, events).get(absolute);
+  if (!edits?.length) return null;
+  return ownVersion(head, edits);
+}
+
+/** Lines added and removed between two texts, as git counts them. */
+export async function textNumstat(
+  original: string,
+  modified: string,
+): Promise<{ additions: number; deletions: number }> {
+  const dir = tmpdir();
+  const a = join(dir, `rokura-${randomUUID()}-a`);
+  const b = join(dir, `rokura-${randomUUID()}-b`);
+  writeFileSync(a, original);
+  writeFileSync(b, modified);
+  try {
+    // --no-index exits 1 when the files differ; git() then puts the output in the error's message.
+    const out = await git(dir, ["diff", "--no-index", "--numstat", a, b]).catch((err: Error) => err.message);
+    const [added, removed] = out.split("\t");
+    return { additions: Number(added) || 0, deletions: Number(removed) || 0 };
+  } finally {
+    rmSync(a, { force: true });
+    rmSync(b, { force: true });
+  }
+}
+
+/**
  * Of the thread's uncommitted paths, those holding none of its own changes any more: every edit it made is in HEAD,
  * and another thread edited the file, so what's left is theirs. Other threads are only read when a file qualifies.
  */
