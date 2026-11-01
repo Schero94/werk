@@ -194,10 +194,14 @@ export function stateOf(sections: readonly ContextSection[]): ContextState {
   );
 }
 
-/** Marks a user message as carrying the context as of `state`, alongside other marks (e.g. steering). */
+/**
+ * Marks a user message as carrying the context as of `state`, alongside other marks (e.g. steering); `full` when it
+ * told the whole context rather than a reminder of what changed.
+ */
 export function withContextState(
   message: ModelMessage,
   state: ContextState,
+  full = false,
 ): ModelMessage {
   const options = (message.providerOptions ?? {}) as Record<
     string,
@@ -206,8 +210,29 @@ export function withContextState(
 
   return {
     ...message,
-    providerOptions: {...options, rokura: {...options.rokura, context: state}},
+    providerOptions: {
+      ...options,
+      rokura: {
+        ...options.rokura,
+        context: state,
+        ...(full ? {contextFull: true} : {}),
+      },
+    },
   } as ModelMessage;
+}
+
+/** Whether `message` told the whole context. Messages saved before the mark existed are told by how they start. */
+export function toldFullContext(message: ModelMessage): boolean {
+  const rokura = (
+    message.providerOptions as {rokura?: Record<string, unknown>} | undefined
+  )?.rokura;
+
+  if (rokura?.contextFull === true) return true;
+  if (rokura?.context === undefined || typeof message.content === 'string')
+    return false;
+  const first = message.content[0];
+
+  return first?.type === 'text' && first.text.startsWith('<context>');
 }
 
 /** What the model was last told, from the newest message that told it; undefined when it was never told. */

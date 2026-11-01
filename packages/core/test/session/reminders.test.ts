@@ -123,6 +123,99 @@ test("the agent is warned once as the conversation nears the context window, and
   assert.match(notes[3]!, /takes 96%.*nearly full\. Wrap up now/);
 });
 
+test("files the user changes while the agent works are named with the next step's results; the agent's own writes aren't", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const git = (...args: string[]) => execFileSync('git', args, {cwd: dir});
+  git('init', '-q', '-b', 'main');
+  git(
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'init',
+  );
+
+  const write = (file: string) =>
+    stream([
+      {
+        type: 'tool-call',
+        toolCallId: file,
+        toolName: 'write_file',
+        input: JSON.stringify({path: file, content: 'mine'}),
+      },
+      {
+        type: 'finish',
+        usage: usage(10),
+        finishReason: {unified: 'tool-calls', raw: 'tool_use'},
+      },
+    ]);
+
+  const calls = [write('a.txt'), write('b.txt'), reply('Done.')];
+  let n = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      // The user saves a file while the model thinks about its second step.
+      if (n === 1) writeFileSync(path.join(dir, 'theirs.txt'), 'x');
+
+      return calls[n++]!;
+    },
+  });
+
+  const session = new Session({
+    model,
+    policy: 'yolo',
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    watchWorkspace: {intervalMs: 0},
+    onEvent: () => {},
+  });
+
+  await session.handle({type: 'session.message', text: 'go'});
+  const [first, second] = results(session.history);
+  assert.doesNotMatch(first!, /system_reminder/);
+  assert.match(
+    second!,
+    /<system_reminder>\nWhile you were working, these changed outside this conversation[^]*- theirs\.txt \(new\)/,
+  );
+
+  assert.doesNotMatch(second!.split('<system_reminder>')[1]!, /a\.txt|b\.txt/);
+});
+
+test('a session resumed from saved history remembers which warnings it gave', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const opts = {
+    contextWindow: 100_000,
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    onEvent: () => {},
+  };
+
+  const first = new Session({
+    ...opts,
+    model: new MockLanguageModelV4({
+      doStream: [listCall('a', 85_000), reply('Done.', 86_000)],
+    }),
+  });
+
+  await first.handle({type: 'session.message', text: 'go'});
+  assert.match(results(first.history).join(''), /takes 85%/);
+
+  // The same share again, after a restart: already said, so not said again.
+  const resumed = new Session({
+    ...opts,
+    history: [...first.history],
+    model: new MockLanguageModelV4({
+      doStream: [listCall('b', 87_000), reply('Done.', 88_000)],
+    }),
+  });
+
+  await resumed.handle({type: 'session.message', text: 'more'});
+  const later = results(resumed.history).slice(1).join('');
+  assert.doesNotMatch(later, /context window/);
+});
+
 test("files the user changed between turns are named at the start of the next one; the agent's own changes aren't", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
   const git = (...args: string[]) => execFileSync('git', args, {cwd: dir});

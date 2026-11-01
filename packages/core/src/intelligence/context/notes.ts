@@ -1,0 +1,216 @@
+import type {Observation} from '@rokura/protocol';
+import type {ModelMessage, ToolResultPart} from 'ai';
+
+import {OUTPUT} from '../../shared/constants.ts';
+import {renderNotes} from './context-block.ts';
+
+/**
+ * Notes are what the model is told once, when something happens (the workspace changed, the window is filling up),
+ * as opposed to the context's sections, which are facts kept up to date (see context-block.ts). Each kind of note is
+ * a source; a ledger asks the sources at a turn's start and between steps, and records what was told in the history,
+ * so a resumed session knows what's been said and doesn't say it again.
+ */
+
+/** When notes are given: at the start of a turn, on the user's message, or between steps, on the tool results. */
+export type NoteMoment = 'turn' | 'step';
+
+interface NoteCheck {
+  moment: NoteMoment;
+  /** The step that just ended, between steps. */
+  step?: number;
+  /** The key this source last told, in this thread; undefined when it never told anything. */
+  last?: string;
+}
+
+interface Note {
+  /** What was told, recorded for the next check's `last`; e.g. the threshold a warning was given for. */
+  key: string;
+  text: string;
+}
+
+export interface NoteSource {
+  /** Names the source in the history's record; keep it stable. */
+  id: string;
+  /** When it's asked. */
+  at: readonly NoteMoment[];
+  check(check: NoteCheck): Note | undefined | Promise<Note | undefined>;
+}
+
+/** The last key each source told, by source id. */
+export type Told = Record<string, string>;
+
+export class NoteLedger {
+  constructor(private readonly sources: readonly NoteSource[]) {}
+
+  /**
+   * The notes due at `moment`, in the sources' order, and what's been told once they are. `told` is the record as of
+   * now, from `toldIn`.
+   */
+  async collect(
+    moment: NoteMoment,
+    told: Told,
+    step?: number,
+  ): Promise<{notes: string[]; told: Told}> {
+    const due = this.sources.filter(s => s.at.includes(moment));
+    const notes = await Promise.all(
+      due.map(s =>
+        Promise.resolve(
+          s.check({
+            moment,
+            ...(step === undefined ? {} : {step}),
+            ...(s.id in told ? {last: told[s.id]} : {}),
+          }),
+        ).catch(() => undefined),
+      ),
+    );
+
+    const next = {...told};
+    const texts: string[] = [];
+
+    notes.forEach((note, i) => {
+      if (!note) return;
+      next[due[i]!.id] = note.key;
+      texts.push(note.text);
+    });
+
+    return {notes: texts, told: next};
+  }
+}
+
+type Options = Record<string, Record<string, unknown>>;
+
+/** The record of what's been told, from the newest message that carries one; empty when none does. */
+export function toldIn(messages: readonly ModelMessage[]): Told {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const told = (messages[i]!.providerOptions as Options | undefined)?.rokura
+      ?.told;
+
+    if (told && typeof told === 'object') return told as Told;
+  }
+
+  return {};
+}
+
+/** Marks `message` as carrying the record of what's been told. */
+export function withTold(message: ModelMessage, told: Told): ModelMessage {
+  const options = (message.providerOptions ?? {}) as Options;
+
+  return {
+    ...message,
+    providerOptions: {...options, rokura: {...options.rokura, told}},
+  } as ModelMessage;
+}
+
+/**
+ * Notes between steps ride on the step's results rather than in a message of their own, which would read as a new
+ * turn: added to the last result they can go with, a text output or a refusal's reason.
+ */
+export function appendToResults(
+  results: ToolResultPart[],
+  notes: readonly string[],
+): void {
+  if (!notes.length) return;
+  const text = renderNotes(notes);
+
+  for (let i = results.length - 1; i >= 0; i--) {
+    const part = results[i]!;
+    const out = part.output;
+
+    if (out.type === OUTPUT.text) {
+      results[i] = {
+        ...part,
+        output: {...out, value: `${out.value}\n\n${text}`},
+      };
+
+      return;
+    }
+
+    if (out.type === OUTPUT.executionDenied) {
+      results[i] = {
+        ...part,
+        output: {...out, reason: `${out.reason ?? ''}\n\n${text}`},
+      };
+
+      return;
+    }
+  }
+}
+
+/** Shares of the context window that warn the agent, highest first. */
+const CONTEXT_WARNINGS = [0.95, 0.8];
+
+/** A warning when the conversation takes most of the context window, once per threshold in a thread. */
+export function contextWindowNotes(
+  measure: () => {tokens: number; window: number | undefined},
+): NoteSource {
+  return {
+    id: 'context-window',
+    at: ['turn', 'step'],
+    check({last}) {
+      const {tokens, window} = measure();
+      if (!window || tokens <= 0) return undefined;
+      const share = tokens / window;
+      const threshold = CONTEXT_WARNINGS.find(t => share >= t);
+      if (threshold === undefined || threshold <= Number(last ?? 0))
+        return undefined;
+      const used = `${Math.round(share * 100)}% of the model's context window (${tokens} of ${window} tokens)`;
+
+      return {
+        key: String(threshold),
+        text:
+          threshold >= 0.95
+            ? `The conversation now takes ${used} and is nearly full. Wrap up now: finish the step you're on, then report what's done and what remains, and suggest continuing in a new thread.`
+            : `The conversation now takes ${used}. Keep what you read focused (search, read_file with offset and limit, no large outputs), and if a lot of work remains, tell the user it may be better to continue in a new thread.`,
+      };
+    },
+  };
+}
+
+/**
+ * After a resume, the observations stand in for the conversation they cover: given at the start of the view (see
+ * memory/view.ts) rather than as things happen, but in the same block and the same voice as the other notes.
+ * `changed` names the files the observations rely on that changed since they were written.
+ */
+export function memoryNotes(
+  {observations, currentTask, suggestedResponse}: Observation,
+  changed: readonly string[],
+  midTurn: boolean,
+): string[] {
+  return [
+    'The following observations block contains your memory of earlier parts of this current conversation. Everything recorded here (including file paths, ids and tool results) came from this conversation and is available for you to reuse.',
+    `<observations>\n${observations}\n</observations>`,
+    "When observations conflict, the newer one supersedes the older. What the user said is authoritative; what you only proposed isn't a fact unless the user adopted it; what you did (edited a file, ran a command) is a record of what happened. Call read_history to see a turn or tool result in full when you need details the observations left out.",
+    ...(currentTask ? [`<current-task>\n${currentTask}\n</current-task>`] : []),
+    ...(suggestedResponse
+      ? [`<suggested-response>\n${suggestedResponse}\n</suggested-response>`]
+      : []),
+    ...(changed.length
+      ? [
+          `These files changed since the observations were written; read them again before relying on what the observations say about them: ${changed.join(', ')}`,
+        ]
+      : []),
+    midTurn
+      ? "You were partway through the user's request below when these observations were written; they cover your work on it so far. Carry on from where they end, without redoing what's done. Don't mention memory, observations or missing messages."
+      : "Continue naturally with the conversation and respond to the latest message, which takes priority. Don't mention memory, observations or missing messages.",
+  ];
+}
+
+/** Model calls left in a turn when the agent is told to wrap up. */
+const STEPS_WARNING = 5;
+
+/** A warning when the turn is about to run out of model calls. */
+export function stepBudgetNotes(maxSteps: number): NoteSource {
+  return {
+    id: 'step-budget',
+    at: ['step'],
+    check({step = 0}) {
+      const left = maxSteps - (step + 1);
+      if (maxSteps < 10 || left !== STEPS_WARNING) return undefined;
+
+      return {
+        key: String(left),
+        text: `Only ${left} model calls are left in this turn. Wrap up: finish what you're doing and report what's done and what remains, so the user can continue.`,
+      };
+    },
+  };
+}

@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import type {WorkspaceView} from '../../execution/sandbox.ts';
+import type {NoteMoment, NoteSource} from './notes.ts';
 
 const GIT_TIMEOUT_MS = 3_000;
 /** Changed files tracked per folder; a tree with more is too busy to report file by file. */
@@ -15,12 +16,10 @@ interface FolderState {
 }
 
 /** The workspace's git state by folder; folders outside git are left out. */
-export type WorkspaceState = Map<string, FolderState>;
+type WorkspaceState = Map<string, FolderState>;
 
 /** The git state of each folder that's in a repository. Cheap enough to take at the end of every turn. */
-export async function workspaceState(
-  sandbox: WorkspaceView,
-): Promise<WorkspaceState> {
+async function workspaceState(sandbox: WorkspaceView): Promise<WorkspaceState> {
   const state: WorkspaceState = new Map();
   await Promise.all(
     sandbox.mounts.map(async m => {
@@ -32,14 +31,21 @@ export async function workspaceState(
   return state;
 }
 
+/** How a note of changes starts: between turns, or while the agent was waiting for the model. */
+const LEADS = {
+  turn: 'Since your last turn, these changed outside this conversation (the user or another program did it, not you). Read files again before relying on what you saw of them earlier:',
+  step: 'While you were working, these changed outside this conversation (the user or another program did it, not your tool calls). Read files again before relying on what you saw of them earlier:',
+};
+
 /**
- * What changed between two states, which the agent didn't do if it wasn't working in between: a note for the next
- * user message, or undefined when nothing did.
+ * What changed between two states, which the agent didn't do if none of its tools ran in between: a note, or
+ * undefined when nothing did.
  */
-export function describeChanges(
+function describeChanges(
   before: WorkspaceState,
   after: WorkspaceState,
   multi: boolean,
+  moment: NoteMoment,
 ): string | undefined {
   const lines: string[] = [];
   let changed = 0;
@@ -73,10 +79,85 @@ export function describeChanges(
     lines.push(`- … and ${changed - MAX_LISTED} more files`);
   if (lines.length === 0) return undefined;
 
-  return [
-    'Since your last turn, these changed outside this conversation (the user or another program did it, not you). Read files again before relying on what you saw of them earlier:',
-    ...lines,
-  ].join('\n');
+  return [LEADS[moment], ...lines].join('\n');
+}
+
+/** Least time between checks during a turn, so a busy tree isn't reported (or git run) on every step. */
+const STEP_INTERVAL_MS = 30_000;
+
+export interface WorkspaceWatch {
+  source: NoteSource;
+  /** When a turn ends: the next turn's start names what changed since. */
+  snapshot(): Promise<void>;
+  /**
+   * Before a step's tools run: what changed since the last step's tools finished, which only the user or another
+   * program can have done. Told with the step's results.
+   */
+  beforeTools(): Promise<void>;
+  /** After a step's tools ran: where the next step's check starts, when one is due. */
+  afterTools(): Promise<void>;
+}
+
+/**
+ * What changed in the workspace that the agent didn't do. It's only ever compared across a stretch where none of
+ * the agent's tools ran: between turns, and during a turn between one step's tools and the next's (at most every
+ * `intervalMs`).
+ */
+export function workspaceWatch(
+  sandbox: WorkspaceView,
+  {intervalMs = STEP_INTERVAL_MS}: {intervalMs?: number} = {},
+): WorkspaceWatch {
+  const multi = sandbox.mounts.length > 1;
+  const take = () => workspaceState(sandbox).catch(() => undefined);
+  /** As the last turn ended. */
+  let turnBase: WorkspaceState | undefined;
+  /** As the last step's tools finished; cleared once the next tools run without a new one. */
+  let stepBase: WorkspaceState | undefined;
+  let lastStepCheck = 0;
+  let pending: string | undefined;
+
+  return {
+    async snapshot() {
+      turnBase = await take();
+      stepBase = undefined;
+      pending = undefined;
+    },
+    async beforeTools() {
+      const base = stepBase;
+      stepBase = undefined;
+      if (!base) return;
+      const now = await take();
+      const text = now && describeChanges(base, now, multi, 'step');
+      if (text) pending = pending ? `${pending}\n${text}` : text;
+    },
+    async afterTools() {
+      if (Date.now() - lastStepCheck < intervalMs) return;
+      lastStepCheck = Date.now();
+      stepBase = await take();
+    },
+    source: {
+      id: 'workspace',
+      at: ['turn', 'step'],
+      async check({moment}) {
+        if (moment === 'step') {
+          const text = pending;
+          pending = undefined;
+
+          return text ? {key: String(Date.now()), text} : undefined;
+        }
+
+        const base = turnBase;
+        turnBase = undefined;
+        const now = await workspaceState(sandbox);
+        // The agent hasn't done anything yet this turn: where the first step's check starts.
+        stepBase = now;
+        lastStepCheck = Date.now();
+        const text = base && describeChanges(base, now, multi, 'turn');
+
+        return text ? {key: String(Date.now()), text} : undefined;
+      },
+    },
+  };
 }
 
 async function folderState(

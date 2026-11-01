@@ -32,7 +32,6 @@ import {
   buildContext,
   type ContextSection,
   renderContext,
-  renderNotes,
   renderReminder,
   stateOf,
   withContextState,
@@ -45,14 +44,20 @@ import {
   toolSizes,
 } from '../../intelligence/context/context-breakdown.ts';
 import {
+  appendToResults,
+  contextWindowNotes,
+  NoteLedger,
+  type NoteMoment,
+  type NoteSource,
+  stepBudgetNotes,
+  toldIn,
+  withTold,
+} from '../../intelligence/context/notes.ts';
+import {
   type AgentRole,
   buildSystemPrompt,
 } from '../../intelligence/context/system-prompt.ts';
-import {
-  describeChanges,
-  type WorkspaceState,
-  workspaceState,
-} from '../../intelligence/context/workspace-watch.ts';
+import {workspaceWatch} from '../../intelligence/context/workspace-watch.ts';
 import {
   changedFiles,
   hashFiles,
@@ -179,10 +184,11 @@ export interface SessionOptions {
   /** The model's context window in tokens, so the agent can be told when the conversation nears it. */
   contextWindow?: number;
   /**
-   * Tell the agent which files changed between its turns, which the user or another program did. On by default for
-   * sessions with extra tools (the main agent's), off for subagents.
+   * Tell the agent which files changed between its turns, and during a turn between its steps, which the user or
+   * another program did. On by default for sessions with extra tools (the main agent's), off for subagents.
+   * `intervalMs` is the least time between checks during a turn.
    */
-  watchWorkspace?: boolean;
+  watchWorkspace?: boolean | {intervalMs: number};
   /**
    * Observational memory: condense long threads while their prompt cache is warm, and resume from that after the cache
    * expires. On by default for sessions with extra tools (the main agent's), off for subagents.
@@ -258,10 +264,10 @@ export class Session {
   private measuredAt = 0;
   /** Characters of the tool definitions the model is sent. */
   private toolChars = 0;
-  /** The share of the context window the agent was last warned about. */
-  private contextWarned = 0;
-  /** The workspace's git state when the last turn ended, to tell what changed before the next one. */
-  private workspace: WorkspaceState | undefined;
+  /** What changed in the workspace between turns, when it's watched. */
+  private readonly watch: ReturnType<typeof workspaceWatch> | undefined;
+  /** The notes the agent is given as things happen; see context/notes.ts. */
+  private readonly notes: NoteLedger;
   /** When the last model call ended, which is when the provider's cache was last refreshed. */
   private lastCallAt: number | undefined;
   /** The observation being written, if any. */
@@ -277,6 +283,24 @@ export class Session {
     this.seq = firstSeq ?? 0;
     if (history) this.messages.push(...history);
     this.checkpointed = this.messages.length;
+    const watching = this.opts.watchWorkspace ?? Boolean(this.opts.loadTools);
+    this.watch = watching
+      ? workspaceWatch(
+          this.opts.sandbox,
+          typeof watching === 'object' ? watching : {},
+        )
+      : undefined;
+
+    const sources: NoteSource[] = [
+      ...(this.watch ? [this.watch.source] : []),
+      contextWindowNotes(() => ({
+        tokens: this.contextTokens,
+        window: this.opts.contextWindow,
+      })),
+      stepBudgetNotes(this.opts.maxSteps),
+    ];
+
+    this.notes = new NoteLedger(sources);
     // Resuming a turn that never finished: its calls without results were cut off mid-run.
     this.closeCalls(() => 'interrupted');
   }
@@ -453,7 +477,7 @@ export class Session {
       withdrawn?: boolean,
     ): Promise<TurnResult> => {
       // Before the turn reports finishing, which can start the next one right away.
-      await this.snapshotWorkspace();
+      await this.watch?.snapshot();
       const result: TurnResult = {
         status,
         text: lastAssistantText(this.messages.slice(turnStart)),
@@ -572,7 +596,9 @@ export class Session {
           return finish('completed');
         }
 
+        await this.watch?.beforeTools();
         await this.runTools(calls, abort.signal, usage, pending);
+        await this.watch?.afterTools();
         const order = new Map(calls.map((c, i) => [c.toolCallId, i]));
         pending.sort(
           (a, b) =>
@@ -581,9 +607,14 @@ export class Session {
 
         // Things the agent should know before its next call ride on this step's results, which keeps the history's
         // shape (a user message here would read as a new turn).
-        const notes = [...this.contextNotes(), ...this.stepNotes(step)];
-        if (notes.length) appendToResults(pending, renderNotes(notes));
-        this.messages.push({role: ROLE.tool, content: pending.splice(0)});
+        const {notes, told} = await this.collectNotes('step', step);
+        appendToResults(pending, notes);
+        const results: ModelMessage = {
+          role: ROLE.tool,
+          content: pending.splice(0),
+        };
+
+        this.messages.push(notes.length ? withTold(results, told) : results);
         this.checkpoint();
         await this.takeSteers();
       }
@@ -633,9 +664,9 @@ export class Session {
       ? undefined
       : announcedContext(this.messages.slice(0, index));
 
-    const notes = before
-      ? [...(await this.workspaceNotes()), ...this.contextNotes()]
-      : [];
+    // Asked either way, so sources can mark where the turn starts; the whole context says all there is to say.
+    const collected = await this.collectNotes('turn');
+    const {notes, told} = before ? collected : {notes: [], told: undefined};
 
     const sections = await buildContext(
       {
@@ -660,10 +691,14 @@ export class Session {
         ? [{type: PART.text, text: message.content}]
         : message.content;
 
-    this.messages[index] = withContextState(
+    const marked = withContextState(
       {...message, content: [{type: PART.text, text: block}, ...content]},
       stateOf(sections),
+      !before,
     );
+
+    this.messages[index] =
+      told && notes.length ? withTold(marked, told) : marked;
 
     this.checkpointed = Math.min(this.checkpointed, index);
     this.checkpoint();
@@ -671,43 +706,9 @@ export class Session {
     return sections;
   }
 
-  private get watching(): boolean {
-    return this.opts.watchWorkspace ?? Boolean(this.opts.loadTools);
-  }
-
-  private async snapshotWorkspace(): Promise<void> {
-    if (!this.watching) return;
-    this.workspace = await workspaceState(this.opts.sandbox).catch(
-      () => undefined,
-    );
-  }
-
-  /** What changed in the workspace since the last turn ended, while the agent wasn't working. */
-  private async workspaceNotes(): Promise<string[]> {
-    if (!this.watching || !this.workspace) return [];
-    const now = await workspaceState(this.opts.sandbox).catch(() => undefined);
-    const note =
-      now &&
-      describeChanges(this.workspace, now, this.opts.sandbox.mounts.length > 1);
-
-    return note ? [note] : [];
-  }
-
-  /** A warning when the conversation takes most of the context window, once per threshold. */
-  private contextNotes(): string[] {
-    const window = this.opts.contextWindow;
-    if (!window || this.contextTokens <= 0) return [];
-    const share = this.contextTokens / window;
-    const threshold = CONTEXT_WARNINGS.find(t => share >= t);
-    if (threshold === undefined || threshold <= this.contextWarned) return [];
-    this.contextWarned = threshold;
-    const used = `${Math.round(share * 100)}% of the model's context window (${this.contextTokens} of ${window} tokens)`;
-
-    return [
-      threshold >= 0.95
-        ? `The conversation now takes ${used} and is nearly full. Wrap up now: finish the step you're on, then report what's done and what remains, and suggest continuing in a new thread.`
-        : `The conversation now takes ${used}. Keep what you read focused (search, read_file with offset and limit, no large outputs), and if a lot of work remains, tell the user it may be better to continue in a new thread.`,
-    ];
+  /** The notes due at `moment`, against what the history says was already told. */
+  private collectNotes(moment: NoteMoment, step?: number) {
+    return this.notes.collect(moment, toldIn(this.messages), step);
   }
 
   /**
@@ -745,16 +746,6 @@ export class Session {
     const window = this.opts.contextWindow ?? 0;
 
     return `The conversation no longer fits this thread's context window: the next request needs about ${window + over} tokens, and the window is ${window}.`;
-  }
-
-  /** A warning when the turn is about to run out of model calls. */
-  private stepNotes(step: number): string[] {
-    const left = this.opts.maxSteps - (step + 1);
-    if (this.opts.maxSteps < 10 || left !== STEPS_WARNING) return [];
-
-    return [
-      `Only ${left} model calls are left in this turn. Wrap up: finish what you're doing and report what's done and what remains, so the user can continue.`,
-    ];
   }
 
   /** Adds the messages the user steered with to the conversation, between two steps. False when there were none. */
@@ -1556,41 +1547,9 @@ export class Session {
 /** Most Observer calls for one observation after a turn; see `observe`. */
 const MAX_OBSERVER_BATCHES = 5;
 
-/** Shares of the context window that warn the agent, highest first. */
-const CONTEXT_WARNINGS = [0.95, 0.8];
-
 /** Tokens in this many characters, roughly; errs high, so the window isn't overrun. */
 function tokens(chars: number): number {
   return Math.ceil(chars / 3.5);
-}
-
-/** Model calls left in a turn when the agent is told to wrap up. */
-const STEPS_WARNING = 5;
-
-/** Adds `text` to the last result it can go with: a text output, or a refusal's reason. */
-function appendToResults(results: ToolResultPart[], text: string): void {
-  for (let i = results.length - 1; i >= 0; i--) {
-    const part = results[i]!;
-    const out = part.output;
-
-    if (out.type === OUTPUT.text) {
-      results[i] = {
-        ...part,
-        output: {...out, value: `${out.value}\n\n${text}`},
-      };
-
-      return;
-    }
-
-    if (out.type === OUTPUT.executionDenied) {
-      results[i] = {
-        ...part,
-        output: {...out, reason: `${out.reason ?? ''}\n\n${text}`},
-      };
-
-      return;
-    }
-  }
 }
 
 function failure(message: string): ToolResult {

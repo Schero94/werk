@@ -5,7 +5,9 @@ import {
   announcedContext,
   renderNotes,
   renderState,
+  toldFullContext,
 } from '../context/context-block.ts';
+import {memoryNotes} from '../context/notes.ts';
 import {latestResume, marksOf, turnStarts} from './marks.ts';
 import type {Observation, Resume} from './types.ts';
 
@@ -54,14 +56,8 @@ function midTurnView(
   )
     return messages;
   const content = partsOf(request);
-  const first = content[0];
   // A request that tells the whole context itself needs no other copy of it.
-  const toldHere =
-    first?.type === PART.text &&
-    'text' in first &&
-    first.text.startsWith('<context>');
-
-  const state = toldHere
+  const state = toldFullContext(request)
     ? undefined
     : announcedContext(messages.slice(0, resume.from));
 
@@ -86,39 +82,13 @@ function partsOf(message: ModelMessage & {role: 'user'}) {
     : message.content;
 }
 
-/** The observations as the agent is given them, and how to use them; after Mastra's context prompt. */
+/** The observations as the agent is given them, in the same block as every other note. */
 function renderMemory(
   observation: Observation,
   resume: Resume,
   midTurn = false,
 ): string {
-  const {observations, currentTask, suggestedResponse} = observation;
-  const notes = [
-    'The following observations block contains your memory of earlier parts of this current conversation. Everything recorded here (including file paths, ids and tool results) came from this conversation and is available for you to reuse.',
-    `<observations>\n${observations}\n</observations>`,
-    "When observations conflict, the newer one supersedes the older. What the user said is authoritative; what you only proposed isn't a fact unless the user adopted it; what you did (edited a file, ran a command) is a record of what happened. Call read_history to see a turn or tool result in full when you need details the observations left out.",
-  ];
-
-  if (currentTask)
-    notes.push(`<current-task>\n${currentTask}\n</current-task>`);
-  if (suggestedResponse)
-    notes.push(
-      `<suggested-response>\n${suggestedResponse}\n</suggested-response>`,
-    );
-
-  if (resume.changed.length) {
-    notes.push(
-      `These files changed since the observations were written; read them again before relying on what the observations say about them: ${resume.changed.join(', ')}`,
-    );
-  }
-
-  notes.push(
-    midTurn
-      ? "You were partway through the user's request below when these observations were written; they cover your work on it so far. Carry on from where they end, without redoing what's done. Don't mention memory, observations or missing messages."
-      : "Continue naturally with the conversation and respond to the latest message, which takes priority. Don't mention memory, observations or missing messages.",
-  );
-
-  return renderNotes(notes);
+  return renderNotes(memoryNotes(observation, resume.changed, midTurn));
 }
 
 /**
