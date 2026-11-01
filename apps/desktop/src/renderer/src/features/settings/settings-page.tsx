@@ -8,7 +8,6 @@ import {
   PageTitle,
 } from '@/components/page';
 import {McpPanel} from '@/features/mcp';
-import {MemoryPanel} from '@/features/memory/memory-panel';
 import {SkillsPanel} from '@/features/skills';
 
 import {AgentTab, type Save} from './agent-tab';
@@ -56,7 +55,6 @@ export function SettingsPage({
         {tab === 'agent' && <AgentTab settings={settings} onSave={onSave} />}
         {tab === 'mcp' && <McpPanel projectId={null} />}
         {tab === 'skills' && <SkillsPanel projectId={null} />}
-        {tab === 'memory' && <MemoryPanel />}
       </PageBody>
     </Page>
   );

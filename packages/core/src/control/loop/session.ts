@@ -1464,8 +1464,10 @@ export class Session {
         });
       }
 
-      // Tools that run only what the user approved (Rokura settings changes) take the rule's approval as the user's.
-      if (gate && gate !== gated) runCtx.approved = gate.action;
+      // Tools that run only what the user approved (Rokura settings changes) take a rule's or the user's standing
+      // approval (e.g. memory's auto-approve setting) as the user's.
+      if (gate && (gate !== gated || gate.decision === 'allow'))
+        runCtx.approved = gate.action;
 
       if (gate?.decision === 'ask') {
         const decision = await this.requestApproval(gate, toolCallId);

@@ -153,6 +153,7 @@ export class AppContext {
             threadId,
             candidates,
             settings.rules,
+            settings.memoryAskFirst,
           ),
       },
       extraTools: async (projectId, threadId) => {
@@ -167,6 +168,7 @@ export class AppContext {
             ? memoryTools({
                 store: this.memory,
                 threadId,
+                askFirst: () => settings.memoryAskFirst,
                 ...projectMemoryScopes(store, projectId),
               })
             : undefined,

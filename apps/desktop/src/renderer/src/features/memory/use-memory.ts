@@ -1,0 +1,165 @@
+import {
+  type MemoryEntry,
+  type MemoryProposal,
+  type MemoryScope,
+  memoryScopeKey,
+} from '@rokura/protocol';
+import type {Project} from '@rokura/protocol/host-api/types';
+import {useCallback, useEffect, useMemo, useState} from 'react';
+
+import {ipcErrorMessage} from '@/lib/ipc-error';
+
+/** A place memory is kept: yours, or one project's (its repository when it has a remote, so clones share it). */
+export interface MemoryPlace {
+  key: string;
+  scope: MemoryScope;
+  /** "You", or the project's name. */
+  name: string;
+  /** The repository it's keyed on, when it is. */
+  remote?: string;
+  /** The project it's named after; absent for yours. */
+  project?: Project;
+}
+
+/** What the Memory page shows: what waits for approval, the open thread's notes, or one place's entries. */
+export type MemoryView = 'pending' | 'thread' | `scope:${string}`;
+
+export const placeView = (key: string): MemoryView => `scope:${key}`;
+
+/** Yours, then each project's, in sidebar order. Projects with memory off have none. */
+export function placesOf(projects: Project[]): MemoryPlace[] {
+  const out = new Map<string, MemoryPlace>([
+    ['user', {key: 'user', scope: {kind: 'user'}, name: 'You'}],
+  ]);
+
+  for (const p of projects) {
+    if (p.memoryOff) continue;
+    const remotes = [
+      ...new Set(
+        p.sources.flatMap(s => (s.repo?.remote ? [s.repo.remote] : [])),
+      ),
+    ];
+
+    const scopes: MemoryScope[] = remotes.length
+      ? remotes.map(remote => ({kind: 'repo', remote}))
+      : [{kind: 'project', projectId: p.id}];
+
+    for (const scope of scopes) {
+      const key = memoryScopeKey(scope);
+      if (out.has(key)) continue;
+      out.set(key, {
+        key,
+        scope,
+        name: remotes.length > 1 ? `${p.name} · ${repoName(scope)}` : p.name,
+        ...(scope.kind === 'repo' && {remote: scope.remote}),
+        project: p,
+      });
+    }
+  }
+
+  return [...out.values()];
+}
+
+/** "github.com/acme/web.git" → "acme/web". */
+export function repoName(scope: MemoryScope): string {
+  if (scope.kind !== 'repo') return '';
+
+  return scope.remote
+    .replace(/\.git$/, '')
+    .split(/[/:]/)
+    .slice(-2)
+    .join('/');
+}
+
+/**
+ * Everything the Memory page and its sidebar share: the places, how many active entries each holds, what waits for
+ * approval, and the open thread. Refreshes whenever memory, the workspace or the session changes.
+ */
+export function useMemory() {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [counts, setCounts] = useState<Map<string, number>>(new Map());
+  const [pending, setPending] = useState<MemoryProposal[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [session, setSession] = useState<{
+    projectId: string | null;
+    threadId: string | null;
+  }>({projectId: null, threadId: null});
+
+  useEffect(() => {
+    void window.rokura.getWorkspace().then(w => setProjects(w.projects));
+    void window.rokura.getSession().then(setSession);
+    const offWorkspace = window.rokura.onWorkspaceChanged(w =>
+      setProjects(w.projects),
+    );
+
+    const offSession = window.rokura.onSessionChanged(setSession);
+
+    return () => {
+      offWorkspace();
+      offSession();
+    };
+  }, []);
+
+  const places = useMemo(() => placesOf(projects), [projects]);
+
+  const refresh = useCallback(async () => {
+    try {
+      const entries = await findAll(places.map(p => p.scope));
+      const next = new Map<string, number>();
+
+      for (const e of entries) {
+        const key = memoryScopeKey(e.scope);
+        next.set(key, (next.get(key) ?? 0) + 1);
+      }
+
+      setCounts(next);
+      setPending(await window.rokura.memoryProposals());
+      setError(null);
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+    }
+  }, [places]);
+
+  useEffect(() => {
+    void refresh();
+
+    return window.rokura.onMemoryChanged(() => void refresh());
+  }, [refresh]);
+
+  const threadProject = projects.find(p => p.id === session.projectId);
+
+  return {
+    projects,
+    places,
+    counts,
+    pending,
+    error,
+    threadId: threadProject?.memoryOff ? null : session.threadId,
+    threadProject,
+  };
+}
+
+export type MemoryData = ReturnType<typeof useMemory>;
+
+/** The host takes 10 scopes per query, so ask in batches. */
+export async function findAll(
+  scopes: MemoryScope[],
+  options: {text?: string; all?: boolean} = {},
+): Promise<MemoryEntry[]> {
+  const batches: MemoryScope[][] = [];
+  for (let i = 0; i < scopes.length; i += 10)
+    batches.push(scopes.slice(i, i + 10));
+
+  const found = await Promise.all(
+    batches.map(b =>
+      window.rokura.memoryFind({
+        scopes: b,
+        ...(options.text?.trim() && {text: options.text.trim()}),
+        all: options.all ?? false,
+        limit: 500,
+      }),
+    ),
+  );
+
+  return found.flat();
+}

@@ -39,6 +39,7 @@ export const SettingsUpdate = z.strictObject({
   subagentModelId: Id.nullable().optional(),
   observerModelId: Id.nullable().optional(),
   pushSnapshots: z.boolean().optional(),
+  memoryAskFirst: z.boolean().optional(),
   turnHistoryMB: z.number().int().min(0).max(1000).optional(),
   /** Empty or null clears the saved value. */
   daytonaApiKey: text(4096).nullable().optional(),

@@ -1,19 +1,21 @@
 import {BotIcon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
-import {SettingsIcon} from '@/components/icons';
+import {BrainIcon, SettingsIcon} from '@/components/icons';
 import {cn} from '@/lib/utils';
 
-export type RailView = 'chat' | 'settings';
+export type RailView = 'chat' | 'memory' | 'settings';
 
 /** The narrow column of app sections left of the sidebar. It stays when the sidebar is hidden. */
 export function AppRail({
   view,
   onChat,
+  onMemory,
   onSettings,
 }: {
   view: RailView;
   onChat: () => void;
+  onMemory: () => void;
   onSettings: () => void;
 }) {
   return (
@@ -28,6 +30,12 @@ export function AppRail({
         onClick={onChat}
         label="Chat"
         icon={<BotIcon size={17} />}
+      />
+      <RailButton
+        active={view === 'memory'}
+        onClick={onMemory}
+        label="Memory"
+        icon={<BrainIcon size={17} />}
       />
       <RailButton
         active={view === 'settings'}

@@ -72,6 +72,8 @@ interface StoredSettings {
   observerModelId?: string | null;
   /** Push thread snapshots to origin; off when absent. */
   pushSnapshots?: boolean;
+  /** Memory changes wait for the user's approval; saved at once when absent. */
+  memoryAskFirst?: boolean;
   /** MB of per-turn changes kept per thread; 50 when absent. */
   turnHistoryMB?: number;
   /** Daytona's API key and the git token its sandboxes use, encrypted like API keys. */
@@ -198,6 +200,10 @@ export class SettingsStore {
     return this.data.pushSnapshots ?? false;
   }
 
+  get memoryAskFirst(): boolean {
+    return this.data.memoryAskFirst ?? false;
+  }
+
   get turnHistoryBytes(): number {
     return (this.data.turnHistoryMB ?? 50) * 1024 * 1024;
   }
@@ -302,6 +308,8 @@ export class SettingsStore {
     if (u.network !== undefined) this.data.network = u.network;
     if (u.pushSnapshots !== undefined)
       this.data.pushSnapshots = u.pushSnapshots;
+    if (u.memoryAskFirst !== undefined)
+      this.data.memoryAskFirst = u.memoryAskFirst;
     if (u.turnHistoryMB !== undefined)
       this.data.turnHistoryMB = u.turnHistoryMB;
 
@@ -631,6 +639,7 @@ export class SettingsStore {
       subagentModelId: this.subagentModel?.id ?? null,
       observerModelId: this.observerModel?.id ?? null,
       pushSnapshots: this.pushSnapshots,
+      memoryAskFirst: this.memoryAskFirst,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
       daytona: {
         hasApiKey: Boolean(this.decrypt(this.data.daytona?.apiKey)),

@@ -3,7 +3,7 @@ import {ChartColumnIcon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
 import {CostTag} from '@/components/cost-tag';
-import {ChevronRightIcon, SettingsIcon} from '@/components/icons';
+import {BrainIcon, ChevronRightIcon, SettingsIcon} from '@/components/icons';
 import {
   PROJECT_TABS,
   ProjectGlyph,
@@ -23,6 +23,7 @@ export function Titlebar({
   project,
   tabs,
   showingUsage = false,
+  memory,
   cost,
   onShowCost,
   onNewThread,
@@ -38,6 +39,8 @@ export function Titlebar({
   tabs: ReactNode;
   /** The usage page is open; the breadcrumb names it instead of the thread. */
   showingUsage?: boolean;
+  /** The Memory page is open, at this section; the breadcrumb names it. */
+  memory?: string | null;
   /** What the thread has cost so far in USD; hidden when absent. */
   cost?: number;
   /** Opens the cost breakdown, from the thread cost. */
@@ -47,7 +50,16 @@ export function Titlebar({
 }) {
   return (
     <div className="flex min-w-0 flex-1 items-center gap-0.5">
-      {showingUsage ? (
+      {memory ? (
+        <Breadcrumb>
+          <span className={BREADCRUMB_ITEM}>
+            <BrainIcon size={14} />
+            <BreadcrumbText>Memory</BreadcrumbText>
+          </span>
+          <BreadcrumbSeparator />
+          <BreadcrumbCurrent>{memory}</BreadcrumbCurrent>
+        </Breadcrumb>
+      ) : showingUsage ? (
         <Breadcrumb>
           <span className={BREADCRUMB_ITEM}>
             <ChartColumnIcon size={14} />

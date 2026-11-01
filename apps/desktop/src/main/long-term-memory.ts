@@ -62,7 +62,8 @@ export async function longTermForObserver(
 }
 
 /**
- * The Observer's durable facts become pending proposals for the Memory view; nothing is saved without the user.
+ * The Observer's durable facts become proposals, saved at once unless the user asked to approve memory first
+ * (then they wait in the Memory view, or a saved rule approves them).
  * Skips facts memory or the pending list already has word for word. Never throws: memory is a side effect.
  */
 export async function proposeDurable(
@@ -72,6 +73,7 @@ export async function proposeDurable(
   candidates: readonly DurableCandidate[],
   /** Saved permission rules: a memory rule the user chose ("don't ask again") approves the suggestion at once. */
   rules: readonly PermissionRule[] = [],
+  askFirst = false,
 ): Promise<void> {
   if (!candidates.length) return;
   const norm = (s: string) => s.toLowerCase().replace(/\W+/g, ' ').trim();
@@ -114,12 +116,21 @@ export async function proposeDurable(
 
       const allowed =
         proposal &&
-        checkRules(rules, {
-          kind: 'app',
-          proposal: {domain: 'memory', scope, change, origin: 'agent', reason},
-        }) === 'allow';
+        (!askFirst ||
+          checkRules(rules, {
+            kind: 'app',
+            proposal: {
+              domain: 'memory',
+              scope,
+              change,
+              origin: 'agent',
+              reason,
+            },
+          }) === 'allow');
 
-      if (allowed) await memory.approve(proposal.id, 'user'); // by the user's saved rule.catch(() => undefined);
+      // By the user's setting or saved rule.
+      if (allowed)
+        await memory.approve(proposal.id, 'user').catch(() => undefined);
     }
   } catch (error) {
     console.warn('[memory] could not propose durable facts:', error);

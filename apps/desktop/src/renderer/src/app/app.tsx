@@ -55,6 +55,12 @@ import {
 } from '@/features/context-meter';
 import {NewThread, StartError, Welcome} from '@/features/home';
 import {McpIconsContext, useMcpIcons} from '@/features/mcp';
+import {
+  MemoryNav,
+  MemoryPage,
+  type MemoryView,
+  useMemory,
+} from '@/features/memory';
 import {Onboarding} from '@/features/onboarding';
 import {ProjectPage, type ProjectTabId} from '@/features/projects';
 import {SettingsPage, type SettingsTabId} from '@/features/settings';
@@ -100,6 +106,9 @@ export function App() {
   const [onboarding, setOnboarding] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('models');
+  // Memory is a rail page like settings: `showSettings` says one is open, this says which.
+  const [railPage, setRailPage] = useState<'settings' | 'memory'>('settings');
+  const [memoryView, setMemoryView] = useState<MemoryView>('scope:user');
   const [editor, setEditor] = useProjectEditor();
   const [contextOpen, setContextOpen] = useState(false);
   const [pageRef, pageFade] = useScrollFade<HTMLElement>();
@@ -194,6 +203,7 @@ export function App() {
   const drop = useFileDrop(attachments.add);
   const mcpIcons = useMcpIcons(session?.projectId ?? undefined);
   const usage = useUsage(workspace);
+  const memory = useMemory();
   const contextThread =
     showContext && !showSettings && !showUsage && editor === undefined
       ? (session?.threadId ?? null)
@@ -433,8 +443,27 @@ export function App() {
   // Settings overlays the current view, so closing it returns to where the user was.
   const openSettings = () => {
     setShowUsage(false);
+    setRailPage('settings');
     setShowSettings(true);
   };
+
+  // Opens on what needs the user, if anything does.
+  const openMemory = () => {
+    setShowUsage(false);
+    if (railPage !== 'memory' || !showSettings)
+      setMemoryView(memory.pending.length ? 'pending' : memoryView);
+    setRailPage('memory');
+    setShowSettings(true);
+  };
+
+  const showingMemory = showSettings && railPage === 'memory';
+  const memoryLabel =
+    memoryView === 'pending'
+      ? 'Waiting for you'
+      : memoryView === 'thread'
+        ? 'This thread'
+        : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
+          'You');
 
   // Tests and saves a replacement key in place; only once it works is the user's last message sent again.
   const threadModel = settings?.models.find(m => m.id === session.modelId);
@@ -710,7 +739,8 @@ export function App() {
           onNewThread={project ? newThread : undefined}
         >
           <Titlebar
-            settingsTab={showSettings ? settingsTab : null}
+            settingsTab={showSettings && !showingMemory ? settingsTab : null}
+            memory={showingMemory ? memoryLabel : null}
             projectTab={editingProject ? projectTab : null}
             projectSettings={editingProject ?? undefined}
             project={project}
@@ -802,13 +832,14 @@ export function App() {
         half has the card's edge shadow, clipped off on the side where they meet so the seam doesn't stack three lines. */}
         <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
           <AppRail
-            view={showSettings ? 'settings' : 'chat'}
+            view={showSettings ? railPage : 'chat'}
             onChat={() => {
               // Back to the conversation from any page shown over it.
               setShowSettings(false);
               setShowUsage(false);
               setEditor(undefined);
             }}
+            onMemory={openMemory}
             onSettings={openSettings}
           />
           {/* Stays mounted so it can slide; inert keeps the hidden sidebar out of tab order. The shell animates its
@@ -822,8 +853,17 @@ export function App() {
               creatingProject={editingProject === null}
               onNewProject={() => openProject(null)}
               onEditProject={openProject}
-              settingsTab={showSettings ? settingsTab : null}
+              settingsTab={showSettings && !showingMemory ? settingsTab : null}
               onSettingsTab={setSettingsTab}
+              memoryNav={
+                showingMemory ? (
+                  <MemoryNav
+                    data={memory}
+                    view={memoryView}
+                    onView={setMemoryView}
+                  />
+                ) : null
+              }
               onCloseSettings={() => setShowSettings(false)}
               projectTab={editingProject ? projectTab : null}
               projectName={editingProject?.name ?? ''}
@@ -927,7 +967,21 @@ export function App() {
                   style={pageFade}
                   className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
                 >
-                  {showSettings ? (
+                  {showingMemory ? (
+                    <MemoryPage
+                      data={memory}
+                      view={memoryView}
+                      onView={setMemoryView}
+                      settings={settings}
+                      onSave={async update => {
+                        setSettings(await window.rokura.updateSettings(update));
+                      }}
+                      onOpenThread={id => {
+                        setShowSettings(false);
+                        void window.rokura.openThread(id);
+                      }}
+                    />
+                  ) : showSettings ? (
                     <SettingsPage
                       settings={settings}
                       tab={settingsTab}
