@@ -1,7 +1,7 @@
 import type { Attachment } from "@rokura/protocol";
 import { attachmentUrl } from "@shared/preview";
 import type { ModelPricing } from "@shared/types";
-import { CircleAlertIcon, GaugeIcon, SquareIcon } from "lucide-react";
+import { CircleAlertIcon, CircleCheckIcon, GaugeIcon, SquareIcon } from "lucide-react";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AttachmentChip } from "@/components/attachment-chip";
 import { CostTag } from "@/components/cost-tag";
@@ -307,9 +307,11 @@ function GroupedItemBody({ item, pricing, onShowCost, onAnswer }: GroupedItemPro
       return <AgentsCard calls={item.calls} pricing={pricing} />;
     case "user": {
       if (item.intent?.kind === "resume") {
+        // After an interruption the card above already says it continued.
+        if (item.intent.after !== "context-full") return null;
         return (
           <div className="flex items-center gap-1.5 self-end px-1.5 py-[3px] type-small text-muted-soft">
-            {item.intent.after === "context-full" ? "Continued where it stopped" : "Continued after the interruption"}
+            Continued where it stopped
           </div>
         );
       }
@@ -352,7 +354,7 @@ function GroupedItemBody({ item, pricing, onShowCost, onAnswer }: GroupedItemPro
     case "memory":
       return <MemoryDivider item={item} />;
     case "notice":
-      if (item.resumable) return <ResumeNotice text={item.text} />;
+      if (item.resumable || item.resumed) return <ResumeNotice resumed={!!item.resumed} />;
       if (item.authFailed)
         return <KeyErrorCard text={item.text} offer={item.authFailed.offer} resolved={item.authFailed.resolved} />;
       if (item.contextFull) return <ContextFullNotice text={item.text} offer={item.contextFull.offer} />;
@@ -423,20 +425,48 @@ function WorkedGroup({
   );
 }
 
-/** An interrupted turn, with a button to pick it up where it stopped. */
-function ResumeNotice({ text }: { text: string }) {
-  const onResume = useContext(ResumeContext);
+/**
+ * An interrupted turn is an error, shown like the API key error card: alert icon and red Error pill, and an inset panel
+ * saying what was kept, with the one action, Continue, beside it as the primary button. Once continued, it turns into
+ * the resolved state, like a verified key: check icon, green pill, and no button.
+ */
+function ResumeNotice({ resumed }: { resumed: boolean }) {
+  const context = useContext(ResumeContext);
+  const onResume = resumed ? undefined : context;
   return (
-    <Alert>
-      <AlertDescription className="flex flex-wrap items-center gap-3">
-        <span className="min-w-0 flex-1">{text}</span>
+    <div
+      role={resumed ? "status" : "alert"}
+      className="max-w-[480px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card"
+    >
+      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
+        {resumed ? (
+          <CircleCheckIcon size={14} className="shrink-0 text-muted-ink" />
+        ) : (
+          <CircleAlertIcon size={14} className="shrink-0 text-muted-ink" />
+        )}
+        <span className="min-w-0 type-small font-medium text-ink">{resumed ? "Turn resumed" : "Turn interrupted"}</span>
+        <span
+          className={cn(
+            "ml-auto inline-flex h-5 shrink-0 items-center rounded-full px-2 type-caption",
+            resumed ? "bg-[#a7e3b9] text-[#14532d]" : "bg-[#f9a8b4] text-[#7f1d2d]",
+          )}
+        >
+          {resumed ? "Continued" : "Error"}
+        </span>
+      </div>
+      <div className="mx-2 mb-2 flex items-center gap-3 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
+        <p className="min-w-0 flex-1 type-small text-pretty text-muted-ink">
+          {resumed
+            ? "Roku closed mid-turn. The agent continued from the last finished step."
+            : `Roku closed mid-turn. Work up to the last finished step is saved${onResume ? ", and Continue picks up from there." : "."}`}
+        </p>
         {onResume && (
-          <Button size="sm" onClick={onResume}>
+          <Button size="sm" onClick={onResume} className="shrink-0">
             Continue
           </Button>
         )}
-      </AlertDescription>
-    </Alert>
+      </div>
+    </div>
   );
 }
 

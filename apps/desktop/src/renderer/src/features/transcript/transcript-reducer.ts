@@ -68,6 +68,8 @@ export type Item =
       text: string;
       /** Offers to continue the interrupted turn; only on the latest turn, while nothing came after it. */
       resumable?: boolean;
+      /** The interrupted turn was picked up with Continue; derived from events, so it survives reloads. */
+      resumed?: boolean;
       /**
        * The turn stopped because the conversation outgrew the context window. `offer` while it can still be continued
        * from observations: only on the latest turn, while nothing came after it.
@@ -184,6 +186,9 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
                 ? {
                     ...item,
                     resumable: false,
+                    ...(item.resumable &&
+                      e.intent?.kind === "resume" &&
+                      e.intent.after !== "context-full" && { resumed: true }),
                     ...(item.contextFull && { contextFull: { offer: false } }),
                     ...(item.authFailed && { authFailed: { ...item.authFailed, offer: false } }),
                   }
@@ -396,7 +401,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           kind: "notice",
           id: localId(),
           tone: "info",
-          text: "Interrupted: Rokura closed while the agent was working. Its work up to the last finished step was saved.",
+          text: "Interrupted: Roku closed while the agent was working. Its work up to the last finished step was saved.",
           resumable: true,
         });
       }

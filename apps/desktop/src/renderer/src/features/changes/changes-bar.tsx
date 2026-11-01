@@ -3,18 +3,23 @@ import {
   ArrowUpIcon,
   CheckIcon,
   ChevronRightIcon,
+  ClockIcon,
   FileDiffIcon,
   GitCommitHorizontalIcon,
   LoaderIcon,
   SparklesIcon,
+  XIcon,
 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { TAB_ACTION as ACTION, ComposerTab, TAB_ACTION_PRIMARY } from "@/components/composer-tab";
 import { cn } from "@/lib/utils";
 import { CommitWarning, useCommitFlow } from "./commit-flow";
 import type { FileChange } from "./file-changes";
 import { type LoadedDiff, totalStats } from "./use-file-diffs";
 import type { GitActions } from "./use-git-state";
+
+/** A commit asked for while the agent was working, waiting for its run to finish. */
+type Queued = { kind: "commit"; message: string } | { kind: "agent" };
 
 /**
  * A strip above the composer summing up the thread's file changes; opens the diff view, commits the changed
@@ -40,15 +45,35 @@ export function ChangesBar({
   const [message, setMessage] = useState<string | null>(null);
   const flow = useCommitFlow(git, onAskAgent, () => setMessage(null));
   const { state, busy } = git;
+  // A commit asked for while the agent works waits for its run to finish, since its files may still change.
+  const [queued, setQueued] = useState<Queued | null>(null);
+  const uncommitted = state?.uncommitted ?? 0;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once when the run ends; `flow` is rebuilt every render
+  useEffect(() => {
+    if (running || !queued) return;
+    setQueued(null);
+    // The agent may have committed everything itself by then; nothing's left to do.
+    if (uncommitted === 0) return;
+    void (queued.kind === "agent" ? flow.agentCommit() : flow.commit(queued.message));
+  }, [running, queued]);
+
   const canPush = state !== null && state.unpushed > 0 && state.canPush;
   if (changes.length === 0 && !canPush) return null;
   const { additions, deletions } = totalStats(changes, diffs);
-  const canCommit = state !== null && state.uncommitted > 0 && !running;
+  const canCommit = state !== null && state.uncommitted > 0 && !queued;
 
+  const queue = (q: Queued) => {
+    setQueued(q);
+    setMessage(null);
+  };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (message?.trim()) await flow.commit(message.trim());
+    const text = message?.trim();
+    if (!text) return;
+    if (running) queue({ kind: "commit", message: text });
+    else await flow.commit(text);
   };
+  const files = `${uncommitted} ${uncommitted === 1 ? "file" : "files"}`;
 
   return (
     <ComposerTab>
@@ -97,7 +122,27 @@ export function ChangesBar({
         )}
       </div>
 
-      {flow.warning && canCommit ? (
+      {queued && (
+        // Laid out like a queued message's row, so it reads as waiting its turn.
+        <div className="flex items-center gap-1.5 border-t border-hairline py-1 pr-2 pl-4">
+          <ClockIcon size={12} className="shrink-0 text-muted-ink" />
+          <span className="min-w-0 flex-1 truncate py-1" title={queued.kind === "commit" ? queued.message : undefined}>
+            {queued.kind === "agent" ? "Agent commit" : <>Commit “{queued.message}”</>}
+            <span className="text-muted-ink"> · {running ? "after the agent finishes" : "starting…"}</span>
+          </span>
+          <button
+            type="button"
+            className={cn(ACTION, "px-1")}
+            title="Cancel the queued commit"
+            aria-label="Cancel the queued commit"
+            onClick={() => setQueued(null)}
+          >
+            <XIcon size={12} />
+          </button>
+        </div>
+      )}
+
+      {flow.warning && canCommit && !running ? (
         <CommitWarning flow={flow} busy={busy !== null} className="border-t border-hairline" />
       ) : (
         message !== null &&
@@ -120,19 +165,29 @@ export function ChangesBar({
               type="button"
               className={ACTION}
               disabled={busy !== null}
-              title="Stage the changes and ask the agent to commit them, writing the message itself"
-              onClick={() => void flow.agentCommit()}
+              title={
+                running
+                  ? "Once the agent finishes this run, stage the changes and ask it to commit them"
+                  : "Stage the changes and ask the agent to commit them, writing the message itself"
+              }
+              onClick={() => (running ? queue({ kind: "agent" }) : void flow.agentCommit())}
             >
               {busy === "agent" ? <LoaderIcon size={12} className="animate-spin" /> : <SparklesIcon size={12} />}
-              Agent commit {state.uncommitted} {state.uncommitted === 1 ? "file" : "files"}
+              Agent commit {files}
             </button>
             <button
               type="submit"
               disabled={!message.trim() || busy !== null}
               className={cn(ACTION, "bg-ink text-surface hover:bg-ink/85 hover:text-surface")}
             >
-              {busy === "commit" ? <LoaderIcon size={12} className="animate-spin" /> : <CheckIcon size={12} />}
-              Commit {state.uncommitted} {state.uncommitted === 1 ? "file" : "files"}
+              {busy === "commit" ? (
+                <LoaderIcon size={12} className="animate-spin" />
+              ) : running ? (
+                <ClockIcon size={12} />
+              ) : (
+                <CheckIcon size={12} />
+              )}
+              {running ? `Commit ${files} when done` : `Commit ${files}`}
             </button>
           </form>
         )
