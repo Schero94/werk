@@ -51,7 +51,7 @@ export function TabStrip({
 }: {
   threadTitle: string;
   /** A page of the conversation that's open, e.g. Context; clicking the conversation's tab leaves it. */
-  subpage: { label: string; close: () => void } | null;
+  subpage: { label: string; icon: ReactNode; close: () => void } | null;
   /** The checkout is mid-merge or has conflicts, and the page to resolve them isn't open: a tab that opens it. */
   conflicts?: { count: number; open: () => void } | null;
   /** The thread's artifacts open in tabs. */
@@ -68,26 +68,36 @@ export function TabStrip({
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const threadActive = activeId === null;
+  const conversationActive = threadActive && !subpage;
 
   return (
     <div role="tablist" className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
       <button
         type="button"
         role="tab"
-        aria-selected={threadActive}
+        aria-selected={conversationActive}
         title={threadTitle}
-        className={cn(TAB, threadActive && ACTIVE)}
-        onClick={() => (threadActive && subpage ? subpage.close() : onSelect(null))}
+        className={cn(TAB, conversationActive && ACTIVE)}
+        onClick={() => {
+          subpage?.close();
+          onSelect(null);
+        }}
       >
         <BotIcon size={14} className="shrink-0" />
         <span className="truncate">{threadTitle}</span>
-        {threadActive && subpage && (
-          <>
-            <ChevronRightIcon size={12} className="shrink-0 text-muted-soft" />
-            <span className="shrink-0">{subpage.label}</span>
-          </>
-        )}
       </button>
+      {subpage && (
+        <>
+          <ChevronRightIcon size={12} className="mx-0.5 shrink-0 text-muted-soft" aria-hidden />
+          <Tab
+            title={subpage.label}
+            icon={subpage.icon}
+            active={threadActive}
+            onSelect={() => onSelect(null)}
+            onClose={subpage.close}
+          />
+        </>
+      )}
       {conflicts && (
         <button
           type="button"
@@ -221,11 +231,10 @@ function TabGroup({
               type="button"
               title={label}
               aria-label={`${label}: ${items.length} open`}
-              className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 text-muted-ink hover:bg-floor-hover hover:text-ink"
+              className="-ml-1 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-floor-hover hover:text-ink"
             />
           }
         >
-          <span className="type-caption tabular-nums">{items.length}</span>
           <ChevronDownIcon size={12} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" sideOffset={6} className="min-w-56">
@@ -274,6 +283,7 @@ function TabGroup({
       onSelect={() => onSelect(front.id)}
       onRename={onRename && (() => onRename(front.id))}
       onClose={() => onClose(front.id)}
+      count={items.length > 1 ? items.length : undefined}
       menu={menu}
     />
   );
@@ -289,6 +299,7 @@ function Tab({
   onSelect,
   onRename,
   onClose,
+  count,
   menu,
 }: {
   title: string;
@@ -301,6 +312,8 @@ function Tab({
   /** Absent: the tab can't be renamed. */
   onRename?: () => void;
   onClose: () => void;
+  /** How many tabs the group holds, shown as a badge on the icon. */
+  count?: number;
   /** The group's switcher, after the close button. */
   menu?: ReactNode;
 }) {
@@ -317,15 +330,22 @@ function Tab({
       }}
       onDoubleClick={onRename}
     >
-      {icon}
-      <span className={cn("truncate", ended && "text-muted-soft line-through")}>{title}</span>
+      <span className="relative inline-flex shrink-0">
+        {icon}
+        {count && (
+          <span className="absolute -top-1.5 -right-2 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-muted-ink px-1 text-[9px] leading-none font-semibold text-surface tabular-nums ring-2 ring-floor">
+            {count}
+          </span>
+        )}
+      </span>
+      <span className={cn("truncate", count && "ml-1", ended && "text-muted-soft line-through")}>{title}</span>
       <button
         type="button"
         title="Close tab"
         aria-label={`Close ${title}`}
         className={cn(
           "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink opacity-0 hover:bg-floor-hover hover:text-ink group-hover/tab:opacity-100 focus-visible:opacity-100",
-          active && "opacity-100",
+          active && !count && "opacity-100",
         )}
         onClick={(e) => {
           e.stopPropagation();

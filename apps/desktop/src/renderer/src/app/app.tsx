@@ -1,6 +1,6 @@
 import { memoryMarks } from "@rokura/protocol";
 import type { Project } from "@shared/types";
-import { CircleAlertIcon } from "lucide-react";
+import { CircleAlertIcon, FileDiffIcon, GaugeIcon, GitMergeIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PaperclipIcon } from "@/components/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -543,11 +543,23 @@ export function App() {
                   threadTitle={thread?.title ?? "New thread"}
                   subpage={
                     showingConflicts
-                      ? { label: "Conflicts", close: () => setConflictsFor(null) }
+                      ? {
+                          label: "Conflicts",
+                          icon: <GitMergeIcon size={14} className="shrink-0" />,
+                          close: () => setConflictsFor(null),
+                        }
                       : showingContextPage
-                        ? { label: "Context", close: () => setShowContext(false) }
+                        ? {
+                            label: "Context",
+                            icon: <GaugeIcon size={14} className="shrink-0" />,
+                            close: () => setShowContext(false),
+                          }
                         : showingChanges
-                          ? { label: "Code Review", close: () => setShowChanges(false) }
+                          ? {
+                              label: "Code Review",
+                              icon: <FileDiffIcon size={14} className="shrink-0" />,
+                              close: () => setShowChanges(false),
+                            }
                           : null
                   }
                   conflicts={
