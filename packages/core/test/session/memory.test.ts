@@ -11,6 +11,13 @@ import type {CoreEvent} from '@rokura/protocol';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
+import {historyTool} from '../../src/control/capabilities/history-tool.ts';
+import {
+  defineTool,
+  ok,
+  toolFromDef,
+} from '../../src/control/capabilities/tools/define-tool.ts';
+import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
 import {
   latestObservation,
   MEMORY_EVENT,
@@ -21,15 +28,12 @@ import {
   type Tool,
 } from '../../src/index.ts';
 import {
-  historyTool,
   OBSERVER_SYSTEM,
   observe,
   parseOutput,
   REFLECTOR_SYSTEM,
   touchedFiles,
-} from '../../src/session/memory/index.ts';
-import {defineTool, ok, toolFromDef} from '../../src/tools/define-tool.ts';
-import {builtinTools} from '../../src/tools/registry.ts';
+} from '../../src/intelligence/memory/index.ts';
 import {callsStep, tempSandbox, textStep, usage} from '../helpers.ts';
 
 /** A model reply of `text`, counted as `tokens` output tokens. */

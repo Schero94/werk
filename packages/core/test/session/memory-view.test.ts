@@ -3,13 +3,13 @@ import {test} from 'node:test';
 
 import type {ModelMessage} from 'ai';
 
-import type {Observation} from '../../src/session/memory/index.ts';
+import type {Observation} from '../../src/intelligence/memory/index.ts';
 import {
   modelView,
   resumeFrom,
   withObservation,
   withResume,
-} from '../../src/session/memory/index.ts';
+} from '../../src/intelligence/memory/index.ts';
 
 const observation = (covers: number): Observation =>
   ({

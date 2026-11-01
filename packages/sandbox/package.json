@@ -10,6 +10,9 @@
     "typecheck": "tsc -p .",
     "test": "node --import tsx --test test/**/*.test.ts"
   },
+  "dependencies": {
+    "@rokura/protocol": "workspace:*"
+  },
   "devDependencies": {
     "@rokura/config": "workspace:*"
   }

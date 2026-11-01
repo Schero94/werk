@@ -6,23 +6,26 @@ export {
   type AgentType,
   agentTools,
   MemoryAgentStore,
-} from './agents/agents.ts';
+} from './control/capabilities/agents/agents.ts';
 export {
   type Approved,
   type AppToolDef,
   appTool,
   type ProposalOf,
-} from './app/app-tool.ts';
-export {type AppToolsOptions, appTools} from './app/app-tools.ts';
+} from './control/capabilities/app/app-tool.ts';
+export {
+  type AppToolsOptions,
+  appTools,
+} from './control/capabilities/app/app-tools.ts';
 export type {
   SettingsAppToolOptions,
   SettingsHost,
-} from './app/settings-tool.ts';
-export {estimateContextBreakdown} from './context/context-breakdown.ts';
+} from './control/capabilities/app/settings-tool.ts';
+export {estimateContextBreakdown} from './control/loop/estimate.ts';
 export {
   type RequestPreamble,
   requestPreamble,
-} from './context/request-context.ts';
+} from './control/request-context.ts';
 export {
   type AdapterId,
   baseURLProblem,
@@ -39,7 +42,7 @@ export {
   reasoningControl,
   snapshotCatalog,
   validEffort,
-} from './models/catalog.ts';
+} from './intelligence/models/catalog.ts';
 export {
   type CallInfo,
   composeModelHarness,
@@ -49,12 +52,12 @@ export {
   type ModelHarnessLayer,
   type ModelHarnessMatch,
   type ModelTools,
-} from './models/harness/harness.ts';
+} from './intelligence/models/harness/harness.ts';
 export {
   baseModelHarness,
   MODEL_HARNESS_LAYERS,
   modelHarnessFor,
-} from './models/harness/registry.ts';
+} from './intelligence/models/harness/registry.ts';
 export {
   type CustomModelInput,
   configFromCatalog,
@@ -69,9 +72,9 @@ export {
   modelInputs,
   type ProviderOptions,
   type ResolvedModel,
-} from './models/model-config.ts';
-export {resolveModel} from './models/resolve-model.ts';
-export {testModelConnection} from './models/test-connection.ts';
+} from './intelligence/models/model-config.ts';
+export {resolveModel} from './intelligence/models/resolve-model.ts';
+export {testModelConnection} from './intelligence/models/test-connection.ts';
 export {
   cleanTitle,
   generateThreadTitle,
@@ -79,16 +82,19 @@ export {
   minimalReasoning,
   TITLE_MODELS,
   titleModelConfig,
-} from './models/thread-title.ts';
+} from './intelligence/models/thread-title.ts';
 export {
   type Decision,
   decideApp,
   decideExec,
   decideMcp,
   decideWrite,
-} from './policy/approval-policy.ts';
-export type {AttachmentReader, ModelInputs} from './session/attachments.ts';
-export {MEMORY_EVENT, OUTPUT, PART, ROLE} from './session/constants.ts';
+} from './control/policy/approval-policy.ts';
+export type {
+  AttachmentReader,
+  ModelInputs,
+} from './intelligence/attachments.ts';
+export {MEMORY_EVENT, OUTPUT, PART, ROLE} from './shared/constants.ts';
 export {
   agentIdFor,
   applyCheckpoint,
@@ -96,7 +102,7 @@ export {
   closeUnansweredCalls,
   lastCalls,
   type Unanswered,
-} from './session/history.ts';
+} from './control/loop/history.ts';
 export {
   latestObservation,
   type MemoryEvent,
@@ -104,26 +110,26 @@ export {
   modelView,
   type Observation,
   type Resume,
-} from './session/memory/index.ts';
+} from './intelligence/memory/index.ts';
 export {
   applyGates,
   type Middleware,
   type ModelCallInfo,
   type ToolCallInfo,
   tokenBudget,
-} from './session/middleware.ts';
+} from './control/loop/middleware.ts';
 export {
   type MemoryOptions,
   Session,
   type SessionOptions,
-} from './session/session.ts';
+} from './control/loop/session.ts';
 export type {
   Checkpoint,
   ChildOptions,
   ChildRun,
   Spawn,
   TurnResult,
-} from './session/types.ts';
+} from './control/loop/types.ts';
 export {
   assembleTools,
   type ExtraTools,
@@ -131,10 +137,14 @@ export {
   NO_PROVIDER,
   ToolNameClash,
   type ToolProvider,
-} from './setup/providers.ts';
-export {skillsForSession} from './skills/skill-tools.ts';
-export {listSkills, type SkillRoot, skillRoots} from './skills/skills.ts';
-export {askUserTools} from './tools/ask-user.ts';
+} from './control/capabilities/providers.ts';
+export {skillsForSession} from './control/capabilities/skills/skill-tools.ts';
+export {
+  listSkills,
+  type SkillRoot,
+  skillRoots,
+} from './control/capabilities/skills/skills.ts';
+export {askUserTools} from './control/capabilities/tools/ask-user.ts';
 export {
   fail,
   ok,
@@ -142,12 +152,15 @@ export {
   type ToolContext,
   type ToolResult,
   toolFromDef,
-} from './tools/define-tool.ts';
+} from './control/capabilities/tools/define-tool.ts';
 export {
   builtinTools,
   type ToolName,
   type Tools,
   tools,
-} from './tools/registry.ts';
-export {catalogTools, type ToolNamespace} from './tools/tool-catalog.ts';
-export {spillLargeOutput} from './tools/tool-output.ts';
+} from './control/capabilities/tools/registry.ts';
+export {
+  catalogTools,
+  type ToolNamespace,
+} from './control/capabilities/tools/tool-catalog.ts';
+export {spillLargeOutput} from './execution/tool-output.ts';

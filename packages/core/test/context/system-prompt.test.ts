@@ -10,18 +10,18 @@ import {LocalSandbox} from '@rokura/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
+import {type ExtraTools, Session} from '../../src/index.ts';
 import {
   buildContext,
   renderContext,
   renderReminder,
   stateOf,
-} from '../../src/context/context-block.ts';
-import {promptSizes} from '../../src/context/context-breakdown.ts';
+} from '../../src/intelligence/context/context-block.ts';
+import {promptSizes} from '../../src/intelligence/context/context-breakdown.ts';
 import {
   buildSystemPrompt,
   type PromptSection,
-} from '../../src/context/system-prompt.ts';
-import {type ExtraTools, Session} from '../../src/index.ts';
+} from '../../src/intelligence/context/system-prompt.ts';
 
 const tmp = () => mkdtempSync(path.join(tmpdir(), 'rokura-prompt-'));
 const sandboxIn = (dir: string) =>

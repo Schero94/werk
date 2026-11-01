@@ -6,8 +6,11 @@ import {test} from 'node:test';
 
 import {LocalSandbox} from '@rokura/sandbox';
 
-import {builtinTools} from '../../src/tools/registry.ts';
-import {isToolOutput, spillLargeOutput} from '../../src/tools/tool-output.ts';
+import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
+import {
+  isToolOutput,
+  spillLargeOutput,
+} from '../../src/execution/tool-output.ts';
 
 test("a command's long output is saved whole, beyond what the sandbox keeps, and the model sees its start and end", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rokura-ws-'));

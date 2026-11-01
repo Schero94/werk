@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {safeSlice, wellFormed, wellFormedDeep} from '../../src/context/text.ts';
-import {formatTranscript} from '../../src/session/memory/transcript.ts';
+import {formatTranscript} from '../../src/intelligence/memory/transcript.ts';
+import {safeSlice, wellFormed, wellFormedDeep} from '../../src/shared/text.ts';
 
 const EMOJI = '🔴'; // Two UTF-16 code units.
 

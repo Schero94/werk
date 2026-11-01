@@ -6,13 +6,17 @@ import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
 import {
+  defineTool,
+  ok,
+  toolFromDef,
+} from '../../src/control/capabilities/tools/define-tool.ts';
+import {
   mergeProviders,
   Session,
   type Tool,
   ToolNameClash,
   type ToolProvider,
 } from '../../src/index.ts';
-import {defineTool, ok, toolFromDef} from '../../src/tools/define-tool.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 const named = (output: string): Tool =>

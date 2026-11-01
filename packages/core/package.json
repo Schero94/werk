@@ -15,12 +15,12 @@
     "@ai-sdk/openai": "^4.0.79",
     "@ai-sdk/openai-compatible": "^3.0.61",
     "@rokura/protocol": "workspace:*",
-    "@rokura/sandbox": "workspace:*",
     "ai": "^7.0.120",
     "zod": "^4.6.5"
   },
   "devDependencies": {
     "@ai-sdk/provider": "^4.0.19",
-    "@rokura/config": "workspace:*"
+    "@rokura/config": "workspace:*",
+    "@rokura/sandbox": "workspace:*"
   }
 }

@@ -3,7 +3,10 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {applyEdits, multiEdit} from '../../src/tools/multi-edit.ts';
+import {
+  applyEdits,
+  multiEdit,
+} from '../../src/control/capabilities/tools/multi-edit.ts';
 import {tempSandbox} from '../helpers.ts';
 
 test('edits apply in order, each to the result of the one before', () => {

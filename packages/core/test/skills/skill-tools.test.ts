@@ -6,8 +6,8 @@ import {test} from 'node:test';
 
 import {LOAD_SKILL} from '@rokura/protocol';
 
-import {skillsForSession} from '../../src/skills/skill-tools.ts';
-import type {ToolContext} from '../../src/tools/define-tool.ts';
+import {skillsForSession} from '../../src/control/capabilities/skills/skill-tools.ts';
+import type {ToolContext} from '../../src/control/capabilities/tools/define-tool.ts';
 
 function write(file: string, text: string) {
   mkdirSync(path.dirname(file), {recursive: true});

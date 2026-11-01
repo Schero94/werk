@@ -9,13 +9,17 @@ import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
 import {
+  defineTool,
+  ok,
+  toolFromDef,
+} from '../../src/control/capabilities/tools/define-tool.ts';
+import {
   applyCheckpoint,
   type Checkpoint,
   closeUnansweredCalls,
   Session,
   type Tool,
 } from '../../src/index.ts';
-import {defineTool, ok, toolFromDef} from '../../src/tools/define-tool.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 test("checkpoints after every step rebuild exactly the session's history", async () => {
