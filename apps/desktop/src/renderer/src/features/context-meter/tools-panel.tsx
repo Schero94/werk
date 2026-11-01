@@ -56,10 +56,12 @@ export function ToolsPanel({
     (n, ns) => n + ns.tools.length,
     0,
   );
+
   const used = [...uses.values()].filter(u => u.calls > 0).length;
   const loaded = [...uses.values()].filter(
     u => u.lookedUp || u.calls > 0,
   ).length;
+
   const events = activity.filter(
     a => a.kind === 'lookup' || a.kind === 'call' || a.kind === 'skill',
   );
@@ -86,6 +88,7 @@ export function ToolsPanel({
           {GROUPS.map(g => {
             const tools = context.tools.filter(t => t.group === g.key);
             if (tools.length === 0) return null;
+
             return (
               <Collapsible
                 key={g.key}
@@ -128,15 +131,19 @@ export function ToolsPanel({
                 tool: t,
                 use: uses.get(`${ns.name}/${t.name}`),
               }));
+
               const nsUsed = ofNs.filter(x => x.use?.calls).length;
               const nsLoaded = ofNs.filter(
                 x => x.use?.lookedUp || x.use?.calls,
               ).length;
+
               // Tools used or looked up first, so they're easy to find in a namespace of eighty.
               const sorted = [...ofNs].sort(
                 (a, b) => rankOf(b.use) - rankOf(a.use),
               );
+
               const mcp = ns.summary?.startsWith('MCP server');
+
               return (
                 <Collapsible
                   key={ns.name}
@@ -239,6 +246,7 @@ const rankOf = (u: ToolUse | undefined) =>
 
 function UseBadge({use}: {use: ToolUse | undefined}) {
   if (!use) return null;
+
   if (use.calls > 0) {
     return (
       <>
@@ -249,10 +257,12 @@ function UseBadge({use}: {use: ToolUse | undefined}) {
       </>
     );
   }
+
   if (use.lookedUp)
     return (
       <Pill tone="blue">loaded in {where(use.lookedUp).toLowerCase()}</Pill>
     );
+
   return null;
 }
 
@@ -267,6 +277,7 @@ function ActivityLine({activity: a}: {activity: Activity}) {
           : a.pattern !== undefined
             ? `/${a.pattern}/`
             : 'all tools';
+
       return (
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 type-small text-body">
           <span className="text-ink">Looked up</span>
@@ -291,6 +302,7 @@ function ActivityLine({activity: a}: {activity: Activity}) {
         </span>
       );
     }
+
     case 'call':
       return (
         <span className="flex min-w-0 items-baseline gap-1.5 type-small text-body">
@@ -320,6 +332,7 @@ function directCalls(
 ): Map<string, number> {
   const counts = new Map<string, number>();
   let turns = -1;
+
   for (const m of context.messages) {
     if (
       m.role === 'user' &&
@@ -329,7 +342,9 @@ function directCalls(
       turns++;
       if (turns > turn) break;
     }
+
     if (m.role !== 'assistant' || typeof m.content === 'string') continue;
+
     for (const p of m.content) {
       if (p.type === 'tool-call')
         counts.set(
@@ -338,5 +353,6 @@ function directCalls(
         );
     }
   }
+
   return counts;
 }

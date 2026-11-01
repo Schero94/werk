@@ -53,15 +53,18 @@ export function UsagePage({
     () => dailyTotals(entries ?? [], days),
     [entries, days],
   );
+
   const recent = useMemo(
     () => dailyTotals(entries ?? [], lastDays(30)),
     [entries],
   );
+
   const sum = (n: number) => recent.slice(-n).reduce((s, t) => s + t.cost, 0);
 
   const names = useMemo(() => {
     const projects = new Map(workspace.projects.map(p => [p.id, p.name]));
     const threads = new Map(workspace.threads.map(t => [t.id, t]));
+
     return {
       project: (id: string) => projects.get(id) ?? 'Deleted project',
       thread: (id: string) => threads.get(id)?.title ?? 'Untitled thread',
@@ -69,16 +72,19 @@ export function UsagePage({
       created: (id: string) => threads.get(id)?.createdAt ?? 0,
     };
   }, [workspace]);
+
   const scope = useMemo(
     () => new Set(selected ? [selected] : days),
     [selected, days],
   );
+
   const parts = useMemo(() => {
     const b = breakdown(entries ?? [], scope, names);
     // Threads read like the sidebar, newest first, so a recent thread is easy to find; ties go to the costlier one.
     const threads = [...b.threads].sort(
       (x, y) => names.created(y.id) - names.created(x.id) || y.cost - x.cost,
     );
+
     return {...b, threads};
   }, [entries, scope, names]);
 
@@ -217,6 +223,7 @@ function BreakdownPanel({
       parts.parts[p.key] - parts.memory.parts[p.key],
     ]),
   ) as Breakdown['parts'];
+
   const agentCost = parts.total - parts.memory.cost;
   const agentCalls = parts.calls - parts.memory.calls;
   // A dimension with one entry is a fact, not a ranking: name it next to the title instead of drawing a full bar.
@@ -224,9 +231,11 @@ function BreakdownPanel({
     {title: 'By model', slices: parts.models},
     {title: 'By project', slices: parts.projects},
   ].filter(l => l.slices.length > 1);
+
   const only = [parts.models, parts.projects].flatMap(s =>
     s.length === 1 ? [s[0]!.label] : [],
   );
+
   const manyProjects = parts.projects.length > 1;
   const notes = [
     parts.unpricedCalls > 0 &&
@@ -453,6 +462,7 @@ function CostRow({
 function percent(part: number, total: number): string {
   if (total <= 0) return '0%';
   const p = (part / total) * 100;
+
   return p > 0 && p < 1 ? '<1%' : `${Math.round(p)}%`;
 }
 
@@ -547,7 +557,9 @@ function SliceList<S extends Slice>({
               </span>
             </>
           );
+
           const calls = `${s.calls} model ${s.calls === 1 ? 'call' : 'calls'}`;
+
           return onOpen ? (
             <button
               key={s.id}
@@ -586,6 +598,7 @@ function Pager({
 }) {
   const arrow =
     'grid size-6 cursor-pointer place-items-center rounded-(--radius-sm) text-muted-ink transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft hover:text-ink disabled:cursor-default disabled:text-muted-soft/50 disabled:hover:bg-transparent';
+
   return (
     <div className="flex items-center gap-1">
       <span className="mr-1 type-caption text-muted-soft tabular-nums">

@@ -74,6 +74,7 @@ interface Sizes {
 
 function measure(context: ThreadContext): Sizes {
   const before = [0];
+
   for (const m of context.messages) {
     before.push(
       before.at(-1)! +
@@ -82,6 +83,7 @@ function measure(context: ThreadContext): Sizes {
           : json(m.content).length),
     );
   }
+
   return {
     system: context.system.length,
     tools: json(context.tools).length,
@@ -116,18 +118,22 @@ export function ContextPage({
     () => (context ? callInputs(context.messages) : new Map<string, unknown>()),
     [context],
   );
+
   const turns = useMemo(
     () => (context ? turnsOf(context.messages) : []),
     [context],
   );
+
   const activity = useMemo(
     () => (context ? activityOf(context.messages, turns) : []),
     [context, turns],
   );
+
   const turnIndex = turn ? turns.findIndex(t => t.user === turn.user) : -1;
   const memory = useMemo<TurnMemory>(() => {
     if (!context || !turn) return {previousTokens: 0};
     const end = turns[turnIndex + 1]?.user ?? context.messages.length;
+
     return turnMemory(context.messages, turn, end);
   }, [context, turn, turns, turnIndex]);
 
@@ -238,6 +244,7 @@ function PrefixLine({
   const chars = useContext(SizesContext);
   const link =
     'cursor-pointer text-ink underline decoration-hairline underline-offset-2 hover:decoration-ink';
+
   return (
     <p className="m-0 flex flex-wrap items-center gap-x-1.5 type-caption text-muted-ink">
       <span className={cn('size-2 rounded-[2px]', BAR[0].color)} />
@@ -269,6 +276,7 @@ function deferredName(
   const o = input as {namespace?: unknown; tool?: unknown} | undefined;
   if (typeof o?.namespace !== 'string' || typeof o.tool !== 'string')
     return null;
+
   return {namespace: o.namespace, tool: o.tool.replace(/^mcp__.+?__/, '')};
 }
 
@@ -278,7 +286,9 @@ function callLabel(part: Part): string {
     const d = deferredName(part.input);
     if (d) return `${d.namespace} › ${d.tool}`;
   }
+
   if (part.toolName === FIND_TOOLS) return 'looked up tools';
+
   return String(part.toolName);
 }
 
@@ -287,11 +297,13 @@ function notable(messages: readonly ContextMessage[]) {
   let context = false;
   let reminders = 0;
   let spilled = 0;
+
   for (const m of messages) {
     if (typeof m.content === 'string') {
       if (parseBlock(m.content)?.kind === 'context') context = true;
       continue;
     }
+
     for (const p of m.content) {
       if (p.type === 'text') {
         const b = parseBlock(String(p.text ?? ''));
@@ -304,6 +316,7 @@ function notable(messages: readonly ContextMessage[]) {
       }
     }
   }
+
   return {context, reminders, spilled};
 }
 
@@ -348,8 +361,10 @@ function StepView({
     history: tokens(chars.before[freshFrom]! - chars.before[historyFrom]!),
     fresh: tokens(chars.before[step.reply]! - chars.before[freshFrom]!),
   };
+
   const total =
     sizes.system + sizes.tools + sizes.memory + sizes.history + sizes.fresh;
+
   const calls =
     reply && typeof reply.content !== 'string'
       ? reply.content.filter(p => p.type === 'tool-call')
@@ -468,11 +483,13 @@ const CallInputs = createContext<Map<string, unknown>>(new Map());
 
 function callInputs(messages: ContextMessage[]): Map<string, unknown> {
   const map = new Map<string, unknown>();
+
   for (const m of messages) {
     if (typeof m.content === 'string') continue;
     for (const p of m.content)
       if (p.type === 'tool-call') map.set(String(p.toolCallId), p.input);
   }
+
   return map;
 }
 
@@ -481,6 +498,7 @@ function argSummary(input: unknown): string {
   if (!input || typeof input !== 'object')
     return input === undefined ? '' : String(input);
   const o = input as Record<string, unknown>;
+
   for (const key of [
     'path',
     'command',
@@ -492,8 +510,10 @@ function argSummary(input: unknown): string {
   ]) {
     if (typeof o[key] === 'string' && o[key]) return o[key] as string;
   }
+
   if (Array.isArray(o.tools)) return o.tools.join(', ');
   const text = JSON.stringify(input);
+
   return text === '{}' ? '' : text;
 }
 
@@ -501,6 +521,7 @@ function resultText(output: unknown): string {
   const o = output as {value?: unknown; reason?: unknown} | undefined;
   if (o && typeof o.value === 'string') return o.value;
   if (o && typeof o.reason === 'string') return o.reason;
+
   return json(output);
 }
 
@@ -509,6 +530,7 @@ function MessageView({message}: {message: ContextMessage}) {
     typeof message.content === 'string'
       ? [{type: 'text', text: message.content}]
       : message.content;
+
   const shown = parts.filter(
     p =>
       !(
@@ -516,6 +538,7 @@ function MessageView({message}: {message: ContextMessage}) {
         !String(p.text ?? '').trim()
       ),
   );
+
   return (
     <div className="flex flex-col gap-1">
       {shown.map((part, i) => (
@@ -543,6 +566,7 @@ function Row({
   children: ReactNode;
 }) {
   const [opened, onToggle] = useOpened();
+
   return (
     <details onToggle={onToggle} className="group/r rounded-(--radius-xs)">
       <summary className="flex cursor-pointer list-none items-center gap-2 rounded-(--radius-xs) px-1.5 py-1 type-small hover:bg-surface-soft [&::-webkit-details-marker]:hidden">
@@ -578,6 +602,7 @@ function BlockRow({block}: {block: Block}) {
       step: 0,
       message: 0,
     } as Extract<Activity, {kind: 'reminder'}>;
+
     return (
       <Row
         icon="◆"
@@ -593,6 +618,7 @@ function BlockRow({block}: {block: Block}) {
       </Row>
     );
   }
+
   return (
     <Row
       icon="◆"
@@ -621,6 +647,7 @@ function BlockRow({block}: {block: Block}) {
 /** A call's title: deferred calls show the tool they ran, with its server's logo. */
 function CallTitle({tool, input}: {tool: string; input: unknown}) {
   const d = tool === CALL_TOOL ? deferredName(input) : null;
+
   if (d) {
     return (
       <span className="inline-flex items-center gap-1.5">
@@ -629,13 +656,16 @@ function CallTitle({tool, input}: {tool: string; input: unknown}) {
       </span>
     );
   }
+
   return <>{tool === FIND_TOOLS ? 'Looked up tools' : tool}</>;
 }
 
 function PartView({role, part}: {role: ContextMessage['role']; part: Part}) {
   const inputs = useContext(CallInputs);
+
   switch (part.type) {
     case 'text':
+
     case 'reasoning': {
       const text = String(part.text ?? '');
       const block = part.type === 'text' ? parseBlock(text) : null;
@@ -648,6 +678,7 @@ function PartView({role, part}: {role: ContextMessage['role']; part: Part}) {
             : role === 'assistant'
               ? 'Agent'
               : role;
+
       return (
         <Row
           icon={role === 'user' ? '›' : '✦'}
@@ -658,12 +689,14 @@ function PartView({role, part}: {role: ContextMessage['role']; part: Part}) {
         </Row>
       );
     }
+
     case 'tool-call': {
       const tool = String(part.toolName);
       const d = tool === CALL_TOOL ? deferredName(part.input) : null;
       const input = d
         ? (part.input as {arguments?: unknown}).arguments
         : part.input;
+
       return (
         <Row
           icon="→"
@@ -680,6 +713,7 @@ function PartView({role, part}: {role: ContextMessage['role']; part: Part}) {
         </Row>
       );
     }
+
     case 'tool-result': {
       const tool = String(part.toolName);
       const callInput = inputs.get(String(part.toolCallId));
@@ -687,8 +721,10 @@ function PartView({role, part}: {role: ContextMessage['role']; part: Part}) {
       const input = d
         ? (callInput as {arguments?: unknown}).arguments
         : callInput;
+
       const {text, block} = splitResult(resultText(part.output));
       const lines = text.split('\n').length;
+
       return (
         <>
           <Row
@@ -713,6 +749,7 @@ function PartView({role, part}: {role: ContextMessage['role']; part: Part}) {
         </>
       );
     }
+
     default:
       return (
         <Row icon="·" title={part.type}>
@@ -745,6 +782,7 @@ function ToolBody({
   if (command)
     return <CommandTerminal {...command} output={output} running={false} />;
   const o = input as {path?: unknown; content?: unknown} | undefined;
+
   if (tool === 'write_file' && typeof o?.content === 'string') {
     return (
       <div>
@@ -759,6 +797,7 @@ function ToolBody({
       </div>
     );
   }
+
   return <CodePre>{fallback}</CodePre>;
 }
 
@@ -771,6 +810,7 @@ function cachedShare(u: StepUsage): number {
 /** A quiet label for the step: reads get a soft green, a first write gets a soft amber, nothing otherwise. */
 function CacheBadge({usage}: {usage: StepUsage}) {
   const pct = cachedShare(usage);
+
   if (pct > 0) {
     return (
       <span className="rounded-(--radius-pill) bg-success-soft px-1.5 py-px font-medium text-success-ink">
@@ -778,6 +818,7 @@ function CacheBadge({usage}: {usage: StepUsage}) {
       </span>
     );
   }
+
   if (usage.cacheWriteTokens > 0) {
     return (
       <span className="rounded-(--radius-pill) bg-warning-soft px-1.5 py-px font-medium text-warning-ink">
@@ -785,6 +826,7 @@ function CacheBadge({usage}: {usage: StepUsage}) {
       </span>
     );
   }
+
   return null;
 }
 
@@ -808,6 +850,7 @@ function Rates({pricing}: {pricing: ModelPricing}) {
     ['Cache writes', pricing.cacheWrite],
     ['Output', pricing.output],
   ] as const;
+
   return (
     <div className="flex flex-col gap-1 py-0.5">
       <span className="font-medium">{pricing.modelName} · per 1M tokens</span>
@@ -846,6 +889,7 @@ function agentCosts(
 function memoryCosts(calls: MemoryCall[], context: ThreadContext): Cost[] {
   return calls.flatMap(c => {
     const pricing = memoryPricing(context, c.model);
+
     return pricing ? [stepCost(c.step, pricing)] : [];
   });
 }
@@ -854,6 +898,7 @@ function sumCosts(costs: Cost[]) {
   const parts = Object.fromEntries(
     COST.map(c => [c.key, costs.reduce((n, x) => n + x[c.key], 0)]),
   ) as Record<(typeof COST)[number]['key'], number>;
+
   return {
     calls: costs.length,
     parts,
@@ -905,6 +950,7 @@ function Figure({
 function cacheRate(usage: (StepUsage | null)[]): number | null {
   const known = usage.filter((u): u is StepUsage => u !== null);
   const input = known.reduce((n, u) => n + u.inputTokens, 0);
+
   return input > 0
     ? known.reduce((n, u) => n + u.cacheReadTokens, 0) / input
     : null;
@@ -1003,6 +1049,7 @@ export function TurnCost({
 }) {
   const {usage: threadUsage, memory: threadMemory, pricing} = context;
   const turnUsage = threadUsage[turnIndex] ?? [];
+
   if (!turnUsage.some(u => u !== null)) {
     return (
       <p className="type-caption text-muted-ink">
@@ -1011,6 +1058,7 @@ export function TurnCost({
       </p>
     );
   }
+
   if (!pricing) {
     return (
       <p className="type-caption text-muted-ink">
@@ -1018,11 +1066,13 @@ export function TurnCost({
       </p>
     );
   }
+
   // Each figure counts the agent's calls and observational memory's, which may run on another model.
   const costs = (turns: [number, number?]) => [
     ...agentCosts(threadUsage.slice(...turns).flat(), pricing),
     ...memoryCosts(threadMemory.slice(...turns).flat(), context),
   ];
+
   const message = sumCosts(costs([turnIndex, turnIndex + 1]));
   const upTo = sumCosts(costs([0, turnIndex + 1]));
   const thread = sumCosts(costs([0]));
@@ -1031,12 +1081,15 @@ export function TurnCost({
   const upToMemory = sumCosts(
     memoryCosts(threadMemory.slice(0, turnIndex + 1).flat(), context),
   );
+
   const threadMemoryCost = sumCosts(memoryCosts(threadMemory.flat(), context));
   // Memory note under a running total, when memory has cost anything by then.
   const memoryNote = (m: typeof memory) =>
     m.calls > 0 ? `${usd(m.total)} memory` : undefined;
+
   const isLast = turnIndex >= threadUsage.length - 1;
   const cached = cacheRate(turnUsage);
+
   return (
     <section className="flex flex-col gap-3 rounded-[12px] border border-hairline bg-surface px-4 py-3">
       <div className="flex items-center gap-1">

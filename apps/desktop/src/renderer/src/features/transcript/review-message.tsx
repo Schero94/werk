@@ -5,6 +5,7 @@ import type {ReviewMessage} from '@/lib/review-message';
 
 export function ReviewMessageCard({review}: {review: ReviewMessage}) {
   const n = review.comments.length;
+
   return (
     <div className="w-full overflow-hidden rounded-[16px] rounded-br-[6px] border border-hairline bg-surface-card">
       <div className="flex items-center gap-2 px-4 pt-3 pb-2 type-small font-medium text-ink">
@@ -25,6 +26,7 @@ export function ReviewMessageCard({review}: {review: ReviewMessage}) {
         <ul className="flex flex-col gap-2 px-2 pb-2">
           {review.comments.map((c, i) => {
             const slash = c.path.lastIndexOf('/');
+
             return (
               <li
                 // A sent review never changes

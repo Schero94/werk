@@ -67,12 +67,14 @@ const BRANCH_LINE =
 /** A folder as the user would type it in a terminal, with the home folder as ~. */
 const displayPath = (path: string) =>
   path.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/, '~');
+
 /** Electron prefixes errors thrown in main; the message after it is the one meant for the user. */
 const cleanError = (err: unknown) =>
   (err instanceof Error ? err.message : String(err)).replace(
     /^Error invoking remote method '[^']+': (Error: )?/,
     '',
   );
+
 /** A worktree's branches, each once: one per repository, usually all the same. */
 const branchesOf = (w: Worktree) =>
   [...new Set(w.repos.map(r => r.branch))].join(', ');
@@ -134,15 +136,18 @@ export function ProjectThreads({
     ? (worktreeId: string | null) =>
         onOpenConflicts({projectId: project.id, worktreeId})
     : undefined;
+
   /** Opens a terminal tab in Local (null) or a worktree, when the app offers them. */
   const openTerminal = onOpenTerminal
     ? (worktreeId: string | null) => () =>
         onOpenTerminal({projectId: project.id, worktreeId})
     : undefined;
+
   const active = workspace.activeProjectId === project.id;
   const threads = workspace.threads.filter(
     t => t.projectId === project.id && !t.archivedAt,
   );
+
   const drafting = active && workspace.activeThreadId === null;
   const draftWorktree = workspace.activeWorktreeId;
 
@@ -153,6 +158,7 @@ export function ProjectThreads({
       .filter(t => t.projectId === project.id)
       .map(t => `${t.id}${t.status}${t.updatedAt}`),
   ].join('|');
+
   const [status, reload] = useWorktreeStatus(project.id, open, signature);
   /** A git change (worktree create/remove, switch, merge…) is running. Only the actions that would race it are
    * disabled; threads and the rest of the sidebar stay usable. */
@@ -164,6 +170,7 @@ export function ProjectThreads({
 
   const run: Run = async (fn, worktreeId = null, inLocal = false, again) => {
     setBusy(true);
+
     try {
       setNotice({result: await fn(), worktreeId, inLocal, again});
     } catch (err) {
@@ -176,6 +183,7 @@ export function ProjectThreads({
 
   const grouped = status?.git === true || project.worktrees.length > 0;
   if (!open) return null;
+
   if (!grouped) {
     return (
       <ul className="mt-0.5">
@@ -202,6 +210,7 @@ export function ProjectThreads({
     localBranch && defaultBranch && localBranch !== defaultBranch
       ? defaultBranch
       : null;
+
   /**
    * A worktree holding the default branch while Local is on another one. Older versions of the app left projects like
    * this; git won't check a branch out twice, so Local can't switch to the default branch or merge into it until the
@@ -220,6 +229,7 @@ export function ProjectThreads({
       (a, t) => (!a || t.updatedAt > a.updatedAt ? t : a),
       null,
     );
+
     if (latest) await window.rokura.openThread(latest.id);
     else await window.rokura.newThread(project.id, worktreeId);
   };
@@ -233,6 +243,7 @@ export function ProjectThreads({
       text: "A merge here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.",
       attachments: [],
     });
+
     setNotice(null);
   };
 
@@ -322,6 +333,7 @@ export function ProjectThreads({
                         strategy: 'merge',
                         commit,
                       });
+
                     void run(() => sync(false), null, true, {
                       verb: 'update',
                       run: b => sync(b.commit),
@@ -349,6 +361,7 @@ export function ProjectThreads({
                       return;
                     const merge = (commit: boolean) =>
                       window.rokura.mergeCurrent(project.id, {commit});
+
                     void run(() => merge(false), null, true, {
                       verb: 'merge',
                       run: b => merge(b.commit),
@@ -395,8 +408,10 @@ export function ProjectThreads({
         ws.dirty === 0 &&
         !hasConflicts(ws) &&
         own.length > 0;
+
       const blocked = stuck(w);
       const last = Math.max(0, ...own.map(t => t.updatedAt));
+
       return (
         <div key={w.id}>
           <PlaceHeader
@@ -523,6 +538,7 @@ export function ProjectThreads({
           onCreate={async input => {
             // Errors stay in the dialog, so the user can fix the name or pick another branch.
             setBusy(true);
+
             try {
               setNotice({
                 result: await window.rokura.createWorktree(project.id, input),
@@ -553,6 +569,7 @@ export function ProjectThreads({
                   openConflicts(
                     notice.inLocal ? null : (notice.worktreeId ?? null),
                   );
+
                   setNotice(null);
                 }
               : undefined
@@ -625,6 +642,7 @@ function worktreeMenu({
           own.length === 1
             ? 'Its thread moves'
             : `Its ${own.length} threads move`;
+
         if (
           !confirm(
             `Remove ${worktree.name}?\n${threads} to Local. Its branch ${branch} is deleted only if everything on it is merged.`,
@@ -651,6 +669,7 @@ function worktreeMenu({
       Remove worktree{merged ? ' (merged)' : ''}…
     </DropdownMenuItem>
   );
+
   return (
     <>
       <DropdownMenuItem
@@ -692,6 +711,7 @@ function worktreeMenu({
                 strategy: 'merge',
                 commit,
               });
+
             void run(() => sync(false), worktree.id, false, {
               verb: 'update',
               run: b => sync(b.commit),
@@ -719,6 +739,7 @@ function worktreeMenu({
                 commit: b.commit,
                 switchMain: b.switchTo !== null,
               });
+
             void run(
               () => merge({commit: false, switchTo: null}),
               worktree.id,
@@ -755,7 +776,9 @@ function placeItems(
     void window.rokura
       .openPlace({projectId, worktreeId}, 'reveal')
       .catch(err => alert(cleanError(err)));
+
   const files = window.rokura.platform === 'darwin' ? 'Finder' : 'file manager';
+
   return (
     <>
       <DropdownMenuSeparator />
@@ -808,6 +831,7 @@ function ConflictBadge({
   onConflicts?: () => void;
 }) {
   if (!status || !hasConflicts(status)) return null;
+
   return (
     <button
       type="button"
@@ -838,11 +862,13 @@ function useWorktreeStatus(
   const [status, setStatus] = useState<WorktreeStatus | null>(() => {
     try {
       const saved = localStorage.getItem(cacheKey);
+
       return saved ? (JSON.parse(saved) as WorktreeStatus) : null;
     } catch {
       return null;
     }
   });
+
   const latest = useRef(0);
   const load = useCallback(async () => {
     // Several loads can be in flight at once; only the newest may land, or an old answer overwrites a new one.
@@ -850,8 +876,10 @@ function useWorktreeStatus(
     const next = await window.rokura
       .getWorktreeStatus(projectId)
       .catch(() => undefined);
+
     if (next && id === latest.current) {
       setStatus(next);
+
       try {
         localStorage.setItem(cacheKey, JSON.stringify(next));
       } catch {
@@ -859,16 +887,20 @@ function useWorktreeStatus(
       }
     }
   }, [projectId, cacheKey]);
+
   // `signature` is what says the places changed.
   useEffect(() => {
     if (enabled) load();
   }, [enabled, load, signature]);
+
   useEffect(() => {
     if (!enabled) return;
     // Commits and edits made outside the app show up when the user comes back to it.
     window.addEventListener('focus', load);
+
     return () => window.removeEventListener('focus', load);
   }, [enabled, load]);
+
   return [status, load] as const;
 }
 
@@ -916,6 +948,7 @@ function PlaceHeader({
   const trouble = problem ?? (status?.missing ? 'Folder missing' : null);
   // The branch gets its own line, so neither it nor the name squeezes the other. Renaming keeps the row one line.
   const twoLines = !!branch && !renaming;
+
   return (
     <SidebarRow header className={cn(twoLines && 'h-[42px]')}>
       <div
@@ -1048,15 +1081,18 @@ function BranchPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [branches, setBranches] = useState<LocalBranch[] | null>(null);
+
   const then = (fn: () => void) => () => {
     setOpen(false);
     fn();
   };
+
   // Local's own branch first: it's where you are, and the one row with nothing to do.
   const ordered = branches && [
     ...branches.filter(b => b.name === current),
     ...branches.filter(b => b.name !== current),
   ];
+
   return (
     <Popover
       open={open}
@@ -1164,9 +1200,11 @@ function BranchRow({
 }) {
   const button =
     'cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface px-1.5 type-caption leading-5 text-body-strong outline-hidden hover:border-hairline-strong hover:text-ink focus-visible:border-hairline-strong focus-visible:text-ink';
+
   const Icon = b.heldBy ? GitForkIcon : GitBranchIcon;
   // Git checks a branch out in one place at a time, so Local's own branch can't get a worktree and has no actions.
   const actions = !current;
+
   return (
     <div className="group/branch relative flex h-8 items-center gap-2 rounded-(--radius-xs) px-2 type-small text-ink hover:bg-surface-card has-focus-visible:bg-surface-card">
       <Icon size={13} className="shrink-0 text-muted-ink" />
@@ -1276,6 +1314,7 @@ function Badges({
         <CheckIcon size={11} />
       </SidebarMeta>
     );
+
   return (
     <span className="flex shrink-0 items-center gap-1.5">
       {status.dirty > 0 && (
@@ -1313,6 +1352,7 @@ function ThreadList({
   const pad = depth ? 'pl-[30px]' : 'pl-[11px]';
   // Newest first by creation, so a thread keeps its place when it gets new activity.
   const ordered = [...threads].sort((a, b) => b.createdAt - a.createdAt);
+
   return (
     <>
       {drafting && (
@@ -1409,12 +1449,15 @@ function NoticeCard({
         .replace(new RegExp(`, ${verb}$`), ` and ${verb}`)
         .replace(/^./, c => c.toUpperCase())
     : '';
+
   const buttonClass =
     'cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface/70 px-2.5 py-1 type-small text-ink transition-colors hover:bg-surface';
+
   // Conflicts, a blocked action and warnings need a look, so those stay; anything else lingers a while, and holds still
   // while the pointer is on it.
   const sticky =
     conflicts.length > 0 || blocked !== null || warnings.length > 0;
+
   const duration = error ? 14000 : 9000;
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
@@ -1425,22 +1468,26 @@ function NoticeCard({
     since.current = Date.now();
     timer.current = setTimeout(() => dismiss.current(), left.current);
   }, []);
+
   const pause = useCallback(() => {
     if (timer.current === undefined) return;
     clearTimeout(timer.current);
     timer.current = undefined;
     left.current = Math.max(1500, left.current - (Date.now() - since.current));
   }, []);
+
   // A new notice restarts the timer
   useEffect(() => {
     if (sticky) return;
     left.current = duration;
     start();
+
     return () => {
       clearTimeout(timer.current);
       timer.current = undefined;
     };
   }, [notice, sticky, duration, start]);
+
   // The first sentence is the headline; whatever follows it is detail.
   const text = error ?? result?.message ?? '';
   // A blocked merge reads "Can't merge yet: <reason>."; the part before the colon is the headline.
@@ -1452,8 +1499,10 @@ function NoticeCard({
       : cut > 0
         ? text.slice(0, cut + 1)
         : text;
+
   const detail =
     cut > 0 ? text.slice(cut + 2).replace(/^./, c => c.toUpperCase()) : '';
+
   return createPortal(
     <div
       role="status"

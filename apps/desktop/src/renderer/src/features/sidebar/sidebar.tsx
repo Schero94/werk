@@ -41,6 +41,10 @@ import {
   SidebarSection,
   SidebarTop,
 } from './sidebar-parts';
+import {useProjectSort} from './use-project-sort';
+
+const moveProject = (id: string, index: number) =>
+  void window.rokura.moveProject(id, index);
 
 const COLLAPSED_KEY = 'rokura.collapsedProjects';
 
@@ -110,32 +114,23 @@ export function Sidebar({
   }) => void;
 }) {
   const [collapsed, setCollapsed] = useState(loadCollapsed);
+
   const toggle = (id: string) => {
     const next = new Set(collapsed);
     if (!next.delete(id)) next.add(id);
     setCollapsed(next);
     localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
   };
-  // Reordering projects: drag a header onto another project, or Alt+Shift+Up/Down on a focused header.
-  const [dragging, setDragging] = useState<string | null>(null);
-  const [drop, setDrop] = useState<{id: string; after: boolean} | null>(null);
-  const move = (id: string, index: number) => {
-    if (index < 0 || index >= workspace.projects.length) return;
-    void window.rokura.moveProject(id, index);
-  };
-  const dropOn = (targetId: string, after: boolean) => {
-    const ids = workspace.projects.map(p => p.id);
-    if (!dragging || dragging === targetId) return;
-    const from = ids.indexOf(dragging);
-    if (from === -1) return;
-    let to = ids.indexOf(targetId) + (after ? 1 : 0);
-    if (from < to) to--;
-    if (to !== from) move(dragging, to);
-  };
-  const endDrag = () => {
-    setDragging(null);
-    setDrop(null);
-  };
+
+  // Reordering projects: drag a header, or Alt+Shift+Up/Down on a focused header.
+  const sort = useProjectSort(
+    workspace.projects.map(p => p.id),
+    moveProject,
+  );
+
+  const projects = sort.order
+    .map(id => workspace.projects.find(p => p.id === id))
+    .filter(p => p !== undefined);
 
   if (changesView) {
     return (
@@ -281,58 +276,37 @@ export function Sidebar({
             Your projects will show up here.
           </p>
         )}
-        {workspace.projects.map((project, index) => {
-          const open = !collapsed.has(project.id);
+        {projects.map(project => {
+          // A dragged project folds to its header, like Linear's, so the gap it opens is easy to aim for.
+          const open =
+            !collapsed.has(project.id) && sort.dragging !== project.id;
           const active = workspace.activeProjectId === project.id;
           const threads = workspace.threads.filter(
             t => t.projectId === project.id && !t.archivedAt,
           );
+
           return (
             <section
               key={project.id}
+              ref={sort.ref(project.id)}
+              style={sort.styleFor(project.id)}
               className={cn(
-                'relative [&+&]:mt-4',
-                dragging === project.id && 'opacity-40',
+                'relative rounded-(--radius-sm) transition-[background-color,box-shadow] duration-(--duration-fast) [&+&]:mt-4',
+                sort.dragging === project.id &&
+                  'bg-surface shadow-lg ring-1 ring-hairline-soft',
+                sort.dragging && '[&_*]:pointer-events-none',
               )}
-              onDragOver={e => {
-                if (!dragging) return;
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-                const r = e.currentTarget.getBoundingClientRect();
-                // Above the header's middle drops before; anywhere lower, after.
-                const after = e.clientY >= r.top + Math.min(r.height / 2, 16);
-                if (drop?.id !== project.id || drop.after !== after)
-                  setDrop({id: project.id, after});
-              }}
-              onDrop={e => {
-                e.preventDefault();
-                if (drop) dropOn(drop.id, drop.after);
-                endDrag();
-              }}
             >
-              {drop?.id === project.id && dragging !== project.id && (
-                <span
-                  aria-hidden
-                  className={cn(
-                    'pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-primary',
-                    drop.after ? '-bottom-2' : '-top-1',
-                  )}
-                />
-              )}
-              {/* A header row, with no fill: the chevron darkening on hover says it folds. Dragging it reorders. */}
+              {/* A header row, with no fill: the chevron darkening on hover says it folds. Pressing and moving it
+                  reorders the projects. */}
               <div
-                draggable
-                onDragStart={e => {
-                  e.dataTransfer.effectAllowed = 'move';
-                  e.dataTransfer.setData('text/plain', project.name);
-                  setDragging(project.id);
-                }}
-                onDragEnd={endDrag}
+                onPointerDown={e => sort.onPointerDown(project.id, e)}
                 onKeyDown={e => {
                   if (!e.altKey || !e.shiftKey) return;
+
                   if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
                     e.preventDefault();
-                    move(project.id, index + (e.key === 'ArrowUp' ? -1 : 1));
+                    sort.moveBy(project.id, e.key === 'ArrowUp' ? -1 : 1);
                   }
                 }}
               >
@@ -453,6 +427,7 @@ function ProjectMenu({
           onClick={() => {
             const n = threadIds.length;
             const what = n === 1 ? 'its thread' : `all ${n} threads`;
+
             if (
               confirm(
                 `Archive ${what} in "${project.name}"? Running threads are stopped.`,

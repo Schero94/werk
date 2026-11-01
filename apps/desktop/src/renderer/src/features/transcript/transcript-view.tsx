@@ -61,6 +61,7 @@ function memoryLabel(item: Extract<Item, {kind: 'memory'}>): {
     item.tokensAfter !== undefined
       ? ` · ${item.tokensBefore ? `${kilo(item.tokensBefore)} → ` : ''}${kilo(item.tokensAfter)} tokens`
       : '';
+
   switch (item.phase) {
     case 'observing':
       return {
@@ -74,6 +75,7 @@ function memoryLabel(item: Extract<Item, {kind: 'memory'}>): {
           hint: "The conversation had outgrown this thread's context window, so the agent got observations of the earlier conversation instead of all of it. The full history is kept.",
         };
       }
+
       return {
         text: `Continued from observations${size}`,
         hint: 'The prompt cache had expired, so the agent got observations of the earlier conversation instead of all of it. The full history is kept.',
@@ -94,6 +96,7 @@ function memoryLabel(item: Extract<Item, {kind: 'memory'}>): {
 /** A dotted divider marking where observational memory changed, or is changing, the agent's context. */
 function MemoryDivider({item}: {item: Extract<Item, {kind: 'memory'}>}) {
   const {text, hint} = memoryLabel(item);
+
   return (
     <Tooltip>
       <TooltipTrigger
@@ -185,27 +188,33 @@ export function TranscriptView({
     /** When the turn finished, if known. */
     at?: number;
   }[] = [];
+
   let current: (typeof segments)[number] | null = null;
   const grouped = useMemo(() => groupItems(items), [items]);
   const commits = useMemo(
     () => ({outcomes: commitOutcomes(items), running}),
     [items, running],
   );
+
   for (const item of grouped) {
     if (item.kind === 'fork-point') {
       if (current) {
         current.fork = item.turns;
         current.at = item.at;
       }
+
       current = null;
       continue;
     }
+
     if (!current) {
       current = {key: item.id, items: []};
       segments.push(current);
     }
+
     current.items.push(item);
   }
+
   // Only the latest turns are rendered; scrolling to the top brings in earlier ones.
   const hidden = Math.max(0, segments.length - shown);
   useEffect(() => {
@@ -214,7 +223,9 @@ export function TranscriptView({
     const observer = new IntersectionObserver(([entry]) => {
       if (entry?.isIntersecting) setShown(n => n + TURNS_SHOWN);
     });
+
     observer.observe(el);
+
     return () => observer.disconnect();
   }, [hidden]);
 
@@ -287,6 +298,7 @@ function useLatest<A extends unknown[], R>(
     (...args: A) => (ref.current as (...args: A) => R)(...args),
     [],
   );
+
   return fn ? stable : undefined;
 }
 
@@ -303,6 +315,7 @@ function sameGrouped(a: unknown, b: unknown): boolean {
   if (!GROUP_KINDS.has(kind as string) || kind !== (b as {kind?: unknown}).kind)
     return false;
   const ka = Object.keys(a);
+
   return (
     ka.length === Object.keys(b).length &&
     ka.every(k =>
@@ -313,6 +326,7 @@ function sameGrouped(a: unknown, b: unknown): boolean {
     )
   );
 }
+
 const GROUP_KINDS = new Set([
   'worked',
   'activity',
@@ -338,9 +352,11 @@ function useFollowEnd(
   useEffect(() => {
     following.current = true;
   }, [restart]);
+
   useEffect(() => {
     if (following.current) end.current?.scrollIntoView({block: 'end'});
   }, [items, end]);
+
   useEffect(() => {
     let el = end.current?.parentElement ?? null;
     while (el && !/auto|scroll|overlay/.test(getComputedStyle(el).overflowY))
@@ -348,17 +364,21 @@ function useFollowEnd(
     const scroller = el ?? document.scrollingElement;
     if (!scroller) return;
     const target: HTMLElement | Window = el ?? window;
+
     const onScroll = () => {
       following.current =
         scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <=
         FOLLOW_SLACK;
     };
+
     // A wheel up lets go at once, before an item arriving in the same frame can pull the reader back down.
     const onWheel = (e: WheelEvent) => {
       if (e.deltaY < 0) following.current = false;
     };
+
     target.addEventListener('scroll', onScroll, {passive: true});
     target.addEventListener('wheel', onWheel as EventListener, {passive: true});
+
     return () => {
       target.removeEventListener('scroll', onScroll);
       target.removeEventListener('wheel', onWheel as EventListener);
@@ -389,6 +409,7 @@ function GroupedItemBody({
   onAnswer,
 }: GroupedItemProps) {
   const commits = useContext(CommitsContext);
+
   switch (item.kind) {
     case 'worked':
       return (
@@ -403,18 +424,22 @@ function GroupedItemBody({
       return <ActivityGroup items={item.items} />;
     case 'agents':
       return <AgentsCard calls={item.calls} pricing={pricing} />;
+
     case 'user': {
       if (item.intent?.kind === 'resume') {
         // After an interruption the card above already says it continued.
         if (item.intent.after !== 'context-full') return null;
+
         return (
           <div className="flex items-center gap-1.5 self-end px-1.5 py-[3px] type-small text-muted-soft">
             Continued where it stopped
           </div>
         );
       }
+
       const review = parseReviewMessage(item.text);
       const commit = item.intent?.kind === 'commit' ? item.intent : null;
+
       return (
         <div className="my-2 flex max-w-[80%] flex-col items-end gap-2 self-end">
           {item.attachments.length > 0 && (
@@ -448,6 +473,7 @@ function GroupedItemBody({
         </div>
       );
     }
+
     case 'assistant':
       return (
         <div className="text-[14.5px] leading-[1.65] wrap-break-word text-body-strong">
@@ -485,6 +511,7 @@ function GroupedItemBody({
         return (
           <ContextFullNotice text={item.text} offer={item.contextFull.offer} />
         );
+
       if (item.tone === 'info') {
         const row = (
           <div className="flex w-fit items-center gap-1.5 px-1.5 py-[3px] type-small text-muted-soft">
@@ -494,7 +521,9 @@ function GroupedItemBody({
             {item.text}
           </div>
         );
+
         if (item.text !== 'Stopped.') return row;
+
         return (
           <Tooltip>
             <TooltipTrigger render={row} />
@@ -502,6 +531,7 @@ function GroupedItemBody({
           </Tooltip>
         );
       }
+
       return (
         <Alert variant={item.tone === 'error' ? 'destructive' : 'default'}>
           {item.tone === 'error' && <CircleAlertIcon />}
@@ -526,6 +556,7 @@ function WorkedGroup({
 }) {
   const cost =
     pricing && item.steps.length > 0 ? totalCost(item.steps, pricing) : null;
+
   return (
     <details className="group/worked border-b border-hairline pb-2">
       <summary className="flex cursor-pointer list-none items-center gap-1.5 px-1.5 py-[3px] type-small text-muted-soft transition-[color] duration-(--duration-fast) ease-(--ease-out) hover:text-ink [&::-webkit-details-marker]:hidden">
@@ -569,6 +600,7 @@ function WorkedGroup({
 function ResumeNotice({resumed}: {resumed: boolean}) {
   const context = useContext(ResumeContext);
   const onResume = resumed ? undefined : context;
+
   return (
     <div
       role={resumed ? 'status' : 'alert'}
@@ -614,6 +646,7 @@ function ResumeNotice({resumed}: {resumed: boolean}) {
 function ContextFullNotice({text, offer}: {text: string; offer: boolean}) {
   const onCondense = useContext(CondenseContext);
   const canContinue = offer && onCondense;
+
   return (
     <Alert>
       <GaugeIcon />
@@ -670,6 +703,7 @@ function finishedAt(ms: number): string {
   const rtf = new Intl.RelativeTimeFormat(undefined, {numeric: 'auto'});
   if (minutes < 60) return rtf.format(-minutes, 'minute');
   if (minutes < 24 * 60) return rtf.format(-Math.floor(minutes / 60), 'hour');
+
   return new Date(ms).toLocaleString(undefined, {
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -710,12 +744,16 @@ function SentAttachment({
   const [preview, setPreview] = useState<string | null | undefined>(() =>
     previewCache.get(key),
   );
+
   useEffect(() => {
     if (!isImage) return;
+
     if (previewCache.has(key)) {
       setPreview(previewCache.get(key));
+
       return;
     }
+
     let live = true;
     window.rokura
       .attachmentPreview(threadId, attachment.id)
@@ -724,16 +762,20 @@ function SentAttachment({
         if (live) setPreview(url);
       })
       .catch(() => live && setPreview(null));
+
     return () => {
       live = false;
     };
   }, [key, isImage, threadId, attachment.id]);
+
   const full = useCallback(
     () => window.rokura.attachmentImage(threadId, attachment.id),
     [threadId, attachment.id],
   );
+
   const isPage =
     attachment.mediaType === 'text/html' && /\.html?$/i.test(attachment.id);
+
   const openExternal = useCallback(
     () =>
       void window.rokura
@@ -741,12 +783,14 @@ function SentAttachment({
         .catch(() => {}),
     [threadId, attachment.id],
   );
+
   // Hold a thumbnail-sized slot while the preview loads, rather than flashing the wider file-name chip.
   if (isImage && preview === undefined) {
     return (
       <div className="size-12 shrink-0 rounded-lg border border-hairline bg-surface-soft" />
     );
   }
+
   return (
     <AttachmentChip
       name={attachment.name}

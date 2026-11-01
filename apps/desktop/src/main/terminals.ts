@@ -48,7 +48,9 @@ export class Terminals {
       buffer: '',
       end: 0,
     };
+
     this.shells.set(shell.id, shell);
+
     return shell.id;
   }
 
@@ -71,10 +73,13 @@ export class Terminals {
         shell,
         `\x1b[31mCouldn't start the shell: ${(err as Error).message}\x1b[0m\r\n`,
       );
+
       shell.exited = true;
       this.events.onExit(shell.id, -1);
+
       return;
     }
+
     shell.pty.onData(data => this.output(shell, data));
     shell.pty.onExit(({exitCode}) => {
       // A shell closed on purpose is already gone; only one that ended by itself is reported.
@@ -95,6 +100,7 @@ export class Terminals {
   /** What a shell has printed so far, or null once it's closed. */
   snapshot(id: string): TerminalSnapshot | null {
     const s = this.shells.get(id);
+
     return s ? {data: s.buffer, end: s.end} : null;
   }
 
@@ -114,6 +120,7 @@ export class Terminals {
     const s = this.shells.get(id);
     if (!s || s.exited) return;
     if (!s.pty) return this.spawn(s, cols, rows);
+
     try {
       s.pty.resize(cols, rows);
     } catch {
@@ -145,11 +152,13 @@ function ensureSpawnHelper(): void {
   if (helperChecked || process.platform === 'win32') return;
   helperChecked = true;
   let root: string;
+
   try {
     root = dirname(createRequire(__filename).resolve('node-pty/package.json'));
   } catch {
     return;
   }
+
   const candidates = [
     join(root, 'build', 'Release', 'spawn-helper'),
     join(
@@ -159,8 +168,10 @@ function ensureSpawnHelper(): void {
       'spawn-helper',
     ),
   ];
+
   for (const file of candidates) {
     if (!existsSync(file)) continue;
+
     try {
       accessSync(file, constants.X_OK);
     } catch {
@@ -176,15 +187,18 @@ function ensureSpawnHelper(): void {
 function shellCommand(): string {
   if (process.platform === 'win32')
     return process.env.COMSPEC || 'powershell.exe';
+
   return process.env.SHELL || '/bin/zsh';
 }
 
 /** The app's environment, minus what only makes sense to Electron itself. */
 function shellEnv(): Record<string, string> {
   const env: Record<string, string> = {};
+
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && !key.startsWith('ELECTRON_')) env[key] = value;
   }
+
   return {
     ...env,
     TERM: 'xterm-256color',

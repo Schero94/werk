@@ -33,23 +33,29 @@ export function parseBlock(text: string): Block | null {
   const inner = text
     .slice(open[0].length)
     .replace(new RegExp(`\\n?</${tag}>\\s*$`), '');
+
   const sections: BlockSection[] = [];
   const notes: string[] = [];
+
   // Sections start at a top-level "# " heading; "## " belongs to the section above it.
   for (const chunk of inner.split(/\n(?=# )/)) {
     const heading = /^# (.+)\n?/.exec(chunk);
+
     if (heading) {
       sections.push({
         title: heading[1]!,
         body: chunk.slice(heading[0].length).trim(),
       });
+
       continue;
     }
+
     for (const note of chunk.split(/\n\n+/)) {
       const t = note.trim();
       if (t && t !== REPLACES) notes.push(t);
     }
   }
+
   return {
     kind: tag === 'context' ? 'context' : 'reminder',
     sections,
@@ -62,12 +68,14 @@ export function parseBlock(text: string): Block | null {
 export function splitResult(text: string): {text: string; block: Block | null} {
   const at = text.lastIndexOf('\n\n<system_reminder>\n');
   if (at === -1) return {text, block: null};
+
   return {text: text.slice(0, at), block: parseBlock(text.slice(at + 2))};
 }
 
 /** The text parts of a message. */
 function texts(message: ContextMessage): string[] {
   if (typeof message.content === 'string') return [message.content];
+
   return message.content.flatMap(p =>
     p.type === 'text' ? [String(p.text ?? '')] : [],
   );
@@ -77,6 +85,7 @@ function texts(message: ContextMessage): string[] {
 export function typedText(message: ContextMessage): string {
   if (typeof message.content === 'string')
     return parseBlock(message.content) ? '' : message.content;
+
   return message.content
     .map(p =>
       p.type === 'text'
@@ -111,6 +120,7 @@ function positions(
     } else if (m.role === 'assistant') step++;
     out.push({turn: Math.max(turn, 0), step});
   });
+
   return out;
 }
 
@@ -142,20 +152,25 @@ export function activityOf(
 ): Activity[] {
   const pos = positions(messages, turns);
   const results = new Map<string, {ok: boolean; text: string}>();
+
   for (const m of messages) {
     if (m.role !== 'tool' || typeof m.content === 'string') continue;
+
     for (const p of m.content) {
       if (p.type !== 'tool-result') continue;
       const out = p.output as {type?: string; value?: unknown} | undefined;
       const text = typeof out?.value === 'string' ? out.value : '';
       const failed =
         out?.type === 'execution-denied' || text.startsWith('Error: ');
+
       results.set(String(p.toolCallId), {ok: !failed, text});
     }
   }
+
   const out: Activity[] = [];
   messages.forEach((m, i) => {
     const at = {...pos[i]!, message: i};
+
     if (m.role === 'user') {
       for (const t of texts(m)) {
         const block = parseBlock(t);
@@ -164,15 +179,19 @@ export function activityOf(
         else if (block)
           out.push({...at, kind: 'reminder', block, onResult: false});
       }
+
       return;
     }
+
     if (typeof m.content === 'string') return;
+
     for (const p of m.content) {
       if (p.type === 'tool-call') {
         const input = (p.input ?? {}) as Record<string, unknown>;
         const result = results.get(String(p.toolCallId));
         const ok = result?.ok;
         const name = String(p.toolName);
+
         if (name === FIND_TOOLS) {
           out.push({
             ...at,
@@ -215,6 +234,7 @@ export function activityOf(
       }
     }
   });
+
   return out;
 }
 
@@ -232,13 +252,17 @@ export interface ToolUse {
 /** Each deferred tool's use, as `namespace/tool`, from the activity up to and including `turn`. */
 export function toolUses(activity: readonly Activity[], turn: number) {
   const uses = new Map<string, ToolUse>();
+
   const get = (key: string) => {
     const u = uses.get(key) ?? {calls: 0, failed: 0};
     uses.set(key, u);
+
     return u;
   };
+
   for (const a of activity) {
     if (a.turn > turn) break;
+
     if (a.kind === 'call') {
       const u = get(`${a.namespace}/${a.tool}`);
       u.calls++;
@@ -250,6 +274,7 @@ export function toolUses(activity: readonly Activity[], turn: number) {
         if (f.full) get(`${f.namespace}/${f.tool}`).lookedUp ??= a;
     }
   }
+
   return uses;
 }
 
@@ -262,12 +287,15 @@ function foundTools(
 ): {namespace: string; tool: string; full: boolean}[] {
   const found: {namespace: string; tool: string; full: boolean}[] = [];
   let namespace: string | null = null;
+
   for (const line of text.split('\n')) {
     const ns = /^# (\S+)$/.exec(line);
+
     if (ns) {
       namespace = ns[1]!;
       continue;
     }
+
     if (!namespace) continue;
     const full = /^## (\S+)$/.exec(line);
     if (full && !line.startsWith('## How to use '))
@@ -275,5 +303,6 @@ function foundTools(
     const brief = /^- ([^\s:]+)(?::|$)/.exec(line);
     if (brief) found.push({namespace, tool: brief[1]!, full: false});
   }
+
   return found;
 }

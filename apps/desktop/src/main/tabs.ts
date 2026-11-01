@@ -38,6 +38,7 @@ export class Tabs {
     const same = tabs.filter(
       t => t.kind === 'terminal' && t.folder.path === folder.path,
     ).length;
+
     const tab: TerminalTab = {
       kind: 'terminal',
       id: randomUUID(),
@@ -46,7 +47,9 @@ export class Tabs {
       terminalId: this.terminals.start(folder.path),
       exited: false,
     };
+
     this.set(place, [...tabs, tab]);
+
     return tab;
   }
 
@@ -59,11 +62,13 @@ export class Tabs {
       terminalId: this.terminals.start(tab.folder.path),
       exited: false,
     };
+
     this.terminals.close(tab.terminalId);
     this.set(
       place,
       this.list(place).map(t => (t.id === id ? next : t)),
     );
+
     return next;
   }
 
@@ -111,6 +116,7 @@ export class Tabs {
             : t,
         ),
       );
+
       return;
     }
   }
@@ -118,6 +124,7 @@ export class Tabs {
   private find(place: Place, id: string): ToolTab {
     const tab = this.list(place).find(t => t.id === id);
     if (!tab) throw new Error('Tab not found.');
+
     return tab;
   }
 

@@ -14,6 +14,7 @@ export function fileStatus(
   if (!diff || 'error' in diff) return undefined;
   if (diff.original === '' && diff.modified !== '') return 'new';
   if (diff.modified === '' && diff.original !== '') return 'deleted';
+
   return 'modified';
 }
 
@@ -34,11 +35,13 @@ export function useFileDiffs(
     threadId,
     diffs: (threadId && diffCache.get(threadId)) || new Map(),
   }));
+
   // Another thread's diffs may hold the same paths with different text, so they're never shown here.
   const diffs =
     entry.threadId === threadId
       ? entry.diffs
       : (threadId && diffCache.get(threadId)) || new Map();
+
   const paths = changes.map(c => c.path).join('\n');
   // Another edit to a file already listed changes its hunks, not its path, and should load it again.
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
@@ -47,6 +50,7 @@ export function useFileDiffs(
   useEffect(() => {
     if (!threadId || !paths) return setEntry({threadId, diffs: new Map()});
     let live = true;
+
     for (const path of paths.split('\n')) {
       window.rokura
         .getFileDiff(threadId, path)
@@ -59,6 +63,7 @@ export function useFileDiffs(
           setEntry({threadId, diffs: next});
         });
     }
+
     return () => {
       live = false;
     };
@@ -81,10 +86,12 @@ export function totalStats(
 ) {
   let additions = 0;
   let deletions = 0;
+
   for (const c of changes) {
     const s = lineStats(c, diffs.get(c.path));
     additions += s.additions;
     deletions += s.deletions;
   }
+
   return {additions, deletions};
 }

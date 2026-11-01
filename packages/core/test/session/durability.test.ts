@@ -47,10 +47,12 @@ test("checkpoints after every step rebuild exactly the session's history", async
     checkpoints.map(c => c.pending.length),
     [0, 0, 0, 1, 2, 0, 0],
   );
+
   assert.deepEqual(
     checkpoints.slice(0, 2).map(c => c.at),
     [0, 0],
   );
+
   const rebuilt: ModelMessage[] = [];
   for (const c of checkpoints) applyCheckpoint(rebuilt, c);
   assert.deepEqual(rebuilt, session.history);
@@ -70,10 +72,12 @@ test('calls to concurrent tools in one reply run at the same time', async () => 
         most = Math.max(most, running);
         await new Promise(r => setTimeout(r, 20));
         running--;
+
         return ok('done', 'waited');
       },
     }),
   );
+
   const session = new Session({
     model: new MockLanguageModelV4({
       doStream: [
@@ -111,6 +115,7 @@ test('a turn stopped before the agent does anything is taken back, unless the ap
     // The user stops while the tools are still loading, before the model has been called.
     loadTools: async () => {
       session.cancel();
+
       return {tools: {}};
     },
     onEvent: e => events.push(e),
@@ -124,6 +129,7 @@ test('a turn stopped before the agent does anything is taken back, unless the ap
     finished?.type === 'turn.finished' && finished.status,
     'cancelled',
   );
+
   assert.equal(finished?.type === 'turn.finished' && finished.withdrawn, true);
   assert.equal(session.history.length, 0);
   // The last checkpoint takes the message back out of the saved history too.
@@ -135,11 +141,13 @@ test('a turn stopped before the agent does anything is taken back, unless the ap
     text: 'carry on',
     intent: {kind: 'resume'},
   });
+
   const resumed = events.at(-1);
   assert.equal(
     resumed?.type === 'turn.finished' && resumed.withdrawn,
     undefined,
   );
+
   assert.equal(session.history.length, 1);
 });
 
@@ -154,10 +162,12 @@ test('a cancelled turn keeps finished results and tells the model which calls we
           ctx.signal.addEventListener('abort', () =>
             reject(new Error('aborted')),
           );
+
           session.cancel();
         }),
     }),
   );
+
   const events: CoreEvent[] = [];
   const session: Session = new Session({
     model: new MockLanguageModelV4({
@@ -175,6 +185,7 @@ test('a cancelled turn keeps finished results and tells the model which calls we
     finished?.type === 'turn.finished' && finished.status,
     'cancelled',
   );
+
   const results = session.history.at(-1);
   assert.equal(results?.role, 'tool');
   const parts = results?.role === 'tool' ? results.content : [];
@@ -182,6 +193,7 @@ test('a cancelled turn keeps finished results and tells the model which calls we
     parts.map(p => p.type === 'tool-result' && p.toolCallId),
     ['c1', 'c2'],
   );
+
   assert.match(
     JSON.stringify(parts[1]),
     /Cancelled: the user stopped the agent/,

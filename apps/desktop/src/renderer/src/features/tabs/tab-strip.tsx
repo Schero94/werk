@@ -34,6 +34,7 @@ const ICONS: Record<ToolTab['kind'], ReactNode> = {
 /** Looks like the title bar's breadcrumb items, so the tabs read as the last step of it. Not a window drag handle. */
 const TAB =
   'group/tab inline-flex h-7 max-w-[260px] min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 type-small font-medium text-muted-ink transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) [-webkit-app-region:no-drag] hover:bg-floor-hover hover:text-ink';
+
 // A white tile on the floor, like the current section in the rail.
 const ACTIVE =
   'bg-surface text-ink shadow-(--shadow-card-edge) hover:bg-surface';
@@ -261,6 +262,7 @@ function TabGroup({
   if (inGroup && last !== inGroup.id) setLast(inGroup.id);
   const front =
     inGroup ?? items.find(t => t.id === last) ?? items[items.length - 1];
+
   if (!front) return null;
 
   const menu = items.length > 1 && (
@@ -431,6 +433,7 @@ function RenameField({
   onDone: (title: string | null) => void;
 }) {
   const [value, setValue] = useState(initial);
+
   return (
     <input
       // It appears because the user asked to rename the tab.

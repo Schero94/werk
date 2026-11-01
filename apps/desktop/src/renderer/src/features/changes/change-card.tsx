@@ -13,6 +13,7 @@ const lines = (text: string) => (text === '' ? [] : text.split('\n'));
 // A Changes page file card's frame and header.
 const CARD =
   'overflow-hidden rounded-(--radius-card) border border-hairline bg-code-bg';
+
 const HEADER =
   'flex h-11 items-center gap-2 border-b border-hairline bg-surface px-3';
 
@@ -27,6 +28,7 @@ export function ExcerptCard({
   startLine: number;
 }) {
   const endLine = startLine + lines(code).length - 1;
+
   return (
     <section className={CARD}>
       <header className={HEADER}>
@@ -49,6 +51,7 @@ export function editStats(edits: SnippetEdit[]): {
 } {
   let additions = 0;
   let deletions = 0;
+
   for (const edit of edits) {
     const a = lines(edit.oldString);
     const b = lines(edit.newString);
@@ -65,6 +68,7 @@ export function editStats(edits: SnippetEdit[]): {
     deletions += a.length - start - end;
     additions += b.length - start - end;
   }
+
   return {additions, deletions};
 }
 

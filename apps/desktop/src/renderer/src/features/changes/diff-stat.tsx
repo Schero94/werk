@@ -3,6 +3,7 @@ import {cn} from '@/lib/utils';
 /** A path's folder and file name, shown muted and bold in a file header. */
 export const splitPath = (path: string) => {
   const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+
   return {dir: i < 0 ? '' : path.slice(0, i), name: path.slice(i + 1)};
 };
 
@@ -24,8 +25,10 @@ export function DiffStat({
   const red = total
     ? Math.min(5 - green, Math.round((deletions / total) * 5))
     : 0;
+
   // Kept for screen readers while hidden.
   const counts = compact ? 'sr-only group-hover/stat:not-sr-only' : undefined;
+
   return (
     <span
       className={cn(
@@ -61,6 +64,7 @@ export function DiffStat({
  */
 export function FilePath({path}: {path: string}) {
   const {dir, name} = splitPath(path);
+
   return (
     <span
       className="flex min-w-0 items-baseline gap-2 select-text"

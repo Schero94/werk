@@ -421,6 +421,7 @@ const ORDER = [
   'Review',
   'Code',
 ];
+
 const SLIDES = [...ALL_SLIDES].sort(
   (a, b) => ORDER.indexOf(a.eyebrow) - ORDER.indexOf(b.eyebrow),
 );
@@ -441,6 +442,7 @@ export function FeatureSlides() {
   useEffect(() => {
     if (!auto) return;
     const id = setTimeout(() => setI(n => (n + 1) % SLIDES.length), SLIDE_MS);
+
     return () => clearTimeout(id);
   }, [auto, i]);
 
@@ -459,7 +461,9 @@ export function FeatureSlides() {
       if (e.key === 'ArrowRight') go(i + 1);
       if (e.key === 'ArrowLeft') go(i - 1);
     };
+
     window.addEventListener('keydown', onKey);
+
     return () => window.removeEventListener('keydown', onKey);
   }, [go, i]);
 

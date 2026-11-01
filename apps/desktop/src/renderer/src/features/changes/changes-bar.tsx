@@ -74,6 +74,7 @@ export function ChangesBar({
     setQueued(q);
     setMessage(null);
   };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const text = message?.trim();
@@ -81,6 +82,7 @@ export function ChangesBar({
     if (running) queue({kind: 'commit', message: text});
     else await flow.commit(text);
   };
+
   const files = `${uncommitted} ${uncommitted === 1 ? 'file' : 'files'}`;
 
   return (

@@ -50,6 +50,7 @@ function sideNames(operation: ConflictCheckout['operation']): SideNames {
       oursKind: 'mine',
       theirsKind: 'theirs',
     };
+
   // A stash put back on top of new commits: the commits are checked out, the stash holds the user's work.
   return {
     ours: 'Committed',
@@ -88,6 +89,7 @@ export function ConflictsPage({
   const finish = async () => {
     if (await act(place => window.rokura.finishConflicts(place))) onClose();
   };
+
   const abort = () => {
     if (!verb) return;
     if (
@@ -361,6 +363,7 @@ function WholeFile({
   // Main speaks of the user's side as "mine"; name each choice from the page's point of view.
   const nameOf = (kind: 'mine' | 'theirs') =>
     names.oursKind === kind ? names.ours : names.theirs;
+
   const choices: {kind: 'mine' | 'theirs'; label: string}[] =
     file.deletedBy === 'both'
       ? [{kind: 'mine', label: 'Delete it'}]
@@ -376,12 +379,14 @@ function WholeFile({
             {kind: 'mine', label: `Use ${nameOf('mine').toLowerCase()}`},
             {kind: 'theirs', label: `Use ${nameOf('theirs').toLowerCase()}`},
           ];
+
   const why =
     file.deletedBy === 'both'
       ? 'Both sides deleted this file.'
       : file.deletedBy
         ? `${nameOf(file.deletedBy)} deleted this file, and ${nameOf(file.deletedBy === 'mine' ? 'theirs' : 'mine').toLowerCase()} changed it.`
         : "This file is binary or too large to merge here, so one side's version has to be taken whole.";
+
   return (
     <div className="flex flex-wrap items-center gap-3 px-3 py-3 type-small text-muted-ink">
       <span className="min-w-0 flex-1">{why}</span>
@@ -417,6 +422,7 @@ function Blocks({
 }) {
   const segments = useMemo(() => parseConflicts(text), [text]);
   let index = -1;
+
   return (
     <div className="type-code text-body-strong">
       {segments.map((s, i) => {
@@ -431,8 +437,10 @@ function Blocks({
             />
           );
         }
+
         index++;
         const at = index;
+
         return (
           <Block
             key={i}
@@ -463,6 +471,7 @@ function Context({
   const tail = last ? 0 : CONTEXT;
   if (open || lines.length <= head + tail + 1) return <Lines lines={lines} />;
   const hidden = lines.length - head - tail;
+
   return (
     <>
       <Lines lines={lines.slice(0, head)} />
@@ -480,6 +489,7 @@ function Context({
 
 function Lines({lines, className}: {lines: string[]; className?: string}) {
   if (lines.length === 0) return null;
+
   return (
     <pre
       className={cn(
@@ -505,8 +515,10 @@ function Block({
 }) {
   const side = (text: string) =>
     text === '' ? [] : text.replace(/\n$/, '').split('\n');
+
   const pick =
     'cursor-pointer rounded px-1.5 font-sans font-medium hover:underline disabled:cursor-not-allowed disabled:opacity-50';
+
   return (
     <div className="my-1 border-y border-hairline">
       <div className="flex items-center gap-2 bg-diff-insert-word px-3 font-sans text-[11px] text-diff-insert-ink">
@@ -603,14 +615,17 @@ function Editor({
       stickyScroll: {enabled: false},
       scrollbar: {alwaysConsumeMouseWheel: false},
     });
+
     editor.current = e;
     const fit = () =>
       setHeight(Math.min(640, Math.max(120, e.getContentHeight())));
+
     fit();
     const subs = [
       e.onDidContentSizeChange(fit),
       model.onDidChangeContent(() => latest.current(model.getValue())),
     ];
+
     return () => {
       for (const s of subs) s.dispose();
       e.dispose();

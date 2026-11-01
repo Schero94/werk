@@ -28,6 +28,7 @@ export function ToldPanel({
   const reminders = activity.filter(
     (a): a is Extract<Activity, {kind: 'reminder'}> => a.kind === 'reminder',
   );
+
   const known = useMemo(() => knownAt(activity, turn), [activity, turn]);
 
   return (
@@ -134,6 +135,7 @@ export function ReminderView({
     ...r.block.sections.map(s => s.title),
     ...r.block.notes.map(noteTopic),
   ];
+
   return (
     <Collapsible
       title={about.join(' · ') || 'Reminder'}
@@ -166,19 +168,23 @@ export function noteTopic(note: string): string {
   if (note.startsWith('Since your last turn')) return 'Files changed outside';
   if (/context window/.test(note)) return 'Context window';
   if (/model calls are left/.test(note)) return 'Last model calls';
+
   return note.split(/[.:\n]/)[0]!.slice(0, 60);
 }
 
 /** The context as of `turn`: the first block's sections, each replaced by the latest reminder that gave it. */
 function knownAt(activity: readonly Activity[], turn: number) {
   const sections = new Map<string, BlockSection & {from?: Position}>();
+
   for (const a of activity) {
     if (a.turn > turn) break;
     if (a.kind !== 'context' && a.kind !== 'reminder') continue;
+
     for (const s of a.block.sections) {
       if (s.body === 'No longer applies.') sections.delete(s.title);
       else sections.set(s.title, {...s, from: a});
     }
   }
+
   return {sections: [...sections.values()]};
 }

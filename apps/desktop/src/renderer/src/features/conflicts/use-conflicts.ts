@@ -45,10 +45,13 @@ export function useConflicts(
   const reload = useCallback(async () => {
     const p = placeRef.current;
     const id = ++latest.current;
+
     if (!p) {
       setState(null);
+
       return;
     }
+
     const next = await window.rokura.getConflicts(p).catch(() => null);
     // Only the newest read lands, or an old answer overwrites a new one.
     if (id === latest.current) setState(next);
@@ -63,6 +66,7 @@ export function useConflicts(
   useEffect(() => {
     const onFocus = () => void reload();
     window.addEventListener('focus', onFocus);
+
     return () => window.removeEventListener('focus', onFocus);
   }, [reload]);
 
@@ -72,14 +76,17 @@ export function useConflicts(
       if (!p) return false;
       setBusy(true);
       setError(null);
+
       try {
         const next = await fn(p);
         ++latest.current;
         setState(next);
+
         return true;
       } catch (err) {
         setError(cleanError(err));
         await reload();
+
         return false;
       } finally {
         setBusy(false);
@@ -89,6 +96,7 @@ export function useConflicts(
   );
 
   const count = state?.checkouts.reduce((n, c) => n + c.files.length, 0) ?? 0;
+
   return {
     state,
     count,

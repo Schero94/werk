@@ -45,11 +45,13 @@ export function useGitState(
     threadId,
     state: (threadId && stateCache.get(threadId)) || null,
   }));
+
   // Until the new thread's state arrives, show what it was last time, never the thread before's.
   const state =
     entry.threadId === threadId
       ? entry.state
       : (threadId && stateCache.get(threadId)) || null;
+
   const setState = useCallback(
     (s: GitState | null) => {
       if (threadId) stateCache.set(threadId, s);
@@ -57,6 +59,7 @@ export function useGitState(
     },
     [threadId],
   );
+
   const [busy, setBusy] = useState<GitActions['busy']>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
@@ -72,9 +75,11 @@ export function useGitState(
         .getGitState(threadId, paths.split('\n'))
         .then(s => live && setState(s))
         .catch(() => live && setState(null));
+
     void refresh();
     // The user may commit or push outside the app; pick that up when they come back to it.
     window.addEventListener('focus', refresh);
+
     return () => {
       live = false;
       window.removeEventListener('focus', refresh);
@@ -87,6 +92,7 @@ export function useGitState(
       if (!threadId || !paths) return false;
       setBusy('commit');
       setError(null);
+
       try {
         setState(
           await window.rokura.commitChanges(
@@ -96,10 +102,13 @@ export function useGitState(
             shared,
           ),
         );
+
         setVersion(v => v + 1);
+
         return true;
       } catch (err) {
         setError(ipcErrorMessage(err));
+
         return false;
       } finally {
         setBusy(null);
@@ -110,6 +119,7 @@ export function useGitState(
 
   const sharedChanges = useCallback(async () => {
     if (!threadId || !paths) return [];
+
     try {
       return await window.rokura.getSharedChanges(threadId, paths.split('\n'));
     } catch {
@@ -122,6 +132,7 @@ export function useGitState(
       if (!threadId || !paths) return null;
       setBusy('agent');
       setError(null);
+
       try {
         return await window.rokura.stageForAgent(
           threadId,
@@ -131,6 +142,7 @@ export function useGitState(
         );
       } catch (err) {
         setError(ipcErrorMessage(err));
+
         return null;
       } finally {
         setBusy(null);
@@ -143,6 +155,7 @@ export function useGitState(
     if (!threadId) return;
     setBusy('push');
     setError(null);
+
     try {
       setState(
         await window.rokura.pushChanges(

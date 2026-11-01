@@ -53,6 +53,7 @@ function toAnswer(q: Question, d: Draft): QuestionAnswer | null {
   if (q.type === 'text') return d.text.trim() ? {text: d.text} : null;
   const text = d.text.trim();
   if (d.choices.length === 0 && !text) return null;
+
   return {
     ...(d.choices.length ? {choices: d.choices} : {}),
     ...(text ? {text} : {}),
@@ -62,6 +63,7 @@ function toAnswer(q: Question, d: Draft): QuestionAnswer | null {
 /** The tint of a picked option, and of an answer once given. */
 const PICKED =
   'bg-[color-mix(in_srgb,var(--color-attention)_14%,var(--color-surface))]';
+
 const PICKED_HOVER =
   'hover:bg-[color-mix(in_srgb,var(--color-attention)_20%,var(--color-surface))]';
 
@@ -75,6 +77,7 @@ export function QuestionCard({
 }) {
   const {action} = item;
   if (action.kind !== 'question') return null;
+
   if (item.status === 'rejected') {
     return (
       <ProposalNote icon={<XIcon size={12} />}>
@@ -82,6 +85,7 @@ export function QuestionCard({
       </ProposalNote>
     );
   }
+
   if (item.status === 'approved') {
     if (action.skipped || !action.answers) {
       return (
@@ -90,8 +94,10 @@ export function QuestionCard({
         </ProposalNote>
       );
     }
+
     return <Answered questions={action.questions} answers={action.answers} />;
   }
+
   return (
     <Pending item={item} questions={action.questions} onAnswer={onAnswer} />
   );
@@ -118,6 +124,7 @@ function Pending({
   const [drafts, setDrafts] = useState<Draft[]>(() =>
     questions.map(initialDraft),
   );
+
   const [step, setStep] = useState(0);
   // How far the user has got, so rows they passed without answering read "Skipped" rather than not yet seen.
   const [reached, setReached] = useState(0);
@@ -142,8 +149,10 @@ function Pending({
     setStep(to);
     setReached(r => Math.max(r, to));
   };
+
   const update = (i: number, change: Partial<Draft>) =>
     setDrafts(ds => ds.map((d, j) => (j === i ? {...d, ...change} : d)));
+
   const respond = async (skipped: boolean) => {
     if (busy || (!skipped && answered === 0)) return;
     clearTimeout(timer.current);
@@ -153,11 +162,14 @@ function Pending({
       questions,
       ...(skipped ? {skipped: true} : {answers}),
     };
+
     await onAnswer(item.id, true, undefined, revised).catch(() =>
       setBusy(false),
     );
   };
+
   const next = () => (last ? void respond(false) : go(step + 1));
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
@@ -379,6 +391,7 @@ function StatusMarker({number, answered}: {number: number; answered: boolean}) {
 /** Whether a key press came from somewhere the user types. */
 const fromTextField = (e: KeyboardEvent) => {
   const t = e.target as HTMLElement;
+
   return (
     t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable
   );
@@ -418,6 +431,7 @@ function QuestionField({
     q.type === 'choice'
       ? (q.options ?? []).map(o => {
           const selected = draft.choices.includes(o.label);
+
           return {
             label: o.label,
             description: o.description,
@@ -447,6 +461,7 @@ function QuestionField({
             },
           }))
         : [];
+
   // Each option's marker shows its number key, up to 9.
   const numbered = rows.length > 1 && rows.length <= 9;
 
@@ -461,6 +476,7 @@ function QuestionField({
     )
       return;
     const n = Number(e.key);
+
     if (Number.isInteger(n) && n >= 1 && n <= rows.length) {
       e.preventDefault();
       rows[n - 1]!.pick();
@@ -651,6 +667,7 @@ function Answered({
 }) {
   const given = questions.map((q, i) => describeAnswer(q, answers[i]));
   const count = given.filter(Boolean).length;
+
   return (
     <ProposalFrame settled>
       {/* Lined up with the row markers below. */}
@@ -700,11 +717,14 @@ function AnsweredRow({
     const els = [promptRef.current, answerRef.current].filter(
       (el): el is HTMLSpanElement => !!el,
     );
+
     const check = () =>
       setOverflows(els.some(el => el.scrollWidth > el.clientWidth));
+
     check();
     const observer = new ResizeObserver(check);
     for (const el of els) observer.observe(el);
+
     return () => observer.disconnect();
   }, [open, expandable]);
 
@@ -751,6 +771,7 @@ function AnsweredRow({
       )}
     </>
   );
+
   const row = cn(
     'flex w-full min-w-0 gap-3 px-2 py-1.5 text-left',
     open ? 'items-start' : 'items-center',

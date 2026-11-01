@@ -103,11 +103,13 @@ export function App() {
   // An artifact's tab puts its versions over the sidebar while it's in front.
   const [artifactSidebarHost, setArtifactSidebarHost] =
     useState<HTMLDivElement | null>(null);
+
   /** The checkout (by `placeKey`) whose conflicts page is open; it shows while that checkout is the one in view. */
   const [conflictsFor, setConflictsFor] = useState<string | null>(null);
   const [showChanges, setShowChangesState] = useState(
     () => localStorage.getItem(CHANGES_KEY) === '1',
   );
+
   // Code review and context are pages of the conversation, so opening one brings its tab to the front.
   const setShowChanges = (open: boolean) => {
     if (open) {
@@ -117,17 +119,21 @@ export function App() {
     } else localStorage.removeItem(CHANGES_KEY);
     setShowChangesState(open);
   };
+
   const [review, setReview] = useState<ReviewComment[]>([]);
   const [viewed, setViewed] = useState<Set<string>>(() => new Set());
   const toggleViewed = (path: string) =>
     setViewed(prev => {
       const next = new Set(prev);
       if (!next.delete(path)) next.add(path);
+
       return next;
     });
+
   const [showContext, setShowContextState] = useState(
     () => localStorage.getItem(CONTEXT_KEY) === '1',
   );
+
   // Remembered so a refresh stays on the context page, like the project pages.
   const setShowContext = (open: boolean) => {
     if (open) {
@@ -137,6 +143,7 @@ export function App() {
     } else localStorage.removeItem(CONTEXT_KEY);
     setShowContextState(open);
   };
+
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
   // The tab in front: an artifact of the thread, a tool tab of its checkout, or null for the conversation.
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
@@ -177,6 +184,7 @@ export function App() {
       setEditor(undefined);
     },
   });
+
   // Each thread keeps its own unsent text and files; a blank thread keeps one per project.
   const draftKey = session?.threadId ?? `new:${session?.projectId ?? ''}`;
   const attachments = useAttachments(draftKey);
@@ -187,6 +195,7 @@ export function App() {
     showContext && !showSettings && !showUsage && editor === undefined
       ? (session?.threadId ?? null)
       : null;
+
   const threadContext = useThreadContext(contextThread);
   const history = useThreadHistory(
     session?.threadId ?? null,
@@ -200,11 +209,13 @@ export function App() {
   const artifactFix = useMemo((): ArtifactFix => {
     const waiting = (key: string) =>
       queued.find(m => !m.steering && m.text.includes(key));
+
     return {
       busy,
       send: (text: string, key: string) => {
         if (!busy || !threadId) return void send(text, []);
         const old = waiting(key);
+
         void (async () => {
           if (old) await actOnQueued(old.id, 'remove');
           await queue(text, []);
@@ -223,6 +234,7 @@ export function App() {
     () => collectArtifacts(transcript.items),
     [transcript.items],
   );
+
   const artifactTabs = useArtifactTabs(threadId, artifacts);
   const openArtifactTab = artifactTabs.open;
   const artifactsContext = useMemo(
@@ -240,22 +252,27 @@ export function App() {
     () => fileChanges(transcript.items),
     [transcript.items],
   );
+
   const warnShared = Boolean(
     workspace?.projects.find(p => p.id === session?.projectId)
       ?.warnSharedCommits,
   );
+
   const git = useGitState(
     session?.threadId ?? null,
     allChanges,
     transcript.running,
     warnShared,
   );
+
   // Only what changed since the last commit: committed files drop out, and come back when edited again.
   const changes = useMemo(() => {
     if (!git.state) return allChanges;
     const pending = new Set(git.state.uncommittedPaths);
+
     return allChanges.filter(c => pending.has(c.path));
   }, [allChanges, git.state]);
+
   const changesTree = useMemo(() => buildTree(changes), [changes]);
   const diffs = useFileDiffs(session?.threadId ?? null, changes, git.version);
   const statuses = useMemo(
@@ -279,12 +296,14 @@ export function App() {
     ? (workspace?.threads.find(t => t.id === session.threadId)?.worktreeId ??
       null)
     : (workspace?.activeWorktreeId ?? null);
+
   const toolTabs = usePlaceTabs(session?.projectId ?? null, placeWorktreeId);
   const projectId = session?.projectId ?? null;
   const conflictPlace = useMemo(
     () => (projectId ? {projectId, worktreeId: placeWorktreeId} : null),
     [projectId, placeWorktreeId],
   );
+
   // Read again when a turn ends and when the workspace changes, as it does after the sidebar's branch actions.
   const conflicts = useConflicts(conflictPlace, `${transcript.running}`);
   const reloadConflicts = conflicts.reload;
@@ -302,7 +321,9 @@ export function App() {
       e.stopPropagation();
       toggleTerminal.current();
     };
+
     window.addEventListener('keydown', onKey, true);
+
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
@@ -312,9 +333,11 @@ export function App() {
     place: string;
     id: string;
   } | null>(null);
+
   const placeInView = session?.projectId
     ? placeKey(session.projectId, placeWorktreeId)
     : null;
+
   useEffect(() => {
     if (!pendingTab || pendingTab.place !== placeInView) return;
     lastToolTab.current = pendingTab.id;
@@ -337,6 +360,7 @@ export function App() {
     : editor.projectId === null
       ? null
       : workspace.projects.find(p => p.id === editor.projectId);
+
   const projectTab = editor?.tab ?? 'threads';
 
   const project = workspace.projects.find(p => p.id === session.projectId);
@@ -345,6 +369,7 @@ export function App() {
   // Usage, like settings, overlays the current view, so closing it returns to where the user was.
   const showingUsage =
     showUsage && !showSettings && editingProject === undefined;
+
   // The conflicts page belongs to one checkout, and shows (over the other pages) while that checkout is in view.
   const showingConflicts =
     conflictsFor !== null &&
@@ -352,6 +377,7 @@ export function App() {
     !showSettings &&
     !showingUsage &&
     editingProject === undefined;
+
   const showingContextPage =
     !showingConflicts &&
     showContext &&
@@ -359,6 +385,7 @@ export function App() {
     !showSettings &&
     !showingUsage &&
     editingProject === undefined;
+
   const showingChanges =
     !showingConflicts &&
     showChanges &&
@@ -367,12 +394,14 @@ export function App() {
     !showSettings &&
     !showingUsage &&
     editingProject === undefined;
+
   // Tabs sit over the thread; settings, usage and project editing cover them like everything else.
   const showingThreadArea =
     Boolean(project) &&
     !showSettings &&
     !showingUsage &&
     editingProject === undefined;
+
   const activeTool = toolTabs.find(t => t.id === activeTabId);
   const showingTool = showingThreadArea && Boolean(activeTool);
   const activeArtifact = artifactTabs.tabs.find(t => t.id === activeTabId);
@@ -386,12 +415,15 @@ export function App() {
     showingConflicts ||
     showingContextPage ||
     showingChanges;
+
   const canAttach = ready && !showingProjectPage && !showingTab;
+
   // Settings overlays the current view, so closing it returns to where the user was.
   const openSettings = () => {
     setShowUsage(false);
     setShowSettings(true);
   };
+
   // Tests and saves a replacement key in place; only once it works is the user's last message sent again.
   const threadModel = settings?.models.find(m => m.id === session.modelId);
   const keyFix = threadModel
@@ -408,18 +440,22 @@ export function App() {
         },
       }
     : undefined;
+
   const newThread = () => {
     setShowUsage(false);
     // On the branch or worktree the user is on now: the open thread's checkout, or the draft's.
     if (project)
       void window.rokura.newThread(project.id, placeWorktreeId ?? undefined);
   };
+
   const openProject = (next: Project | null, tab: ProjectTabId = 'general') => {
     setShowSettings(false);
     setShowUsage(false);
     setEditor({projectId: next?.id ?? null, tab});
   };
+
   const closeProject = () => setEditor(undefined);
+
   /** Opens the conflicts page for a checkout, going to it first (its latest thread, or a new one) if it isn't in view. */
   const openConflicts = (target: {
     projectId: string;
@@ -434,16 +470,20 @@ export function App() {
     setConflictsFor(placeKey(target.projectId, target.worktreeId));
     const here =
       project?.id === target.projectId && placeWorktreeId === target.worktreeId;
+
     if (here) {
       void conflicts.reload();
+
       return;
     }
+
     const latest = workspace.threads.find(
       t =>
         t.projectId === target.projectId &&
         (t.worktreeId ?? null) === target.worktreeId &&
         !t.archivedAt,
     );
+
     if (latest) void window.rokura.openThread(latest.id);
     else
       void window.rokura.newThread(
@@ -451,9 +491,11 @@ export function App() {
         target.worktreeId ?? undefined,
       );
   };
+
   const selectProjectTab = (tab: ProjectTabId) => {
     if (editor) setEditor({...editor, tab});
   };
+
   const editProject = () => project && openProject(project);
   const hasItems = transcript.items.length > 0;
   const worktreeId = placeWorktreeId;
@@ -463,27 +505,33 @@ export function App() {
     if (id) lastToolTab.current = id;
     setActiveTabId(id);
   };
+
   const openTerminalTab = async (folderIndex?: number) => {
     if (!place) return;
+
     try {
       selectTab((await window.rokura.openTerminalTab(place, folderIndex)).id);
     } catch (err) {
       console.error(err);
     }
   };
+
   /** The terminal last in front, or the first one, or a new one when the checkout has none. */
   const showTerminal = () => {
     const terminals = toolTabs.filter(t => t.kind === 'terminal');
     const tab =
       terminals.find(t => t.id === lastToolTab.current) ?? terminals[0];
+
     if (tab) selectTab(tab.id);
     else void openTerminalTab();
   };
+
   toggleTerminal.current = () => {
     if (!showingThreadArea) return;
     if (showingTool) selectTab(null);
     else showTerminal();
   };
+
   /**
    * From the sidebar: goes to a checkout (its latest thread, or a new one there) and brings its terminal to the front,
    * the one last used there, or a new one when it has none.
@@ -497,21 +545,26 @@ export function App() {
     setEditor(undefined);
     setShowChanges(false);
     setShowContext(false);
+
     try {
       const terminals = (await window.rokura.getTabs(target)).filter(
         t => t.kind === 'terminal',
       );
+
       const tab =
         terminals.find(t => t.id === lastToolTab.current) ??
         terminals.at(-1) ??
         (await window.rokura.openTerminalTab(target));
+
       const here =
         project?.id === target.projectId &&
         placeWorktreeId === target.worktreeId;
+
       setPendingTab({
         place: placeKey(target.projectId, target.worktreeId),
         id: tab.id,
       });
+
       if (here) return;
       const latest = workspace.threads.find(
         t =>
@@ -519,6 +572,7 @@ export function App() {
           (t.worktreeId ?? null) === target.worktreeId &&
           !t.archivedAt,
       );
+
       if (latest) await window.rokura.openThread(latest.id);
       else
         await window.rokura.newThread(
@@ -529,12 +583,14 @@ export function App() {
       console.error(err);
     }
   };
+
   const closeTab = (id: string) => {
     // The neighbour to the left takes its place, or the conversation when it was the first.
     if (id === activeTabId) {
       const order = [...artifactTabs.tabs, ...toolTabs].map(t => t.id);
       selectTab(order[order.indexOf(id) - 1] ?? null);
     }
+
     if (isArtifactTabId(id)) artifactTabs.close(id);
     else if (place)
       void window.rokura
@@ -681,6 +737,7 @@ export function App() {
                     const a = artifacts.byGroup.get(t.group);
                     if (!a) return [];
                     const v = versionAt(a, t.n);
+
                     return [{id: t.id, title: v.title, kind: v.kind}];
                   })}
                   tabs={toolTabs}
@@ -759,6 +816,7 @@ export function App() {
                       setShowSettings(false);
                       setEditor(undefined);
                     }
+
                     setShowUsage(!showingUsage);
                   }}
                 />
@@ -1038,6 +1096,7 @@ export function App() {
                   {artifactTabs.tabs.map(t => {
                     const a = artifacts.byGroup.get(t.group);
                     const active = showingArtifact && t.id === activeTabId;
+
                     return (
                       a && (
                         <div

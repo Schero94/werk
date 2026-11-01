@@ -1,11 +1,24 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "react", "jsx-a11y"],
+  "jsPlugins": ["@stylistic/eslint-plugin"],
   "categories": {
     "correctness": "error"
   },
   "rules": {
     "react/react-in-jsx-scope": "off",
+    "@stylistic/padding-line-between-statements": [
+      "warn",
+      {"blankLine": "always", "prev": "multiline-const", "next": "*"},
+      {"blankLine": "always", "prev": "multiline-let", "next": "*"},
+      {"blankLine": "always", "prev": "multiline-expression", "next": "*"},
+      {"blankLine": "always", "prev": "block-like", "next": "*"},
+      {"blankLine": "always", "prev": "*", "next": "block-like"},
+      {"blankLine": "always", "prev": "*", "next": "function"},
+      {"blankLine": "always", "prev": "*", "next": "return"},
+      {"blankLine": "always", "prev": "import", "next": "*"},
+      {"blankLine": "any", "prev": "import", "next": "import"}
+    ],
     "no-unused-vars": ["error", {"ignoreRestSiblings": true}],
 
     "react/set-state-in-effect": "warn",

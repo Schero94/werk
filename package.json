@@ -16,6 +16,7 @@
     "check": "pnpm lint && pnpm boundaries && turbo run typecheck test"
   },
   "devDependencies": {
+    "@stylistic/eslint-plugin": "^5.10.0",
     "@types/node": "^24.19.0",
     "oxfmt": "^0.75.0",
     "oxlint": "^1.90.0",
