@@ -65,8 +65,9 @@
   --color-attention: #b59cf7;
   --color-on-attention: #231e15;
   --color-attention-ring: rgba(181, 156, 247, 0.45);
-  /* A finished thread the user hasn't opened yet: deeper than attention, so it reads apart from an approval. */
-  --color-unread: #7c5ce0;
+  /* A finished thread the user hasn't opened yet: green with a halo like attention's, so done reads apart from waiting. */
+  --color-unread: #7fcb9f;
+  --color-unread-ring: rgba(127, 203, 159, 0.45);
 
   /* Semantic, mixed from teal and violet so they sit in the same palette */
   --color-success-ink: #004e56;

@@ -73,8 +73,9 @@
   --color-attention: #ff91ac;
   --color-on-attention: #191919;
   --color-attention-ring: rgba(255, 145, 172, 0.45);
-  /* A finished thread the user hasn't opened yet: Pink 70, so it reads apart from an approval. */
-  --color-unread: #87003c;
+  /* A finished thread the user hasn't opened yet: green with a halo like attention's, so done reads apart from waiting. */
+  --color-unread: #8fd4ac;
+  --color-unread-ring: rgba(143, 212, 172, 0.45);
 
   /* Status, from the palette only: neutral for success, the pink range for warning and error. */
   --color-success-ink: #191919;

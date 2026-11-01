@@ -3,16 +3,8 @@ import { ArchiveIcon } from "lucide-react";
 import { useState } from "react";
 import { PencilIcon, SpinnerIcon } from "@/components/icons";
 import { Input } from "@/components/ui/input";
-import { relativeTime } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
-import {
-  SidebarAction,
-  SidebarLabel,
-  SidebarMeta,
-  SidebarRow,
-  SidebarRowActions,
-  SidebarRowMain,
-} from "./sidebar-parts";
+import { SidebarAction, SidebarLabel, SidebarRow, SidebarRowActions, SidebarRowMain } from "./sidebar-parts";
 
 /** A thread in the sidebar. `depth` indents it under a group header. */
 export function ThreadRow({
@@ -108,10 +100,10 @@ function ThreadStatusMark({ thread }: { thread: ThreadSummary }) {
     );
   if (thread.unread)
     return (
-      <span className="flex shrink-0 items-center gap-1.5">
-        <SidebarMeta>{relativeTime(thread.updatedAt)}</SidebarMeta>
-        <span className="size-2 shrink-0 rounded-full bg-unread" title="Done, not read yet" />
-      </span>
+      <span
+        className="size-2 shrink-0 rounded-full bg-unread shadow-[0_0_0_3px_var(--color-unread-ring)]"
+        title="Done, not read yet"
+      />
     );
-  return <SidebarMeta>{relativeTime(thread.updatedAt)}</SidebarMeta>;
+  return null;
 }
