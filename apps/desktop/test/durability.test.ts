@@ -102,10 +102,13 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
   });
 
   const hang: Tool = {
-    description: 'never finishes',
-    inputSchema: z.object({}),
-    jsonSchema: {},
-    parse: input => ({ok: true, input}),
+    spec: {
+      description: 'never finishes',
+      inputSchema: z.object({}),
+      jsonSchema: {},
+      parse: input => ({ok: true, input}),
+    },
+    policy: {},
     run: (_input, ctx) =>
       new Promise((_resolve, reject) => {
         started();

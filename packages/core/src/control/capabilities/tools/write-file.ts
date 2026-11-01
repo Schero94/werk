@@ -7,9 +7,9 @@ export const writeFile = defineTool({
   description:
     'Create a file or overwrite it entirely. Prefer edit_file for changes to existing files.',
   schema: z.object({path: z.string(), content: z.string()}),
-  async approval(input, {policy, sandbox}) {
+  async approval(input, {policy, workspace}) {
     const exists =
-      (await sandbox.stat(sandbox.resolve(input.path))) !== undefined;
+      (await workspace.stat(workspace.resolve(input.path))) !== undefined;
 
     const preview = `${exists ? 'Overwrite' : 'Create'} (${input.content.split('\n').length} lines)\n\n${clip(input.content, 1500)}`;
 

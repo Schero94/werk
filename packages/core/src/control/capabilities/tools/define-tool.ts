@@ -6,25 +6,45 @@ import type {
 import type {FlexibleSchema} from 'ai';
 import {toJSONSchema, type z} from 'zod';
 
-import type {Sandbox} from '../../../execution/sandbox.ts';
-import type {ToolSpec} from '../../../intelligence/tool-view.ts';
+import type {Sandbox, WorkspaceView} from '../../../execution/sandbox.ts';
+import type {ToolSpec, ToolSpecs} from '../../../intelligence/tool-view.ts';
 import type {Spawn} from '../../loop/types.ts';
 import type {Decision} from '../../policy/approval-policy.ts';
 
-export interface ToolContext {
-  sandbox: Sandbox;
+/**
+ * What a tool's approval check gets: the policy and a read-only look at the workspace. It decides; it can't write files
+ * or run commands.
+ */
+export interface PolicyContext {
   policy: ApprovalPolicy;
+  workspace: WorkspaceView;
+  signal: AbortSignal;
+}
+
+/** What running a tool gets: the sandbox to act in, but never the policy. Approval has already happened. */
+export interface RunContext {
+  sandbox: Sandbox;
   signal: AbortSignal;
   onOutput: (chunk: string) => void;
   /** The model's id for this call. */
   callId?: string;
-  /** Reports the progress of a subagent this call runs; the session ties it to the call. */
-  onAgent?: (event: AgentEventInput) => void;
   /** The action the user approved for this call, possibly changed from the one the tool asked about. */
   approved?: PendingAction;
-  /** Starts a child run, such as a subagent, on the same engine. */
-  spawn?: Spawn;
 }
+
+/**
+ * A run context that can start child runs, for tools whose execution is another loop (subagents). The session passes
+ * one when it can spawn; such tools check for it with `canSpawn`.
+ */
+export interface SpawnContext extends RunContext {
+  /** Starts a child run on the same engine. */
+  spawn: Spawn;
+  /** Reports the progress of a subagent this call runs; the session ties it to the call. */
+  onAgent: (event: AgentEventInput) => void;
+}
+
+export const canSpawn = (ctx: RunContext): ctx is SpawnContext =>
+  typeof (ctx as Partial<SpawnContext>).spawn === 'function';
 
 export interface ToolResult {
   ok: boolean;
@@ -50,8 +70,8 @@ export interface ToolDef<S extends z.ZodType> {
    */
   concurrent?: boolean;
   /** Returns the action to approve, or null if the call never needs approval. */
-  approval?: (input: z.infer<S>, ctx: ToolContext) => Promise<Gate | null>;
-  run: (input: z.infer<S>, ctx: ToolContext) => Promise<ToolResult>;
+  approval?: (input: z.infer<S>, ctx: PolicyContext) => Promise<Gate | null>;
+  run: (input: z.infer<S>, ctx: RunContext) => Promise<ToolResult>;
   /** See `Tool.files`. */
   files?: (input: z.infer<S>) => string[];
   /** See `Tool.display`. */
@@ -66,17 +86,11 @@ export interface ToolDisplay {
 
 export const defineTool = <S extends z.ZodType>(def: ToolDef<S>) => def;
 
-/** A tool as a session runs it, whether built in or provided by an MCP server. */
-export interface Tool extends ToolSpec {
+/** The control plane's half of a tool: whether and how a call may run, and how it's shown. */
+export interface ToolPolicy {
   /** See `ToolDef.concurrent`. */
   concurrent?: boolean;
-  approval?: (input: unknown, ctx: ToolContext) => Promise<Gate | null>;
-  run: (input: unknown, ctx: ToolContext) => Promise<ToolResult>;
-  /**
-   * The workspace files a call reads or changes, from its parsed input; e.g. so observational memory can tell which
-   * files its observations rely on.
-   */
-  files?: (input: unknown) => string[];
+  approval?: (input: unknown, ctx: PolicyContext) => Promise<Gate | null>;
   /**
    * How a call shows in client events, for tools that stand in for others: an `mcp_call` shows as the MCP tool it
    * ran. Gets the model's raw input; undefined keeps the call as the model made it.
@@ -84,24 +98,60 @@ export interface Tool extends ToolSpec {
   display?: (input: unknown) => ToolDisplay | undefined;
 }
 
+/** The execution plane's half of a tool: doing the work in the sandbox or an external service. */
+export type ToolRun = (input: unknown, ctx: RunContext) => Promise<ToolResult>;
+
+/**
+ * A tool as a session runs it, whether built in or provided by an MCP server, split by plane: `spec` is what the model
+ * sees, `policy` what the control plane checks, `run` what executes.
+ */
+export interface Tool {
+  spec: ToolSpec;
+  policy: ToolPolicy;
+  run: ToolRun;
+}
+
 export function toolFromDef<S extends z.ZodType>(def: ToolDef<S>): Tool {
   return {
-    description: def.description,
-    inputSchema: def.schema as FlexibleSchema<unknown>,
-    jsonSchema: toJSONSchema(def.schema),
-    ...(def.concurrent ? {concurrent: true} : {}),
-    parse(input) {
-      const parsed = def.schema.safeParse(input);
+    spec: {
+      description: def.description,
+      inputSchema: def.schema as FlexibleSchema<unknown>,
+      jsonSchema: toJSONSchema(def.schema),
+      parse(input) {
+        const parsed = def.schema.safeParse(input);
 
-      return parsed.success
-        ? {ok: true, input: parsed.data}
-        : {ok: false, error: parsed.error.message};
+        return parsed.success
+          ? {ok: true, input: parsed.data}
+          : {ok: false, error: parsed.error.message};
+      },
+      ...(def.files ? {files: def.files as ToolSpec['files']} : {}),
     },
-    approval: def.approval as Tool['approval'],
-    run: def.run as Tool['run'],
-    ...(def.files ? {files: def.files as Tool['files']} : {}),
-    ...(def.display ? {display: def.display} : {}),
+    policy: {
+      ...(def.concurrent ? {concurrent: true} : {}),
+      ...(def.approval
+        ? {approval: def.approval as ToolPolicy['approval']}
+        : {}),
+      ...(def.display ? {display: def.display} : {}),
+    },
+    run: def.run as ToolRun,
   };
+}
+
+const specCache = new WeakMap<object, ToolSpecs>();
+
+/** The model's view of a tool set. Stable per set, so size measurements keyed on it stay cached. */
+export function specsOf(tools: Readonly<Record<string, Tool>>): ToolSpecs {
+  let specs = specCache.get(tools);
+
+  if (!specs) {
+    specs = Object.fromEntries(
+      Object.entries(tools).map(([name, t]) => [name, t.spec]),
+    );
+
+    specCache.set(tools, specs);
+  }
+
+  return specs;
 }
 
 export const ok = (output: string, summary: string): ToolResult => ({

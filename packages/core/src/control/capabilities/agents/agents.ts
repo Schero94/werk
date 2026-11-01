@@ -18,11 +18,12 @@ import type {ProviderOptions} from '../../../intelligence/models/model-config.ts
 import {agentIdFor} from '../../loop/history.ts';
 import type {ToolProvider} from '../providers.ts';
 import {
+  canSpawn,
   clip,
   defineTool,
   fail,
   ok,
-  type ToolContext,
+  type SpawnContext,
   type ToolResult,
   toolFromDef,
 } from '../tools/define-tool.ts';
@@ -183,8 +184,8 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
         );
       const id = saved?.id ?? agentIdFor(ctx.callId ?? randomUUID());
       if (active.has(id)) return fail(`Subagent ${id} is already running.`);
-      const report = (e: AgentEventInput) => ctx.onAgent?.(e);
-      if (!ctx.spawn) return fail("This session can't start subagents.");
+      if (!canSpawn(ctx)) return fail("This session can't start subagents.");
+      const report = (e: AgentEventInput) => ctx.onAgent(e);
 
       // It finished before the app stopped; its report was saved, so there's nothing to redo or pay for again.
       if (saved?.status === 'completed' && saved.report !== undefined) {
@@ -251,7 +252,7 @@ async function runAgent(
   input: {agent: string; description: string; task: string},
   saved: AgentRecord | undefined,
   id: string,
-  ctx: ToolContext,
+  ctx: SpawnContext,
   report: (e: AgentEventInput) => void,
 ): Promise<ToolResult> {
   const now = Date.now();
@@ -283,7 +284,6 @@ async function runAgent(
   const history = [...record.history];
   if (record.pending.length)
     history.push({role: 'tool', content: record.pending});
-  if (!ctx.spawn) throw new Error('No engine to spawn a subagent on');
   const child = ctx.spawn({
     id,
     ...(opts.model ? {model: opts.model} : {}),

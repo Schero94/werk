@@ -54,14 +54,14 @@ export function requestPreamble(extra: ToolProvider): RequestPreamble {
   return {
     system: buildSystemPrompt(extra.sections, undefined, {catalog: true}),
     tools: Object.entries(tools).map(([name, t]) => ({
-      ...info(name, t),
+      ...info(name, t.spec),
       group: group(name),
     })),
     catalog: (extra.deferred ?? []).map(ns => ({
       name: ns.name,
       ...(ns.summary ? {summary: ns.summary} : {}),
       ...(ns.instructions ? {instructions: ns.instructions} : {}),
-      tools: Object.entries(ns.tools).map(([name, t]) => info(name, t)),
+      tools: Object.entries(ns.tools).map(([name, t]) => info(name, t.spec)),
     })),
   };
 }

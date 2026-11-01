@@ -52,7 +52,6 @@ test('a failing edit changes nothing and says which one failed', async () => {
     },
     {
       sandbox,
-      policy: 'auto',
       signal: new AbortController().signal,
       onOutput: () => {},
     },
@@ -80,7 +79,6 @@ test('all edits are written together when they all apply', async () => {
     },
     {
       sandbox,
-      policy: 'auto',
       signal: new AbortController().signal,
       onOutput: () => {},
     },

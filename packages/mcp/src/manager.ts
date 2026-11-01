@@ -274,18 +274,22 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
     `${info.name} from the ${conn.server} MCP server.`;
 
   return {
-    description: readOnly ? `${description}\n(Read-only.)` : description,
-    inputSchema: jsonSchema(schema),
-    jsonSchema: schema,
-    parse: input =>
-      input && typeof input === 'object' && !Array.isArray(input)
-        ? {ok: true, input}
-        : {ok: false, error: 'Expected an object.'},
-    async approval(input, {policy}) {
-      return {
-        decision: decideMcp(policy, readOnly),
-        action: {kind: 'mcp', server: conn.server, tool: info.name, input},
-      };
+    spec: {
+      description: readOnly ? `${description}\n(Read-only.)` : description,
+      inputSchema: jsonSchema(schema),
+      jsonSchema: schema,
+      parse: input =>
+        input && typeof input === 'object' && !Array.isArray(input)
+          ? {ok: true, input}
+          : {ok: false, error: 'Expected an object.'},
+    },
+    policy: {
+      async approval(input, {policy}) {
+        return {
+          decision: decideMcp(policy, readOnly),
+          action: {kind: 'mcp', server: conn.server, tool: info.name, input},
+        };
+      },
     },
     run: (input, {signal, callId}) =>
       callTool(

@@ -117,7 +117,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
 
         for (const ns of scope) {
           for (const [name, tool] of Object.entries(ns.tools)) {
-            if (!re || re.test(name) || re.test(tool.description))
+            if (!re || re.test(name) || re.test(tool.spec.description))
               found.push({ns, name, tool});
           }
         }
@@ -186,7 +186,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
         name: string;
         tool: Tool;
         raw: Record<string, unknown>;
-        parsed: ReturnType<Tool['parse']>;
+        parsed: ReturnType<Tool['spec']['parse']>;
       }
     | {ok: false; error: string} {
     if (!input || typeof input !== 'object')
@@ -219,7 +219,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
       };
     }
 
-    return {ok: true, ns, name, tool: def, raw, parsed: def.parse(raw)};
+    return {ok: true, ns, name, tool: def, raw, parsed: def.spec.parse(raw)};
   }
 
   const call = defineTool({
@@ -246,9 +246,10 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
     // The tool's own approval, so the user is asked about it as if the model had called it directly.
     async approval(input, ctx) {
       const target = resolve(input);
-      if (!target.ok || !target.parsed.ok || !target.tool.approval) return null; // run says what's wrong
+      if (!target.ok || !target.parsed.ok || !target.tool.policy.approval)
+        return null; // run says what's wrong
 
-      return target.tool.approval(target.parsed.input, ctx);
+      return target.tool.policy.approval(target.parsed.input, ctx);
     },
     async run(input, ctx) {
       const target = resolve(input);
@@ -333,10 +334,10 @@ const INPUT_ERROR =
   /invalid (argument|param|input)|validation|required (field|property|parameter)|missing (required|argument|param)|unexpected (key|property|field)|expected .* (received|got)|-32602/i;
 
 const schemaOf = (tool: Tool) =>
-  `Input schema: ${JSON.stringify(tool.jsonSchema)}`;
+  `Input schema: ${JSON.stringify(tool.spec.jsonSchema)}`;
 
 function describeFull(name: string, tool: Tool): string {
-  return `## ${name}\n${tool.description}\n${schemaOf(tool)}`;
+  return `## ${name}\n${tool.spec.description}\n${schemaOf(tool)}`;
 }
 
 /** Words of a name or description: split on case and punctuation, lowercased, without the commonest words. */
@@ -378,7 +379,7 @@ function rank<T extends {name: string; tool: Tool}>(
   const docs = tools.map(t => {
     const name = words(t.name);
 
-    return [...name, ...name, ...name, ...words(t.tool.description)];
+    return [...name, ...name, ...name, ...words(t.tool.spec.description)];
   });
 
   const avg = docs.reduce((n, d) => n + d.length, 0) / Math.max(1, docs.length);
@@ -410,7 +411,7 @@ function rank<T extends {name: string; tool: Tool}>(
 }
 
 function describeBrief(name: string, tool: Tool): string {
-  const text = tool.description.replace(/\s+/g, ' ').trim();
+  const text = tool.spec.description.replace(/\s+/g, ' ').trim();
   const first = /^(.+?[.!?])(\s|$)/.exec(text)?.[1] ?? text;
   const short =
     first.length > BRIEF_CHARS

@@ -65,7 +65,7 @@ async function setup() {
   const tool = tools[SHOW_PREVIEW]!;
 
   const run = (input: unknown, callId = 'toolu_01AbC') => {
-    const parsed = tool.parse(input);
+    const parsed = tool.spec.parse(input);
     if (!parsed.ok) throw new Error(parsed.error);
 
     return tool.run(parsed.input, {sandbox, callId} as never);

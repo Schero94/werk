@@ -682,7 +682,7 @@ test("the files observations rely on come from each tool's own files hook, whate
       call('open_it', {target: 'b.ts'}, '4'),
       call('open_it', {wrong: 1}, '5'),
     ],
-    name => tools[name],
+    name => tools[name]?.spec,
   );
 
   assert.deepEqual(files, ['a.ts', 'b.ts']);

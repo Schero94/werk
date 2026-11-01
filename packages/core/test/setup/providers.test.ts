@@ -6,6 +6,7 @@ import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
 import {
+  canSpawn,
   defineTool,
   ok,
   toolFromDef,
@@ -117,29 +118,33 @@ test('a spawned child is never more permissive than its parent', async () => {
       description: 'spawns',
       schema: z.object({}),
       async run(_input, ctx) {
-        const child = ctx.spawn?.({
-          id: 'child',
-          role: {intro: 'child', howToWork: '-'},
-          tools: {
-            peek: toolFromDef(
-              defineTool({
-                description: 'peek',
-                schema: z.object({}),
-                run: async (_i, c) => {
-                  childPolicy = c.policy;
+        const child = canSpawn(ctx)
+          ? ctx.spawn({
+              id: 'child',
+              role: {intro: 'child', howToWork: '-'},
+              tools: {
+                peek: toolFromDef(
+                  defineTool({
+                    description: 'peek',
+                    schema: z.object({}),
+                    // Policy is the approval check's to see, not the run's.
+                    approval: async (_i, c) => {
+                      childPolicy = c.policy;
 
-                  return ok('', '');
-                },
+                      return null;
+                    },
+                    run: async () => ok('', ''),
+                  }),
+                ),
+              },
+              maxSteps: 3,
+              policy: 'yolo',
+              model: new MockLanguageModelV4({
+                doStream: [callsStep(['peek', {}, 'p1']), textStep('done')],
               }),
-            ),
-          },
-          maxSteps: 3,
-          policy: 'yolo',
-          model: new MockLanguageModelV4({
-            doStream: [callsStep(['peek', {}, 'p1']), textStep('done')],
-          }),
-          onEvent: () => {},
-        });
+              onEvent: () => {},
+            })
+          : undefined;
 
         const r = await child?.run('go');
 

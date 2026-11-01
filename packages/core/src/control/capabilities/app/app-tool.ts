@@ -3,8 +3,8 @@ import type {z} from 'zod';
 
 import {decideApp} from '../../policy/approval-policy.ts';
 import {
+  type RunContext,
   type Tool,
-  type ToolContext,
   type ToolResult,
   toolFromDef,
 } from '../tools/define-tool.ts';
@@ -27,7 +27,7 @@ export interface AppToolDef<D extends AppDomain, S extends z.ZodType> {
   run(
     input: z.infer<S>,
     approved: Approved<D> | null,
-    ctx: ToolContext,
+    ctx: RunContext,
   ): Promise<ToolResult>;
 }
 

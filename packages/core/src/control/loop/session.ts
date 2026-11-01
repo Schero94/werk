@@ -83,11 +83,13 @@ import {
   NO_PROVIDER,
   type ToolProvider,
 } from '../capabilities/providers.ts';
-import type {
-  Gate,
-  Tool,
-  ToolContext,
-  ToolResult,
+import {
+  type Gate,
+  type PolicyContext,
+  type SpawnContext,
+  specsOf,
+  type Tool,
+  type ToolResult,
 } from '../capabilities/tools/define-tool.ts';
 import {builtinTools, type Tools} from '../capabilities/tools/registry.ts';
 import {closeUnansweredCalls, lastAssistantText} from './history.ts';
@@ -509,7 +511,7 @@ export class Session {
         );
       }
 
-      const toolParts = toolSizes(this.tools);
+      const toolParts = toolSizes(specsOf(this.tools));
       this.toolChars =
         (toolParts.tools ?? 0) + (toolParts.skills ?? 0) + (toolParts.mcp ?? 0);
 
@@ -854,7 +856,11 @@ export class Session {
       ? await resolveAttachments([...view], this.opts.readAttachment)
       : [...view];
 
-    const {tools, names} = harness.tools(modelToolSet(this.tools), call);
+    const {tools, names} = harness.tools(
+      modelToolSet(specsOf(this.tools)),
+      call,
+    );
+
     this.modelNames = names;
     const system = harness.systemMessage(
       {
@@ -1115,8 +1121,9 @@ export class Session {
 
     const covers = start + result.count;
     const last = before[covers - 1]!;
-    const touched = touchedFiles(this.messages.slice(0, covers), name =>
-      this.toolByModelName(name),
+    const touched = touchedFiles(
+      this.messages.slice(0, covers),
+      name => this.toolByModelName(name)?.spec,
     );
 
     const files = await hashFiles(this.opts.sandbox, touched);
@@ -1306,7 +1313,7 @@ export class Session {
       ? this.tools[call.toolName]
       : undefined;
 
-    return Boolean(def?.concurrent && !call.error);
+    return Boolean(def?.policy.concurrent && !call.error);
   }
 
   private async runTool(
@@ -1344,7 +1351,7 @@ export class Session {
       ? this.tools[toolName]
       : undefined;
 
-    const shown = call.error ? undefined : def?.display?.(call.input);
+    const shown = call.error ? undefined : def?.policy.display?.(call.input);
     this.emit({
       type: 'tool.started',
       callId: toolCallId,
@@ -1355,14 +1362,21 @@ export class Session {
     if (!def) return finish(failure(`Unknown tool "${toolName}"`));
     if (call.error) return finish(failure(`Invalid arguments: ${call.error}`));
 
-    const parsed = def.parse(call.input);
+    const parsed = def.spec.parse(call.input);
     if (!parsed.ok)
       return finish(failure(`Invalid arguments: ${parsed.error}`));
     const {input} = parsed;
 
-    const ctx: ToolContext = {
-      sandbox: this.opts.sandbox,
+    // Approval and running get different contexts: deciding never touches the sandbox's write side, and running never
+    // sees the policy.
+    const policyCtx: PolicyContext = {
       policy: this.opts.policy,
+      workspace: this.opts.sandbox,
+      signal,
+    };
+
+    const runCtx: SpawnContext = {
+      sandbox: this.opts.sandbox,
       signal,
       callId: toolCallId,
       onOutput: chunk =>
@@ -1389,7 +1403,10 @@ export class Session {
     };
 
     try {
-      const own = def.approval ? await def.approval(input, ctx) : null;
+      const own = def.policy.approval
+        ? await def.policy.approval(input, policyCtx)
+        : null;
+
       const gate = middleware.length
         ? await applyGates(middleware, info, own)
         : own;
@@ -1427,7 +1444,7 @@ export class Session {
           });
         }
 
-        ctx.approved = decision.action;
+        runCtx.approved = decision.action;
       }
 
       return finish(
@@ -1435,7 +1452,7 @@ export class Session {
           middleware,
           m => m.tool,
           info,
-          () => def.run(input, ctx),
+          () => def.run(input, runCtx),
         ),
       );
     } catch (err) {

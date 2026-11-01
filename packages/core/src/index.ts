@@ -148,9 +148,15 @@ export {askUserTools} from './control/capabilities/tools/ask-user.ts';
 export {
   fail,
   ok,
+  canSpawn,
+  type PolicyContext,
+  type RunContext,
+  type SpawnContext,
+  specsOf,
   type Tool,
-  type ToolContext,
+  type ToolPolicy,
   type ToolResult,
+  type ToolRun,
   toolFromDef,
 } from './control/capabilities/tools/define-tool.ts';
 export {

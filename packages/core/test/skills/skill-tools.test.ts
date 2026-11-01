@@ -7,7 +7,7 @@ import {test} from 'node:test';
 import {LOAD_SKILL} from '@rokura/protocol';
 
 import {skillsForSession} from '../../src/control/capabilities/skills/skill-tools.ts';
-import type {ToolContext} from '../../src/control/capabilities/tools/define-tool.ts';
+import type {RunContext} from '../../src/control/capabilities/tools/define-tool.ts';
 
 function write(file: string, text: string) {
   mkdirSync(path.dirname(file), {recursive: true});
@@ -26,7 +26,7 @@ function setup() {
   return {base, home, project};
 }
 
-const ctx = {} as ToolContext;
+const ctx = {} as RunContext;
 
 test('skills are listed in the context, a project skill replacing a global one of the same name', async () => {
   const {home, project} = setup();
@@ -69,8 +69,8 @@ test('without skills the tool and its guidance stay, so the first skill only cha
   assert.equal(withNone.sections?.[0]?.context, 'No skills saved.');
   assert.equal(withNone.sections?.[0]?.body, withOne.sections?.[0]?.body);
   assert.equal(
-    withNone.tools[LOAD_SKILL]?.description,
-    withOne.tools[LOAD_SKILL]?.description,
+    withNone.tools[LOAD_SKILL]?.spec.description,
+    withOne.tools[LOAD_SKILL]?.spec.description,
   );
 });
 
