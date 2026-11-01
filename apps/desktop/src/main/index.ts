@@ -129,16 +129,38 @@ app.whenReady().then(() => {
 });
 
 let quitReady = false;
+let quitting = false;
+
+/** Longest a quit may take in all; past it the app exits anyway rather than linger as an invisible process. */
+const QUIT_HARD_MS = QUIT_SNAPSHOT_MS + 3000;
 
 app.on('before-quit', event => {
   if (quitReady) return;
   // Hold the quit until the last snapshots are written, then quit for real.
   event.preventDefault();
+  if (quitting) return;
+  quitting = true;
+  // MCP servers and terminals have no deadline of their own; a hung one mustn't keep the app alive.
+  setTimeout(() => app.exit(0), QUIT_HARD_MS).unref();
   void shutdown().finally(() => {
     quitReady = true;
     app.quit();
   });
 });
+
+// `electron-vite dev` restarts the app by SIGTERM on every main-process rebuild. Quit explicitly, and exit outright
+// if the app isn't ready yet, when app.quit() would be dropped and the old instance would linger.
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(signal, () => (app.isReady() ? app.quit() : app.exit(0)));
+}
+
+// A dev instance whose dev server died is reparented to launchd; nothing would ever stop it.
+if (process.env.ELECTRON_RENDERER_URL) {
+  const parent = process.ppid;
+  setInterval(() => {
+    if (process.ppid !== parent) app.quit();
+  }, 2000).unref();
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
