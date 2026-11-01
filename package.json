@@ -14,17 +14,30 @@
     "format": "oxfmt && oxlint --fix",
     "boundaries": "turbo boundaries",
     "knip": "knip",
-    "check": "pnpm lint && pnpm boundaries && turbo run typecheck test"
+    "check": "pnpm lint && pnpm boundaries && turbo run typecheck test",
+    "prepare": "simple-git-hooks"
   },
   "devDependencies": {
     "@stylistic/eslint-plugin": "^5.10.0",
     "@types/node": "^24.19.0",
     "knip": "^6.44.1",
+    "lint-staged": "^17.6.0",
     "oxfmt": "^0.75.0",
     "oxlint": "^1.90.0",
+    "simple-git-hooks": "^2.14.0",
     "tsx": "^4.23.15",
     "turbo": "^2.11.5",
     "typescript": "^5.9.3"
+  },
+  "simple-git-hooks": {
+    "pre-commit": "pnpm exec lint-staged"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,jsx,mjs,cjs,mts,cts}": [
+      "oxlint --fix",
+      "oxfmt --no-error-on-unmatched-pattern"
+    ],
+    "*.{json,md,css,html,yml,yaml}": "oxfmt --no-error-on-unmatched-pattern"
   },
   "engines": {
     "node": ">=20"
