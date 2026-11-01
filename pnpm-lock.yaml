@@ -44,6 +44,9 @@ importers:
       '@rokura/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@rokura/host':
+        specifier: workspace:*
+        version: link:../../packages/host
       '@rokura/mcp':
         specifier: workspace:*
         version: link:../../packages/mcp
@@ -186,6 +189,22 @@ importers:
       '@rokura/sandbox':
         specifier: workspace:*
         version: link:../sandbox
+
+  packages/host:
+    dependencies:
+      '@rokura/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@rokura/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
+      zod:
+        specifier: ^4.6.5
+        version: 4.6.5
+    devDependencies:
+      '@rokura/config':
+        specifier: workspace:*
+        version: link:../config
 
   packages/mcp:
     dependencies:
