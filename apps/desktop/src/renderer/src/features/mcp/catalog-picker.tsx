@@ -48,7 +48,7 @@ export function CatalogPicker({
         ))}
         {registry.length > 0 && (
           <p className="px-2 pt-3 pb-1 type-caption text-muted-ink">
-            From the public MCP registry. Rokura hasn't checked these; review them before adding.
+            From the public MCP registry. Roku hasn't checked these; review them before adding.
           </p>
         )}
         {registry.map((e) => (

@@ -8,7 +8,7 @@ export const SETTINGS_TABS = [
     icon: SparkIcon,
     blurb: "Choose which models you can chat with, and how they connect.",
   },
-  { id: "agent", label: "Agent", icon: ShieldIcon, blurb: "Control how Rokura works on your behalf." },
+  { id: "agent", label: "Agent", icon: ShieldIcon, blurb: "Control how Roku works on your behalf." },
   {
     id: "mcp",
     label: "MCP",

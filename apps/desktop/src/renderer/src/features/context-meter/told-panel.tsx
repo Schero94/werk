@@ -49,7 +49,7 @@ export function ToldPanel({
           <p className="m-0 type-small text-muted-ink">
             {start
               ? "The context block comes with a later message."
-              : "This thread has no context block: it started before Rokura sent one, when the system prompt carried the environment."}
+              : "This thread has no context block: it started before Roku sent one, when the system prompt carried the environment."}
           </p>
         ) : (
           <div className="flex flex-col gap-2">
@@ -75,7 +75,7 @@ export function ToldPanel({
 
       <Section
         title="Reminders"
-        hint="What Rokura told the model as things changed: settings, skills or servers, files the user changed between turns, a filling context window, the turn's last model calls. Later messages are dimmed."
+        hint="What Roku told the model as things changed: settings, skills or servers, files the user changed between turns, a filling context window, the turn's last model calls. Later messages are dimmed."
       >
         {reminders.length === 0 ? (
           <p className="m-0 type-small text-muted-ink">No reminders in this thread yet.</p>

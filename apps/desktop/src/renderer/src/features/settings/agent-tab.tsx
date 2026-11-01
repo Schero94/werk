@@ -27,7 +27,7 @@ export function AgentTab({ settings, onSave }: { settings: AppSettings; onSave: 
             <ItemText>
               <ItemName>Approval policy</ItemName>
               <ItemDetail title={current?.detail}>
-                {current?.detail ?? "Decide how much Rokura can do without asking."}
+                {current?.detail ?? "Decide how much Roku can do without asking."}
               </ItemDetail>
             </ItemText>
             <ChipSelect

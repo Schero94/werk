@@ -127,8 +127,7 @@ export function NewWorktreeDialog({
           <DialogHeader>
             <DialogTitle>New worktree</DialogTitle>
             <DialogDescription>
-              A separate folder Rokura keeps for threads to work in, beside Local. Your terminal and editor stay on
-              Local.
+              A separate folder Roku keeps for threads to work in, beside Local. Your terminal and editor stay on Local.
             </DialogDescription>
           </DialogHeader>
           <div className="flex gap-1 rounded-(--radius-sm) bg-surface-card p-1">

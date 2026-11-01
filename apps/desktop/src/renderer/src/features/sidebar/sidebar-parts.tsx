@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { Mascot } from "@/components/mascot";
+import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -22,10 +22,8 @@ function SidebarFrame({ className, ...props }: ComponentProps<"aside">) {
 function SidebarTop({ className, ...props }: ComponentProps<"div">) {
   return (
     <div className={cn("flex shrink-0 items-center gap-2 px-4 pt-4 pb-6 select-none", className)} {...props}>
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-(--radius-sm) bg-accent-3">
-        <Mascot size={20} animated={false} />
-      </span>
-      <span className="truncate type-body font-semibold text-ink">Rokura</span>
+      <Logo size={28} />
+      <span className="truncate type-body font-semibold text-ink">Roku</span>
     </div>
   );
 }

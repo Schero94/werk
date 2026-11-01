@@ -1,8 +1,5 @@
 {
   "mcpServers": {
-    "linear": {
-      "disabled": true
-    },
     "slack": {
       "disabled": true
     }

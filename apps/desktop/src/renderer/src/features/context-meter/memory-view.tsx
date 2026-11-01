@@ -24,7 +24,7 @@ export function ResumeBanner({ view, replacedTokens }: { view: MemoryView; repla
       </div>
       <p className="m-0 type-small text-body">
         More than 5 minutes had passed since the last model call, so the prompt cache had expired. Instead of sending
-        the {resume.from} earlier messages again, Rokura sent the observations written about them, then the conversation
+        the {resume.from} earlier messages again, Roku sent the observations written about them, then the conversation
         from message {resume.from + 1} on. The full history is kept; the agent can read it with read_history.
       </p>
       {resume.changed.length > 0 && (

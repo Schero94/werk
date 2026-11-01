@@ -8,7 +8,7 @@ import { approx, Collapsible, json, Pill, Section, ToolDetails, where } from "./
 
 const GROUPS = [
   { key: "built-in", title: "Built in", hint: "Reading, editing and running commands in the workspace." },
-  { key: "rokura", title: "Rokura's", hint: "Subagents, skills, questions, previews and Rokura's own setup." },
+  { key: "rokura", title: "Roku's", hint: "Subagents, skills, questions, previews and Roku's own setup." },
   { key: "catalog", title: "Catalog", hint: `${FIND_TOOLS} looks deferred tools up; ${CALL_TOOL} runs them.` },
 ] as const;
 

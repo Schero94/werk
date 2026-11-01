@@ -75,7 +75,7 @@ export function describe(s: McpServerStatus): { tone: Tone; label: string; hint?
       return {
         tone: s.error ? "bad" : "attention",
         label: s.error ? "Sign-in didn't finish" : "Sign in to connect",
-        hint: s.error ?? `Rokura needs your permission to use ${s.name}`,
+        hint: s.error ?? `Roku needs your permission to use ${s.name}`,
       };
     case "authorizing":
       return { tone: "attention", label: "Finish signing in in your browser" };

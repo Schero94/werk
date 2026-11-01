@@ -19,6 +19,7 @@
     "@rokura/protocol": "workspace:*",
     "@rokura/sandbox": "workspace:*",
     "node-pty": "^1.1.0",
+    "simple-icons": "^16.36.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {

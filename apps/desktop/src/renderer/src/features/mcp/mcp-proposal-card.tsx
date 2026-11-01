@@ -232,7 +232,7 @@ function PendingSave({
 
         {info?.source === "registry" && (
           <p className="type-caption text-muted-ink">
-            From the public MCP registry; Rokura hasn't checked it. Add it only if you trust who published it.
+            From the public MCP registry; Roku hasn't checked it. Add it only if you trust who published it.
           </p>
         )}
         {draft.config.command && (
@@ -245,7 +245,7 @@ function PendingSave({
           ) : (
             <p className="type-caption text-muted-ink">
               Set {asks.map((s) => s.name).join(", ")} as{" "}
-              {asks.length === 1 ? "an environment variable" : "environment variables"} for Rokura first.
+              {asks.length === 1 ? "an environment variable" : "environment variables"} for Roku first.
             </p>
           ))}
 

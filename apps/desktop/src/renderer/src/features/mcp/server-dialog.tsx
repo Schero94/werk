@@ -274,7 +274,7 @@ export function ServerDialog({
                 <Alert>
                   <CircleAlertIcon />
                   <AlertDescription>
-                    This comes from the public MCP registry and Rokura hasn't checked it. Add it only if you trust who
+                    This comes from the public MCP registry and Roku hasn't checked it. Add it only if you trust who
                     published it.
                   </AlertDescription>
                 </Alert>
@@ -290,7 +290,7 @@ export function ServerDialog({
               {unsaved.length > 0 && (
                 <p className="type-caption text-muted-ink">
                   Set {unsaved.map((s) => s.name).join(", ")} as{" "}
-                  {unsaved.length === 1 ? "an environment variable" : "environment variables"} for Rokura first.
+                  {unsaved.length === 1 ? "an environment variable" : "environment variables"} for Roku first.
                 </p>
               )}
               {nameField}

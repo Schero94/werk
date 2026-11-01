@@ -75,7 +75,7 @@ export function ContextPage({
         <PageHeader>
           <PageTitle>Context</PageTitle>
           <PageDescription>
-            What the model was sent for this message: each step's conversation, what Rokura told it, and the tools it
+            What the model was sent for this message: each step's conversation, what Roku told it, and the tools it
             had.
           </PageDescription>
         </PageHeader>
@@ -94,7 +94,7 @@ export function ContextPage({
                 <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
                   <TabsList variant="line">
                     <TabsTrigger value="steps">Steps · {turn.steps.length}</TabsTrigger>
-                    <TabsTrigger value="context">What Rokura told it</TabsTrigger>
+                    <TabsTrigger value="context">What Roku told it</TabsTrigger>
                     <TabsTrigger value="tools">Tools</TabsTrigger>
                   </TabsList>
                   <TabsContent value="steps" className="pt-2">
@@ -430,7 +430,7 @@ function BlockRow({ block }: { block: Block }) {
       <Row
         icon="◆"
         title="Reminder"
-        badge={<Pill tone="blue">from Rokura</Pill>}
+        badge={<Pill tone="blue">from Roku</Pill>}
         detail={[...block.sections.map((s) => s.title), ...block.notes.map(noteTopic)].join(" · ")}
         meta={approx(block.chars)}
       >
@@ -442,7 +442,7 @@ function BlockRow({ block }: { block: Block }) {
     <Row
       icon="◆"
       title="Context"
-      badge={<Pill tone="blue">from Rokura</Pill>}
+      badge={<Pill tone="blue">from Roku</Pill>}
       detail={block.sections.map((s) => s.title).join(" · ")}
       meta={approx(block.chars)}
     >

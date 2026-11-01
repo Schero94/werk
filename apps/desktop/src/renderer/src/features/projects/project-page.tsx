@@ -140,7 +140,7 @@ export function ProjectPage({
         <PageForm onSubmit={onSubmit}>
           <PageHeader>
             <PageTitle>New project</PageTitle>
-            <PageDescription>Rokura reads and changes files only inside the folders you add.</PageDescription>
+            <PageDescription>Roku reads and changes files only inside the folders you add.</PageDescription>
           </PageHeader>
           {fields}
           <PageActions>
@@ -207,7 +207,7 @@ export function ProjectPage({
                 <SettingsGroupHead>
                   <SettingsGroupTitle>Folders</SettingsGroupTitle>
                   <SettingsCount>{drafts.length}</SettingsCount>
-                  <InfoHint>Rokura reads and changes files only inside these. Commands run in the first one.</InfoHint>
+                  <InfoHint>Roku reads and changes files only inside these. Commands run in the first one.</InfoHint>
                   <span className="flex-1" />
                   {drafts.length > 0 && <AddMenu onAdd={add} />}
                 </SettingsGroupHead>

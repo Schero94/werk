@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { CoreEvent } from "@rokura/protocol";
 import {
   commitFiles,
+  editsIn,
   otherStaged,
   othersOnly,
   ownVersion,
@@ -81,7 +82,7 @@ test("a shared file commits only this thread's edits, leaving the other's unstag
   const paths = [...threadEdits(folders, mine).keys()].map((p) => path.relative(root, p));
   assert.deepEqual(paths, ["a.txt", "b.txt"]);
 
-  const shared = await sharedFiles(folders, paths, mine, [{ id: "t2", title: "Other", events: theirs }]);
+  const shared = await sharedFiles(folders, paths, mine, [{ id: "t2", title: "Other", edits: editsIn(theirs) }]);
   assert.deepEqual(
     shared.map((s) => [s.path, s.separable, s.threads[0]!.title]),
     [["a.txt", true, "Other"]],
@@ -104,7 +105,9 @@ test("a shared file commits only this thread's edits, leaving the other's unstag
 test("a shared file with changes no thread's edits explain is committed whole, not split", async () => {
   const { root, folders } = repo();
   const first = edits(root, [{ path: "a.txt", old: "one", new: "ONE" }]);
-  const others = [{ id: "t2", title: "Other", events: edits(root, [{ path: "a.txt", old: "three", new: "3" }]) }];
+  const others = [
+    { id: "t2", title: "Other", edits: editsIn(edits(root, [{ path: "a.txt", old: "three", new: "3" }])) },
+  ];
   // An edit the thread made that its history, as read, doesn't have, like a formatter's or one not loaded yet.
   const file = path.join(root, "a.txt");
   writeFileSync(file, readFileSync(file, "utf8").replace("two", "TWO"));
@@ -122,7 +125,9 @@ test("a shared file with changes no thread's edits explain is committed whole, n
 test("a file left with only another thread's changes is no longer this thread's", async () => {
   const { root, folders } = repo();
   const mine = edits(root, [{ path: "a.txt", old: "one", new: "ONE" }]);
-  const others = [{ id: "t2", title: "Other", events: edits(root, [{ path: "a.txt", old: "three", new: "3" }]) }];
+  const others = [
+    { id: "t2", title: "Other", edits: editsIn(edits(root, [{ path: "a.txt", old: "three", new: "3" }])) },
+  ];
   const left = () => othersOnly(folders, ["a.txt"], mine, () => others);
   assert.equal((await left()).size, 0, "its own edit isn't committed yet");
 
@@ -139,7 +144,9 @@ test("a file the thread edited twice is handed over once its final edit is commi
     { path: "a.txt", old: "One", new: "ONE" },
   ]);
   sh(root, "commit", "-qam", "mine");
-  const others = [{ id: "t2", title: "Other", events: edits(root, [{ path: "a.txt", old: "three", new: "3" }]) }];
+  const others = [
+    { id: "t2", title: "Other", edits: editsIn(edits(root, [{ path: "a.txt", old: "three", new: "3" }])) },
+  ];
   assert.deepEqual([...(await othersOnly(folders, ["a.txt"], mine, () => others))], ["a.txt"]);
 });
 
@@ -149,7 +156,9 @@ test("skip leaves shared files out, all takes everything in them", async () => {
     { path: "a.txt", old: "one", new: "ONE" },
     { path: "b.txt", old: "b", new: "B" },
   ]);
-  const others = [{ id: "t2", title: "Other", events: edits(root, [{ path: "a.txt", old: "three", new: "3" }]) }];
+  const others = [
+    { id: "t2", title: "Other", edits: editsIn(edits(root, [{ path: "a.txt", old: "three", new: "3" }])) },
+  ];
   const paths = ["a.txt", "b.txt"];
 
   const [r, skip] = only(plan(folders, paths, await sharedFiles(folders, paths, mine, others), "skip"));
@@ -166,7 +175,7 @@ test("skip leaves shared files out, all takes everything in them", async () => {
 test("staging for the agent stages only this thread's part, and reports, keeps or unstages what was staged before", async () => {
   const { root, folders } = repo();
   const mine = edits(root, [{ path: "a.txt", old: "one", new: "ONE" }]);
-  const others = [{ id: "t2", title: "Other", events: edits(root, [{ path: "a.txt", old: "two", new: "2" }]) }];
+  const others = [{ id: "t2", title: "Other", edits: editsIn(edits(root, [{ path: "a.txt", old: "two", new: "2" }])) }];
   const [r, files] = only(plan(folders, ["a.txt"], await sharedFiles(folders, ["a.txt"], mine, others), "own"));
 
   writeFileSync(path.join(root, "c.txt"), "c\n");

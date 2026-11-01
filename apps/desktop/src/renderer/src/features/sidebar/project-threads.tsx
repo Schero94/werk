@@ -333,7 +333,7 @@ export function ProjectThreads({
             name={w.name}
             tooltip={[
               `${w.name} · worktree`,
-              "A separate folder Rokura keeps for its threads.",
+              "A separate folder Roku keeps for its threads.",
               `On ${branch}${base && base !== defaultBranch ? `, made from ${base}` : ""}.`,
               own.length
                 ? `${own.length} ${own.length === 1 ? "thread" : "threads"}, last active ${relativeTime(last)}`
