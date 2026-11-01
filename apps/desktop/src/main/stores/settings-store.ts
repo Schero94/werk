@@ -17,7 +17,13 @@ import {
   validEffort,
 } from '@rokura/core';
 import type {AuthStore, SecretStore} from '@rokura/mcp';
-import type {AdapterId, ApprovalPolicy, NetworkAccess} from '@rokura/protocol';
+import {
+  type AdapterId,
+  type ApprovalPolicy,
+  type NetworkAccess,
+  PermissionRule,
+  sameRule,
+} from '@rokura/protocol';
 import {app, safeStorage} from 'electron';
 
 import type {
@@ -54,6 +60,8 @@ interface StoredSettings {
   /** The single folder older versions opened; migrated into a project on first launch. */
   workspace?: string | null;
   policy: ApprovalPolicy;
+  /** Saved "always allow" and "always deny" answers to approvals, for every project. */
+  rules?: PermissionRule[];
   network?: NetworkAccess;
   credentials: StoredCredential[];
   models: ModelConfig[];
@@ -121,6 +129,42 @@ export class SettingsStore {
 
   get policy(): ApprovalPolicy {
     return this.data.policy;
+  }
+
+  /** The saved rules that still parse; a hand-edited file can't smuggle in a malformed one. */
+  get rules(): PermissionRule[] {
+    this.refresh();
+
+    return (this.data.rules ?? []).flatMap(r => {
+      const parsed = PermissionRule.safeParse(r);
+
+      return parsed.success ? [parsed.data] : [];
+    });
+  }
+
+  /** Saves rules, skipping ones already saved. A new rule replaces one with the same match and the other decision. */
+  addRules(rules: readonly PermissionRule[]): void {
+    this.refresh();
+    let saved = this.rules;
+
+    for (const rule of rules) {
+      const valid = PermissionRule.parse(rule);
+
+      saved = saved.filter(
+        r => JSON.stringify(r.match) !== JSON.stringify(valid.match),
+      );
+
+      saved.push(valid);
+    }
+
+    this.data.rules = saved;
+    this.save();
+  }
+
+  removeRule(rule: PermissionRule): void {
+    this.refresh();
+    this.data.rules = this.rules.filter(r => !sameRule(r, rule));
+    this.save();
   }
 
   get network(): NetworkAccess {
@@ -500,6 +544,7 @@ export class SettingsStore {
 
     return {
       policy: this.data.policy,
+      rules: this.rules,
       network: this.network,
       credentials,
       models,

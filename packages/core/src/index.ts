@@ -90,6 +90,11 @@ export {
   decideMcp,
   decideWrite,
 } from './control/policy/approval-policy.ts';
+export {
+  checkRules,
+  type Permissions,
+  suggestRules,
+} from './control/policy/permission-rules.ts';
 export type {
   AttachmentReader,
   ModelInputs,

@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
 import {McpCatalogInfo, McpRequest} from './mcp.ts';
+import {describeRule} from './permissions.ts';
 import {APPROVAL_POLICIES, carriesApiKey, SettingsRequest} from './settings.ts';
 
 /**
@@ -70,6 +71,10 @@ function describeSettings(
   switch (r.type) {
     case 'settings.setPolicy':
       return `Change the approval policy to ${APPROVAL_POLICIES[r.policy].label}`;
+    case 'settings.addRule':
+      return `Always ${r.rule.decision}: ${describeRule(r.rule)}`;
+    case 'settings.removeRule':
+      return `Stop always ${r.rule.decision === 'allow' ? 'allowing' : 'denying'}: ${describeRule(r.rule)}`;
     case 'settings.selectModel':
       return `Switch to ${subject ?? r.modelId}${r.effort ? ` (${r.effort} effort)` : ''}`;
     case 'settings.addModels':

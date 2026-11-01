@@ -504,6 +504,10 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
       );
     }
 
+    // The agent mustn't grant itself permissions, even with the user's approval of a proposal.
+    if (req.type === 'settings.addRule' || req.type === 'settings.removeRule')
+      return fail('Permission rules are only changed by the user.');
+
     let request = req;
 
     if (req.type === 'settings.selectModel') {

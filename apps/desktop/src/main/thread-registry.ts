@@ -153,6 +153,10 @@ export class ThreadRegistry {
       modelInputs: inputs,
       ...(contextWindow ? {contextWindow} : {}),
       policy: this.deps.settings.policy,
+      permissions: {
+        rules: () => this.deps.settings.rules,
+        remember: rules => this.deps.settings.addRules(rules),
+      },
       history: [...t.history],
       firstSeq: (t.events.at(-1)?.seq ?? -1) + 1,
       loadTools: () => this.deps.extraTools(meta.projectId, threadId),

@@ -1,11 +1,13 @@
 import {z} from 'zod';
 
 import {AppProposal} from './app.ts';
+import {MAX_REMEMBERED_RULES, PermissionRule} from './permissions.ts';
 import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
 
 export * from './app.ts';
 export * from './mcp.ts';
 export * from './memory.ts';
+export * from './permissions.ts';
 export * from './question.ts';
 export type * from './sandbox.ts';
 export * from './settings.ts';
@@ -131,6 +133,8 @@ export const ClientMsg = z.discriminatedUnion('type', [
     note: z.string().optional(),
     /** The action as the user changed it before approving, for actions that allow it (app proposals). */
     revised: PendingAction.optional(),
+    /** Rules to save with an approval, so matching actions run without asking from now on. */
+    remember: z.array(PermissionRule).max(MAX_REMEMBERED_RULES).optional(),
   }),
   z.object({type: z.literal('session.cancel')}),
 ]);
@@ -246,6 +250,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     /** The tool call waiting for the answer. */
     callId: z.string().optional(),
     action: PendingAction,
+    /** Rules the client can offer to save with an approval ("don't ask again"); absent when the action can't be remembered. */
+    suggest: z.array(PermissionRule).max(MAX_REMEMBERED_RULES).optional(),
   }),
   z.object({
     ...base,

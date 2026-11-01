@@ -68,13 +68,28 @@ export function decideApp(): Decision {
 
 /** Each command in a chain like `cd src && ls | head` is on the safe list, with no redirects or substitution. */
 function isSafe(cmd: string): boolean {
-  if (UNSAFE_SHELL.test(cmd)) return false;
-  const parts = cmd.split(CHAIN_SPLIT);
-
-  return parts.every(part => isSafeOne(part.trim()));
+  return commandParts(cmd)?.every(isSafeOne) ?? false;
 }
 
-function isSafeOne(cmd: string): boolean {
+/**
+ * The commands in a chain like `cd src && pnpm test | tail`, or null when it uses shell features (redirects,
+ * substitution, subshells, background jobs) that could hide another command.
+ */
+export function commandParts(cmd: string): string[] | null {
+  if (UNSAFE_SHELL.test(cmd)) return null;
+
+  return chainParts(cmd);
+}
+
+/** The commands in a chain, split on `&&`, `||`, `;` and `|` whatever else the text holds. */
+export function chainParts(cmd: string): string[] {
+  return cmd.split(CHAIN_SPLIT).map(part => part.trim().replace(/\s+/g, ' '));
+}
+
+export const isDangerous = (cmd: string): boolean =>
+  DANGEROUS_COMMANDS.some(re => re.test(cmd));
+
+export function isSafeOne(cmd: string): boolean {
   if (/^cd(\s|$)/.test(cmd)) return true;
 
   return (

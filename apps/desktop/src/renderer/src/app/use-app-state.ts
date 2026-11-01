@@ -255,13 +255,14 @@ export function useAppState(callbacks: Callbacks) {
   );
 
   const answer = useCallback<Answer>(
-    async (requestId, approved, note, revised) => {
+    async (requestId, approved, note, revised, remember) => {
       await window.rokura.send({
         type: 'approval.respond',
         requestId,
         decision: approved ? 'approve' : 'reject',
         note,
         revised,
+        ...(approved && remember?.length ? {remember} : {}),
       });
     },
     [],

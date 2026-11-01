@@ -8,6 +8,7 @@ import {
   type CoreEventInput,
   type MessageIntent,
   type PendingAction,
+  type PermissionRule,
   STEERED,
   type TurnStatus,
   type Usage,
@@ -92,6 +93,11 @@ import {
   type ToolResult,
 } from '../capabilities/tools/define-tool.ts';
 import {builtinTools, type Tools} from '../capabilities/tools/registry.ts';
+import {
+  checkRules,
+  type Permissions,
+  suggestRules,
+} from '../policy/permission-rules.ts';
 import {closeUnansweredCalls, lastAssistantText} from './history.ts';
 import {
   applyGates,
@@ -186,6 +192,8 @@ export interface SessionOptions {
   onMemory?: (event: MemoryEvent) => void;
   /** Wraps model calls, tool runs and approval decisions, first one outermost. Subagents get the same. */
   middleware?: Middleware[];
+  /** Saved allow and deny rules, checked after the policy and middleware. Subagents get the same. */
+  permissions?: Permissions;
   onEvent: (event: CoreEvent) => void;
   /**
    * Called each time the conversation moves on: the user's message, each model reply, each tool result. A host that
@@ -210,6 +218,7 @@ interface ApprovalDecision {
   approved: boolean;
   note?: string;
   revised?: PendingAction;
+  remember?: PermissionRule[];
 }
 
 interface PendingCall {
@@ -304,6 +313,7 @@ export class Session {
           approved: msg.decision === 'approve',
           note: msg.note,
           revised: msg.revised,
+          ...(msg.remember ? {remember: msg.remember} : {}),
         });
 
         this.approvals.delete(msg.requestId);
@@ -364,6 +374,7 @@ export class Session {
       role: opts.role,
       cacheKey: opts.cacheKey,
       middleware: this.opts.middleware,
+      permissions: this.opts.permissions,
       history: opts.history,
       firstSeq: opts.firstSeq,
       onEvent: opts.onEvent,
@@ -1407,23 +1418,44 @@ export class Session {
         ? await def.policy.approval(input, policyCtx)
         : null;
 
-      const gate = middleware.length
+      const gated = middleware.length
         ? await applyGates(middleware, info, own)
         : own;
 
+      // Saved rules come last: a deny rule refuses what the policy allows, an allow rule skips a question it would ask.
+      const ruled =
+        gated && this.opts.permissions
+          ? checkRules(this.opts.permissions.rules(), gated.action)
+          : null;
+
+      const gate: Gate | null =
+        gated && ruled === 'deny'
+          ? {...gated, decision: 'deny'}
+          : gated && ruled === 'allow' && gated.decision === 'ask'
+            ? {...gated, decision: 'allow'}
+            : gated;
+
       if (gate?.decision === 'deny') {
+        const byRule = ruled === 'deny';
         this.emit({
           type: 'tool.finished',
           callId: toolCallId,
           ok: false,
-          summary: 'Blocked by read-only policy',
+          summary: byRule
+            ? 'Blocked by a deny rule'
+            : 'Blocked by read-only policy',
         });
 
         return reply({
           type: OUTPUT.executionDenied,
-          reason: `The "${this.opts.policy}" approval policy does not allow this action.`,
+          reason: byRule
+            ? "The user's saved permission rules don't allow this action."
+            : `The "${this.opts.policy}" approval policy does not allow this action.`,
         });
       }
+
+      // Tools that run only what the user approved (Rokura settings changes) take the rule's approval as the user's.
+      if (gate && gate !== gated) runCtx.approved = gate.action;
 
       if (gate?.decision === 'ask') {
         const decision = await this.requestApproval(gate, toolCallId);
@@ -1470,9 +1502,12 @@ export class Session {
     {approved: false; note?: string} | {approved: true; action: PendingAction}
   > {
     const requestId = randomUUID();
+    const suggest = this.opts.permissions?.remember
+      ? suggestRules(gate.action)
+      : [];
 
     return new Promise(resolve => {
-      this.approvals.set(requestId, ({approved, note, revised}) => {
+      this.approvals.set(requestId, ({approved, note, revised, remember}) => {
         if (!approved) {
           this.emit({type: 'approval.resolved', requestId, approved});
 
@@ -1494,6 +1529,8 @@ export class Session {
           }
         }
 
+        if (remember?.length) this.opts.permissions?.remember?.(remember);
+
         const changed = action !== gate.action;
         this.emit({
           type: 'approval.resolved',
@@ -1510,6 +1547,7 @@ export class Session {
         requestId,
         callId,
         action: gate.action,
+        ...(suggest.length ? {suggest} : {}),
       });
     });
   }

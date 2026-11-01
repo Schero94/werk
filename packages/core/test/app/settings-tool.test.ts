@@ -149,6 +149,7 @@ const catalog: Catalog = {
 function memoryHost() {
   const view: SettingsView = {
     policy: 'ask',
+    rules: [],
     network: 'off',
     credentials: [],
     models: [

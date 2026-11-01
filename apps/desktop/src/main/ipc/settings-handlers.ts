@@ -38,6 +38,12 @@ export function applySettings(ctx: AppContext, req: SettingsRequest): void {
     case 'settings.setPolicy':
       settings.update({policy: req.policy});
       break;
+    case 'settings.addRule':
+      settings.addRules([req.rule]);
+      break;
+    case 'settings.removeRule':
+      settings.removeRule(req.rule);
+      break;
     case 'settings.selectModel':
       if (!settings.model(req.modelId)) throw new Error('Model not found.');
       if (req.threadId && !store.thread(req.threadId))

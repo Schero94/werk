@@ -4,6 +4,7 @@ import type {
   CoreEvent,
   MessageIntent,
   PendingAction,
+  PermissionRule,
   StepUsage,
   TurnStatus,
   Usage,
@@ -66,6 +67,8 @@ export type Item =
       /** What was asked, or what was approved when the user changed it. */
       action: PendingAction;
       status: 'pending' | 'approved' | 'rejected';
+      /** Rules the user can save with the approval so the agent doesn't ask again. */
+      suggest?: PermissionRule[];
     }
   | {
       kind: 'notice';
@@ -112,6 +115,7 @@ export type Answer = (
   approved: boolean,
   note?: string,
   revised?: PendingAction,
+  remember?: PermissionRule[],
 ) => Promise<void>;
 
 /** What the agent is stopped on, waiting for the user: questions to answer, something to approve, or nothing. */
@@ -380,6 +384,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
             callId: e.callId,
             action: e.action,
             status: 'pending',
+            ...(e.suggest?.length ? {suggest: e.suggest} : {}),
           },
         ],
       };

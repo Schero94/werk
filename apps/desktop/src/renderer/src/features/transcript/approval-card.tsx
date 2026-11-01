@@ -1,3 +1,4 @@
+import {describeRule, type PermissionRule} from '@rokura/protocol';
 import {useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
@@ -23,12 +24,17 @@ export function ApprovalCard({
   onAnswer: Answer;
 }) {
   const [note, setNote] = useState('');
+  // Suggested rules as the user edited them, and which ones they ticked.
+  const [rules, setRules] = useState<PermissionRule[]>(item.suggest ?? []);
+  const [picked, setPicked] = useState<boolean[]>(() => rules.map(() => false));
   const {action} = item;
   const pending = item.status === 'pending';
   // App proposals and questions have their own cards; see ProposalCard and QuestionCard.
   if (action.kind === 'app' || action.kind === 'question') return null;
 
   const reject = () => onAnswer(item.id, false, note.trim() || undefined);
+  const remember = rules.filter((r, i) => picked[i] && ruleText(r).trim());
+  const approve = () => onAnswer(item.id, true, undefined, undefined, remember);
 
   return (
     <ProposalFrame
@@ -82,6 +88,45 @@ export function ApprovalCard({
             ))}
           </CodePre>
         )}
+        {pending && rules.length > 0 && (
+          <div className="mt-2 flex flex-col gap-1.5">
+            {rules.map((rule, i) => (
+              <label
+                // Suggestions are fixed for the card's lifetime
+                key={i}
+                className="flex items-center gap-2 text-[12px] text-muted-ink"
+              >
+                <input
+                  type="checkbox"
+                  checked={picked[i]}
+                  onChange={e =>
+                    setPicked(p =>
+                      p.map((v, j) => (j === i ? e.target.checked : v)),
+                    )
+                  }
+                />
+                <span className="shrink-0">Don't ask again:</span>
+                {editable(rule) ? (
+                  <Input
+                    className="h-6 min-w-0 flex-1 bg-surface font-mono text-[12px]"
+                    value={ruleText(rule)}
+                    aria-label="Rule"
+                    onChange={e => {
+                      const text = e.target.value;
+                      setRules(rs =>
+                        rs.map((r, j) => (j === i ? withText(r, text) : r)),
+                      );
+
+                      setPicked(p => p.map((v, j) => (j === i ? true : v)));
+                    }}
+                  />
+                ) : (
+                  <span className="truncate">{describeRule(rule)}</span>
+                )}
+              </label>
+            ))}
+          </div>
+        )}
       </ProposalBody>
       {pending && (
         <ProposalActions
@@ -98,13 +143,35 @@ export function ApprovalCard({
           <Button variant="outline" size="sm" onClick={reject}>
             Reject
           </Button>
-          <Button size="sm" onClick={() => onAnswer(item.id, true)} autoFocus>
-            Approve
+          <Button size="sm" onClick={approve} autoFocus>
+            {remember.length > 0 ? 'Always allow' : 'Approve'}
           </Button>
         </ProposalActions>
       )}
     </ProposalFrame>
   );
+}
+
+/** Commands and paths can be widened or narrowed before saving, e.g. `pnpm test *` to `pnpm *`. */
+const editable = (r: PermissionRule) =>
+  r.match.kind === 'exec' || r.match.kind === 'write';
+
+function ruleText(r: PermissionRule): string {
+  const m = r.match;
+
+  return m.kind === 'exec'
+    ? m.command
+    : m.kind === 'write'
+      ? m.path
+      : describeRule(r);
+}
+
+function withText(r: PermissionRule, text: string): PermissionRule {
+  const m = r.match;
+  if (m.kind === 'exec') return {...r, match: {...m, command: text}};
+  if (m.kind === 'write') return {...r, match: {...m, path: text}};
+
+  return r;
 }
 
 function Outcome({approved}: {approved: boolean}) {

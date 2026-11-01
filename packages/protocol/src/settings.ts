@@ -1,5 +1,7 @@
 import {z} from 'zod';
 
+import {PermissionRule} from './permissions.ts';
+
 export const ApprovalPolicy = z.enum(['read-only', 'ask', 'auto', 'yolo']);
 export type ApprovalPolicy = z.infer<typeof ApprovalPolicy>;
 
@@ -103,6 +105,8 @@ export type CredentialSummary = z.infer<typeof CredentialSummary>;
 /** Rokura's settings as every client shows them. Keys never leave the host. */
 export const SettingsView = z.object({
   policy: ApprovalPolicy,
+  /** Saved allow and deny rules, for every project. */
+  rules: z.array(PermissionRule),
   network: NetworkAccess,
   credentials: z.array(CredentialSummary),
   models: z.array(ModelSummary),
@@ -174,6 +178,8 @@ export type ModelUpdate = z.infer<typeof ModelUpdate>;
 /** Changes to settings any client (desktop, mobile) sends to the host that keeps them. */
 export const SettingsRequest = z.discriminatedUnion('type', [
   z.object({type: z.literal('settings.setPolicy'), policy: ApprovalPolicy}),
+  z.object({type: z.literal('settings.addRule'), rule: PermissionRule}),
+  z.object({type: z.literal('settings.removeRule'), rule: PermissionRule}),
   /** Runs the thread on the model, at `effort` when given, and makes it the default for new threads. */
   z.object({
     type: z.literal('settings.selectModel'),
