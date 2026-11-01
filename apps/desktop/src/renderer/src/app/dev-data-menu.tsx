@@ -1,5 +1,15 @@
 import type { DevDataState } from "@shared/types";
 import { CheckIcon, DatabaseIcon, FolderOpenIcon, SparklesIcon, Trash2Icon } from "lucide-react";
+
+type Appearance = "light" | "dark" | "system";
+const APPEARANCES: { id: Appearance; label: string }[] = [
+  { id: "light", label: "Light" },
+  { id: "dark", label: "Dark" },
+  { id: "system", label: "Follow system" },
+];
+// Main starts every window in light, so that's where the menu starts; the choice lasts until the app restarts.
+let appearance: Appearance = "light";
+
 import { useState } from "react";
 import {
   DropdownMenu,
@@ -22,6 +32,13 @@ function threads(n: number): string {
 export function DevDataMenu() {
   const [state, setState] = useState<DevDataState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<Appearance>(appearance);
+
+  const pickAppearance = (next: Appearance) => {
+    appearance = next;
+    setMode(next);
+    void window.rokura.devAppearance(next);
+  };
 
   const use = async (id: string | null) => {
     setBusy(true);
@@ -90,6 +107,18 @@ export function DevDataMenu() {
             </DropdownMenuGroup>
           </>
         )}
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Appearance</DropdownMenuLabel>
+          {APPEARANCES.map((a) => (
+            <DropdownMenuItem key={a.id} closeOnClick={false} onClick={() => pickAppearance(a.id)}>
+              <span className={mode === a.id ? "" : "invisible"}>
+                <CheckIcon size={13} />
+              </span>
+              {a.label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => void use("fresh")}>
           <SparklesIcon size={13} />

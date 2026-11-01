@@ -24,6 +24,47 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/*
+ * Glass shell on macOS: the window has native vibrancy (see main/window.ts), so the floor under the
+ * window bar and rail becomes a translucent tint of the theme's floor and the desktop blurs through.
+ * The sidebar and page cards stay opaque on top. --floor-solid resolves the theme value on :root so
+ * body can mix it without referencing itself.
+ */
+:root {
+  --floor-solid: var(--color-floor);
+}
+
+body[data-platform="darwin"] {
+  /* A light, slightly milky pane: mostly white so it stays bright, with a hint of the theme's floor. */
+  --color-floor: color-mix(in srgb, color-mix(in srgb, var(--floor-solid) 40%, white) 28%, transparent);
+  --color-floor-hover: rgba(255, 255, 255, 0.45);
+  background: transparent;
+}
+
+/*
+ * Dark glass (the dev menu can switch the native appearance; prefers-color-scheme follows it). The themes
+ * are light-only, so just the chrome on the floor (window bar, rail) flips to light text on smoked glass.
+ */
+@media (prefers-color-scheme: dark) {
+  body[data-platform="darwin"] {
+    --color-floor: color-mix(in srgb, color-mix(in srgb, var(--floor-solid) 25%, black) 40%, transparent);
+  }
+
+  body[data-platform="darwin"] [data-chrome="bar"],
+  body[data-platform="darwin"] [data-chrome="rail"] {
+    --color-ink: #f5f5f5;
+    --color-body: #e8e8e8;
+    --color-body-strong: #f5f5f5;
+    --color-muted: rgba(255, 255, 255, 0.62);
+    --color-muted-soft: rgba(255, 255, 255, 0.45);
+    --color-surface: rgba(255, 255, 255, 0.16);
+    --color-surface-card: rgba(255, 255, 255, 0.16);
+    --color-hairline: rgba(255, 255, 255, 0.14);
+    --color-floor-hover: rgba(255, 255, 255, 0.1);
+    color: var(--color-body);
+  }
+}
+
 button,
 select,
 input,

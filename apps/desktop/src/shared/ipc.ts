@@ -247,6 +247,8 @@ export const invokes = {
   devDataDelete: returns<DevDataState>()(z.tuple([DevDataId])),
   /** Dev build only: shows the data folder in use in Finder. */
   devDataReveal: returns()(none),
+  /** Dev build only: forces the native light or dark appearance (window glass, menus), or follows the system. */
+  devAppearance: returns()(z.tuple([z.enum(["light", "dark", "system"])])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 export interface Pushes {

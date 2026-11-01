@@ -1,8 +1,8 @@
-import { app, shell } from "electron";
+import { app, nativeTheme, shell } from "electron";
 import { DevData } from "../dev-data";
 import type { Handlers } from "./register";
 
-type DevHandlers = Pick<Handlers, "devData" | "devDataUse" | "devDataDelete" | "devDataReveal">;
+type DevHandlers = Pick<Handlers, "devData" | "devDataUse" | "devDataDelete" | "devDataReveal" | "devAppearance">;
 
 function devOnly(): never {
   throw new Error("Only available in the dev build.");
@@ -11,7 +11,13 @@ function devOnly(): never {
 /** `restart` tears the app's state down and builds it again on the folder `userData` now points at. */
 export function devDataHandlers(dev: DevData, restart: () => Promise<void>): DevHandlers {
   if (!DevData.enabled) {
-    return { devData: devOnly, devDataUse: devOnly, devDataDelete: devOnly, devDataReveal: devOnly };
+    return {
+      devData: devOnly,
+      devDataUse: devOnly,
+      devDataDelete: devOnly,
+      devDataReveal: devOnly,
+      devAppearance: devOnly,
+    };
   }
   return {
     devData: () => dev.state(),
@@ -26,6 +32,9 @@ export function devDataHandlers(dev: DevData, restart: () => Promise<void>): Dev
     },
     devDataReveal() {
       void shell.openPath(app.getPath("userData"));
+    },
+    devAppearance(mode) {
+      nativeTheme.themeSource = mode;
     },
   };
 }

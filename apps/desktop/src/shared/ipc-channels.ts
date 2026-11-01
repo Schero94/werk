@@ -83,6 +83,7 @@ export const invokeChannels = {
   devDataUse: "devdata:use",
   devDataDelete: "devdata:delete",
   devDataReveal: "devdata:reveal",
+  devAppearance: "devdata:appearance",
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */

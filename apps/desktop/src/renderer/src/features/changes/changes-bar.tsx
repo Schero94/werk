@@ -97,7 +97,8 @@ export function ChangesBar({
           </button>
         ) : (
           // Everything is committed; all that's left is pushing it.
-          <span className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-muted-ink">
+          // Same height as the changes row, whose Review button sets it, so the bar doesn't jump between states.
+          <span className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 text-muted-ink">
             <CheckIcon size={12} className="shrink-0" />
             {state?.unpushed} {state?.unpushed === 1 ? "commit" : "commits"} to push
           </span>
