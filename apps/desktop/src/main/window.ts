@@ -58,7 +58,10 @@ export class MainWindow {
   open(): void {
     // Every theme is light, so the native glass must be too; in system dark mode it would come out smoky grey.
     if (process.platform === 'darwin') nativeTheme.themeSource = 'light';
+    // In dev, watch-mode restarts would steal focus on every main/core change, so the window opens in the background.
+    const isDev = Boolean(process.env.ELECTRON_RENDERER_URL);
     const win = new BrowserWindow({
+      show: !isDev,
       width: 1280,
       height: 820,
       minWidth: 800,
@@ -111,6 +114,8 @@ export class MainWindow {
     if (process.env.ELECTRON_RENDERER_URL)
       void win.loadURL(process.env.ELECTRON_RENDERER_URL);
     else void win.loadFile(join(__dirname, '../renderer/index.html'));
+
+    if (isDev) win.once('ready-to-show', () => win.showInactive());
 
     win.on('focus', () => this.onFocus?.());
     win.on('enter-full-screen', () => this.push('fullscreenChanged', true));
