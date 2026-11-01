@@ -313,6 +313,9 @@ async function runAgent(
   const tools = new Map<string, string>();
 
   function forward(e: CoreEvent): void {
+    // A call still being written is reported once it runs, with what it acts on.
+    if (e.type === 'tool.started' && !('input' in e)) return;
+
     if (e.type === 'tool.started') {
       tools.set(e.callId, e.tool);
       const subject = toolCallSubject(e.input);

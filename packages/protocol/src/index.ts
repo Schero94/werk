@@ -217,7 +217,10 @@ export const CoreEvent = z.discriminatedUnion('type', [
     type: z.literal('tool.started'),
     callId: z.string(),
     tool: z.string(),
-    input: z.unknown(),
+    /**
+     * Absent while the model is still writing the call; the same call is started again with its input when it runs.
+     */
+    input: z.unknown().optional(),
   }),
   z.object({
     ...base,

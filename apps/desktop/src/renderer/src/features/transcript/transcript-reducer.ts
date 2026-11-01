@@ -56,6 +56,8 @@ export type Item =
       output: string;
       status: 'running' | 'ok' | 'error';
       summary?: string;
+      /** The model is still writing the call; it hasn't run yet. */
+      writing?: boolean;
       /** The subagent a `spawn_agent` call runs. */
       agent?: AgentInfo;
     }
@@ -325,7 +327,16 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       };
     }
 
-    case 'tool.started':
+    case 'tool.started': {
+      const writing = !('input' in e);
+      // A call shown while it was being written gets its input, and its final name, when it runs.
+      if (state.items.some(i => i.kind === 'tool' && i.id === e.callId))
+        return update(state, e.callId, item =>
+          item.kind === 'tool' && !writing
+            ? {...item, tool: e.tool, input: e.input, writing: undefined}
+            : item,
+        );
+
       return {
         ...state,
         items: [
@@ -337,9 +348,11 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
             input: e.input,
             output: '',
             status: 'running',
+            ...(writing && {writing: true}),
           },
         ],
       };
+    }
 
     case 'tool.output':
       return update(state, e.callId, item =>

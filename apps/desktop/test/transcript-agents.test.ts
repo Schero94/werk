@@ -4,7 +4,10 @@ import {test} from 'node:test';
 import type {CoreEvent} from '@rokura/protocol';
 
 import {threadUsage} from '../src/main/usage.ts';
-import {groupItems} from '../src/renderer/src/features/transcript/group-items.ts';
+import {
+  activityLabel,
+  groupItems,
+} from '../src/renderer/src/features/transcript/group-items.ts';
 import {
   emptyTranscript,
   reduce,
@@ -133,6 +136,40 @@ test('subagents started together share one card; one started later gets its own'
     groups.map(g => (g.kind === 'agents' ? g.calls.map(c => c.id) : [])),
     [['a1', 'a2'], ['a3']],
   );
+});
+
+test('a call shows while the model writes it, and the same row gets its input when it runs', () => {
+  const writing = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'draw it'}),
+      ev({type: 'tool.started', callId: 'v1', tool: 'show_canvas'}),
+    ],
+  });
+
+  const row = writing.items.find(i => i.kind === 'tool');
+  assert.equal(row?.kind === 'tool' && row.writing, true);
+  const [group] = groupItems(writing.items).filter(g => g.kind === 'activity');
+  assert.deepEqual(group?.kind === 'activity' && activityLabel(group.items), [
+    {text: 'Writing canvas…'},
+  ]);
+
+  const ran = reduce(writing, {
+    type: 'event',
+    event: ev({
+      type: 'tool.started',
+      callId: 'v1',
+      tool: 'show_canvas',
+      input: {title: 'Planes'},
+    }),
+  });
+
+  const tools = ran.items.filter(i => i.kind === 'tool');
+  assert.equal(tools.length, 1);
+  assert.equal(tools[0]?.kind === 'tool' && tools[0].writing, undefined);
+  assert.deepEqual(tools[0]?.kind === 'tool' && tools[0].input, {
+    title: 'Planes',
+  });
 });
 
 test('a finished subagent keeps how long it ran', () => {

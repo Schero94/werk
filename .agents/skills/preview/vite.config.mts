@@ -26,7 +26,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.join(desktop, 'src/renderer/src'),
-      '@shared': path.join(desktop, 'src/shared'),
+      '@shared': path.join(desktop, '../../packages/protocol/src/host-api'),
     },
   },
   plugins: [

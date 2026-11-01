@@ -40,6 +40,8 @@ const TOOL_LABELS: Record<string, string> = {
   write_file: 'Write',
   edit_file: 'Edit',
   multi_edit: 'Edit',
+  show_canvas: 'Canvas',
+  show_preview: 'Preview',
 };
 
 /** A tool's label: its short name when it has one, else its ID with words split and capitalized. */
@@ -98,7 +100,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
             {item.summary ?? capitalize(appLabel)}
           </span>
         ) : (
-          <span className="w-14 shrink-0 text-[12px] text-muted-soft">
+          <span className="min-w-14 shrink-0 text-[12px] whitespace-nowrap text-muted-soft">
             {toolLabel(item.tool)}
           </span>
         )}
@@ -111,7 +113,13 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
             className="min-w-0 flex-1 truncate font-mono text-[12px] font-medium text-ink"
             title={item.summary}
           >
-            {toolSubject(item.input) || item.summary}
+            {item.writing ? (
+              <span className="animate-thinking font-sans font-normal text-muted-soft">
+                Writing…
+              </span>
+            ) : (
+              toolSubject(item.input) || item.summary
+            )}
           </span>
         )}
         <ChevronRightIcon

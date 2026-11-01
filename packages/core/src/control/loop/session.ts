@@ -1186,6 +1186,16 @@ export class Session {
         case 'text-delta':
           this.emit({type: 'assistant.delta', text: part.text});
           break;
+        // The model started writing a call. Its input can take a while (a whole canvas, say), so the client learns of
+        // the call now, without input, and gets it again with its input when it runs.
+        case 'tool-input-start':
+          this.emit({
+            type: 'tool.started',
+            callId: part.id,
+            tool: names[part.toolName] ?? part.toolName,
+          });
+
+          break;
         case PART.toolCall:
           calls.push({
             toolCallId: part.toolCallId,

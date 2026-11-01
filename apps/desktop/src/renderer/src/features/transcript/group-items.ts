@@ -252,8 +252,21 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
 
   const servers = new Map<string, {tools: Set<string>; count: number}>();
 
+  const writing: string[] = [];
+
   for (const i of items) {
     if (i.kind !== 'tool') continue;
+
+    // A call the model is still writing hasn't done anything yet, so it reads as what's coming.
+    if (i.writing) {
+      const noun = TOOL_VERBS[i.tool]?.[1];
+      writing.push(
+        `writing ${noun && noun !== 'time' ? noun : i.tool.replace(/_/g, ' ')}…`,
+      );
+
+      continue;
+    }
+
     const mcp = parseMcpToolName(i.tool);
 
     if (mcp) {
@@ -307,6 +320,8 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
       mcp: {server, tools: [...s.tools], count: s.count},
     });
   }
+
+  for (const text of new Set(writing)) parts.push({text});
 
   if (parts.length === 0) return [{text: 'Reviewed changes'}];
   const first = parts[0]!;
