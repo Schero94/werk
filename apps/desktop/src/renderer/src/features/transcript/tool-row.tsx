@@ -27,6 +27,33 @@ function inputPreview(input: unknown): string {
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** Short labels for the built-in tools, shown in a muted column before what the call acted on. */
+const TOOL_LABELS: Record<string, string> = {
+  read_file: "Read",
+  list_files: "List",
+  run_command: "Run",
+  search: "Search",
+  grep: "Search",
+  write_file: "Write",
+  edit_file: "Edit",
+  multi_edit: "Edit",
+};
+
+/** A tool's label: its short name when it has one, else its ID with words split and capitalized. */
+function toolLabel(tool: string): string {
+  return TOOL_LABELS[tool] ?? capitalize(tool.replace(/_/g, " "));
+}
+
+/** What the call acted on: the command, the search pattern, or the path. */
+function toolSubject(input: unknown): string {
+  if (input && typeof input === "object") {
+    const { command, pattern } = input as Record<string, unknown>;
+    if (typeof command === "string") return command.split("\n")[0]!;
+    if (typeof pattern === "string") return pattern;
+  }
+  return toolCallSubject(input) ?? "";
+}
+
 export function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
   const mcp = parseMcpToolName(item.tool);
   const appLabel = APP_TOOL_LABELS[item.tool];
@@ -57,11 +84,17 @@ export function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
             {item.summary ?? capitalize(appLabel)}
           </span>
         ) : (
-          <span className="font-mono text-[12.5px] font-semibold text-ink">{item.tool}</span>
+          <span className="w-14 shrink-0 text-[12px] text-muted-soft">{toolLabel(item.tool)}</span>
         )}
-        <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-soft">
-          {mcp ? inputPreview(item.input) : appLabel ? "" : (item.summary ?? toolCallSubject(item.input) ?? "")}
-        </span>
+        {mcp || appLabel ? (
+          <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-soft">
+            {mcp ? inputPreview(item.input) : ""}
+          </span>
+        ) : (
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] font-medium text-ink" title={item.summary}>
+            {toolSubject(item.input) || item.summary}
+          </span>
+        )}
         <ChevronRightIcon
           size={12}
           className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100"
