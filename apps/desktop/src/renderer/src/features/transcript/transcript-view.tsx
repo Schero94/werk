@@ -549,29 +549,45 @@ function ForkButton({ onClick }: { onClick: () => void }) {
   );
 }
 
+/** Thumbnails already loaded, by thread and attachment, so revisiting a thread shows them at once. */
+const previewCache = new Map<string, string | null>();
+
 function SentAttachment({ threadId, attachment }: { threadId: string; attachment: Attachment }) {
-  const [preview, setPreview] = useState<string | null>(null);
+  const key = `${threadId}/${attachment.id}`;
+  const isImage = attachment.mediaType.startsWith("image/");
+  const [preview, setPreview] = useState<string | null | undefined>(() => previewCache.get(key));
   useEffect(() => {
-    if (!attachment.mediaType.startsWith("image/")) return;
+    if (!isImage) return;
+    if (previewCache.has(key)) {
+      setPreview(previewCache.get(key));
+      return;
+    }
     let live = true;
     window.rokura
       .attachmentPreview(threadId, attachment.id)
-      .then((url) => live && setPreview(url))
-      .catch(() => {});
+      .then((url) => {
+        previewCache.set(key, url);
+        if (live) setPreview(url);
+      })
+      .catch(() => live && setPreview(null));
     return () => {
       live = false;
     };
-  }, [threadId, attachment]);
+  }, [key, isImage, threadId, attachment.id]);
   const full = useCallback(() => window.rokura.attachmentImage(threadId, attachment.id), [threadId, attachment.id]);
   const isPage = attachment.mediaType === "text/html" && /\.html?$/i.test(attachment.id);
   const openExternal = useCallback(
     () => void window.rokura.openAttachment(threadId, attachment.id).catch(() => {}),
     [threadId, attachment.id],
   );
+  // Hold a thumbnail-sized slot while the preview loads, rather than flashing the wider file-name chip.
+  if (isImage && preview === undefined) {
+    return <div className="size-12 shrink-0 rounded-lg border border-hairline bg-surface-soft" />;
+  }
   return (
     <AttachmentChip
       name={attachment.name}
-      preview={preview}
+      preview={preview ?? null}
       full={full}
       page={isPage ? attachmentUrl(threadId, attachment.id) : undefined}
       onOpenExternal={attachment.mediaType.startsWith("image/") ? undefined : openExternal}
