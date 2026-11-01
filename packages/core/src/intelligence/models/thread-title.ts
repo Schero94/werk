@@ -1,4 +1,5 @@
-import {generateText, type LanguageModel} from 'ai';
+import {generateText, Output, type LanguageModel} from 'ai';
+import {z} from 'zod';
 
 import type {Catalog} from './catalog.ts';
 import {
@@ -61,7 +62,7 @@ Find what the developer actually wants done. Messages often open with context, a
 the real request last ("I couldn't open the link earlier… Explain the sandbox init step in this PR" is about the \
 sandbox init step, not the link). Ignore pasted URLs, logs, code and stack traces except for what they name.
 
-Reply with only the title: 3 to 6 words, sentence case, no quotes, no trailing punctuation. Make it specific: \
+Give only the title: 3 to 6 words, sentence case, no quotes, no trailing punctuation. Make it specific: \
 name the concrete thing (the feature, file, PR, error, component), not a generic verb ("Explain sandbox init in \
 n8n PR", not "Code explanation"). Name the task, not the user ("Add dark mode toggle", not "User wants dark \
 mode"). Reply in the language of the message.`;
@@ -81,17 +82,29 @@ export async function generateThreadTitle(opts: {
   message: string;
   abortSignal?: AbortSignal;
 }): Promise<string | null> {
-  const {text} = await generateText({
+  // A structured reply with only a title field: as free text, a small model given a message that asks for something
+  // ("open this link") tends to answer it ("I can't access external links…") instead of naming it.
+  const {output} = await generateText({
     model: opts.model,
     providerOptions: opts.providerOptions,
     system: SYSTEM,
     prompt: `<message>\n${excerpt(opts.message.trim())}\n</message>`,
+    output: Output.object({
+      name: 'thread_title',
+      schema: z.object({
+        title: z
+          .string()
+          .describe(
+            'A 3 to 6 word title naming what the developer wants done; never a reply to the message.',
+          ),
+      }),
+    }),
     // Room for a little reasoning on models that can't turn it off.
     maxOutputTokens: 1000,
     abortSignal: opts.abortSignal ?? AbortSignal.timeout(30_000),
   });
 
-  return cleanTitle(text);
+  return cleanTitle(output.title);
 }
 
 /** The first line of a model's reply, without quotes, a "Title:" label or trailing punctuation, capped in length. */

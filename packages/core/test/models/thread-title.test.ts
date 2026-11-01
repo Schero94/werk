@@ -72,7 +72,9 @@ test('cleans up what the model replies', () => {
 test('generates a title from the first message', async () => {
   const model = new MockLanguageModelV4({
     doGenerate: async () => ({
-      content: [{type: 'text', text: 'Thread auto-titling'}],
+      content: [
+        {type: 'text', text: JSON.stringify({title: 'Thread auto-titling'})},
+      ],
       finishReason: {unified: 'stop', raw: 'stop'},
       usage: {
         inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
