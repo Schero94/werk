@@ -123,8 +123,6 @@ export function App() {
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   // The tool tab last in front, which Ctrl+` returns to.
   const lastToolTab = useRef<string | null>(null);
-  const attachments = useAttachments();
-  const drop = useFileDrop(attachments.add);
 
   const {
     settings,
@@ -158,9 +156,12 @@ export function App() {
       setReview([]);
       setViewed(new Set());
       setEditor(undefined);
-      attachments.clear();
     },
   });
+  // Each thread keeps its own unsent text and files; a blank thread keeps one per project.
+  const draftKey = session?.threadId ?? `new:${session?.projectId ?? ""}`;
+  const attachments = useAttachments(draftKey);
+  const drop = useFileDrop(attachments.add);
   const mcpIcons = useMcpIcons(session?.projectId ?? undefined);
   const usage = useUsage(workspace);
   const contextThread =
@@ -451,6 +452,7 @@ export function App() {
 
   const composer = (docked: boolean) => (
     <Composer
+      draftKey={draftKey}
       docked={docked}
       disabled={!ready}
       running={transcript.running}
@@ -482,6 +484,8 @@ export function App() {
             onAction={(id, action) => void actOnQueued(id, action)}
           />
           <ChangesBar
+            // A commit queued behind one thread's run mustn't go off in another thread.
+            key={session.threadId ?? "new"}
             changes={changes}
             diffs={diffs}
             git={git}

@@ -12,27 +12,45 @@ export interface PendingAttachment {
 export type Attachments = ReturnType<typeof useAttachments>;
 
 let nextKey = 0;
+const EMPTY: PendingAttachment[] = [];
 
-/** Files waiting to go out with the next message. */
-export function useAttachments() {
-  const [items, setItems] = useState<PendingAttachment[]>([]);
+/**
+ * Files waiting to go out with the next message, kept per thread (`draftKey`) so switching threads and back keeps
+ * them.
+ */
+export function useAttachments(draftKey: string) {
+  const [byDraft, setByDraft] = useState<Record<string, PendingAttachment[]>>({});
+  const items = byDraft[draftKey] ?? EMPTY;
 
-  const add = useCallback((files: Iterable<File>) => {
-    const added = [...files].map((file) => ({ key: `a${nextKey++}`, file }));
-    setItems((prev) => [...prev, ...added].slice(0, MAX_ATTACHMENTS));
-    for (const { key, file } of added) {
-      if (!file.type.startsWith("image/")) continue;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const preview = reader.result as string;
-        setItems((prev) => prev.map((a) => (a.key === key ? { ...a, preview } : a)));
-      };
-      reader.readAsDataURL(file);
-    }
-  }, []);
+  const update = useCallback(
+    (fn: (prev: PendingAttachment[]) => PendingAttachment[]) =>
+      setByDraft((all) => {
+        const next = fn(all[draftKey] ?? EMPTY);
+        const { [draftKey]: _, ...rest } = all;
+        return next.length ? { ...rest, [draftKey]: next } : rest;
+      }),
+    [draftKey],
+  );
 
-  const remove = useCallback((key: string) => setItems((prev) => prev.filter((a) => a.key !== key)), []);
-  const clear = useCallback(() => setItems([]), []);
+  const add = useCallback(
+    (files: Iterable<File>) => {
+      const added = [...files].map((file) => ({ key: `a${nextKey++}`, file }));
+      update((prev) => [...prev, ...added].slice(0, MAX_ATTACHMENTS));
+      for (const { key, file } of added) {
+        if (!file.type.startsWith("image/")) continue;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const preview = reader.result as string;
+          update((prev) => prev.map((a) => (a.key === key ? { ...a, preview } : a)));
+        };
+        reader.readAsDataURL(file);
+      }
+    },
+    [update],
+  );
+
+  const remove = useCallback((key: string) => update((prev) => prev.filter((a) => a.key !== key)), [update]);
+  const clear = useCallback(() => update(() => []), [update]);
 
   return { items, add, remove, clear };
 }

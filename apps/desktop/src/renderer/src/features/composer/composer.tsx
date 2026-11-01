@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AttachmentChip } from "@/components/attachment-chip";
 import { ArrowUpIcon, PaperclipIcon, StopIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -44,7 +44,11 @@ function PendingChip({ attachment, onRemove }: { attachment: PendingAttachment; 
   );
 }
 
+/** Unsent text per thread, so switching threads and back keeps what was typed. */
+const textDrafts = new Map<string, string>();
+
 export function Composer({
+  draftKey,
   disabled,
   running,
   sending = false,
@@ -60,6 +64,8 @@ export function Composer({
   docked = true,
   awaiting = null,
 }: {
+  /** Which thread's draft the box shows; each keeps its own unsent text. */
+  draftKey: string;
   disabled: boolean;
   running: boolean;
   /** A message is on its way to starting a turn; stopping then brings it back into the box. */
@@ -84,7 +90,20 @@ export function Composer({
   /** What the agent is stopped on in the transcript, waiting for the user; changes the hint in the box. */
   awaiting?: "answers" | "approval" | null;
 }) {
-  const [text, setText] = useState("");
+  const [draft, setDraft] = useState(() => ({ key: draftKey, text: textDrafts.get(draftKey) ?? "" }));
+  // Another thread opened: show its draft instead.
+  if (draft.key !== draftKey) setDraft({ key: draftKey, text: textDrafts.get(draftKey) ?? "" });
+  const text = draft.key === draftKey ? draft.text : (textDrafts.get(draftKey) ?? "");
+  const setText = useCallback(
+    (next: string | ((current: string) => string)) =>
+      setDraft((d) => {
+        const value = typeof next === "function" ? next(d.text) : next;
+        if (value) textDrafts.set(d.key, value);
+        else textDrafts.delete(d.key);
+        return { key: d.key, text: value };
+      }),
+    [],
+  );
   const picker = useRef<HTMLInputElement>(null);
   const canSend = Boolean(text.trim() || attachments.items.length);
   const queueing = running && onQueue !== undefined;
@@ -103,7 +122,7 @@ export function Composer({
     setText((current) => (current.trim() ? `${restored.text}\n${current}` : restored.text));
     if (restored.files.length) add(restored.files.map((a) => a.file));
     onRestored?.();
-  }, [restored, onRestored, add]);
+  }, [restored, onRestored, add, setText]);
   const Stack = docked ? ComposerDock : "div";
 
   return (
