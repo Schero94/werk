@@ -1,6 +1,7 @@
-import type { ModelMessage } from "ai";
-import { formatTranscript } from "./transcript.ts";
-import type { Memory } from "./types.ts";
+import type {ModelMessage} from 'ai';
+
+import {formatTranscript} from './transcript.ts';
+import type {Memory} from './types.ts';
 
 /*
  * The Observer's and the Reflector's prompts, adapted from Mastra's observational memory to a coding agent's threads.
@@ -90,15 +91,19 @@ IMPORTANT: your reflection becomes the ENTIRE memory. Anything you leave out is 
  * The Observer's request: the memory so far, then the new messages, then the task. All in one message, with the task
  * last, so the model doesn't take the task for something the user said.
  */
-export function observerPrompt(previous: Memory | undefined, messages: readonly ModelMessage[]): string {
+export function observerPrompt(
+  previous: Memory | undefined,
+  messages: readonly ModelMessage[],
+): string {
   return sections(
     previous && `## Previous Observations\n\n${previous.observations}`,
-    previous && "Do not repeat these existing observations. Your new observations will be appended to them.",
+    previous &&
+      'Do not repeat these existing observations. Your new observations will be appended to them.',
     previous && priorHints(previous),
-    previous && "---",
+    previous && '---',
     `## New Message History to Observe\n\n${formatTranscript(messages)}`,
-    "---",
-    "## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations. Use the format in your instructions: <observations>, then <current-task> and <suggested-response>.",
+    '---',
+    '## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations. Use the format in your instructions: <observations>, then <current-task> and <suggested-response>.',
   );
 }
 
@@ -107,34 +112,46 @@ export function reflectorPrompt(memory: Memory): string {
   return sections(
     `## Observations\n\n${memory.observations}`,
     memory.currentTask && `## Current Task\n\n${memory.currentTask}`,
-    memory.suggestedResponse && `## Suggested Response\n\n${memory.suggestedResponse}`,
-    "---",
-    "## Your Task\n\nRewrite these observations as your reflection, shorter but without losing any specifics, in the format in your instructions.",
+    memory.suggestedResponse &&
+      `## Suggested Response\n\n${memory.suggestedResponse}`,
+    '---',
+    '## Your Task\n\nRewrite these observations as your reflection, shorter but without losing any specifics, in the format in your instructions.',
   );
 }
 
-function priorHints({ currentTask, suggestedResponse }: Memory): string | undefined {
+function priorHints({
+  currentTask,
+  suggestedResponse,
+}: Memory): string | undefined {
   const hints = sections(
     currentTask && `- prior current-task: ${currentTask}`,
     suggestedResponse && `- prior suggested-response: ${suggestedResponse}`,
   );
+
   if (!hints) return undefined;
+
   return `## Prior Thread Metadata\n\n${hints}\n\nUse these as continuity hints, then update them based on the new messages.`;
 }
 
 function sections(...parts: (string | false | undefined)[]): string {
-  return parts.filter(Boolean).join("\n\n");
+  return parts.filter(Boolean).join('\n\n');
 }
 
 /** The sections of an Observer's or Reflector's reply. A reply without tags is taken as the observations. */
-export function parseOutput(text: string): Omit<Memory, "tokens"> {
-  const section = (tag: string) => text.match(new RegExp(`<${tag}>([\\s\\S]*?)(?:</${tag}>|$)`))?.[1]?.trim();
-  const observations = section("observations") ?? text.replace(/<(current-task|suggested-response)>[\s\S]*/, "").trim();
-  const currentTask = section("current-task");
-  const suggestedResponse = section("suggested-response");
+export function parseOutput(text: string): Omit<Memory, 'tokens'> {
+  const section = (tag: string) =>
+    text.match(new RegExp(`<${tag}>([\\s\\S]*?)(?:</${tag}>|$)`))?.[1]?.trim();
+
+  const observations =
+    section('observations') ??
+    text.replace(/<(current-task|suggested-response)>[\s\S]*/, '').trim();
+
+  const currentTask = section('current-task');
+  const suggestedResponse = section('suggested-response');
+
   return {
     observations,
-    ...(currentTask && { currentTask }),
-    ...(suggestedResponse && { suggestedResponse }),
+    ...(currentTask && {currentTask}),
+    ...(suggestedResponse && {suggestedResponse}),
   };
 }

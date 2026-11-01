@@ -1,13 +1,14 @@
-import type { AppProposal } from "@rokura/protocol";
-import type { ComponentProps, ReactNode } from "react";
-import { cn } from "@/lib/utils";
+import type {AppProposal} from '@rokura/protocol';
+import type {ComponentProps, ReactNode} from 'react';
+
+import {cn} from '@/lib/utils';
 
 /** What every domain's card for an app proposal gets. */
 export interface ProposalCardProps<P extends AppProposal = AppProposal> {
   proposal: P;
-  status: "pending" | "approved" | "rejected";
+  status: 'pending' | 'approved' | 'rejected';
   /** The tool call applying it: still running, or how it went. */
-  result?: { status: "running" | "ok" | "error"; summary?: string };
+  result?: {status: 'running' | 'ok' | 'error'; summary?: string};
   /** Approves (with `revised` when the user changed the proposal) or declines it. */
   onAnswer: (approved: boolean, revised?: P) => Promise<void>;
 }
@@ -16,14 +17,18 @@ export interface ProposalCardProps<P extends AppProposal = AppProposal> {
  * The frame of anything the agent asks the user: a body (ProposalBody), then the decision (ProposalActions).
  * While it waits it carries the attention tint and a soft ring; `settled` drops both once it's answered.
  */
-export function ProposalFrame({ className, settled, ...props }: ComponentProps<"div"> & { settled?: boolean }) {
+export function ProposalFrame({
+  className,
+  settled,
+  ...props
+}: ComponentProps<'div'> & {settled?: boolean}) {
   return (
     <div
       className={cn(
-        "flex flex-col overflow-hidden rounded-(--radius-card) border bg-surface transition-[border-color,box-shadow] duration-(--duration-base) ease-(--ease-out)",
+        'flex flex-col overflow-hidden rounded-(--radius-card) border bg-surface transition-[border-color,box-shadow] duration-(--duration-base) ease-(--ease-out)',
         settled
-          ? "border-hairline"
-          : "border-[color-mix(in_srgb,var(--color-attention)_70%,var(--color-hairline))] shadow-[0_0_0_3px_var(--color-attention-ring)]",
+          ? 'border-hairline'
+          : 'border-[color-mix(in_srgb,var(--color-attention)_70%,var(--color-hairline))] shadow-[0_0_0_3px_var(--color-attention-ring)]',
         className,
       )}
       {...props}
@@ -32,17 +37,22 @@ export function ProposalFrame({ className, settled, ...props }: ComponentProps<"
 }
 
 /** The padded content of a ProposalFrame. */
-export function ProposalBody({ className, ...props }: ComponentProps<"div">) {
-  return <div className={cn("flex flex-col gap-3 px-4 py-3.5", className)} {...props} />;
+export function ProposalBody({className, ...props}: ComponentProps<'div'>) {
+  return (
+    <div
+      className={cn('flex flex-col gap-3 px-4 py-3.5', className)}
+      {...props}
+    />
+  );
 }
 
 /** A small tile for the header's icon. */
-export function ProposalIcon({ className, ...props }: ComponentProps<"span">) {
+function ProposalIcon({className, ...props}: ComponentProps<'span'>) {
   return (
     <span
       aria-hidden
       className={cn(
-        "inline-flex size-6 shrink-0 items-center justify-center rounded-(--radius-control) bg-[color-mix(in_srgb,var(--color-attention)_22%,var(--color-surface))] text-ink",
+        'inline-flex size-6 shrink-0 items-center justify-center rounded-(--radius-control) bg-[color-mix(in_srgb,var(--color-attention)_22%,var(--color-surface))] text-ink',
         className,
       )}
       {...props}
@@ -64,12 +74,23 @@ export function ProposalHeader({
 }) {
   return (
     <div className="flex items-start gap-2.5">
-      <ProposalIcon className={eyebrow ? "mt-0.5" : undefined}>{icon}</ProposalIcon>
+      <ProposalIcon className={eyebrow ? 'mt-0.5' : undefined}>
+        {icon}
+      </ProposalIcon>
       <div className="flex min-w-0 flex-1 flex-col gap-px">
         {eyebrow && (
-          <span className="type-caption font-medium text-muted-ink [--text-caption-size:11px]">{eyebrow}</span>
+          <span className="type-caption font-medium text-muted-ink [--text-caption-size:11px]">
+            {eyebrow}
+          </span>
         )}
-        <span className={cn("min-w-0 type-body-strong text-ink", !eyebrow && "leading-6")}>{title}</span>
+        <span
+          className={cn(
+            'min-w-0 type-body-strong text-ink',
+            !eyebrow && 'leading-6',
+          )}
+        >
+          {title}
+        </span>
       </div>
       {aside}
     </div>
@@ -77,7 +98,13 @@ export function ProposalHeader({
 }
 
 /** The decision row along the bottom: a hint or control at the start, the buttons at the end. */
-export function ProposalActions({ leading, children }: { leading?: ReactNode; children: ReactNode }) {
+export function ProposalActions({
+  leading,
+  children,
+}: {
+  leading?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div className="flex min-h-11 items-center gap-2 border-t border-hairline-soft bg-surface-soft px-3 py-2">
       {leading}
@@ -87,11 +114,11 @@ export function ProposalActions({ leading, children }: { leading?: ReactNode; ch
 }
 
 /** A keyboard key, for shortcut hints. */
-export function Kbd({ className, ...props }: ComponentProps<"kbd">) {
+export function Kbd({className, ...props}: ComponentProps<'kbd'>) {
   return (
     <kbd
       className={cn(
-        "inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[4px] border border-hairline bg-surface px-1 font-sans text-[10.5px] font-medium text-muted-ink tabular-nums",
+        'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[4px] border border-hairline bg-surface px-1 font-sans text-[10.5px] font-medium text-muted-ink tabular-nums',
         className,
       )}
       {...props}
@@ -100,7 +127,13 @@ export function Kbd({ className, ...props }: ComponentProps<"kbd">) {
 }
 
 /** One quiet line for a proposal that's done with, e.g. declined. */
-export function ProposalNote({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+export function ProposalNote({
+  icon,
+  children,
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div className="flex items-center gap-2 px-1.5 py-1 type-small text-muted-ink">
       <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-card">

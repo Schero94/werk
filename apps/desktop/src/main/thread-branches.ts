@@ -25,11 +25,16 @@ export function branchesToRecord(
   worktrees: readonly WorktreeAt[],
 ): Map<string, string> {
   const out = new Map<string, string>();
+
   for (const t of threads) {
     if (t.branch) continue;
-    const branch = t.worktreeId ? worktrees.find((w) => w.id === t.worktreeId)?.branch : main;
+    const branch = t.worktreeId
+      ? worktrees.find(w => w.id === t.worktreeId)?.branch
+      : main;
+
     if (branch) out.set(t.id, branch);
   }
+
   return out;
 }
 
@@ -43,11 +48,17 @@ export function rehome(
   worktrees: readonly WorktreeAt[],
 ): Map<string, string | null> {
   const moves = new Map<string, string | null>();
+
   for (const t of threads) {
     if (!t.branch) continue;
-    const target = t.branch === main ? null : (worktrees.find((w) => w.branch === t.branch)?.id ?? undefined);
+    const target =
+      t.branch === main
+        ? null
+        : (worktrees.find(w => w.branch === t.branch)?.id ?? undefined);
+
     if (target === undefined) continue;
     if (target !== (t.worktreeId ?? null)) moves.set(t.id, target);
   }
+
   return moves;
 }

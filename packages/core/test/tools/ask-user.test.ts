@@ -1,83 +1,154 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-import type { ApprovalPolicy, ClientMsg, CoreEvent, PendingAction, Question } from "@rokura/protocol";
-import { MockLanguageModelV4 } from "ai/test";
-import { askUserTools, Session } from "../../src/index.ts";
-import { callsStep, tempSandbox, textStep } from "../helpers.ts";
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
 
-type Respond = (action: PendingAction) => Omit<Extract<ClientMsg, { type: "approval.respond" }>, "type" | "requestId">;
+import type {
+  ApprovalPolicy,
+  ClientMsg,
+  CoreEvent,
+  PendingAction,
+  Question,
+} from '@rokura/protocol';
+import {MockLanguageModelV4} from 'ai/test';
+
+import {askUserTools, Session} from '../../src/index.ts';
+import {callsStep, tempSandbox, textStep} from '../helpers.ts';
+
+type Respond = (
+  action: PendingAction,
+) => Omit<Extract<ClientMsg, {type: 'approval.respond'}>, 'type' | 'requestId'>;
 
 const questions: Question[] = [
   {
-    type: "choice",
-    prompt: "Which database?",
-    options: [{ label: "Postgres" }, { label: "SQLite", description: "A file, no server" }],
-    recommended: "SQLite",
+    type: 'choice',
+    prompt: 'Which database?',
+    options: [
+      {label: 'Postgres'},
+      {label: 'SQLite', description: 'A file, no server'},
+    ],
+    recommended: 'SQLite',
   },
-  { type: "choice", prompt: "Which features?", options: [{ label: "Auth" }, { label: "Search" }], multiple: true },
-  { type: "confirm", prompt: "Keep the old API?", labels: ["Keep it", "Drop it"] },
-  { type: "text", prompt: "What should it be called?", placeholder: "my-app" },
+  {
+    type: 'choice',
+    prompt: 'Which features?',
+    options: [{label: 'Auth'}, {label: 'Search'}],
+    multiple: true,
+  },
+  {
+    type: 'confirm',
+    prompt: 'Keep the old API?',
+    labels: ['Keep it', 'Drop it'],
+  },
+  {type: 'text', prompt: 'What should it be called?', placeholder: 'my-app'},
 ];
 
-async function ask(input: object, respond: Respond, policy: ApprovalPolicy = "auto") {
-  const model = new MockLanguageModelV4({ doStream: [callsStep(["ask_user", input, "q1"]), textStep("Thanks.")] });
+async function ask(
+  input: object,
+  respond: Respond,
+  policy: ApprovalPolicy = 'auto',
+) {
+  const model = new MockLanguageModelV4({
+    doStream: [callsStep(['ask_user', input, 'q1']), textStep('Thanks.')],
+  });
+
   const events: CoreEvent[] = [];
   const session: Session = new Session({
     model,
     policy,
     sandbox: tempSandbox().sandbox,
     loadTools: async () => askUserTools(),
-    onEvent: (e) => {
+    onEvent: e => {
       events.push(e);
-      if (e.type === "approval.request") {
-        void session.handle({ type: "approval.respond", requestId: e.requestId, ...respond(e.action) });
+
+      if (e.type === 'approval.request') {
+        void session.handle({
+          type: 'approval.respond',
+          requestId: e.requestId,
+          ...respond(e.action),
+        });
       }
     },
   });
-  await session.handle({ type: "session.message", text: "set it up" });
-  const finished = events.find((e) => e.type === "tool.finished");
-  return { events, model, finished: finished?.type === "tool.finished" ? finished : undefined };
+
+  await session.handle({type: 'session.message', text: 'set it up'});
+  const finished = events.find(e => e.type === 'tool.finished');
+
+  return {
+    events,
+    model,
+    finished: finished?.type === 'tool.finished' ? finished : undefined,
+  };
 }
 
-test("questions are asked even under auto, and the answers go back to the model", async () => {
-  const { events, model, finished } = await ask({ questions }, (action) => {
-    assert.equal(action.kind, "question");
-    if (action.kind !== "question") throw new Error("expected questions");
-    const answers = [{ choices: ["SQLite"] }, { choices: ["Auth"], text: "Billing" }, { yes: false }, { text: "roku" }];
-    return { decision: "approve", revised: { ...action, answers } };
+test('questions are asked even under auto, and the answers go back to the model', async () => {
+  const {events, model, finished} = await ask({questions}, action => {
+    assert.equal(action.kind, 'question');
+    if (action.kind !== 'question') throw new Error('expected questions');
+    const answers = [
+      {choices: ['SQLite']},
+      {choices: ['Auth'], text: 'Billing'},
+      {yes: false},
+      {text: 'roku'},
+    ];
+
+    return {decision: 'approve', revised: {...action, answers}};
   });
-  assert.equal(events.filter((e) => e.type === "approval.request").length, 1);
+
+  assert.equal(events.filter(e => e.type === 'approval.request').length, 1);
   assert.equal(finished?.ok, true);
-  assert.equal(finished?.summary, "Answered 4 of 4 questions");
-  const output = finished?.output ?? "";
+  assert.equal(finished?.summary, 'Answered 4 of 4 questions');
+  const output = finished?.output ?? '';
   assert.match(output, /1\. Which database\?\n {3}Answer: SQLite/);
   assert.match(output, /Answer: Auth; their own answer: Billing/);
   assert.match(output, /Answer: Drop it/);
   assert.match(output, /Answer: roku/);
-  assert.match(JSON.stringify(model.doStreamCalls[0]?.prompt), /Asking the user/);
+  assert.match(
+    JSON.stringify(model.doStreamCalls[0]?.prompt),
+    /Asking the user/,
+  );
 });
 
-test("skipping tells the model to decide itself", async () => {
-  const { finished } = await ask({ questions: questions.slice(0, 1) }, (action) => ({
-    decision: "approve",
-    revised: { ...action, skipped: true } as PendingAction,
+test('skipping tells the model to decide itself', async () => {
+  const {finished} = await ask({questions: questions.slice(0, 1)}, action => ({
+    decision: 'approve',
+    revised: {...action, skipped: true} as PendingAction,
   }));
-  assert.equal(finished?.summary, "Skipped");
-  assert.match(finished?.output ?? "", /skipped/);
+
+  assert.equal(finished?.summary, 'Skipped');
+  assert.match(finished?.output ?? '', /skipped/);
 });
 
 test("answers that don't fit the questions are refused", async () => {
-  const { finished, events } = await ask({ questions: questions.slice(0, 1) }, (action) => ({
-    decision: "approve",
-    revised: { ...action, answers: [{ choices: ["Postgres", "SQLite"] }] } as PendingAction,
-  }));
+  const {finished, events} = await ask(
+    {questions: questions.slice(0, 1)},
+    action => ({
+      decision: 'approve',
+      revised: {
+        ...action,
+        answers: [{choices: ['Postgres', 'SQLite']}],
+      } as PendingAction,
+    }),
+  );
+
   assert.equal(finished?.ok, false);
-  const resolved = events.find((e) => e.type === "approval.resolved");
-  assert.equal(resolved?.type === "approval.resolved" && resolved.approved, false);
+  const resolved = events.find(e => e.type === 'approval.resolved');
+  assert.equal(
+    resolved?.type === 'approval.resolved' && resolved.approved,
+    false,
+  );
 });
 
-test("the questions themselves are checked before the user sees them", async () => {
-  const bad = { questions: [{ type: "choice", prompt: "Pick", options: [{ label: "A" }], recommended: "B" }] };
-  const { events } = await ask(bad, () => ({ decision: "reject" }));
-  assert.equal(events.filter((e) => e.type === "approval.request").length, 0);
+test('the questions themselves are checked before the user sees them', async () => {
+  const bad = {
+    questions: [
+      {
+        type: 'choice',
+        prompt: 'Pick',
+        options: [{label: 'A'}],
+        recommended: 'B',
+      },
+    ],
+  };
+
+  const {events} = await ask(bad, () => ({decision: 'reject'}));
+  assert.equal(events.filter(e => e.type === 'approval.request').length, 0);
 });

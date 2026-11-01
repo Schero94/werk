@@ -1,23 +1,36 @@
-import { useCallback, useMemo, useState } from "react";
-import { type ArtifactAt, type Artifacts, type ArtifactTab, artifactTabId } from "./model";
+import {useCallback, useMemo, useState} from 'react';
+
+import {
+  type ArtifactAt,
+  type Artifacts,
+  type ArtifactTab,
+  artifactTabId,
+} from './model';
 
 /**
  * The artifact tabs open in each thread, kept while the app runs so going to another thread and back finds them as
  * they were. Tabs whose artifact the transcript no longer has (e.g. not loaded yet) are left out.
  */
 export function useArtifactTabs(threadId: string | null, artifacts: Artifacts) {
-  const [byThread, setByThread] = useState<ReadonlyMap<string, ArtifactTab[]>>(new Map());
+  const [byThread, setByThread] = useState<ReadonlyMap<string, ArtifactTab[]>>(
+    new Map(),
+  );
 
   const update = useCallback(
     (fn: (tabs: ArtifactTab[]) => ArtifactTab[]) => {
       if (!threadId) return;
-      setByThread((prev) => new Map(prev).set(threadId, fn(prev.get(threadId) ?? [])));
+      setByThread(prev =>
+        new Map(prev).set(threadId, fn(prev.get(threadId) ?? [])),
+      );
     },
     [threadId],
   );
 
   const tabs = useMemo(
-    () => (threadId ? (byThread.get(threadId) ?? []) : []).filter((t) => artifacts.byGroup.has(t.group)),
+    () =>
+      (threadId ? (byThread.get(threadId) ?? []) : []).filter(t =>
+        artifacts.byGroup.has(t.group),
+      ),
     [byThread, threadId, artifacts],
   );
 
@@ -25,14 +38,22 @@ export function useArtifactTabs(threadId: string | null, artifacts: Artifacts) {
   const open = useCallback(
     (at: ArtifactAt): string => {
       const id = artifactTabId(at.group);
-      const tab: ArtifactTab = { kind: "artifact", id, ...at };
-      update((list) => (list.some((t) => t.id === id) ? list.map((t) => (t.id === id ? tab : t)) : [...list, tab]));
+      const tab: ArtifactTab = {kind: 'artifact', id, ...at};
+      update(list =>
+        list.some(t => t.id === id)
+          ? list.map(t => (t.id === id ? tab : t))
+          : [...list, tab],
+      );
+
       return id;
     },
     [update],
   );
 
-  const close = useCallback((id: string) => update((list) => list.filter((t) => t.id !== id)), [update]);
+  const close = useCallback(
+    (id: string) => update(list => list.filter(t => t.id !== id)),
+    [update],
+  );
 
-  return { tabs, open, close };
+  return {tabs, open, close};
 }

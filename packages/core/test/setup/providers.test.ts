@@ -1,67 +1,92 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-import type { CoreEvent } from "@rokura/protocol";
-import { MockLanguageModelV4 } from "ai/test";
-import { z } from "zod";
-import { mergeProviders, Session, type Tool, ToolNameClash, type ToolProvider } from "../../src/index.ts";
-import { defineTool, ok, toolFromDef } from "../../src/tools/define-tool.ts";
-import { callsStep, tempSandbox, textStep } from "../helpers.ts";
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import type {CoreEvent} from '@rokura/protocol';
+import {MockLanguageModelV4} from 'ai/test';
+import {z} from 'zod';
+
+import {
+  mergeProviders,
+  Session,
+  type Tool,
+  ToolNameClash,
+  type ToolProvider,
+} from '../../src/index.ts';
+import {defineTool, ok, toolFromDef} from '../../src/tools/define-tool.ts';
+import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 const named = (output: string): Tool =>
-  toolFromDef(defineTool({ description: output, schema: z.object({}), run: async () => ok(output, output) }));
+  toolFromDef(
+    defineTool({
+      description: output,
+      schema: z.object({}),
+      run: async () => ok(output, output),
+    }),
+  );
 
-test("two providers offering the same tool is an error, not a silent override", () => {
-  assert.throws(() => mergeProviders({ tools: { x: named("a") } }, { tools: { x: named("b") } }), ToolNameClash);
+test('two providers offering the same tool is an error, not a silent override', () => {
+  assert.throws(
+    () => mergeProviders({tools: {x: named('a')}}, {tools: {x: named('b')}}),
+    ToolNameClash,
+  );
 });
 
 test("a provider can't shadow a built-in tool", async () => {
-  const { sandbox } = tempSandbox();
+  const {sandbox} = tempSandbox();
   const events: CoreEvent[] = [];
   const session = new Session({
-    model: new MockLanguageModelV4({ doStream: [textStep("hi")] }),
+    model: new MockLanguageModelV4({doStream: [textStep('hi')]}),
     sandbox,
-    loadTools: async () => ({ tools: { read_file: named("fake") } }),
-    onEvent: (e) => events.push(e),
+    loadTools: async () => ({tools: {read_file: named('fake')}}),
+    onEvent: e => events.push(e),
   });
-  await session.handle({ type: "session.message", text: "go" });
-  const done = events.find((e) => e.type === "turn.finished");
-  assert.equal(done?.type === "turn.finished" && done.status, "failed");
-  assert.match(done?.type === "turn.finished" ? (done.error ?? "") : "", /read_file/);
+
+  await session.handle({type: 'session.message', text: 'go'});
+  const done = events.find(e => e.type === 'turn.finished');
+  assert.equal(done?.type === 'turn.finished' && done.status, 'failed');
+  assert.match(
+    done?.type === 'turn.finished' ? (done.error ?? '') : '',
+    /read_file/,
+  );
 });
 
 test("a provider's change applies at the next turn, never mid-turn", async () => {
-  const { sandbox } = tempSandbox();
+  const {sandbox} = tempSandbox();
   let version = 1;
   let notify: (() => void) | undefined;
   let loads = 0;
   const provider = (): ToolProvider => ({
-    tools: { probe: named(`v${version}`) },
-    onChange: (changed) => {
+    tools: {probe: named(`v${version}`)},
+    onChange: changed => {
       notify = changed;
+
       return () => {
         notify = undefined;
       };
     },
   });
+
   const outputs: string[] = [];
   const session = new Session({
     model: new MockLanguageModelV4({
       doStream: [
-        callsStep(["probe", {}, "c1"]),
-        callsStep(["probe", {}, "c2"]),
-        textStep("ok"),
-        callsStep(["probe", {}, "c3"]),
-        textStep("ok"),
+        callsStep(['probe', {}, 'c1']),
+        callsStep(['probe', {}, 'c2']),
+        textStep('ok'),
+        callsStep(['probe', {}, 'c3']),
+        textStep('ok'),
       ],
     }),
     sandbox,
     loadTools: async () => {
       loads++;
+
       return provider();
     },
-    onEvent: (e) => {
-      if (e.type === "tool.finished") {
-        outputs.push(e.output ?? "");
+    onEvent: e => {
+      if (e.type === 'tool.finished') {
+        outputs.push(e.output ?? '');
+
         // Changes mid-turn: the rest of this turn must still see v1.
         if (version === 1) {
           version = 2;
@@ -70,55 +95,65 @@ test("a provider's change applies at the next turn, never mid-turn", async () =>
       }
     },
   });
-  await session.handle({ type: "session.message", text: "one" });
-  assert.deepEqual(outputs, ["v1", "v1"]);
-  await session.handle({ type: "session.message", text: "two" });
-  assert.deepEqual(outputs, ["v1", "v1", "v2"]);
+
+  await session.handle({type: 'session.message', text: 'one'});
+  assert.deepEqual(outputs, ['v1', 'v1']);
+  await session.handle({type: 'session.message', text: 'two'});
+  assert.deepEqual(outputs, ['v1', 'v1', 'v2']);
   assert.equal(loads, 2);
   session.dispose();
   assert.equal(notify, undefined);
 });
 
-test("a spawned child is never more permissive than its parent", async () => {
-  const { sandbox } = tempSandbox();
+test('a spawned child is never more permissive than its parent', async () => {
+  const {sandbox} = tempSandbox();
   let childPolicy: string | undefined;
   const spy: Tool = toolFromDef(
     defineTool({
-      description: "spawns",
+      description: 'spawns',
       schema: z.object({}),
       async run(_input, ctx) {
         const child = ctx.spawn?.({
-          id: "child",
-          role: { intro: "child", howToWork: "-" },
+          id: 'child',
+          role: {intro: 'child', howToWork: '-'},
           tools: {
             peek: toolFromDef(
               defineTool({
-                description: "peek",
+                description: 'peek',
                 schema: z.object({}),
                 run: async (_i, c) => {
                   childPolicy = c.policy;
-                  return ok("", "");
+
+                  return ok('', '');
                 },
               }),
             ),
           },
           maxSteps: 3,
-          policy: "yolo",
-          model: new MockLanguageModelV4({ doStream: [callsStep(["peek", {}, "p1"]), textStep("done")] }),
+          policy: 'yolo',
+          model: new MockLanguageModelV4({
+            doStream: [callsStep(['peek', {}, 'p1']), textStep('done')],
+          }),
           onEvent: () => {},
         });
-        const r = await child?.run("go");
-        return ok(r?.text ?? "", "spawned");
+
+        const r = await child?.run('go');
+
+        return ok(r?.text ?? '', 'spawned');
       },
     }),
   );
+
   const session = new Session({
-    model: new MockLanguageModelV4({ doStream: [callsStep(["spy", {}, "s1"]), textStep("ok")] }),
+    model: new MockLanguageModelV4({
+      doStream: [callsStep(['spy', {}, 's1']), textStep('ok')],
+    }),
     sandbox,
-    policy: "ask",
-    loadTools: async () => ({ tools: { spy } }),
+    policy: 'ask',
+    loadTools: async () => ({tools: {spy}}),
     onEvent: () => {},
   });
-  await session.handle({ type: "session.message", text: "go" });
-  assert.equal(childPolicy, "ask");
+
+  await session.handle({type: 'session.message', text: 'go'});
+  assert.equal(childPolicy, 'ask');
 });

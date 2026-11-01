@@ -1,15 +1,17 @@
-import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
-import type { AdapterId } from "@rokura/protocol";
-import snapshot from "./catalog-snapshot.json" with { type: "json" };
+import {mkdir, readFile, stat, utimes, writeFile} from 'node:fs/promises';
+import {dirname} from 'node:path';
 
-export type { AdapterId };
+import type {AdapterId} from '@rokura/protocol';
+
+import snapshot from './catalog-snapshot.json' with {type: 'json'};
+
+export type {AdapterId};
 
 /** Maps a models.dev `npm` package to the adapter that speaks to it. */
 const ADAPTER_BY_NPM: Record<string, AdapterId> = {
-  "@ai-sdk/anthropic": "anthropic",
-  "@ai-sdk/openai": "openai",
-  "@ai-sdk/openai-compatible": "openai-compatible",
+  '@ai-sdk/anthropic': 'anthropic',
+  '@ai-sdk/openai': 'openai',
+  '@ai-sdk/openai-compatible': 'openai-compatible',
 };
 
 /**
@@ -18,7 +20,7 @@ const ADAPTER_BY_NPM: Record<string, AdapterId> = {
  */
 export interface ReasoningControl {
   /** `effort`: a provider effort level. `budget`: thinking token budget. `toggle`: on/off only. */
-  via: "effort" | "budget" | "toggle";
+  via: 'effort' | 'budget' | 'toggle';
   /** Lowest to highest. */
   levels: string[];
   /** For `budget`: tokens for each level, same order as `levels`. */
@@ -35,7 +37,12 @@ export interface CatalogModel {
   /** Null when the model has no reasoning control Rokura can drive. */
   reasoning: ReasoningControl | null;
   /** USD per million tokens. Cache prices are absent when the catalog doesn't list them. */
-  cost?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+  cost?: {
+    input: number;
+    output: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+  };
   releaseDate: string;
   /** What the model reads besides text, e.g. "image" or "pdf". Empty when unknown. */
   input: string[];
@@ -55,7 +62,7 @@ export interface CatalogProvider {
 
 export type Catalog = Record<string, CatalogProvider>;
 
-const NO_REASONING_LEVELS = new Set(["none", "minimal", "off"]);
+const NO_REASONING_LEVELS = new Set(['none', 'minimal', 'off']);
 const BUDGET_STEPS = [1, 4, 16] as const;
 
 interface RawOption {
@@ -72,19 +79,28 @@ export function reasoningControl(
 ): ReasoningControl | null {
   if (!reasoning) return null;
   if (!Array.isArray(options)) options = undefined;
-  const effort = options?.find((o) => o?.type === "effort" && strings(o.values).length > 0);
-  if (effort) return { via: "effort", levels: [...new Set(strings(effort.values))] };
-  const budget = options?.find((o) => o?.type === "budget_tokens");
+  const effort = options?.find(
+    o => o?.type === 'effort' && strings(o.values).length > 0,
+  );
+
+  if (effort)
+    return {via: 'effort', levels: [...new Set(strings(effort.values))]};
+  const budget = options?.find(o => o?.type === 'budget_tokens');
+
   if (budget) {
     const min = Math.max(1024, num(budget.min));
     const cap = maxOutput > 0 ? Math.max(min, maxOutput - 1) : Infinity;
+
     return {
-      via: "budget",
-      levels: ["low", "medium", "high"],
-      budgets: BUDGET_STEPS.map((m) => Math.min(cap, min * m)),
+      via: 'budget',
+      levels: ['low', 'medium', 'high'],
+      budgets: BUDGET_STEPS.map(m => Math.min(cap, min * m)),
     };
   }
-  if (options?.some((o) => o?.type === "toggle")) return { via: "toggle", levels: ["off", "on"] };
+
+  if (options?.some(o => o?.type === 'toggle'))
+    return {via: 'toggle', levels: ['off', 'on']};
+
   return null;
 }
 
@@ -93,16 +109,29 @@ export function reasoningControl(
  * "none" and "minimal" turn reasoning off or close to it, so they are skipped unless nothing else exists.
  * A toggle starts off, since the only other choice is full reasoning.
  */
-export function defaultEffort(reasoning: ReasoningControl | null): string | null {
+export function defaultEffort(
+  reasoning: ReasoningControl | null,
+): string | null {
   if (!reasoning) return null;
-  if (reasoning.via === "toggle") return "off";
-  return reasoning.levels.find((l) => !NO_REASONING_LEVELS.has(l)) ?? reasoning.levels[0] ?? null;
+  if (reasoning.via === 'toggle') return 'off';
+
+  return (
+    reasoning.levels.find(l => !NO_REASONING_LEVELS.has(l)) ??
+    reasoning.levels[0] ??
+    null
+  );
 }
 
 /** Keeps `effort` if the model supports it, otherwise falls back to the default. */
-export function validEffort(reasoning: ReasoningControl | null, effort: string | null | undefined): string | null {
+export function validEffort(
+  reasoning: ReasoningControl | null,
+  effort: string | null | undefined,
+): string | null {
   if (!reasoning) return null;
-  return effort && reasoning.levels.includes(effort) ? effort : defaultEffort(reasoning);
+
+  return effort && reasoning.levels.includes(effort)
+    ? effort
+    : defaultEffort(reasoning);
 }
 
 interface RawModel {
@@ -113,9 +142,14 @@ interface RawModel {
   tool_call?: boolean;
   status?: string;
   release_date?: string;
-  modalities?: { input?: string[]; output?: string[] };
-  limit?: { context?: number; output?: number };
-  cost?: { input?: number; output?: number; cache_read?: number; cache_write?: number };
+  modalities?: {input?: string[]; output?: string[]};
+  limit?: {context?: number; output?: number};
+  cost?: {
+    input?: number;
+    output?: number;
+    cache_read?: number;
+    cache_write?: number;
+  };
 }
 
 interface RawProvider {
@@ -128,7 +162,7 @@ interface RawProvider {
   models?: Record<string, RawModel>;
 }
 
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
  * Why a base URL can't carry an API key, or null if it can. Keys only travel over HTTPS,
@@ -136,20 +170,29 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
  */
 export function baseURLProblem(url: string): string | null {
   let parsed: URL;
+
   try {
     parsed = new URL(url);
   } catch {
     return "The base URL isn't a valid URL.";
   }
-  if (parsed.username || parsed.password) return "Put the key in the API key field, not in the URL.";
-  if (parsed.protocol === "https:") return null;
-  if (parsed.protocol === "http:" && LOOPBACK.has(parsed.hostname)) return null;
-  return "The base URL must use https:// (plain http:// is only allowed for localhost).";
+
+  if (parsed.username || parsed.password)
+    return 'Put the key in the API key field, not in the URL.';
+  if (parsed.protocol === 'https:') return null;
+  if (parsed.protocol === 'http:' && LOOPBACK.has(parsed.hostname)) return null;
+
+  return 'The base URL must use https:// (plain http:// is only allowed for localhost).';
 }
 
-const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
-const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
-const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+const str = (v: unknown): string | undefined =>
+  typeof v === 'string' ? v : undefined;
+
+const num = (v: unknown): number =>
+  typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0;
+
+const strings = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 
 /** Dated snapshots like `claude-haiku-4-5-20251001` duplicate their alias; hide them when the alias exists. */
 const DATED_SUFFIX = /-\d{8}$|-\d{4}-\d{2}-\d{2}$/;
@@ -160,49 +203,79 @@ const DATED_SUFFIX = /-\d{8}$|-\d{4}-\d{2}-\d{2}$/;
  */
 export function parseCatalog(raw: unknown): Catalog {
   const catalog: Catalog = {};
-  if (!raw || typeof raw !== "object") return catalog;
+  if (!raw || typeof raw !== 'object') return catalog;
 
-  for (const [key, value] of Object.entries(raw as Record<string, RawProvider>)) {
+  for (const [key, value] of Object.entries(
+    raw as Record<string, RawProvider>,
+  )) {
     // This is downloaded data: check every field's type, and never trust an endpoint that could leak keys.
     const npm = str(value?.npm);
-    const adapter = npm && Object.hasOwn(ADAPTER_BY_NPM, npm) ? ADAPTER_BY_NPM[npm] : undefined;
-    if (!adapter || !value.models || typeof value.models !== "object") continue;
+    const adapter =
+      npm && Object.hasOwn(ADAPTER_BY_NPM, npm)
+        ? ADAPTER_BY_NPM[npm]
+        : undefined;
+
+    if (!adapter || !value.models || typeof value.models !== 'object') continue;
     const api = str(value.api);
     if (api && baseURLProblem(api)) continue;
-    if (adapter === "openai-compatible" && !api) continue;
+    if (adapter === 'openai-compatible' && !api) continue;
 
     const ids = new Set(Object.keys(value.models));
     const models: CatalogModel[] = [];
+
     for (const [id, m] of Object.entries(value.models)) {
-      if (!m || typeof m !== "object" || m.tool_call !== true || m.status === "deprecated") continue;
+      if (
+        !m ||
+        typeof m !== 'object' ||
+        m.tool_call !== true ||
+        m.status === 'deprecated'
+      )
+        continue;
       const outputs = m.modalities?.output;
-      if (Array.isArray(outputs) && !outputs.includes("text")) continue;
+      if (Array.isArray(outputs) && !outputs.includes('text')) continue;
       const contextWindow = num(m.limit?.context);
       if (!contextWindow) continue;
-      if (DATED_SUFFIX.test(id) && ids.has(id.replace(DATED_SUFFIX, ""))) continue;
+      if (DATED_SUFFIX.test(id) && ids.has(id.replace(DATED_SUFFIX, '')))
+        continue;
       const maxOutput = num(m.limit?.output);
       const cost =
-        m.cost && typeof m.cost.input === "number" && typeof m.cost.output === "number"
+        m.cost &&
+        typeof m.cost.input === 'number' &&
+        typeof m.cost.output === 'number'
           ? {
               input: m.cost.input,
               output: m.cost.output,
-              ...(typeof m.cost.cache_read === "number" ? { cacheRead: m.cost.cache_read } : {}),
-              ...(typeof m.cost.cache_write === "number" ? { cacheWrite: m.cost.cache_write } : {}),
+              ...(typeof m.cost.cache_read === 'number'
+                ? {cacheRead: m.cost.cache_read}
+                : {}),
+              ...(typeof m.cost.cache_write === 'number'
+                ? {cacheWrite: m.cost.cache_write}
+                : {}),
             }
           : undefined;
+
       models.push({
         id,
         name: str(m.name) ?? id,
         providerId: key,
         contextWindow,
         maxOutput,
-        reasoning: reasoningControl(m.reasoning === true, m.reasoning_options, maxOutput),
+        reasoning: reasoningControl(
+          m.reasoning === true,
+          m.reasoning_options,
+          maxOutput,
+        ),
         cost,
-        releaseDate: str(m.release_date) ?? "",
-        input: strings(m.modalities?.input).filter((i) => i !== "text"),
+        releaseDate: str(m.release_date) ?? '',
+        input: strings(m.modalities?.input).filter(i => i !== 'text'),
       });
     }
-    models.sort((a, b) => b.releaseDate.localeCompare(a.releaseDate) || a.name.localeCompare(b.name));
+
+    models.sort(
+      (a, b) =>
+        b.releaseDate.localeCompare(a.releaseDate) ||
+        a.name.localeCompare(b.name),
+    );
 
     catalog[key] = {
       id: key,
@@ -214,6 +287,7 @@ export function parseCatalog(raw: unknown): Catalog {
       models,
     };
   }
+
   return catalog;
 }
 
@@ -222,7 +296,7 @@ export function snapshotCatalog(): Catalog {
   return parseCatalog(snapshot);
 }
 
-export const CATALOG_URL = "https://models.dev/api.json";
+export const CATALOG_URL = 'https://models.dev/api.json';
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export interface LoadCatalogOptions {
@@ -239,43 +313,59 @@ export interface LoadCatalogOptions {
  * then a stale cache, then the bundled snapshot. Never throws.
  */
 /** The key a cache file holds an already parsed catalog under, rather than models.dev's raw file. */
-const TRIMMED = "rokura:parsed";
+const TRIMMED = 'rokura:parsed';
 
-export async function loadCatalog(opts: LoadCatalogOptions = {}): Promise<Catalog> {
-  const { cacheFile, offline = false, timeoutMs = 8000 } = opts;
+export async function loadCatalog(
+  opts: LoadCatalogOptions = {},
+): Promise<Catalog> {
+  const {cacheFile, offline = false, timeoutMs = 8000} = opts;
   const doFetch = opts.fetch ?? fetch;
 
   let cached: Catalog | undefined;
   let fresh = false;
+
   if (cacheFile) {
     try {
-      const [text, info] = await Promise.all([readFile(cacheFile, "utf8"), stat(cacheFile)]);
-      const data = JSON.parse(text) as { [TRIMMED]?: Catalog };
+      const [text, info] = await Promise.all([
+        readFile(cacheFile, 'utf8'),
+        stat(cacheFile),
+      ]);
+
+      const data = JSON.parse(text) as {[TRIMMED]?: Catalog};
       cached = data[TRIMMED] ?? parseCatalog(data);
+
       // A raw file from an older version is trimmed once, so later launches read the small one.
       if (!data[TRIMMED] && Object.keys(cached).length > 0) {
         // Its time is kept, so it's still refreshed when it would have been.
-        await writeFile(cacheFile, JSON.stringify({ [TRIMMED]: cached }))
+        await writeFile(cacheFile, JSON.stringify({[TRIMMED]: cached}))
           .then(() => utimes(cacheFile, info.atime, info.mtime))
           .catch(() => {});
       }
+
       fresh = Date.now() - info.mtimeMs < MAX_AGE_MS;
     } catch {}
   }
-  if (cached && (fresh || offline) && Object.keys(cached).length > 0) return cached;
+
+  if (cached && (fresh || offline) && Object.keys(cached).length > 0)
+    return cached;
 
   if (!offline) {
     try {
-      const res = await doFetch(CATALOG_URL, { signal: AbortSignal.timeout(timeoutMs) });
+      const res = await doFetch(CATALOG_URL, {
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+
       if (!res.ok) throw new Error(`models.dev responded ${res.status}`);
       const raw: unknown = await res.json();
       const parsed = parseCatalog(raw);
+
       if (Object.keys(parsed).length > 0) {
         if (cacheFile) {
-          await mkdir(dirname(cacheFile), { recursive: true });
+          await mkdir(dirname(cacheFile), {recursive: true});
           // Only what was parsed out is kept: a fraction of models.dev's file, which is quicker to read at launch.
-          await writeFile(cacheFile, JSON.stringify({ [TRIMMED]: parsed }));
+          await writeFile(cacheFile, JSON.stringify({[TRIMMED]: parsed}));
         }
+
         return parsed;
       }
     } catch {}
@@ -295,6 +385,12 @@ export interface ProviderInfo {
 
 export function listProviders(catalog: Catalog): ProviderInfo[] {
   return Object.values(catalog)
-    .map(({ id, name, adapter, env, baseURL }) => ({ id, name, adapter, env, baseURL }))
+    .map(({id, name, adapter, env, baseURL}) => ({
+      id,
+      name,
+      adapter,
+      env,
+      baseURL,
+    }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }

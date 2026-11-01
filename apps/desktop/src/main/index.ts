@@ -1,29 +1,34 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { loadCatalog } from "@rokura/core";
-import { app, BrowserWindow } from "electron";
-import { AppContext } from "./app-context";
-import { DevData } from "./dev-data";
-import { devDataHandlers } from "./ipc/dev-data-handlers";
-import { fileHandlers } from "./ipc/file-handlers";
-import { mcpHandlers } from "./ipc/mcp-handlers";
-import { projectHandlers } from "./ipc/project-handlers";
-import { type Handlers, registerHandlers } from "./ipc/register";
-import { settingsHandlers } from "./ipc/settings-handlers";
-import { skillHandlers } from "./ipc/skill-handlers";
-import { terminalHandlers } from "./ipc/terminal-handlers";
-import { threadHandlers } from "./ipc/thread-handlers";
-import { usageHandlers } from "./ipc/usage-handlers";
-import { worktreeHandlers } from "./ipc/worktree-handlers";
-import { handlePreviews, registerPreviewScheme } from "./preview";
-import { adoptLoginShellPath } from "./shell-path";
-import { SettingsStore } from "./stores/settings-store";
-import { WorkspaceStore } from "./stores/workspace-store";
-import { APP_ICON, MainWindow } from "./window";
+import {existsSync} from 'node:fs';
+import {join} from 'node:path';
+
+import {loadCatalog} from '@rokura/core';
+import {app, BrowserWindow} from 'electron';
+
+import {AppContext} from './app-context';
+import {DevData} from './dev-data';
+import {devDataHandlers} from './ipc/dev-data-handlers';
+import {fileHandlers} from './ipc/file-handlers';
+import {mcpHandlers} from './ipc/mcp-handlers';
+import {projectHandlers} from './ipc/project-handlers';
+import {type Handlers, registerHandlers} from './ipc/register';
+import {settingsHandlers} from './ipc/settings-handlers';
+import {skillHandlers} from './ipc/skill-handlers';
+import {terminalHandlers} from './ipc/terminal-handlers';
+import {threadHandlers} from './ipc/thread-handlers';
+import {usageHandlers} from './ipc/usage-handlers';
+import {worktreeHandlers} from './ipc/worktree-handlers';
+import {handlePreviews, registerPreviewScheme} from './preview';
+import {adoptLoginShellPath} from './shell-path';
+import {SettingsStore} from './stores/settings-store';
+import {WorkspaceStore} from './stores/workspace-store';
+import {APP_ICON, MainWindow} from './window';
 
 // Dev and stable builds share data by default; ROKURA_SEPARATE_DATA=1 gives the dev server instance its own.
-if (process.env.ELECTRON_RENDERER_URL && process.env.ROKURA_SEPARATE_DATA === "1") {
-  app.setPath("userData", `${app.getPath("userData")} Dev`);
+if (
+  process.env.ELECTRON_RENDERER_URL &&
+  process.env.ROKURA_SEPARATE_DATA === '1'
+) {
+  app.setPath('userData', `${app.getPath('userData')} Dev`);
 }
 
 // The dev build can switch to a saved or fresh data folder from the DEV pill; this picks up the last choice.
@@ -55,10 +60,14 @@ function boot(): AppContext {
     ...terminalHandlers(context),
     ...devDataHandlers(devData, restart),
   };
+
   // Fresh model data arrives in the background; the bundled catalog covers the first launch and offline use.
-  void loadCatalog({ cacheFile: join(app.getPath("userData"), "models-catalog.json") }).then((c) => {
+  void loadCatalog({
+    cacheFile: join(app.getPath('userData'), 'models-catalog.json'),
+  }).then(c => {
     context.catalog = c;
   });
+
   return context;
 }
 
@@ -78,22 +87,26 @@ async function restart(): Promise<void> {
 }
 
 app.whenReady().then(() => {
-  if (process.platform === "darwin" && existsSync(APP_ICON)) app.dock?.setIcon(APP_ICON);
+  if (process.platform === 'darwin' && existsSync(APP_ICON))
+    app.dock?.setIcon(APP_ICON);
   boot();
-  handlePreviews((threadId) => (ctx as AppContext).store.attachmentsDir(threadId));
+  handlePreviews(threadId =>
+    (ctx as AppContext).store.attachmentsDir(threadId),
+  );
+
   window.onFocus = () => ctx?.windowFocused();
   registerHandlers(() => handlers as Handlers, window.isTrustedSender);
   window.open();
 
-  app.on("activate", () => {
+  app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) window.open();
   });
 });
 
-app.on("before-quit", () => {
+app.on('before-quit', () => {
   void shutdown();
 });
 
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
 });

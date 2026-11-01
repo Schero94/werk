@@ -1,9 +1,20 @@
-import { CALL_TOOL, type ContextBreakdown, FIND_TOOLS, LOAD_SKILL, parseMcpToolName } from "@rokura/protocol";
-import type { ModelMessage } from "ai";
-import { countAttachmentRefs, IMAGE_CHARS } from "../session/attachments.ts";
-import { type Tools, toolDefinitionChars, toolDefinitionSize } from "../tools/registry.ts";
-import type { ContextSection } from "./context-block.ts";
-import { buildSystemPrompt } from "./system-prompt.ts";
+import {
+  CALL_TOOL,
+  type ContextBreakdown,
+  FIND_TOOLS,
+  LOAD_SKILL,
+  parseMcpToolName,
+} from '@rokura/protocol';
+import type {ModelMessage} from 'ai';
+
+import {countAttachmentRefs, IMAGE_CHARS} from '../session/attachments.ts';
+import {
+  type Tools,
+  toolDefinitionChars,
+  toolDefinitionSize,
+} from '../tools/registry.ts';
+import type {ContextSection} from './context-block.ts';
+import {buildSystemPrompt} from './system-prompt.ts';
 
 export interface PromptSizes {
   /** Characters of the system prompt and of the context that isn't counted elsewhere. */
@@ -23,12 +34,15 @@ export interface PromptSizes {
 }
 
 /** Tool definition characters, grouped by where the tools come from. */
-export function toolSizes(set: Tools): Pick<PromptSizes, "tools" | "skills" | "mcp" | "mcpServers"> {
+export function toolSizes(
+  set: Tools,
+): Pick<PromptSizes, 'tools' | 'skills' | 'mcp' | 'mcpServers'> {
   let tools = 0;
   let skills = 0;
   /** The tools that look up and call deferred tools, which are mostly MCP servers'. */
   let catalog = 0;
   const mcpServers: Record<string, number> = {};
+
   for (const [name, t] of Object.entries(set)) {
     const size = toolDefinitionSize(name, t);
     const mcp = parseMcpToolName(name);
@@ -37,8 +51,10 @@ export function toolSizes(set: Tools): Pick<PromptSizes, "tools" | "skills" | "m
     else if (name === LOAD_SKILL) skills += size;
     else tools += size;
   }
+
   const mcp = Object.values(mcpServers).reduce((n, v) => n + v, catalog);
-  return { tools, skills, mcp, mcpServers };
+
+  return {tools, skills, mcp, mcpServers};
 }
 
 /** Split a measured prompt into the slices shown in the context panel. The parts sum to input + output. */
@@ -58,11 +74,13 @@ export function contextBreakdown(
     sizes.mcp ?? 0,
     Math.max(0, textLength(messages) - (sizes.inMessages ?? 0)),
   ]);
+
   const mcp = shares[4] ?? 0;
   const perServer = allocate(
     mcp,
     servers.map(([, chars]) => chars),
   );
+
   return {
     system: shares[0] ?? 0,
     rules: shares[1] ?? 0,
@@ -70,16 +88,24 @@ export function contextBreakdown(
     skills: shares[3] ?? 0,
     mcp,
     mcpServers: servers
-      .map(([server], i) => ({ server, tokens: perServer[i] ?? 0 }))
-      .filter((s) => s.tokens > 0)
+      .map(([server], i) => ({server, tokens: perServer[i] ?? 0}))
+      .filter(s => s.tokens > 0)
       .sort((a, b) => b.tokens - a.tokens),
     conversation: (shares[5] ?? 0) + output,
   };
 }
 
 /** Breakdown for a saved conversation whose total was recorded before breakdowns existed. */
-export function estimateContextBreakdown(messages: readonly ModelMessage[], contextTokens: number): ContextBreakdown {
-  return contextBreakdown({ system: buildSystemPrompt().length, rules: 0 }, messages, contextTokens, 0);
+export function estimateContextBreakdown(
+  messages: readonly ModelMessage[],
+  contextTokens: number,
+): ContextBreakdown {
+  return contextBreakdown(
+    {system: buildSystemPrompt().length, rules: 0},
+    messages,
+    contextTokens,
+    0,
+  );
 }
 
 /**
@@ -89,32 +115,44 @@ export function estimateContextBreakdown(messages: readonly ModelMessage[], cont
 export function promptSizes(
   system: string,
   context: readonly ContextSection[] = [],
-): PromptSizes & Required<Pick<PromptSizes, "skills" | "mcp" | "inMessages">> {
-  const sizes = { system: system.length, rules: 0, skills: 0, mcp: 0, inMessages: 0 };
+): PromptSizes & Required<Pick<PromptSizes, 'skills' | 'mcp' | 'inMessages'>> {
+  const sizes = {
+    system: system.length,
+    rules: 0,
+    skills: 0,
+    mcp: 0,
+    inMessages: 0,
+  };
+
   for (const s of context) {
     const chars = `# ${s.title}\n${s.body}\n\n`.length;
     sizes.inMessages += chars;
     if (s.kind) sizes[s.kind] += chars;
     else sizes.system += chars;
   }
+
   return sizes;
 }
 
 /** Spread `total` across weights, keeping the sum exact. A zero weight stays zero. */
 function allocate(total: number, weights: number[]): number[] {
-  const safe = weights.map((w) => Math.max(0, w));
+  const safe = weights.map(w => Math.max(0, w));
   const sum = safe.reduce((n, w) => n + w, 0);
   if (total <= 0 || sum <= 0) return safe.map(() => 0);
-  const exact = safe.map((w) => (w / sum) * total);
-  const floors = exact.map((n) => Math.floor(n));
+  const exact = safe.map(w => (w / sum) * total);
+  const floors = exact.map(n => Math.floor(n));
   let leftover = total - floors.reduce((n, v) => n + v, 0);
-  const order = exact.map((n, i) => ({ i, frac: n - floors[i]! })).sort((a, b) => b.frac - a.frac);
-  for (const { i } of order) {
+  const order = exact
+    .map((n, i) => ({i, frac: n - floors[i]!}))
+    .sort((a, b) => b.frac - a.frac);
+
+  for (const {i} of order) {
     if (leftover <= 0) break;
     if (safe[i] === 0) continue;
     floors[i]! += 1;
     leftover -= 1;
   }
+
   return floors;
 }
 
@@ -122,7 +160,14 @@ function allocate(total: number, weights: number[]): number[] {
 export function textLength(messages: readonly ModelMessage[]): number {
   const text = messages.reduce((n, message) => {
     const content = message.content;
-    return n + (typeof content === "string" ? content.length : JSON.stringify(content).length);
+
+    return (
+      n +
+      (typeof content === 'string'
+        ? content.length
+        : JSON.stringify(content).length)
+    );
   }, 0);
+
   return text + countAttachmentRefs(messages) * IMAGE_CHARS;
 }

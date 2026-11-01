@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useState } from "react";
+import {type CSSProperties, useEffect, useState} from 'react';
 
 /** How far content fades out at an edge it is scrolling past. */
 const FADE = 40;
@@ -15,24 +15,29 @@ export function useScrollFade<T extends HTMLElement>() {
 
   useEffect(() => {
     if (!el) return;
+
     const update = () => {
       // A pixel of slack: zoomed layouts can leave the bottom a fraction short.
       setBottomEdge(el.scrollTop + el.clientHeight < el.scrollHeight - 1);
     };
+
     // The content changes height without scrolling (a turn streaming in, a page switch), so watch it as well.
     const resize = new ResizeObserver(update);
+
     const watch = () => {
       resize.disconnect();
       resize.observe(el);
       for (const child of el.children) resize.observe(child);
     };
+
     const children = new MutationObserver(watch);
     watch();
-    children.observe(el, { childList: true });
-    el.addEventListener("scroll", update, { passive: true });
+    children.observe(el, {childList: true});
+    el.addEventListener('scroll', update, {passive: true});
     update();
+
     return () => {
-      el.removeEventListener("scroll", update);
+      el.removeEventListener('scroll', update);
       resize.disconnect();
       children.disconnect();
     };
@@ -40,6 +45,7 @@ export function useScrollFade<T extends HTMLElement>() {
 
   const bottom = bottomEdge ? FADE : 0;
   const mask = `linear-gradient(to bottom, black calc(100% - ${bottom}px), transparent)`;
-  const style: CSSProperties = { maskImage: mask, WebkitMaskImage: mask };
+  const style: CSSProperties = {maskImage: mask, WebkitMaskImage: mask};
+
   return [ref, style] as const;
 }

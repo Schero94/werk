@@ -1,16 +1,18 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { type ExtraTools, fail, ok, toolFromDef } from "@rokura/core";
-import { z } from "zod";
-import { SHOW_CANVAS } from "../shared/canvas";
-import { previewKey } from "../shared/preview";
-import { canvasDocument, KIT_REFERENCE } from "./canvas-kit";
+import {mkdir, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+
+import {type ExtraTools, fail, ok, toolFromDef} from '@rokura/core';
+import {z} from 'zod';
+
+import {SHOW_CANVAS} from '../shared/canvas';
+import {previewKey} from '../shared/preview';
+import {canvasDocument, KIT_REFERENCE} from './canvas-kit';
 
 /** Large enough for a rich page, small enough to keep transcripts sane. */
 const MAX_HTML = 200_000;
 
 const schema = z.object({
-  title: z.string().min(1).max(100).describe("Shown above the canvas."),
+  title: z.string().min(1).max(100).describe('Shown above the canvas.'),
   group: z
     .string()
     .max(100)
@@ -22,7 +24,9 @@ const schema = z.object({
     .string()
     .min(1)
     .max(MAX_HTML)
-    .describe("The page body as HTML, with any <style> and <script> it needs. The design kit is added around it."),
+    .describe(
+      'The page body as HTML, with any <style> and <script> it needs. The design kit is added around it.',
+    ),
 });
 
 const DESCRIPTION = `Teach the user something visually: show a page you write as HTML in the chat. Use whatever form explains it best: a flowchart, sequence or architecture diagram, a line, bar or scatter chart, current vs proposed architecture, an annotated walkthrough, a table. The app wraps it in its design kit (theme, layout classes, arrows, flowchart, chart and sequence helpers, a step player), so plain HTML looks like the app. No build step; runs sandboxed without network access.`;
@@ -44,27 +48,34 @@ const SECTION = `${SHOW_CANVAS} is your whiteboard. Its job is to help the user 
 ${KIT_REFERENCE}`;
 
 /** The canvas tool for one thread: each call's page is saved under the thread, where show_preview's pages are served. */
-export function canvasTools({ threadDir }: { threadDir: string }): ExtraTools {
+export function canvasTools({threadDir}: {threadDir: string}): ExtraTools {
   const tool = toolFromDef({
     description: DESCRIPTION,
     schema,
     async run(input, ctx) {
-      if (!ctx.callId) return fail("This call has no id to keep the canvas under.");
-      const dir = join(threadDir, "previews", previewKey(ctx.callId));
+      if (!ctx.callId)
+        return fail('This call has no id to keep the canvas under.');
+      const dir = join(threadDir, 'previews', previewKey(ctx.callId));
+
       try {
-        await mkdir(dir, { recursive: true });
-        await writeFile(join(dir, "index.html"), canvasDocument(input.title, input.html));
+        await mkdir(dir, {recursive: true});
+        await writeFile(
+          join(dir, 'index.html'),
+          canvasDocument(input.title, input.html),
+        );
       } catch (err) {
         return fail((err as Error).message);
       }
+
       return ok(
         "Showing the canvas in the chat. Script errors aren't reported back, so ask the user if it looks right.",
         input.title,
       );
     },
   });
+
   return {
-    tools: { [SHOW_CANVAS]: tool },
-    sections: [{ slot: "app", title: "Canvas", body: SECTION }],
+    tools: {[SHOW_CANVAS]: tool},
+    sections: [{slot: 'app', title: 'Canvas', body: SECTION}],
   };
 }

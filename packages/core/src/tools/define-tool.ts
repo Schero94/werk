@@ -1,10 +1,15 @@
-import type { AgentEventInput, ApprovalPolicy, PendingAction } from "@rokura/protocol";
-import type { Sandbox } from "@rokura/sandbox";
-import type { FlexibleSchema } from "ai";
-import { toJSONSchema, type z } from "zod";
-import { safeSlice } from "../context/text.ts";
-import type { Decision } from "../policy/approval-policy.ts";
-import type { Spawn } from "../session/types.ts";
+import type {
+  AgentEventInput,
+  ApprovalPolicy,
+  PendingAction,
+} from '@rokura/protocol';
+import type {Sandbox} from '@rokura/sandbox';
+import type {FlexibleSchema} from 'ai';
+import {toJSONSchema, type z} from 'zod';
+
+import {safeSlice} from '../context/text.ts';
+import type {Decision} from '../policy/approval-policy.ts';
+import type {Spawn} from '../session/types.ts';
 
 export interface ToolContext {
   sandbox: Sandbox;
@@ -29,12 +34,12 @@ export interface ToolResult {
   summary: string;
 }
 
-export type Gate = {
+export interface Gate {
   decision: Decision;
   action: PendingAction;
   /** Accepts a version of `action` the user changed before approving, or throws why it can't be used. Without it, changes are ignored. */
   revise?: (revised: PendingAction) => PendingAction;
-};
+}
 
 export interface ToolDef<S extends z.ZodType> {
   description: string;
@@ -71,7 +76,9 @@ export interface Tool {
   /** See `ToolDef.concurrent`. */
   concurrent?: boolean;
   /** Checks the model's input. MCP tools leave validation to their server. */
-  parse(input: unknown): { ok: true; input: unknown } | { ok: false; error: string };
+  parse(
+    input: unknown,
+  ): {ok: true; input: unknown} | {ok: false; error: string};
   approval?: (input: unknown, ctx: ToolContext) => Promise<Gate | null>;
   run: (input: unknown, ctx: ToolContext) => Promise<ToolResult>;
   /**
@@ -91,20 +98,31 @@ export function toolFromDef<S extends z.ZodType>(def: ToolDef<S>): Tool {
     description: def.description,
     inputSchema: def.schema as FlexibleSchema<unknown>,
     jsonSchema: toJSONSchema(def.schema),
-    ...(def.concurrent ? { concurrent: true } : {}),
+    ...(def.concurrent ? {concurrent: true} : {}),
     parse(input) {
       const parsed = def.schema.safeParse(input);
-      return parsed.success ? { ok: true, input: parsed.data } : { ok: false, error: parsed.error.message };
+
+      return parsed.success
+        ? {ok: true, input: parsed.data}
+        : {ok: false, error: parsed.error.message};
     },
-    approval: def.approval as Tool["approval"],
-    run: def.run as Tool["run"],
-    ...(def.files ? { files: def.files as Tool["files"] } : {}),
-    ...(def.display ? { display: def.display } : {}),
+    approval: def.approval as Tool['approval'],
+    run: def.run as Tool['run'],
+    ...(def.files ? {files: def.files as Tool['files']} : {}),
+    ...(def.display ? {display: def.display} : {}),
   };
 }
 
-export const ok = (output: string, summary: string): ToolResult => ({ ok: true, output, summary });
-export const fail = (message: string): ToolResult => ({ ok: false, output: `Error: ${message}`, summary: message });
+export const ok = (output: string, summary: string): ToolResult => ({
+  ok: true,
+  output,
+  summary,
+});
+export const fail = (message: string): ToolResult => ({
+  ok: false,
+  output: `Error: ${message}`,
+  summary: message,
+});
 
 export function clip(s: string, max: number): string {
   return s.length > max ? `${safeSlice(s, 0, max)}\n…` : s;

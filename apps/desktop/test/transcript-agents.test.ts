@@ -1,117 +1,166 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-import type { CoreEvent } from "@rokura/protocol";
-import { threadUsage } from "../src/main/usage.ts";
-import { groupItems } from "../src/renderer/src/features/transcript/group-items.ts";
-import { emptyTranscript, reduce } from "../src/renderer/src/features/transcript/transcript-reducer.ts";
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import type {CoreEvent} from '@rokura/protocol';
+
+import {threadUsage} from '../src/main/usage.ts';
+import {groupItems} from '../src/renderer/src/features/transcript/group-items.ts';
+import {
+  emptyTranscript,
+  reduce,
+} from '../src/renderer/src/features/transcript/transcript-reducer.ts';
 
 let seq = 0;
-const ev = (e: object) => ({ sessionId: "t1", seq: seq++, ...e }) as CoreEvent;
-const step = { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 };
+const ev = (e: object) => ({sessionId: 't1', seq: seq++, ...e}) as CoreEvent;
+const step = {
+  inputTokens: 100,
+  outputTokens: 20,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+};
 
 const events: CoreEvent[] = [
-  ev({ type: "turn.started", text: "explore", at: 1 }),
-  ev({ type: "tool.started", callId: "c1", tool: "spawn_agent", input: { description: "Find login" } }),
+  ev({type: 'turn.started', text: 'explore', at: 1}),
   ev({
-    type: "agent.started",
-    callId: "c1",
-    agentId: "c1",
-    agent: "explore",
-    description: "Find login",
-    task: "Where?",
-    model: "Claude Sonnet 4.5",
+    type: 'tool.started',
+    callId: 'c1',
+    tool: 'spawn_agent',
+    input: {description: 'Find login'},
   }),
   ev({
-    type: "agent.tool",
-    callId: "c1",
-    agentId: "c1",
-    toolCallId: "s1",
-    tool: "search",
-    subject: "login",
-    status: "running",
+    type: 'agent.started',
+    callId: 'c1',
+    agentId: 'c1',
+    agent: 'explore',
+    description: 'Find login',
+    task: 'Where?',
+    model: 'Claude Sonnet 4.5',
   }),
-  ev({ type: "agent.step", callId: "c1", agentId: "c1", step }),
   ev({
-    type: "agent.tool",
-    callId: "c1",
-    agentId: "c1",
-    toolCallId: "s1",
-    tool: "search",
-    status: "ok",
-    summary: "3 matches",
+    type: 'agent.tool',
+    callId: 'c1',
+    agentId: 'c1',
+    toolCallId: 's1',
+    tool: 'search',
+    subject: 'login',
+    status: 'running',
+  }),
+  ev({type: 'agent.step', callId: 'c1', agentId: 'c1', step}),
+  ev({
+    type: 'agent.tool',
+    callId: 'c1',
+    agentId: 'c1',
+    toolCallId: 's1',
+    tool: 'search',
+    status: 'ok',
+    summary: '3 matches',
   }),
 ];
 
 test("a subagent's progress lands on its spawn_agent call, and its tokens count towards the turn", () => {
-  const t = reduce(emptyTranscript, { type: "load", events });
-  const item = t.items.find((i) => i.kind === "tool");
-  assert.equal(item?.kind === "tool" && item.agent?.status, "running");
-  assert.equal(item?.kind === "tool" && item.agent?.model, "Claude Sonnet 4.5");
-  assert.deepEqual(item?.kind === "tool" && item.agent?.tools, [
-    { id: "s1", tool: "search", subject: "login", status: "ok", summary: "3 matches" },
+  const t = reduce(emptyTranscript, {type: 'load', events});
+  const item = t.items.find(i => i.kind === 'tool');
+  assert.equal(item?.kind === 'tool' && item.agent?.status, 'running');
+  assert.equal(item?.kind === 'tool' && item.agent?.model, 'Claude Sonnet 4.5');
+  assert.deepEqual(item?.kind === 'tool' && item.agent?.tools, [
+    {
+      id: 's1',
+      tool: 'search',
+      subject: 'login',
+      status: 'ok',
+      summary: '3 matches',
+    },
   ]);
+
   assert.deepEqual(t.turnSteps, [step]);
   // It doesn't fill the parent's context: no context.updated came from it.
   assert.equal(t.contextTokens, 0);
 });
 
-test("an interrupted turn offers to continue until another turn starts", () => {
+test('an interrupted turn offers to continue until another turn starts', () => {
   const interrupted = [
     ...events,
-    ev({ type: "turn.finished", status: "interrupted", usage: { inputTokens: 100, outputTokens: 20 } }),
+    ev({
+      type: 'turn.finished',
+      status: 'interrupted',
+      usage: {inputTokens: 100, outputTokens: 20},
+    }),
   ];
-  let t = reduce(emptyTranscript, { type: "load", events: interrupted });
-  const notice = t.items.find((i) => i.kind === "notice");
-  assert.equal(notice?.kind === "notice" && notice.resumable, true);
-  const call = t.items.find((i) => i.kind === "tool");
-  assert.equal(call?.kind === "tool" && call.status, "error", "nothing still spins after the turn ended");
-  assert.equal(call?.kind === "tool" && call.agent?.status, "interrupted");
 
-  t = reduce(t, { type: "event", event: ev({ type: "turn.started", text: "go on", intent: { kind: "resume" } }) });
-  const after = t.items.find((i) => i.kind === "notice");
-  assert.equal(after?.kind === "notice" && after.resumable, false);
+  let t = reduce(emptyTranscript, {type: 'load', events: interrupted});
+  const notice = t.items.find(i => i.kind === 'notice');
+  assert.equal(notice?.kind === 'notice' && notice.resumable, true);
+  const call = t.items.find(i => i.kind === 'tool');
+  assert.equal(
+    call?.kind === 'tool' && call.status,
+    'error',
+    'nothing still spins after the turn ended',
+  );
+
+  assert.equal(call?.kind === 'tool' && call.agent?.status, 'interrupted');
+
+  t = reduce(t, {
+    type: 'event',
+    event: ev({type: 'turn.started', text: 'go on', intent: {kind: 'resume'}}),
+  });
+
+  const after = t.items.find(i => i.kind === 'notice');
+  assert.equal(after?.kind === 'notice' && after.resumable, false);
 });
 
-test("subagents started together share one card; one started later gets its own", () => {
-  const spawn = (id: string) => ev({ type: "tool.started", callId: id, tool: "spawn_agent", input: {} });
+test('subagents started together share one card; one started later gets its own', () => {
+  const spawn = (id: string) =>
+    ev({type: 'tool.started', callId: id, tool: 'spawn_agent', input: {}});
+
   const t = reduce(emptyTranscript, {
-    type: "load",
+    type: 'load',
     events: [
-      ev({ type: "turn.started", text: "go" }),
-      spawn("a1"),
-      spawn("a2"),
-      ev({ type: "tool.started", callId: "r1", tool: "read_file", input: { path: "x" } }),
-      spawn("a3"),
+      ev({type: 'turn.started', text: 'go'}),
+      spawn('a1'),
+      spawn('a2'),
+      ev({
+        type: 'tool.started',
+        callId: 'r1',
+        tool: 'read_file',
+        input: {path: 'x'},
+      }),
+      spawn('a3'),
     ],
   });
-  const groups = groupItems(t.items).filter((g) => g.kind === "agents");
+
+  const groups = groupItems(t.items).filter(g => g.kind === 'agents');
   assert.deepEqual(
-    groups.map((g) => (g.kind === "agents" ? g.calls.map((c) => c.id) : [])),
-    [["a1", "a2"], ["a3"]],
+    groups.map(g => (g.kind === 'agents' ? g.calls.map(c => c.id) : [])),
+    [['a1', 'a2'], ['a3']],
   );
 });
 
-test("a finished subagent keeps how long it ran", () => {
+test('a finished subagent keeps how long it ran', () => {
   const t = reduce(emptyTranscript, {
-    type: "load",
+    type: 'load',
     events: [
       ...events,
       ev({
-        type: "agent.finished",
-        callId: "c1",
-        agentId: "c1",
-        status: "completed",
-        usage: { inputTokens: 1, outputTokens: 1 },
+        type: 'agent.finished',
+        callId: 'c1',
+        agentId: 'c1',
+        status: 'completed',
+        usage: {inputTokens: 1, outputTokens: 1},
         durationMs: 42_000,
       }),
     ],
   });
-  const item = t.items.find((i) => i.kind === "tool");
-  assert.equal(item?.kind === "tool" && item.agent?.durationMs, 42_000);
+
+  const item = t.items.find(i => i.kind === 'tool');
+  assert.equal(item?.kind === 'tool' && item.agent?.durationMs, 42_000);
 });
 
 test("usage by day includes subagents' model calls", () => {
-  const [entry] = threadUsage({ id: "t1", projectId: "p", createdAt: 0, updatedAt: 0 }, events);
+  const [entry] = threadUsage(
+    {id: 't1', projectId: 'p', createdAt: 0, updatedAt: 0},
+    events,
+  );
+
   assert.equal(entry?.calls, 1);
   assert.equal(entry?.usage.inputTokens, 100);
 });

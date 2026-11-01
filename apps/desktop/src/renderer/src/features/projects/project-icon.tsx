@@ -1,4 +1,9 @@
-import { MAX_PROJECT_IMAGE_CHARS, PROJECT_COLORS, type ProjectColor, type ProjectIcon } from "@shared/types";
+import {
+  MAX_PROJECT_IMAGE_CHARS,
+  PROJECT_COLORS,
+  type ProjectColor,
+  type ProjectIcon,
+} from '@shared/types';
 import {
   Anchor,
   BookOpen,
@@ -41,35 +46,36 @@ import {
   Users,
   Wrench,
   Zap,
-} from "lucide-react";
-import { useRef, useState } from "react";
-import { StackIcon } from "@/components/icons";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { cn } from "@/lib/utils";
+} from 'lucide-react';
+import {useRef, useState} from 'react';
+
+import {StackIcon} from '@/components/icons';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
+import {cn} from '@/lib/utils';
 
 /** Fixed hues, like Linear's, so a project keeps its color across themes. */
 const COLOR_HEX: Record<ProjectColor, string> = {
-  gray: "#8a8f98",
-  blue: "#5e6ad2",
-  purple: "#9b6ddb",
-  pink: "#d6559b",
+  gray: '#8a8f98',
+  blue: '#5e6ad2',
+  purple: '#9b6ddb',
+  pink: '#d6559b',
   /** The soft pink of the Rokura bunny's tile. */
-  blush: "#f2a0b4",
-  red: "#d9534f",
-  orange: "#e0803a",
-  yellow: "#d4a72c",
-  green: "#3fa36b",
-  teal: "#1f9fb5",
-  white: "#ffffff",
+  blush: '#f2a0b4',
+  red: '#d9534f',
+  orange: '#e0803a',
+  yellow: '#d4a72c',
+  green: '#3fa36b',
+  teal: '#1f9fb5',
+  white: '#ffffff',
 };
 
 /** Colors too pale for white on top: a tile of one gets a dark glyph, and white also gets an outline. */
-const LIGHT_COLORS = new Set<ProjectColor>(["blush", "white"]);
+const LIGHT_COLORS = new Set<ProjectColor>(['blush', 'white']);
 /** Dark glyph on a pale tile; the outline keeps a white tile or swatch visible on light surfaces. */
-const ON_LIGHT = "#2b2622";
-const HAIRLINE = "inset 0 0 0 1px rgb(0 0 0 / 0.14)";
+const ON_LIGHT = '#2b2622';
+const HAIRLINE = 'inset 0 0 0 1px rgb(0 0 0 / 0.14)';
 
 /** The icon set to pick from; ids are stored, so never rename one. */
 const GLYPHS: Record<string, LucideIcon | typeof StackIcon> = {
@@ -115,7 +121,8 @@ const GLYPHS: Record<string, LucideIcon | typeof StackIcon> = {
   gem: Gem,
 };
 
-const colorOf = (color: string | undefined) => COLOR_HEX[color as ProjectColor] ?? COLOR_HEX.gray;
+const colorOf = (color: string | undefined) =>
+  COLOR_HEX[color as ProjectColor] ?? COLOR_HEX.gray;
 
 /** How much of a background tile the icon inside it fills. */
 const TILE_INSET = 0.72;
@@ -134,7 +141,8 @@ export function ProjectGlyph({
   size?: number;
   className?: string;
 }) {
-  if (!icon) return <StackIcon size={size} className={cn("shrink-0", className)} />;
+  if (!icon)
+    return <StackIcon size={size} className={cn('shrink-0', className)} />;
   if (icon.background)
     return (
       <span
@@ -145,17 +153,26 @@ export function ProjectGlyph({
           height: size,
           borderRadius: size * 0.25,
           backgroundColor: colorOf(icon.color),
-          boxShadow: icon.color === "white" ? HAIRLINE : undefined,
+          boxShadow: icon.color === 'white' ? HAIRLINE : undefined,
         }}
       >
         <GlyphMark icon={icon} size={Math.round(size * TILE_INSET)} onTile />
       </span>
     );
+
   return <GlyphMark icon={icon} size={size} />;
 }
 
 /** The image, glyph or emoji alone; on a tile, glyphs contrast with the tile so they read on the color. */
-function GlyphMark({ icon, size, onTile = false }: { icon: ProjectIcon; size: number; onTile?: boolean }) {
+function GlyphMark({
+  icon,
+  size,
+  onTile = false,
+}: {
+  icon: ProjectIcon;
+  size: number;
+  onTile?: boolean;
+}) {
   if (icon.image)
     return (
       <img
@@ -164,7 +181,7 @@ function GlyphMark({ icon, size, onTile = false }: { icon: ProjectIcon; size: nu
         aria-hidden="true"
         draggable={false}
         className="shrink-0 rounded-[3px] object-contain"
-        style={{ width: size, height: size }}
+        style={{width: size, height: size}}
       />
     );
   const Glyph = GLYPHS[icon.glyph];
@@ -175,15 +192,20 @@ function GlyphMark({ icon, size, onTile = false }: { icon: ProjectIcon; size: nu
         strokeWidth={onTile ? 2.25 : 2}
         className="shrink-0"
         style={{
-          color: !onTile ? colorOf(icon.color) : LIGHT_COLORS.has(icon.color) ? ON_LIGHT : "#ffffff",
+          color: !onTile
+            ? colorOf(icon.color)
+            : LIGHT_COLORS.has(icon.color)
+              ? ON_LIGHT
+              : '#ffffff',
         }}
       />
     );
+
   return (
     <span
       aria-hidden="true"
       className="inline-flex shrink-0 items-center justify-center leading-none"
-      style={{ width: size, height: size, fontSize: size * 0.95 }}
+      style={{width: size, height: size, fontSize: size * 0.95}}
     >
       {icon.glyph}
     </span>
@@ -192,16 +214,26 @@ function GlyphMark({ icon, size, onTile = false }: { icon: ProjectIcon; size: nu
 
 /** The first emoji in what was typed, or null when there is none. */
 function firstEmoji(text: string): string | null {
-  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)) {
-    if (/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(segment)) return segment;
+  for (const {segment} of new Intl.Segmenter(undefined, {
+    granularity: 'grapheme',
+  }).segment(text)) {
+    if (/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(segment))
+      return segment;
   }
+
   return null;
 }
 
 /** Largest side, in pixels, an uploaded raster image is scaled down to; icons are shown at 14 to 16px. */
 const RASTER_SIZE = 64;
 
-const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"];
+const IMAGE_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/svg+xml',
+];
 
 function readAsDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -217,23 +249,33 @@ function readAsDataUrl(file: Blob): Promise<string> {
  * SVGs are only ever shown through <img>, where their scripts don't run.
  */
 async function iconImage(file: File): Promise<string> {
-  if (!IMAGE_TYPES.includes(file.type)) throw new Error("Use a PNG, JPEG, WebP, GIF or SVG.");
-  if (file.type === "image/svg+xml") {
+  if (!IMAGE_TYPES.includes(file.type))
+    throw new Error('Use a PNG, JPEG, WebP, GIF or SVG.');
+
+  if (file.type === 'image/svg+xml') {
     const url = await readAsDataUrl(file);
-    if (url.length > MAX_PROJECT_IMAGE_CHARS) throw new Error("That SVG is too large; keep it under 150 KB.");
+    if (url.length > MAX_PROJECT_IMAGE_CHARS)
+      throw new Error('That SVG is too large; keep it under 150 KB.');
+
     return url;
   }
+
   const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, RASTER_SIZE / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
+  const scale = Math.min(
+    1,
+    RASTER_SIZE / Math.max(bitmap.width, bitmap.height),
+  );
+
+  const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(bitmap.width * scale));
   canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error("Couldn't read that image.");
-  ctx.imageSmoothingQuality = "high";
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
-  return canvas.toDataURL("image/png");
+
+  return canvas.toDataURL('image/png');
 }
 
 /** A button showing the project's icon that opens a Linear-style picker: a color, then an icon or an emoji. */
@@ -245,10 +287,10 @@ export function ProjectIconPicker({
   /** Null goes back to the default icon. */
   onChange: (icon: ProjectIcon | null) => void;
 }) {
-  const [emoji, setEmoji] = useState("");
+  const [emoji, setEmoji] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const color: ProjectColor = value?.color ?? "gray";
+  const color: ProjectColor = value?.color ?? 'gray';
   const background = value?.background ?? false;
 
   return (
@@ -257,15 +299,22 @@ export function ProjectIconPicker({
       <input
         ref={fileInput}
         type="file"
-        accept={IMAGE_TYPES.join(",")}
+        accept={IMAGE_TYPES.join(',')}
         className="hidden"
-        onChange={(e) => {
+        onChange={e => {
           const file = e.target.files?.[0];
-          e.target.value = "";
+          e.target.value = '';
           if (!file) return;
           setUploadError(null);
           iconImage(file)
-            .then((image) => onChange({ glyph: value?.glyph ?? "stack", color, image, background }))
+            .then(image =>
+              onChange({
+                glyph: value?.glyph ?? 'stack',
+                color,
+                image,
+                background,
+              }),
+            )
             .catch((err: Error) => setUploadError(err.message));
         }}
       />
@@ -283,9 +332,13 @@ export function ProjectIconPicker({
       >
         <ProjectGlyph icon={value ?? undefined} size={16} />
       </PopoverTrigger>
-      <PopoverContent align="start" sideOffset={8} className="w-[340px] gap-0 p-0">
+      <PopoverContent
+        align="start"
+        sideOffset={8}
+        className="w-[340px] gap-0 p-0"
+      >
         <div className="flex items-center justify-between px-5 pt-5 pb-4">
-          {PROJECT_COLORS.map((c) => (
+          {PROJECT_COLORS.map(c => (
             <button
               key={c}
               type="button"
@@ -293,26 +346,36 @@ export function ProjectIconPicker({
               aria-label={`${c} color`}
               aria-pressed={color === c}
               className={cn(
-                "size-5 cursor-pointer rounded-full ring-offset-2 ring-offset-popover transition-[box-shadow,scale] duration-(--duration-fast) hover:scale-110 aria-pressed:ring-[1.5px]",
-                c === "white" && "border border-black/15",
+                'size-5 cursor-pointer rounded-full ring-offset-2 ring-offset-popover transition-[box-shadow,scale] duration-(--duration-fast) hover:scale-110 aria-pressed:ring-[1.5px]',
+                c === 'white' && 'border border-black/15',
               )}
               style={{
                 backgroundColor: COLOR_HEX[c],
-                ["--tw-ring-color" as string]: c === "white" ? COLOR_HEX.gray : COLOR_HEX[c],
+                ['--tw-ring-color' as string]:
+                  c === 'white' ? COLOR_HEX.gray : COLOR_HEX[c],
               }}
-              onClick={() => onChange({ ...value, glyph: value?.glyph ?? "stack", color: c })}
+              onClick={() =>
+                onChange({...value, glyph: value?.glyph ?? 'stack', color: c})
+              }
             />
           ))}
         </div>
 
         <label className="flex cursor-pointer items-center justify-between px-5 pb-4">
-          <span className="type-caption text-muted-ink">Background in the selected color</span>
+          <span className="type-caption text-muted-ink">
+            Background in the selected color
+          </span>
           <input
             type="checkbox"
             className="size-4 shrink-0 accent-(--color-ink)"
             checked={background}
-            onChange={(e) =>
-              onChange({ ...value, glyph: value?.glyph ?? "stack", color, background: e.target.checked })
+            onChange={e =>
+              onChange({
+                ...value,
+                glyph: value?.glyph ?? 'stack',
+                color,
+                background: e.target.checked,
+              })
             }
           />
         </label>
@@ -320,6 +383,7 @@ export function ProjectIconPicker({
         <div className="grid grid-cols-8 gap-1.5 px-4 pb-4">
           {Object.entries(GLYPHS).map(([id, Glyph]) => {
             const selected = !value?.image && value?.glyph === id;
+
             return (
               <button
                 key={id}
@@ -328,12 +392,12 @@ export function ProjectIconPicker({
                 aria-label={`${id} icon`}
                 aria-pressed={selected}
                 className={cn(
-                  "flex size-8 cursor-pointer items-center justify-center rounded-(--radius-sm) text-muted-ink hover:bg-surface-card",
-                  selected && "bg-surface-card",
+                  'flex size-8 cursor-pointer items-center justify-center rounded-(--radius-sm) text-muted-ink hover:bg-surface-card',
+                  selected && 'bg-surface-card',
                 )}
-                onClick={() => onChange({ glyph: id, color, background })}
+                onClick={() => onChange({glyph: id, color, background})}
               >
-                <Glyph size={16} style={{ color: COLOR_HEX[color] }} />
+                <Glyph size={16} style={{color: COLOR_HEX[color]}} />
               </button>
             );
           })}
@@ -346,24 +410,40 @@ export function ProjectIconPicker({
             aria-label="Emoji"
             title="Type or paste an emoji"
             className="h-8 flex-1"
-            onChange={(e) => {
+            onChange={e => {
               setEmoji(e.target.value);
               const picked = firstEmoji(e.target.value);
+
               if (picked) {
-                onChange({ glyph: picked, color, background });
-                setEmoji("");
+                onChange({glyph: picked, color, background});
+                setEmoji('');
               }
             }}
           />
-          <Button type="button" variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => fileInput.current?.click()}
+          >
             <UploadIcon size={13} />
             Upload
           </Button>
-          <Button type="button" variant="ghost" size="sm" disabled={value === null} onClick={() => onChange(null)}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={value === null}
+            onClick={() => onChange(null)}
+          >
             Reset
           </Button>
         </div>
-        {uploadError && <p className="-mt-2 px-4 pb-4 type-caption text-error-ink">{uploadError}</p>}
+        {uploadError && (
+          <p className="-mt-2 px-4 pb-4 type-caption text-error-ink">
+            {uploadError}
+          </p>
+        )}
       </PopoverContent>
     </Popover>
   );

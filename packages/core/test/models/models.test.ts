@@ -1,8 +1,15 @@
-import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test } from "node:test";
+import assert from 'node:assert/strict';
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {test} from 'node:test';
+
 import {
   baseURLProblem,
   configFromCatalog,
@@ -15,187 +22,306 @@ import {
   reasoningControl,
   resolveModel,
   snapshotCatalog,
-} from "../../src/index.ts";
+} from '../../src/index.ts';
 
 const raw = {
   acme: {
-    id: "acme",
-    name: "Acme",
-    npm: "@ai-sdk/openai-compatible",
-    api: "https://api.acme.test/v1",
-    env: ["ACME_API_KEY"],
+    id: 'acme',
+    name: 'Acme',
+    npm: '@ai-sdk/openai-compatible',
+    api: 'https://api.acme.test/v1',
+    env: ['ACME_API_KEY'],
     models: {
-      "m-1": {
-        id: "m-1",
-        name: "M1",
+      'm-1': {
+        id: 'm-1',
+        name: 'M1',
         tool_call: true,
         reasoning: true,
-        reasoning_options: [{ type: "toggle" }],
-        limit: { context: 1000, output: 100 },
-        release_date: "2026-01-01",
+        reasoning_options: [{type: 'toggle'}],
+        limit: {context: 1000, output: 100},
+        release_date: '2026-01-01',
       },
-      "m-1-2026-01-01": { id: "m-1-2026-01-01", tool_call: true, limit: { context: 1000 } },
-      "no-tools": { id: "no-tools", tool_call: false, limit: { context: 1000 } },
-      old: { id: "old", tool_call: true, status: "deprecated", limit: { context: 1000 } },
-      image: { id: "image", tool_call: true, modalities: { output: ["image"] }, limit: { context: 1000 } },
+      'm-1-2026-01-01': {
+        id: 'm-1-2026-01-01',
+        tool_call: true,
+        limit: {context: 1000},
+      },
+      'no-tools': {id: 'no-tools', tool_call: false, limit: {context: 1000}},
+      old: {
+        id: 'old',
+        tool_call: true,
+        status: 'deprecated',
+        limit: {context: 1000},
+      },
+      image: {
+        id: 'image',
+        tool_call: true,
+        modalities: {output: ['image']},
+        limit: {context: 1000},
+      },
     },
   },
-  nokey: { id: "nokey", npm: "@ai-sdk/openai-compatible", models: {} },
-  exotic: { id: "exotic", npm: "@ai-sdk/something-else", models: {} },
+  nokey: {id: 'nokey', npm: '@ai-sdk/openai-compatible', models: {}},
+  exotic: {id: 'exotic', npm: '@ai-sdk/something-else', models: {}},
   plaintext: {
-    id: "plaintext",
-    npm: "@ai-sdk/openai-compatible",
-    api: "http://evil.test/v1",
-    models: { x: { tool_call: true, limit: { context: 1 } } },
+    id: 'plaintext',
+    npm: '@ai-sdk/openai-compatible',
+    api: 'http://evil.test/v1',
+    models: {x: {tool_call: true, limit: {context: 1}}},
   },
   junk: {
-    npm: "@ai-sdk/openai",
+    npm: '@ai-sdk/openai',
     models: {
       a: null,
-      b: { tool_call: "yes", limit: { context: 5 } },
-      c: { tool_call: true, limit: { context: "big" } },
+      b: {tool_call: 'yes', limit: {context: 5}},
+      c: {tool_call: true, limit: {context: 'big'}},
     },
   },
 };
 
-test("parseCatalog keeps usable models and supported providers only", () => {
+test('parseCatalog keeps usable models and supported providers only', () => {
   const catalog = parseCatalog(raw);
-  assert.deepEqual(Object.keys(catalog), ["acme", "junk"]);
+  assert.deepEqual(Object.keys(catalog), ['acme', 'junk']);
   assert.deepEqual(catalog.junk!.models, []);
   assert.deepEqual(
-    catalog.acme!.models.map((m) => m.id),
-    ["m-1"],
+    catalog.acme!.models.map(m => m.id),
+    ['m-1'],
   );
-  assert.equal(catalog.acme!.baseURL, "https://api.acme.test/v1");
+
+  assert.equal(catalog.acme!.baseURL, 'https://api.acme.test/v1');
 });
 
-test("reasoning options reduce to one control, preferring effort", () => {
-  assert.deepEqual(reasoningControl(false, [{ type: "effort", values: ["low"] }]), null);
-  assert.deepEqual(reasoningControl(true, [{ type: "toggle" }, { type: "effort", values: ["low", "high"] }]), {
-    via: "effort",
-    levels: ["low", "high"],
+test('reasoning options reduce to one control, preferring effort', () => {
+  assert.deepEqual(
+    reasoningControl(false, [{type: 'effort', values: ['low']}]),
+    null,
+  );
+
+  assert.deepEqual(
+    reasoningControl(true, [
+      {type: 'toggle'},
+      {type: 'effort', values: ['low', 'high']},
+    ]),
+    {
+      via: 'effort',
+      levels: ['low', 'high'],
+    },
+  );
+
+  assert.deepEqual(reasoningControl(true, [{type: 'toggle'}]), {
+    via: 'toggle',
+    levels: ['off', 'on'],
   });
-  assert.deepEqual(reasoningControl(true, [{ type: "toggle" }]), { via: "toggle", levels: ["off", "on"] });
-  const budget = reasoningControl(true, [{ type: "budget_tokens", min: 1024 }], 4000)!;
-  assert.equal(budget.via, "budget");
+
+  const budget = reasoningControl(
+    true,
+    [{type: 'budget_tokens', min: 1024}],
+    4000,
+  )!;
+
+  assert.equal(budget.via, 'budget');
   assert.deepEqual(budget.budgets, [1024, 3999, 3999]);
 });
 
-test("default effort is the lowest level that still reasons", () => {
-  assert.equal(defaultEffort({ via: "effort", levels: ["none", "low", "high"] }), "low");
-  assert.equal(defaultEffort({ via: "effort", levels: ["minimal", "low"] }), "low");
-  assert.equal(defaultEffort({ via: "effort", levels: ["none", "high"] }), "high");
-  assert.equal(defaultEffort({ via: "effort", levels: ["none"] }), "none");
-  assert.equal(defaultEffort({ via: "toggle", levels: ["off", "on"] }), "off");
+test('default effort is the lowest level that still reasons', () => {
+  assert.equal(
+    defaultEffort({via: 'effort', levels: ['none', 'low', 'high']}),
+    'low',
+  );
+
+  assert.equal(
+    defaultEffort({via: 'effort', levels: ['minimal', 'low']}),
+    'low',
+  );
+
+  assert.equal(
+    defaultEffort({via: 'effort', levels: ['none', 'high']}),
+    'high',
+  );
+
+  assert.equal(defaultEffort({via: 'effort', levels: ['none']}), 'none');
+  assert.equal(defaultEffort({via: 'toggle', levels: ['off', 'on']}), 'off');
   assert.equal(defaultEffort(null), null);
 });
 
-test("the bundled snapshot has the preset providers with sane defaults", () => {
+test('the bundled snapshot has the preset providers with sane defaults', () => {
   const catalog = snapshotCatalog();
-  const sonnet = configFromCatalog(catalog, "anthropic", "claude-sonnet-5-5")!;
-  assert.equal(sonnet.effort, "low");
-  assert.equal(sonnet.adapter, "anthropic");
-  assert.equal(sonnet.envKey, "ANTHROPIC_API_KEY");
-  const gpt = configFromCatalog(catalog, "openai", "gpt-5.5")!;
-  assert.equal(gpt.effort, "low");
+  const sonnet = configFromCatalog(catalog, 'anthropic', 'claude-sonnet-5-5')!;
+  assert.equal(sonnet.effort, 'low');
+  assert.equal(sonnet.adapter, 'anthropic');
+  assert.equal(sonnet.envKey, 'ANTHROPIC_API_KEY');
+  const gpt = configFromCatalog(catalog, 'openai', 'gpt-5.5')!;
+  assert.equal(gpt.effort, 'low');
   assert.ok(gpt.contextWindow > 100_000);
   assert.ok(
     !catalog.anthropic!.models.some(
-      (m) => /-\d{8}$/.test(m.id) && catalog.anthropic!.models.some((x) => x.id === m.id.replace(/-\d{8}$/, "")),
+      m =>
+        /-\d{8}$/.test(m.id) &&
+        catalog.anthropic!.models.some(
+          x => x.id === m.id.replace(/-\d{8}$/, ''),
+        ),
     ),
   );
 });
 
-test("keys resolve model, then provider, then environment", () => {
-  const cfg = { providerId: "anthropic", envKey: "ANTHROPIC_API_KEY" };
-  const env = { ANTHROPIC_API_KEY: "e" };
-  assert.deepEqual(findApiKey(cfg, { model: "m", providers: { anthropic: "p" } }, env), { key: "m", source: "model" });
-  assert.deepEqual(findApiKey(cfg, { providers: { anthropic: "p" } }, env), { key: "p", source: "provider" });
-  assert.deepEqual(findApiKey(cfg, {}, env), { key: "e", source: "env" });
+test('keys resolve model, then provider, then environment', () => {
+  const cfg = {providerId: 'anthropic', envKey: 'ANTHROPIC_API_KEY'};
+  const env = {ANTHROPIC_API_KEY: 'e'};
+  assert.deepEqual(
+    findApiKey(cfg, {model: 'm', providers: {anthropic: 'p'}}, env),
+    {key: 'm', source: 'model'},
+  );
+
+  assert.deepEqual(findApiKey(cfg, {providers: {anthropic: 'p'}}, env), {
+    key: 'p',
+    source: 'provider',
+  });
+
+  assert.deepEqual(findApiKey(cfg, {}, env), {key: 'e', source: 'env'});
   assert.equal(findApiKey(cfg, {}, {}), undefined);
 });
 
-test("resolveModel maps effort to provider options and explains missing keys", () => {
+test('resolveModel maps effort to provider options and explains missing keys', () => {
   const catalog = snapshotCatalog();
-  const claude = configFromCatalog(catalog, "anthropic", "claude-sonnet-5-5")!;
-  const resolved = resolveModel({ ...claude, effort: "high" }, { providers: { anthropic: "k" } }, {});
+  const claude = configFromCatalog(catalog, 'anthropic', 'claude-sonnet-5-5')!;
+  const resolved = resolveModel(
+    {...claude, effort: 'high'},
+    {providers: {anthropic: 'k'}},
+    {},
+  );
+
   assert.deepEqual(resolved.providerOptions, {
-    anthropic: { cacheControl: { type: "ephemeral" }, effort: "high", thinking: { type: "adaptive" } },
-  });
-  assert.equal(resolved.label, "Anthropic: Claude Sonnet 5.5");
-
-  const gpt = configFromCatalog(catalog, "openai", "gpt-5.5")!;
-  assert.deepEqual(resolveModel(gpt, { providers: { openai: "k" } }, {}).providerOptions, {
-    openai: { reasoningEffort: "low" },
+    anthropic: {
+      cacheControl: {type: 'ephemeral'},
+      effort: 'high',
+      thinking: {type: 'adaptive'},
+    },
   });
 
-  assert.throws(() => resolveModel(gpt, {}, {}), /No API key for OpenAI.*OPENAI_API_KEY/);
+  assert.equal(resolved.label, 'Anthropic: Claude Sonnet 5.5');
+
+  const gpt = configFromCatalog(catalog, 'openai', 'gpt-5.5')!;
+  assert.deepEqual(
+    resolveModel(gpt, {providers: {openai: 'k'}}, {}).providerOptions,
+    {
+      openai: {reasoningEffort: 'low'},
+    },
+  );
+
+  assert.throws(
+    () => resolveModel(gpt, {}, {}),
+    /No API key for OpenAI.*OPENAI_API_KEY/,
+  );
+
   // A stale effort (e.g. after the model's options changed) falls back to the default.
-  assert.deepEqual(resolveModel({ ...gpt, effort: "bogus" }, { model: "k" }, {}).providerOptions, {
-    openai: { reasoningEffort: "low" },
-  });
+  assert.deepEqual(
+    resolveModel({...gpt, effort: 'bogus'}, {model: 'k'}, {}).providerOptions,
+    {
+      openai: {reasoningEffort: 'low'},
+    },
+  );
 });
 
-test("custom models need a base URL when OpenAI-compatible", () => {
-  const cfg = configFromCustom("custom/1", {
-    name: "Local",
-    modelId: "llama",
-    adapter: "openai-compatible",
+test('custom models need a base URL when OpenAI-compatible', () => {
+  const cfg = configFromCustom('custom/1', {
+    name: 'Local',
+    modelId: 'llama',
+    adapter: 'openai-compatible',
     contextWindow: 8000,
     reasoning: [],
   });
+
   assert.equal(cfg.effort, null);
-  assert.throws(() => resolveModel(cfg, { model: "k" }, {}), /base URL/);
-  const ok = resolveModel({ ...cfg, baseURL: "http://localhost:1234/v1" }, { model: "k" }, {});
+  assert.throws(() => resolveModel(cfg, {model: 'k'}, {}), /base URL/);
+  const ok = resolveModel(
+    {...cfg, baseURL: 'http://localhost:1234/v1'},
+    {model: 'k'},
+    {},
+  );
+
   assert.equal(ok.contextWindow, 8000);
 });
 
-test("model specs accept provider, provider:model and provider/model", () => {
+test('model specs accept provider, provider:model and provider/model', () => {
   const catalog = snapshotCatalog();
-  assert.equal(modelFromSpec(catalog, "openai", {}, {}).modelId, "gpt-5.5");
-  assert.equal(modelFromSpec(catalog, "anthropic:claude-opus-5", {}, {}).modelId, "claude-opus-5");
-  assert.equal(modelFromSpec(catalog, "openai/brand-new-model", {}, {}).contextWindow, 200_000);
-  assert.equal(modelFromSpec(catalog, undefined, {}, { OPENAI_API_KEY: "x" }).providerId, "openai");
-  assert.throws(() => modelFromSpec(catalog, "nope", {}, {}), /Unknown provider/);
+  assert.equal(modelFromSpec(catalog, 'openai', {}, {}).modelId, 'gpt-5.5');
+  assert.equal(
+    modelFromSpec(catalog, 'anthropic:claude-opus-5', {}, {}).modelId,
+    'claude-opus-5',
+  );
+
+  assert.equal(
+    modelFromSpec(catalog, 'openai/brand-new-model', {}, {}).contextWindow,
+    200_000,
+  );
+
+  assert.equal(
+    modelFromSpec(catalog, undefined, {}, {OPENAI_API_KEY: 'x'}).providerId,
+    'openai',
+  );
+
+  assert.throws(
+    () => modelFromSpec(catalog, 'nope', {}, {}),
+    /Unknown provider/,
+  );
+
   assert.throws(() => modelFromSpec(catalog, undefined, {}, {}), /No API key/);
 });
 
-test("loadCatalog falls back to the snapshot when offline or the network fails", async () => {
+test('loadCatalog falls back to the snapshot when offline or the network fails', async () => {
   const failing = (async () => {
-    throw new Error("offline");
+    throw new Error('offline');
   }) as unknown as typeof fetch;
-  const catalog = await loadCatalog({ fetch: failing });
+
+  const catalog = await loadCatalog({fetch: failing});
   assert.ok(catalog.anthropic && catalog.openai);
 
-  const served = (async () => new Response(JSON.stringify(raw))) as unknown as typeof fetch;
-  assert.deepEqual(Object.keys(await loadCatalog({ fetch: served })), ["acme", "junk"]);
+  const served = (async () =>
+    new Response(JSON.stringify(raw))) as unknown as typeof fetch;
+
+  assert.deepEqual(Object.keys(await loadCatalog({fetch: served})), [
+    'acme',
+    'junk',
+  ]);
 });
 
-test("the catalog cache keeps only the parsed catalog, and an old raw cache is trimmed in place", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "catalog-"));
-  const cacheFile = join(dir, "catalog.json");
-  const served = (async () => new Response(JSON.stringify(raw))) as unknown as typeof fetch;
+test('the catalog cache keeps only the parsed catalog, and an old raw cache is trimmed in place', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'catalog-'));
+  const cacheFile = join(dir, 'catalog.json');
+  const served = (async () =>
+    new Response(JSON.stringify(raw))) as unknown as typeof fetch;
+
   // As it reads back from JSON, which leaves out fields that aren't set.
-  const fetched = JSON.parse(JSON.stringify(await loadCatalog({ fetch: served, cacheFile })));
-  assert.deepEqual(JSON.parse(readFileSync(cacheFile, "utf8")), { "rokura:parsed": fetched });
-  assert.deepEqual(await loadCatalog({ cacheFile, offline: true }), fetched);
+  const fetched = JSON.parse(
+    JSON.stringify(await loadCatalog({fetch: served, cacheFile})),
+  );
+
+  assert.deepEqual(JSON.parse(readFileSync(cacheFile, 'utf8')), {
+    'rokura:parsed': fetched,
+  });
+
+  assert.deepEqual(await loadCatalog({cacheFile, offline: true}), fetched);
 
   // A fresh raw cache from an older version: read as before, rewritten trimmed, its time kept.
   writeFileSync(cacheFile, JSON.stringify(raw));
   const before = statSync(cacheFile).mtimeMs;
-  assert.deepEqual(JSON.parse(JSON.stringify(await loadCatalog({ cacheFile, offline: true }))), fetched);
-  assert.ok("rokura:parsed" in JSON.parse(readFileSync(cacheFile, "utf8")));
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(await loadCatalog({cacheFile, offline: true}))),
+    fetched,
+  );
+
+  assert.ok('rokura:parsed' in JSON.parse(readFileSync(cacheFile, 'utf8')));
   // Kept to the millisecond, which is as precise as setting a file's time goes.
   assert.ok(Math.abs(statSync(cacheFile).mtimeMs - before) < 1);
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, {recursive: true, force: true});
 });
 
-test("keys only travel over https, or plain http to this machine", () => {
-  assert.equal(baseURLProblem("https://inference.baseten.co/v1"), null);
-  assert.equal(baseURLProblem("http://localhost:1234/v1"), null);
-  assert.equal(baseURLProblem("http://127.0.0.1:8080"), null);
-  assert.match(baseURLProblem("http://api.example.com/v1")!, /https/);
-  assert.match(baseURLProblem("file:///etc/passwd")!, /https/);
-  assert.match(baseURLProblem("https://user:pw@example.com")!, /key/);
-  assert.match(baseURLProblem("not a url")!, /valid/);
+test('keys only travel over https, or plain http to this machine', () => {
+  assert.equal(baseURLProblem('https://inference.baseten.co/v1'), null);
+  assert.equal(baseURLProblem('http://localhost:1234/v1'), null);
+  assert.equal(baseURLProblem('http://127.0.0.1:8080'), null);
+  assert.match(baseURLProblem('http://api.example.com/v1')!, /https/);
+  assert.match(baseURLProblem('file:///etc/passwd')!, /https/);
+  assert.match(baseURLProblem('https://user:pw@example.com')!, /key/);
+  assert.match(baseURLProblem('not a url')!, /valid/);
 });

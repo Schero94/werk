@@ -4,73 +4,142 @@ import {
   describeProposal,
   type ModelSummary,
   type SettingsRequest,
-} from "@rokura/protocol";
-import type { AppSettings, ProviderSummary } from "@shared/types";
-import { CircleAlertIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import { AlertIcon, CheckIcon, KeyIcon, ShieldIcon, SpinnerIcon, XIcon } from "@/components/icons";
-import { ItemDetail, ItemIcon, ItemMain, ItemName, ItemRow, ItemText } from "@/components/item-row";
+} from '@rokura/protocol';
+import type {AppSettings, ProviderSummary} from '@shared/types';
+import {CircleAlertIcon} from 'lucide-react';
+import {type ReactNode, useState} from 'react';
+
+import {
+  AlertIcon,
+  CheckIcon,
+  KeyIcon,
+  ShieldIcon,
+  SpinnerIcon,
+  XIcon,
+} from '@/components/icons';
+import {
+  ItemDetail,
+  ItemIcon,
+  ItemMain,
+  ItemName,
+  ItemRow,
+  ItemText,
+} from '@/components/item-row';
 import {
   ProposalActions,
   ProposalBody,
   type ProposalCardProps,
   ProposalFrame,
   ProposalNote,
-} from "@/components/proposal-card";
-import { SettingsCard } from "@/components/settings-group";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { ipcErrorMessage } from "@/lib/ipc-error";
-import { capitalize, formatTokens } from "@/lib/model-format";
-import { ProviderAvatar } from "./provider-avatar";
-import { useProviders, useSettings } from "./use-settings";
+} from '@/components/proposal-card';
+import {SettingsCard} from '@/components/settings-group';
+import {Alert, AlertDescription} from '@/components/ui/alert';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+import {capitalize, formatTokens} from '@/lib/model-format';
 
-type SettingsProposal = Extract<AppProposal, { domain: "settings" }>;
-type KeyRequest = Extract<SettingsRequest, { type: "settings.addCredential" | "settings.updateCredential" }>;
-type Answer = ProposalCardProps<SettingsProposal>["onAnswer"];
+import {ProviderAvatar} from './provider-avatar';
+import {useProviders, useSettings} from './use-settings';
+
+type SettingsProposal = Extract<AppProposal, {domain: 'settings'}>;
+type KeyRequest = Extract<
+  SettingsRequest,
+  {type: 'settings.addCredential' | 'settings.updateCredential'}
+>;
+type Answer = ProposalCardProps<SettingsProposal>['onAnswer'];
 
 const isKeyRequest = (r: SettingsRequest): r is KeyRequest =>
-  r.type === "settings.addCredential" || r.type === "settings.updateCredential";
+  r.type === 'settings.addCredential' || r.type === 'settings.updateCredential';
 
-const DOT = { good: "bg-success-ink", attention: "bg-warning-ink", quiet: "bg-muted-ink/50" } as const;
+const DOT = {
+  good: 'bg-success-ink',
+  attention: 'bg-warning-ink',
+  quiet: 'bg-muted-ink/50',
+} as const;
 
 const modelDetail = (m: ModelSummary, effort = m.effort) =>
-  [m.providerName, `${formatTokens(m.contextWindow)} context`, effort && `${capitalize(effort)} effort`]
+  [
+    m.providerName,
+    `${formatTokens(m.contextWindow)} context`,
+    effort && `${capitalize(effort)} effort`,
+  ]
     .filter(Boolean)
-    .join(" · ");
+    .join(' · ');
 
 /**
  * A change to settings the agent proposed: the model, the approval policy, models or API keys. A key is typed
  * into the card and goes straight to this computer's encrypted store; once applied the card shows the result live.
  */
-export function SettingsProposalCard({ proposal, status, result, onAnswer }: ProposalCardProps<SettingsProposal>) {
+export function SettingsProposalCard({
+  proposal,
+  status,
+  result,
+  onAnswer,
+}: ProposalCardProps<SettingsProposal>) {
   const settings = useSettings();
   const providers = useProviders();
   if (!settings) return null;
 
-  if (status === "rejected") {
-    return <ProposalNote icon={<XIcon size={12} />}>Declined: {describeProposal(proposal)}</ProposalNote>;
+  if (status === 'rejected') {
+    return (
+      <ProposalNote icon={<XIcon size={12} />}>
+        Declined: {describeProposal(proposal)}
+      </ProposalNote>
+    );
   }
-  if (status === "approved") {
-    if (result?.status === "error") {
-      return <ProposalNote icon={<AlertIcon size={12} />}>Didn't apply: {result.summary}</ProposalNote>;
+
+  if (status === 'approved') {
+    if (result?.status === 'error') {
+      return (
+        <ProposalNote icon={<AlertIcon size={12} />}>
+          Didn't apply: {result.summary}
+        </ProposalNote>
+      );
     }
-    if (result?.status === "running") {
-      return <ProposalNote icon={<SpinnerIcon size={12} />}>{describeProposal(proposal)}…</ProposalNote>;
+
+    if (result?.status === 'running') {
+      return (
+        <ProposalNote icon={<SpinnerIcon size={12} />}>
+          {describeProposal(proposal)}…
+        </ProposalNote>
+      );
     }
-    return <Applied proposal={proposal} settings={settings} providers={providers} />;
+
+    return (
+      <Applied proposal={proposal} settings={settings} providers={providers} />
+    );
   }
-  const { request } = proposal;
+
+  const {request} = proposal;
+
   return isKeyRequest(request) ? (
-    <PendingKey request={request} settings={settings} providers={providers} onAnswer={onAnswer} />
+    <PendingKey
+      request={request}
+      settings={settings}
+      providers={providers}
+      onAnswer={onAnswer}
+    />
   ) : (
-    <PendingChange proposal={proposal} settings={settings} providers={providers} onAnswer={onAnswer} />
+    <PendingChange
+      proposal={proposal}
+      settings={settings}
+      providers={providers}
+      onAnswer={onAnswer}
+    />
   );
 }
 
 /** The icon, name and detail line that say what a change is about. */
-function Subject({ tile, name, detail }: { tile: ReactNode; name: ReactNode; detail?: ReactNode }) {
+function Subject({
+  tile,
+  name,
+  detail,
+}: {
+  tile: ReactNode;
+  name: ReactNode;
+  detail?: ReactNode;
+}) {
   return (
     <>
       {tile}
@@ -96,84 +165,136 @@ const hostOf = (url: string) => {
   }
 };
 
-const providerName = (providers: ProviderSummary[], id: string, fallback?: string) =>
-  providers.find((p) => p.id === id)?.name ?? fallback ?? id;
+const providerName = (
+  providers: ProviderSummary[],
+  id: string,
+  fallback?: string,
+) => providers.find(p => p.id === id)?.name ?? fallback ?? id;
 
 /** What a pending change is about, and the button that approves it. */
 function pending(
   proposal: SettingsProposal,
   settings: AppSettings,
   providers: ProviderSummary[],
-): { tile: ReactNode; detail?: ReactNode; action: string; destructive?: boolean } {
+): {
+  tile: ReactNode;
+  detail?: ReactNode;
+  action: string;
+  destructive?: boolean;
+} {
   const r = proposal.request;
-  const model = (id: string) => settings.models.find((m) => m.id === id);
-  const avatar = (id: string, name: string) => <ProviderAvatar providerId={id} name={name} />;
+  const model = (id: string) => settings.models.find(m => m.id === id);
+  const avatar = (id: string, name: string) => (
+    <ProviderAvatar providerId={id} name={name} />
+  );
+
   const noKey = (m: ModelSummary | undefined) =>
-    m?.keySource === "missing" && <span className="text-warning-ink"> · No API key yet</span>;
+    m?.keySource === 'missing' && (
+      <span className="text-warning-ink"> · No API key yet</span>
+    );
+
   switch (r.type) {
-    case "settings.setPolicy":
-      return { tile: policyTile, detail: APPROVAL_POLICIES[r.policy].detail, action: "Change" };
-    case "settings.selectModel": {
-      const m = model(r.modelId);
+    case 'settings.setPolicy':
       return {
-        tile: avatar(m?.providerId ?? "", m?.providerName ?? "?"),
+        tile: policyTile,
+        detail: APPROVAL_POLICIES[r.policy].detail,
+        action: 'Change',
+      };
+
+    case 'settings.selectModel': {
+      const m = model(r.modelId);
+
+      return {
+        tile: avatar(m?.providerId ?? '', m?.providerName ?? '?'),
         detail: m && (
           <>
             {modelDetail(m, r.effort ?? m.effort)}
             {noKey(m)}
           </>
         ),
-        action: "Switch",
+        action: 'Switch',
       };
     }
-    case "settings.updateModel": {
+
+    case 'settings.updateModel': {
       const m = model(r.modelId);
-      return { tile: avatar(m?.providerId ?? "", m?.providerName ?? "?"), detail: m?.name, action: "Change" };
+
+      return {
+        tile: avatar(m?.providerId ?? '', m?.providerName ?? '?'),
+        detail: m?.name,
+        action: 'Change',
+      };
     }
-    case "settings.addModels": {
+
+    case 'settings.addModels': {
       const first = r.models[0]!;
-      if (first.kind === "custom") {
-        const credential = settings.credentials.find((c) => c.id === first.credentialId);
+
+      if (first.kind === 'custom') {
+        const credential = settings.credentials.find(
+          c => c.id === first.credentialId,
+        );
+
         return {
-          tile: avatar("custom", first.name),
-          detail: [credential?.name, `${formatTokens(first.contextWindow)} context`].filter(Boolean).join(" · "),
-          action: "Add model",
+          tile: avatar('custom', first.name),
+          detail: [
+            credential?.name,
+            `${formatTokens(first.contextWindow)} context`,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          action: 'Add model',
         };
       }
+
       const name = providerName(providers, first.providerId);
-      const hasKey = settings.credentials.some((c) => c.providerId === first.providerId && c.hasKey);
+      const hasKey = settings.credentials.some(
+        c => c.providerId === first.providerId && c.hasKey,
+      );
+
       return {
         tile: avatar(first.providerId, name),
         detail: (
           <>
             {name}
-            {!hasKey && <span className="text-warning-ink"> · Needs an API key</span>}
+            {!hasKey && (
+              <span className="text-warning-ink"> · Needs an API key</span>
+            )}
           </>
         ),
-        action: "Add model",
+        action: 'Add model',
       };
     }
-    case "settings.removeModel": {
+
+    case 'settings.removeModel': {
       const m = model(r.modelId);
+
       return {
-        tile: avatar(m?.providerId ?? "", m?.providerName ?? "?"),
+        tile: avatar(m?.providerId ?? '', m?.providerName ?? '?'),
         detail: m?.providerName,
-        action: "Remove",
+        action: 'Remove',
         destructive: true,
       };
     }
-    case "settings.removeCredential": {
-      const c = settings.credentials.find((c) => c.id === r.credentialId);
-      const uses = c ? `Used by ${c.modelCount} ${c.modelCount === 1 ? "model" : "models"}` : undefined;
+
+    case 'settings.removeCredential': {
+      const c = settings.credentials.find(c => c.id === r.credentialId);
+      const uses = c
+        ? `Used by ${c.modelCount} ${c.modelCount === 1 ? 'model' : 'models'}`
+        : undefined;
+
       return {
-        tile: avatar(c?.providerId ?? "", c?.name ?? "?"),
-        detail: c && c.modelCount > 0 ? `${uses}; they can't connect until you add another key` : uses,
-        action: "Remove",
+        tile: avatar(c?.providerId ?? '', c?.name ?? '?'),
+        detail:
+          c && c.modelCount > 0
+            ? `${uses}; they can't connect until you add another key`
+            : uses,
+        action: 'Remove',
         destructive: true,
       };
     }
+
     default:
-      return { tile: null, action: "Approve" };
+      return {tile: null, action: 'Approve'};
   }
 }
 
@@ -189,7 +310,12 @@ function PendingChange({
   onAnswer: Answer;
 }) {
   const [busy, setBusy] = useState(false);
-  const { tile, detail, action, destructive } = pending(proposal, settings, providers);
+  const {tile, detail, action, destructive} = pending(
+    proposal,
+    settings,
+    providers,
+  );
+
   const answer = async (approved: boolean) => {
     setBusy(true);
     await onAnswer(approved).catch(() => setBusy(false));
@@ -199,16 +325,25 @@ function PendingChange({
     <ProposalFrame>
       <ProposalBody>
         <ItemMain>
-          <Subject tile={tile} name={`${describeProposal(proposal)}?`} detail={detail} />
+          <Subject
+            tile={tile}
+            name={`${describeProposal(proposal)}?`}
+            detail={detail}
+          />
         </ItemMain>
       </ProposalBody>
       <ProposalActions>
-        <Button size="sm" variant="outline" onClick={() => void answer(false)} disabled={busy}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void answer(false)}
+          disabled={busy}
+        >
           Cancel
         </Button>
         <Button
           size="sm"
-          variant={destructive ? "destructive" : "default"}
+          variant={destructive ? 'destructive' : 'default'}
           onClick={() => void answer(true)}
           disabled={busy}
         >
@@ -232,24 +367,38 @@ function PendingKey({
   providers: ProviderSummary[];
   onAnswer: Answer;
 }) {
-  const [key, setKey] = useState("");
+  const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const existing =
-    request.type === "settings.updateCredential"
-      ? settings.credentials.find((c) => c.id === request.credentialId)
+    request.type === 'settings.updateCredential'
+      ? settings.credentials.find(c => c.id === request.credentialId)
       : undefined;
+
   const providerId =
-    existing?.providerId ?? (request.type === "settings.addCredential" ? request.credential.providerId : "");
+    existing?.providerId ??
+    (request.type === 'settings.addCredential'
+      ? request.credential.providerId
+      : '');
+
   const name =
     existing?.name ??
-    (request.type === "settings.addCredential"
-      ? providerName(providers, providerId, request.credential.name || "Custom endpoint")
-      : "");
+    (request.type === 'settings.addCredential'
+      ? providerName(
+          providers,
+          providerId,
+          request.credential.name || 'Custom endpoint',
+        )
+      : '');
+
   // Where the key will be sent, when that isn't the provider's own address.
   const baseURL =
-    existing?.baseURL ?? (request.type === "settings.addCredential" ? request.credential.baseURL : undefined);
+    existing?.baseURL ??
+    (request.type === 'settings.addCredential'
+      ? request.credential.baseURL
+      : undefined);
+
   const host = baseURL ? hostOf(baseURL) : undefined;
 
   const save = async () => {
@@ -257,13 +406,19 @@ function PendingKey({
     if (!apiKey) return;
     setBusy(true);
     setError(null);
+
     try {
       await window.rokura.settings(
-        request.type === "settings.addCredential"
-          ? { ...request, credential: { ...request.credential, apiKey } }
-          : { type: "settings.updateCredential", credentialId: request.credentialId, update: { apiKey } },
+        request.type === 'settings.addCredential'
+          ? {...request, credential: {...request.credential, apiKey}}
+          : {
+              type: 'settings.updateCredential',
+              credentialId: request.credentialId,
+              update: {apiKey},
+            },
       );
-      setKey("");
+
+      setKey('');
       await onAnswer(true);
     } catch (err) {
       setError(ipcErrorMessage(err));
@@ -275,7 +430,7 @@ function PendingKey({
     <ProposalFrame>
       <form
         className="contents"
-        onSubmit={(e) => {
+        onSubmit={e => {
           e.preventDefault();
           void save();
         }}
@@ -284,8 +439,18 @@ function PendingKey({
           <ItemMain>
             <Subject
               tile={<ProviderAvatar providerId={providerId} name={name} />}
-              name={existing ? `Replace your ${name} API key` : `Add your ${name} API key`}
-              detail={host ? `Sent only to ${host}` : existing ? "The new key replaces the saved one" : undefined}
+              name={
+                existing
+                  ? `Replace your ${name} API key`
+                  : `Add your ${name} API key`
+              }
+              detail={
+                host
+                  ? `Sent only to ${host}`
+                  : existing
+                    ? 'The new key replaces the saved one'
+                    : undefined
+              }
             />
           </ItemMain>
           <label
@@ -299,7 +464,7 @@ function PendingKey({
               type="password"
               className="h-auto flex-1 rounded-none border-0 bg-transparent px-0 py-0 focus-visible:ring-0 dark:bg-transparent"
               value={key}
-              onChange={(e) => setKey(e.target.value)}
+              onChange={e => setKey(e.target.value)}
               placeholder="Paste your API key"
               autoComplete="off"
               spellCheck={false}
@@ -318,11 +483,19 @@ function PendingKey({
           leading={
             <span className="flex min-w-0 items-center gap-1.5 type-caption text-muted-ink [--text-caption-size:11px]">
               <ShieldIcon size={12} className="shrink-0" />
-              <span className="truncate">Encrypted on this computer. The agent never sees it.</span>
+              <span className="truncate">
+                Encrypted on this computer. The agent never sees it.
+              </span>
             </span>
           }
         >
-          <Button type="button" size="sm" variant="outline" onClick={() => void onAnswer(false)} disabled={busy}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void onAnswer(false)}
+            disabled={busy}
+          >
             Cancel
           </Button>
           <Button type="submit" size="sm" disabled={busy || !key.trim()}>
@@ -363,13 +536,19 @@ function AppliedRow({
   );
 }
 
-function ModelRow({ model, label }: { model: ModelSummary; label: string }) {
-  const missing = model.keySource === "missing";
+function ModelRow({model, label}: {model: ModelSummary; label: string}) {
+  const missing = model.keySource === 'missing';
+
   return (
     <AppliedRow
-      tile={<ProviderAvatar providerId={model.providerId} name={model.providerName} />}
+      tile={
+        <ProviderAvatar
+          providerId={model.providerId}
+          name={model.providerName}
+        />
+      }
       name={model.name}
-      tone={missing ? "attention" : "good"}
+      tone={missing ? 'attention' : 'good'}
       label={missing ? `${label} · Needs an API key` : label}
     />
   );
@@ -385,85 +564,114 @@ function Applied({
   providers: ProviderSummary[];
 }) {
   const r = proposal.request;
-  const done = (text: ReactNode) => <ProposalNote icon={<CheckIcon size={12} />}>{text}</ProposalNote>;
-  const model = (id: string) => settings.models.find((m) => m.id === id);
+  const done = (text: ReactNode) => (
+    <ProposalNote icon={<CheckIcon size={12} />}>{text}</ProposalNote>
+  );
+
+  const model = (id: string) => settings.models.find(m => m.id === id);
   const gone = (what: string) => done(`${what} is no longer set up`);
 
   switch (r.type) {
-    case "settings.setPolicy": {
-      const { label } = APPROVAL_POLICIES[r.policy];
+    case 'settings.setPolicy': {
+      const {label} = APPROVAL_POLICIES[r.policy];
+
       return (
         <SettingsCard>
           <AppliedRow
             tile={policyTile}
             name={`Approval policy: ${label}`}
-            tone={settings.policy === r.policy ? "good" : "quiet"}
+            tone={settings.policy === r.policy ? 'good' : 'quiet'}
             label={
               settings.policy === r.policy
-                ? "Active from your next message"
+                ? 'Active from your next message'
                 : `Since changed to ${APPROVAL_POLICIES[settings.policy].label}`
             }
           />
         </SettingsCard>
       );
     }
-    case "settings.selectModel": {
+
+    case 'settings.selectModel': {
       const m = model(r.modelId);
-      if (!m) return gone(proposal.subject ?? "That model");
+      if (!m) return gone(proposal.subject ?? 'That model');
+
       return (
         <SettingsCard>
-          <ModelRow model={m} label={`Now using${m.effort ? ` · ${capitalize(m.effort)} effort` : ""}`} />
+          <ModelRow
+            model={m}
+            label={`Now using${m.effort ? ` · ${capitalize(m.effort)} effort` : ''}`}
+          />
         </SettingsCard>
       );
     }
-    case "settings.updateModel": {
+
+    case 'settings.updateModel': {
       const m = model(r.modelId);
-      if (!m) return gone(proposal.subject ?? "That model");
+      if (!m) return gone(proposal.subject ?? 'That model');
+
       return (
         <SettingsCard>
-          <ModelRow model={m} label={m.effort ? `${capitalize(m.effort)} effort` : "Updated"} />
+          <ModelRow
+            model={m}
+            label={m.effort ? `${capitalize(m.effort)} effort` : 'Updated'}
+          />
         </SettingsCard>
       );
     }
-    case "settings.addModels": {
-      const added = r.models.flatMap((a) => {
-        const m = settings.models.find((m) =>
-          a.kind === "catalog"
+
+    case 'settings.addModels': {
+      const added = r.models.flatMap(a => {
+        const m = settings.models.find(m =>
+          a.kind === 'catalog'
             ? m.id === `${a.providerId}/${a.modelId}`
-            : m.source === "custom" && m.modelId === a.modelId && m.name === a.name,
+            : m.source === 'custom' &&
+              m.modelId === a.modelId &&
+              m.name === a.name,
         );
+
         return m ? [m] : [];
       });
-      if (added.length === 0) return gone(proposal.subject ?? "That model");
+
+      if (added.length === 0) return gone(proposal.subject ?? 'That model');
+
       return (
         <SettingsCard>
-          {added.map((m) => (
+          {added.map(m => (
             <ModelRow key={m.id} model={m} label="Enabled" />
           ))}
         </SettingsCard>
       );
     }
-    case "settings.addCredential":
-    case "settings.updateCredential": {
+
+    case 'settings.addCredential':
+
+    case 'settings.updateCredential': {
       const c =
-        r.type === "settings.updateCredential"
-          ? settings.credentials.find((c) => c.id === r.credentialId)
-          : settings.credentials.filter((c) => c.providerId === r.credential.providerId).at(-1);
-      if (!c) return gone("That API key");
-      const uses = `Used by ${c.modelCount} ${c.modelCount === 1 ? "model" : "models"}`;
+        r.type === 'settings.updateCredential'
+          ? settings.credentials.find(c => c.id === r.credentialId)
+          : settings.credentials
+              .filter(c => c.providerId === r.credential.providerId)
+              .at(-1);
+
+      if (!c) return gone('That API key');
+      const uses = `Used by ${c.modelCount} ${c.modelCount === 1 ? 'model' : 'models'}`;
+
       return (
         <SettingsCard>
           <AppliedRow
             tile={<ProviderAvatar providerId={c.providerId} name={c.name} />}
             name={`${providerName(providers, c.providerId, c.name)} API key`}
-            tone={c.hasKey ? "good" : "attention"}
-            label={c.hasKey ? `Saved on this computer · ${uses}` : "No key saved"}
+            tone={c.hasKey ? 'good' : 'attention'}
+            label={
+              c.hasKey ? `Saved on this computer · ${uses}` : 'No key saved'
+            }
           />
         </SettingsCard>
       );
     }
-    case "settings.removeModel":
-    case "settings.removeCredential":
-      return done(describeProposal(proposal).replace(/^Remove/, "Removed"));
+
+    case 'settings.removeModel':
+    case 'settings.removeCredential':
+      return done(describeProposal(proposal).replace(/^Remove/, 'Removed'));
   }
 }

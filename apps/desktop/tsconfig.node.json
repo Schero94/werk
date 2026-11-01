@@ -1,4 +1,10 @@
 {
   "extends": "@rokura/config/tsconfig.bundler.json",
-  "include": ["electron.vite.config.ts", "src/main", "src/preload", "src/shared", "test"]
+  "include": [
+    "electron.vite.config.ts",
+    "src/main",
+    "src/preload",
+    "src/shared",
+    "test"
+  ]
 }

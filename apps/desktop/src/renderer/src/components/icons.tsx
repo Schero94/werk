@@ -1,9 +1,10 @@
-import type { SVGProps } from "react";
-import { cn } from "@/lib/utils";
+import type {SVGProps} from 'react';
 
-type IconProps = SVGProps<SVGSVGElement> & { size?: number };
+import {cn} from '@/lib/utils';
 
-function Svg({ size = 16, children, ...rest }: IconProps) {
+type IconProps = SVGProps<SVGSVGElement> & {size?: number};
+
+function Svg({size = 16, children, ...rest}: IconProps) {
   return (
     <svg
       width={size}
@@ -72,7 +73,15 @@ export const ArrowUpIcon = (p: IconProps) => (
 
 export const StopIcon = (p: IconProps) => (
   <Svg {...p}>
-    <rect x="5" y="5" width="14" height="14" rx="3.5" fill="currentColor" stroke="none" />
+    <rect
+      x="5"
+      y="5"
+      width="14"
+      height="14"
+      rx="3.5"
+      fill="currentColor"
+      stroke="none"
+    />
   </Svg>
 );
 
@@ -204,7 +213,7 @@ export const TrashIcon = (p: IconProps) => (
 );
 
 export const SpinnerIcon = (p: IconProps) => (
-  <Svg {...p} className={cn("animate-spinner", p.className)}>
+  <Svg {...p} className={cn('animate-spinner', p.className)}>
     <path d="M12 3a9 9 0 1 0 9 9" />
   </Svg>
 );
@@ -217,10 +226,42 @@ export const KeyIcon = (p: IconProps) => (
 );
 
 /** Signal bars for a reasoning level, like Linear's priority marks: 0 (all dim) to 3 bars lit. */
-export const EffortIcon = ({ bars, size = 16, ...rest }: Omit<IconProps, "children"> & { bars: 0 | 1 | 2 | 3 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...rest}>
-    <rect x="3.5" y="13" width="4.5" height="7" rx="1.2" opacity={bars >= 1 ? 1 : 0.3} />
-    <rect x="9.75" y="8.5" width="4.5" height="11.5" rx="1.2" opacity={bars >= 2 ? 1 : 0.3} />
-    <rect x="16" y="4" width="4.5" height="16" rx="1.2" opacity={bars >= 3 ? 1 : 0.3} />
+export const EffortIcon = ({
+  bars,
+  size = 16,
+  ...rest
+}: Omit<IconProps, 'children'> & {bars: 0 | 1 | 2 | 3}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    aria-hidden="true"
+    {...rest}
+  >
+    <rect
+      x="3.5"
+      y="13"
+      width="4.5"
+      height="7"
+      rx="1.2"
+      opacity={bars >= 1 ? 1 : 0.3}
+    />
+    <rect
+      x="9.75"
+      y="8.5"
+      width="4.5"
+      height="11.5"
+      rx="1.2"
+      opacity={bars >= 2 ? 1 : 0.3}
+    />
+    <rect
+      x="16"
+      y="4"
+      width="4.5"
+      height="16"
+      rx="1.2"
+      opacity={bars >= 3 ? 1 : 0.3}
+    />
   </svg>
 );

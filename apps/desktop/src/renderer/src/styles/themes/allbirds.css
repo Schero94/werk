@@ -7,7 +7,7 @@
  * SOFT axis) for the single serif display moment. Akkurat Mono falls back to the system mono.
  */
 :root,
-:root[data-theme="allbirds"] {
+:root[data-theme='allbirds'] {
   color-scheme: light;
 
   /* Surfaces */
@@ -103,9 +103,11 @@
   --color-overlay: rgba(33, 33, 33, 0.38);
 
   /* Typography */
-  --font-display: "Fraunces Variable", Georgia, "Times New Roman", serif;
-  --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-display: 'Fraunces Variable', Georgia, 'Times New Roman', serif;
+  --font-sans:
+    'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui,
+    sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
   --text-display-weight: 400;
 
@@ -115,7 +117,7 @@
 
   --text-display-family: var(--font-display);
   --tracking-display: -0.02em;
-  --variation-display: "SOFT" 100, "opsz" 72;
+  --variation-display: 'SOFT' 100, 'opsz' 72;
   --text-h1-weight: 400;
   --text-h1-size: 30px;
   --text-h1-leading: 1.15;

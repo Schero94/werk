@@ -1,6 +1,12 @@
-import { applyCheckpoint, type Checkpoint, closeUnansweredCalls, lastCalls } from "@rokura/core";
-import type { CoreEvent, Usage } from "@rokura/protocol";
-import type { ThreadData } from "./stores/workspace-store";
+import {
+  applyCheckpoint,
+  type Checkpoint,
+  closeUnansweredCalls,
+  lastCalls,
+} from '@rokura/core';
+import type {CoreEvent, Usage} from '@rokura/protocol';
+
+import type {ThreadData} from './stores/workspace-store';
 
 /**
  * One line of a thread's journal: how its conversation moved on (a session checkpoint) and the events since the line
@@ -21,19 +27,27 @@ export interface JournalEntry {
 export function recoverThread(
   saved: ThreadData,
   journal: readonly JournalEntry[],
-): ThreadData & { recovered: boolean } {
+): ThreadData & {recovered: boolean} {
   const lastSaved = saved.events.at(-1)?.seq ?? -1;
-  const journalSeqs = journal.flatMap((e) => e.events.map((x) => x.seq));
+  const journalSeqs = journal.flatMap(e => e.events.map(x => x.seq));
   // The turn finished and was saved, but the app stopped before the journal was removed: the file has it all.
-  const stale = saved.events.at(-1)?.type === "turn.finished" && journalSeqs.every((s) => s <= lastSaved);
+  const stale =
+    saved.events.at(-1)?.type === 'turn.finished' &&
+    journalSeqs.every(s => s <= lastSaved);
+
   if (journal.length === 0 || stale) {
-    return { history: saved.history, events: closeInterruptedTurn(saved.events), recovered: false };
+    return {
+      history: saved.history,
+      events: closeInterruptedTurn(saved.events),
+      recovered: false,
+    };
   }
 
   const history = structuredClone(saved.history);
   const events = [...saved.events];
   let last = lastSaved;
-  let pending: Checkpoint["pending"] = [];
+  let pending: Checkpoint['pending'] = [];
+
   for (const entry of journal) {
     if (entry.checkpoint) {
       // A checkpoint that doesn't follow on can't be applied, nor anything after it; keep what came before.
@@ -41,6 +55,7 @@ export function recoverThread(
       applyCheckpoint(history, entry.checkpoint);
       pending = entry.checkpoint.pending;
     }
+
     for (const e of entry.events) {
       if (e.seq <= last) continue;
       events.push(e);
@@ -49,39 +64,61 @@ export function recoverThread(
   }
 
   // Results that came in for the reply being worked through are kept; the model needn't redo those calls.
-  const { answered } = lastCalls(history);
-  const kept = pending.filter((p) => !answered.has(p.toolCallId));
-  if (kept.length) history.push({ role: "tool", content: kept });
+  const {answered} = lastCalls(history);
+  const kept = pending.filter(p => !answered.has(p.toolCallId));
+  if (kept.length) history.push({role: 'tool', content: kept});
   const awaiting = awaitingApproval(events);
-  closeUnansweredCalls(history, (c) => (awaiting.has(c.toolCallId) ? "not-run" : "interrupted"));
+  closeUnansweredCalls(history, c =>
+    awaiting.has(c.toolCallId) ? 'not-run' : 'interrupted',
+  );
 
-  return { history, events: closeInterruptedTurn(events), recovered: true };
+  return {history, events: closeInterruptedTurn(events), recovered: true};
 }
 
 /** A turn that was running when the app quit or crashed never finished; mark it interrupted, with what it used. */
-export function closeInterruptedTurn(events: CoreEvent[]): CoreEvent[] {
-  const lastStart = events.findLastIndex((e) => e.type === "turn.started");
-  const lastFinish = events.findLastIndex((e) => e.type === "turn.finished");
+function closeInterruptedTurn(events: CoreEvent[]): CoreEvent[] {
+  const lastStart = events.findLastIndex(e => e.type === 'turn.started');
+  const lastFinish = events.findLastIndex(e => e.type === 'turn.finished');
   if (lastStart <= lastFinish) return events;
-  const usage: Usage = { inputTokens: 0, outputTokens: 0 };
+  const usage: Usage = {inputTokens: 0, outputTokens: 0};
+
   for (const e of events.slice(lastStart)) {
-    const step = e.type === "context.updated" || e.type === "agent.step" ? e.step : undefined;
+    const step =
+      e.type === 'context.updated' || e.type === 'agent.step'
+        ? e.step
+        : undefined;
+
     if (!step) continue;
     usage.inputTokens += step.inputTokens;
     usage.outputTokens += step.outputTokens;
   }
+
   const last = events.at(-1)!;
+
   // No duration: events don't say when the app stopped.
   return [
     ...events,
-    { type: "turn.finished", sessionId: last.sessionId, seq: last.seq + 1, status: "interrupted", usage },
+    {
+      type: 'turn.finished',
+      sessionId: last.sessionId,
+      seq: last.seq + 1,
+      status: 'interrupted',
+      usage,
+    },
   ];
 }
 
 /** Calls whose approval was asked and never answered: they can't have run. */
 function awaitingApproval(events: readonly CoreEvent[]): Set<string> {
-  const resolved = new Set(events.flatMap((e) => (e.type === "approval.resolved" ? [e.requestId] : [])));
+  const resolved = new Set(
+    events.flatMap(e => (e.type === 'approval.resolved' ? [e.requestId] : [])),
+  );
+
   return new Set(
-    events.flatMap((e) => (e.type === "approval.request" && e.callId && !resolved.has(e.requestId) ? [e.callId] : [])),
+    events.flatMap(e =>
+      e.type === 'approval.request' && e.callId && !resolved.has(e.requestId)
+        ? [e.callId]
+        : [],
+    ),
   );
 }

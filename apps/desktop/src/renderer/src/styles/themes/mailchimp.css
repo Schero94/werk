@@ -7,12 +7,12 @@
  * Radii, the violet-and-stroke CTA, and the serif/sans split follow the spec. Control
  * heights stay at app density; the large control is the spec's 44px CTA.
  */
-:root[data-theme="mailchimp"] {
+:root[data-theme='mailchimp'] {
   color-scheme: light;
 
   /* Surfaces: off-white floor, white cards. The step between them is the depth cue. */
   --color-canvas: #efeeea;
-  --canvas-image: url("../paper-grain.png");
+  --canvas-image: url('../paper-grain.png');
   --color-surface: #ffffff;
   --color-surface-soft: #f6f5f2;
   --color-surface-card: #e6e4de;
@@ -102,9 +102,11 @@
   --color-overlay: rgba(35, 30, 21, 0.38);
 
   /* Serif at weight 400 for display, h1, and h2. Sans for every other tier. Tracking stays at 0 below 24px. */
-  --font-display: "Source Serif 4 Variable", Georgia, "Times New Roman", serif;
-  --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-display: 'Source Serif 4 Variable', Georgia, 'Times New Roman', serif;
+  --font-sans:
+    'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui,
+    sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
   --text-display-weight: 400;
 
@@ -214,9 +216,11 @@
 }
 
 /* One sheet of paper behind the sidebar and the page. Fixed attachment keeps the grain continuous. */
-:root[data-theme="mailchimp"] [data-chrome] {
+:root[data-theme='mailchimp'] [data-chrome] {
   background-color: var(--color-canvas);
-  background-image: var(--canvas-image), linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(35, 30, 21, 0.03));
+  background-image:
+    var(--canvas-image),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(35, 30, 21, 0.03));
   background-repeat: repeat, no-repeat;
   background-size:
     128px 128px,

@@ -1,120 +1,193 @@
-import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { test } from "node:test";
-import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { LocalSandbox } from "@rokura/sandbox";
-import { type ModelMessage, simulateReadableStream } from "ai";
-import { MockLanguageModelV4 } from "ai/test";
-import { Session } from "../../src/index.ts";
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+
+import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
+import {LocalSandbox} from '@rokura/sandbox';
+import {type ModelMessage, simulateReadableStream} from 'ai';
+import {MockLanguageModelV4} from 'ai/test';
+
+import {Session} from '../../src/index.ts';
 
 const usage = (input: number) => ({
-  inputTokens: { total: input, noCache: input, cacheRead: 0, cacheWrite: 0 },
-  outputTokens: { total: 5, text: 5, reasoning: 0 },
+  inputTokens: {total: input, noCache: input, cacheRead: 0, cacheWrite: 0},
+  outputTokens: {total: 5, text: 5, reasoning: 0},
 });
-const stream = (chunks: LanguageModelV4StreamPart[]) => ({ stream: simulateReadableStream({ chunks }) });
+
+const stream = (chunks: LanguageModelV4StreamPart[]) => ({
+  stream: simulateReadableStream({chunks}),
+});
+
 const listCall = (id: string, input = 10) =>
   stream([
-    { type: "tool-call", toolCallId: id, toolName: "list_files", input: "{}" },
-    { type: "finish", usage: usage(input), finishReason: { unified: "tool-calls", raw: "tool_use" } },
+    {type: 'tool-call', toolCallId: id, toolName: 'list_files', input: '{}'},
+    {
+      type: 'finish',
+      usage: usage(input),
+      finishReason: {unified: 'tool-calls', raw: 'tool_use'},
+    },
   ]);
+
 const reply = (text: string, input = 10) =>
   stream([
-    { type: "text-start", id: "t" },
-    { type: "text-delta", id: "t", delta: text },
-    { type: "text-end", id: "t" },
-    { type: "finish", usage: usage(input), finishReason: { unified: "stop", raw: "end_turn" } },
+    {type: 'text-start', id: 't'},
+    {type: 'text-delta', id: 't', delta: text},
+    {type: 'text-end', id: 't'},
+    {
+      type: 'finish',
+      usage: usage(input),
+      finishReason: {unified: 'stop', raw: 'end_turn'},
+    },
   ]);
 
 const results = (history: readonly ModelMessage[]) =>
-  history.flatMap((m) =>
-    m.role === "tool"
-      ? m.content.flatMap((p) => (p.type === "tool-result" && p.output.type === "text" ? [p.output.value] : []))
+  history.flatMap(m =>
+    m.role === 'tool'
+      ? m.content.flatMap(p =>
+          p.type === 'tool-result' && p.output.type === 'text'
+            ? [p.output.value]
+            : [],
+        )
       : [],
   );
+
 const firstText = (m: ModelMessage | undefined) =>
-  m?.role === "user" && Array.isArray(m.content) && m.content[0]?.type === "text"
+  m?.role === 'user' &&
+  Array.isArray(m.content) &&
+  m.content[0]?.type === 'text'
     ? m.content[0].text
     : String(m?.content);
 
-test("the agent is told when the turn is about to run out of model calls", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "rokura-reminders-"));
-  const steps = Array.from({ length: 9 }, (_, i) => listCall(`c${i}`));
-  const model = new MockLanguageModelV4({ doStream: [...steps, reply("Done.")] });
+test('the agent is told when the turn is about to run out of model calls', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const steps = Array.from({length: 9}, (_, i) => listCall(`c${i}`));
+  const model = new MockLanguageModelV4({doStream: [...steps, reply('Done.')]});
   const session = new Session({
     model,
     maxSteps: 10,
-    sandbox: new LocalSandbox({ root: dir, isolation: "none" }),
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     onEvent: () => {},
   });
-  await session.handle({ type: "session.message", text: "go" });
-  const warned = results(session.history).map((r) => /Only 5 model calls are left/.test(r));
+
+  await session.handle({type: 'session.message', text: 'go'});
+  const warned = results(session.history).map(r =>
+    /Only 5 model calls are left/.test(r),
+  );
+
   // After the fifth call's results, with five calls left; once.
   assert.deepEqual(
     warned.flatMap((w, i) => (w ? [i] : [])),
     [4],
   );
-  assert.match(results(session.history)[4]!, /<system_reminder>\nOnly 5 model calls are left/);
+
+  assert.match(
+    results(session.history)[4]!,
+    /<system_reminder>\nOnly 5 model calls are left/,
+  );
 });
 
 test("the agent is warned once as the conversation nears the context window, and again when it's nearly full", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "rokura-reminders-"));
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
   const model = new MockLanguageModelV4({
     doStream: [
-      listCall("a", 50_000),
-      listCall("b", 82_000),
-      listCall("c", 85_000),
-      listCall("d", 96_000),
-      reply("Done.", 97_000),
+      listCall('a', 50_000),
+      listCall('b', 82_000),
+      listCall('c', 85_000),
+      listCall('d', 96_000),
+      reply('Done.', 97_000),
     ],
   });
+
   const session = new Session({
     model,
     contextWindow: 100_000,
-    sandbox: new LocalSandbox({ root: dir, isolation: "none" }),
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     onEvent: () => {},
   });
-  await session.handle({ type: "session.message", text: "go" });
-  const notes = results(session.history).map((r) => /<system_reminder>[\s\S]*<\/system_reminder>$/.exec(r)?.[0] ?? "");
-  assert.equal(notes[0], "");
-  assert.match(notes[1]!, /takes 82% of the model's context window \(82005 of 100000 tokens\)/);
-  assert.equal(notes[2], "");
+
+  await session.handle({type: 'session.message', text: 'go'});
+  const notes = results(session.history).map(
+    r => /<system_reminder>[\s\S]*<\/system_reminder>$/.exec(r)?.[0] ?? '',
+  );
+
+  assert.equal(notes[0], '');
+  assert.match(
+    notes[1]!,
+    /takes 82% of the model's context window \(82005 of 100000 tokens\)/,
+  );
+
+  assert.equal(notes[2], '');
   assert.match(notes[3]!, /takes 96%.*nearly full\. Wrap up now/);
 });
 
 test("files the user changed between turns are named at the start of the next one; the agent's own changes aren't", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "rokura-reminders-"));
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
-  git("init", "-q", "-b", "main");
-  git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
-  writeFileSync(path.join(dir, "kept.txt"), "same");
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const git = (...args: string[]) => execFileSync('git', args, {cwd: dir});
+  git('init', '-q', '-b', 'main');
+  git(
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'init',
+  );
+
+  writeFileSync(path.join(dir, 'kept.txt'), 'same');
   const write = (file: string, content: string) =>
     stream([
-      { type: "tool-call", toolCallId: file, toolName: "write_file", input: JSON.stringify({ path: file, content }) },
-      { type: "finish", usage: usage(10), finishReason: { unified: "tool-calls", raw: "tool_use" } },
+      {
+        type: 'tool-call',
+        toolCallId: file,
+        toolName: 'write_file',
+        input: JSON.stringify({path: file, content}),
+      },
+      {
+        type: 'finish',
+        usage: usage(10),
+        finishReason: {unified: 'tool-calls', raw: 'tool_use'},
+      },
     ]);
+
   const model = new MockLanguageModelV4({
-    doStream: [write("agent.txt", "mine"), reply("Wrote it."), reply("Seen."), reply("Quiet.")],
+    doStream: [
+      write('agent.txt', 'mine'),
+      reply('Wrote it.'),
+      reply('Seen.'),
+      reply('Quiet.'),
+    ],
   });
+
   const session = new Session({
     model,
-    policy: "yolo",
-    sandbox: new LocalSandbox({ root: dir, isolation: "none" }),
+    policy: 'yolo',
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     watchWorkspace: true,
     onEvent: () => {},
   });
 
-  await session.handle({ type: "session.message", text: "write agent.txt" });
-  writeFileSync(path.join(dir, "user.txt"), "theirs");
-  await session.handle({ type: "session.message", text: "next" });
-  const note = firstText(session.history.findLast((m) => m.role === "user"));
-  assert.match(note, /^<system_reminder>\nSince your last turn, these changed outside this conversation/);
+  await session.handle({type: 'session.message', text: 'write agent.txt'});
+  writeFileSync(path.join(dir, 'user.txt'), 'theirs');
+  await session.handle({type: 'session.message', text: 'next'});
+  const note = firstText(session.history.findLast(m => m.role === 'user'));
+  assert.match(
+    note,
+    /^<system_reminder>\nSince your last turn, these changed outside this conversation/,
+  );
+
   assert.match(note, /- user\.txt \(new\)/);
   assert.doesNotMatch(note, /agent\.txt|kept\.txt/);
 
   // Nothing changed since: the message goes as typed.
-  await session.handle({ type: "session.message", text: "again" });
-  assert.equal(session.history.findLast((m) => m.role === "user")?.content, "again");
+  await session.handle({type: 'session.message', text: 'again'});
+  assert.equal(
+    session.history.findLast(m => m.role === 'user')?.content,
+    'again',
+  );
 });

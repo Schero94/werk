@@ -1,16 +1,19 @@
-import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
-import "@xterm/xterm/css/xterm.css";
-import type { TerminalSnapshot } from "@shared/types";
-import { useEffect, useRef } from "react";
-import { cn } from "@/lib/utils";
-import { terminalLook } from "./xterm-style";
+import type {TerminalSnapshot} from '@shared/types';
+import {FitAddon} from '@xterm/addon-fit';
+
+import '@xterm/xterm/css/xterm.css';
+import {Terminal} from '@xterm/xterm';
+import {useEffect, useRef} from 'react';
+
+import {cn} from '@/lib/utils';
+
+import {terminalLook} from './xterm-style';
 
 /**
  * One shell's screen. The shell runs in the main process and outlives this view: on mount it replays what the shell
  * printed so far, then follows its output. Hidden tabs stay mounted so their scrollback and selection survive.
  */
-export function TerminalView({ id, active }: { id: string; active: boolean }) {
+export function TerminalView({id, active}: {id: string; active: boolean}) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
 
@@ -23,6 +26,7 @@ export function TerminalView({ id, active }: { id: string; active: boolean }) {
       scrollback: 10_000,
       macOptionIsMeta: true,
     });
+
     const fit = new FitAddon();
     t.loadAddon(fit);
     t.open(el);
@@ -39,36 +43,53 @@ export function TerminalView({ id, active }: { id: string; active: boolean }) {
     let snapshot: TerminalSnapshot | null | undefined;
     let fitted = false;
     let live = false;
-    const early: { data: string; end: number }[] = [];
+    const early: {data: string; end: number}[] = [];
+
     const flush = () => {
       if (live || !fitted || snapshot === undefined) return;
       live = true;
+
       if (snapshot) {
         t.write(snapshot.data);
         for (const e of early) if (e.end > snapshot.end) t.write(e.data);
       }
+
       early.length = 0;
     };
 
     const resize = () => {
       // A hidden tab has no size, and a screen not yet laid out can't measure its characters; it fits once it can.
-      if (disposed || !el.clientWidth || !el.clientHeight || !fit.proposeDimensions()) return;
+      if (
+        disposed ||
+        !el.clientWidth ||
+        !el.clientHeight ||
+        !fit.proposeDimensions()
+      )
+        return;
       fit.fit();
       fitted = true;
       // The first size starts the shell, so it draws its first prompt at the width it's shown at.
-      void window.rokura.terminalResize(id, t.cols, t.rows).catch(() => undefined);
+      void window.rokura
+        .terminalResize(id, t.cols, t.rows)
+        .catch(() => undefined);
+
       flush();
     };
 
-    const offData = window.rokura.onTerminalData((e) => {
+    const offData = window.rokura.onTerminalData(e => {
       if (e.id !== id) return;
       if (live) t.write(e.data);
       else early.push(e);
     });
-    const offExit = window.rokura.onTerminalExit((e) => {
-      if (e.id === id) t.write(`\r\n\x1b[2m[Process exited with code ${e.exitCode}]\x1b[0m\r\n`);
+
+    const offExit = window.rokura.onTerminalExit(e => {
+      if (e.id === id)
+        t.write(
+          `\r\n\x1b[2m[Process exited with code ${e.exitCode}]\x1b[0m\r\n`,
+        );
     });
-    void window.rokura.terminalSnapshot(id).then((s) => {
+
+    void window.rokura.terminalSnapshot(id).then(s => {
       if (disposed) return;
       snapshot = s;
       resize();
@@ -77,22 +98,31 @@ export function TerminalView({ id, active }: { id: string; active: boolean }) {
 
     // ⌘K (Ctrl+Shift+K elsewhere) clears the screen and scrollback, as in iTerm and Terminal. It's the terminal's own
     // action, so the shell sees nothing and keeps its prompt; Ctrl+L still goes to the shell as usual.
-    t.attachCustomKeyEventHandler((e) => {
-      const mac = window.rokura.platform === "darwin";
+    t.attachCustomKeyEventHandler(e => {
+      const mac = window.rokura.platform === 'darwin';
       const clear =
-        e.key.toLowerCase() === "k" && !e.altKey && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey);
+        e.key.toLowerCase() === 'k' &&
+        !e.altKey &&
+        (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey);
+
       if (!clear) return true;
-      if (e.type === "keydown") {
+
+      if (e.type === 'keydown') {
         e.preventDefault();
         t.clear();
         void window.rokura.terminalClear(id).catch(() => undefined);
       }
+
       return false;
     });
 
-    const input = t.onData((data) => void window.rokura.terminalWrite(id, data).catch(() => undefined));
+    const input = t.onData(
+      data => void window.rokura.terminalWrite(id, data).catch(() => undefined),
+    );
+
     const observer = new ResizeObserver(resize);
     observer.observe(el);
+
     return () => {
       disposed = true;
       observer.disconnect();
@@ -112,7 +142,12 @@ export function TerminalView({ id, active }: { id: string; active: boolean }) {
   // terminal to its parent's full box, padding included, so padding on the host would make it overflow, bring up the
   // window's scrollbar, refit, and flicker.
   return (
-    <div className={cn("absolute inset-0 bg-code-bg pt-1 pr-3 pb-3 pl-5", !active && "hidden")}>
+    <div
+      className={cn(
+        'absolute inset-0 bg-code-bg pt-1 pr-3 pb-3 pl-5',
+        !active && 'hidden',
+      )}
+    >
       <div ref={host} className="size-full overflow-hidden" />
     </div>
   );

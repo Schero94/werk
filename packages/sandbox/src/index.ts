@@ -1,5 +1,5 @@
-export { commandEnv } from "./env.ts";
-export { LocalSandbox } from "./local-sandbox.ts";
+export {commandEnv} from './env.ts';
+export {LocalSandbox} from './local-sandbox.ts';
 export type {
   DirEntry,
   ExecOptions,
@@ -13,4 +13,4 @@ export type {
   RunOptions,
   RunResult,
   Sandbox,
-} from "./types.ts";
+} from './types.ts';

@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import {randomUUID} from 'node:crypto';
+
 import {
   type ApprovalPolicy,
   type Attachment,
@@ -10,9 +11,15 @@ import {
   STEERED,
   type TurnStatus,
   type Usage,
-} from "@rokura/protocol";
-import type { Sandbox } from "@rokura/sandbox";
-import { type LanguageModel, type ModelMessage, streamText, type ToolResultPart } from "ai";
+} from '@rokura/protocol';
+import type {Sandbox} from '@rokura/sandbox';
+import {
+  type LanguageModel,
+  type ModelMessage,
+  streamText,
+  type ToolResultPart,
+} from 'ai';
+
 import {
   announcedContext,
   buildContext,
@@ -22,26 +29,48 @@ import {
   renderReminder,
   stateOf,
   withContextState,
-} from "../context/context-block.ts";
+} from '../context/context-block.ts';
 import {
   contextBreakdown,
   type PromptSizes,
   promptSizes,
   textLength,
   toolSizes,
-} from "../context/context-breakdown.ts";
-import { type AgentRole, buildSystemPrompt } from "../context/system-prompt.ts";
-import { wellFormedDeep } from "../context/text.ts";
-import { describeChanges, type WorkspaceState, workspaceState } from "../context/workspace-watch.ts";
-import type { CallInfo, MemoryPolicy, ModelHarness } from "../models/harness/harness.ts";
-import { baseModelHarness } from "../models/harness/registry.ts";
-import type { ProviderOptions } from "../models/model-config.ts";
-import { assembleTools, NO_PROVIDER, type ToolProvider } from "../setup/providers.ts";
-import type { Gate, Tool, ToolContext, ToolResult } from "../tools/define-tool.ts";
-import { builtinTools, modelToolSet, type Tools } from "../tools/registry.ts";
-import { type AttachmentReader, type ModelInputs, resolveAttachments, userContent } from "./attachments.ts";
-import { MEMORY_EVENT, OUTPUT, PART, ROLE } from "./constants.ts";
-import { closeUnansweredCalls, lastAssistantText } from "./history.ts";
+} from '../context/context-breakdown.ts';
+import {type AgentRole, buildSystemPrompt} from '../context/system-prompt.ts';
+import {wellFormedDeep} from '../context/text.ts';
+import {
+  describeChanges,
+  type WorkspaceState,
+  workspaceState,
+} from '../context/workspace-watch.ts';
+import type {
+  CallInfo,
+  MemoryPolicy,
+  ModelHarness,
+} from '../models/harness/harness.ts';
+import {baseModelHarness} from '../models/harness/registry.ts';
+import type {ProviderOptions} from '../models/model-config.ts';
+import {
+  assembleTools,
+  NO_PROVIDER,
+  type ToolProvider,
+} from '../setup/providers.ts';
+import type {
+  Gate,
+  Tool,
+  ToolContext,
+  ToolResult,
+} from '../tools/define-tool.ts';
+import {builtinTools, modelToolSet, type Tools} from '../tools/registry.ts';
+import {
+  type AttachmentReader,
+  type ModelInputs,
+  resolveAttachments,
+  userContent,
+} from './attachments.ts';
+import {MEMORY_EVENT, OUTPUT, PART, ROLE} from './constants.ts';
+import {closeUnansweredCalls, lastAssistantText} from './history.ts';
 import {
   changedFiles,
   hashFiles,
@@ -57,13 +86,16 @@ import {
   withObservation,
   withResume,
   withTime,
-} from "./memory/index.ts";
-import { applyGates, chain, type Middleware, type ToolCallInfo } from "./middleware.ts";
-import type { Checkpoint, ChildOptions, ChildRun, TurnResult } from "./types.ts";
+} from './memory/index.ts';
+import {
+  applyGates,
+  chain,
+  type Middleware,
+  type ToolCallInfo,
+} from './middleware.ts';
+import type {Checkpoint, ChildOptions, ChildRun, TurnResult} from './types.ts';
 
-export { type ExtraTools, mergeExtraTools } from "../setup/providers.ts";
-export type { MemoryEvent, MemoryModel } from "./memory/index.ts";
-export type { Checkpoint, TurnResult } from "./types.ts";
+export type {TurnResult} from './types.ts';
 
 /**
  * When to write observations and resume from them, over the model harness's policy; see memory/index.ts. Without a
@@ -89,7 +121,7 @@ const MEMORY_DEFAULTS: MemoryPolicy = {
   cacheTtlMs: 5 * 60_000,
 };
 
-type MemorySettings = MemoryPolicy & { model: MemoryModel };
+type MemorySettings = MemoryPolicy & {model: MemoryModel};
 
 /** Cap on tool output copied into events, so large reads don't flood clients. */
 const MAX_EVENT_OUTPUT = 50_000;
@@ -157,13 +189,22 @@ export interface SessionOptions {
 }
 
 /** How far each policy lets the agent go, so a child run never gets more than its parent. */
-const POLICY_RANK: Record<ApprovalPolicy, number> = { "read-only": 0, ask: 1, auto: 2, yolo: 3 };
+const POLICY_RANK: Record<ApprovalPolicy, number> = {
+  'read-only': 0,
+  ask: 1,
+  auto: 2,
+  yolo: 3,
+};
 
 function narrowerPolicy(a: ApprovalPolicy, b: ApprovalPolicy): ApprovalPolicy {
   return POLICY_RANK[a] <= POLICY_RANK[b] ? a : b;
 }
 
-type ApprovalDecision = { approved: boolean; note?: string; revised?: PendingAction };
+interface ApprovalDecision {
+  approved: boolean;
+  note?: string;
+  revised?: PendingAction;
+}
 
 interface PendingCall {
   toolCallId: string;
@@ -177,7 +218,10 @@ interface PendingCall {
 
 export class Session {
   readonly id: string;
-  private readonly opts: SessionOptions & { policy: ApprovalPolicy; maxSteps: number };
+  private readonly opts: SessionOptions & {
+    policy: ApprovalPolicy;
+    maxSteps: number;
+  };
   private readonly messages: ModelMessage[] = [];
   private readonly approvals = new Map<string, (d: ApprovalDecision) => void>();
   private tools: Tools;
@@ -189,7 +233,7 @@ export class Session {
   private toolsStale = false;
   private abort: AbortController | undefined;
   /** Messages the user steered the running turn with, waiting for the agent's next step. */
-  private readonly steers: { text: string; attachments: Attachment[] }[] = [];
+  private readonly steers: {text: string; attachments: Attachment[]}[] = [];
   private seq: number;
   /** How much of `messages` the last checkpoint covered. */
   private checkpointed: number;
@@ -211,15 +255,15 @@ export class Session {
   /** Rokura's tool names by the names the model sees, for tools the model harness renamed. */
   private modelNames: Record<string, string> = {};
 
-  constructor({ id, history, firstSeq, ...opts }: SessionOptions) {
+  constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
-    this.opts = { policy: "ask", maxSteps: 100, ...opts };
+    this.opts = {policy: 'ask', maxSteps: 100, ...opts};
     this.tools = opts.tools ?? builtinTools;
     this.seq = firstSeq ?? 0;
     if (history) this.messages.push(...history);
     this.checkpointed = this.messages.length;
     // Resuming a turn that never finished: its calls without results were cut off mid-run.
-    this.closeCalls(() => "interrupted");
+    this.closeCalls(() => 'interrupted');
   }
 
   get running(): boolean {
@@ -243,33 +287,39 @@ export class Session {
   /** Entry point for all client messages, regardless of transport. */
   async handle(raw: unknown): Promise<void> {
     const msg = ClientMsg.parse(raw);
+
     switch (msg.type) {
-      case "session.message":
+      case 'session.message':
         await this.runTurn(msg.text, msg.attachments ?? [], msg.intent);
+
         return;
-      case "approval.respond":
+      case 'approval.respond':
         this.approvals.get(msg.requestId)?.({
-          approved: msg.decision === "approve",
+          approved: msg.decision === 'approve',
           note: msg.note,
           revised: msg.revised,
         });
+
         this.approvals.delete(msg.requestId);
+
         return;
-      case "session.cancel":
+      case 'session.cancel':
         this.cancel();
+
         return;
     }
   }
 
   /** Runs one turn and resolves with how it ended. Aborting `signal` cancels it. */
   async run(text: string, signal?: AbortSignal): Promise<TurnResult> {
-    if (signal?.aborted) throw new Error("Cancelled before it started");
+    if (signal?.aborted) throw new Error('Cancelled before it started');
     const onAbort = () => this.cancel();
-    signal?.addEventListener("abort", onAbort, { once: true });
+    signal?.addEventListener('abort', onAbort, {once: true});
+
     try {
       return await this.runTurn(text, []);
     } finally {
-      signal?.removeEventListener("abort", onAbort);
+      signal?.removeEventListener('abort', onAbort);
     }
   }
 
@@ -299,9 +349,10 @@ export class Session {
       model: opts.model ?? this.opts.model,
       providerOptions: opts.providerOptions ?? this.opts.providerOptions,
       // A child on another model mustn't inherit this model's quirks.
-      modelHarness: opts.modelHarness ?? (opts.model ? undefined : this.opts.modelHarness),
+      modelHarness:
+        opts.modelHarness ?? (opts.model ? undefined : this.opts.modelHarness),
       sandbox: opts.sandbox ?? this.opts.sandbox,
-      policy: narrowerPolicy(opts.policy ?? "read-only", this.opts.policy),
+      policy: narrowerPolicy(opts.policy ?? 'read-only', this.opts.policy),
       maxSteps: opts.maxSteps,
       tools: opts.tools,
       role: opts.role,
@@ -321,46 +372,69 @@ export class Session {
    */
   steer(text: string, attachments: Attachment[] = []): boolean {
     if (!this.running) return false;
-    if (attachments.length && !this.opts.readAttachment) throw new Error("This session can't receive attachments");
-    this.steers.push({ text, attachments });
+    if (attachments.length && !this.opts.readAttachment)
+      throw new Error("This session can't receive attachments");
+    this.steers.push({text, attachments});
+
     return true;
   }
 
   cancel(): void {
     this.abort?.abort();
-    for (const resolve of this.approvals.values()) resolve({ approved: false, note: "Cancelled by user" });
+    for (const resolve of this.approvals.values())
+      resolve({approved: false, note: 'Cancelled by user'});
     this.approvals.clear();
   }
 
   private emit(event: CoreEventInput): void {
-    this.opts.onEvent({ ...event, sessionId: this.id, seq: this.seq++ } as CoreEvent);
+    this.opts.onEvent({
+      ...event,
+      sessionId: this.id,
+      seq: this.seq++,
+    } as CoreEvent);
   }
 
   private checkpoint(pending: readonly ToolResultPart[] = []): void {
     if (!this.opts.onCheckpoint) return;
     const at = this.checkpointed;
     this.checkpointed = this.messages.length;
-    this.opts.onCheckpoint({ at, messages: this.messages.slice(at), pending: [...pending] });
+    this.opts.onCheckpoint({
+      at,
+      messages: this.messages.slice(at),
+      pending: [...pending],
+    });
   }
 
   /** Answers the last reply's calls that have no result, so the history stays valid; the next checkpoint covers it. */
   private closeCalls(why: Parameters<typeof closeUnansweredCalls>[1]): void {
     const changed = closeUnansweredCalls(this.messages, why);
-    if (changed !== -1) this.checkpointed = Math.min(this.checkpointed, changed);
+    if (changed !== -1)
+      this.checkpointed = Math.min(this.checkpointed, changed);
   }
 
-  private async runTurn(text: string, attachments: Attachment[], intent?: MessageIntent): Promise<TurnResult> {
-    if (this.running) throw new Error("A turn is already running in this session");
+  private async runTurn(
+    text: string,
+    attachments: Attachment[],
+    intent?: MessageIntent,
+  ): Promise<TurnResult> {
+    if (this.running)
+      throw new Error('A turn is already running in this session');
     const read = this.opts.readAttachment;
-    if (attachments.length && !read) throw new Error("This session can't receive attachments");
+    if (attachments.length && !read)
+      throw new Error("This session can't receive attachments");
     const abort = new AbortController();
     this.abort = abort;
-    const usage: Usage = { inputTokens: 0, outputTokens: 0 };
+    const usage: Usage = {inputTokens: 0, outputTokens: 0};
     const startedAt = Date.now();
     const turnStart = this.messages.length;
     /** Results of the current step's calls, before they join the history as one tool message. */
     const pending: ToolResultPart[] = [];
-    const finish = async (status: TurnStatus, error?: string, withdrawn?: boolean): Promise<TurnResult> => {
+
+    const finish = async (
+      status: TurnStatus,
+      error?: string,
+      withdrawn?: boolean,
+    ): Promise<TurnResult> => {
       // Before the turn reports finishing, which can start the next one right away.
       await this.snapshotWorkspace();
       const result: TurnResult = {
@@ -368,51 +442,73 @@ export class Session {
         text: lastAssistantText(this.messages.slice(turnStart)),
         usage,
         durationMs: Date.now() - startedAt,
-        ...(error ? { error } : {}),
+        ...(error ? {error} : {}),
       };
+
       this.emit({
-        type: "turn.finished",
+        type: 'turn.finished',
         status,
-        ...(error ? { error } : {}),
+        ...(error ? {error} : {}),
         usage,
         durationMs: result.durationMs,
-        ...(withdrawn ? { withdrawn } : {}),
+        ...(withdrawn ? {withdrawn} : {}),
       });
+
       // A full window needs observations to continue from, however small the last measured call was.
-      if (status === "completed" || status === "context-full") this.observe(status === "context-full");
+      if (status === 'completed' || status === 'context-full')
+        this.observe(status === 'context-full');
+
       return result;
     };
 
     this.emit({
-      type: "turn.started",
+      type: 'turn.started',
       at: startedAt,
       text,
-      ...(attachments.length ? { attachments } : {}),
-      ...(intent ? { intent } : {}),
+      ...(attachments.length ? {attachments} : {}),
+      ...(intent ? {intent} : {}),
     });
+
     /** The seq after `turn.started`; still the next one while the agent hasn't said or done anything. */
     const quietSeq = this.seq;
 
     try {
-      const inputs = this.opts.modelInputs ?? { image: true, pdf: false };
-      const content = read ? await userContent(text, attachments, read, inputs) : text;
+      const inputs = this.opts.modelInputs ?? {image: true, pdf: false};
+      const content = read
+        ? await userContent(text, attachments, read, inputs)
+        : text;
+
       // Dated, so observations can say when things happened.
-      this.messages.push(withTime({ role: ROLE.user, content }, startedAt));
+      this.messages.push(withTime({role: ROLE.user, content}, startedAt));
       this.checkpoint();
+
       if (!this.systemPrompt || this.toolsStale) {
         this.toolsStale = false;
         this.unwatch?.();
         this.extra = await (this.opts.loadTools?.() ?? NO_PROVIDER);
         this.unwatch = this.extra.onChange?.(() => this.reloadTools());
-        this.tools = assembleTools(this.extra, this.opts.tools ?? builtinTools, Boolean(this.opts.loadTools));
+        this.tools = assembleTools(
+          this.extra,
+          this.opts.tools ?? builtinTools,
+          Boolean(this.opts.loadTools),
+        );
+
         // Always offered when memory is on, so the tool list doesn't change (and break the cache) on a resume.
-        if (this.memory) this.tools = { ...this.tools, read_history: this.historyTool };
-        this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
-          catalog: Boolean(this.opts.loadTools),
-        });
+        if (this.memory)
+          this.tools = {...this.tools, read_history: this.historyTool};
+        this.systemPrompt = buildSystemPrompt(
+          this.extra.sections,
+          this.opts.role,
+          {
+            catalog: Boolean(this.opts.loadTools),
+          },
+        );
       }
+
       const toolParts = toolSizes(this.tools);
-      this.toolChars = (toolParts.tools ?? 0) + (toolParts.skills ?? 0) + (toolParts.mcp ?? 0);
+      this.toolChars =
+        (toolParts.tools ?? 0) + (toolParts.skills ?? 0) + (toolParts.mcp ?? 0);
+
       // Over the window, continuing from observations is the one way to fit, whether or not the cache expired: they're
       // brought up to date first, so they cover everything before this message.
       const over = this.overLimit() > 0;
@@ -431,37 +527,51 @@ export class Session {
       for (let step = 0; step < this.opts.maxSteps; step++) {
         if (step > 0) await this.keepFitting(turnStart);
         const over = this.overLimit();
-        if (over > 0) return finish("context-full", this.contextFullMessage(over));
+        if (over > 0)
+          return finish('context-full', this.contextFullMessage(over));
         let calls: PendingCall[] = [];
         let answered = false;
         await chain(
           this.opts.middleware ?? [],
-          (m) => m.model,
-          { sessionId: this.id, step, usage: { ...usage }, signal: abort.signal },
+          m => m.model,
+          {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
           async () => {
-            ({ calls, answered } = await this.modelStep(abort.signal, usage, step));
+            ({calls, answered} = await this.modelStep(
+              abort.signal,
+              usage,
+              step,
+            ));
           },
         );
+
         this.checkpoint();
         // The SDK answered the model's invalid calls itself (e.g. malformed JSON): let the model see the errors and retry.
         if (calls.length === 0 && answered) continue;
+
         if (calls.length === 0) {
           // The user steered while the agent was giving its final reply: it answers that before finishing.
           if (await this.takeSteers()) continue;
-          return finish("completed");
+
+          return finish('completed');
         }
+
         await this.runTools(calls, abort.signal, usage, pending);
         const order = new Map(calls.map((c, i) => [c.toolCallId, i]));
-        pending.sort((a, b) => (order.get(a.toolCallId) ?? 0) - (order.get(b.toolCallId) ?? 0));
+        pending.sort(
+          (a, b) =>
+            (order.get(a.toolCallId) ?? 0) - (order.get(b.toolCallId) ?? 0),
+        );
+
         // Things the agent should know before its next call ride on this step's results, which keeps the history's
         // shape (a user message here would read as a new turn).
         const notes = [...this.contextNotes(), ...this.stepNotes(step)];
         if (notes.length) appendToResults(pending, renderNotes(notes));
-        this.messages.push({ role: ROLE.tool, content: pending.splice(0) });
+        this.messages.push({role: ROLE.tool, content: pending.splice(0)});
         this.checkpoint();
         await this.takeSteers();
       }
-      return finish("step-limit");
+
+      return finish('step-limit');
     } catch (err) {
       // Stopped before the agent said or did anything: take the turn back, so the user can edit and resend the message.
       // Messages the app wrote (e.g. continuing an interrupted turn) aren't the user's to edit, so those stay.
@@ -469,13 +579,22 @@ export class Session {
         this.messages.length = turnStart;
         this.checkpointed = Math.min(this.checkpointed, turnStart);
         this.checkpoint();
-        return finish("cancelled", undefined, true);
+
+        return finish('cancelled', undefined, true);
       }
+
       // Keep the results already in, and tell the model what happened to the rest.
-      if (pending.length) this.messages.push({ role: ROLE.tool, content: pending.splice(0) });
-      this.closeCalls(() => (abort.signal.aborted ? "cancelled" : "interrupted"));
+      if (pending.length)
+        this.messages.push({role: ROLE.tool, content: pending.splice(0)});
+      this.closeCalls(() =>
+        abort.signal.aborted ? 'cancelled' : 'interrupted',
+      );
+
       this.checkpoint();
-      return abort.signal.aborted ? finish("cancelled") : finish("failed", errorMessage(err));
+
+      return abort.signal.aborted
+        ? finish('cancelled')
+        : finish('failed', errorMessage(err));
     } finally {
       this.abort = undefined;
       this.steers.length = 0;
@@ -488,30 +607,50 @@ export class Session {
    * The message keeps what it told the model, so a session resumed later knows what's already been said. Returns the
    * context as it stands.
    */
-  private async addContext(index: number, fresh = false): Promise<ContextSection[]> {
+  private async addContext(
+    index: number,
+    fresh = false,
+  ): Promise<ContextSection[]> {
     // After a resume, the model no longer sees where it was first told, so it's told everything again.
-    const before = fresh ? undefined : announcedContext(this.messages.slice(0, index));
-    const notes = before ? [...(await this.workspaceNotes()), ...this.contextNotes()] : [];
+    const before = fresh
+      ? undefined
+      : announcedContext(this.messages.slice(0, index));
+
+    const notes = before
+      ? [...(await this.workspaceNotes()), ...this.contextNotes()]
+      : [];
+
     const sections = await buildContext(
       {
         sandbox: this.opts.sandbox,
         policy: this.opts.policy,
         sections: this.extra.sections,
-        namespaces: this.opts.loadTools ? (this.extra.deferred ?? []) : undefined,
+        namespaces: this.opts.loadTools
+          ? (this.extra.deferred ?? [])
+          : undefined,
       },
-      { snapshots: !before },
+      {snapshots: !before},
     );
-    const block = before ? renderReminder(before, sections, notes) : renderContext(sections);
+
+    const block = before
+      ? renderReminder(before, sections, notes)
+      : renderContext(sections);
+
     const message = this.messages[index];
     if (!block || message?.role !== ROLE.user) return sections;
     const content =
-      typeof message.content === "string" ? [{ type: PART.text, text: message.content }] : message.content;
+      typeof message.content === 'string'
+        ? [{type: PART.text, text: message.content}]
+        : message.content;
+
     this.messages[index] = withContextState(
-      { ...message, content: [{ type: PART.text, text: block }, ...content] },
+      {...message, content: [{type: PART.text, text: block}, ...content]},
       stateOf(sections),
     );
+
     this.checkpointed = Math.min(this.checkpointed, index);
     this.checkpoint();
+
     return sections;
   }
 
@@ -521,14 +660,19 @@ export class Session {
 
   private async snapshotWorkspace(): Promise<void> {
     if (!this.watching) return;
-    this.workspace = await workspaceState(this.opts.sandbox).catch(() => undefined);
+    this.workspace = await workspaceState(this.opts.sandbox).catch(
+      () => undefined,
+    );
   }
 
   /** What changed in the workspace since the last turn ended, while the agent wasn't working. */
   private async workspaceNotes(): Promise<string[]> {
     if (!this.watching || !this.workspace) return [];
     const now = await workspaceState(this.opts.sandbox).catch(() => undefined);
-    const note = now && describeChanges(this.workspace, now, this.opts.sandbox.mounts.length > 1);
+    const note =
+      now &&
+      describeChanges(this.workspace, now, this.opts.sandbox.mounts.length > 1);
+
     return note ? [note] : [];
   }
 
@@ -537,10 +681,11 @@ export class Session {
     const window = this.opts.contextWindow;
     if (!window || this.contextTokens <= 0) return [];
     const share = this.contextTokens / window;
-    const threshold = CONTEXT_WARNINGS.find((t) => share >= t);
+    const threshold = CONTEXT_WARNINGS.find(t => share >= t);
     if (threshold === undefined || threshold <= this.contextWarned) return [];
     this.contextWarned = threshold;
     const used = `${Math.round(share * 100)}% of the model's context window (${this.contextTokens} of ${window} tokens)`;
+
     return [
       threshold >= 0.95
         ? `The conversation now takes ${used} and is nearly full. Wrap up now: finish the step you're on, then report what's done and what remains, and suggest continuing in a new thread.`
@@ -556,24 +701,32 @@ export class Session {
   private overLimit(): number {
     const window = this.opts.contextWindow;
     if (!window) return 0;
+
     return this.nextRequestTokens() - window;
   }
 
   /** The next request's size in tokens, estimated as `overLimit` describes. */
   private nextRequestTokens(): number {
     return this.contextTokens > 0
-      ? this.contextTokens + tokens(textLength(this.messages.slice(this.measuredAt)))
-      : tokens((this.systemPrompt?.length ?? 0) + this.toolChars + textLength(modelView(this.messages)));
+      ? this.contextTokens +
+          tokens(textLength(this.messages.slice(this.measuredAt)))
+      : tokens(
+          (this.systemPrompt?.length ?? 0) +
+            this.toolChars +
+            textLength(modelView(this.messages)),
+        );
   }
 
   /** The next request's share of the context window; 0 without a window. */
   private windowShare(): number {
     const window = this.opts.contextWindow;
+
     return window ? this.nextRequestTokens() / window : 0;
   }
 
   private contextFullMessage(over: number): string {
     const window = this.opts.contextWindow ?? 0;
+
     return `The conversation no longer fits this thread's context window: the next request needs about ${window + over} tokens, and the window is ${window}.`;
   }
 
@@ -581,6 +734,7 @@ export class Session {
   private stepNotes(step: number): string[] {
     const left = this.opts.maxSteps - (step + 1);
     if (this.opts.maxSteps < 10 || left !== STEPS_WARNING) return [];
+
     return [
       `Only ${left} model calls are left in this turn. Wrap up: finish what you're doing and report what's done and what remains, so the user can continue.`,
     ];
@@ -590,20 +744,32 @@ export class Session {
   private async takeSteers(): Promise<boolean> {
     if (this.steers.length === 0) return false;
     const read = this.opts.readAttachment;
-    const inputs = this.opts.modelInputs ?? { image: true, pdf: false };
+    const inputs = this.opts.modelInputs ?? {image: true, pdf: false};
+
     while (this.steers.length) {
-      const { text, attachments } = this.steers[0]!;
-      const content = read ? await userContent(text, attachments, read, inputs) : text;
+      const {text, attachments} = this.steers[0]!;
+      const content = read
+        ? await userContent(text, attachments, read, inputs)
+        : text;
+
       this.steers.shift();
       this.emit({
-        type: "turn.steered",
+        type: 'turn.steered',
         at: Date.now(),
         text,
-        ...(attachments.length ? { attachments } : {}),
+        ...(attachments.length ? {attachments} : {}),
       });
-      this.messages.push(withTime({ role: ROLE.user, content, providerOptions: STEERED }, Date.now()));
+
+      this.messages.push(
+        withTime(
+          {role: ROLE.user, content, providerOptions: STEERED},
+          Date.now(),
+        ),
+      );
     }
+
     this.checkpoint();
+
     return true;
   }
 
@@ -618,16 +784,23 @@ export class Session {
     const own = {
       model: this.opts.model,
       providerOptions: this.opts.providerOptions,
-      ...(this.opts.contextWindow && { contextWindow: this.opts.contextWindow }),
+      ...(this.opts.contextWindow && {contextWindow: this.opts.contextWindow}),
     };
-    const policy = this.harness.memory({ ...MEMORY_DEFAULTS }, { contextWindow: this.opts.contextWindow });
-    return { ...policy, model: own, ...(opt === true ? {} : opt) };
+
+    const policy = this.harness.memory(
+      {...MEMORY_DEFAULTS},
+      {contextWindow: this.opts.contextWindow},
+    );
+
+    return {...policy, model: own, ...(opt === true ? {} : opt)};
   }
 
   /** The conversation before `upTo` as it's sent now, in tokens, roughly. */
   private sentTokens(upTo: number): number {
     return tokens(
-      (this.systemPrompt?.length ?? 0) + this.toolChars + textLength(modelView(this.messages.slice(0, upTo))),
+      (this.systemPrompt?.length ?? 0) +
+        this.toolChars +
+        textLength(modelView(this.messages.slice(0, upTo))),
     );
   }
 
@@ -637,6 +810,7 @@ export class Session {
    */
   private worthResuming(sent: number, memory: MemorySettings): boolean {
     const window = this.opts.contextWindow;
+
     return !window || sent >= window * memory.observeAtShare;
   }
 
@@ -645,7 +819,11 @@ export class Session {
    * Observer and Reflector must be able to read what they're given. Undefined when neither is known.
    */
   private memoryWindow(memory: MemorySettings): number | undefined {
-    const windows = [this.opts.contextWindow, memory.model.contextWindow].filter((w): w is number => Boolean(w));
+    const windows = [
+      this.opts.contextWindow,
+      memory.model.contextWindow,
+    ].filter((w): w is number => Boolean(w));
+
     return windows.length ? Math.min(...windows) : undefined;
   }
 
@@ -659,24 +837,34 @@ export class Session {
       sessionId: this.id,
       cacheKey: this.opts.cacheKey ?? this.id,
       step,
-      ...(this.opts.contextWindow ? { contextWindow: this.opts.contextWindow } : {}),
-      ...(this.lastCallAt !== undefined ? { idleMs: Date.now() - this.lastCallAt } : {}),
+      ...(this.opts.contextWindow
+        ? {contextWindow: this.opts.contextWindow}
+        : {}),
+      ...(this.lastCallAt !== undefined
+        ? {idleMs: Date.now() - this.lastCallAt}
+        : {}),
     };
+
     const view = modelView(this.messages);
     const messages = this.opts.readAttachment
       ? await resolveAttachments([...view], this.opts.readAttachment)
       : [...view];
-    const { tools, names } = harness.tools(modelToolSet(this.tools), call);
+
+    const {tools, names} = harness.tools(modelToolSet(this.tools), call);
     this.modelNames = names;
     const system = harness.systemMessage(
-      { role: ROLE.system, content: harness.system(this.systemPrompt ?? "", call) },
+      {
+        role: ROLE.system,
+        content: harness.system(this.systemPrompt ?? '', call),
+      },
       call,
     );
+
     return {
       names,
       params: {
         model: this.opts.model,
-        providerOptions: harness.request({ ...this.opts.providerOptions }, call),
+        providerOptions: harness.request({...this.opts.providerOptions}, call),
         system,
         // A string cut mid-character anywhere in the history would fail every request from then on.
         messages: wellFormedDeep(harness.messages(messages, call)),
@@ -695,36 +883,62 @@ export class Session {
     if (!memory) return false;
     let found = latestObservation(this.messages.slice(0, turnStart));
     if (!found) return false;
-    const idleMs = Date.now() - Math.max(this.lastCallAt ?? 0, found.observation.at);
+    const idleMs =
+      Date.now() - Math.max(this.lastCallAt ?? 0, found.observation.at);
+
     // Written while the thread ran on another model, and no call on this one yet: nothing of it is cached here.
-    const { cacheModel } = found.observation;
-    const switched = this.lastCallAt === undefined && Boolean(cacheModel) && cacheModel !== this.opts.modelId;
+    const {cacheModel} = found.observation;
+    const switched =
+      this.lastCallAt === undefined &&
+      Boolean(cacheModel) &&
+      cacheModel !== this.opts.modelId;
+
     if (idleMs <= memory.cacheTtlMs && !overLimit && !switched) return false;
     // The whole conversation as it's sent now; a small one costs little to cache again, and observations would lose
     // detail for nothing.
     const tokensBefore = this.sentTokens(turnStart);
     if (!overLimit && !this.worthResuming(tokensBefore, memory)) return false;
+
     // An observation still being written covers more; resuming from the one before would leave it unused.
     if (this.observing) {
       await this.observing;
       found = latestObservation(this.messages.slice(0, turnStart)) ?? found;
     }
+
     const from = resumeFrom(this.messages, found.observation.covers);
     if (from === undefined) return false;
-    const changed = await changedFiles(this.opts.sandbox, found.observation.files).catch(() => []);
-    this.messages[turnStart] = withResume(this.messages[turnStart]!, { from, observation: found.index, changed });
+    const changed = await changedFiles(
+      this.opts.sandbox,
+      found.observation.files,
+    ).catch(() => []);
+
+    this.messages[turnStart] = withResume(this.messages[turnStart]!, {
+      from,
+      observation: found.index,
+      changed,
+    });
+
     this.checkpointed = Math.min(this.checkpointed, turnStart);
     this.checkpoint();
-    this.opts.onMemory?.({ type: MEMORY_EVENT.resumed, from, observation: found.index, idleMs, changed });
+    this.opts.onMemory?.({
+      type: MEMORY_EVENT.resumed,
+      from,
+      observation: found.index,
+      idleMs,
+      changed,
+    });
+
     this.emit({
-      type: "memory.updated",
-      phase: "resumed",
-      ...(overLimit && { reason: "limit" as const }),
+      type: 'memory.updated',
+      phase: 'resumed',
+      ...(overLimit && {reason: 'limit' as const}),
       tokensBefore: this.contextTokens > 0 ? this.contextTokens : tokensBefore,
       tokensAfter: found.observation.tokens,
     });
+
     // The request is smaller now; until the next call measures it, it's estimated whole.
     this.contextTokens = 0;
+
     return true;
   }
 
@@ -737,27 +951,44 @@ export class Session {
     if (!memory || this.observing) return;
     // Observations are of use once a resume may start from them, so not before the thread is big enough for one; that
     // takes knowing the window.
-    if (!force && (!this.opts.contextWindow || !this.worthResuming(this.sentTokens(covers), memory))) return;
+    if (
+      !force &&
+      (!this.opts.contextWindow ||
+        !this.worthResuming(this.sentTokens(covers), memory))
+    )
+      return;
     const previous = latestObservation(this.messages)?.observation;
     if (previous?.covers === covers) return;
     // After the first observation, wait until enough has happened since to be worth writing up, as a share of the
     // smaller window: the Observer must be able to read it.
     const window = this.memoryWindow(memory);
+
     if (!force && previous && window) {
-      const fresh = tokens(textLength(this.messages.slice(previous.covers, covers)));
+      const fresh = tokens(
+        textLength(this.messages.slice(previous.covers, covers)),
+      );
+
       if (fresh < window * memory.observeNewShare) return;
     }
-    this.emit({ type: "memory.updated", phase: "observing" });
+
+    this.emit({type: 'memory.updated', phase: 'observing'});
     // After a turn, a backlog too big for a few Observer calls is caught up over the next turns; when the turn needs
     // the room, all of it at once.
-    this.observing = this.writeObservation(memory, covers, force ? undefined : MAX_OBSERVER_BATCHES)
-      .then((written) => {
+    this.observing = this.writeObservation(
+      memory,
+      covers,
+      force ? undefined : MAX_OBSERVER_BATCHES,
+    )
+      .then(written => {
         // The turn it would cover was taken back meanwhile.
-        if (!written) this.emit({ type: "memory.updated", phase: "failed" });
+        if (!written) this.emit({type: 'memory.updated', phase: 'failed'});
       })
-      .catch((err) => {
-        this.emit({ type: "memory.updated", phase: "failed" });
-        this.opts.onMemory?.({ type: MEMORY_EVENT.failed, error: errorMessage(err) });
+      .catch(err => {
+        this.emit({type: 'memory.updated', phase: 'failed'});
+        this.opts.onMemory?.({
+          type: MEMORY_EVENT.failed,
+          error: errorMessage(err),
+        });
       })
       .finally(() => {
         this.observing = undefined;
@@ -773,11 +1004,14 @@ export class Session {
     const memory = this.memory;
     if (!memory || !this.opts.contextWindow) return;
     await this.continueMidTurn(turnStart);
-    const tooFull = () => this.windowShare() >= memory.waitAtShare || this.overLimit() > 0;
+    const tooFull = () =>
+      this.windowShare() >= memory.waitAtShare || this.overLimit() > 0;
+
     if (tooFull() && this.observing) {
       await this.observing;
       await this.continueMidTurn(turnStart);
     }
+
     if (tooFull()) {
       this.observe(true);
       await this.observing;
@@ -794,39 +1028,69 @@ export class Session {
   private async continueMidTurn(turnStart: number): Promise<boolean> {
     const found = latestObservation(this.messages);
     if (!found) return false;
-    const { covers } = found.observation;
+    const {covers} = found.observation;
     const carrier = this.messages[covers - 1];
-    if (covers <= turnStart || carrier?.role !== ROLE.tool || found.index !== covers - 1) return false;
+    if (
+      covers <= turnStart ||
+      carrier?.role !== ROLE.tool ||
+      found.index !== covers - 1
+    )
+      return false;
     if ((latestResume(this.messages)?.from ?? 0) >= covers) return false;
     const tokensBefore = this.nextRequestTokens();
-    const changed = await changedFiles(this.opts.sandbox, found.observation.files).catch(() => []);
-    this.messages[covers - 1] = withResume(carrier, { from: covers, observation: found.index, changed });
+    const changed = await changedFiles(
+      this.opts.sandbox,
+      found.observation.files,
+    ).catch(() => []);
+
+    this.messages[covers - 1] = withResume(carrier, {
+      from: covers,
+      observation: found.index,
+      changed,
+    });
+
     this.checkpointed = Math.min(this.checkpointed, covers - 1);
     this.checkpoint();
     // The request is smaller now; until the next call measures it, it's estimated whole.
     this.contextTokens = 0;
-    this.opts.onMemory?.({ type: MEMORY_EVENT.resumed, from: covers, observation: found.index, idleMs: 0, changed });
+    this.opts.onMemory?.({
+      type: MEMORY_EVENT.resumed,
+      from: covers,
+      observation: found.index,
+      idleMs: 0,
+      changed,
+    });
+
     this.emit({
-      type: "memory.updated",
-      phase: "resumed",
-      reason: "limit",
+      type: 'memory.updated',
+      phase: 'resumed',
+      reason: 'limit',
       midTurn: true,
       tokensBefore,
       tokensAfter: this.nextRequestTokens(),
     });
+
     return true;
   }
 
   /** Waits for observations of everything before `turnStart`, writing them if no observation covers it yet. */
   private async condense(turnStart: number): Promise<void> {
     await this.observing;
-    if (latestObservation(this.messages.slice(0, turnStart))?.observation.covers === turnStart) return;
+    if (
+      latestObservation(this.messages.slice(0, turnStart))?.observation
+        .covers === turnStart
+    )
+      return;
     this.observe(true, turnStart);
     await this.observing;
   }
 
   /** Writes the observation of the first `covers` messages; false when there was nothing left to write it on. */
-  private async writeObservation(memory: MemorySettings, upTo: number, maxBatches?: number): Promise<boolean> {
+  private async writeObservation(
+    memory: MemorySettings,
+    upTo: number,
+    maxBatches?: number,
+  ): Promise<boolean> {
     if (!this.messages[upTo - 1]) return false;
     const before = this.messages.slice(0, upTo);
     // The turn's last call, which the cache's age counts from; the Observer's own calls don't refresh it.
@@ -838,17 +1102,23 @@ export class Session {
       memory: memory.model,
       previous,
       messages: before.slice(start),
-      ...(window && { reflectAboveTokens: Math.floor(window * memory.reflectAtShare) }),
-      ...(maxBatches !== undefined && { maxBatches }),
+      ...(window && {
+        reflectAboveTokens: Math.floor(window * memory.reflectAtShare),
+      }),
+      ...(maxBatches !== undefined && {maxBatches}),
       signal: AbortSignal.timeout(300_000),
     });
+
     const covers = start + result.count;
     const last = before[covers - 1]!;
-    const touched = touchedFiles(this.messages.slice(0, covers), (name) => this.toolByModelName(name));
+    const touched = touchedFiles(this.messages.slice(0, covers), name =>
+      this.toolByModelName(name),
+    );
+
     const files = await hashFiles(this.opts.sandbox, touched);
     // The turn it covers was taken back meanwhile.
     if (this.messages[covers - 1] !== last) return false;
-    const { reflected, usage, count: _, ...memoryState } = result;
+    const {reflected, usage, count: _, ...memoryState} = result;
     const model = memory.model.id;
     const cacheModel = this.opts.modelId;
     this.messages[covers - 1] = withObservation(last, {
@@ -858,22 +1128,31 @@ export class Session {
       files,
       reflected,
       usage,
-      ...(model && { model }),
-      ...(cacheModel && { cacheModel }),
+      ...(model && {model}),
+      ...(cacheModel && {cacheModel}),
     });
+
     this.checkpointed = Math.min(this.checkpointed, covers - 1);
     // A running turn's next checkpoint covers it, with that turn's pending results.
     if (!this.running) this.checkpoint();
     this.emit({
-      type: "memory.updated",
-      phase: "observed",
+      type: 'memory.updated',
+      phase: 'observed',
       reflected,
       tokensBefore: previous?.tokens ?? 0,
       tokensAfter: memoryState.tokens,
       step: usage,
-      ...(model && { model }),
+      ...(model && {model}),
     });
-    this.opts.onMemory?.({ type: MEMORY_EVENT.observed, covers, tokens: memoryState.tokens, reflected, usage });
+
+    this.opts.onMemory?.({
+      type: MEMORY_EVENT.observed,
+      covers,
+      tokens: memoryState.tokens,
+      reflected,
+      usage,
+    });
+
     return true;
   }
 
@@ -882,55 +1161,69 @@ export class Session {
     signal: AbortSignal,
     usage: Usage,
     step: number,
-  ): Promise<{ calls: PendingCall[]; answered: boolean }> {
-    const { params, names } = await this.request(step);
-    const result = streamText({ ...params, abortSignal: signal });
+  ): Promise<{calls: PendingCall[]; answered: boolean}> {
+    const {params, names} = await this.request(step);
+    const result = streamText({...params, abortSignal: signal});
 
     const calls: PendingCall[] = [];
     let streamError: unknown;
+
     for await (const part of result.fullStream) {
       switch (part.type) {
-        case "text-delta":
-          this.emit({ type: "assistant.delta", text: part.text });
+        case 'text-delta':
+          this.emit({type: 'assistant.delta', text: part.text});
           break;
         case PART.toolCall:
           calls.push({
             toolCallId: part.toolCallId,
             toolName: names[part.toolName] ?? part.toolName,
-            ...(names[part.toolName] ? { modelToolName: part.toolName } : {}),
+            ...(names[part.toolName] ? {modelToolName: part.toolName} : {}),
             input: part.input,
             error: part.invalid ? errorMessage(part.error) : undefined,
           });
+
           break;
-        case "finish": {
+
+        case 'finish': {
           const input = part.totalUsage.inputTokens ?? 0;
           const output = part.totalUsage.outputTokens ?? 0;
           usage.inputTokens += input;
           usage.outputTokens += output;
           this.lastCallAt = Date.now();
+
           // Each call resends the whole conversation, so this call's input plus its reply is the context size.
           if (input > 0) {
             this.contextTokens = input + output;
             this.emit({
-              type: "context.updated",
+              type: 'context.updated',
               contextTokens: input + output,
-              breakdown: contextBreakdown(this.promptSizes ?? { system: 0, rules: 0 }, this.messages, input, output),
+              breakdown: contextBreakdown(
+                this.promptSizes ?? {system: 0, rules: 0},
+                this.messages,
+                input,
+                output,
+              ),
               step: {
                 inputTokens: input,
                 outputTokens: output,
-                cacheReadTokens: part.totalUsage.inputTokenDetails?.cacheReadTokens ?? 0,
-                cacheWriteTokens: part.totalUsage.inputTokenDetails?.cacheWriteTokens ?? 0,
+                cacheReadTokens:
+                  part.totalUsage.inputTokenDetails?.cacheReadTokens ?? 0,
+                cacheWriteTokens:
+                  part.totalUsage.inputTokenDetails?.cacheWriteTokens ?? 0,
               },
             });
           }
+
           break;
         }
-        case "error":
+
+        case 'error':
           streamError ??= part.error;
           break;
       }
     }
-    if (signal.aborted) throw new Error("aborted");
+
+    if (signal.aborted) throw new Error('aborted');
     if (streamError) throw streamError;
 
     const responseMessages = await result.responseMessages;
@@ -939,11 +1232,19 @@ export class Session {
 
     // The SDK already answers some invalid calls itself; don't answer those twice.
     const answered = new Set(
-      responseMessages.flatMap((m) =>
-        m.role === ROLE.tool ? m.content.flatMap((p) => (p.type === PART.toolResult ? [p.toolCallId] : [])) : [],
+      responseMessages.flatMap(m =>
+        m.role === ROLE.tool
+          ? m.content.flatMap(p =>
+              p.type === PART.toolResult ? [p.toolCallId] : [],
+            )
+          : [],
       ),
     );
-    return { calls: calls.filter((c) => !answered.has(c.toolCallId)), answered: answered.size > 0 };
+
+    return {
+      calls: calls.filter(c => !answered.has(c.toolCallId)),
+      answered: answered.size > 0,
+    };
   }
 
   /**
@@ -961,17 +1262,29 @@ export class Session {
       pending.push(result);
       this.checkpoint(pending);
     };
+
     let i = 0;
+
     while (i < calls.length) {
       let end = i;
-      while (end < calls.length && end - i < MAX_PARALLEL_CALLS && this.concurrent(calls[end]!)) end++;
+      while (
+        end < calls.length &&
+        end - i < MAX_PARALLEL_CALLS &&
+        this.concurrent(calls[end]!)
+      )
+        end++;
+
       if (end === i) {
         await runOne(calls[i]!);
         i++;
         continue;
       }
+
       const settled = await Promise.allSettled(calls.slice(i, end).map(runOne));
-      const failed = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
+      const failed = settled.find(
+        (s): s is PromiseRejectedResult => s.status === 'rejected',
+      );
+
       if (failed) throw failed.reason;
       i = end;
     }
@@ -980,34 +1293,56 @@ export class Session {
   /** A tool by the name the model called it by, which the history keeps. */
   private toolByModelName(name: string): Tool | undefined {
     const own = this.modelNames[name] ?? name;
+
     return Object.hasOwn(this.tools, own) ? this.tools[own] : undefined;
   }
 
   private concurrent(call: PendingCall): boolean {
-    const def = Object.hasOwn(this.tools, call.toolName) ? this.tools[call.toolName] : undefined;
+    const def = Object.hasOwn(this.tools, call.toolName)
+      ? this.tools[call.toolName]
+      : undefined;
+
     return Boolean(def?.concurrent && !call.error);
   }
 
-  private async runTool(call: PendingCall, signal: AbortSignal, usage: Usage): Promise<ToolResultPart> {
-    const { toolCallId, toolName } = call;
-    const reply = (output: ToolResultPart["output"]): ToolResultPart => ({
+  private async runTool(
+    call: PendingCall,
+    signal: AbortSignal,
+    usage: Usage,
+  ): Promise<ToolResultPart> {
+    const {toolCallId, toolName} = call;
+    const reply = (output: ToolResultPart['output']): ToolResultPart => ({
       type: PART.toolResult,
       toolCallId,
       // History keeps the model's name, so its calls and results match on the next request.
       toolName: call.modelToolName ?? toolName,
       output,
     });
+
     const finish = (r: ToolResult) => {
       const output =
-        r.output.length > MAX_EVENT_OUTPUT ? `${r.output.slice(0, MAX_EVENT_OUTPUT)}\n[truncated]` : r.output;
-      this.emit({ type: "tool.finished", callId: toolCallId, ok: r.ok, summary: r.summary, output });
-      return reply({ type: OUTPUT.text, value: r.output });
+        r.output.length > MAX_EVENT_OUTPUT
+          ? `${r.output.slice(0, MAX_EVENT_OUTPUT)}\n[truncated]`
+          : r.output;
+
+      this.emit({
+        type: 'tool.finished',
+        callId: toolCallId,
+        ok: r.ok,
+        summary: r.summary,
+        output,
+      });
+
+      return reply({type: OUTPUT.text, value: r.output});
     };
 
-    const def = Object.hasOwn(this.tools, toolName) ? this.tools[toolName] : undefined;
+    const def = Object.hasOwn(this.tools, toolName)
+      ? this.tools[toolName]
+      : undefined;
+
     const shown = call.error ? undefined : def?.display?.(call.input);
     this.emit({
-      type: "tool.started",
+      type: 'tool.started',
       callId: toolCallId,
       tool: shown?.tool ?? toolName,
       input: shown ? shown.input : call.input,
@@ -1017,57 +1352,91 @@ export class Session {
     if (call.error) return finish(failure(`Invalid arguments: ${call.error}`));
 
     const parsed = def.parse(call.input);
-    if (!parsed.ok) return finish(failure(`Invalid arguments: ${parsed.error}`));
-    const { input } = parsed;
+    if (!parsed.ok)
+      return finish(failure(`Invalid arguments: ${parsed.error}`));
+    const {input} = parsed;
 
     const ctx: ToolContext = {
       sandbox: this.opts.sandbox,
       policy: this.opts.policy,
       signal,
       callId: toolCallId,
-      onOutput: (chunk) => this.emit({ type: "tool.output", callId: toolCallId, chunk }),
-      spawn: (child) => this.spawn(child),
-      onAgent: (event) => {
+      onOutput: chunk =>
+        this.emit({type: 'tool.output', callId: toolCallId, chunk}),
+      spawn: child => this.spawn(child),
+      onAgent: event => {
         // A subagent's tokens are part of what this turn cost.
-        if (event.type === "agent.step") {
+        if (event.type === 'agent.step') {
           usage.inputTokens += event.step.inputTokens;
           usage.outputTokens += event.step.outputTokens;
         }
-        this.emit({ ...event, callId: toolCallId });
+
+        this.emit({...event, callId: toolCallId});
       },
     };
 
     const middleware = this.opts.middleware ?? [];
-    const info: ToolCallInfo = { sessionId: this.id, callId: toolCallId, toolName, input, signal };
+    const info: ToolCallInfo = {
+      sessionId: this.id,
+      callId: toolCallId,
+      toolName,
+      input,
+      signal,
+    };
+
     try {
       const own = def.approval ? await def.approval(input, ctx) : null;
-      const gate = middleware.length ? await applyGates(middleware, info, own) : own;
-      if (gate?.decision === "deny") {
-        this.emit({ type: "tool.finished", callId: toolCallId, ok: false, summary: "Blocked by read-only policy" });
+      const gate = middleware.length
+        ? await applyGates(middleware, info, own)
+        : own;
+
+      if (gate?.decision === 'deny') {
+        this.emit({
+          type: 'tool.finished',
+          callId: toolCallId,
+          ok: false,
+          summary: 'Blocked by read-only policy',
+        });
+
         return reply({
           type: OUTPUT.executionDenied,
           reason: `The "${this.opts.policy}" approval policy does not allow this action.`,
         });
       }
-      if (gate?.decision === "ask") {
+
+      if (gate?.decision === 'ask') {
         const decision = await this.requestApproval(gate, toolCallId);
+
         if (!decision.approved) {
-          this.emit({ type: "tool.finished", callId: toolCallId, ok: false, summary: "Rejected by user" });
-          const note = decision.note ? ` User's note: ${decision.note}` : "";
-          return reply({ type: OUTPUT.executionDenied, reason: `The user rejected this action.${note}` });
+          this.emit({
+            type: 'tool.finished',
+            callId: toolCallId,
+            ok: false,
+            summary: 'Rejected by user',
+          });
+
+          const note = decision.note ? ` User's note: ${decision.note}` : '';
+
+          return reply({
+            type: OUTPUT.executionDenied,
+            reason: `The user rejected this action.${note}`,
+          });
         }
+
         ctx.approved = decision.action;
       }
+
       return finish(
         await chain(
           middleware,
-          (m) => m.tool,
+          m => m.tool,
           info,
           () => def.run(input, ctx),
         ),
       );
     } catch (err) {
       if (signal.aborted) throw err;
+
       return finish(failure(errorMessage(err)));
     }
   }
@@ -1076,28 +1445,51 @@ export class Session {
   private requestApproval(
     gate: Gate,
     callId: string,
-  ): Promise<{ approved: false; note?: string } | { approved: true; action: PendingAction }> {
+  ): Promise<
+    {approved: false; note?: string} | {approved: true; action: PendingAction}
+  > {
     const requestId = randomUUID();
-    return new Promise((resolve) => {
-      this.approvals.set(requestId, ({ approved, note, revised }) => {
+
+    return new Promise(resolve => {
+      this.approvals.set(requestId, ({approved, note, revised}) => {
         if (!approved) {
-          this.emit({ type: "approval.resolved", requestId, approved });
-          return resolve({ approved, note });
+          this.emit({type: 'approval.resolved', requestId, approved});
+
+          return resolve({approved, note});
         }
+
         let action = gate.action;
+
         if (revised && gate.revise) {
           try {
             action = gate.revise(revised);
           } catch (err) {
-            this.emit({ type: "approval.resolved", requestId, approved: false });
-            return resolve({ approved: false, note: `The changed request was invalid: ${errorMessage(err)}` });
+            this.emit({type: 'approval.resolved', requestId, approved: false});
+
+            return resolve({
+              approved: false,
+              note: `The changed request was invalid: ${errorMessage(err)}`,
+            });
           }
         }
+
         const changed = action !== gate.action;
-        this.emit({ type: "approval.resolved", requestId, approved, ...(changed ? { action } : {}) });
-        resolve({ approved, action });
+        this.emit({
+          type: 'approval.resolved',
+          requestId,
+          approved,
+          ...(changed ? {action} : {}),
+        });
+
+        resolve({approved, action});
       });
-      this.emit({ type: "approval.request", requestId, callId, action: gate.action });
+
+      this.emit({
+        type: 'approval.request',
+        requestId,
+        callId,
+        action: gate.action,
+      });
     });
   }
 }
@@ -1112,6 +1504,7 @@ const CONTEXT_WARNINGS = [0.95, 0.8];
 function tokens(chars: number): number {
   return Math.ceil(chars / 3.5);
 }
+
 /** Model calls left in a turn when the agent is told to wrap up. */
 const STEPS_WARNING = 5;
 
@@ -1120,24 +1513,35 @@ function appendToResults(results: ToolResultPart[], text: string): void {
   for (let i = results.length - 1; i >= 0; i--) {
     const part = results[i]!;
     const out = part.output;
+
     if (out.type === OUTPUT.text) {
-      results[i] = { ...part, output: { ...out, value: `${out.value}\n\n${text}` } };
+      results[i] = {
+        ...part,
+        output: {...out, value: `${out.value}\n\n${text}`},
+      };
+
       return;
     }
+
     if (out.type === OUTPUT.executionDenied) {
-      results[i] = { ...part, output: { ...out, reason: `${out.reason ?? ""}\n\n${text}` } };
+      results[i] = {
+        ...part,
+        output: {...out, reason: `${out.reason ?? ''}\n\n${text}`},
+      };
+
       return;
     }
   }
 }
 
 function failure(message: string): ToolResult {
-  return { ok: false, output: `Error: ${message}`, summary: message };
+  return {ok: false, output: `Error: ${message}`, summary: message};
 }
 
 function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
-  return typeof err === "string" ? err : JSON.stringify(err);
+
+  return typeof err === 'string' ? err : JSON.stringify(err);
 }
 
 /**

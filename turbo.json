@@ -19,13 +19,13 @@
   "boundaries": {
     "tags": {
       "protocol": {
-        "dependencies": { "deny": ["sandbox", "runtime", "app"] }
+        "dependencies": {"deny": ["sandbox", "runtime", "app"]}
       },
       "sandbox": {
-        "dependencies": { "deny": ["runtime", "app"] }
+        "dependencies": {"deny": ["runtime", "app"]}
       },
       "runtime": {
-        "dependencies": { "deny": ["app"] }
+        "dependencies": {"deny": ["app"]}
       }
     }
   }

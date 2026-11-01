@@ -1,3 +1,3 @@
-export { type ArtifactTabItem, TabStrip } from "./tab-strip";
-export { ToolView } from "./tool-view";
-export { type Place, usePlaceTabs } from "./use-place-tabs";
+export {TabStrip} from './tab-strip';
+export {ToolView} from './tool-view';
+export {usePlaceTabs} from './use-place-tabs';

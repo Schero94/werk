@@ -1,6 +1,6 @@
-import type { PromptSection } from "../context/system-prompt.ts";
-import type { Tools } from "../tools/registry.ts";
-import { catalogTools, type ToolNamespace } from "../tools/tool-catalog.ts";
+import type {PromptSection} from '../context/system-prompt.ts';
+import type {Tools} from '../tools/registry.ts';
+import {catalogTools, type ToolNamespace} from '../tools/tool-catalog.ts';
 
 /**
  * A source of tools for a session: built-ins, subagents, skills, an MCP server set, the host's own tools. The engine
@@ -25,43 +25,50 @@ export interface ToolProvider {
 /** @deprecated Use `ToolProvider`. */
 export type ExtraTools = ToolProvider;
 
-export const NO_PROVIDER: ToolProvider = { tools: {} };
+export const NO_PROVIDER: ToolProvider = {tools: {}};
 
 /** Two providers offered a tool with the same name; the model could only reach one of them. */
 export class ToolNameClash extends Error {
   constructor(readonly names: string[]) {
-    super(`More than one tool source offers ${names.map((n) => `"${n}"`).join(", ")}`);
-    this.name = "ToolNameClash";
+    super(
+      `More than one tool source offers ${names.map(n => `"${n}"`).join(', ')}`,
+    );
+
+    this.name = 'ToolNameClash';
   }
 }
 
 function clashes(sets: readonly Tools[]): string[] {
   const seen = new Set<string>();
   const dupes = new Set<string>();
+
   for (const set of sets) {
     for (const name of Object.keys(set)) {
       if (seen.has(name)) dupes.add(name);
       seen.add(name);
     }
   }
+
   return [...dupes];
 }
 
 /** Several providers as one. Throws `ToolNameClash` when two offer the same tool. */
 export function mergeProviders(...parts: ToolProvider[]): ToolProvider {
-  const dupes = clashes(parts.map((p) => p.tools));
+  const dupes = clashes(parts.map(p => p.tools));
   if (dupes.length) throw new ToolNameClash(dupes);
-  const sections = parts.flatMap((p) => p.sections ?? []);
-  const deferred = parts.flatMap((p) => p.deferred ?? []);
-  const watchers = parts.flatMap((p) => (p.onChange ? [p.onChange] : []));
+  const sections = parts.flatMap(p => p.sections ?? []);
+  const deferred = parts.flatMap(p => p.deferred ?? []);
+  const watchers = parts.flatMap(p => (p.onChange ? [p.onChange] : []));
+
   return {
-    tools: Object.assign({}, ...parts.map((p) => p.tools)),
-    ...(deferred.length ? { deferred } : {}),
-    ...(sections.length ? { sections } : {}),
+    tools: Object.assign({}, ...parts.map(p => p.tools)),
+    ...(deferred.length ? {deferred} : {}),
+    ...(sections.length ? {sections} : {}),
     ...(watchers.length
       ? {
           onChange: (changed: () => void) => {
-            const stops = watchers.map((w) => w(changed));
+            const stops = watchers.map(w => w(changed));
+
             return () => {
               for (const stop of stops) stop();
             };
@@ -71,18 +78,20 @@ export function mergeProviders(...parts: ToolProvider[]): ToolProvider {
   };
 }
 
-/** @deprecated Use `mergeProviders`. */
-export const mergeExtraTools = mergeProviders;
-
 /**
  * The tools a session offers with every request: the providers', the catalog's two when the session has a catalog
  * (always, so the list doesn't change with what's deferred), and the built-ins. Throws `ToolNameClash` on a name
  * offered twice rather than letting one silently hide the other.
  */
-export function assembleTools(provider: ToolProvider, builtins: Tools, withCatalog: boolean): Tools {
+export function assembleTools(
+  provider: ToolProvider,
+  builtins: Tools,
+  withCatalog: boolean,
+): Tools {
   const catalog = withCatalog ? catalogTools(provider.deferred ?? []) : {};
   const sets = [provider.tools, catalog, builtins];
   const dupes = clashes(sets);
   if (dupes.length) throw new ToolNameClash(dupes);
+
   return Object.assign({}, ...sets);
 }

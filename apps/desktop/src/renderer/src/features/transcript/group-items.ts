@@ -1,20 +1,27 @@
-import type { StepUsage } from "@rokura/protocol";
-import { APP_TOOLS, FIND_TOOLS, LOAD_SKILL, parseMcpToolName, SPAWN_AGENT } from "@rokura/protocol";
-import { ARTIFACT_TOOLS } from "../../../../shared/artifacts";
-// Relative, not @shared: the main process's tests load this file without the renderer's path aliases.
-import { SHOW_CANVAS } from "../../../../shared/canvas";
-import { SHOW_PREVIEW } from "../../../../shared/preview";
-import type { Item } from "./transcript-reducer";
+import type {StepUsage} from '@rokura/protocol';
+import {
+  APP_TOOLS,
+  FIND_TOOLS,
+  LOAD_SKILL,
+  parseMcpToolName,
+  SPAWN_AGENT,
+} from '@rokura/protocol';
 
-export type ToolItem = Extract<Item, { kind: "tool" }>;
-export type ApprovalItem = Extract<Item, { kind: "approval" }>;
+import {ARTIFACT_TOOLS} from '../../../../shared/artifacts';
+// Relative, not @shared: the main process's tests load this file without the renderer's path aliases.
+import {SHOW_CANVAS} from '../../../../shared/canvas';
+import {SHOW_PREVIEW} from '../../../../shared/preview';
+import type {Item} from './transcript-reducer';
+
+export type ToolItem = Extract<Item, {kind: 'tool'}>;
+export type ApprovalItem = Extract<Item, {kind: 'approval'}>;
 export type ActivityItem = ToolItem | ApprovalItem;
 
 export type Grouped =
-  | Exclude<Item, { kind: "tool" | "turn-end" }>
+  | Exclude<Item, {kind: 'tool' | 'turn-end'}>
   /** A finished turn's work before its final message, collapsed. */
   | {
-      kind: "worked";
+      kind: 'worked';
       id: string;
       durationMs?: number;
       steps: StepUsage[];
@@ -22,20 +29,20 @@ export type Grouped =
       turnsAfter: number;
       items: Grouped[];
     }
-  | { kind: "activity"; id: string; items: ActivityItem[] }
+  | {kind: 'activity'; id: string; items: ActivityItem[]}
   /**
    * Subagents started together, shown as one card rather than folded into activity: they run for a while, and their
    * progress is worth seeing.
    */
-  | { kind: "agents"; id: string; calls: ToolItem[] }
+  | {kind: 'agents'; id: string; calls: ToolItem[]}
   /** A change to Rokura the agent proposed, with the tool call applying it. */
-  | { kind: "proposal"; id: string; approval: ApprovalItem; call?: ToolItem }
+  | {kind: 'proposal'; id: string; approval: ApprovalItem; call?: ToolItem}
   /** Questions the agent asked, standing in for the `ask_user` call; they stay in place once answered. */
-  | { kind: "question"; id: string; approval: ApprovalItem }
+  | {kind: 'question'; id: string; approval: ApprovalItem}
   /** A component the agent rendered, live; it stays out of the folded work so the user can keep trying it. */
-  | { kind: "preview"; id: string; call: ToolItem }
+  | {kind: 'preview'; id: string; call: ToolItem}
   /** The end of a finished turn, where a new thread can branch off with the first `turns` turns. */
-  | { kind: "fork-point"; id: string; turns: number; at?: number };
+  | {kind: 'fork-point'; id: string; turns: number; at?: number};
 
 /**
  * Splits finished turns so everything before the last assistant message folds into one "Worked for…" block,
@@ -45,40 +52,59 @@ export function groupItems(items: Item[]): Grouped[] {
   const out: Grouped[] = [];
   let turn: Item[] = [];
   // A message that steered a turn is part of that turn's work, so it folds with it.
-  const startsTurn = (i: Item) => i.kind === "user" && !i.steered;
+  const startsTurn = (i: Item) => i.kind === 'user' && !i.steered;
   let turnsLeft = items.filter(startsTurn).length;
   let finished = 0;
+
   for (const item of items) {
     if (startsTurn(item)) {
       turnsLeft--;
       out.push(...groupActivity(turn), item as Grouped);
       turn = [];
-    } else if (item.kind === "turn-end") {
+    } else if (item.kind === 'turn-end') {
       finished++;
       out.push(...foldTurn(turn, item, turnsLeft), {
-        kind: "fork-point",
+        kind: 'fork-point',
         id: `fork-${item.id}`,
         turns: finished,
         at: item.at,
       });
+
       turn = [];
     } else turn.push(item);
   }
+
   out.push(...groupActivity(turn));
+
   return out;
 }
 
-function foldTurn(turn: Item[], end: Extract<Item, { kind: "turn-end" }>, turnsAfter: number): Grouped[] {
-  const lastReply = turn.findLastIndex((i) => i.kind === "assistant");
-  const before = lastReply === -1 ? turn.filter((i) => i.kind !== "notice") : turn.slice(0, lastReply);
+function foldTurn(
+  turn: Item[],
+  end: Extract<Item, {kind: 'turn-end'}>,
+  turnsAfter: number,
+): Grouped[] {
+  const lastReply = turn.findLastIndex(i => i.kind === 'assistant');
+  const before =
+    lastReply === -1
+      ? turn.filter(i => i.kind !== 'notice')
+      : turn.slice(0, lastReply);
+
   const previews = before.filter(isPreview);
-  const body = before.filter((i) => !isPreview(i));
-  const tail = [...previews, ...(lastReply === -1 ? turn.filter((i) => i.kind === "notice") : turn.slice(lastReply))];
+  const body = before.filter(i => !isPreview(i));
+  const tail = [
+    ...previews,
+    ...(lastReply === -1
+      ? turn.filter(i => i.kind === 'notice')
+      : turn.slice(lastReply)),
+  ];
+
   // A plain reply with no work before it has nothing to collapse.
   if (body.length === 0) return groupActivity(tail);
+
   return [
     {
-      kind: "worked",
+      kind: 'worked',
       id: `worked-${end.id}`,
       durationMs: end.durationMs,
       steps: end.steps,
@@ -90,7 +116,8 @@ function foldTurn(turn: Item[], end: Extract<Item, { kind: "turn-end" }>, turnsA
 }
 
 /** A preview that was shown; one that failed stays a tool row, with the reason. */
-const isPreview = (i: Item): boolean => i.kind === "tool" && ARTIFACT_TOOLS.has(i.tool) && i.status === "ok";
+const isPreview = (i: Item): boolean =>
+  i.kind === 'tool' && ARTIFACT_TOOLS.has(i.tool) && i.status === 'ok';
 
 /** "1m 23s", "45s", "2h 5m". */
 export function formatDuration(ms: number): string {
@@ -98,6 +125,7 @@ export function formatDuration(ms: number): string {
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
   if (m < 60) return `${m}m ${s % 60}s`;
+
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
@@ -108,63 +136,92 @@ export function formatDuration(ms: number): string {
 function groupActivity(items: Item[]): Grouped[] {
   // Calls drawn by their approval's card instead of a tool row.
   const proposalCalls = new Set(
-    items.flatMap((i) =>
-      i.kind === "approval" && (i.action.kind === "app" || i.action.kind === "question") && i.callId ? [i.callId] : [],
+    items.flatMap(i =>
+      i.kind === 'approval' &&
+      (i.action.kind === 'app' || i.action.kind === 'question') &&
+      i.callId
+        ? [i.callId]
+        : [],
     ),
   );
+
   const calls = new Map(
-    items.flatMap((i) => (i.kind === "tool" && proposalCalls.has(i.id) ? [[i.id, i] as const] : [])),
+    items.flatMap(i =>
+      i.kind === 'tool' && proposalCalls.has(i.id) ? [[i.id, i] as const] : [],
+    ),
   );
+
   const out: Grouped[] = [];
+
   for (const item of items) {
-    if (item.kind === "turn-end" || (item.kind === "tool" && proposalCalls.has(item.id))) continue;
-    if (item.kind === "tool" && item.tool === SPAWN_AGENT) {
+    if (
+      item.kind === 'turn-end' ||
+      (item.kind === 'tool' && proposalCalls.has(item.id))
+    )
+      continue;
+
+    if (item.kind === 'tool' && item.tool === SPAWN_AGENT) {
       const last = out.at(-1);
-      if (last?.kind === "agents") last.calls.push(item);
-      else out.push({ kind: "agents", id: `agents-${item.id}`, calls: [item] });
+      if (last?.kind === 'agents') last.calls.push(item);
+      else out.push({kind: 'agents', id: `agents-${item.id}`, calls: [item]});
       continue;
     }
+
     if (isPreview(item)) {
-      out.push({ kind: "preview", id: item.id, call: item as ToolItem });
+      out.push({kind: 'preview', id: item.id, call: item as ToolItem});
       continue;
     }
-    if (item.kind === "approval" && item.action.kind === "app") {
+
+    if (item.kind === 'approval' && item.action.kind === 'app') {
       out.push({
-        kind: "proposal",
+        kind: 'proposal',
         id: item.id,
         approval: item,
         call: item.callId ? calls.get(item.callId) : undefined,
       });
+
       continue;
     }
-    if (item.kind === "approval" && item.action.kind === "question") {
-      out.push({ kind: "question", id: item.id, approval: item });
+
+    if (item.kind === 'approval' && item.action.kind === 'question') {
+      out.push({kind: 'question', id: item.id, approval: item});
       continue;
     }
-    const quiet = item.kind === "tool" || (item.kind === "approval" && item.status !== "pending");
+
+    const quiet =
+      item.kind === 'tool' ||
+      (item.kind === 'approval' && item.status !== 'pending');
+
     if (!quiet) {
       out.push(item as Grouped);
       continue;
     }
+
     const last = out.at(-1);
-    if (last?.kind === "activity") last.items.push(item as ActivityItem);
-    else out.push({ kind: "activity", id: `activity-${item.id}`, items: [item as ActivityItem] });
+    if (last?.kind === 'activity') last.items.push(item as ActivityItem);
+    else
+      out.push({
+        kind: 'activity',
+        id: `activity-${item.id}`,
+        items: [item as ActivityItem],
+      });
   }
+
   return out;
 }
 
 export const TOOL_VERBS: Record<string, [string, string]> = {
-  read_file: ["read", "file"],
-  list_files: ["listed", "folder"],
-  run_command: ["ran", "command"],
-  search: ["searched", "time"],
-  grep: ["searched", "time"],
-  write_file: ["wrote", "file"],
-  edit_file: ["edited", "file"],
-  multi_edit: ["edited", "file"],
-  [SPAWN_AGENT]: ["ran", "subagent"],
-  [SHOW_PREVIEW]: ["showed", "preview"],
-  [SHOW_CANVAS]: ["showed", "canvas"],
+  read_file: ['read', 'file'],
+  list_files: ['listed', 'folder'],
+  run_command: ['ran', 'command'],
+  search: ['searched', 'time'],
+  grep: ['searched', 'time'],
+  write_file: ['wrote', 'file'],
+  edit_file: ['edited', 'file'],
+  multi_edit: ['edited', 'file'],
+  [SPAWN_AGENT]: ['ran', 'subagent'],
+  [SHOW_PREVIEW]: ['showed', 'preview'],
+  [SHOW_CANVAS]: ['showed', 'canvas'],
 };
 
 /**
@@ -173,66 +230,106 @@ export const TOOL_VERBS: Record<string, [string, string]> = {
  * with its logo, Rokura's own as that tool.)
  */
 export const APP_TOOL_LABELS: Record<string, string> = {
-  [APP_TOOLS.mcp]: "checked MCP servers",
-  [APP_TOOLS.settings]: "checked settings",
-  [FIND_TOOLS]: "looked up tools",
+  [APP_TOOLS.mcp]: 'checked MCP servers',
+  [APP_TOOLS.settings]: 'checked settings',
+  [FIND_TOOLS]: 'looked up tools',
 };
 
 /**
  * One piece of a group's summary. MCP calls are merged per server so its logo shows once,
  * with the distinct tools it ran (humanized) and how many calls that was in total.
  */
-export type LabelPart = { text: string; mcp?: { server: string; tools: string[]; count: number } };
+export interface LabelPart {
+  text: string;
+  mcp?: {server: string; tools: string[]; count: number};
+}
 
 export function activityLabel(items: ActivityItem[]): LabelPart[] {
-  const counts = new Map<string, { tool: string; calls: number; paths: Set<string> }>();
-  const servers = new Map<string, { tools: Set<string>; count: number }>();
+  const counts = new Map<
+    string,
+    {tool: string; calls: number; paths: Set<string>}
+  >();
+
+  const servers = new Map<string, {tools: Set<string>; count: number}>();
+
   for (const i of items) {
-    if (i.kind !== "tool") continue;
+    if (i.kind !== 'tool') continue;
     const mcp = parseMcpToolName(i.tool);
+
     if (mcp) {
-      const s = servers.get(mcp.server) ?? { tools: new Set<string>(), count: 0 };
-      s.tools.add(mcp.tool.replace(/_/g, " "));
+      const s = servers.get(mcp.server) ?? {tools: new Set<string>(), count: 0};
+      s.tools.add(mcp.tool.replace(/_/g, ' '));
       s.count++;
       servers.set(mcp.server, s);
     } else {
       // Tools that read the same ("edited" for edit_file and multi_edit) share one entry, and file tools count
       // distinct files rather than calls, so five edits to one file read "edited 1 file".
       const verbs = TOOL_VERBS[i.tool];
-      const key = verbs ? verbs.join(" ") : i.tool;
-      const path = verbs?.[1] === "file" ? filePath(i.input) : undefined;
-      const entry = counts.get(key) ?? { tool: i.tool, calls: 0, paths: new Set<string>() };
+      const key = verbs ? verbs.join(' ') : i.tool;
+      const path = verbs?.[1] === 'file' ? filePath(i.input) : undefined;
+      const entry = counts.get(key) ?? {
+        tool: i.tool,
+        calls: 0,
+        paths: new Set<string>(),
+      };
+
       entry.calls++;
       if (path) entry.paths.add(path);
       counts.set(key, entry);
     }
   }
-  const parts = [...counts.values()].map(({ tool, calls, paths }): LabelPart => {
-    if (tool in APP_TOOL_LABELS) return { text: APP_TOOL_LABELS[tool]! };
+
+  const parts = [...counts.values()].map(({tool, calls, paths}): LabelPart => {
+    if (tool in APP_TOOL_LABELS) return {text: APP_TOOL_LABELS[tool]!};
+
     if (tool === LOAD_SKILL) {
-      const names = new Set(items.flatMap((i) => (i.kind === "tool" && i.tool === tool ? [skillName(i.input)] : [])));
-      return { text: `loaded ${names.size === 1 ? "skill" : "skills"} ${[...names].join(", ")}` };
+      const names = new Set(
+        items.flatMap(i =>
+          i.kind === 'tool' && i.tool === tool ? [skillName(i.input)] : [],
+        ),
+      );
+
+      return {
+        text: `loaded ${names.size === 1 ? 'skill' : 'skills'} ${[...names].join(', ')}`,
+      };
     }
-    const [verb, noun] = TOOL_VERBS[tool] ?? [tool.replace(/_/g, " "), "time"];
+
+    const [verb, noun] = TOOL_VERBS[tool] ?? [tool.replace(/_/g, ' '), 'time'];
     const n = paths.size > 0 ? paths.size : calls;
-    return { text: `${verb} ${n} ${noun}${n === 1 ? "" : "s"}` };
+
+    return {text: `${verb} ${n} ${noun}${n === 1 ? '' : 's'}`};
   });
+
   // Built-in work reads first ("Ran 7 commands"), then one entry per MCP server.
   for (const [server, s] of servers) {
-    parts.push({ text: server, mcp: { server, tools: [...s.tools], count: s.count } });
+    parts.push({
+      text: server,
+      mcp: {server, tools: [...s.tools], count: s.count},
+    });
   }
-  if (parts.length === 0) return [{ text: "Reviewed changes" }];
+
+  if (parts.length === 0) return [{text: 'Reviewed changes'}];
   const first = parts[0]!;
-  if (!first.mcp) parts[0] = { text: first.text.charAt(0).toUpperCase() + first.text.slice(1) };
+  if (!first.mcp)
+    parts[0] = {text: first.text.charAt(0).toUpperCase() + first.text.slice(1)};
+
   return parts;
 }
 
 function filePath(input: unknown): string | undefined {
-  const path = input && typeof input === "object" ? (input as { path?: unknown }).path : undefined;
-  return typeof path === "string" ? path : undefined;
+  const path =
+    input && typeof input === 'object'
+      ? (input as {path?: unknown}).path
+      : undefined;
+
+  return typeof path === 'string' ? path : undefined;
 }
 
 function skillName(input: unknown): string {
-  const name = input && typeof input === "object" ? (input as { name?: unknown }).name : undefined;
-  return typeof name === "string" ? name : "skill";
+  const name =
+    input && typeof input === 'object'
+      ? (input as {name?: unknown}).name
+      : undefined;
+
+  return typeof name === 'string' ? name : 'skill';
 }

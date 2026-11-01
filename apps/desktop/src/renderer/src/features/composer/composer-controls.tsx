@@ -1,9 +1,10 @@
-import type { ApprovalPolicy } from "@rokura/protocol";
-import type { AppSettings, SessionInfo } from "@shared/types";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
-import { ChipSelect } from "@/components/chip-select";
-import { EffortIcon, ShieldIcon } from "@/components/icons";
-import { Button } from "@/components/ui/button";
+import type {ApprovalPolicy} from '@rokura/protocol';
+import type {AppSettings, SessionInfo} from '@shared/types';
+import {CheckIcon, ChevronDownIcon} from 'lucide-react';
+
+import {ChipSelect} from '@/components/chip-select';
+import {EffortIcon, ShieldIcon} from '@/components/icons';
+import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,14 +18,19 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { POLICIES } from "@/features/settings";
-import { capitalize, contextLimitOptions, effortBars, formatTokens } from "@/lib/model-format";
+} from '@/components/ui/dropdown-menu';
+import {POLICIES} from '@/features/settings';
+import {
+  capitalize,
+  contextLimitOptions,
+  effortBars,
+  formatTokens,
+} from '@/lib/model-format';
 
-type ModelInfo = AppSettings["models"][number];
+type ModelInfo = AppSettings['models'][number];
 
 const effortLabel = (model: ModelInfo, level: string) =>
-  model.reasoning?.via === "toggle" ? `Reasoning ${level}` : capitalize(level);
+  model.reasoning?.via === 'toggle' ? `Reasoning ${level}` : capitalize(level);
 
 /** The model, reasoning effort and approval policy pickers in the composer's footer. */
 export function ComposerControls({
@@ -38,41 +44,52 @@ export function ComposerControls({
   onSettings: (settings: AppSettings) => void;
   onAddModel: () => void;
 }) {
-  const currentModel = settings.models.find((m) => m.id === session.modelId);
+  const currentModel = settings.models.find(m => m.id === session.modelId);
   const reasoning = currentModel?.reasoning;
 
   const selectModel = async (model: ModelInfo, effort?: string) => {
     let next = await window.rokura.selectModel(model.id);
-    if (effort && effort !== model.effort) next = await window.rokura.updateModel(model.id, { effort });
+    if (effort && effort !== model.effort)
+      next = await window.rokura.updateModel(model.id, {effort});
     onSettings(next);
   };
 
   // In a thread the choice is that thread's; before the first message there's no thread yet, so it sets the model's.
   const threadId = session.threadId;
+
   const setContext = async (m: ModelInfo, value: string) => {
     const n = Number(value);
     // Picking the model's own setting drops the thread's override, so later changes in Settings still apply.
     const next = threadId
       ? await window.rokura.settings({
-          type: "settings.setThreadContext",
+          type: 'settings.setThreadContext',
           threadId,
           contextLimit: n === (m.contextLimit ?? m.contextWindow) ? null : n,
         })
-      : await window.rokura.updateModel(m.id, { contextLimit: n >= m.contextWindow ? null : n });
+      : await window.rokura.updateModel(m.id, {
+          contextLimit: n >= m.contextWindow ? null : n,
+        });
+
     onSettings(next);
   };
+
   const contextMenu = (m: ModelInfo) => {
-    const current = (threadId ? session.threadContextLimit : null) ?? m.contextLimit ?? m.contextWindow;
+    const current =
+      (threadId ? session.threadContextLimit : null) ??
+      m.contextLimit ??
+      m.contextWindow;
+
     const sizes = contextLimitOptions(m.contextWindow, current);
     if (sizes.length < 2) return null;
+
     return (
       <DropdownMenuGroup>
         <DropdownMenuLabel>Context window</DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={String(current)}
-          onValueChange={(v) => typeof v === "string" && setContext(m, v)}
+          onValueChange={v => typeof v === 'string' && setContext(m, v)}
         >
-          {sizes.map((n) => (
+          {sizes.map(n => (
             <DropdownMenuRadioItem key={n} value={String(n)}>
               {formatTokens(n)}
             </DropdownMenuRadioItem>
@@ -92,69 +109,86 @@ export function ComposerControls({
                 variant="ghost"
                 size="sm"
                 className="max-w-64 px-1.5 text-[0.75rem] font-normal"
-                title={session.modelLabel ?? "Model"}
+                title={session.modelLabel ?? 'Model'}
                 aria-label="Model"
               />
             }
           >
             {currentModel && reasoning && currentModel.effort && (
-              <EffortIcon bars={effortBars(reasoning, currentModel.effort)} size={12} />
+              <EffortIcon
+                bars={effortBars(reasoning, currentModel.effort)}
+                size={12}
+              />
             )}
             <span className="min-w-0 truncate">
               {currentModel
                 ? currentModel.effort && reasoning
                   ? `${currentModel.name} · ${effortLabel(currentModel, currentModel.effort)}`
                   : currentModel.name
-                : "Choose a model"}
+                : 'Choose a model'}
             </span>
             <ChevronDownIcon className="opacity-60" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="max-w-72 min-w-44">
-            {[...new Set(settings.models.map((m) => m.providerName))].map((provider) => (
-              <DropdownMenuGroup key={provider}>
-                <DropdownMenuLabel>{provider}</DropdownMenuLabel>
-                {settings.models
-                  .filter((m) => m.providerName === provider)
-                  .map((m) => {
-                    const selected = m.id === session.modelId;
-                    const context = selected ? contextMenu(m) : null;
-                    const hasEffort = Boolean(m.reasoning && m.reasoning.levels.length > 0);
-                    if (!hasEffort && !context) {
-                      return (
-                        <DropdownMenuItem key={m.id} onClick={() => selectModel(m)}>
-                          {m.name}
-                          {selected && <CheckIcon className="ml-auto" />}
-                        </DropdownMenuItem>
+            {[...new Set(settings.models.map(m => m.providerName))].map(
+              provider => (
+                <DropdownMenuGroup key={provider}>
+                  <DropdownMenuLabel>{provider}</DropdownMenuLabel>
+                  {settings.models
+                    .filter(m => m.providerName === provider)
+                    .map(m => {
+                      const selected = m.id === session.modelId;
+                      const context = selected ? contextMenu(m) : null;
+                      const hasEffort = Boolean(
+                        m.reasoning && m.reasoning.levels.length > 0,
                       );
-                    }
-                    return (
-                      <DropdownMenuSub key={m.id}>
-                        <DropdownMenuSubTrigger>
-                          {m.name}
-                          {selected && <CheckIcon className="ml-auto" />}
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent>
-                          {m.reasoning && hasEffort ? (
-                            <DropdownMenuRadioGroup
-                              value={selected ? (m.effort ?? "") : ""}
-                              onValueChange={(level) => typeof level === "string" && selectModel(m, level)}
-                            >
-                              {context && <DropdownMenuLabel>Effort</DropdownMenuLabel>}
-                              {m.reasoning.levels.map((l) => (
-                                <DropdownMenuRadioItem key={l} value={l}>
-                                  {effortLabel(m, l)}
-                                </DropdownMenuRadioItem>
-                              ))}
-                            </DropdownMenuRadioGroup>
-                          ) : null}
-                          {hasEffort && context && <DropdownMenuSeparator />}
-                          {context}
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
-                    );
-                  })}
-              </DropdownMenuGroup>
-            ))}
+
+                      if (!hasEffort && !context) {
+                        return (
+                          <DropdownMenuItem
+                            key={m.id}
+                            onClick={() => selectModel(m)}
+                          >
+                            {m.name}
+                            {selected && <CheckIcon className="ml-auto" />}
+                          </DropdownMenuItem>
+                        );
+                      }
+
+                      return (
+                        <DropdownMenuSub key={m.id}>
+                          <DropdownMenuSubTrigger>
+                            {m.name}
+                            {selected && <CheckIcon className="ml-auto" />}
+                          </DropdownMenuSubTrigger>
+                          <DropdownMenuSubContent>
+                            {m.reasoning && hasEffort ? (
+                              <DropdownMenuRadioGroup
+                                value={selected ? (m.effort ?? '') : ''}
+                                onValueChange={level =>
+                                  typeof level === 'string' &&
+                                  selectModel(m, level)
+                                }
+                              >
+                                {context && (
+                                  <DropdownMenuLabel>Effort</DropdownMenuLabel>
+                                )}
+                                {m.reasoning.levels.map(l => (
+                                  <DropdownMenuRadioItem key={l} value={l}>
+                                    {effortLabel(m, l)}
+                                  </DropdownMenuRadioItem>
+                                ))}
+                              </DropdownMenuRadioGroup>
+                            ) : null}
+                            {hasEffort && context && <DropdownMenuSeparator />}
+                            {context}
+                          </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                      );
+                    })}
+                </DropdownMenuGroup>
+              ),
+            )}
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={onAddModel}>Add model…</DropdownMenuItem>
           </DropdownMenuContent>
@@ -163,13 +197,17 @@ export function ComposerControls({
       <ChipSelect
         icon={<ShieldIcon size={12} />}
         title="Approval policy"
-        label={POLICIES.find((p) => p.value === settings.policy)?.label}
+        label={POLICIES.find(p => p.value === settings.policy)?.label}
         value={settings.policy}
         aria-label="Approval policy"
-        onValueChange={async (value) =>
-          onSettings(await window.rokura.updateSettings({ policy: value as ApprovalPolicy }))
+        onValueChange={async value =>
+          onSettings(
+            await window.rokura.updateSettings({
+              policy: value as ApprovalPolicy,
+            }),
+          )
         }
-        options={POLICIES.map((p) => ({ value: p.value, label: p.label }))}
+        options={POLICIES.map(p => ({value: p.value, label: p.label}))}
       />
     </>
   );

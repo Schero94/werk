@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {randomUUID} from 'node:crypto';
+import {existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+
 import {
   baseURLProblem,
   type Catalog,
@@ -14,22 +15,28 @@ import {
   modelFromSpec,
   snapshotCatalog,
   validEffort,
-} from "@rokura/core";
-import type { AuthStore, SecretStore } from "@rokura/mcp";
-import type { AdapterId, ApprovalPolicy, NetworkAccess } from "@rokura/protocol";
-import { app, safeStorage } from "electron";
+} from '@rokura/core';
+import type {AuthStore, SecretStore} from '@rokura/mcp';
+import type {AdapterId, ApprovalPolicy, NetworkAccess} from '@rokura/protocol';
+import {app, safeStorage} from 'electron';
+
 import type {
   AddModelInput,
   CredentialInput,
   CredentialUpdate,
   ModelUpdate,
   SettingsUpdate,
-} from "../../shared/inputs";
-import type { AppSettings, CredentialSummary, ModelSummary, ProviderSummary } from "../../shared/types";
-import { fileVersion } from "./file-version";
+} from '../../shared/inputs';
+import type {
+  AppSettings,
+  CredentialSummary,
+  ModelSummary,
+  ProviderSummary,
+} from '../../shared/types';
+import {fileVersion} from './file-version';
 
 /** Providers that always show up in Settings so their key can be added before any model is. */
-export const PRESET_PROVIDERS = ["anthropic", "openai"] as const;
+export const PRESET_PROVIDERS = ['anthropic', 'openai'] as const;
 
 /** A saved key and endpoint. The key is encrypted with the OS keychain and base64-encoded. */
 interface StoredCredential {
@@ -61,44 +68,54 @@ interface StoredSettings {
   mcpAuth?: Record<string, string>;
   /** Older fields, dropped once migrated. */
   model?: string;
-  keys?: { anthropic?: string; openai?: string };
+  keys?: {anthropic?: string; openai?: string};
   providerKeys?: Record<string, string>;
 }
 
 const VERSION = 3;
-const DEFAULTS: StoredSettings = { version: VERSION, policy: "ask", credentials: [], models: [], defaultModelId: null };
+const DEFAULTS: StoredSettings = {
+  version: VERSION,
+  policy: 'ask',
+  credentials: [],
+  models: [],
+  defaultModelId: null,
+};
 
 export class SettingsStore {
-  private readonly file = join(app.getPath("userData"), "settings.json");
+  private readonly file = join(app.getPath('userData'), 'settings.json');
   private data: StoredSettings;
   /** The version of the file this copy last read or wrote. */
   private version = 0;
 
   constructor() {
-    this.data = { ...DEFAULTS, credentials: [], models: [] };
+    this.data = {...DEFAULTS, credentials: [], models: []};
     if (existsSync(this.file)) this.load();
   }
 
   /** Picks up what another running copy of the app saved. Returns whether anything changed. */
   refresh(): boolean {
     if (fileVersion(this.file) === this.version) return false;
+
     return this.load();
   }
 
   private load(): boolean {
     this.version = fileVersion(this.file);
+
     try {
       this.data = {
         ...DEFAULTS,
         credentials: [],
         models: [],
         version: 1,
-        ...JSON.parse(readFileSync(this.file, "utf8")),
+        ...JSON.parse(readFileSync(this.file, 'utf8')),
       };
     } catch {
       return false;
     }
+
     if (this.data.version < VERSION) this.migrate();
+
     return true;
   }
 
@@ -107,7 +124,7 @@ export class SettingsStore {
   }
 
   get network(): NetworkAccess {
-    return this.data.network ?? "off";
+    return this.data.network ?? 'off';
   }
 
   get defaultModelId(): string | null {
@@ -138,12 +155,14 @@ export class SettingsStore {
   }
 
   model(id: string | null | undefined): ModelConfig | undefined {
-    return this.models.find((m) => m.id === id);
+    return this.models.find(m => m.id === id);
   }
 
   /** The model for a thread: its own if it still exists, else the default, else the first enabled. */
   modelFor(id: string | null | undefined): ModelConfig | undefined {
-    return this.model(id) ?? this.model(this.data.defaultModelId) ?? this.models[0];
+    return (
+      this.model(id) ?? this.model(this.data.defaultModelId) ?? this.models[0]
+    );
   }
 
   /**
@@ -151,14 +170,22 @@ export class SettingsStore {
    * the model's own base URL and the environment are ignored once a credential is chosen,
    * so neither a model nor a stray environment variable can redirect or substitute a saved key.
    */
-  connection(id: string): { config: ModelConfig; keys: ModelKeys; env: NodeJS.ProcessEnv } | undefined {
+  connection(
+    id: string,
+  ):
+    | {config: ModelConfig; keys: ModelKeys; env: NodeJS.ProcessEnv}
+    | undefined {
     const model = this.model(id);
     if (!model) return undefined;
-    const credential = this.data.credentials.find((c) => c.id === model.credentialId);
-    if (!credential) return { config: model, keys: {}, env: process.env };
+    const credential = this.data.credentials.find(
+      c => c.id === model.credentialId,
+    );
+
+    if (!credential) return {config: model, keys: {}, env: process.env};
+
     return {
-      config: { ...model, baseURL: credential.baseURL },
-      keys: { model: this.decrypt(credential.apiKey) },
+      config: {...model, baseURL: credential.baseURL},
+      keys: {model: this.decrypt(credential.apiKey)},
       env: {},
     };
   }
@@ -166,10 +193,12 @@ export class SettingsStore {
   /** Returns the legacy workspace folder, if any, and forgets it. */
   takeLegacyWorkspace(): string | null {
     const dir = this.data.workspace ?? null;
+
     if (this.data.workspace !== undefined) {
       delete this.data.workspace;
       this.save();
     }
+
     return dir && existsSync(dir) ? dir : null;
   }
 
@@ -177,13 +206,20 @@ export class SettingsStore {
     this.refresh();
     if (u.policy !== undefined) this.data.policy = u.policy;
     if (u.network !== undefined) this.data.network = u.network;
-    if (u.defaultModelId !== undefined && this.model(u.defaultModelId)) this.data.defaultModelId = u.defaultModelId;
-    for (const key of ["smallModelId", "subagentModelId", "observerModelId"] as const) {
+    if (u.defaultModelId !== undefined && this.model(u.defaultModelId))
+      this.data.defaultModelId = u.defaultModelId;
+
+    for (const key of [
+      'smallModelId',
+      'subagentModelId',
+      'observerModelId',
+    ] as const) {
       const id = u[key];
       if (id === undefined) continue;
-      if (id !== null && !this.model(id)) throw new Error("Model not found.");
+      if (id !== null && !this.model(id)) throw new Error('Model not found.');
       this.data[key] = id;
     }
+
     this.save();
   }
 
@@ -191,27 +227,31 @@ export class SettingsStore {
   addCredential(input: CredentialInput, providers: ProviderSummary[]): string {
     this.refresh();
     const apiKey = input.apiKey?.trim();
-    if (!apiKey) throw new Error("Enter an API key.");
-    const provider = providers.find((p) => p.id === input.providerId);
-    if (!provider && input.providerId !== "custom") throw new Error("Unknown provider.");
-    const adapter = provider?.adapter ?? input.adapter ?? "openai-compatible";
+    if (!apiKey) throw new Error('Enter an API key.');
+    const provider = providers.find(p => p.id === input.providerId);
+    if (!provider && input.providerId !== 'custom')
+      throw new Error('Unknown provider.');
+    const adapter = provider?.adapter ?? input.adapter ?? 'openai-compatible';
     const baseURL = input.baseURL?.trim() || provider?.baseURL;
-    if (adapter === "openai-compatible" && !baseURL) throw new Error("This provider needs a base URL.");
+    if (adapter === 'openai-compatible' && !baseURL)
+      throw new Error('This provider needs a base URL.');
     const problem = baseURL ? baseURLProblem(baseURL) : null;
     if (problem) throw new Error(problem);
 
     const credential: StoredCredential = {
       id: randomUUID(),
-      name: input.name.trim() || provider?.name || "Custom endpoint",
+      name: input.name.trim() || provider?.name || 'Custom endpoint',
       providerId: input.providerId,
       adapter,
       baseURL,
       apiKey: this.encrypt(apiKey),
     };
+
     this.data.credentials.push(credential);
+
     for (const m of this.data.models) {
       if (
-        m.source === "catalog" &&
+        m.source === 'catalog' &&
         m.providerId === credential.providerId &&
         m.adapter === credential.adapter &&
         !m.credentialId
@@ -219,24 +259,35 @@ export class SettingsStore {
         m.credentialId = credential.id;
       }
     }
+
     this.save();
+
     return credential.id;
   }
 
   updateCredential(id: string, u: CredentialUpdate): void {
     this.refresh();
-    const credential = this.data.credentials.find((c) => c.id === id);
-    if (!credential) throw new Error("Credential not found.");
+    const credential = this.data.credentials.find(c => c.id === id);
+    if (!credential) throw new Error('Credential not found.');
     if (u.name?.trim()) credential.name = u.name.trim();
-    if (u.baseURL !== undefined && (u.baseURL.trim() || undefined) !== credential.baseURL) {
+
+    if (
+      u.baseURL !== undefined &&
+      (u.baseURL.trim() || undefined) !== credential.baseURL
+    ) {
       const url = u.baseURL.trim();
-      if (!url && credential.adapter === "openai-compatible") throw new Error("This provider needs a base URL.");
+      if (!url && credential.adapter === 'openai-compatible')
+        throw new Error('This provider needs a base URL.');
       const problem = url ? baseURLProblem(url) : null;
       if (problem) throw new Error(problem);
       // Otherwise the stored key could be pointed at a server it was never meant for.
-      if (!u.apiKey?.trim()) throw new Error("Enter the key again when changing a credential's endpoint.");
+      if (!u.apiKey?.trim())
+        throw new Error(
+          "Enter the key again when changing a credential's endpoint.",
+        );
       credential.baseURL = url || undefined;
     }
+
     if (u.apiKey?.trim()) credential.apiKey = this.encrypt(u.apiKey.trim());
     this.save();
   }
@@ -244,8 +295,9 @@ export class SettingsStore {
   /** Deletes a credential; the models that used it stay enabled but have nothing to connect with. */
   removeCredential(id: string): void {
     this.refresh();
-    this.data.credentials = this.data.credentials.filter((c) => c.id !== id);
-    for (const m of this.data.models) if (m.credentialId === id) delete m.credentialId;
+    this.data.credentials = this.data.credentials.filter(c => c.id !== id);
+    for (const m of this.data.models)
+      if (m.credentialId === id) delete m.credentialId;
     this.save();
   }
 
@@ -253,24 +305,38 @@ export class SettingsStore {
   addModels(inputs: AddModelInput[], catalog: Catalog): string[] {
     this.refresh();
     const added: string[] = [];
+
     for (const input of inputs) {
       let config: ModelConfig | undefined;
-      if (input.kind === "catalog") {
+
+      if (input.kind === 'catalog') {
         config = configFromCatalog(catalog, input.providerId, input.modelId);
-        if (!config) throw new Error(`${input.providerId}/${input.modelId} is not in the model catalog.`);
+        if (!config)
+          throw new Error(
+            `${input.providerId}/${input.modelId} is not in the model catalog.`,
+          );
         const adapter = config.adapter;
         config.credentialId =
           this.checkedCredential(input.credentialId, adapter) ??
-          this.data.credentials.find((c) => c.providerId === config!.providerId && c.adapter === adapter)?.id;
+          this.data.credentials.find(
+            c => c.providerId === config!.providerId && c.adapter === adapter,
+          )?.id;
       } else {
         const name = input.name.trim();
         const modelId = input.modelId.trim();
-        if (!name || !modelId) throw new Error("A custom model needs a name and a model ID.");
+        if (!name || !modelId)
+          throw new Error('A custom model needs a name and a model ID.');
         if (!Number.isFinite(input.contextWindow) || input.contextWindow < 1000)
-          throw new Error("Context window must be at least 1000 tokens.");
+          throw new Error('Context window must be at least 1000 tokens.');
         const credentialId = this.checkedCredential(input.credentialId);
-        const credential = this.data.credentials.find((c) => c.id === credentialId);
-        if (!credential) throw new Error("Choose a credential for a custom model; it supplies the key and endpoint.");
+        const credential = this.data.credentials.find(
+          c => c.id === credentialId,
+        );
+
+        if (!credential)
+          throw new Error(
+            'Choose a credential for a custom model; it supplies the key and endpoint.',
+          );
         config = configFromCustom(`custom/${randomUUID()}`, {
           name,
           modelId,
@@ -278,53 +344,74 @@ export class SettingsStore {
           contextWindow: Math.floor(input.contextWindow),
           reasoning: input.reasoning,
         });
+
         config.credentialId = credential.id;
       }
-      if (this.data.models.some((m) => m.id === config.id)) continue;
+
+      if (this.data.models.some(m => m.id === config.id)) continue;
       this.data.models.push(config);
       added.push(config.id);
     }
+
     this.data.defaultModelId ??= this.data.models[0]?.id ?? null;
     this.save();
+
     return added;
   }
 
   updateModel(id: string, u: ModelUpdate): void {
     this.refresh();
-    const model = this.data.models.find((m) => m.id === id);
-    if (!model) throw new Error("Model not found.");
+    const model = this.data.models.find(m => m.id === id);
+    if (!model) throw new Error('Model not found.');
+
     if (u.effort !== undefined) {
       if (!model.reasoning?.levels.includes(u.effort))
         throw new Error(`${model.name} doesn't support effort "${u.effort}".`);
       model.effort = u.effort;
     }
+
     if (u.contextLimit !== undefined) {
-      if (u.contextLimit === null || u.contextLimit >= model.contextWindow) delete model.contextLimit;
-      else if (u.contextLimit < 1000) throw new Error("Context window must be at least 1000 tokens.");
+      if (u.contextLimit === null || u.contextLimit >= model.contextWindow)
+        delete model.contextLimit;
+      else if (u.contextLimit < 1000)
+        throw new Error('Context window must be at least 1000 tokens.');
       else model.contextLimit = Math.floor(u.contextLimit);
     }
+
     if (u.credentialId !== undefined) {
-      const credentialId = this.checkedCredential(u.credentialId ?? undefined, model.adapter);
+      const credentialId = this.checkedCredential(
+        u.credentialId ?? undefined,
+        model.adapter,
+      );
+
       if (credentialId) model.credentialId = credentialId;
       else delete model.credentialId;
     }
+
     this.save();
   }
 
   /** Checks a credential exists and, when `adapter` is given, speaks the same API as the model. */
-  private checkedCredential(id: string | undefined, adapter?: AdapterId): string | undefined {
+  private checkedCredential(
+    id: string | undefined,
+    adapter?: AdapterId,
+  ): string | undefined {
     if (!id) return undefined;
-    const credential = this.data.credentials.find((c) => c.id === id);
-    if (!credential) throw new Error("Credential not found.");
+    const credential = this.data.credentials.find(c => c.id === id);
+    if (!credential) throw new Error('Credential not found.');
     if (adapter && credential.adapter !== adapter)
-      throw new Error(`"${credential.name}" is for a different kind of API than this model.`);
+      throw new Error(
+        `"${credential.name}" is for a different kind of API than this model.`,
+      );
+
     return id;
   }
 
   removeModel(id: string): void {
     this.refresh();
-    this.data.models = this.data.models.filter((m) => m.id !== id);
-    if (this.data.defaultModelId === id) this.data.defaultModelId = this.data.models[0]?.id ?? null;
+    this.data.models = this.data.models.filter(m => m.id !== id);
+    if (this.data.defaultModelId === id)
+      this.data.defaultModelId = this.data.models[0]?.id ?? null;
     if (this.data.smallModelId === id) this.data.smallModelId = null;
     if (this.data.subagentModelId === id) this.data.subagentModelId = null;
     if (this.data.observerModelId === id) this.data.observerModelId = null;
@@ -334,13 +421,16 @@ export class SettingsStore {
   /** MCP secrets, for `${NAME}` values in server configs. Values are only decrypted to launch a server. */
   readonly mcpSecrets: SecretStore = {
     names: () => Object.keys(this.data.mcpSecrets ?? {}).sort(),
-    get: (name) => {
+    get: name => {
       const secrets = this.data.mcpSecrets ?? {};
-      return Object.hasOwn(secrets, name) ? this.decrypt(secrets[name]) : undefined;
+
+      return Object.hasOwn(secrets, name)
+        ? this.decrypt(secrets[name])
+        : undefined;
     },
     set: (name, value) => {
       this.refresh();
-      const secrets = { ...this.data.mcpSecrets };
+      const secrets = {...this.data.mcpSecrets};
       if (value) secrets[name] = this.encrypt(value)!;
       else delete secrets[name];
       this.data.mcpSecrets = secrets;
@@ -349,13 +439,14 @@ export class SettingsStore {
   };
 
   readonly mcpAuth: AuthStore = {
-    get: (key) => {
+    get: key => {
       const saved = this.data.mcpAuth ?? {};
+
       return Object.hasOwn(saved, key) ? this.decrypt(saved[key]) : undefined;
     },
     set: (key, value) => {
       this.refresh();
-      const saved = { ...this.data.mcpAuth };
+      const saved = {...this.data.mcpAuth};
       if (value) saved[key] = this.encrypt(value)!;
       else delete saved[key];
       this.data.mcpAuth = saved;
@@ -364,20 +455,27 @@ export class SettingsStore {
   };
 
   toPublic(catalog: Catalog): AppSettings {
-    const credentials: CredentialSummary[] = this.data.credentials.map((c) => ({
+    const credentials: CredentialSummary[] = this.data.credentials.map(c => ({
       id: c.id,
       name: c.name,
       providerId: c.providerId,
-      providerName: catalog[c.providerId]?.name ?? (c.providerId === "custom" ? "Custom endpoint" : c.providerId),
+      providerName:
+        catalog[c.providerId]?.name ??
+        (c.providerId === 'custom' ? 'Custom endpoint' : c.providerId),
       adapter: c.adapter,
       baseURL: c.baseURL,
       hasKey: Boolean(this.decrypt(c.apiKey)),
-      modelCount: this.data.models.filter((m) => m.credentialId === c.id).length,
+      modelCount: this.data.models.filter(m => m.credentialId === c.id).length,
     }));
 
-    const models: ModelSummary[] = this.data.models.map((config) => {
+    const models: ModelSummary[] = this.data.models.map(config => {
       const connection = this.connection(config.id)!;
-      const found = findApiKey(connection.config, connection.keys, connection.env);
+      const found = findApiKey(
+        connection.config,
+        connection.keys,
+        connection.env,
+      );
+
       return {
         id: config.id,
         name: config.name,
@@ -392,9 +490,14 @@ export class SettingsStore {
         reasoning: config.reasoning,
         effort: validEffort(config.reasoning, config.effort),
         credentialId: config.credentialId ?? null,
-        keySource: !found ? "missing" : found.source === "env" ? "env" : "credential",
+        keySource: !found
+          ? 'missing'
+          : found.source === 'env'
+            ? 'env'
+            : 'credential',
       };
     });
+
     return {
       policy: this.data.policy,
       network: this.network,
@@ -411,36 +514,55 @@ export class SettingsStore {
   private migrate(): void {
     const catalog = snapshotCatalog();
     const providers = listProviders(catalog);
-    const legacy = this.data as StoredSettings & { models: (ModelConfig & { apiKey?: string })[] };
+    const legacy = this.data as StoredSettings & {
+      models: (ModelConfig & {apiKey?: string})[];
+    };
 
     if (this.data.version < 2) {
       // Version 1: one key per preset provider and a free-text model spec.
       const keys = this.data.keys ?? {};
       this.data.providerKeys = {};
-      for (const provider of PRESET_PROVIDERS) if (keys[provider]) this.data.providerKeys[provider] = keys[provider];
+      for (const provider of PRESET_PROVIDERS)
+        if (keys[provider]) this.data.providerKeys[provider] = keys[provider];
 
       const wanted: ModelConfig[] = [];
+
       if (this.data.model) {
         try {
           wanted.push(modelFromSpec(catalog, this.data.model));
         } catch {}
       }
+
       for (const provider of PRESET_PROVIDERS) {
         const hasKey =
-          Boolean(keys[provider]) || Boolean(catalog[provider]?.env[0] && process.env[catalog[provider]!.env[0]!]);
-        if (hasKey && !wanted.some((m) => m.providerId === provider)) {
-          const config = configFromCatalog(catalog, provider, DEFAULT_MODELS[provider]!);
+          Boolean(keys[provider]) ||
+          Boolean(
+            catalog[provider]?.env[0] &&
+            process.env[catalog[provider]!.env[0]!],
+          );
+
+        if (hasKey && !wanted.some(m => m.providerId === provider)) {
+          const config = configFromCatalog(
+            catalog,
+            provider,
+            DEFAULT_MODELS[provider]!,
+          );
+
           if (config) wanted.push(config);
         }
       }
+
       legacy.models = wanted;
       this.data.defaultModelId = wanted[0]?.id ?? null;
     }
 
     // Versions 1 and 2: provider keys and per-model keys become credentials.
     const credentials: StoredCredential[] = [];
-    for (const [providerId, key] of Object.entries(this.data.providerKeys ?? {})) {
-      const provider = providers.find((p) => p.id === providerId);
+
+    for (const [providerId, key] of Object.entries(
+      this.data.providerKeys ?? {},
+    )) {
+      const provider = providers.find(p => p.id === providerId);
       if (!provider) continue;
       const credential: StoredCredential = {
         id: randomUUID(),
@@ -450,9 +572,12 @@ export class SettingsStore {
         baseURL: provider.baseURL,
         apiKey: key,
       };
+
       credentials.push(credential);
-      for (const m of legacy.models) if (m.providerId === providerId) m.credentialId = credential.id;
+      for (const m of legacy.models)
+        if (m.providerId === providerId) m.credentialId = credential.id;
     }
+
     for (const m of legacy.models) {
       if (!m.apiKey) continue;
       const credential: StoredCredential = {
@@ -463,10 +588,12 @@ export class SettingsStore {
         baseURL: m.baseURL,
         apiKey: m.apiKey,
       };
+
       credentials.push(credential);
       m.credentialId = credential.id;
       delete m.apiKey;
     }
+
     this.data.credentials = credentials;
     delete this.data.model;
     delete this.data.keys;
@@ -476,26 +603,33 @@ export class SettingsStore {
   }
 
   private save(): void {
-    writeFileSync(this.file, JSON.stringify(this.data, null, 2), { mode: 0o600 });
+    writeFileSync(this.file, JSON.stringify(this.data, null, 2), {mode: 0o600});
     this.version = fileVersion(this.file);
   }
 
   private encrypt(value: string): string | undefined {
     if (!value) return undefined;
-    if (!safeStorage.isEncryptionAvailable()) throw new Error("OS encryption is unavailable; cannot store API keys.");
+    if (!safeStorage.isEncryptionAvailable())
+      throw new Error('OS encryption is unavailable; cannot store API keys.');
+
     // On Linux without a keyring, Electron falls back to a fixed, publicly known key: effectively plaintext.
-    if (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text") {
+    if (
+      process.platform === 'linux' &&
+      safeStorage.getSelectedStorageBackend() === 'basic_text'
+    ) {
       throw new Error(
         "No system keyring found (e.g. GNOME Keyring or KWallet), so keys can't be stored securely. Use environment variables instead.",
       );
     }
-    return safeStorage.encryptString(value).toString("base64");
+
+    return safeStorage.encryptString(value).toString('base64');
   }
 
   private decrypt(value: string | undefined): string | undefined {
     if (!value) return undefined;
+
     try {
-      return safeStorage.decryptString(Buffer.from(value, "base64"));
+      return safeStorage.decryptString(Buffer.from(value, 'base64'));
     } catch {
       return undefined;
     }

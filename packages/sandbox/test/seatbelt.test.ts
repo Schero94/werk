@@ -1,50 +1,65 @@
-import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { test } from "node:test";
-import { externalGitDirs, seatbeltArgs } from "../src/seatbelt.ts";
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdirSync, mkdtempSync, realpathSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+
+import {externalGitDirs, seatbeltArgs} from '../src/seatbelt.ts';
 
 function tempDir(prefix: string): string {
   return realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
 }
 
 function git(cwd: string, ...args: string[]): void {
-  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, stdio: "ignore" });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd,
+    stdio: 'ignore',
+  });
 }
 
-test("a regular checkout needs no extra git dirs", () => {
-  const repo = tempDir("rokura-repo-");
-  git(repo, "init", "-q");
+test('a regular checkout needs no extra git dirs', () => {
+  const repo = tempDir('rokura-repo-');
+  git(repo, 'init', '-q');
   assert.deepEqual(externalGitDirs(repo), []);
 });
 
-test("a folder without git needs no extra git dirs", () => {
-  assert.deepEqual(externalGitDirs(tempDir("rokura-plain-")), []);
+test('a folder without git needs no extra git dirs', () => {
+  assert.deepEqual(externalGitDirs(tempDir('rokura-plain-')), []);
 });
 
-test("a worktree makes its own git dir and the shared repo dir writable", () => {
-  const repo = tempDir("rokura-main-");
-  git(repo, "init", "-q");
-  git(repo, "commit", "-q", "--allow-empty", "-m", "init");
-  const worktree = path.join(tempDir("rokura-wt-"), "feature");
-  git(repo, "worktree", "add", "-q", worktree);
+test('a worktree makes its own git dir and the shared repo dir writable', () => {
+  const repo = tempDir('rokura-main-');
+  git(repo, 'init', '-q');
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+  const worktree = path.join(tempDir('rokura-wt-'), 'feature');
+  git(repo, 'worktree', 'add', '-q', worktree);
 
   assert.deepEqual(externalGitDirs(worktree), [
-    path.join(repo, ".git", "worktrees", "feature"),
-    path.join(repo, ".git"),
+    path.join(repo, '.git', 'worktrees', 'feature'),
+    path.join(repo, '.git'),
   ]);
 
-  const profile = seatbeltArgs("/bin/sh", "true", [{ name: "feature", path: worktree }], "off")[1]!;
-  assert.match(profile, new RegExp(`\\(subpath "${path.join(repo, ".git").replace(/[.\\/]/g, "\\$&")}"\\)`));
+  const profile = seatbeltArgs(
+    '/bin/sh',
+    'true',
+    [{name: 'feature', path: worktree}],
+    'off',
+  )[1]!;
+
+  assert.match(
+    profile,
+    new RegExp(
+      `\\(subpath "${path.join(repo, '.git').replace(/[.\\/]/g, '\\$&')}"\\)`,
+    ),
+  );
 });
 
-test("a relative gitdir is resolved against the mount", () => {
-  const root = tempDir("rokura-rel-");
-  const mount = path.join(root, "checkout");
+test('a relative gitdir is resolved against the mount', () => {
+  const root = tempDir('rokura-rel-');
+  const mount = path.join(root, 'checkout');
   mkdirSync(mount);
-  mkdirSync(path.join(root, "store"));
-  writeFileSync(path.join(mount, ".git"), "gitdir: ../store\n");
-  assert.deepEqual(externalGitDirs(mount), [path.join(root, "store")]);
+  mkdirSync(path.join(root, 'store'));
+  writeFileSync(path.join(mount, '.git'), 'gitdir: ../store\n');
+  assert.deepEqual(externalGitDirs(mount), [path.join(root, 'store')]);
 });

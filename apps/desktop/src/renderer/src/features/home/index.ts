@@ -1,1 +1,1 @@
-export { NewThread, StartError, Welcome } from "./home";
+export {NewThread, StartError, Welcome} from './home';

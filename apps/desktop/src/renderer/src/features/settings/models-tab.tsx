@@ -1,26 +1,33 @@
-import type { AddModelInput, CredentialInput, CredentialUpdate, ModelUpdate } from "@shared/inputs";
-import type { AppSettings } from "@shared/types";
-import { CircleAlertIcon } from "lucide-react";
-import { useState } from "react";
-import { EmptyStateButton } from "@/components/empty-state";
-import { PlusIcon, SparkIcon } from "@/components/icons";
-import { InfoHint } from "@/components/info-hint";
+import type {
+  AddModelInput,
+  CredentialInput,
+  CredentialUpdate,
+  ModelUpdate,
+} from '@shared/inputs';
+import type {AppSettings} from '@shared/types';
+import {CircleAlertIcon} from 'lucide-react';
+import {useState} from 'react';
+
+import {EmptyStateButton} from '@/components/empty-state';
+import {PlusIcon, SparkIcon} from '@/components/icons';
+import {InfoHint} from '@/components/info-hint';
 import {
   SettingsCard,
   SettingsCount,
   SettingsGroup,
   SettingsGroupHead,
   SettingsGroupTitle,
-} from "@/components/settings-group";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { ipcErrorMessage } from "@/lib/ipc-error";
-import { AddCredentialDialog } from "./add-credential-dialog";
-import { AddModelDialog } from "./add-model-dialog";
-import type { Save } from "./agent-tab";
-import { CredentialRow } from "./credential-row";
-import { ModelRow } from "./model-row";
-import { TaskModels } from "./task-models";
+} from '@/components/settings-group';
+import {Alert, AlertDescription} from '@/components/ui/alert';
+import {Button} from '@/components/ui/button';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+
+import {AddCredentialDialog} from './add-credential-dialog';
+import {AddModelDialog} from './add-model-dialog';
+import type {Save} from './agent-tab';
+import {CredentialRow} from './credential-row';
+import {ModelRow} from './model-row';
+import {TaskModels} from './task-models';
 
 export interface CredentialActions {
   add: (input: CredentialInput) => Promise<void>;
@@ -65,10 +72,15 @@ export function ModelsTab({
           <SettingsGroupTitle>Credentials</SettingsGroupTitle>
           <SettingsCount>{settings.credentials.length}</SettingsCount>
           <InfoHint>
-            Models point to a credential. Keys are encrypted with your OS keychain and never leave this computer.
+            Models point to a credential. Keys are encrypted with your OS
+            keychain and never leave this computer.
           </InfoHint>
           <span className="flex-1" />
-          <Button size="sm" variant="ghost" onClick={() => setAddingCredential(true)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setAddingCredential(true)}
+          >
             <PlusIcon size={13} />
             Add credential
           </Button>
@@ -82,8 +94,13 @@ export function ModelsTab({
               onClick={() => setAddingCredential(true)}
             />
           ) : (
-            settings.credentials.map((c) => (
-              <CredentialRow key={c.id} credential={c} actions={onCredentials} run={run} />
+            settings.credentials.map(c => (
+              <CredentialRow
+                key={c.id}
+                credential={c}
+                actions={onCredentials}
+                run={run}
+              />
             ))
           )}
         </SettingsCard>
@@ -93,7 +110,9 @@ export function ModelsTab({
         <SettingsGroupHead>
           <SettingsGroupTitle>Models</SettingsGroupTitle>
           <SettingsCount>{settings.models.length}</SettingsCount>
-          <InfoHint>Enabled models appear in the model picker in the chat window.</InfoHint>
+          <InfoHint>
+            Enabled models appear in the model picker in the chat window.
+          </InfoHint>
           <span className="flex-1" />
           <Button size="sm" variant="ghost" onClick={() => setAdding(true)}>
             <PlusIcon size={13} />
@@ -109,14 +128,23 @@ export function ModelsTab({
               onClick={() => setAdding(true)}
             />
           ) : (
-            settings.models.map((m) => (
-              <ModelRow key={m.id} model={m} credentials={settings.credentials} actions={onModels} run={run} />
+            settings.models.map(m => (
+              <ModelRow
+                key={m.id}
+                model={m}
+                credentials={settings.credentials}
+                actions={onModels}
+                run={run}
+              />
             ))
           )}
         </SettingsCard>
       </SettingsGroup>
 
-      <TaskModels settings={settings} onSave={(update) => run(() => onSave(update))} />
+      <TaskModels
+        settings={settings}
+        onSave={update => run(() => onSave(update))}
+      />
 
       {error && (
         <Alert variant="destructive">
@@ -125,8 +153,19 @@ export function ModelsTab({
         </Alert>
       )}
 
-      {adding && <AddModelDialog settings={settings} onClose={() => setAdding(false)} onAdd={onModels.add} />}
-      {addingCredential && <AddCredentialDialog onClose={() => setAddingCredential(false)} onAdd={onCredentials.add} />}
+      {adding && (
+        <AddModelDialog
+          settings={settings}
+          onClose={() => setAdding(false)}
+          onAdd={onModels.add}
+        />
+      )}
+      {addingCredential && (
+        <AddCredentialDialog
+          onClose={() => setAddingCredential(false)}
+          onAdd={onCredentials.add}
+        />
+      )}
     </>
   );
 }

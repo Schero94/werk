@@ -1,13 +1,27 @@
-import { type OAuthClientProvider, UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { CallToolResult, Tool as McpToolInfo } from "@modelcontextprotocol/sdk/types.js";
-import { decideMcp, fail, ok, spillLargeOutput, type Tool, type ToolResult, type Tools } from "@rokura/core";
-import type { McpServerConfig, McpServerState } from "@rokura/protocol";
-import { type JSONSchema7, jsonSchema } from "ai";
+import {
+  type OAuthClientProvider,
+  UnauthorizedError,
+} from '@modelcontextprotocol/sdk/client/auth.js';
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {SSEClientTransport} from '@modelcontextprotocol/sdk/client/sse.js';
+import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
+import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type {Transport} from '@modelcontextprotocol/sdk/shared/transport.js';
+import type {
+  CallToolResult,
+  Tool as McpToolInfo,
+} from '@modelcontextprotocol/sdk/types.js';
+import {
+  decideMcp,
+  fail,
+  ok,
+  spillLargeOutput,
+  type Tool,
+  type ToolResult,
+  type Tools,
+} from '@rokura/core';
+import type {McpServerConfig, McpServerState} from '@rokura/protocol';
+import {type JSONSchema7, jsonSchema} from 'ai';
 
 const CONNECT_TIMEOUT_MS = 60_000;
 const CALL_TIMEOUT_MS = 10 * 60_000;
@@ -24,7 +38,10 @@ export interface Connection {
   readonly server: string;
   /** Identifies the launch, so a changed config gets a new connection. */
   readonly hash: string;
-  state: Extract<McpServerState, "starting" | "connected" | "needs-auth" | "error">;
+  state: Extract<
+    McpServerState,
+    'starting' | 'connected' | 'needs-auth' | 'error'
+  >;
   error?: string;
   tools: McpToolInfo[];
   /** How to use the server's tools, as the server described it when it connected. */
@@ -66,15 +83,17 @@ export class McpManager {
     const conn: Connection = {
       server,
       hash: launchHash,
-      state: "starting",
+      state: 'starting',
       tools: [],
-      ready: new Promise((resolve) => {
+      ready: new Promise(resolve => {
         resolveReady = resolve;
       }),
     };
+
     this.connections.set(key, conn);
     this.onChange();
     void this.start(key, conn, launch, authProvider).finally(resolveReady);
+
     return conn;
   }
 
@@ -87,38 +106,46 @@ export class McpManager {
   }
 
   async closeAll(): Promise<void> {
-    await Promise.all(this.keys().map((key) => this.close(key)));
+    await Promise.all(this.keys().map(key => this.close(key)));
   }
 
   private async start(
     key: string,
     conn: Connection,
-    { config, cwd }: Launch,
+    {config, cwd}: Launch,
     authProvider?: OAuthClientProvider,
   ): Promise<void> {
     const current = () => this.connections.get(key) === conn;
-    let stderr = "";
+    let stderr = '';
+
     try {
       let client: Client;
+
       if (config.command) {
         const transport = new StdioClientTransport({
           command: config.command,
           args: config.args,
           env: config.env,
           cwd,
-          stderr: "pipe",
+          stderr: 'pipe',
         });
-        transport.stderr?.on("data", (chunk: Buffer) => {
+
+        transport.stderr?.on('data', (chunk: Buffer) => {
           stderr = (stderr + chunk.toString()).slice(-STDERR_TAIL);
         });
+
         client = await connectClient(transport);
       } else {
         const url = new URL(config.url!);
-        const opts = { requestInit: { headers: config.headers }, authProvider };
+        const opts = {requestInit: {headers: config.headers}, authProvider};
+
         try {
-          client = await connectClient(new StreamableHTTPClientTransport(url, opts));
+          client = await connectClient(
+            new StreamableHTTPClientTransport(url, opts),
+          );
         } catch (err) {
           if (isUnauthorized(err)) throw err;
+
           // Servers from before the streamable HTTP transport only speak SSE.
           try {
             client = await connectClient(new SSEClientTransport(url, opts));
@@ -127,47 +154,63 @@ export class McpManager {
           }
         }
       }
+
       if (!current()) {
         await client.close().catch(() => {});
+
         return;
       }
+
       conn.client = client;
       conn.tools = await listAllTools(client);
       conn.instructions = client.getInstructions()?.trim() || undefined;
       const info = client.getServerVersion();
-      conn.description = info?.description?.trim() || info?.title?.trim() || undefined;
-      conn.state = "connected";
+      conn.description =
+        info?.description?.trim() || info?.title?.trim() || undefined;
+
+      conn.state = 'connected';
+
       client.onclose = () => {
-        if (!current() || conn.state !== "connected") return;
-        conn.state = "error";
-        conn.error = withStderr("The server stopped.", stderr);
+        if (!current() || conn.state !== 'connected') return;
+        conn.state = 'error';
+        conn.error = withStderr('The server stopped.', stderr);
         this.onChange();
       };
     } catch (err) {
       if (!current()) return;
-      const hasToken = Object.keys(config.headers ?? {}).some((h) => h.toLowerCase() === "authorization");
+      const hasToken = Object.keys(config.headers ?? {}).some(
+        h => h.toLowerCase() === 'authorization',
+      );
+
       if (isUnauthorized(err) && !hasToken) {
         // A server that wants a sign-in; with a token header set, the token is what's wrong.
-        conn.state = "needs-auth";
+        conn.state = 'needs-auth';
       } else {
-        conn.state = "error";
+        conn.state = 'error';
         conn.error = withStderr(describeError(err), stderr);
       }
+
       await conn.client?.close().catch(() => {});
       conn.client = undefined;
     }
+
     if (current()) this.onChange();
   }
 }
 
 async function connectClient(transport: Transport): Promise<Client> {
-  const client = new Client({ name: "rokura", version: "0.1.0" });
+  const client = new Client({name: 'rokura', version: '0.1.0'});
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("The server didn't respond within a minute.")), CONNECT_TIMEOUT_MS);
+    timer = setTimeout(
+      () => reject(new Error("The server didn't respond within a minute.")),
+      CONNECT_TIMEOUT_MS,
+    );
   });
+
   try {
     await Promise.race([client.connect(transport), timeout]);
+
     return client;
   } catch (err) {
     await client.close().catch(() => {});
@@ -181,59 +224,77 @@ async function listAllTools(client: Client): Promise<McpToolInfo[]> {
   if (!client.getServerCapabilities()?.tools) return [];
   const all: McpToolInfo[] = [];
   let cursor: string | undefined;
+
   do {
-    const page = await client.listTools(cursor ? { cursor } : undefined);
+    const page = await client.listTools(cursor ? {cursor} : undefined);
     all.push(...page.tools);
     cursor = page.nextCursor;
   } while (cursor);
+
   return all;
 }
 
 const isUnauthorized = (err: unknown) =>
-  err instanceof UnauthorizedError || (err as { code?: unknown } | null)?.code === 401;
+  err instanceof UnauthorizedError ||
+  (err as {code?: unknown} | null)?.code === 401;
 
 function describeError(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
-  if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return `Command not found. ${message}`;
+  if ((err as NodeJS.ErrnoException)?.code === 'ENOENT')
+    return `Command not found. ${message}`;
   if (/connection closed/i.test(message))
     return "The command exited without starting an MCP server. Check it's the server itself, not an installer or setup wizard.";
   if (isUnauthorized(err) || /\b401\b|unauthorized/i.test(message))
     return `${message}. The server didn't accept the credentials: check the Authorization header's token.`;
+
   return message;
 }
 
 function withStderr(message: string, stderr: string): string {
   const tail = stderr.trim();
+
   return tail ? `${message}\n${tail}` : message;
 }
 
 /** The connection's tools, by their names on the server. */
 export function connectionTools(conn: Connection): Tools {
   const out: Tools = {};
-  if (conn.state !== "connected") return out;
+  if (conn.state !== 'connected') return out;
   for (const info of conn.tools) out[info.name] ??= mcpTool(conn, info);
+
   return out;
 }
 
 function mcpTool(conn: Connection, info: McpToolInfo): Tool {
-  const schema = { ...info.inputSchema, type: "object" } as JSONSchema7;
+  const schema = {...info.inputSchema, type: 'object'} as JSONSchema7;
   const readOnly = info.annotations?.readOnlyHint === true;
-  const description = info.description || info.title || `${info.name} from the ${conn.server} MCP server.`;
+  const description =
+    info.description ||
+    info.title ||
+    `${info.name} from the ${conn.server} MCP server.`;
+
   return {
     description: readOnly ? `${description}\n(Read-only.)` : description,
     inputSchema: jsonSchema(schema),
     jsonSchema: schema,
-    parse: (input) =>
-      input && typeof input === "object" && !Array.isArray(input)
-        ? { ok: true, input }
-        : { ok: false, error: "Expected an object." },
-    async approval(input, { policy }) {
+    parse: input =>
+      input && typeof input === 'object' && !Array.isArray(input)
+        ? {ok: true, input}
+        : {ok: false, error: 'Expected an object.'},
+    async approval(input, {policy}) {
       return {
         decision: decideMcp(policy, readOnly),
-        action: { kind: "mcp", server: conn.server, tool: info.name, input },
+        action: {kind: 'mcp', server: conn.server, tool: info.name, input},
       };
     },
-    run: (input, { signal, callId }) => callTool(conn, info.name, input as Record<string, unknown>, signal, callId),
+    run: (input, {signal, callId}) =>
+      callTool(
+        conn,
+        info.name,
+        input as Record<string, unknown>,
+        signal,
+        callId,
+      ),
   };
 }
 
@@ -249,30 +310,44 @@ export async function callTool(
   callId?: string,
 ): Promise<ToolResult> {
   const client = conn.client;
-  if (conn.state !== "connected" || !client) return fail(`The ${conn.server} MCP server isn't connected.`);
+  if (conn.state !== 'connected' || !client)
+    return fail(`The ${conn.server} MCP server isn't connected.`);
   const label = `${conn.server} › ${tool}`;
-  const result = (await client.callTool({ name: tool, arguments: input }, undefined, {
-    signal,
-    timeout: CALL_TIMEOUT_MS,
-    resetTimeoutOnProgress: true,
-  })) as CallToolResult;
+  const result = (await client.callTool(
+    {name: tool, arguments: input},
+    undefined,
+    {
+      signal,
+      timeout: CALL_TIMEOUT_MS,
+      resetTimeoutOnProgress: true,
+    },
+  )) as CallToolResult;
+
   const output = await spillLargeOutput(formatResult(result), callId);
-  return result.isError ? { ok: false, output, summary: `${label} failed` } : ok(output, label);
+
+  return result.isError
+    ? {ok: false, output, summary: `${label} failed`}
+    : ok(output, label);
 }
 
 function formatResult(result: CallToolResult): string {
-  const parts = (result.content ?? []).map((c) => {
+  const parts = (result.content ?? []).map(c => {
     switch (c.type) {
-      case "text":
+      case 'text':
         return c.text;
-      case "resource":
-        return "text" in c.resource ? c.resource.text : `[resource ${c.resource.uri}]`;
-      case "resource_link":
+      case 'resource':
+        return 'text' in c.resource
+          ? c.resource.text
+          : `[resource ${c.resource.uri}]`;
+      case 'resource_link':
         return `[resource ${c.uri}]`;
       default:
-        return `[${c.type}${"mimeType" in c ? ` ${c.mimeType}` : ""}]`;
+        return `[${c.type}${'mimeType' in c ? ` ${c.mimeType}` : ''}]`;
     }
   });
-  if (parts.length === 0 && result.structuredContent) parts.push(JSON.stringify(result.structuredContent, null, 2));
-  return parts.join("\n") || "(no output)";
+
+  if (parts.length === 0 && result.structuredContent)
+    parts.push(JSON.stringify(result.structuredContent, null, 2));
+
+  return parts.join('\n') || '(no output)';
 }

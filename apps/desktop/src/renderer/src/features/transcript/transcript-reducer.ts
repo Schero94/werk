@@ -7,7 +7,7 @@ import type {
   StepUsage,
   TurnStatus,
   Usage,
-} from "@rokura/protocol";
+} from '@rokura/protocol';
 
 /** A subagent's work as its parent's transcript shows it: on the `spawn_agent` call that runs it. */
 export interface AgentInfo {
@@ -18,9 +18,15 @@ export interface AgentInfo {
   description: string;
   task: string;
   resumed: boolean;
-  status: "running" | TurnStatus;
+  status: 'running' | TurnStatus;
   /** Its tool calls, in the order they started. */
-  tools: { id: string; tool: string; subject?: string; status: "running" | "ok" | "error"; summary?: string }[];
+  tools: {
+    id: string;
+    tool: string;
+    subject?: string;
+    status: 'running' | 'ok' | 'error';
+    summary?: string;
+  }[];
   steps: StepUsage[];
   /** How long its run took, once it finished. */
   durationMs?: number;
@@ -30,7 +36,7 @@ export interface AgentInfo {
 
 export type Item =
   | {
-      kind: "user";
+      kind: 'user';
       id: string;
       text: string;
       threadId: string;
@@ -40,31 +46,31 @@ export type Item =
       /** Sent to steer a running turn, so it's part of that turn rather than the start of one. */
       steered?: boolean;
     }
-  | { kind: "assistant"; id: string; text: string }
+  | {kind: 'assistant'; id: string; text: string}
   | {
-      kind: "tool";
+      kind: 'tool';
       id: string;
       tool: string;
       input: unknown;
       output: string;
-      status: "running" | "ok" | "error";
+      status: 'running' | 'ok' | 'error';
       summary?: string;
       /** The subagent a `spawn_agent` call runs. */
       agent?: AgentInfo;
     }
   | {
-      kind: "approval";
+      kind: 'approval';
       id: string;
       /** The tool call waiting for it. */
       callId?: string;
       /** What was asked, or what was approved when the user changed it. */
       action: PendingAction;
-      status: "pending" | "approved" | "rejected";
+      status: 'pending' | 'approved' | 'rejected';
     }
   | {
-      kind: "notice";
+      kind: 'notice';
       id: string;
-      tone: "info" | "error";
+      tone: 'info' | 'error';
       text: string;
       /** Offers to continue the interrupted turn; only on the latest turn, while nothing came after it. */
       resumable?: boolean;
@@ -74,16 +80,16 @@ export type Item =
        * The turn stopped because the conversation outgrew the context window. `offer` while it can still be continued
        * from observations: only on the latest turn, while nothing came after it.
        */
-      contextFull?: { offer: boolean };
+      contextFull?: {offer: boolean};
       /** The provider rejected the model's API key. `offer` while a new key can still retry it: only on the latest turn. */
       /** `resolved` once a later reply came through, so the key works now; it's derived from events, so it survives reloads. */
-      authFailed?: { offer: boolean; resolved?: boolean };
+      authFailed?: {offer: boolean; resolved?: boolean};
     }
   /** Observational memory changed the agent's context: shown as a divider. */
   | {
-      kind: "memory";
+      kind: 'memory';
       id: string;
-      phase: "observing" | "observed" | "resumed" | "failed";
+      phase: 'observing' | 'observed' | 'resumed' | 'failed';
       /** Continued from observations to fit the context window, rather than because the cache expired. */
       limit?: boolean;
       reflected?: boolean;
@@ -92,7 +98,7 @@ export type Item =
     }
   /** Marks the end of a turn; its items fold into a "Worked for…" block. */
   | {
-      kind: "turn-end";
+      kind: 'turn-end';
       id: string;
       durationMs?: number;
       steps: StepUsage[];
@@ -101,13 +107,24 @@ export type Item =
     };
 
 /** Answers an approval; `revised` carries the action as the user changed it, for actions that allow it. */
-export type Answer = (requestId: string, approved: boolean, note?: string, revised?: PendingAction) => Promise<void>;
+export type Answer = (
+  requestId: string,
+  approved: boolean,
+  note?: string,
+  revised?: PendingAction,
+) => Promise<void>;
 
 /** What the agent is stopped on, waiting for the user: questions to answer, something to approve, or nothing. */
-export function awaitingUser(items: readonly Item[]): "answers" | "approval" | null {
-  const pending = items.findLast((i) => i.kind === "approval" && i.status === "pending");
-  if (pending?.kind !== "approval") return null;
-  return pending.action.kind === "question" ? "answers" : "approval";
+export function awaitingUser(
+  items: readonly Item[],
+): 'answers' | 'approval' | null {
+  const pending = items.findLast(
+    i => i.kind === 'approval' && i.status === 'pending',
+  );
+
+  if (pending?.kind !== 'approval') return null;
+
+  return pending.action.kind === 'question' ? 'answers' : 'approval';
 }
 
 export interface Transcript {
@@ -131,16 +148,16 @@ export interface Transcript {
 
 export type Action =
   /** Replaces the transcript with one rebuilt from a thread's saved events. */
-  | { type: "load"; events: CoreEvent[] }
-  | { type: "event"; event: CoreEvent }
+  | {type: 'load'; events: CoreEvent[]}
+  | {type: 'event'; event: CoreEvent}
   /** Events that arrived within one frame, applied together so a fast stream renders once per frame. */
-  | { type: "events"; events: CoreEvent[] }
-  | { type: "error"; text: string };
+  | {type: 'events'; events: CoreEvent[]}
+  | {type: 'error'; text: string};
 
 export const emptyTranscript: Transcript = {
   items: [],
   running: false,
-  usage: { inputTokens: 0, outputTokens: 0 },
+  usage: {inputTokens: 0, outputTokens: 0},
   lastTurn: null,
   contextTokens: 0,
   contextBreakdown: null,
@@ -155,24 +172,27 @@ const MAX_TOOL_OUTPUT = 50_000;
 
 export function reduce(state: Transcript, action: Action): Transcript {
   switch (action.type) {
-    case "load":
+    case 'load':
       return action.events.reduce(applyEvent, emptyTranscript);
-    case "error":
+    case 'error':
       return {
         ...state,
         running: false,
-        items: [...state.items, { kind: "notice", id: localId(), tone: "error", text: action.text }],
+        items: [
+          ...state.items,
+          {kind: 'notice', id: localId(), tone: 'error', text: action.text},
+        ],
       };
-    case "event":
+    case 'event':
       return applyEvent(state, action.event);
-    case "events":
+    case 'events':
       return action.events.reduce(applyEvent, state);
   }
 }
 
 function applyEvent(state: Transcript, e: CoreEvent): Transcript {
   switch (e.type) {
-    case "turn.started":
+    case 'turn.started':
       return {
         ...state,
         running: true,
@@ -180,22 +200,26 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         turnStartedAt: e.at,
         items: [
           // A new turn takes over from an interrupted or full one, so it can't be continued any more.
-          ...state.items.map(
-            (item): Item =>
-              item.kind === "notice" && (item.resumable || item.contextFull?.offer || item.authFailed?.offer)
-                ? {
-                    ...item,
-                    resumable: false,
-                    ...(item.resumable &&
-                      e.intent?.kind === "resume" &&
-                      e.intent.after !== "context-full" && { resumed: true }),
-                    ...(item.contextFull && { contextFull: { offer: false } }),
-                    ...(item.authFailed && { authFailed: { ...item.authFailed, offer: false } }),
-                  }
-                : item,
+          ...state.items.map((item): Item =>
+            item.kind === 'notice' &&
+            (item.resumable ||
+              item.contextFull?.offer ||
+              item.authFailed?.offer)
+              ? {
+                  ...item,
+                  resumable: false,
+                  ...(item.resumable &&
+                    e.intent?.kind === 'resume' &&
+                    e.intent.after !== 'context-full' && {resumed: true}),
+                  ...(item.contextFull && {contextFull: {offer: false}}),
+                  ...(item.authFailed && {
+                    authFailed: {...item.authFailed, offer: false},
+                  }),
+                }
+              : item,
           ),
           {
-            kind: "user",
+            kind: 'user',
             id: localId(),
             text: e.text,
             threadId: e.sessionId,
@@ -205,13 +229,13 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         ],
       };
 
-    case "turn.steered":
+    case 'turn.steered':
       return {
         ...state,
         items: [
           ...state.items,
           {
-            kind: "user",
+            kind: 'user',
             id: localId(),
             text: e.text,
             threadId: e.sessionId,
@@ -221,106 +245,159 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         ],
       };
 
-    case "memory.updated": {
+    case 'memory.updated': {
       const item: Item = {
-        kind: "memory",
+        kind: 'memory',
         id: localId(),
         phase: e.phase,
-        ...(e.reason === "limit" && { limit: true }),
-        ...(e.reflected !== undefined && { reflected: e.reflected }),
-        ...(e.tokensBefore !== undefined && { tokensBefore: e.tokensBefore }),
-        ...(e.tokensAfter !== undefined && { tokensAfter: e.tokensAfter }),
+        ...(e.reason === 'limit' && {limit: true}),
+        ...(e.reflected !== undefined && {reflected: e.reflected}),
+        ...(e.tokensBefore !== undefined && {tokensBefore: e.tokensBefore}),
+        ...(e.tokensAfter !== undefined && {tokensAfter: e.tokensAfter}),
       };
+
       const items = [...state.items];
       // Writing finished (or failed): the "writing" divider becomes the result.
-      const writing = items.findLastIndex((i) => i.kind === "memory" && i.phase === "observing");
-      if (e.phase !== "observing" && e.phase !== "resumed" && writing !== -1) {
-        if (e.phase === "failed") items.splice(writing, 1);
-        else items[writing] = { ...item, id: items[writing]!.id };
-        return { ...state, items };
+      const writing = items.findLastIndex(
+        i => i.kind === 'memory' && i.phase === 'observing',
+      );
+
+      if (e.phase !== 'observing' && e.phase !== 'resumed' && writing !== -1) {
+        if (e.phase === 'failed') items.splice(writing, 1);
+        else items[writing] = {...item, id: items[writing]!.id};
+
+        return {...state, items};
       }
-      if (e.phase === "failed") return state;
+
+      if (e.phase === 'failed') return state;
       // The context changed before the user's message was sent, so the divider goes above it; mid-turn, it goes where
       // the turn is now.
-      const user = items.findLastIndex((i) => i.kind === "user" && !i.steered);
-      const at = e.phase === "resumed" && !e.midTurn && user !== -1 ? user : items.length;
+      const user = items.findLastIndex(i => i.kind === 'user' && !i.steered);
+      const at =
+        e.phase === 'resumed' && !e.midTurn && user !== -1
+          ? user
+          : items.length;
+
       // Continuing right after the observations were updated: the update's divider becomes this one, in place, so the
       // two read as one line and nothing below shifts.
       const before = items[at - 1];
-      if (e.phase === "resumed" && before?.kind === "memory" && before.phase === "observed") {
-        items[at - 1] = { ...item, id: before.id };
+      if (
+        e.phase === 'resumed' &&
+        before?.kind === 'memory' &&
+        before.phase === 'observed'
+      ) {
+        items[at - 1] = {...item, id: before.id};
       } else items.splice(at, 0, item);
-      return { ...state, items };
+
+      return {...state, items};
     }
 
-    case "assistant.delta": {
+    case 'assistant.delta': {
       const last = state.items.at(-1);
-      if (last?.kind === "assistant") {
-        return { ...state, items: [...state.items.slice(0, -1), { ...last, text: last.text + e.text }] };
+
+      if (last?.kind === 'assistant') {
+        return {
+          ...state,
+          items: [
+            ...state.items.slice(0, -1),
+            {...last, text: last.text + e.text},
+          ],
+        };
       }
+
       return {
         ...state,
         items: [
           // A reply means the provider accepted the key, so earlier key errors show as fixed.
-          ...state.items.map(
-            (item): Item =>
-              item.kind === "notice" && item.authFailed && !item.authFailed.resolved
-                ? { ...item, authFailed: { ...item.authFailed, resolved: true } }
-                : item,
+          ...state.items.map((item): Item =>
+            item.kind === 'notice' &&
+            item.authFailed &&
+            !item.authFailed.resolved
+              ? {...item, authFailed: {...item.authFailed, resolved: true}}
+              : item,
           ),
-          { kind: "assistant", id: localId(), text: e.text },
+          {kind: 'assistant', id: localId(), text: e.text},
         ],
       };
     }
 
-    case "tool.started":
+    case 'tool.started':
       return {
         ...state,
         items: [
           ...state.items,
-          { kind: "tool", id: e.callId, tool: e.tool, input: e.input, output: "", status: "running" },
+          {
+            kind: 'tool',
+            id: e.callId,
+            tool: e.tool,
+            input: e.input,
+            output: '',
+            status: 'running',
+          },
         ],
       };
 
-    case "tool.output":
-      return update(state, e.callId, (item) =>
-        item.kind === "tool" ? { ...item, output: (item.output + e.chunk).slice(-MAX_TOOL_OUTPUT) } : item,
-      );
-
-    case "tool.finished":
-      return update(state, e.callId, (item) =>
-        item.kind === "tool"
-          ? { ...item, status: e.ok ? "ok" : "error", summary: e.summary, output: e.output ?? item.output }
+    case 'tool.output':
+      return update(state, e.callId, item =>
+        item.kind === 'tool'
+          ? {...item, output: (item.output + e.chunk).slice(-MAX_TOOL_OUTPUT)}
           : item,
       );
 
-    case "context.updated":
+    case 'tool.finished':
+      return update(state, e.callId, item =>
+        item.kind === 'tool'
+          ? {
+              ...item,
+              status: e.ok ? 'ok' : 'error',
+              summary: e.summary,
+              output: e.output ?? item.output,
+            }
+          : item,
+      );
+
+    case 'context.updated':
       return {
         ...state,
         contextTokens: e.contextTokens,
         contextBreakdown: e.breakdown ?? null,
-        ...(e.step ? { steps: [...state.steps, e.step], turnSteps: [...state.turnSteps, e.step] } : {}),
+        ...(e.step
+          ? {
+              steps: [...state.steps, e.step],
+              turnSteps: [...state.turnSteps, e.step],
+            }
+          : {}),
       };
 
-    case "approval.request":
+    case 'approval.request':
       return {
         ...state,
         items: [
           ...state.items,
-          { kind: "approval", id: e.requestId, callId: e.callId, action: e.action, status: "pending" },
+          {
+            kind: 'approval',
+            id: e.requestId,
+            callId: e.callId,
+            action: e.action,
+            status: 'pending',
+          },
         ],
       };
 
-    case "approval.resolved":
-      return update(state, e.requestId, (item) =>
-        item.kind === "approval"
-          ? { ...item, status: e.approved ? "approved" : "rejected", action: e.action ?? item.action }
+    case 'approval.resolved':
+      return update(state, e.requestId, item =>
+        item.kind === 'approval'
+          ? {
+              ...item,
+              status: e.approved ? 'approved' : 'rejected',
+              action: e.action ?? item.action,
+            }
           : item,
       );
 
-    case "agent.started":
-      return update(state, e.callId, (item) =>
-        item.kind === "tool"
+    case 'agent.started':
+      return update(state, e.callId, item =>
+        item.kind === 'tool'
           ? {
               ...item,
               agent: {
@@ -330,8 +407,8 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
                 description: e.description,
                 task: e.task,
                 resumed: e.resumed ?? false,
-                ...(e.model ? { model: e.model } : {}),
-                status: "running",
+                ...(e.model ? {model: e.model} : {}),
+                status: 'running',
                 tools: [],
                 steps: [],
               },
@@ -339,95 +416,152 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           : item,
       );
 
-    case "agent.tool":
-      return updateAgent(state, e.callId, (agent) => {
-        const at = agent.tools.findIndex((t) => t.id === e.toolCallId);
+    case 'agent.tool':
+      return updateAgent(state, e.callId, agent => {
+        const at = agent.tools.findIndex(t => t.id === e.toolCallId);
         const call = {
           id: e.toolCallId,
-          tool: e.tool || agent.tools[at]?.tool || "",
+          tool: e.tool || agent.tools[at]?.tool || '',
           subject: e.subject ?? agent.tools[at]?.subject,
           status: e.status,
           summary: e.summary,
         };
-        const tools = at === -1 ? [...agent.tools, call] : agent.tools.map((t, i) => (i === at ? call : t));
-        return { ...agent, tools };
+
+        const tools =
+          at === -1
+            ? [...agent.tools, call]
+            : agent.tools.map((t, i) => (i === at ? call : t));
+
+        return {...agent, tools};
       });
 
-    case "agent.step":
+    case 'agent.step':
       // A subagent's calls cost money like the thread's own, but don't fill this thread's context.
       return {
-        ...updateAgent(state, e.callId, (agent) => ({ ...agent, steps: [...agent.steps, e.step] })),
+        ...updateAgent(state, e.callId, agent => ({
+          ...agent,
+          steps: [...agent.steps, e.step],
+        })),
         steps: [...state.steps, e.step],
         turnSteps: [...state.turnSteps, e.step],
       };
 
-    case "agent.finished":
-      return updateAgent(state, e.callId, (agent) => ({ ...agent, status: e.status, durationMs: e.durationMs }));
+    case 'agent.finished':
+      return updateAgent(state, e.callId, agent => ({
+        ...agent,
+        status: e.status,
+        durationMs: e.durationMs,
+      }));
 
-    case "turn.finished": {
+    case 'turn.finished': {
       if (e.withdrawn) {
         // Stopped before the agent did anything: the turn is taken back, so its message leaves the transcript.
-        const start = state.items.findLastIndex((item) => item.kind === "user" && !item.steered);
+        const start = state.items.findLastIndex(
+          item => item.kind === 'user' && !item.steered,
+        );
+
         const items = start === -1 ? state.items : state.items.slice(0, start);
-        return { ...state, running: false, turnSteps: [], items };
+
+        return {...state, running: false, turnSteps: [], items};
       }
+
       const usage = {
         inputTokens: state.usage.inputTokens + e.usage.inputTokens,
         outputTokens: state.usage.outputTokens + e.usage.outputTokens,
       };
+
       // Anything still pending can no longer be answered, and nothing still running will report back.
       const items = state.items.map((item): Item => {
-        if (item.kind === "approval" && item.status === "pending") return { ...item, status: "rejected" };
-        if (item.kind !== "tool") return item;
+        if (item.kind === 'approval' && item.status === 'pending')
+          return {...item, status: 'rejected'};
+        if (item.kind !== 'tool') return item;
         const agent =
-          item.agent?.status === "running"
-            ? { ...item.agent, status: e.status === "completed" ? ("interrupted" as const) : e.status }
+          item.agent?.status === 'running'
+            ? {
+                ...item.agent,
+                status:
+                  e.status === 'completed'
+                    ? ('interrupted' as const)
+                    : e.status,
+              }
             : item.agent;
-        return item.status === "running" ? { ...item, status: "error", agent } : { ...item, agent };
+
+        return item.status === 'running'
+          ? {...item, status: 'error', agent}
+          : {...item, agent};
       });
-      if (e.status === "failed") {
-        const text = e.error ?? "The turn failed.";
+
+      if (e.status === 'failed') {
+        const text = e.error ?? 'The turn failed.';
         items.push({
-          kind: "notice",
+          kind: 'notice',
           id: localId(),
-          tone: "error",
+          tone: 'error',
           text,
-          ...(isAuthError(text) && { authFailed: { offer: true } }),
+          ...(isAuthError(text) && {authFailed: {offer: true}}),
         });
       }
-      if (e.status === "cancelled") items.push({ kind: "notice", id: localId(), tone: "info", text: "Stopped." });
-      if (e.status === "interrupted") {
+
+      if (e.status === 'cancelled')
         items.push({
-          kind: "notice",
+          kind: 'notice',
           id: localId(),
-          tone: "info",
-          text: "Interrupted: Roku closed while the agent was working. Its work up to the last finished step was saved.",
+          tone: 'info',
+          text: 'Stopped.',
+        });
+
+      if (e.status === 'interrupted') {
+        items.push({
+          kind: 'notice',
+          id: localId(),
+          tone: 'info',
+          text: 'Interrupted: Roku closed while the agent was working. Its work up to the last finished step was saved.',
           resumable: true,
         });
       }
-      if (e.status === "step-limit") {
+
+      if (e.status === 'step-limit') {
         items.push({
-          kind: "notice",
+          kind: 'notice',
           id: localId(),
-          tone: "info",
-          text: "Stopped after reaching the step limit. Send a message to continue.",
+          tone: 'info',
+          text: 'Stopped after reaching the step limit. Send a message to continue.',
         });
       }
-      if (e.status === "context-full") {
+
+      if (e.status === 'context-full') {
         items.push({
-          kind: "notice",
+          kind: 'notice',
           id: localId(),
-          tone: "info",
-          text: e.error ?? "The conversation no longer fits this thread's context window.",
-          contextFull: { offer: true },
+          tone: 'info',
+          text:
+            e.error ??
+            "The conversation no longer fits this thread's context window.",
+          contextFull: {offer: true},
         });
       }
+
       const at =
         state.turnStartedAt !== undefined && e.durationMs !== undefined
           ? state.turnStartedAt + e.durationMs
           : undefined;
-      items.push({ kind: "turn-end", id: localId(), durationMs: e.durationMs, steps: state.turnSteps, at });
-      return { ...state, items, running: false, usage, lastTurn: e.usage, turnSteps: [] };
+
+      items.push({
+        kind: 'turn-end',
+        id: localId(),
+        durationMs: e.durationMs,
+        steps: state.turnSteps,
+        at,
+      });
+
+      return {
+        ...state,
+        items,
+        running: false,
+        usage,
+        lastTurn: e.usage,
+        turnSteps: [],
+      };
     }
 
     // Saved threads can hold event types that have since been retired, e.g. `tools.finished`.
@@ -438,20 +572,33 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
 
 /** Whether a provider error means the API key was missing, wrong or revoked. */
 export function isAuthError(text: string): boolean {
-  return /api[-_ ]?key|\b401\b|unauthori[sz]ed|authentication|invalid.*(token|credential)/i.test(text);
+  return /api[-_ ]?key|\b401\b|unauthori[sz]ed|authentication|invalid.*(token|credential)/i.test(
+    text,
+  );
 }
 
-function update(state: Transcript, id: string, fn: (item: Item) => Item): Transcript {
+function update(
+  state: Transcript,
+  id: string,
+  fn: (item: Item) => Item,
+): Transcript {
   // Usually the item is near the end, so search from there and copy the array once.
-  const i = state.items.findLastIndex((item) => item.id === id);
+  const i = state.items.findLastIndex(item => item.id === id);
   if (i === -1) return state;
   const items = state.items.slice();
   items[i] = fn(items[i]!);
-  return { ...state, items };
+
+  return {...state, items};
 }
 
-function updateAgent(state: Transcript, callId: string, fn: (agent: AgentInfo) => AgentInfo): Transcript {
-  return update(state, callId, (item) =>
-    item.kind === "tool" && item.agent ? { ...item, agent: fn(item.agent) } : item,
+function updateAgent(
+  state: Transcript,
+  callId: string,
+  fn: (agent: AgentInfo) => AgentInfo,
+): Transcript {
+  return update(state, callId, item =>
+    item.kind === 'tool' && item.agent
+      ? {...item, agent: fn(item.agent)}
+      : item,
   );
 }

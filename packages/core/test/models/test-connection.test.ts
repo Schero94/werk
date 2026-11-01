@@ -1,37 +1,53 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-import { APICallError } from "ai";
-import { MockLanguageModelV4 } from "ai/test";
-import { testModelConnection } from "../../src/index.ts";
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import {APICallError} from 'ai';
+import {MockLanguageModelV4} from 'ai/test';
+
+import {testModelConnection} from '../../src/index.ts';
 
 const response = {
-  content: [{ type: "text" as const, text: "OK" }],
-  finishReason: { unified: "stop" as const, raw: "stop" },
+  content: [{type: 'text' as const, text: 'OK'}],
+  finishReason: {unified: 'stop' as const, raw: 'stop'},
   usage: {
-    inputTokens: { total: 5, noCache: 5, cacheRead: 0, cacheWrite: 0 },
-    outputTokens: { total: 1, text: 1, reasoning: 0 },
+    inputTokens: {total: 5, noCache: 5, cacheRead: 0, cacheWrite: 0},
+    outputTokens: {total: 1, text: 1, reasoning: 0},
   },
   warnings: [],
 };
 
-test("connection tests use one small, standalone request without history or tools", async () => {
-  const model = new MockLanguageModelV4({ doGenerate: async () => response });
-  await testModelConnection({ model, providerOptions: { openai: { reasoningEffort: "none" } } });
+test('connection tests use one small, standalone request without history or tools', async () => {
+  const model = new MockLanguageModelV4({doGenerate: async () => response});
+  await testModelConnection({
+    model,
+    providerOptions: {openai: {reasoningEffort: 'none'}},
+  });
+
   assert.equal(model.doGenerateCalls.length, 1);
   const call = model.doGenerateCalls[0]!;
   assert.equal(call.maxOutputTokens, 32);
   assert.deepEqual(call.prompt, [
-    { role: "user", content: [{ type: "text", text: "Reply with OK." }], providerOptions: undefined },
+    {
+      role: 'user',
+      content: [{type: 'text', text: 'Reply with OK.'}],
+      providerOptions: undefined,
+    },
   ]);
+
   assert.ok(!call.tools?.length);
-  assert.deepEqual(call.providerOptions, { openai: { reasoningEffort: "none" } });
+  assert.deepEqual(call.providerOptions, {openai: {reasoningEffort: 'none'}});
 });
 
-test("a token-limited response still verifies that the provider accepted the request", async () => {
+test('a token-limited response still verifies that the provider accepted the request', async () => {
   const model = new MockLanguageModelV4({
-    doGenerate: async () => ({ ...response, content: [], finishReason: { unified: "length", raw: "max_tokens" } }),
+    doGenerate: async () => ({
+      ...response,
+      content: [],
+      finishReason: {unified: 'length', raw: 'max_tokens'},
+    }),
   });
-  await testModelConnection({ model });
+
+  await testModelConnection({model});
 });
 
 for (const [statusCode, message] of [
@@ -45,37 +61,55 @@ for (const [statusCode, message] of [
     const model = new MockLanguageModelV4({
       doGenerate: async () => {
         throw new APICallError({
-          message: "secret-key echoed by the provider",
-          url: "https://provider.test",
-          requestBodyValues: { apiKey: "secret-key" },
+          message: 'secret-key echoed by the provider',
+          url: 'https://provider.test',
+          requestBodyValues: {apiKey: 'secret-key'},
           statusCode,
           isRetryable: true,
         });
       },
     });
-    await assert.rejects(testModelConnection({ model }), (err: Error) => {
+
+    await assert.rejects(testModelConnection({model}), (err: Error) => {
       assert.match(err.message, message);
-      assert.ok(!err.message.includes("secret-key"));
+      assert.ok(!err.message.includes('secret-key'));
+
       return true;
     });
+
     assert.equal(model.doGenerateCalls.length, 1);
   });
 }
 
-test("connection tests show timeouts on the card rather than raw abort errors", async () => {
-  const model = new MockLanguageModelV4({ doGenerate: async () => response });
-  await assert.rejects(testModelConnection({ model, abortSignal: AbortSignal.abort() }), /connection test timed out/);
+test('connection tests show timeouts on the card rather than raw abort errors', async () => {
+  const model = new MockLanguageModelV4({doGenerate: async () => response});
+  await assert.rejects(
+    testModelConnection({model, abortSignal: AbortSignal.abort()}),
+    /connection test timed out/,
+  );
 });
 
 test("network failures and error responses aren't reported as verified", async () => {
   const network = new MockLanguageModelV4({
     doGenerate: async () => {
-      throw new Error("secret-key");
+      throw new Error('secret-key');
     },
   });
-  await assert.rejects(testModelConnection({ model: network }), /Couldn't complete the connection test/);
+
+  await assert.rejects(
+    testModelConnection({model: network}),
+    /Couldn't complete the connection test/,
+  );
+
   const failed = new MockLanguageModelV4({
-    doGenerate: async () => ({ ...response, finishReason: { unified: "error", raw: "error" } }),
+    doGenerate: async () => ({
+      ...response,
+      finishReason: {unified: 'error', raw: 'error'},
+    }),
   });
-  await assert.rejects(testModelConnection({ model: failed }), /Couldn't complete the connection test/);
+
+  await assert.rejects(
+    testModelConnection({model: failed}),
+    /Couldn't complete the connection test/,
+  );
 });

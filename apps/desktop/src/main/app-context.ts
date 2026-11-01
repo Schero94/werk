@@ -7,24 +7,30 @@ import {
   type SettingsHost,
   skillsForSession,
   snapshotCatalog,
-} from "@rokura/core";
-import { type McpProject, McpRegistry, McpService, mcpAppTool } from "@rokura/mcp";
-import type { McpRequest } from "@rokura/protocol";
-import { shell } from "electron";
-import type { ModelPricing, SessionInfo, Workspace } from "../shared/types";
-import { canvasTools } from "./canvas";
-import { invalidateSessions } from "./ipc/mcp-handlers";
-import { applySettings } from "./ipc/settings-handlers";
-import { MessageQueue, type OutgoingMessage } from "./message-queue";
-import { previewTools } from "./preview";
-import { ProjectError, resolveRuntime, resolveSubagentModel } from "./runtime";
-import { sandboxMounts } from "./sources";
-import type { SettingsStore } from "./stores/settings-store";
-import type { WorkspaceStore } from "./stores/workspace-store";
-import { Tabs } from "./tabs";
-import { Terminals } from "./terminals";
-import { ThreadRegistry } from "./thread-registry";
-import type { MainWindow } from "./window";
+} from '@rokura/core';
+import {
+  type McpProject,
+  McpRegistry,
+  McpService,
+  mcpAppTool,
+} from '@rokura/mcp';
+import type {McpRequest} from '@rokura/protocol';
+import {shell} from 'electron';
+
+import type {ModelPricing, SessionInfo, Workspace} from '../shared/types';
+import {canvasTools} from './canvas';
+import {invalidateSessions} from './ipc/mcp-handlers';
+import {applySettings} from './ipc/settings-handlers';
+import {MessageQueue, type OutgoingMessage} from './message-queue';
+import {previewTools} from './preview';
+import {ProjectError, resolveRuntime, resolveSubagentModel} from './runtime';
+import {sandboxMounts} from './sources';
+import type {SettingsStore} from './stores/settings-store';
+import type {WorkspaceStore} from './stores/workspace-store';
+import {Tabs} from './tabs';
+import {Terminals} from './terminals';
+import {ThreadRegistry} from './thread-registry';
+import type {MainWindow} from './window';
 
 /** Everything IPC handlers work with: the stores, live threads, and the views pushed to the renderer. */
 export class AppContext {
@@ -42,10 +48,12 @@ export class AppContext {
   /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */
   readonly settingsHost: SettingsHost = {
     view: () => this.settings.toPublic(this.catalog),
-    modelFor: (threadId) =>
-      this.settings.modelFor(threadId ? this.store.thread(threadId)?.modelId : undefined)?.id ?? null,
+    modelFor: threadId =>
+      this.settings.modelFor(
+        threadId ? this.store.thread(threadId)?.modelId : undefined,
+      )?.id ?? null,
     catalog: () => this.catalog,
-    handle: (req) => applySettings(this, req),
+    handle: req => applySettings(this, req),
   };
 
   constructor(
@@ -56,24 +64,33 @@ export class AppContext {
     this.mcp = new McpService({
       secrets: settings.mcpSecrets,
       auth: settings.mcpAuth,
-      openUrl: (url) => void shell.openExternal(url),
+      openUrl: url => void shell.openExternal(url),
       autoStart: true,
       findIcons: true,
       registry: new McpRegistry(),
-      onChange: () => window.push("mcpChanged", null),
+      onChange: () => window.push('mcpChanged', null),
     });
+
     this.threads = new ThreadRegistry({
       settings,
       store,
       runtime: (projectId, threadId) => this.runtime(projectId, threadId),
       extraTools: async (projectId, threadId) => {
-        const project = this.mcpProject(projectId) ?? { id: projectId, dirs: [] };
-        const onChanged = (req: McpRequest) => invalidateSessions(this, req, project);
-        const [skills, mcp] = await Promise.all([skillsForSession(project.dirs), this.mcp.forSession(project)]);
+        const project = this.mcpProject(projectId) ?? {id: projectId, dirs: []};
+        const onChanged = (req: McpRequest) =>
+          invalidateSessions(this, req, project);
+
+        const [skills, mcp] = await Promise.all([
+          skillsForSession(project.dirs),
+          this.mcp.forSession(project),
+        ]);
+
         // Subagents run on the model picked for them, else the thread's, and save their progress with the thread
         // so they can be resumed.
         const runtime = this.runtime(projectId, threadId);
-        const { model, modelName, providerOptions, modelHarness } = resolveSubagentModel(settings) ?? runtime;
+        const {model, modelName, providerOptions, modelHarness} =
+          resolveSubagentModel(settings) ?? runtime;
+
         return mergeProviders(
           agentTools({
             model,
@@ -87,24 +104,29 @@ export class AppContext {
           skills,
           mcp,
           askUserTools(),
-          canvasTools({ threadDir: store.attachmentsDir(threadId) }),
-          previewTools({ threadId, threadDir: store.attachmentsDir(threadId), mounts: runtime.sandbox.mounts }),
+          canvasTools({threadDir: store.attachmentsDir(threadId)}),
+          previewTools({
+            threadId,
+            threadDir: store.attachmentsDir(threadId),
+            mounts: runtime.sandbox.mounts,
+          }),
           appTools({
-            mcp: mcpAppTool({ service: this.mcp, project, onChanged }),
-            settings: { host: this.settingsHost, threadId },
+            mcp: mcpAppTool({service: this.mcp, project, onChanged}),
+            settings: {host: this.settingsHost, threadId},
           }),
         );
       },
-      onEvent: (event) => {
-        window.push("event", event);
+      onEvent: event => {
+        window.push('event', event);
         this.queue.onEvent(event);
       },
-      onTurnFinished: (threadId) => {
+      onTurnFinished: threadId => {
         // Unread unless the user is looking at it right now; the renderer chimes when a thread turns unread.
-        if (!this.isWatching(threadId)) store.updateThread(threadId, { unread: true });
+        if (!this.isWatching(threadId))
+          store.updateThread(threadId, {unread: true});
       },
       onStatusChanged: () => this.broadcastWorkspace(),
-      onThreadChanged: (threadId) => {
+      onThreadChanged: threadId => {
         if (store.activeThreadId === threadId) this.broadcastSession();
       },
       onTurnWithdrawn: (threadId, empty) => {
@@ -118,51 +140,81 @@ export class AppContext {
           this.threads.discard(threadId);
           this.queue.clear(threadId);
           store.deleteThread(threadId);
-          if (wasActive) this.activate(meta.projectId, null, meta.worktreeId ?? null);
+          if (wasActive)
+            this.activate(meta.projectId, null, meta.worktreeId ?? null);
           else this.broadcastWorkspace();
         });
       },
     });
+
     this.terminals = new Terminals({
-      onData: (id, data, end) => window.push("terminalData", { id, data, end }),
+      onData: (id, data, end) => window.push('terminalData', {id, data, end}),
       onExit: (id, exitCode) => {
-        window.push("terminalExit", { id, exitCode });
+        window.push('terminalExit', {id, exitCode});
         this.tabs.terminalExited(id);
       },
     });
-    this.tabs = new Tabs(this.terminals, (tabs) => window.push("tabsChanged", tabs));
+
+    this.tabs = new Tabs(this.terminals, tabs =>
+      window.push('tabsChanged', tabs),
+    );
+
     this.queue = new MessageQueue({
-      running: (threadId) => this.threads.running(threadId),
+      running: threadId => this.threads.running(threadId),
       start: (threadId, message) => this.startTurn(threadId, message),
-      steer: (threadId, { text, attachments }) => this.threads.session(threadId).steer(text, attachments),
-      cancel: (threadId) => this.threads.session(threadId).cancel(),
-      onChanged: (threadId, queued) => window.push("queueChanged", { threadId, queued }),
+      steer: (threadId, {text, attachments}) =>
+        this.threads.session(threadId).steer(text, attachments),
+      cancel: threadId => this.threads.session(threadId).cancel(),
+      onChanged: (threadId, queued) =>
+        window.push('queueChanged', {threadId, queued}),
     });
   }
 
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */
-  startTurn(threadId: string, { text, attachments, intent }: OutgoingMessage): void {
+  startTurn(
+    threadId: string,
+    {text, attachments, intent}: OutgoingMessage,
+  ): void {
     const session = this.threads.session(threadId);
-    if (session.running) throw new Error("The agent is still working.");
+    if (session.running) throw new Error('The agent is still working.');
+
     // Picking an archived thread back up brings it back.
     if (this.store.thread(threadId)?.archivedAt) {
-      this.store.updateThread(threadId, { archivedAt: undefined });
+      this.store.updateThread(threadId, {archivedAt: undefined});
       this.broadcastWorkspace();
     }
+
     session
-      .handle({ type: "session.message", text, attachments, ...(intent ? { intent } : {}) })
+      .handle({
+        type: 'session.message',
+        text,
+        attachments,
+        ...(intent ? {intent} : {}),
+      })
       // Turns can run for minutes, so callers don't wait for them; progress arrives as events.
-      .catch((err: Error) => console.error("Session error:", err));
+      .catch((err: Error) => console.error('Session error:', err));
   }
 
   runtime(projectId: string, threadId: string | null) {
-    return resolveRuntime(this.settings, this.store, this.catalog, projectId, threadId);
+    return resolveRuntime(
+      this.settings,
+      this.store,
+      this.catalog,
+      projectId,
+      threadId,
+    );
   }
 
   /** The project's folders, where its `.rokura/mcp.json` files and skills folders live. */
   mcpProject(projectId: string): McpProject | undefined {
     const project = this.store.project(projectId);
-    return project && { id: project.id, dirs: sandboxMounts(project.sources).map((m) => m.path) };
+
+    return (
+      project && {
+        id: project.id,
+        dirs: sandboxMounts(project.sources).map(m => m.path),
+      }
+    );
   }
 
   /** Picks up what another running copy of the app saved, e.g. a stable build beside the dev server. */
@@ -172,11 +224,12 @@ export class AppContext {
   }
 
   workspace(): Workspace {
-    const { store } = this;
+    const {store} = this;
+
     return {
-      projects: store.projects.map((p) => store.toPublicProject(p)),
+      projects: store.projects.map(p => store.toPublicProject(p)),
       threads: store.threads
-        .map((t) => ({
+        .map(t => ({
           ...t,
           worktreeId: t.worktreeId ?? null,
           status: this.threads.status(t.id),
@@ -191,7 +244,7 @@ export class AppContext {
   }
 
   sessionInfo(): SessionInfo {
-    const { settings, store } = this;
+    const {settings, store} = this;
     const projectId = store.activeProjectId;
     const threadId = store.activeThreadId;
     const info: SessionInfo = {
@@ -210,24 +263,43 @@ export class AppContext {
       events: threadId ? this.threads.events(threadId) : [],
       queued: threadId ? this.queue.list(threadId) : [],
     };
+
     if (!projectId) return info;
+
     try {
-      const { label, contextWindow, threadContextLimit, sandbox } = this.runtime(projectId, threadId);
-      return { ...info, modelLabel: label, contextWindow, threadContextLimit, sandbox: sandbox.description };
+      const {label, contextWindow, threadContextLimit, sandbox} = this.runtime(
+        projectId,
+        threadId,
+      );
+
+      return {
+        ...info,
+        modelLabel: label,
+        contextWindow,
+        threadContextLimit,
+        sandbox: sandbox.description,
+      };
     } catch (err) {
       return {
         ...info,
         error: (err as Error).message,
-        errorSource: err instanceof ProjectError ? "project" : "settings",
+        errorSource: err instanceof ProjectError ? 'project' : 'settings',
       };
     }
   }
 
   /** The prices of the model a thread runs on, or of the default model when there's no thread yet. */
   pricing(threadId: string | null): ModelPricing | null {
-    const model = this.settings.modelFor(threadId ? this.store.thread(threadId)?.modelId : null);
-    const cost = model && this.catalog[model.providerId]?.models.find((m) => m.id === model.modelId)?.cost;
-    return model && cost ? { modelName: model.name, ...cost } : null;
+    const model = this.settings.modelFor(
+      threadId ? this.store.thread(threadId)?.modelId : null,
+    );
+
+    const cost =
+      model &&
+      this.catalog[model.providerId]?.models.find(m => m.id === model.modelId)
+        ?.cost;
+
+    return model && cost ? {modelName: model.name, ...cost} : null;
   }
 
   /**
@@ -236,43 +308,54 @@ export class AppContext {
    */
   modelPricing(id: string): ModelPricing | null {
     const added = this.settings.model(id);
-    const slash = id.indexOf("/");
+    const slash = id.indexOf('/');
     const providerId = added?.providerId ?? id.slice(0, slash);
     const modelId = added?.modelId ?? id.slice(slash + 1);
-    const listed = this.catalog[providerId]?.models.find((m) => m.id === modelId);
-    return listed?.cost ? { modelName: added?.name ?? listed.name, ...listed.cost } : null;
+    const listed = this.catalog[providerId]?.models.find(m => m.id === modelId);
+
+    return listed?.cost
+      ? {modelName: added?.name ?? listed.name, ...listed.cost}
+      : null;
   }
 
   broadcastWorkspace(): void {
-    this.window.push("workspaceChanged", this.workspace());
+    this.window.push('workspaceChanged', this.workspace());
   }
 
   broadcastSession(): void {
-    this.window.push("sessionChanged", this.sessionInfo());
+    this.window.push('sessionChanged', this.sessionInfo());
   }
 
   broadcastSettings(): void {
-    this.window.push("settingsChanged", this.settings.toPublic(this.catalog));
+    this.window.push('settingsChanged', this.settings.toPublic(this.catalog));
   }
 
   /** Opens a project, and a thread in it or a blank one, which will work in `worktreeId` (default: Local). */
-  activate(projectId: string | null, threadId: string | null, worktreeId: string | null = null): void {
+  activate(
+    projectId: string | null,
+    threadId: string | null,
+    worktreeId: string | null = null,
+  ): void {
     this.store.setActive(projectId, threadId, worktreeId);
-    if (threadId && this.store.thread(threadId)?.unread) this.store.updateThread(threadId, { unread: false });
+    if (threadId && this.store.thread(threadId)?.unread)
+      this.store.updateThread(threadId, {unread: false});
     this.broadcastWorkspace();
     this.broadcastSession();
   }
 
   /** Whether the thread is open in the focused window, so the user sees its turn finish. */
   isWatching(threadId: string): boolean {
-    return this.store.activeThreadId === threadId && (this.window.browserWindow?.isFocused() ?? false);
+    return (
+      this.store.activeThreadId === threadId &&
+      (this.window.browserWindow?.isFocused() ?? false)
+    );
   }
 
   /** The window came to the front: the open thread's finished turn is now seen. */
   windowFocused(): void {
     const threadId = this.store.activeThreadId;
     if (!threadId || !this.store.thread(threadId)?.unread) return;
-    this.store.updateThread(threadId, { unread: false });
+    this.store.updateThread(threadId, {unread: false});
     this.broadcastWorkspace();
   }
 }

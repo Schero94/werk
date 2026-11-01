@@ -1,22 +1,24 @@
-import path from "node:path";
-import type { ApprovalPolicy } from "@rokura/protocol";
-import type { Sandbox } from "@rokura/sandbox";
-import type { ModelMessage } from "ai";
-import { catalogContext, type ToolNamespace } from "../tools/tool-catalog.ts";
-import type { PromptSection } from "./system-prompt.ts";
+import path from 'node:path';
 
-const INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md", ".cursorrules"];
+import type {ApprovalPolicy} from '@rokura/protocol';
+import type {Sandbox} from '@rokura/sandbox';
+import type {ModelMessage} from 'ai';
+
+import {catalogContext, type ToolNamespace} from '../tools/tool-catalog.ts';
+import type {PromptSection} from './system-prompt.ts';
+
+const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md', '.cursorrules'];
 const MAX_INSTRUCTIONS_CHARS = 20_000;
 /** Changed files listed per folder in the git status snapshot. */
 const MAX_STATUS_LINES = 40;
 const GIT_TIMEOUT_MS = 3_000;
 
-export const TITLES = {
-  environment: "Environment",
-  topLevel: "Top-level entries",
-  git: "Git status",
-  catalog: "Tool catalog",
-  instructions: "Project instructions",
+const TITLES = {
+  environment: 'Environment',
+  topLevel: 'Top-level entries',
+  git: 'Git status',
+  catalog: 'Tool catalog',
+  instructions: 'Project instructions',
 } as const;
 
 const INSTRUCTIONS_PREAMBLE =
@@ -31,7 +33,7 @@ export interface ContextSection {
   body: string;
   snapshot?: boolean;
   /** Which slice of the context panel it counts toward. */
-  kind?: "rules" | "skills" | "mcp";
+  kind?: 'rules' | 'skills' | 'mcp';
 }
 
 /** What the model was last told, by section title, kept on the user message that told it. */
@@ -47,78 +49,107 @@ export interface ContextInputs {
 
 /** The context as it stands. Snapshots are only gathered when asked for, since they take a moment (git). */
 export async function buildContext(
-  { sandbox, policy, sections = [], namespaces }: ContextInputs,
-  { snapshots }: { snapshots: boolean },
+  {sandbox, policy, sections = [], namespaces}: ContextInputs,
+  {snapshots}: {snapshots: boolean},
 ): Promise<ContextSection[]> {
   const mounts = sandbox.mounts;
   const multi = mounts.length > 1;
   const folders = await Promise.all(
-    mounts.map(async (m) => {
-      const prefix = multi ? `${m.name}/` : "";
+    mounts.map(async m => {
+      const prefix = multi ? `${m.name}/` : '';
       const [entries, instructions, status] = await Promise.all([
-        snapshots ? listTopLevel(sandbox, m.path) : "",
+        snapshots ? listTopLevel(sandbox, m.path) : '',
         readInstructions(sandbox, m.path, prefix),
         snapshots ? gitStatus(sandbox, m.path) : undefined,
       ]);
-      return { prefix, entries, instructions, status };
+
+      return {prefix, entries, instructions, status};
     }),
   );
 
   const first = mounts[0]!;
   const workspace = multi
     ? [
-        "- Workspace folders:",
-        ...mounts.map((m) => `  - ${m.name}/ (${m.path})`),
+        '- Workspace folders:',
+        ...mounts.map(m => `  - ${m.name}/ (${m.path})`),
         `- Paths start with a folder name, e.g. ${first.name}/README.md. The workspace root itself only holds these folders.`,
         `- Shell commands run in ${first.name}/ unless you pass cwd.`,
-      ].join("\n")
+      ].join('\n')
     : `- Workspace root: ${first.path}\n- All paths are relative to the workspace root.`;
+
   const environment = `${workspace}
 - Platform: ${sandbox.platform.os} (${sandbox.platform.release}), shell commands run via ${sandbox.platform.shell}
 - Sandbox: ${sandbox.description}
-- Approval policy: ${policy}${policy === "read-only" ? " (file writes and non-read-only commands will be rejected)" : ""}
-- Today's date: ${new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}`;
+- Approval policy: ${policy}${policy === 'read-only' ? ' (file writes and non-read-only commands will be rejected)' : ''}
+- Today's date: ${new Date().toLocaleDateString('en-US', {weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'})}`;
 
-  const out: ContextSection[] = [{ title: TITLES.environment, body: environment }];
+  const out: ContextSection[] = [
+    {title: TITLES.environment, body: environment},
+  ];
+
   if (snapshots) {
-    const topLevel = multi ? folders.map((f) => `## ${f.prefix}\n${f.entries}`).join("\n\n") : folders[0]!.entries;
-    out.push({ title: TITLES.topLevel, body: topLevel, snapshot: true });
-    const repos = folders.filter((f) => f.status !== undefined);
+    const topLevel = multi
+      ? folders.map(f => `## ${f.prefix}\n${f.entries}`).join('\n\n')
+      : folders[0]!.entries;
+
+    out.push({title: TITLES.topLevel, body: topLevel, snapshot: true});
+    const repos = folders.filter(f => f.status !== undefined);
+
     if (repos.length) {
       const body = [
         "As it was when this conversation started; it doesn't update. Run git status for the current state.",
-        ...repos.map((f) => (multi ? `## ${f.prefix}\n${f.status}` : f.status!)),
-      ].join("\n");
-      out.push({ title: TITLES.git, body, snapshot: true });
+        ...repos.map(f => (multi ? `## ${f.prefix}\n${f.status}` : f.status!)),
+      ].join('\n');
+
+      out.push({title: TITLES.git, body, snapshot: true});
     }
   }
+
   for (const s of sections) {
     if (!s.context) continue;
-    const kind = s.slot === "skills" ? "skills" : s.slot === "mcp" ? "mcp" : undefined;
-    out.push({ title: s.title, body: s.context, ...(kind ? { kind } : {}) });
+    const kind =
+      s.slot === 'skills' ? 'skills' : s.slot === 'mcp' ? 'mcp' : undefined;
+
+    out.push({title: s.title, body: s.context, ...(kind ? {kind} : {})});
   }
-  if (namespaces) out.push({ title: TITLES.catalog, body: catalogContext(namespaces), kind: "mcp" });
+
+  if (namespaces)
+    out.push({
+      title: TITLES.catalog,
+      body: catalogContext(namespaces),
+      kind: 'mcp',
+    });
   const instructions = folders
-    .map((f) => f.instructions)
+    .map(f => f.instructions)
     .filter(Boolean)
-    .join("\n\n")
+    .join('\n\n')
     .slice(0, MAX_INSTRUCTIONS_CHARS);
+
   if (instructions) {
-    out.push({ title: TITLES.instructions, body: `${INSTRUCTIONS_PREAMBLE}\n${instructions}`, kind: "rules" });
+    out.push({
+      title: TITLES.instructions,
+      body: `${INSTRUCTIONS_PREAMBLE}\n${instructions}`,
+      kind: 'rules',
+    });
   }
+
   return out;
 }
 
-const render = (s: { title: string; body: string }) => `# ${s.title}\n${s.body}`;
+const render = (s: {title: string; body: string}) => `# ${s.title}\n${s.body}`;
 
 /** The block that starts the first user message: everything, snapshots included. */
 export function renderContext(sections: readonly ContextSection[]): string {
-  return `<context>\n${sections.map(render).join("\n\n")}\n</context>`;
+  return `<context>\n${sections.map(render).join('\n\n')}\n</context>`;
 }
 
 /** The context as last told, from its tracked sections; snapshots, which aren't tracked, are left out. */
 export function renderState(state: ContextState): string {
-  return renderContext(Object.entries(state).map(([title, body]) => ({ title, body }) as ContextSection));
+  return renderContext(
+    Object.entries(state).map(
+      ([title, body]) => ({title, body}) as ContextSection,
+    ),
+  );
 }
 
 /**
@@ -131,59 +162,81 @@ export function renderReminder(
   notes: readonly string[] = [],
 ): string | undefined {
   const now = stateOf(sections);
-  const changed = sections.filter((s) => !s.snapshot && before[s.title] !== s.body);
-  const removed = Object.keys(before).filter((title) => !(title in now));
+  const changed = sections.filter(
+    s => !s.snapshot && before[s.title] !== s.body,
+  );
+
+  const removed = Object.keys(before).filter(title => !(title in now));
   const parts: string[] = [];
+
   if (changed.length || removed.length) {
     parts.push(
-      "Changed since earlier in this conversation; this replaces what was said before.",
+      'Changed since earlier in this conversation; this replaces what was said before.',
       ...changed.map(render),
-      ...removed.map((title) => render({ title, body: "No longer applies." })),
+      ...removed.map(title => render({title, body: 'No longer applies.'})),
     );
   }
+
   parts.push(...notes);
+
   return parts.length ? renderNotes(parts) : undefined;
 }
 
 /** Notes from Rokura, in the block the system prompt says to heed without mentioning. */
 export function renderNotes(notes: readonly string[]): string {
-  return `<system_reminder>\n${notes.join("\n\n")}\n</system_reminder>`;
+  return `<system_reminder>\n${notes.join('\n\n')}\n</system_reminder>`;
 }
 
 /** The sections that are tracked for changes, by title. */
 export function stateOf(sections: readonly ContextSection[]): ContextState {
-  return Object.fromEntries(sections.filter((s) => !s.snapshot).map((s) => [s.title, s.body]));
+  return Object.fromEntries(
+    sections.filter(s => !s.snapshot).map(s => [s.title, s.body]),
+  );
 }
 
 /** Marks a user message as carrying the context as of `state`, alongside other marks (e.g. steering). */
-export function withContextState(message: ModelMessage, state: ContextState): ModelMessage {
-  const options = (message.providerOptions ?? {}) as Record<string, Record<string, unknown>>;
+export function withContextState(
+  message: ModelMessage,
+  state: ContextState,
+): ModelMessage {
+  const options = (message.providerOptions ?? {}) as Record<
+    string,
+    Record<string, unknown>
+  >;
+
   return {
     ...message,
-    providerOptions: { ...options, rokura: { ...options.rokura, context: state } },
+    providerOptions: {...options, rokura: {...options.rokura, context: state}},
   } as ModelMessage;
 }
 
 /** What the model was last told, from the newest message that told it; undefined when it was never told. */
-export function announcedContext(messages: readonly ModelMessage[]): ContextState | undefined {
+export function announcedContext(
+  messages: readonly ModelMessage[],
+): ContextState | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    if (m.role !== "user") continue;
-    const state = (m.providerOptions as { rokura?: { context?: unknown } } | undefined)?.rokura?.context;
-    if (state && typeof state === "object") return state as ContextState;
+    if (m.role !== 'user') continue;
+    const state = (
+      m.providerOptions as {rokura?: {context?: unknown}} | undefined
+    )?.rokura?.context;
+
+    if (state && typeof state === 'object') return state as ContextState;
   }
+
   return undefined;
 }
 
 async function listTopLevel(sandbox: Sandbox, root: string): Promise<string> {
   const entries = await sandbox.readDir(root);
+
   return (
     entries
-      .filter((e) => e.name !== ".git" && e.name !== "node_modules")
-      .map((e) => (e.dir ? `${e.name}/` : e.name))
+      .filter(e => e.name !== '.git' && e.name !== 'node_modules')
+      .map(e => (e.dir ? `${e.name}/` : e.name))
       .sort()
       .slice(0, 100)
-      .join("\n") || "(empty)"
+      .join('\n') || '(empty)'
   );
 }
 
@@ -191,31 +244,48 @@ async function listTopLevel(sandbox: Sandbox, root: string): Promise<string> {
  * The folder's branch and changed files, or undefined when it isn't in a git repository. Without optional locks, so it
  * never touches the index while the user's own git commands run.
  */
-async function gitStatus(sandbox: Sandbox, root: string): Promise<string | undefined> {
+async function gitStatus(
+  sandbox: Sandbox,
+  root: string,
+): Promise<string | undefined> {
   const r = await sandbox
-    .run("git", ["--no-optional-locks", "status", "--porcelain=v1", "--branch"], {
-      cwd: root,
-      timeoutMs: GIT_TIMEOUT_MS,
-      maxBuffer: 4 * 1024 * 1024,
-    })
+    .run(
+      'git',
+      ['--no-optional-locks', 'status', '--porcelain=v1', '--branch'],
+      {
+        cwd: root,
+        timeoutMs: GIT_TIMEOUT_MS,
+        maxBuffer: 4 * 1024 * 1024,
+      },
+    )
     .catch(() => undefined);
+
   if (!r || r.exitCode !== 0) return undefined;
   const stdout = r.stdout;
-  const [branch = "", ...changes] = stdout.split("\n").filter(Boolean);
-  const head = branch.replace(/^## /, "Branch: ");
+  const [branch = '', ...changes] = stdout.split('\n').filter(Boolean);
+  const head = branch.replace(/^## /, 'Branch: ');
   if (changes.length === 0) return `${head}\nNo uncommitted changes.`;
   const shown = changes.slice(0, MAX_STATUS_LINES);
   const more = changes.length - shown.length;
-  return [head, ...shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n");
+
+  return [head, ...shown, ...(more > 0 ? [`… and ${more} more`] : [])].join(
+    '\n',
+  );
 }
 
-async function readInstructions(sandbox: Sandbox, root: string, prefix: string): Promise<string> {
+async function readInstructions(
+  sandbox: Sandbox,
+  root: string,
+  prefix: string,
+): Promise<string> {
   const parts: string[] = [];
+
   for (const name of INSTRUCTION_FILES) {
     try {
       const text = await sandbox.readAbsolute(path.join(root, name));
       parts.push(`## ${prefix}${name}\n${text.trim()}`);
     } catch {}
   }
-  return parts.join("\n\n");
+
+  return parts.join('\n\n');
 }

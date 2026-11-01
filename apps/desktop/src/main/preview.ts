@@ -1,10 +1,12 @@
-import { existsSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { basename, extname, join, normalize, resolve } from "node:path";
-import { type ExtraTools, fail, ok, toolFromDef } from "@rokura/core";
-import type { Mount } from "@rokura/sandbox";
-import { protocol } from "electron";
-import { z } from "zod";
+import {existsSync, statSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
+import {basename, extname, join, normalize, resolve} from 'node:path';
+
+import {type ExtraTools, fail, ok, toolFromDef} from '@rokura/core';
+import type {Mount} from '@rokura/sandbox';
+import {protocol} from 'electron';
+import {z} from 'zod';
+
 import {
   ATTACHMENT_KEY,
   DESKTOP_WIDTH,
@@ -13,7 +15,7 @@ import {
   previewKey,
   SHOW_PREVIEW,
   THUMB_PATH,
-} from "../shared/preview";
+} from '../shared/preview';
 import {
   CONTENT_TYPES,
   ensurePreviewsIgnored,
@@ -23,11 +25,11 @@ import {
   realish,
   snapshotFolder,
   threadPreviewRoot,
-} from "./preview-files";
-import { pageThumbnail } from "./preview-thumbs";
+} from './preview-files';
+import {pageThumbnail} from './preview-thumbs';
 
 const schema = z.object({
-  title: z.string().min(1).max(100).describe("Shown above the preview."),
+  title: z.string().min(1).max(100).describe('Shown above the preview.'),
   group: z
     .string()
     .max(100)
@@ -37,25 +39,37 @@ const schema = z.object({
     ),
   dir: z
     .string()
-    .describe("Workspace path of the folder you built the preview into, inside this thread's preview folder."),
+    .describe(
+      "Workspace path of the folder you built the preview into, inside this thread's preview folder.",
+    ),
   pages: z
     .array(
       z.object({
-        file: z.string().describe("An HTML file in dir, e.g. index.html or option-b.html."),
-        label: z.string().min(1).max(60).describe('What the user chooses it by, e.g. "Now" or "B: labels".'),
+        file: z
+          .string()
+          .describe('An HTML file in dir, e.g. index.html or option-b.html.'),
+        label: z
+          .string()
+          .min(1)
+          .max(60)
+          .describe('What the user chooses it by, e.g. "Now" or "B: labels".'),
         width: z
           .number()
           .int()
           .min(160)
           .max(1600)
           .optional()
-          .describe("A fixed width in pixels, e.g. a sidebar's; default: laid out as a 1280x800 window."),
+          .describe(
+            "A fixed width in pixels, e.g. a sidebar's; default: laid out as a 1280x800 window.",
+          ),
       }),
     )
     .min(1)
     .max(MAX_PREVIEW_PAGES)
     .optional()
-    .describe("Several versions side by side, current first; the user can choose one. Default: dir's index.html."),
+    .describe(
+      "Several versions side by side, current first; the user can choose one. Default: dir's index.html.",
+    ),
 });
 
 const DESCRIPTION = `Show a web page you built in the chat, for the user to open full size and try. Build it into a folder in this thread's preview folder first; this tool only shows it, in a sandbox without network access. Pass several pages to compare versions, and the same group to show a new iteration of an earlier preview.`;
@@ -90,12 +104,14 @@ export function previewTools({
   mounts: readonly Mount[];
 }): ExtraTools {
   const projectDir = mounts[0]?.path;
-  if (!projectDir) return { tools: {} };
+  if (!projectDir) return {tools: {}};
+
   try {
     ensurePreviewsIgnored(projectDir);
   } catch {
     // A folder the app can't write to can't hold previews either; the tool says so when it's used.
   }
+
   const root = realish(threadPreviewRoot(projectDir, threadId));
   const folder = `${workspacePath(mounts, join(PREVIEWS_DIR, threadId))}/`;
 
@@ -103,39 +119,66 @@ export function previewTools({
     description: DESCRIPTION,
     schema,
     async run(input, ctx) {
-      if (!ctx.callId) return fail("This call has no id to keep the preview under.");
+      if (!ctx.callId)
+        return fail('This call has no id to keep the preview under.');
       let dir: string;
+
       try {
         dir = ctx.sandbox.resolve(input.dir);
       } catch (err) {
         return fail((err as Error).message);
       }
+
       if (!isInside(root, dir))
-        return fail(`Build previews in this thread's preview folder, ${folder}, and show them from there.`);
-      if (!existsSync(dir) || !statSync(dir).isDirectory()) return fail(`Folder not found: ${input.dir}`);
-      const pages = input.pages ?? [{ file: "index.html", label: input.title }];
+        return fail(
+          `Build previews in this thread's preview folder, ${folder}, and show them from there.`,
+        );
+      if (!existsSync(dir) || !statSync(dir).isDirectory())
+        return fail(`Folder not found: ${input.dir}`);
+      const pages = input.pages ?? [{file: 'index.html', label: input.title}];
+
       for (const page of pages) {
         const file = resolve(dir, page.file);
-        if (!isInside(dir, file) || !/\.html?$/i.test(file) || !existsSync(file)) {
+
+        if (
+          !isInside(dir, file) ||
+          !/\.html?$/i.test(file) ||
+          !existsSync(file)
+        ) {
           return fail(`${page.file} isn't an HTML file in ${input.dir}.`);
         }
       }
+
       try {
-        await snapshotFolder(dir, join(threadDir, "previews", previewKey(ctx.callId)));
+        await snapshotFolder(
+          dir,
+          join(threadDir, 'previews', previewKey(ctx.callId)),
+        );
       } catch (err) {
         return fail((err as Error).message);
       }
+
       const shown =
         pages.length > 1
-          ? `Showing ${pages.length} versions side by side: ${pages.map((p) => p.label).join(", ")}. The user can choose one; their pick arrives as a message.`
-          : "Showing the preview in the chat.";
-      return ok(`${shown} Runtime errors aren't reported back, so ask the user if it looks right.`, input.title);
+          ? `Showing ${pages.length} versions side by side: ${pages.map(p => p.label).join(', ')}. The user can choose one; their pick arrives as a message.`
+          : 'Showing the preview in the chat.';
+
+      return ok(
+        `${shown} Runtime errors aren't reported back, so ask the user if it looks right.`,
+        input.title,
+      );
     },
   });
+
   return {
-    tools: { [SHOW_PREVIEW]: tool },
+    tools: {[SHOW_PREVIEW]: tool},
     sections: [
-      { slot: "app", title: "Previewing UI", body: SECTION, context: `This thread's preview folder: \`${folder}\`` },
+      {
+        slot: 'app',
+        title: 'Previewing UI',
+        body: SECTION,
+        context: `This thread's preview folder: \`${folder}\``,
+      },
     ],
   };
 }
@@ -145,12 +188,18 @@ export function registerPreviewScheme(): void {
   protocol.registerSchemesAsPrivileged([
     {
       scheme: PREVIEW_SCHEME,
-      privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+      },
     },
   ]);
 }
 
-const HOST = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([0-9a-f]{16})$/;
+const HOST =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([0-9a-f]{16})$/;
 
 // Pages post their height and errors to the app; the frame has no other way out.
 const REPORTER = `(() => {
@@ -216,19 +265,24 @@ const ATTACHMENT_HOST = new RegExp(
 /** An attached HTML file of a thread, as `rokura-preview://<threadId>.attachments/<id>`, sandboxed like a preview. */
 async function serveAttachment(dir: string, url: URL): Promise<Response> {
   let id: string;
+
   try {
     id = decodeURIComponent(url.pathname.slice(1));
   } catch {
-    return new Response(null, { status: 400 });
+    return new Response(null, {status: 400});
   }
-  if (!id || basename(id) !== id || !/\.html?$/i.test(id)) return new Response(null, { status: 404 });
+
+  if (!id || basename(id) !== id || !/\.html?$/i.test(id))
+    return new Response(null, {status: 404});
   const body = await readFile(join(dir, id)).catch(() => null);
-  if (!body) return new Response("This attachment is no longer there.", { status: 404 });
-  return new Response(injectScript(body.toString("utf8"), REPORTER), {
+  if (!body)
+    return new Response('This attachment is no longer there.', {status: 404});
+
+  return new Response(injectScript(body.toString('utf8'), REPORTER), {
     headers: {
-      "content-type": "text/html; charset=utf-8",
-      "content-security-policy": CSP,
-      "cache-control": "no-store",
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': CSP,
+      'cache-control': 'no-store',
     },
   });
 }
@@ -242,68 +296,94 @@ const PENDING_HOST = `pending.${ATTACHMENT_KEY}`;
 export function stagePendingPage(html: string): string {
   const key = `${crypto.randomUUID()}.html`;
   pendingPages.set(key, html);
-  while (pendingPages.size > MAX_PENDING_PAGES) pendingPages.delete(pendingPages.keys().next().value!);
+  while (pendingPages.size > MAX_PENDING_PAGES)
+    pendingPages.delete(pendingPages.keys().next().value!);
+
   return `${PREVIEW_SCHEME}://${PENDING_HOST}/${key}`;
 }
 
 function servePending(url: URL): Response {
   const html = pendingPages.get(url.pathname.slice(1));
-  if (html === undefined) return new Response("This file is no longer there.", { status: 404 });
+  if (html === undefined)
+    return new Response('This file is no longer there.', {status: 404});
+
   return new Response(injectScript(html, REPORTER), {
     headers: {
-      "content-type": "text/html; charset=utf-8",
-      "content-security-policy": CSP,
-      "cache-control": "no-store",
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': CSP,
+      'cache-control': 'no-store',
     },
   });
 }
 
 /** Serves the files of saved previews, each from its own host. */
 export function handlePreviews(threadDir: (threadId: string) => string): void {
-  protocol.handle(PREVIEW_SCHEME, async (req) => {
+  protocol.handle(PREVIEW_SCHEME, async req => {
     const url = new URL(req.url);
     if (url.hostname === PENDING_HOST) return servePending(url);
     const attached = ATTACHMENT_HOST.exec(url.hostname);
     if (attached) return serveAttachment(threadDir(attached[1]!), url);
     const host = HOST.exec(url.hostname);
-    if (!host) return new Response(null, { status: 404 });
-    const root = join(threadDir(host[1]!), "previews", host[2]!);
+    if (!host) return new Response(null, {status: 404});
+    const root = join(threadDir(host[1]!), 'previews', host[2]!);
     let path: string;
+
     try {
       path = decodeURIComponent(url.pathname);
     } catch {
-      return new Response(null, { status: 400 });
+      return new Response(null, {status: 400});
     }
+
     if (path.startsWith(THUMB_PATH)) {
       const page = join(root, normalize(path.slice(THUMB_PATH.length)));
       if (!isInside(root, page) || !/\.html?$/i.test(page) || !existsSync(page))
-        return new Response(null, { status: 404 });
-      const width = Math.round(Math.min(1600, Math.max(160, Number(url.searchParams.get("w")) || DESKTOP_WIDTH)));
-      const rel = normalize(path.slice(THUMB_PATH.length)).replace(/^[/\\]+/, "");
+        return new Response(null, {status: 404});
+      const width = Math.round(
+        Math.min(
+          1600,
+          Math.max(160, Number(url.searchParams.get('w')) || DESKTOP_WIDTH),
+        ),
+      );
+
+      const rel = normalize(path.slice(THUMB_PATH.length)).replace(
+        /^[/\\]+/,
+        '',
+      );
+
       const png = await pageThumbnail({
-        url: `${url.protocol}//${url.host}/${rel.split(/[/\\]/).map(encodeURIComponent).join("/")}`,
+        url: `${url.protocol}//${url.host}/${rel.split(/[/\\]/).map(encodeURIComponent).join('/')}`,
         cache: join(`${root}.thumbs`, `${rel}.${width}.png`),
         width,
       });
-      if (!png) return new Response(null, { status: 404 });
+
+      if (!png) return new Response(null, {status: 404});
+
       return new Response(new Uint8Array(png), {
-        headers: { "content-type": "image/png", "cache-control": "no-cache" },
+        headers: {'content-type': 'image/png', 'cache-control': 'no-cache'},
       });
     }
-    if (path.endsWith("/")) path += "index.html";
+
+    if (path.endsWith('/')) path += 'index.html';
     const file = join(root, normalize(path));
-    if (!isInside(root, file)) return new Response(null, { status: 404 });
+    if (!isInside(root, file)) return new Response(null, {status: 404});
     const body = await readFile(file).catch(() => null);
-    if (!body) return new Response("Not found in this preview.", { status: 404 });
-    const type = CONTENT_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream";
+    if (!body) return new Response('Not found in this preview.', {status: 404});
+    const type =
+      CONTENT_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
+
     const headers = {
-      "content-type": type,
-      "content-security-policy": CSP,
+      'content-type': type,
+      'content-security-policy': CSP,
       // Pages have opaque origins in their sandbox, and module scripts load with CORS.
-      "access-control-allow-origin": "*",
-      "cache-control": "no-store",
+      'access-control-allow-origin': '*',
+      'cache-control': 'no-store',
     };
-    if (type.startsWith("text/html")) return new Response(injectScript(body.toString("utf8"), REPORTER), { headers });
-    return new Response(new Uint8Array(body), { headers });
+
+    if (type.startsWith('text/html'))
+      return new Response(injectScript(body.toString('utf8'), REPORTER), {
+        headers,
+      });
+
+    return new Response(new Uint8Array(body), {headers});
   });
 }

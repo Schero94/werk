@@ -1,12 +1,19 @@
-import type { Project } from "@shared/types";
-import { ChartColumnIcon } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
-import { CostTag } from "@/components/cost-tag";
-import { ChevronRightIcon, SettingsIcon } from "@/components/icons";
-import { PROJECT_TABS, ProjectGlyph, type ProjectTabId, sourceDetail } from "@/features/projects";
-import { SETTINGS_TABS, type SettingsTabId } from "@/features/settings";
-import { cn } from "@/lib/utils";
-import { DevDataMenu } from "./dev-data-menu";
+import type {Project} from '@shared/types';
+import {ChartColumnIcon} from 'lucide-react';
+import type {ComponentProps, ReactNode} from 'react';
+
+import {CostTag} from '@/components/cost-tag';
+import {ChevronRightIcon, SettingsIcon} from '@/components/icons';
+import {
+  PROJECT_TABS,
+  ProjectGlyph,
+  type ProjectTabId,
+  sourceDetail,
+} from '@/features/projects';
+import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
+import {cn} from '@/lib/utils';
+
+import {DevDataMenu} from './dev-data-menu';
 
 /** Where you are, and the thread's cost. Sits in the window's top bar, after its navigation buttons. */
 export function Titlebar({
@@ -54,7 +61,9 @@ export function Titlebar({
             <BreadcrumbText>Settings</BreadcrumbText>
           </span>
           <BreadcrumbSeparator />
-          <BreadcrumbCurrent>{SETTINGS_TABS.find((t) => t.id === settingsTab)?.label}</BreadcrumbCurrent>
+          <BreadcrumbCurrent>
+            {SETTINGS_TABS.find(t => t.id === settingsTab)?.label}
+          </BreadcrumbCurrent>
         </Breadcrumb>
       ) : projectTab ? (
         <Breadcrumb>
@@ -63,7 +72,9 @@ export function Titlebar({
             <BreadcrumbText>{projectSettings?.name}</BreadcrumbText>
           </span>
           <BreadcrumbSeparator />
-          <BreadcrumbCurrent>{PROJECT_TABS.find((t) => t.id === projectTab)?.label}</BreadcrumbCurrent>
+          <BreadcrumbCurrent>
+            {PROJECT_TABS.find(t => t.id === projectTab)?.label}
+          </BreadcrumbCurrent>
         </Breadcrumb>
       ) : (
         project && (
@@ -72,14 +83,16 @@ export function Titlebar({
               type="button"
               className={cn(
                 BREADCRUMB_ITEM,
-                "cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink",
+                'cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink',
               )}
               onClick={onNewThread}
-              title={project.sources.map(sourceDetail).join("\n")}
+              title={project.sources.map(sourceDetail).join('\n')}
             >
               <ProjectGlyph icon={project.icon} size={14} />
               {/* Muted like the inactive tabs beside it, darkening on hover with them. */}
-              <BreadcrumbText className="text-inherit">{project.name}</BreadcrumbText>
+              <BreadcrumbText className="text-inherit">
+                {project.name}
+              </BreadcrumbText>
             </button>
             <BreadcrumbSeparator />
             {tabs}
@@ -101,24 +114,31 @@ export function Titlebar({
   );
 }
 
-function Breadcrumb({ className, ...props }: ComponentProps<"div">) {
+function Breadcrumb({className, ...props}: ComponentProps<'div'>) {
   return (
     <div
-      className={cn("flex min-w-0 items-center gap-0.5 type-small font-medium [&_svg]:shrink-0", className)}
+      className={cn(
+        'flex min-w-0 items-center gap-0.5 type-small font-medium [&_svg]:shrink-0',
+        className,
+      )}
       {...props}
     />
   );
 }
 
 const BREADCRUMB_ITEM =
-  "inline-flex h-7 max-w-[240px] min-w-0 items-center gap-1.5 rounded-(--radius-sm) px-2 text-muted-ink";
+  'inline-flex h-7 max-w-[240px] min-w-0 items-center gap-1.5 rounded-(--radius-sm) px-2 text-muted-ink';
 
-function BreadcrumbText({ className, ...props }: ComponentProps<"span">) {
-  return <span className={cn("truncate text-body-strong", className)} {...props} />;
+function BreadcrumbText({className, ...props}: ComponentProps<'span'>) {
+  return (
+    <span className={cn('truncate text-body-strong', className)} {...props} />
+  );
 }
 
-function BreadcrumbCurrent({ className, ...props }: ComponentProps<"span">) {
-  return <BreadcrumbText className={cn("px-2 text-ink", className)} {...props} />;
+function BreadcrumbCurrent({className, ...props}: ComponentProps<'span'>) {
+  return (
+    <BreadcrumbText className={cn('px-2 text-ink', className)} {...props} />
+  );
 }
 
 function BreadcrumbSeparator() {

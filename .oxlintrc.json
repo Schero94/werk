@@ -47,7 +47,10 @@
     "no-new-wrappers": "error",
     "typescript/consistent-type-definitions": ["error", "interface"],
     "typescript/no-non-null-assertion": "warn",
-    "typescript/explicit-module-boundary-types": "warn"
+    "typescript/explicit-module-boundary-types": "warn",
+
+    "complexity": ["warn", 25],
+    "no-nested-ternary": "warn"
   },
 
   "ignorePatterns": ["**/catalog-snapshot.json", "**/components/ui"]

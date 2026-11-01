@@ -1039,7 +1039,7 @@ function CostRow({
 }
 
 /** What this message cost, what the thread had cost by the end of it, and the thread's total so far. */
-export function TurnCost({
+function TurnCost({
   context,
   turnIndex,
 }: {

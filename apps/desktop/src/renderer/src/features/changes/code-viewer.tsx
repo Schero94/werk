@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
-import { codeEditorOptions } from "./code-theme";
-import { EDITOR_OPTIONS } from "./diff-viewer";
-import { languageFor, monaco } from "./monaco";
+import {useEffect, useRef} from 'react';
+
+import {codeEditorOptions} from './code-theme';
+import {EDITOR_OPTIONS} from './diff-viewer';
+import {languageFor, monaco} from './monaco';
 
 /** Past this the excerpt scrolls inside its card instead of stretching the transcript. */
 const MAX_HEIGHT = 480;
@@ -11,7 +12,15 @@ const MAX_HEIGHT = 480;
  * wrapping. Line numbers start where the excerpt does. It grows with its content up to MAX_HEIGHT, then scrolls,
  * handing the wheel back to the page at either end.
  */
-export function CodeViewer({ path, code, startLine = 1 }: { path: string; code: string; startLine?: number }) {
+export function CodeViewer({
+  path,
+  code,
+  startLine = 1,
+}: {
+  path: string;
+  code: string;
+  startLine?: number;
+}) {
   const host = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -20,17 +29,28 @@ export function CodeViewer({ path, code, startLine = 1 }: { path: string; code: 
       ...EDITOR_OPTIONS,
       ...codeEditorOptions(),
       model,
-      lineNumbers: (n) => String(n + startLine - 1),
+      lineNumbers: n => String(n + startLine - 1),
       // Numbers past 9999 need the extra column, as an excerpt deep in a long file can.
-      lineNumbersMinChars: Math.max(4, String(startLine + model.getLineCount()).length + 1),
-      scrollbar: { vertical: "auto", horizontal: "hidden", alwaysConsumeMouseWheel: false, handleMouseWheel: true },
+      lineNumbersMinChars: Math.max(
+        4,
+        String(startLine + model.getLineCount()).length + 1,
+      ),
+      scrollbar: {
+        vertical: 'auto',
+        horizontal: 'hidden',
+        alwaysConsumeMouseWheel: false,
+        handleMouseWheel: true,
+      },
     });
+
     const fit = () => {
       if (host.current)
         host.current.style.height = `${Math.min(MAX_HEIGHT, Math.max(editor.getContentHeight(), 20))}px`;
     };
+
     const sub = editor.onDidContentSizeChange(fit);
     fit();
+
     return () => {
       sub.dispose();
       editor.dispose();

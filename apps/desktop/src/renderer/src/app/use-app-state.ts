@@ -1,10 +1,16 @@
-import type { CoreEvent, MessageIntent } from "@rokura/protocol";
-import type { AppSettings, QueuedMessage, SessionInfo, Workspace } from "@shared/types";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { type PendingAttachment, toAttachmentInputs } from "@/features/composer";
-import { type Answer, emptyTranscript, reduce } from "@/features/transcript";
-import { playChime } from "@/lib/chime";
-import { ipcErrorMessage } from "@/lib/ipc-error";
+import type {CoreEvent, MessageIntent} from '@rokura/protocol';
+import type {
+  AppSettings,
+  QueuedMessage,
+  SessionInfo,
+  Workspace,
+} from '@shared/types';
+import {useCallback, useEffect, useReducer, useRef, useState} from 'react';
+
+import {type PendingAttachment, toAttachmentInputs} from '@/features/composer';
+import {type Answer, emptyTranscript, reduce} from '@/features/transcript';
+import {playChime} from '@/lib/chime';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 
 /** A message the user sent and then stopped before the agent did anything, to put back in the composer. */
 export interface Restored {
@@ -35,7 +41,7 @@ export function useAppState(callbacks: Callbacks) {
   const lastWorkspace = useRef<Workspace | null>(null);
   // A message on its way to starting a turn, before the transcript shows the agent running.
   const [sending, setSending] = useState(false);
-  const attemptRef = useRef<{ stopped: boolean } | null>(null);
+  const attemptRef = useRef<{stopped: boolean} | null>(null);
   // The last message the user sent, with its files, to give back if they stop it before the agent does anything.
   const lastSent = useRef<Restored | null>(null);
   // The open thread's running turn's message; null when the app wrote it, so it isn't the user's to get back.
@@ -50,12 +56,14 @@ export function useAppState(callbacks: Callbacks) {
     // Streamed events are applied once per frame rather than one at a time: a reply arrives token by token.
     let pending: CoreEvent[] = [];
     let frame = 0;
+
     const flush = () => {
       frame = 0;
       const events = pending;
       pending = [];
-      if (events.length) dispatch({ type: "events", events });
+      if (events.length) dispatch({type: 'events', events});
     };
+
     const showSession = (info: SessionInfo, navigated: boolean) => {
       // Anything queued is for the thread shown before, or already in its saved events.
       cancelAnimationFrame(frame);
@@ -68,63 +76,93 @@ export function useAppState(callbacks: Callbacks) {
       openProject.current = info.projectId;
       setSession(info);
       setQueued(info.queued);
-      dispatch({ type: "load", events: info.events });
-      turns.current = info.events.filter((e) => e.type === "turn.started").length;
+      dispatch({type: 'load', events: info.events});
+      turns.current = info.events.filter(e => e.type === 'turn.started').length;
       latest.current.onSessionShown(info, !first && navigated);
+
       if (restoreOnShow.current) {
         setRestored(restoreOnShow.current);
         restoreOnShow.current = null;
       }
     };
-    void window.rokura.getSettings().then((s) => {
+
+    void window.rokura.getSettings().then(s => {
       setSettings(s);
       latest.current.onSettingsLoaded(s);
     });
-    void window.rokura.getWorkspace().then((w) => {
+
+    void window.rokura.getWorkspace().then(w => {
       lastWorkspace.current ??= w;
       setWorkspace(lastWorkspace.current);
     });
-    void window.rokura.getSession().then((info) => showSession(info, false));
-    const offEvent = window.rokura.onEvent((event) => {
+
+    void window.rokura.getSession().then(info => showSession(info, false));
+    const offEvent = window.rokura.onEvent(event => {
       if (event.sessionId !== openThread.current) return;
       pending.push(event);
       // Turn boundaries apply at once, so status changes aren't a frame late; deltas wait for the frame.
-      if (event.type === "turn.started" || event.type === "turn.finished") {
+      if (event.type === 'turn.started' || event.type === 'turn.finished') {
         cancelAnimationFrame(frame);
         flush();
       } else if (!frame) frame = requestAnimationFrame(flush);
-      if (event.type === "turn.started") {
+
+      if (event.type === 'turn.started') {
         turns.current++;
         startedText.current = event.intent ? null : event.text;
       }
+
       // Stopped before the agent did anything: main took the turn back, so the message goes back in the box.
-      if (event.type === "turn.finished" && event.withdrawn && startedText.current !== null) {
+      if (
+        event.type === 'turn.finished' &&
+        event.withdrawn &&
+        startedText.current !== null
+      ) {
         const text = startedText.current;
         const sent = lastSent.current;
-        const message = { text, files: sent?.text === text ? sent.files : [] };
+        const message = {text, files: sent?.text === text ? sent.files : []};
         turns.current = Math.max(0, turns.current - 1);
         if (turns.current === 0) restoreOnShow.current = message;
         else setRestored(message);
       }
     });
-    const offSession = window.rokura.onSessionChanged((info) =>
-      showSession(info, info.threadId !== openThread.current || info.projectId !== openProject.current),
+
+    const offSession = window.rokura.onSessionChanged(info =>
+      showSession(
+        info,
+        info.threadId !== openThread.current ||
+          info.projectId !== openProject.current,
+      ),
     );
-    const offQueue = window.rokura.onQueueChanged(({ threadId, queued }) => {
+
+    const offQueue = window.rokura.onQueueChanged(({threadId, queued}) => {
       if (threadId === openThread.current) setQueued(queued);
     });
-    const offWorkspace = window.rokura.onWorkspaceChanged((next) => {
+
+    const offWorkspace = window.rokura.onWorkspaceChanged(next => {
       // Main marks a finished turn unread only when the user wasn't watching it; that's when to chime.
-      const before = new Map(lastWorkspace.current?.threads.map((t) => [t.id, t]));
-      const finished = next.threads.some((t) => {
+      const before = new Map(
+        lastWorkspace.current?.threads.map(t => [t.id, t]),
+      );
+
+      const finished = next.threads.some(t => {
         const prev = before.get(t.id);
-        return t.unread && t.status === "idle" && prev && !prev.unread && prev.status !== "idle";
+
+        return (
+          t.unread &&
+          t.status === 'idle' &&
+          prev &&
+          !prev.unread &&
+          prev.status !== 'idle'
+        );
       });
+
       if (finished) playChime();
       lastWorkspace.current = next;
       setWorkspace(next);
     });
+
     const offSettings = window.rokura.onSettingsChanged(setSettings);
+
     return () => {
       cancelAnimationFrame(frame);
       offEvent();
@@ -139,82 +177,110 @@ export function useAppState(callbacks: Callbacks) {
    * Sends a message. If the user stops it before a turn starts, the message is given back through `restored`; messages
    * the app wrote (with an intent) are just dropped.
    */
-  const send = useCallback(async (text: string, attachments: PendingAttachment[], intent?: MessageIntent) => {
-    const attempt = { stopped: false };
-    attemptRef.current = attempt;
-    setSending(true);
-    const giveBack = () => {
-      if (!intent) setRestored({ text, files: attachments });
-    };
-    if (!intent) lastSent.current = { text, files: attachments };
-    try {
-      const inputs = await toAttachmentInputs(attachments);
-      if (attempt.stopped) return giveBack();
-      const started = await window.rokura.sendMessage({
-        text,
-        attachments: inputs,
-        ...(intent ? { intent } : {}),
-      });
-      if (!started) giveBack();
-    } catch (err) {
-      dispatch({ type: "error", text: ipcErrorMessage(err) });
-    } finally {
-      if (attemptRef.current === attempt) {
-        attemptRef.current = null;
-        setSending(false);
+  const send = useCallback(
+    async (
+      text: string,
+      attachments: PendingAttachment[],
+      intent?: MessageIntent,
+    ) => {
+      const attempt = {stopped: false};
+      attemptRef.current = attempt;
+      setSending(true);
+
+      const giveBack = () => {
+        if (!intent) setRestored({text, files: attachments});
+      };
+
+      if (!intent) lastSent.current = {text, files: attachments};
+
+      try {
+        const inputs = await toAttachmentInputs(attachments);
+        if (attempt.stopped) return giveBack();
+        const started = await window.rokura.sendMessage({
+          text,
+          attachments: inputs,
+          ...(intent ? {intent} : {}),
+        });
+
+        if (!started) giveBack();
+      } catch (err) {
+        dispatch({type: 'error', text: ipcErrorMessage(err)});
+      } finally {
+        if (attemptRef.current === attempt) {
+          attemptRef.current = null;
+          setSending(false);
+        }
       }
-    }
-  }, []);
+    },
+    [],
+  );
 
   /** The composer has taken the given-back message. */
   const clearRestored = useCallback(() => setRestored(null), []);
 
   /** Puts text in the composer, ahead of anything already typed, for the user to finish and send. */
-  const draft = useCallback((text: string) => setRestored({ text, files: [] }), []);
+  const draft = useCallback(
+    (text: string) => setRestored({text, files: []}),
+    [],
+  );
 
   /** Queues a message for when the running turn finishes. */
-  const queue = useCallback(async (text: string, attachments: PendingAttachment[]) => {
-    try {
-      await window.rokura.queueMessage({ text, attachments: await toAttachmentInputs(attachments) });
-    } catch (err) {
-      dispatch({ type: "error", text: ipcErrorMessage(err) });
-    }
-  }, []);
+  const queue = useCallback(
+    async (text: string, attachments: PendingAttachment[]) => {
+      try {
+        await window.rokura.queueMessage({
+          text,
+          attachments: await toAttachmentInputs(attachments),
+        });
+      } catch (err) {
+        dispatch({type: 'error', text: ipcErrorMessage(err)});
+      }
+    },
+    [],
+  );
 
   /** Sends a queued message now, steers the running turn with it, or drops it. */
-  const actOnQueued = useCallback(async (id: string, action: "send" | "steer" | "remove") => {
-    const threadId = openThread.current;
-    if (!threadId) return;
-    try {
-      await window.rokura.queuedMessage(threadId, id, action);
-    } catch (err) {
-      dispatch({ type: "error", text: ipcErrorMessage(err) });
-    }
-  }, []);
+  const actOnQueued = useCallback(
+    async (id: string, action: 'send' | 'steer' | 'remove') => {
+      const threadId = openThread.current;
+      if (!threadId) return;
 
-  const answer = useCallback<Answer>(async (requestId, approved, note, revised) => {
-    await window.rokura.send({
-      type: "approval.respond",
-      requestId,
-      decision: approved ? "approve" : "reject",
-      note,
-      revised,
-    });
-  }, []);
+      try {
+        await window.rokura.queuedMessage(threadId, id, action);
+      } catch (err) {
+        dispatch({type: 'error', text: ipcErrorMessage(err)});
+      }
+    },
+    [],
+  );
+
+  const answer = useCallback<Answer>(
+    async (requestId, approved, note, revised) => {
+      await window.rokura.send({
+        type: 'approval.respond',
+        requestId,
+        decision: approved ? 'approve' : 'reject',
+        note,
+        revised,
+      });
+    },
+    [],
+  );
 
   const stop = useCallback(() => {
     if (attemptRef.current) attemptRef.current.stopped = true;
-    void window.rokura.send({ type: "session.cancel" });
+    void window.rokura.send({type: 'session.cancel'});
   }, []);
 
   /** Branches the open thread after its first `turns` turns; main opens the new thread. */
   const fork = useCallback(async (turns: number) => {
     const threadId = openThread.current;
     if (!threadId) return;
+
     try {
       await window.rokura.forkThread(threadId, turns);
     } catch (err) {
-      dispatch({ type: "error", text: ipcErrorMessage(err) });
+      dispatch({type: 'error', text: ipcErrorMessage(err)});
     }
   }, []);
 

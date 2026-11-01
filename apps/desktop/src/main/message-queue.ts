@@ -1,9 +1,14 @@
-import { randomUUID } from "node:crypto";
-import type { CoreEvent, TurnStatus } from "@rokura/protocol";
-import type { QueuedMessage } from "../shared/types";
+import {randomUUID} from 'node:crypto';
+
+import type {CoreEvent, TurnStatus} from '@rokura/protocol';
+
+import type {QueuedMessage} from '../shared/types';
 
 /** A message as it goes out, with its attachments already saved with the thread. */
-export type OutgoingMessage = Pick<QueuedMessage, "text" | "attachments" | "intent">;
+export type OutgoingMessage = Pick<
+  QueuedMessage,
+  'text' | 'attachments' | 'intent'
+>;
 
 export interface MessageQueueDeps {
   running(threadId: string): boolean;
@@ -39,16 +44,23 @@ export class MessageQueue {
   add(threadId: string, message: OutgoingMessage): void {
     if (!this.deps.running(threadId) && this.list(threadId).length === 0) {
       this.deps.start(threadId, message);
+
       return;
     }
-    this.queue(threadId).messages.push({ ...message, id: randomUUID(), steering: false });
+
+    this.queue(threadId).messages.push({
+      ...message,
+      id: randomUUID(),
+      steering: false,
+    });
+
     this.changed(threadId);
   }
 
   /** Sends the message as the next turn, stopping the running one first. */
   sendNow(threadId: string, id: string): void {
     const q = this.threads.get(threadId);
-    const message = q?.messages.find((m) => m.id === id);
+    const message = q?.messages.find(m => m.id === id);
     if (!q || !message || message.steering) return;
     if (this.deps.running(threadId)) {
       q.sendNext = id;
@@ -58,12 +70,15 @@ export class MessageQueue {
 
   /** Hands the message to the running turn; with no turn running, it simply goes out. */
   steer(threadId: string, id: string): void {
-    const message = this.list(threadId).find((m) => m.id === id);
+    const message = this.list(threadId).find(m => m.id === id);
     if (!message || message.steering) return;
+
     if (!this.deps.running(threadId) || !this.deps.steer(threadId, message)) {
       this.sendNow(threadId, id);
+
       return;
     }
+
     message.steering = true;
     this.changed(threadId);
   }
@@ -71,8 +86,8 @@ export class MessageQueue {
   /** Drops a waiting message; one already handed to the running turn can't be taken back. */
   remove(threadId: string, id: string): void {
     const q = this.threads.get(threadId);
-    if (!q?.messages.some((m) => m.id === id && !m.steering)) return;
-    q.messages = q.messages.filter((m) => m.id !== id);
+    if (!q?.messages.some(m => m.id === id && !m.steering)) return;
+    q.messages = q.messages.filter(m => m.id !== id);
     if (q.sendNext === id) q.sendNext = undefined;
     this.changed(threadId);
   }
@@ -85,14 +100,17 @@ export class MessageQueue {
     const threadId = event.sessionId;
     const q = this.threads.get(threadId);
     if (!q) return;
-    if (event.type === "turn.steered") {
+
+    if (event.type === 'turn.steered') {
       // The session takes steered messages in the order they were handed over.
-      const at = q.messages.findIndex((m) => m.steering);
+      const at = q.messages.findIndex(m => m.steering);
       if (at !== -1) q.messages.splice(at, 1);
       this.changed(threadId);
     }
+
     // The session reports the end of a turn just before it stops running, so the next one starts after.
-    if (event.type === "turn.finished") setImmediate(() => this.turnFinished(threadId, event.status));
+    if (event.type === 'turn.finished')
+      setImmediate(() => this.turnFinished(threadId, event.status));
   }
 
   private turnFinished(threadId: string, status: TurnStatus): void {
@@ -102,16 +120,19 @@ export class MessageQueue {
     for (const m of q.messages) m.steering = false;
     const sendNext = q.sendNext;
     q.sendNext = undefined;
-    const next = sendNext ?? (status === "completed" ? q.messages[0]?.id : undefined);
+    const next =
+      sendNext ?? (status === 'completed' ? q.messages[0]?.id : undefined);
+
     if (next && !this.deps.running(threadId)) this.send(threadId, next);
     else this.changed(threadId);
   }
 
   private send(threadId: string, id: string): void {
     const q = this.queue(threadId);
-    const message = q.messages.find((m) => m.id === id);
+    const message = q.messages.find(m => m.id === id);
     if (!message) return;
-    q.messages = q.messages.filter((m) => m.id !== id);
+    q.messages = q.messages.filter(m => m.id !== id);
+
     try {
       this.deps.start(threadId, message);
     } catch (err) {
@@ -119,22 +140,25 @@ export class MessageQueue {
       q.messages.unshift(message);
       console.error("Couldn't send a queued message:", err);
     }
+
     this.changed(threadId);
   }
 
   private queue(threadId: string): ThreadQueue {
     let q = this.threads.get(threadId);
+
     if (!q) {
-      q = { messages: [] };
+      q = {messages: []};
       this.threads.set(threadId, q);
     }
+
     return q;
   }
 
   private changed(threadId: string): void {
     this.deps.onChanged(
       threadId,
-      [...this.list(threadId)].map((m) => ({ ...m })),
+      [...this.list(threadId)].map(m => ({...m})),
     );
   }
 }

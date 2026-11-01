@@ -23,7 +23,12 @@ export interface Observation {
   /** Whether the Reflector rewrote the log this time, because it had grown too big. */
   reflected?: boolean;
   /** What writing it took: the Observer's call, and the Reflector's when it ran. Cache tokens are absent in older ones. */
-  usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+  };
   /** The id of the model that wrote it, e.g. "anthropic/claude-haiku-4-5"; absent when it was the thread's own. */
   model?: string;
   /**
@@ -55,6 +60,11 @@ export interface MemoryMarks {
 }
 
 /** The memory marks on a message; empty when it has none. */
-export function memoryMarks(message: { providerOptions?: unknown } | undefined): MemoryMarks {
-  return (message?.providerOptions as { rokura?: MemoryMarks } | undefined)?.rokura ?? {};
+export function memoryMarks(
+  message: {providerOptions?: unknown} | undefined,
+): MemoryMarks {
+  return (
+    (message?.providerOptions as {rokura?: MemoryMarks} | undefined)?.rokura ??
+    {}
+  );
 }

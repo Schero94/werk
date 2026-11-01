@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import {useEffect, useState} from 'react';
 import {
   type SimpleIcon,
   siFigma,
@@ -13,7 +13,7 @@ import {
   siSentry,
   siStripe,
   siSupabase,
-} from "simple-icons";
+} from 'simple-icons';
 
 /** Popular services people connect over MCP. Bundled, so the welcome screen needs no network. */
 const SERVICES: SimpleIcon[] = [
@@ -33,22 +33,30 @@ const SERVICES: SimpleIcon[] = [
 
 const TICK_MS = 1800;
 
-export function Mark({ icon, size = 16 }: { icon: SimpleIcon; size?: number }) {
+export function Mark({icon, size = 16}: {icon: SimpleIcon; size?: number}) {
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill={`#${icon.hex}`} aria-hidden="true">
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill={`#${icon.hex}`}
+      aria-hidden="true"
+    >
       <path d={icon.path} />
     </svg>
   );
 }
 
 /** "Works with ⟨service⟩": the service flips over like a rolodex card, with the rest of the set below. */
-export function ServiceRolodex({ className }: { className?: string }) {
+export function ServiceRolodex({className}: {className?: string}) {
   const [i, setI] = useState(0);
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const id = setInterval(() => setI((n) => (n + 1) % SERVICES.length), TICK_MS);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const id = setInterval(() => setI(n => (n + 1) % SERVICES.length), TICK_MS);
+
     return () => clearInterval(id);
   }, []);
+
   const current = SERVICES[i]!;
 
   return (
@@ -74,14 +82,16 @@ export function ServiceRolodex({ className }: { className?: string }) {
             onClick={() => setI(n)}
             className={
               n === i
-                ? "flex size-8 items-center justify-center rounded-(--radius-md) bg-surface-card ring-1 ring-hairline transition-all"
-                : "flex size-8 items-center justify-center rounded-(--radius-md) opacity-40 grayscale transition-all hover:opacity-80 hover:grayscale-0"
+                ? 'flex size-8 items-center justify-center rounded-(--radius-md) bg-surface-card ring-1 ring-hairline transition-all'
+                : 'flex size-8 items-center justify-center rounded-(--radius-md) opacity-40 grayscale transition-all hover:opacity-80 hover:grayscale-0'
             }
           >
             <Mark icon={s} size={16} />
           </button>
         ))}
-        <span className="ml-1 basis-full pt-1 type-caption text-muted-soft">and any MCP server</span>
+        <span className="ml-1 basis-full pt-1 type-caption text-muted-soft">
+          and any MCP server
+        </span>
       </div>
       <style>{`@keyframes rolodex { from { transform: rotateX(-90deg); opacity: 0 } to { transform: rotateX(0); opacity: 1 } }`}</style>
     </div>

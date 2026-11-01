@@ -45,7 +45,7 @@ export function ExcerptCard({
 }
 
 /** Lines an edit adds and removes: what's left once the lines both sides start and end with are set aside. */
-export function editStats(edits: SnippetEdit[]): {
+function editStats(edits: SnippetEdit[]): {
   additions: number;
   deletions: number;
 } {

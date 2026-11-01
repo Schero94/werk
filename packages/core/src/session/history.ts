@@ -1,6 +1,7 @@
-import { SPAWN_AGENT } from "@rokura/protocol";
-import type { ModelMessage, ToolResultPart } from "ai";
-import { OUTPUT, PART, ROLE } from "./constants.ts";
+import {SPAWN_AGENT} from '@rokura/protocol';
+import type {ModelMessage, ToolResultPart} from 'ai';
+
+import {OUTPUT, PART, ROLE} from './constants.ts';
 
 /** A tool call as the model made it. */
 export interface CallRef {
@@ -15,53 +16,68 @@ export interface CallRef {
  * - `not-run`: the app stopped before it ran, e.g. while it waited for approval.
  * - `cancelled`: the user stopped the turn while it ran.
  */
-export type Unanswered = "interrupted" | "not-run" | "cancelled";
+export type Unanswered = 'interrupted' | 'not-run' | 'cancelled';
 
 /**
  * The id of the subagent a `spawn_agent` call starts: its call id, made safe to use as a file name. Recovery works it
  * out the same way to tell the model which subagent it can resume.
  */
 export function agentIdFor(callId: string): string {
-  return callId.replace(/[^\w-]/g, "_").slice(0, 100);
+  return callId.replace(/[^\w-]/g, '_').slice(0, 100);
 }
 
 /** What the model is told about a call that never got its result. */
-export function unansweredNote(call: CallRef, why: Unanswered): string {
+function unansweredNote(call: CallRef, why: Unanswered): string {
   if (call.toolName === SPAWN_AGENT) {
-    const input = call.input as { resume?: unknown } | undefined;
-    const id = typeof input?.resume === "string" ? input.resume : agentIdFor(call.toolCallId);
+    const input = call.input as {resume?: unknown} | undefined;
+    const id =
+      typeof input?.resume === 'string'
+        ? input.resume
+        : agentIdFor(call.toolCallId);
+
     const stopped =
-      why === "cancelled"
-        ? "The user stopped this subagent before it finished."
-        : "Rokura stopped while this subagent was working.";
+      why === 'cancelled'
+        ? 'The user stopped this subagent before it finished.'
+        : 'Rokura stopped while this subagent was working.';
+
     return `${stopped} Its progress was saved: call ${SPAWN_AGENT} with resume: "${id}" to continue it, or to get its report if it had finished.`;
   }
+
   switch (why) {
-    case "interrupted":
-      return "Interrupted: Rokura stopped while this call was running, so whether it took effect is unknown. Check the current state (e.g. read the file, or run a read-only command) before retrying it.";
-    case "not-run":
-      return "Not run: Rokura stopped before this call ran.";
-    case "cancelled":
-      return "Cancelled: the user stopped the agent before this call finished. Whether it took effect is unknown.";
+    case 'interrupted':
+      return 'Interrupted: Rokura stopped while this call was running, so whether it took effect is unknown. Check the current state (e.g. read the file, or run a read-only command) before retrying it.';
+    case 'not-run':
+      return 'Not run: Rokura stopped before this call ran.';
+    case 'cancelled':
+      return 'Cancelled: the user stopped the agent before this call finished. Whether it took effect is unknown.';
   }
 }
 
 /** The calls of the last assistant message, and which of them have results in the tool messages after it. */
-export function lastCalls(messages: readonly ModelMessage[]): { calls: CallRef[]; answered: Set<string> } {
-  const at = messages.findLastIndex((m) => m.role === ROLE.assistant);
+export function lastCalls(messages: readonly ModelMessage[]): {
+  calls: CallRef[];
+  answered: Set<string>;
+} {
+  const at = messages.findLastIndex(m => m.role === ROLE.assistant);
   const assistant = messages[at];
   const calls: CallRef[] =
     assistant?.role === ROLE.assistant && Array.isArray(assistant.content)
-      ? assistant.content.flatMap((p) =>
-          p.type === PART.toolCall ? [{ toolCallId: p.toolCallId, toolName: p.toolName, input: p.input }] : [],
+      ? assistant.content.flatMap(p =>
+          p.type === PART.toolCall
+            ? [{toolCallId: p.toolCallId, toolName: p.toolName, input: p.input}]
+            : [],
         )
       : [];
+
   const answered = new Set<string>();
+
   for (const m of messages.slice(at + 1)) {
     if (m.role !== ROLE.tool) continue;
-    for (const p of m.content) if (p.type === PART.toolResult) answered.add(p.toolCallId);
+    for (const p of m.content)
+      if (p.type === PART.toolResult) answered.add(p.toolCallId);
   }
-  return { calls, answered };
+
+  return {calls, answered};
 }
 
 /**
@@ -70,41 +86,58 @@ export function lastCalls(messages: readonly ModelMessage[]): { calls: CallRef[]
  * the tool message right after the call, or a new one. Returns the index of the first message it added or changed, or -1
  * when every call already had its result.
  */
-export function closeUnansweredCalls(messages: ModelMessage[], why: (call: CallRef) => Unanswered): number {
-  const { calls, answered } = lastCalls(messages);
-  const missing = calls.filter((c) => !answered.has(c.toolCallId));
+export function closeUnansweredCalls(
+  messages: ModelMessage[],
+  why: (call: CallRef) => Unanswered,
+): number {
+  const {calls, answered} = lastCalls(messages);
+  const missing = calls.filter(c => !answered.has(c.toolCallId));
   if (missing.length === 0) return -1;
-  const results: ToolResultPart[] = missing.map((call) => ({
+  const results: ToolResultPart[] = missing.map(call => ({
     type: PART.toolResult,
     toolCallId: call.toolCallId,
     toolName: call.toolName,
-    output: { type: OUTPUT.text, value: unansweredNote(call, why(call)) },
+    output: {type: OUTPUT.text, value: unansweredNote(call, why(call))},
   }));
-  const at = messages.findLastIndex((m) => m.role === ROLE.assistant);
+
+  const at = messages.findLastIndex(m => m.role === ROLE.assistant);
   let end = at + 1;
   while (messages[end]?.role === ROLE.tool) end++;
   const last = messages[end - 1];
+
   if (end > at + 1 && last?.role === ROLE.tool) {
-    messages[end - 1] = { ...last, content: [...last.content, ...results] };
+    messages[end - 1] = {...last, content: [...last.content, ...results]};
+
     return end - 1;
   }
-  messages.splice(at + 1, 0, { role: ROLE.tool, content: results });
+
+  messages.splice(at + 1, 0, {role: ROLE.tool, content: results});
+
   return at + 1;
 }
 
 /** Applies a checkpoint to a saved history: what it covers replaces whatever the history held from there on. */
-export function applyCheckpoint(history: ModelMessage[], checkpoint: { at: number; messages: ModelMessage[] }): void {
-  if (checkpoint.at > history.length) throw new Error("A checkpoint is missing; the history can't be rebuilt.");
-  history.splice(checkpoint.at, history.length - checkpoint.at, ...checkpoint.messages);
+export function applyCheckpoint(
+  history: ModelMessage[],
+  checkpoint: {at: number; messages: ModelMessage[]},
+): void {
+  if (checkpoint.at > history.length)
+    throw new Error("A checkpoint is missing; the history can't be rebuilt.");
+  history.splice(
+    checkpoint.at,
+    history.length - checkpoint.at,
+    ...checkpoint.messages,
+  );
 }
 
 /** The text of the last assistant message: a turn's answer, or a subagent's report. */
 export function lastAssistantText(messages: readonly ModelMessage[]): string {
-  const last = messages.findLast((m) => m.role === ROLE.assistant);
-  if (!last) return "";
-  if (typeof last.content === "string") return last.content;
+  const last = messages.findLast(m => m.role === ROLE.assistant);
+  if (!last) return '';
+  if (typeof last.content === 'string') return last.content;
+
   return last.content
-    .flatMap((p) => (p.type === PART.text ? [p.text] : []))
-    .join("")
+    .flatMap(p => (p.type === PART.text ? [p.text] : []))
+    .join('')
     .trim();
 }

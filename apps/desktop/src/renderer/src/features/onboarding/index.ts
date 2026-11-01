@@ -1,1 +1,1 @@
-export { Onboarding } from "./onboarding";
+export {Onboarding} from './onboarding';

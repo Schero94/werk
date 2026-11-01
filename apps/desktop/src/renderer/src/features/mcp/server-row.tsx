@@ -1,18 +1,36 @@
-import type { McpRequest, McpServerConfig, McpServerStatus } from "@rokura/protocol";
-import { EllipsisIcon, GlobeIcon, LogOutIcon, PowerIcon, RotateCwIcon } from "lucide-react";
-import { useState } from "react";
-import { PencilIcon, TerminalIcon, XIcon } from "@/components/icons";
-import { InfoHint } from "@/components/info-hint";
-import { ItemIcon, ItemMain, ItemName, ItemRow, ItemText } from "@/components/item-row";
-import { Button } from "@/components/ui/button";
+import type {
+  McpRequest,
+  McpServerConfig,
+  McpServerStatus,
+} from '@rokura/protocol';
+import {
+  EllipsisIcon,
+  GlobeIcon,
+  LogOutIcon,
+  PowerIcon,
+  RotateCwIcon,
+} from 'lucide-react';
+import {useState} from 'react';
+
+import {PencilIcon, TerminalIcon, XIcon} from '@/components/icons';
+import {InfoHint} from '@/components/info-hint';
+import {
+  ItemIcon,
+  ItemMain,
+  ItemName,
+  ItemRow,
+  ItemText,
+} from '@/components/item-row';
+import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { cn } from "@/lib/utils";
-import { ToolList } from "./tool-list";
+} from '@/components/ui/dropdown-menu';
+import {cn} from '@/lib/utils';
+
+import {ToolList} from './tool-list';
 
 export interface ServerRowActions {
   restart: () => void;
@@ -30,69 +48,94 @@ export function serverRowActions(
   run: (req: McpRequest) => unknown,
   edit: (s: McpServerStatus) => void,
 ): ServerRowActions {
-  const ref = { scope: s.scope, ...(projectId ? { projectId } : {}), name: s.name };
-  const own = projectId === null || s.scope === "project";
+  const ref = {scope: s.scope, ...(projectId ? {projectId} : {}), name: s.name};
+  const own = projectId === null || s.scope === 'project';
+
   return {
-    restart: () => void run({ type: "mcp.restart", ...ref }),
-    signIn: () => void run({ type: "mcp.signIn", ...ref }),
-    signOut: () => void run({ type: "mcp.signOut", ...ref }),
+    restart: () => void run({type: 'mcp.restart', ...ref}),
+    signIn: () => void run({type: 'mcp.signIn', ...ref}),
+    signOut: () => void run({type: 'mcp.signOut', ...ref}),
     toggle:
-      own || s.disabledInProject || s.state !== "disabled"
-        ? () => void run({ type: "mcp.setDisabled", ...ref, disabled: s.state !== "disabled" })
+      own || s.disabledInProject || s.state !== 'disabled'
+        ? () =>
+            void run({
+              type: 'mcp.setDisabled',
+              ...ref,
+              disabled: s.state !== 'disabled',
+            })
         : undefined,
     edit: own ? () => edit(s) : undefined,
     remove: own
-      ? () => confirm(`Remove the MCP server "${s.name}"?`) && void run({ type: "mcp.remove", ...ref })
+      ? () =>
+          confirm(`Remove the MCP server "${s.name}"?`) &&
+          void run({type: 'mcp.remove', ...ref})
       : undefined,
   };
 }
 
-const LINK = "cursor-pointer underline decoration-dotted underline-offset-2 hover:text-ink";
+const LINK =
+  'cursor-pointer underline decoration-dotted underline-offset-2 hover:text-ink';
 
-export type Tone = "good" | "attention" | "bad" | "quiet";
+export type Tone = 'good' | 'attention' | 'bad' | 'quiet';
 
-export const TONE_DOT: Record<Tone, string> = {
-  good: "bg-success-ink",
-  attention: "bg-warning-ink",
-  bad: "bg-error-ink",
-  quiet: "bg-muted-ink/50",
+const TONE_DOT: Record<Tone, string> = {
+  good: 'bg-success-ink',
+  attention: 'bg-warning-ink',
+  bad: 'bg-error-ink',
+  quiet: 'bg-muted-ink/50',
 };
 
 /** What a server is doing, in words for someone who doesn't know what MCP is. */
-export function describe(s: McpServerStatus): { tone: Tone; label: string; hint?: string } {
+function describe(s: McpServerStatus): {
+  tone: Tone;
+  label: string;
+  hint?: string;
+} {
   switch (s.state) {
-    case "connected":
-      return { tone: "good", label: "Connected" };
-    case "starting":
-      return { tone: "quiet", label: "Connecting…" };
-    case "idle":
-      return { tone: "quiet", label: "Ready", hint: "Connects when you send a message" };
-    case "disabled":
-      return { tone: "quiet", label: s.disabledInProject ? "Off in this project" : "Off" };
-    case "untrusted":
-      return { tone: "attention", label: "Waiting for your approval" };
-    case "needs-auth":
+    case 'connected':
+      return {tone: 'good', label: 'Connected'};
+    case 'starting':
+      return {tone: 'quiet', label: 'Connecting…'};
+    case 'idle':
       return {
-        tone: s.error ? "bad" : "attention",
-        label: s.error ? "Sign-in didn't finish" : "Sign in to connect",
+        tone: 'quiet',
+        label: 'Ready',
+        hint: 'Connects when you send a message',
+      };
+    case 'disabled':
+      return {
+        tone: 'quiet',
+        label: s.disabledInProject ? 'Off in this project' : 'Off',
+      };
+    case 'untrusted':
+      return {tone: 'attention', label: 'Waiting for your approval'};
+    case 'needs-auth':
+      return {
+        tone: s.error ? 'bad' : 'attention',
+        label: s.error ? "Sign-in didn't finish" : 'Sign in to connect',
         hint: s.error ?? `Roku needs your permission to use ${s.name}`,
       };
-    case "authorizing":
-      return { tone: "attention", label: "Finish signing in in your browser" };
-    case "error":
-      return { tone: "bad", label: "Couldn't connect", hint: "Check the address or command is right, then try again." };
+    case 'authorizing':
+      return {tone: 'attention', label: 'Finish signing in in your browser'};
+    case 'error':
+      return {
+        tone: 'bad',
+        label: "Couldn't connect",
+        hint: 'Check the address or command is right, then try again.',
+      };
   }
 }
 
 /** The server's logo when the host found one, else what kind of server it is. */
-export function ServerIcon({
+function ServerIcon({
   server: s,
   onBroken,
 }: {
-  server: { icon?: string; config: McpServerConfig };
+  server: {icon?: string; config: McpServerConfig};
   onBroken?: () => void;
 }) {
   const [broken, setBroken] = useState(false);
+
   if (s.icon && !broken) {
     return (
       <img
@@ -107,15 +150,28 @@ export function ServerIcon({
       />
     );
   }
+
   return s.config.url ? <GlobeIcon size={16} /> : <TerminalIcon size={16} />;
 }
 
 /** The tile holding a server's icon, dimmed when it's off. */
-export function ServerTile({ server: s, off }: { server: { icon?: string; config: McpServerConfig }; off?: boolean }) {
+export function ServerTile({
+  server: s,
+  off,
+}: {
+  server: {icon?: string; config: McpServerConfig};
+  off?: boolean;
+}) {
   const [broken, setBroken] = useState(false);
   const photo = Boolean(s.icon) && !broken;
+
   return (
-    <ItemIcon className={cn(photo && "relative overflow-hidden bg-transparent", off && "opacity-60 grayscale")}>
+    <ItemIcon
+      className={cn(
+        photo && 'relative overflow-hidden bg-transparent',
+        off && 'opacity-60 grayscale',
+      )}
+    >
       <ServerIcon server={s} onBroken={() => setBroken(true)} />
     </ItemIcon>
   );
@@ -130,20 +186,24 @@ export function ServerRow({
   actions: ServerRowActions;
   className?: string;
 }) {
-  const [open, setOpen] = useState<"tools" | "details" | null>(null);
-  const toggleOpen = (what: "tools" | "details") => setOpen((o) => (o === what ? null : what));
-  const { tone, label, hint } = describe(s);
-  const off = s.state === "disabled";
-  const where = s.config.url ?? [s.config.command, ...(s.config.args ?? [])].join(" ");
-  const toolCount = `${s.tools.length} ${s.tools.length === 1 ? "tool" : "tools"}`;
+  const [open, setOpen] = useState<'tools' | 'details' | null>(null);
+  const toggleOpen = (what: 'tools' | 'details') =>
+    setOpen(o => (o === what ? null : what));
+
+  const {tone, label, hint} = describe(s);
+  const off = s.state === 'disabled';
+  const where =
+    s.config.url ?? [s.config.command, ...(s.config.args ?? [])].join(' ');
+
+  const toolCount = `${s.tools.length} ${s.tools.length === 1 ? 'tool' : 'tools'}`;
 
   const primary =
-    s.state === "needs-auth"
-      ? { label: "Sign in", run: actions.signIn }
-      : s.state === "error"
-        ? { label: "Try again", run: actions.restart }
+    s.state === 'needs-auth'
+      ? {label: 'Sign in', run: actions.signIn}
+      : s.state === 'error'
+        ? {label: 'Try again', run: actions.restart}
         : off && actions.toggle
-          ? { label: "Turn on", run: actions.toggle }
+          ? {label: 'Turn on', run: actions.toggle}
           : null;
 
   return (
@@ -151,44 +211,53 @@ export function ServerRow({
       <ItemMain>
         <ServerTile server={s} off={off} />
         <ItemText>
-          <ItemName className={off ? "text-muted-ink" : undefined}>{s.name}</ItemName>
+          <ItemName className={off ? 'text-muted-ink' : undefined}>
+            {s.name}
+          </ItemName>
           <span className="flex min-w-0 items-center gap-1.5 type-caption text-muted-ink [--text-caption-size:11px]">
-            <span className={`size-1.5 shrink-0 rounded-full ${TONE_DOT[tone]}`} />
-            <span className={cn("truncate", tone === "bad" && "text-error-ink")}>{label}</span>
+            <span
+              className={`size-1.5 shrink-0 rounded-full ${TONE_DOT[tone]}`}
+            />
+            <span
+              className={cn('truncate', tone === 'bad' && 'text-error-ink')}
+            >
+              {label}
+            </span>
             {(hint || s.overridesGlobal) && (
               <InfoHint size={12}>
                 {hint}
-                {hint && s.overridesGlobal && " "}
-                {s.overridesGlobal && `Replaces the ${s.name} server from settings in this project.`}
+                {hint && s.overridesGlobal && ' '}
+                {s.overridesGlobal &&
+                  `Replaces the ${s.name} server from settings in this project.`}
               </InfoHint>
             )}
-            {s.state === "error" && s.error && (
+            {s.state === 'error' && s.error && (
               <>
                 <span aria-hidden>·</span>
                 <button
                   type="button"
                   className={LINK}
-                  aria-expanded={open === "details"}
-                  onClick={() => toggleOpen("details")}
+                  aria-expanded={open === 'details'}
+                  onClick={() => toggleOpen('details')}
                 >
-                  {open === "details" ? "Hide details" : "Details"}
+                  {open === 'details' ? 'Hide details' : 'Details'}
                 </button>
               </>
             )}
-            {s.state === "connected" && s.tools.length > 0 && (
+            {s.state === 'connected' && s.tools.length > 0 && (
               <>
                 <span aria-hidden>·</span>
                 <button
                   type="button"
                   className={LINK}
-                  aria-expanded={open === "tools"}
-                  onClick={() => toggleOpen("tools")}
+                  aria-expanded={open === 'tools'}
+                  onClick={() => toggleOpen('tools')}
                 >
-                  {open === "tools" ? "Hide tools" : toolCount}
+                  {open === 'tools' ? 'Hide tools' : toolCount}
                 </button>
               </>
             )}
-            {s.state === "authorizing" && (
+            {s.state === 'authorizing' && (
               <>
                 <span aria-hidden>·</span>
                 <button type="button" className={LINK} onClick={actions.signIn}>
@@ -199,24 +268,35 @@ export function ServerRow({
           </span>
         </ItemText>
         {primary && (
-          <Button size="sm" variant={off ? "outline" : "default"} onClick={primary.run}>
+          <Button
+            size="sm"
+            variant={off ? 'outline' : 'default'}
+            onClick={primary.run}
+          >
             {primary.label}
           </Button>
         )}
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<Button size="icon-sm" variant="ghost" title="More" aria-label={`More for ${s.name}`} />}
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                title="More"
+                aria-label={`More for ${s.name}`}
+              />
+            }
           >
             <EllipsisIcon size={15} />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-44">
-            {s.state === "connected" && (
+            {s.state === 'connected' && (
               <DropdownMenuItem onClick={actions.restart}>
                 <RotateCwIcon />
                 Reconnect
               </DropdownMenuItem>
             )}
-            {s.signedIn && s.state !== "authorizing" && (
+            {s.signedIn && s.state !== 'authorizing' && (
               <DropdownMenuItem onClick={actions.signOut}>
                 <LogOutIcon />
                 Sign out
@@ -244,14 +324,14 @@ export function ServerRow({
         </DropdownMenu>
       </ItemMain>
 
-      {open === "details" && s.error && (
+      {open === 'details' && s.error && (
         <pre className="ml-12 max-h-40 overflow-auto rounded-(--radius-control) bg-surface-card px-3 py-2 whitespace-pre-wrap font-mono text-[11px] text-error-ink">
-          {where ? `${where}\n\n` : ""}
+          {where ? `${where}\n\n` : ''}
           {s.error}
         </pre>
       )}
 
-      {open === "tools" && <ToolList tools={s.tools} className="ml-12" />}
+      {open === 'tools' && <ToolList tools={s.tools} className="ml-12" />}
     </ItemRow>
   );
 }

@@ -6,32 +6,35 @@ import {
   type McpServerConfig,
   type McpView,
   mcpSecretRefs,
-} from "@rokura/protocol";
-import { CircleAlertIcon } from "lucide-react";
-import { useId, useState } from "react";
-import { CheckIcon, PencilIcon, SpinnerIcon, XIcon } from "@/components/icons";
+} from '@rokura/protocol';
+import {CircleAlertIcon} from 'lucide-react';
+import {useId, useState} from 'react';
+
+import {CheckIcon, PencilIcon, SpinnerIcon, XIcon} from '@/components/icons';
 import {
   ProposalActions,
   ProposalBody,
   type ProposalCardProps,
   ProposalFrame,
   ProposalNote,
-} from "@/components/proposal-card";
-import { SettingsCard } from "@/components/settings-group";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { ipcErrorMessage } from "@/lib/ipc-error";
-import { cn } from "@/lib/utils";
-import { SecretFields, saveSecrets } from "./secret-fields";
-import { ServerDialog, type ServerEntry } from "./server-dialog";
-import { ServerRow, ServerTile, serverRowActions } from "./server-row";
-import { useMcpCatalog } from "./use-mcp-catalog";
-import { useMcpView } from "./use-mcp-view";
+} from '@/components/proposal-card';
+import {SettingsCard} from '@/components/settings-group';
+import {Alert, AlertDescription} from '@/components/ui/alert';
+import {Button} from '@/components/ui/button';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+import {cn} from '@/lib/utils';
 
-type McpProposal = Extract<AppProposal, { domain: "mcp" }>;
-type SaveRequest = Extract<McpRequest, { type: "mcp.save" }>;
+import {SecretFields, saveSecrets} from './secret-fields';
+import {ServerDialog, type ServerEntry} from './server-dialog';
+import {ServerRow, ServerTile, serverRowActions} from './server-row';
+import {useMcpCatalog} from './use-mcp-catalog';
+import {useMcpView} from './use-mcp-view';
 
-const commandLine = (c: McpServerConfig) => c.url ?? [c.command, ...(c.args ?? [])].join(" ");
+type McpProposal = Extract<AppProposal, {domain: 'mcp'}>;
+type SaveRequest = Extract<McpRequest, {type: 'mcp.save'}>;
+
+const commandLine = (c: McpServerConfig) =>
+  c.url ?? [c.command, ...(c.args ?? [])].join(' ');
 
 /** Project or everywhere. Same height and corner as the buttons it sits beside. */
 function ScopeSwitch({
@@ -44,26 +47,30 @@ function ScopeSwitch({
   disabled?: boolean;
 }) {
   const name = useId();
-  const options: { value: McpScope; label: string }[] = [
-    { value: "project", label: "This project" },
-    { value: "global", label: "All projects" },
+  const options: {value: McpScope; label: string}[] = [
+    {value: 'project', label: 'This project'},
+    {value: 'global', label: 'All projects'},
   ];
+
   return (
     <div
       className={cn(
-        "inline-flex h-7 items-center rounded-(--radius-control) bg-surface-card p-0.5",
-        disabled && "opacity-50",
+        'inline-flex h-7 items-center rounded-(--radius-control) bg-surface-card p-0.5',
+        disabled && 'opacity-50',
       )}
     >
-      {options.map((option) => {
+      {options.map(option => {
         const selected = value === option.value;
+
         return (
           <label
             key={option.value}
             className={cn(
-              "inline-flex h-6 cursor-pointer items-center rounded-(--radius-xs) px-2.5 text-[0.8rem] font-medium transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
-              selected ? "bg-surface text-ink" : "text-muted-ink hover:text-ink",
-              disabled && "pointer-events-none",
+              'inline-flex h-6 cursor-pointer items-center rounded-(--radius-xs) px-2.5 text-[0.8rem] font-medium transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50',
+              selected
+                ? 'bg-surface text-ink'
+                : 'text-muted-ink hover:text-ink',
+              disabled && 'pointer-events-none',
             )}
           >
             <input
@@ -87,18 +94,36 @@ function ScopeSwitch({
  * A change to MCP servers the agent proposed. While it waits, the user can adjust it and enter the secrets it
  * needs; once applied it shows the server live, the way settings do.
  */
-export function McpProposalCard({ proposal, status, onAnswer }: ProposalCardProps<McpProposal>) {
-  const { request } = proposal;
-  const projectId = "projectId" in request ? (request.projectId ?? null) : null;
-  const { view, run } = useMcpView(projectId);
+export function McpProposalCard({
+  proposal,
+  status,
+  onAnswer,
+}: ProposalCardProps<McpProposal>) {
+  const {request} = proposal;
+  const projectId = 'projectId' in request ? (request.projectId ?? null) : null;
+  const {view, run} = useMcpView(projectId);
   if (!view) return null;
 
-  if (status === "rejected") {
-    return <ProposalNote icon={<XIcon size={12} />}>Declined: {describeProposal(proposal)}</ProposalNote>;
+  if (status === 'rejected') {
+    return (
+      <ProposalNote icon={<XIcon size={12} />}>
+        Declined: {describeProposal(proposal)}
+      </ProposalNote>
+    );
   }
-  if (status === "approved") return <Applied request={request} view={view} projectId={projectId} run={run} />;
-  return request.type === "mcp.save" ? (
-    <PendingSave proposal={proposal} request={request} view={view} onAnswer={onAnswer} />
+
+  if (status === 'approved')
+    return (
+      <Applied request={request} view={view} projectId={projectId} run={run} />
+    );
+
+  return request.type === 'mcp.save' ? (
+    <PendingSave
+      proposal={proposal}
+      request={request}
+      view={view}
+      onAnswer={onAnswer}
+    />
   ) : (
     <PendingChange proposal={proposal} view={view} onAnswer={onAnswer} />
   );
@@ -116,33 +141,63 @@ function Applied({
   run: (req: McpRequest) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(false);
-  if (!("scope" in request)) return null;
-  const where = request.scope === "global" ? "for all projects" : "from this project";
-  if (request.type === "mcp.remove") {
+  if (!('scope' in request)) return null;
+  const where =
+    request.scope === 'global' ? 'for all projects' : 'from this project';
+
+  if (request.type === 'mcp.remove') {
     return (
       <ProposalNote icon={<CheckIcon size={12} />}>
         Removed {request.name} {where}
       </ProposalNote>
     );
   }
-  const server = view.servers.find((s) => s.scope === request.scope && s.name === request.name);
+
+  const server = view.servers.find(
+    s => s.scope === request.scope && s.name === request.name,
+  );
+
   if (!server) {
-    return <ProposalNote icon={<CheckIcon size={12} />}>{request.name} is no longer set up</ProposalNote>;
+    return (
+      <ProposalNote icon={<CheckIcon size={12} />}>
+        {request.name} is no longer set up
+      </ProposalNote>
+    );
   }
-  const target = projectId ? { projectId } : {};
+
+  const target = projectId ? {projectId} : {};
+
   return (
     <SettingsCard>
-      <ServerRow server={server} actions={serverRowActions(server, projectId, run, () => setEditing(true))} />
+      <ServerRow
+        server={server}
+        actions={serverRowActions(server, projectId, run, () =>
+          setEditing(true),
+        )}
+      />
       {editing && (
         <ServerDialog
           server={server}
-          where={server.scope === "global" ? "in every project" : "in this project"}
+          where={
+            server.scope === 'global' ? 'in every project' : 'in this project'
+          }
           onClose={() => setEditing(false)}
           onSave={async ([entry]) => {
             if (!entry) return;
-            const ref = { scope: server.scope, ...target };
-            await window.rokura.mcp({ type: "mcp.save", ...ref, name: entry.name, config: entry.config });
-            if (entry.name !== server.name) await window.rokura.mcp({ type: "mcp.remove", ...ref, name: server.name });
+            const ref = {scope: server.scope, ...target};
+            await window.rokura.mcp({
+              type: 'mcp.save',
+              ...ref,
+              name: entry.name,
+              config: entry.config,
+            });
+
+            if (entry.name !== server.name)
+              await window.rokura.mcp({
+                type: 'mcp.remove',
+                ...ref,
+                name: server.name,
+              });
           }}
         />
       )}
@@ -159,7 +214,7 @@ function PendingSave({
   proposal: McpProposal;
   request: SaveRequest;
   view: McpView;
-  onAnswer: ProposalCardProps<McpProposal>["onAnswer"];
+  onAnswer: ProposalCardProps<McpProposal>['onAnswer'];
 }) {
   const [draft, setDraft] = useState(request);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
@@ -168,22 +223,32 @@ function PendingSave({
   const [error, setError] = useState<string | null>(null);
 
   const info = proposal.catalog;
-  const icon = useMcpCatalog({ id: info?.id }, Boolean(info))?.entries[0]?.icon;
-  const existing = view.servers.some((s) => s.scope === request.scope && s.name === request.name);
+  const icon = useMcpCatalog({id: info?.id}, Boolean(info))?.entries[0]?.icon;
+  const existing = view.servers.some(
+    s => s.scope === request.scope && s.name === request.name,
+  );
+
   const proposedRefs = mcpSecretRefs(request.config);
   // The host knows which of the proposed secrets it has; ones added while editing are asked for unless saved.
   const asks = mcpSecretRefs(draft.config)
-    .filter((n) => !view.secrets.includes(n) && (proposal.missingSecrets?.includes(n) || !proposedRefs.includes(n)))
-    .map((name) => info?.secrets.find((s) => s.name === name) ?? { name });
-  const ready = !view.canSaveSecrets || asks.every((s) => secrets[s.name]?.trim());
+    .filter(
+      n =>
+        !view.secrets.includes(n) &&
+        (proposal.missingSecrets?.includes(n) || !proposedRefs.includes(n)),
+    )
+    .map(name => info?.secrets.find(s => s.name === name) ?? {name});
+
+  const ready =
+    !view.canSaveSecrets || asks.every(s => secrets[s.name]?.trim());
 
   const approve = async () => {
     setBusy(true);
     setError(null);
+
     try {
       if (view.canSaveSecrets) await saveSecrets(asks, secrets);
       const changed = JSON.stringify(draft) !== JSON.stringify(request);
-      await onAnswer(true, changed ? { ...proposal, request: draft } : undefined);
+      await onAnswer(true, changed ? {...proposal, request: draft} : undefined);
     } catch (err) {
       setError(ipcErrorMessage(err));
       setBusy(false);
@@ -196,11 +261,11 @@ function PendingSave({
     <ProposalFrame>
       <ProposalBody>
         <div className="flex items-start gap-3">
-          <ServerTile server={{ icon, config: draft.config }} />
+          <ServerTile server={{icon, config: draft.config}} />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <div className="flex items-center gap-1">
               <span className="min-w-0 flex-1 truncate type-body-strong text-ink">
-                {existing ? "Update" : "Add"} {info?.name ?? draft.name}
+                {existing ? 'Update' : 'Add'} {info?.name ?? draft.name}
               </span>
               <Button
                 size="sm"
@@ -214,14 +279,17 @@ function PendingSave({
               </Button>
             </div>
             {info?.description && (
-              <p className="line-clamp-2 type-small text-body" title={info.description}>
+              <p
+                className="line-clamp-2 type-small text-body"
+                title={info.description}
+              >
                 {info.description}
               </p>
             )}
             <p
               className={cn(
-                "truncate type-caption font-mono text-muted-ink [--text-caption-size:11px]",
-                info?.description && "mt-0.5",
+                'truncate type-caption font-mono text-muted-ink [--text-caption-size:11px]',
+                info?.description && 'mt-0.5',
               )}
               title={endpoint}
             >
@@ -230,22 +298,33 @@ function PendingSave({
           </div>
         </div>
 
-        {info?.source === "registry" && (
+        {info?.source === 'registry' && (
           <p className="type-caption text-muted-ink">
-            From the public MCP registry; Roku hasn't checked it. Add it only if you trust who published it.
+            From the public MCP registry; Roku hasn't checked it. Add it only if
+            you trust who published it.
           </p>
         )}
         {draft.config.command && (
-          <p className="type-caption text-muted-ink">Runs on this computer as you, outside the sandbox.</p>
+          <p className="type-caption text-muted-ink">
+            Runs on this computer as you, outside the sandbox.
+          </p>
         )}
 
         {asks.length > 0 &&
           (view.canSaveSecrets ? (
-            <SecretFields asks={asks} values={secrets} onChange={setSecrets} disabled={busy} />
+            <SecretFields
+              asks={asks}
+              values={secrets}
+              onChange={setSecrets}
+              disabled={busy}
+            />
           ) : (
             <p className="type-caption text-muted-ink">
-              Set {asks.map((s) => s.name).join(", ")} as{" "}
-              {asks.length === 1 ? "an environment variable" : "environment variables"} for Roku first.
+              Set {asks.map(s => s.name).join(', ')} as{' '}
+              {asks.length === 1
+                ? 'an environment variable'
+                : 'environment variables'}{' '}
+              for Roku first.
             </p>
           ))}
 
@@ -260,26 +339,42 @@ function PendingSave({
       <ProposalActions
         leading={
           request.projectId && !existing ? (
-            <ScopeSwitch value={draft.scope} disabled={busy} onValueChange={(scope) => setDraft({ ...draft, scope })} />
+            <ScopeSwitch
+              value={draft.scope}
+              disabled={busy}
+              onValueChange={scope => setDraft({...draft, scope})}
+            />
           ) : null
         }
       >
-        <Button size="sm" variant="outline" onClick={() => void onAnswer(false)} disabled={busy}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void onAnswer(false)}
+          disabled={busy}
+        >
           Cancel
         </Button>
-        <Button size="sm" onClick={() => void approve()} disabled={busy || !ready}>
+        <Button
+          size="sm"
+          onClick={() => void approve()}
+          disabled={busy || !ready}
+        >
           {busy && <SpinnerIcon size={13} />}
-          {existing ? "Save changes" : "Add server"}
+          {existing ? 'Save changes' : 'Add server'}
         </Button>
       </ProposalActions>
 
       {editing && (
         <ServerDialog
-          server={{ name: draft.name, config: draft.config }}
-          where={draft.scope === "global" ? "in every project" : "in this project"}
+          server={{name: draft.name, config: draft.config}}
+          where={
+            draft.scope === 'global' ? 'in every project' : 'in this project'
+          }
           onClose={() => setEditing(false)}
           onSave={async ([entry]: ServerEntry[]) => {
-            if (entry) setDraft({ ...draft, name: entry.name, config: entry.config });
+            if (entry)
+              setDraft({...draft, name: entry.name, config: entry.config});
           }}
         />
       )}
@@ -294,20 +389,24 @@ function PendingChange({
 }: {
   proposal: McpProposal;
   view: McpView;
-  onAnswer: ProposalCardProps<McpProposal>["onAnswer"];
+  onAnswer: ProposalCardProps<McpProposal>['onAnswer'];
 }) {
   const [busy, setBusy] = useState(false);
-  const { request } = proposal;
-  if (!("scope" in request)) return null;
-  const server = view.servers.find((s) => s.scope === request.scope && s.name === request.name);
+  const {request} = proposal;
+  if (!('scope' in request)) return null;
+  const server = view.servers.find(
+    s => s.scope === request.scope && s.name === request.name,
+  );
+
   const action =
-    request.type === "mcp.remove"
-      ? { label: "Remove", destructive: true }
-      : request.type === "mcp.setDisabled"
-        ? { label: request.disabled ? "Turn off" : "Turn on" }
-        : request.type === "mcp.signIn"
-          ? { label: "Sign in" }
-          : { label: "Approve" };
+    request.type === 'mcp.remove'
+      ? {label: 'Remove', destructive: true}
+      : request.type === 'mcp.setDisabled'
+        ? {label: request.disabled ? 'Turn off' : 'Turn on'}
+        : request.type === 'mcp.signIn'
+          ? {label: 'Sign in'}
+          : {label: 'Approve'};
+
   const answer = async (approved: boolean) => {
     setBusy(true);
     await onAnswer(approved).catch(() => setBusy(false));
@@ -318,9 +417,11 @@ function PendingChange({
   return (
     <ProposalFrame>
       <ProposalBody className="flex-row items-center">
-        <ServerTile server={server ?? { config: {} }} />
+        <ServerTile server={server ?? {config: {}}} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate type-body-strong text-ink">{describeProposal(proposal)}?</span>
+          <span className="truncate type-body-strong text-ink">
+            {describeProposal(proposal)}?
+          </span>
           {endpoint && (
             <span
               className="truncate type-caption font-mono text-muted-ink [--text-caption-size:11px]"
@@ -332,12 +433,17 @@ function PendingChange({
         </div>
       </ProposalBody>
       <ProposalActions>
-        <Button size="sm" variant="outline" onClick={() => void answer(false)} disabled={busy}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void answer(false)}
+          disabled={busy}
+        >
           Cancel
         </Button>
         <Button
           size="sm"
-          variant={"destructive" in action ? "destructive" : "default"}
+          variant={'destructive' in action ? 'destructive' : 'default'}
           onClick={() => void answer(true)}
           disabled={busy}
         >

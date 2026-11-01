@@ -1,49 +1,72 @@
-import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, mock, test } from "node:test";
-import { listProviders, snapshotCatalog } from "@rokura/core";
-import type { AppContext } from "../src/main/app-context.ts";
+import assert from 'node:assert/strict';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after, mock, test} from 'node:test';
 
-const dir = mkdtempSync(join(tmpdir(), "rokura-key-test-"));
-mock.module("electron", {
+import {listProviders, snapshotCatalog} from '@rokura/core';
+
+import type {AppContext} from '../src/main/app-context.ts';
+
+const dir = mkdtempSync(join(tmpdir(), 'rokura-key-test-'));
+mock.module('electron', {
   namedExports: {
-    app: { getPath: () => dir },
+    app: {getPath: () => dir},
     safeStorage: {
       isEncryptionAvailable: () => true,
       encryptString: (s: string) => Buffer.from(`enc:${s}`),
-      decryptString: (b: Buffer) => b.toString().replace(/^enc:/, ""),
+      decryptString: (b: Buffer) => b.toString().replace(/^enc:/, ''),
     },
   },
 });
-after(() => rmSync(dir, { recursive: true, force: true }));
+
+after(() => rmSync(dir, {recursive: true, force: true}));
 
 const catalog = snapshotCatalog();
 
 async function setup(credential = true, custom = false) {
-  const { SettingsStore } = await import("../src/main/stores/settings-store.ts");
-  const { settingsHandlers } = await import("../src/main/ipc/settings-handlers.ts");
-  rmSync(join(dir, "settings.json"), { force: true });
+  const {SettingsStore} = await import('../src/main/stores/settings-store.ts');
+  const {settingsHandlers} =
+    await import('../src/main/ipc/settings-handlers.ts');
+
+  rmSync(join(dir, 'settings.json'), {force: true});
   const settings = new SettingsStore();
   const credentialId = credential
     ? settings.addCredential(
         {
-          name: "Provider key",
-          providerId: custom ? "custom" : "anthropic",
-          adapter: "anthropic",
-          baseURL: "https://provider.test/v1",
-          apiKey: "old-key",
+          name: 'Provider key',
+          providerId: custom ? 'custom' : 'anthropic',
+          adapter: 'anthropic',
+          baseURL: 'https://provider.test/v1',
+          apiKey: 'old-key',
         },
         listProviders(catalog),
       )
     : undefined;
+
   const [modelId] = settings.addModels(
     custom
-      ? [{ kind: "custom", name: "My model", modelId: "my-model", credentialId, contextWindow: 8000, reasoning: [] }]
-      : [{ kind: "catalog", providerId: "anthropic", modelId: "claude-sonnet-5-5", credentialId }],
+      ? [
+          {
+            kind: 'custom',
+            name: 'My model',
+            modelId: 'my-model',
+            credentialId,
+            contextWindow: 8000,
+            reasoning: [],
+          },
+        ]
+      : [
+          {
+            kind: 'catalog',
+            providerId: 'anthropic',
+            modelId: 'claude-sonnet-5-5',
+            credentialId,
+          },
+        ],
     catalog,
   );
+
   const invalidateAll = mock.fn();
   const broadcastSettings = mock.fn();
   const broadcastSession = mock.fn();
@@ -51,10 +74,11 @@ async function setup(credential = true, custom = false) {
   const ctx = {
     settings,
     catalog,
-    threads: { invalidateAll },
+    threads: {invalidateAll},
     broadcastSettings,
     broadcastSession,
   } as unknown as AppContext;
+
   return {
     settings,
     modelId: modelId!,
@@ -68,100 +92,169 @@ async function setup(credential = true, custom = false) {
 
 function accepted() {
   return Response.json({
-    id: "probe",
-    type: "message",
-    role: "assistant",
-    model: "test-model",
-    content: [{ type: "text", text: "OK" }],
-    stop_reason: "end_turn",
+    id: 'probe',
+    type: 'message',
+    role: 'assistant',
+    model: 'test-model',
+    content: [{type: 'text', text: 'OK'}],
+    stop_reason: 'end_turn',
     stop_sequence: null,
-    usage: { input_tokens: 5, output_tokens: 1 },
+    usage: {input_tokens: 5, output_tokens: 1},
   });
 }
 
-test("Retry tests the candidate on the saved endpoint, then saves without reloading the transcript", async (t) => {
+test('Retry tests the candidate on the saved endpoint, then saves without reloading the transcript', async t => {
   const state = await setup();
-  const fetch = t.mock.method(globalThis, "fetch", async (...[url, init]: Parameters<typeof globalThis.fetch>) => {
-    assert.equal(String(url), "https://provider.test/v1/messages");
-    assert.equal(new Headers(init?.headers).get("x-api-key"), "replacement-key");
-    assert.equal(state.settings.connection(state.modelId)!.keys.model, "old-key");
-    const body = JSON.parse(init?.body as string);
-    assert.equal(body.model, "claude-sonnet-5-5");
-    assert.equal(body.max_tokens, 32);
-    assert.deepEqual(body.messages, [{ role: "user", content: [{ type: "text", text: "Reply with OK." }] }]);
-    assert.ok(!body.tools?.length);
-    return accepted();
-  });
-  const result = await state.handler.testModelKey(state.modelId, "replacement-key");
+  const fetch = t.mock.method(
+    globalThis,
+    'fetch',
+    async (...[url, init]: Parameters<typeof globalThis.fetch>) => {
+      assert.equal(String(url), 'https://provider.test/v1/messages');
+      assert.equal(
+        new Headers(init?.headers).get('x-api-key'),
+        'replacement-key',
+      );
+
+      assert.equal(
+        state.settings.connection(state.modelId)!.keys.model,
+        'old-key',
+      );
+
+      const body = JSON.parse(init?.body as string);
+      assert.equal(body.model, 'claude-sonnet-5-5');
+      assert.equal(body.max_tokens, 32);
+      assert.deepEqual(body.messages, [
+        {role: 'user', content: [{type: 'text', text: 'Reply with OK.'}]},
+      ]);
+
+      assert.ok(!body.tools?.length);
+
+      return accepted();
+    },
+  );
+
+  const result = await state.handler.testModelKey(
+    state.modelId,
+    'replacement-key',
+  );
+
   assert.equal(fetch.mock.callCount(), 1);
-  assert.equal(state.settings.connection(state.modelId)!.keys.model, "replacement-key");
+  assert.equal(
+    state.settings.connection(state.modelId)!.keys.model,
+    'replacement-key',
+  );
+
   assert.equal(result.credentials[0]!.hasKey, true);
-  assert.ok(!JSON.stringify(result).includes("replacement-key"));
+  assert.ok(!JSON.stringify(result).includes('replacement-key'));
   assert.equal(state.invalidateAll.mock.callCount(), 1);
   assert.equal(state.broadcastSettings.mock.callCount(), 1);
   assert.equal(state.broadcastSession.mock.callCount(), 0);
 });
 
-test("a failed Retry leaves the saved credential and transcript untouched", async (t) => {
+test('a failed Retry leaves the saved credential and transcript untouched', async t => {
   const state = await setup();
-  const before = readFileSync(join(dir, "settings.json"), "utf8");
-  const fetch = t.mock.method(globalThis, "fetch", async () =>
+  const before = readFileSync(join(dir, 'settings.json'), 'utf8');
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
     Response.json(
-      { type: "error", error: { type: "authentication_error", message: "invalid replacement-key" } },
-      { status: 401 },
+      {
+        type: 'error',
+        error: {
+          type: 'authentication_error',
+          message: 'invalid replacement-key',
+        },
+      },
+      {status: 401},
     ),
   );
+
   await assert.rejects(
-    async () => state.handler.testModelKey(state.modelId, "replacement-key"),
+    async () => state.handler.testModelKey(state.modelId, 'replacement-key'),
     /didn't accept this API key/,
   );
+
   assert.equal(fetch.mock.callCount(), 1);
-  assert.equal(readFileSync(join(dir, "settings.json"), "utf8"), before);
+  assert.equal(readFileSync(join(dir, 'settings.json'), 'utf8'), before);
   assert.equal(state.invalidateAll.mock.callCount(), 0);
   assert.equal(state.broadcastSettings.mock.callCount(), 0);
   assert.equal(state.broadcastSession.mock.callCount(), 0);
 });
 
-test("an uncredentialed model gets a credential only after a successful test", async (t) => {
+test('an uncredentialed model gets a credential only after a successful test', async t => {
   const state = await setup(false);
-  t.mock.method(globalThis, "fetch", async () => {
+  t.mock.method(globalThis, 'fetch', async () => {
     assert.equal(state.settings.credentials.length, 0);
+
     return accepted();
   });
-  await state.handler.testModelKey(state.modelId, "replacement-key");
+
+  await state.handler.testModelKey(state.modelId, 'replacement-key');
   assert.equal(state.settings.credentials.length, 1);
   assert.ok(state.settings.model(state.modelId)!.credentialId);
-  assert.equal(state.settings.connection(state.modelId)!.keys.model, "replacement-key");
+  assert.equal(
+    state.settings.connection(state.modelId)!.keys.model,
+    'replacement-key',
+  );
 });
 
-test("custom models keep their own credential and endpoint", async (t) => {
+test('custom models keep their own credential and endpoint', async t => {
   const state = await setup(true, true);
-  t.mock.method(globalThis, "fetch", async (...[url, init]: Parameters<typeof globalThis.fetch>) => {
-    assert.equal(String(url), "https://provider.test/v1/messages");
-    assert.equal(JSON.parse(init?.body as string).model, "my-model");
-    return accepted();
-  });
-  await state.handler.testModelKey(state.modelId, "replacement-key");
-  assert.equal(state.settings.model(state.modelId)!.credentialId, state.credentialId);
-  assert.equal(state.settings.connection(state.modelId)!.keys.model, "replacement-key");
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (...[url, init]: Parameters<typeof globalThis.fetch>) => {
+      assert.equal(String(url), 'https://provider.test/v1/messages');
+      assert.equal(JSON.parse(init?.body as string).model, 'my-model');
+
+      return accepted();
+    },
+  );
+
+  await state.handler.testModelKey(state.modelId, 'replacement-key');
+  assert.equal(
+    state.settings.model(state.modelId)!.credentialId,
+    state.credentialId,
+  );
+
+  assert.equal(
+    state.settings.connection(state.modelId)!.keys.model,
+    'replacement-key',
+  );
 });
 
-test("a connection changed during the test cannot be overwritten", async (t) => {
+test('a connection changed during the test cannot be overwritten', async t => {
   const state = await setup();
-  t.mock.method(globalThis, "fetch", async () => {
-    state.settings.updateCredential(state.credentialId!, { baseURL: "https://changed.test/v1", apiKey: "newer-key" });
+  t.mock.method(globalThis, 'fetch', async () => {
+    state.settings.updateCredential(state.credentialId!, {
+      baseURL: 'https://changed.test/v1',
+      apiKey: 'newer-key',
+    });
+
     return accepted();
   });
-  await assert.rejects(async () => state.handler.testModelKey(state.modelId, "replacement-key"), /connection changed/);
-  assert.equal(state.settings.connection(state.modelId)!.keys.model, "newer-key");
+
+  await assert.rejects(
+    async () => state.handler.testModelKey(state.modelId, 'replacement-key'),
+    /connection changed/,
+  );
+
+  assert.equal(
+    state.settings.connection(state.modelId)!.keys.model,
+    'newer-key',
+  );
+
   assert.equal(state.broadcastSettings.mock.callCount(), 0);
 });
 
-test("unknown models are rejected before making a provider request", async (t) => {
+test('unknown models are rejected before making a provider request', async t => {
   const state = await setup();
-  const fetch = t.mock.method(globalThis, "fetch", async () => {
-    throw new Error("Unexpected request");
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Unexpected request');
   });
-  await assert.rejects(async () => state.handler.testModelKey("missing", "replacement-key"), /Model not found/);
+
+  await assert.rejects(
+    async () => state.handler.testModelKey('missing', 'replacement-key'),
+    /Model not found/,
+  );
+
   assert.equal(fetch.mock.callCount(), 0);
 });

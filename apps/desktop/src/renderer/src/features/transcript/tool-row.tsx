@@ -1,77 +1,91 @@
-import { parseMcpToolName, toolCallSubject } from "@rokura/protocol";
-import { useState } from "react";
-import { CodePre } from "@/components/code-block";
-import { FileTree } from "@/components/file-tree";
-import { ChevronRightIcon, SpinnerIcon, XIcon } from "@/components/icons";
+import {parseMcpToolName, toolCallSubject} from '@rokura/protocol';
+import {useState} from 'react';
+
+import {CodePre} from '@/components/code-block';
+import {FileTree} from '@/components/file-tree';
+import {ChevronRightIcon, SpinnerIcon, XIcon} from '@/components/icons';
 // From its own file: the changes index pulls in file-changes, which imports this feature back.
-import { ChangeCard, ExcerptCard } from "@/features/changes/change-card";
-import { McpLogo } from "@/features/mcp";
-import { CommandTerminal } from "@/features/terminal";
-import { cn } from "@/lib/utils";
-import { type EditStrings, multiEditStrings } from "./edit-input";
-import { APP_TOOL_LABELS } from "./group-items";
-import type { Item } from "./transcript-reducer";
+import {ChangeCard, ExcerptCard} from '@/features/changes/change-card';
+import {McpLogo} from '@/features/mcp';
+import {CommandTerminal} from '@/features/terminal';
+import {cn} from '@/lib/utils';
+
+import {type EditStrings, multiEditStrings} from './edit-input';
+import {APP_TOOL_LABELS} from './group-items';
+import type {Item} from './transcript-reducer';
 
 // Results line up with the status icon's left edge, i.e. the summary's left padding.
-const RESULT_MARGIN = "mt-1.5 mr-0 mb-2 ml-1.5";
+const RESULT_MARGIN = 'mt-1.5 mr-0 mb-2 ml-1.5';
 
 /** What an MCP call was asked to do, on one line. */
 function inputPreview(input: unknown): string {
   const subject = toolCallSubject(input);
   if (subject) return subject;
-  if (!input || typeof input !== "object") return "";
+  if (!input || typeof input !== 'object') return '';
   const values = Object.values(input as Record<string, unknown>);
-  const text = values.find((v): v is string => typeof v === "string");
-  return text ?? (values.length > 0 ? JSON.stringify(input) : "");
+  const text = values.find((v): v is string => typeof v === 'string');
+
+  return text ?? (values.length > 0 ? JSON.stringify(input) : '');
 }
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** Short labels for the built-in tools, shown in a muted column before what the call acted on. */
 const TOOL_LABELS: Record<string, string> = {
-  read_file: "Read",
-  list_files: "List",
-  run_command: "Run",
-  search: "Search",
-  grep: "Search",
-  write_file: "Write",
-  edit_file: "Edit",
-  multi_edit: "Edit",
+  read_file: 'Read',
+  list_files: 'List',
+  run_command: 'Run',
+  search: 'Search',
+  grep: 'Search',
+  write_file: 'Write',
+  edit_file: 'Edit',
+  multi_edit: 'Edit',
 };
 
 /** A tool's label: its short name when it has one, else its ID with words split and capitalized. */
 function toolLabel(tool: string): string {
-  return TOOL_LABELS[tool] ?? capitalize(tool.replace(/_/g, " "));
+  return TOOL_LABELS[tool] ?? capitalize(tool.replace(/_/g, ' '));
 }
 
 /** What the call acted on: the command, the search pattern, or the path. */
 function toolSubject(input: unknown): string {
-  if (input && typeof input === "object") {
-    const { command, pattern } = input as Record<string, unknown>;
-    if (typeof command === "string") return command.split("\n")[0]!;
-    if (typeof pattern === "string") return pattern;
+  if (input && typeof input === 'object') {
+    const {command, pattern} = input as Record<string, unknown>;
+    if (typeof command === 'string') return command.split('\n')[0]!;
+    if (typeof pattern === 'string') return pattern;
   }
-  return toolCallSubject(input) ?? "";
+
+  return toolCallSubject(input) ?? '';
 }
 
-export function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
+export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
   const mcp = parseMcpToolName(item.tool);
   const appLabel = APP_TOOL_LABELS[item.tool];
   // The result mounts on first open and stays: React renders closed <details> content anyway, and an edit's
   // diff is a Monaco editor, too heavy to build for every call in a long thread.
   const [opened, setOpened] = useState(false);
-  const path = toolCallSubject(item.input) ?? "";
+  const path = toolCallSubject(item.input) ?? '';
+
   return (
-    <details className="group/tool type-small" onToggle={(e) => e.currentTarget.open && setOpened(true)}>
+    <details
+      className="group/tool type-small"
+      onToggle={e => e.currentTarget.open && setOpened(true)}
+    >
       <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft [&::-webkit-details-marker]:hidden">
-        {item.status !== "ok" && (
+        {item.status !== 'ok' && (
           <span
             className={cn(
-              "inline-flex size-5 shrink-0 items-center justify-center rounded-full",
-              item.status === "error" ? "bg-warning-soft text-warning-ink" : "bg-surface-card text-muted-ink",
+              'inline-flex size-5 shrink-0 items-center justify-center rounded-full',
+              item.status === 'error'
+                ? 'bg-warning-soft text-warning-ink'
+                : 'bg-surface-card text-muted-ink',
             )}
           >
-            {item.status === "running" ? <SpinnerIcon size={12} /> : <XIcon size={12} />}
+            {item.status === 'running' ? (
+              <SpinnerIcon size={12} />
+            ) : (
+              <XIcon size={12} />
+            )}
           </span>
         )}
         {mcp ? (
@@ -84,14 +98,19 @@ export function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
             {item.summary ?? capitalize(appLabel)}
           </span>
         ) : (
-          <span className="w-14 shrink-0 text-[12px] text-muted-soft">{toolLabel(item.tool)}</span>
+          <span className="w-14 shrink-0 text-[12px] text-muted-soft">
+            {toolLabel(item.tool)}
+          </span>
         )}
         {mcp || appLabel ? (
           <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-soft">
-            {mcp ? inputPreview(item.input) : ""}
+            {mcp ? inputPreview(item.input) : ''}
           </span>
         ) : (
-          <span className="min-w-0 flex-1 truncate font-mono text-[12px] font-medium text-ink" title={item.summary}>
+          <span
+            className="min-w-0 flex-1 truncate font-mono text-[12px] font-medium text-ink"
+            title={item.summary}
+          >
             {toolSubject(item.input) || item.summary}
           </span>
         )}
@@ -100,50 +119,69 @@ export function ToolRow({ item }: { item: Extract<Item, { kind: "tool" }> }) {
           className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100"
         />
       </summary>
-      {!opened ? null : item.tool === "read_file" && item.status === "ok" ? (
+      {!opened ? null : item.tool === 'read_file' && item.status === 'ok' ? (
         <FileExcerpt output={item.output} path={path} />
-      ) : item.tool === "run_command" && commandInput(item.input) ? (
+      ) : item.tool === 'run_command' && commandInput(item.input) ? (
         <div className={RESULT_MARGIN}>
           <CommandTerminal
             {...commandInput(item.input)!}
             output={item.output}
-            running={item.status === "running"}
-            failed={item.status === "error"}
+            running={item.status === 'running'}
+            failed={item.status === 'error'}
           />
         </div>
-      ) : item.tool === "list_files" && item.status === "ok" ? (
+      ) : item.tool === 'list_files' && item.status === 'ok' ? (
         <FileTree className={RESULT_MARGIN} output={item.output} />
-      ) : item.tool === "edit_file" && item.status === "ok" && editStrings(item.input) ? (
+      ) : item.tool === 'edit_file' &&
+        item.status === 'ok' &&
+        editStrings(item.input) ? (
         <EditDiff path={path} input={editStrings(item.input)!} />
-      ) : item.tool === "multi_edit" && item.status === "ok" && multiEditStrings(item.input).length > 0 ? (
+      ) : item.tool === 'multi_edit' &&
+        item.status === 'ok' &&
+        multiEditStrings(item.input).length > 0 ? (
         <EditDiff path={path} input={multiEditStrings(item.input)} />
       ) : (
-        <CodePre className={RESULT_MARGIN}>{item.output || JSON.stringify(item.input, null, 2)}</CodePre>
+        <CodePre className={RESULT_MARGIN}>
+          {item.output || JSON.stringify(item.input, null, 2)}
+        </CodePre>
       )}
     </details>
   );
 }
 
 /** A run_command call's command and working directory, or null when the input isn't one. */
-export function commandInput(input: unknown): { command: string; cwd?: string } | null {
-  if (!input || typeof input !== "object") return null;
-  const { command, cwd } = input as Record<string, unknown>;
-  if (typeof command !== "string") return null;
-  return { command, cwd: typeof cwd === "string" && cwd ? cwd : undefined };
+export function commandInput(
+  input: unknown,
+): {command: string; cwd?: string} | null {
+  if (!input || typeof input !== 'object') return null;
+  const {command, cwd} = input as Record<string, unknown>;
+  if (typeof command !== 'string') return null;
+
+  return {command, cwd: typeof cwd === 'string' && cwd ? cwd : undefined};
 }
 
-export function editStrings(input: unknown): { oldString: string; newString: string } | null {
-  if (!input || typeof input !== "object") return null;
-  const { old_string, new_string } = input as Record<string, unknown>;
-  if (typeof old_string !== "string" || typeof new_string !== "string") return null;
-  return { oldString: old_string, newString: new_string };
+export function editStrings(
+  input: unknown,
+): {oldString: string; newString: string} | null {
+  if (!input || typeof input !== 'object') return null;
+  const {old_string, new_string} = input as Record<string, unknown>;
+  if (typeof old_string !== 'string' || typeof new_string !== 'string')
+    return null;
+
+  return {oldString: old_string, newString: new_string};
 }
 
 /**
  * An edit_file call's change, or a multi_edit call's edits, as the Changes page shows a file. The header carries the
  * path and line counts, so the tool's "Edited …" message isn't repeated under it.
  */
-export function EditDiff({ path, input }: { path: string; input: EditStrings | EditStrings[] }) {
+export function EditDiff({
+  path,
+  input,
+}: {
+  path: string;
+  input: EditStrings | EditStrings[];
+}) {
   return (
     <div className={RESULT_MARGIN}>
       <ChangeCard path={path} edits={Array.isArray(input) ? input : [input]} />
@@ -157,26 +195,36 @@ const NUMBERED_LINE = /^\s*(\d+)\|(.*)$/;
  * read_file output is "    12|code" lines, optionally followed by a "[N more lines…]" note. The lines show as the
  * Changes page shows a file: the same card and the same Monaco view, numbered from where the read started.
  */
-export function FileExcerpt({ output, path }: { output: string; path: string }) {
-  const lines = output.split("\n");
-  const matches = lines.map((l) => NUMBERED_LINE.exec(l));
+export function FileExcerpt({output, path}: {output: string; path: string}) {
+  const lines = output.split('\n');
+  const matches = lines.map(l => NUMBERED_LINE.exec(l));
   const first = matches.findIndex(Boolean);
-  if (first === -1) return <CodePre className={RESULT_MARGIN}>{output}</CodePre>;
+  if (first === -1)
+    return <CodePre className={RESULT_MARGIN}>{output}</CodePre>;
 
   let end = first;
   while (end < matches.length && matches[end]) end++;
   const code = matches
     .slice(first, end)
-    .map((m) => m![2])
-    .join("\n");
-  const note = lines.slice(end).join("\n").trim();
+    .map(m => m![2])
+    .join('\n');
+
+  const note = lines.slice(end).join('\n').trim();
 
   return (
     <div>
       <div className={RESULT_MARGIN}>
-        <ExcerptCard path={path} code={code} startLine={Number(matches[first]![1])} />
+        <ExcerptCard
+          path={path}
+          code={code}
+          startLine={Number(matches[first]![1])}
+        />
       </div>
-      {note && <p className={cn(RESULT_MARGIN, "type-caption text-muted-ink")}>{note}</p>}
+      {note && (
+        <p className={cn(RESULT_MARGIN, 'type-caption text-muted-ink')}>
+          {note}
+        </p>
+      )}
     </div>
   );
 }

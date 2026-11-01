@@ -1,14 +1,16 @@
-import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
-import path from "node:path";
-import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import {randomBytes} from 'node:crypto';
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {createServer, type Server} from 'node:http';
+import path from 'node:path';
+
+import type {OAuthClientProvider} from '@modelcontextprotocol/sdk/client/auth.js';
 import type {
   OAuthClientInformationMixed,
   OAuthClientMetadata,
   OAuthTokens,
-} from "@modelcontextprotocol/sdk/shared/auth.js";
-import { rokuraHome } from "./config.ts";
+} from '@modelcontextprotocol/sdk/shared/auth.js';
+
+import {rokuraHome} from './config.ts';
 
 /** Saved OAuth registrations and tokens, by server URL. Desktop encrypts them; `FileAuthStore` keeps a private file. */
 export interface AuthStore {
@@ -17,7 +19,9 @@ export interface AuthStore {
 }
 
 export class FileAuthStore implements AuthStore {
-  constructor(private readonly file = path.join(rokuraHome(), "mcp-auth.json")) {}
+  constructor(
+    private readonly file = path.join(rokuraHome(), 'mcp-auth.json'),
+  ) {}
 
   get(key: string): string | undefined {
     return this.read()[key];
@@ -27,14 +31,17 @@ export class FileAuthStore implements AuthStore {
     const data = this.read();
     if (value === null) delete data[key];
     else data[key] = value;
-    mkdirSync(path.dirname(this.file), { recursive: true });
-    writeFileSync(this.file, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+    mkdirSync(path.dirname(this.file), {recursive: true});
+    writeFileSync(this.file, `${JSON.stringify(data, null, 2)}\n`, {
+      mode: 0o600,
+    });
   }
 
   private read(): Record<string, string> {
     if (!existsSync(this.file)) return {};
+
     try {
-      return JSON.parse(readFileSync(this.file, "utf8"));
+      return JSON.parse(readFileSync(this.file, 'utf8'));
     } catch {
       return {};
     }
@@ -51,6 +58,7 @@ interface Saved {
 /** Sign-in for one server URL, so the same server used by several projects is signed in once. */
 export const authKey = (url: string) => {
   const u = new URL(url);
+
   return `${u.origin}${u.pathname}`;
 };
 
@@ -59,8 +67,8 @@ export const authKey = (url: string) => {
  * starts a sign-in: a connection that needs one fails with an UnauthorizedError instead.
  */
 export class OAuthProvider implements OAuthClientProvider {
-  private verifier = "";
-  readonly stateValue = randomBytes(16).toString("hex");
+  private verifier = '';
+  readonly stateValue = randomBytes(16).toString('hex');
 
   constructor(
     private readonly store: AuthStore,
@@ -75,11 +83,11 @@ export class OAuthProvider implements OAuthClientProvider {
 
   get clientMetadata(): OAuthClientMetadata {
     return {
-      client_name: "Rokura",
+      client_name: 'Rokura',
       redirect_uris: [this.redirect],
-      grant_types: ["authorization_code", "refresh_token"],
-      response_types: ["code"],
-      token_endpoint_auth_method: "none",
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
     };
   }
 
@@ -89,11 +97,12 @@ export class OAuthProvider implements OAuthClientProvider {
 
   clientInformation(): OAuthClientInformationMixed | undefined {
     const saved = this.load();
+
     return saved.redirectUrl === this.redirect ? saved.client : undefined;
   }
 
   saveClientInformation(client: OAuthClientInformationMixed): void {
-    this.save({ ...this.load(), client, redirectUrl: this.redirect });
+    this.save({...this.load(), client, redirectUrl: this.redirect});
   }
 
   tokens(): OAuthTokens | undefined {
@@ -101,7 +110,7 @@ export class OAuthProvider implements OAuthClientProvider {
   }
 
   saveTokens(tokens: OAuthTokens): void {
-    this.save({ ...this.load(), tokens });
+    this.save({...this.load(), tokens});
   }
 
   redirectToAuthorization(url: URL): void {
@@ -116,17 +125,19 @@ export class OAuthProvider implements OAuthClientProvider {
     return this.verifier;
   }
 
-  invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery"): void {
+  invalidateCredentials(
+    scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery',
+  ): void {
     const saved = this.load();
-    if (scope === "all") this.store.set(this.key, null);
-    if (scope === "client") this.save({ tokens: saved.tokens });
-    if (scope === "tokens") this.save({ ...saved, tokens: undefined });
-    if (scope === "verifier") this.verifier = "";
+    if (scope === 'all') this.store.set(this.key, null);
+    if (scope === 'client') this.save({tokens: saved.tokens});
+    if (scope === 'tokens') this.save({...saved, tokens: undefined});
+    if (scope === 'verifier') this.verifier = '';
   }
 
   private load(): Saved {
     try {
-      return JSON.parse(this.store.get(this.key) ?? "{}");
+      return JSON.parse(this.store.get(this.key) ?? '{}');
     } catch {
       return {};
     }
@@ -138,9 +149,12 @@ export class OAuthProvider implements OAuthClientProvider {
 }
 
 /** The redirect URI registered with servers: a page on this computer that receives the sign-in result. */
-export function savedRedirect(store: AuthStore, key: string): string | undefined {
+export function savedRedirect(
+  store: AuthStore,
+  key: string,
+): string | undefined {
   try {
-    return (JSON.parse(store.get(key) ?? "{}") as Saved).redirectUrl;
+    return (JSON.parse(store.get(key) ?? '{}') as Saved).redirectUrl;
   } catch {
     return undefined;
   }
@@ -148,7 +162,9 @@ export function savedRedirect(store: AuthStore, key: string): string | undefined
 
 export const isSignedIn = (store: AuthStore, key: string) => {
   try {
-    return Boolean((JSON.parse(store.get(key) ?? "{}") as Saved).tokens?.access_token);
+    return Boolean(
+      (JSON.parse(store.get(key) ?? '{}') as Saved).tokens?.access_token,
+    );
   } catch {
     return false;
   }
@@ -156,20 +172,24 @@ export const isSignedIn = (store: AuthStore, key: string) => {
 
 /** Prefer one port so registrations stay valid across sign-ins; any free one works too. */
 const PREFERRED_PORT = 33418;
-const CALLBACK_PATH = "/oauth/callback";
+const CALLBACK_PATH = '/oauth/callback';
 
 /** A local web page the browser returns to after sign-in, carrying the authorization code. */
 export class OAuthCallbackServer {
   private server?: Server;
   private starting?: Promise<string>;
-  private readonly waiting = new Map<string, { resolve: (code: string) => void; reject: (err: Error) => void }>();
+  private readonly waiting = new Map<
+    string,
+    {resolve: (code: string) => void; reject: (err: Error) => void}
+  >();
 
   /** The redirect URL, starting the server if it isn't running. */
   url(): Promise<string> {
-    this.starting ??= this.listen().catch((err) => {
+    this.starting ??= this.listen().catch(err => {
       this.starting = undefined;
       throw err;
     });
+
     return this.starting;
   }
 
@@ -178,14 +198,15 @@ export class OAuthCallbackServer {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.finish(state);
-        reject(new Error("Sign-in timed out. Try again."));
+        reject(new Error('Sign-in timed out. Try again.'));
       }, timeoutMs);
+
       this.waiting.set(state, {
-        resolve: (code) => {
+        resolve: code => {
           clearTimeout(timer);
           resolve(code);
         },
-        reject: (err) => {
+        reject: err => {
           clearTimeout(timer);
           reject(err);
         },
@@ -194,7 +215,8 @@ export class OAuthCallbackServer {
   }
 
   close(): void {
-    for (const w of this.waiting.values()) w.reject(new Error("Sign-in cancelled."));
+    for (const w of this.waiting.values())
+      w.reject(new Error('Sign-in cancelled.'));
     this.waiting.clear();
     this.server?.close();
     this.server?.closeIdleConnections();
@@ -209,33 +231,63 @@ export class OAuthCallbackServer {
 
   private async listen(): Promise<string> {
     const server = createServer((req, res) => {
-      const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      const state = url.searchParams.get("state") ?? "";
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const state = url.searchParams.get('state') ?? '';
       const pending = this.waiting.get(state);
+
       if (url.pathname !== CALLBACK_PATH || !pending) {
-        res.writeHead(404, { "content-type": "text/plain", connection: "close" }).end("Not found.");
+        res
+          .writeHead(404, {'content-type': 'text/plain', connection: 'close'})
+          .end('Not found.');
+
         return;
       }
-      const code = url.searchParams.get("code");
-      const error = url.searchParams.get("error_description") ?? url.searchParams.get("error");
+
+      const code = url.searchParams.get('code');
+      const error =
+        url.searchParams.get('error_description') ??
+        url.searchParams.get('error');
+
       res
-        .writeHead(200, { "content-type": "text/html; charset=utf-8", connection: "close" })
-        .end(page(code ? "Signed in. You can close this tab and go back to Rokura." : "Sign-in didn't finish."));
+        .writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          connection: 'close',
+        })
+        .end(
+          page(
+            code
+              ? 'Signed in. You can close this tab and go back to Rokura.'
+              : "Sign-in didn't finish.",
+          ),
+        );
+
       this.finish(state);
       if (code) pending.resolve(code);
-      else pending.reject(new Error(error ? `Sign-in failed: ${error}` : "Sign-in was cancelled."));
+      else
+        pending.reject(
+          new Error(
+            error ? `Sign-in failed: ${error}` : 'Sign-in was cancelled.',
+          ),
+        );
     });
+
     const port = await new Promise<number>((resolve, reject) => {
       const tryListen = (p: number) => {
-        server.once("error", (err: NodeJS.ErrnoException) => {
-          if (err.code === "EADDRINUSE" && p !== 0) tryListen(0);
+        server.once('error', (err: NodeJS.ErrnoException) => {
+          if (err.code === 'EADDRINUSE' && p !== 0) tryListen(0);
           else reject(err);
         });
-        server.listen(p, "127.0.0.1", () => resolve((server.address() as { port: number }).port));
+
+        server.listen(p, '127.0.0.1', () =>
+          resolve((server.address() as {port: number}).port),
+        );
       };
+
       tryListen(PREFERRED_PORT);
     });
+
     this.server = server;
+
     return `http://127.0.0.1:${port}${CALLBACK_PATH}`;
   }
 }

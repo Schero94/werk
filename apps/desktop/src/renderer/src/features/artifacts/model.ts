@@ -1,6 +1,11 @@
-import { ARTIFACT_TOOLS, type ArtifactKind, artifactKind } from "@shared/artifacts";
-import { type PreviewPage, previewPages } from "@shared/preview";
-import type { Item } from "@/features/transcript/transcript-reducer";
+import {
+  ARTIFACT_TOOLS,
+  type ArtifactKind,
+  artifactKind,
+} from '@shared/artifacts';
+import {type PreviewPage, previewPages} from '@shared/preview';
+
+import type {Item} from '@/features/transcript/transcript-reducer';
 
 /** One call of show_preview or show_canvas: a version of its artifact. */
 export interface ArtifactVersion {
@@ -30,10 +35,16 @@ export const latest = (a: Artifact): ArtifactVersion => a.versions.at(-1)!;
 export function collectArtifacts(items: Item[]): Artifacts {
   const byGroup = new Map<string, Artifact>();
   const groupOf = new Map<string, string>();
+
   for (const item of items) {
-    if (item.kind !== "tool" || item.status !== "ok" || !ARTIFACT_TOOLS.has(item.tool)) continue;
-    const { title, group, pages } = previewPages(item.input);
-    const artifact = byGroup.get(group) ?? { group, versions: [] };
+    if (
+      item.kind !== 'tool' ||
+      item.status !== 'ok' ||
+      !ARTIFACT_TOOLS.has(item.tool)
+    )
+      continue;
+    const {title, group, pages} = previewPages(item.input);
+    const artifact = byGroup.get(group) ?? {group, versions: []};
     artifact.versions.push({
       callId: item.id,
       n: artifact.versions.length + 1,
@@ -41,10 +52,12 @@ export function collectArtifacts(items: Item[]): Artifacts {
       kind: artifactKind(item.tool)!,
       pages,
     });
+
     byGroup.set(group, artifact);
     groupOf.set(item.id, group);
   }
-  return { byGroup, groupOf };
+
+  return {byGroup, groupOf};
 }
 
 /** Where an artifact is opened at: a version, or null to follow the newest as new ones arrive, and a page of it. */
@@ -59,15 +72,15 @@ export interface ArtifactAt {
  * the main process, these belong to one thread and live in the renderer: they're views of its transcript.
  */
 export interface ArtifactTab extends ArtifactAt {
-  kind: "artifact";
+  kind: 'artifact';
   id: string;
 }
 
-const PREFIX = "artifact:";
+const PREFIX = 'artifact:';
 export const artifactTabId = (group: string): string => PREFIX + group;
 export const isArtifactTabId = (id: string): boolean => id.startsWith(PREFIX);
 
 /** The version a tab shows: its pinned one, or the newest. */
 export function versionAt(a: Artifact, n: number | null): ArtifactVersion {
-  return (n !== null && a.versions.find((v) => v.n === n)) || latest(a);
+  return (n !== null && a.versions.find(v => v.n === n)) || latest(a);
 }

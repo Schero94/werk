@@ -1,9 +1,16 @@
-import { generateText, type ModelMessage } from "ai";
-import { wellFormed } from "../../context/text.ts";
-import { ROLE } from "../constants.ts";
-import { OBSERVER_SYSTEM, observerPrompt, parseOutput, REFLECTOR_SYSTEM, reflectorPrompt } from "./prompts.ts";
-import { formatTranscript } from "./transcript.ts";
-import type { Memory, MemoryModel, MemoryUsage } from "./types.ts";
+import {generateText, type ModelMessage} from 'ai';
+
+import {wellFormed} from '../../context/text.ts';
+import {ROLE} from '../constants.ts';
+import {
+  OBSERVER_SYSTEM,
+  observerPrompt,
+  parseOutput,
+  REFLECTOR_SYSTEM,
+  reflectorPrompt,
+} from './prompts.ts';
+import {formatTranscript} from './transcript.ts';
+import type {Memory, MemoryModel, MemoryUsage} from './types.ts';
 
 /** Share of the memory model's window one request may fill, leaving room for the instructions and the reply. */
 const REQUEST_SHARE = 0.6;
@@ -37,47 +44,85 @@ export interface ObserveResult extends Memory {
  * in batches, each on top of the log the one before left.
  */
 export async function observe(input: ObserveInput): Promise<ObserveResult> {
-  const { messages, reflectAboveTokens } = input;
+  const {messages, reflectAboveTokens} = input;
   const budget = input.memory.contextWindow
     ? Math.floor(input.memory.contextWindow * REQUEST_SHARE)
     : Number.POSITIVE_INFINITY;
-  const usage: MemoryUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+
+  const usage: MemoryUsage = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  };
+
   const ask = async (system: string, prompt: string): Promise<Memory> => {
     const result = await generateText({
       model: input.memory.model,
       providerOptions: input.memory.providerOptions,
       system,
       // The transcript quotes tool output, which may hold a string cut mid-character; one would fail the request.
-      messages: [{ role: ROLE.user, content: wellFormed(prompt) }],
+      messages: [{role: ROLE.user, content: wellFormed(prompt)}],
       temperature: 0.3,
       abortSignal: input.signal,
     });
-    const { inputTokens = 0, outputTokens = 0, inputTokenDetails, outputTokenDetails } = result.totalUsage;
+
+    const {
+      inputTokens = 0,
+      outputTokens = 0,
+      inputTokenDetails,
+      outputTokenDetails,
+    } = result.totalUsage;
+
     usage.inputTokens += inputTokens;
     usage.outputTokens += outputTokens;
     usage.cacheReadTokens += inputTokenDetails?.cacheReadTokens ?? 0;
     usage.cacheWriteTokens += inputTokenDetails?.cacheWriteTokens ?? 0;
-    return { ...parseOutput(result.text), tokens: textTokens(result.text, outputTokens, outputTokenDetails) };
+
+    return {
+      ...parseOutput(result.text),
+      tokens: textTokens(result.text, outputTokens, outputTokenDetails),
+    };
   };
 
   let memory = input.previous;
   let count = 0;
   let batches = 0;
-  while (count < messages.length && batches < (input.maxBatches ?? Number.POSITIVE_INFINITY)) {
+
+  while (
+    count < messages.length &&
+    batches < (input.maxBatches ?? Number.POSITIVE_INFINITY)
+  ) {
     const room = budget - (memory?.tokens ?? 0);
     const end = batchEnd(messages, count, room);
-    const observed = await ask(OBSERVER_SYSTEM, observerPrompt(memory, messages.slice(count, end)));
-    if (!observed.observations) throw new Error("The Observer wrote no observations");
+    const observed = await ask(
+      OBSERVER_SYSTEM,
+      observerPrompt(memory, messages.slice(count, end)),
+    );
+
+    if (!observed.observations)
+      throw new Error('The Observer wrote no observations');
     memory = append(memory, observed);
     count = end;
     batches++;
   }
-  if (!memory) throw new Error("The Observer had nothing to observe");
+
+  if (!memory) throw new Error('The Observer had nothing to observe');
+
   if (reflectAboveTokens === undefined || memory.tokens <= reflectAboveTokens) {
-    return { ...memory, count, reflected: false, usage };
+    return {...memory, count, reflected: false, usage};
   }
-  const reflected = await reflect(memory, budget, (prompt) => ask(REFLECTOR_SYSTEM, prompt));
-  return { ...(reflected ?? memory), count, reflected: Boolean(reflected), usage };
+
+  const reflected = await reflect(memory, budget, prompt =>
+    ask(REFLECTOR_SYSTEM, prompt),
+  );
+
+  return {
+    ...(reflected ?? memory),
+    count,
+    reflected: Boolean(reflected),
+    usage,
+  };
 }
 
 /**
@@ -92,40 +137,62 @@ async function reflect(
   const blocks = memory.observations.split(/\n{2,}/);
   const perChar = memory.tokens / Math.max(1, memory.observations.length);
   let head = blocks.length;
+
   if (memory.tokens > budget) {
     let size = 0;
     head = 0;
-    while (head < blocks.length && size + blocks[head]!.length * perChar <= budget)
+    while (
+      head < blocks.length &&
+      size + blocks[head]!.length * perChar <= budget
+    )
       size += blocks[head++]!.length * perChar;
     if (head === 0) return undefined;
   }
-  const old = blocks.slice(0, head).join("\n\n");
-  const rest = blocks.slice(head).join("\n\n");
+
+  const old = blocks.slice(0, head).join('\n\n');
+  const rest = blocks.slice(head).join('\n\n');
   const oldTokens = Math.round(old.length * perChar);
-  const reflection = await ask(reflectorPrompt({ ...memory, observations: old, tokens: oldTokens }));
-  if (!reflection.observations || reflection.tokens >= oldTokens) return undefined;
-  const observations = rest ? `${reflection.observations}\n\n${rest}` : reflection.observations;
+  const reflection = await ask(
+    reflectorPrompt({...memory, observations: old, tokens: oldTokens}),
+  );
+
+  if (!reflection.observations || reflection.tokens >= oldTokens)
+    return undefined;
+  const observations = rest
+    ? `${reflection.observations}\n\n${rest}`
+    : reflection.observations;
+
   const tokens = reflection.tokens + (memory.tokens - oldTokens);
-  return withHints({ ...reflection, observations, tokens }, memory);
+
+  return withHints({...reflection, observations, tokens}, memory);
 }
 
 /**
  * Where a batch starting at `start` ends: as many messages as fit `room` tokens, at least one turn's step. Batches end
  * where a resume could start, after tool results or before a user message, so a tool call stays with its result.
  */
-function batchEnd(messages: readonly ModelMessage[], start: number, room: number): number {
+function batchEnd(
+  messages: readonly ModelMessage[],
+  start: number,
+  room: number,
+): number {
   if (!Number.isFinite(room)) return messages.length;
   let size = 0;
   let end = start;
   let cut = -1;
+
   while (end < messages.length) {
     size += estimate(formatTranscript([messages[end]!]).length);
     end++;
     const boundary =
-      end === messages.length || messages[end - 1]!.role === ROLE.tool || messages[end]!.role === ROLE.user;
+      end === messages.length ||
+      messages[end - 1]!.role === ROLE.tool ||
+      messages[end]!.role === ROLE.user;
+
     if (size > room && cut > start) return cut;
     if (boundary) cut = end;
   }
+
   return messages.length;
 }
 
@@ -139,27 +206,37 @@ const estimate = (chars: number) => Math.ceil(chars / 3.5);
 function textTokens(
   text: string,
   outputTokens: number,
-  details: { textTokens?: number; reasoningTokens?: number } | undefined,
+  details: {textTokens?: number; reasoningTokens?: number} | undefined,
 ): number {
   if (details?.textTokens !== undefined) return details.textTokens;
-  if (details?.reasoningTokens !== undefined) return Math.max(0, outputTokens - details.reasoningTokens);
-  return outputTokens > 0 ? Math.min(outputTokens, estimate(text.length)) : estimate(text.length);
+  if (details?.reasoningTokens !== undefined)
+    return Math.max(0, outputTokens - details.reasoningTokens);
+
+  return outputTokens > 0
+    ? Math.min(outputTokens, estimate(text.length))
+    : estimate(text.length);
 }
 
 /** The new observations after the old ones; the newest hints, or the previous ones where there are none. */
 function append(previous: Memory | undefined, observed: Memory): Memory {
   if (!previous) return observed;
   const observations = `${previous.observations}\n\n${observed.observations}`;
-  return withHints({ ...observed, observations, tokens: previous.tokens + observed.tokens }, previous);
+
+  return withHints(
+    {...observed, observations, tokens: previous.tokens + observed.tokens},
+    previous,
+  );
 }
 
 function withHints(memory: Memory, fallback: Memory): Memory {
   const currentTask = memory.currentTask ?? fallback.currentTask;
-  const suggestedResponse = memory.suggestedResponse ?? fallback.suggestedResponse;
+  const suggestedResponse =
+    memory.suggestedResponse ?? fallback.suggestedResponse;
+
   return {
     observations: memory.observations,
     tokens: memory.tokens,
-    ...(currentTask && { currentTask }),
-    ...(suggestedResponse && { suggestedResponse }),
+    ...(currentTask && {currentTask}),
+    ...(suggestedResponse && {suggestedResponse}),
   };
 }

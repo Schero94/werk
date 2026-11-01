@@ -1,160 +1,228 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-import { type McpCatalogEntry, McpServerConfig, mcpSecretRefs } from "@rokura/protocol";
-import { CURATED, McpCatalogSource, McpRegistry, registryEntry, searchCurated } from "../src/catalog.ts";
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
 
-test("every curated entry is a valid catalog entry whose secrets are the ones its config uses", () => {
+import {
+  type McpCatalogEntry,
+  McpServerConfig,
+  mcpSecretRefs,
+} from '@rokura/protocol';
+
+import {
+  CURATED,
+  McpCatalogSource,
+  McpRegistry,
+  registryEntry,
+  searchCurated,
+} from '../src/catalog.ts';
+
+test('every curated entry is a valid catalog entry whose secrets are the ones its config uses', () => {
   const source = new McpCatalogSource();
+
   for (const c of CURATED) {
     const entry = source.entry(c.id)!;
     assert.equal(McpServerConfig.safeParse(entry.config).success, true, c.id);
     assert.deepEqual(
-      entry.secrets.map((s) => s.name),
+      entry.secrets.map(s => s.name),
       mcpSecretRefs(entry.config),
       c.id,
     );
-    assert.equal(entry.source, "curated");
-    assert.equal(entry.auth === "secret", entry.secrets.length > 0, c.id);
+
+    assert.equal(entry.source, 'curated');
+    assert.equal(entry.auth === 'secret', entry.secrets.length > 0, c.id);
     // Signing in happens without headers; the button appears when the server answers 401.
-    if (entry.auth === "oauth") assert.ok(entry.config.url && !entry.config.headers, c.id);
-    assert.ok(entry.homepage?.startsWith("https://"), c.id);
+    if (entry.auth === 'oauth')
+      assert.ok(entry.config.url && !entry.config.headers, c.id);
+    assert.ok(entry.homepage?.startsWith('https://'), c.id);
   }
-  assert.equal(new Set(CURATED.map((c) => c.id)).size, CURATED.length);
-  assert.equal(new Set(CURATED.map((c) => c.server)).size, CURATED.length);
+
+  assert.equal(new Set(CURATED.map(c => c.id)).size, CURATED.length);
+  assert.equal(new Set(CURATED.map(c => c.server)).size, CURATED.length);
 });
 
-test("curated search ranks names over tags over descriptions, and needs every word", () => {
-  assert.equal(searchCurated("github")[0]?.id, "github");
-  assert.equal(searchCurated("jira")[0]?.id, "atlassian");
+test('curated search ranks names over tags over descriptions, and needs every word', () => {
+  assert.equal(searchCurated('github')[0]?.id, 'github');
+  assert.equal(searchCurated('jira')[0]?.id, 'atlassian');
   assert.deepEqual(
-    searchCurated("postgres").map((e) => e.id),
-    ["supabase", "neon"],
+    searchCurated('postgres').map(e => e.id),
+    ['supabase', 'neon'],
   );
+
   assert.deepEqual(
-    searchCurated("browser")
-      .map((e) => e.id)
+    searchCurated('browser')
+      .map(e => e.id)
       .sort(),
-    ["chrome-devtools", "playwright"],
+    ['chrome-devtools', 'playwright'],
   );
-  assert.deepEqual(searchCurated("browser chrome")[0]?.id, "chrome-devtools");
-  assert.deepEqual(searchCurated("no such thing"), []);
-  assert.equal(searchCurated("").length, CURATED.length);
+
+  assert.deepEqual(searchCurated('browser chrome')[0]?.id, 'chrome-devtools');
+  assert.deepEqual(searchCurated('no such thing'), []);
+  assert.equal(searchCurated('').length, CURATED.length);
 });
 
-const item = (server: object, status = "active") => ({
-  server: { $schema: "x", version: "1.0.0", ...server },
-  _meta: { "io.modelcontextprotocol.registry/official": { status } },
+const item = (server: object, status = 'active') => ({
+  server: {$schema: 'x', version: '1.0.0', ...server},
+  _meta: {'io.modelcontextprotocol.registry/official': {status}},
 });
 
 test("registry servers map to configs with ${NAME} secrets for what's required", () => {
   const remote = registryEntry(
     item({
-      name: "com.acme/weather",
-      title: "Acme Weather",
-      description: "Forecasts.\nMore lines.",
-      websiteUrl: "https://acme.com",
+      name: 'com.acme/weather',
+      title: 'Acme Weather',
+      description: 'Forecasts.\nMore lines.',
+      websiteUrl: 'https://acme.com',
       remotes: [
-        { type: "sse", url: "https://acme.com/sse" },
+        {type: 'sse', url: 'https://acme.com/sse'},
         {
-          type: "streamable-http",
-          url: "https://acme.com/mcp",
+          type: 'streamable-http',
+          url: 'https://acme.com/mcp',
           headers: [
-            { name: "Authorization", description: "Acme API key", isRequired: true, isSecret: true },
-            { name: "X-Workspace", value: "{workspace_id}", description: "Your workspace" },
-            { name: "X-Optional", description: "Not needed" },
+            {
+              name: 'Authorization',
+              description: 'Acme API key',
+              isRequired: true,
+              isSecret: true,
+            },
+            {
+              name: 'X-Workspace',
+              value: '{workspace_id}',
+              description: 'Your workspace',
+            },
+            {name: 'X-Optional', description: 'Not needed'},
           ],
         },
       ],
     }),
   );
+
   assert.deepEqual(remote, {
-    id: "registry:com.acme/weather",
-    server: "weather",
-    name: "Acme Weather",
-    description: "Forecasts.",
-    homepage: "https://acme.com",
-    source: "registry",
-    auth: "secret",
+    id: 'registry:com.acme/weather',
+    server: 'weather',
+    name: 'Acme Weather',
+    description: 'Forecasts.',
+    homepage: 'https://acme.com',
+    source: 'registry',
+    auth: 'secret',
     secrets: [
-      { name: "WEATHER_TOKEN", label: "Acme API key" },
-      { name: "WORKSPACE_ID", label: "Your workspace" },
+      {name: 'WEATHER_TOKEN', label: 'Acme API key'},
+      {name: 'WORKSPACE_ID', label: 'Your workspace'},
     ],
     config: {
-      url: "https://acme.com/mcp",
-      headers: { Authorization: "Bearer ${WEATHER_TOKEN}", "X-Workspace": "${WORKSPACE_ID}" },
+      url: 'https://acme.com/mcp',
+      headers: {
+        Authorization: 'Bearer ${WEATHER_TOKEN}',
+        'X-Workspace': '${WORKSPACE_ID}',
+      },
     },
   } satisfies McpCatalogEntry);
 
   const npm = registryEntry(
     item({
-      name: "io.github.someone/files-mcp",
-      repository: { url: "https://github.com/someone/files-mcp", source: "github" },
+      name: 'io.github.someone/files-mcp',
+      repository: {
+        url: 'https://github.com/someone/files-mcp',
+        source: 'github',
+      },
       // A remote that needs a URL variable can't be added as it is, so the package is used.
-      remotes: [{ type: "streamable-http", url: "https://{tenant}.files.dev/mcp" }],
+      remotes: [
+        {type: 'streamable-http', url: 'https://{tenant}.files.dev/mcp'},
+      ],
       packages: [
         {
-          registryType: "npm",
-          identifier: "@someone/files-mcp",
-          version: "2.1.0",
-          transport: { type: "stdio" },
+          registryType: 'npm',
+          identifier: '@someone/files-mcp',
+          version: '2.1.0',
+          transport: {type: 'stdio'},
           environmentVariables: [
-            { name: "FILES_TOKEN", description: "Token from files.dev", isRequired: true, isSecret: true },
-            { name: "FILES_REGION", isRequired: true, default: "eu" },
-            { name: "FILES_DEBUG", default: "false" },
+            {
+              name: 'FILES_TOKEN',
+              description: 'Token from files.dev',
+              isRequired: true,
+              isSecret: true,
+            },
+            {name: 'FILES_REGION', isRequired: true, default: 'eu'},
+            {name: 'FILES_DEBUG', default: 'false'},
           ],
         },
       ],
     }),
   );
+
   assert.deepEqual(npm?.config, {
-    command: "npx",
-    args: ["-y", "@someone/files-mcp@2.1.0"],
-    env: { FILES_TOKEN: "${FILES_TOKEN}", FILES_REGION: "eu" },
+    command: 'npx',
+    args: ['-y', '@someone/files-mcp@2.1.0'],
+    env: {FILES_TOKEN: '${FILES_TOKEN}', FILES_REGION: 'eu'},
   });
-  assert.deepEqual(npm?.secrets, [{ name: "FILES_TOKEN", label: "Token from files.dev" }]);
-  assert.equal(npm?.homepage, "https://github.com/someone/files-mcp");
+
+  assert.deepEqual(npm?.secrets, [
+    {name: 'FILES_TOKEN', label: 'Token from files.dev'},
+  ]);
+
+  assert.equal(npm?.homepage, 'https://github.com/someone/files-mcp');
 
   const pypi = registryEntry(
-    item({ name: "io.github.x/py", packages: [{ registryType: "pypi", identifier: "py-mcp", version: "0.3" }] }),
+    item({
+      name: 'io.github.x/py',
+      packages: [{registryType: 'pypi', identifier: 'py-mcp', version: '0.3'}],
+    }),
   );
-  assert.deepEqual(pypi?.config, { command: "uvx", args: ["py-mcp==0.3"] });
-  assert.equal(pypi?.auth, "none");
+
+  assert.deepEqual(pypi?.config, {command: 'uvx', args: ['py-mcp==0.3']});
+  assert.equal(pypi?.auth, 'none');
 
   assert.equal(
-    registryEntry(item({ name: "a/b", remotes: [{ type: "sse", url: "https://b.dev/sse" }] }, "deleted")),
+    registryEntry(
+      item(
+        {name: 'a/b', remotes: [{type: 'sse', url: 'https://b.dev/sse'}]},
+        'deleted',
+      ),
+    ),
     undefined,
   );
-  assert.equal(registryEntry(item({ name: "a/nothing" })), undefined);
-  assert.equal(registryEntry({ nonsense: true }), undefined);
+
+  assert.equal(registryEntry(item({name: 'a/nothing'})), undefined);
+  assert.equal(registryEntry({nonsense: true}), undefined);
 });
 
-test("the registry client asks for the latest versions matching the query", async () => {
+test('the registry client asks for the latest versions matching the query', async () => {
   const urls: string[] = [];
   const registry = new McpRegistry({
-    url: "https://registry.test",
+    url: 'https://registry.test',
     fetch: (async (url: URL) => {
       urls.push(String(url));
+
       return Response.json({
         servers: [
-          item({ name: "com.acme/weather", remotes: [{ type: "streamable-http", url: "https://acme.com/mcp" }] }),
+          item({
+            name: 'com.acme/weather',
+            remotes: [{type: 'streamable-http', url: 'https://acme.com/mcp'}],
+          }),
         ],
       });
     }) as typeof fetch,
   });
-  const found = await registry.search("weather");
-  assert.deepEqual(urls, ["https://registry.test/v0/servers?search=weather&version=latest&limit=30"]);
-  assert.equal(found[0]?.id, "registry:com.acme/weather");
 
-  const down = new McpRegistry({ fetch: (async () => new Response("", { status: 503 })) as typeof fetch });
-  await assert.rejects(down.search("x"), /503/);
+  const found = await registry.search('weather');
+  assert.deepEqual(urls, [
+    'https://registry.test/v0/servers?search=weather&version=latest&limit=30',
+  ]);
+
+  assert.equal(found[0]?.id, 'registry:com.acme/weather');
+
+  const down = new McpRegistry({
+    fetch: (async () => new Response('', {status: 503})) as typeof fetch,
+  });
+
+  await assert.rejects(down.search('x'), /503/);
 });
 
 function stubRegistry(results: McpCatalogEntry[] | Error) {
   const calls: string[] = [];
   let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
+  const gate = new Promise<void>(resolve => {
     release = resolve;
   });
+
   return {
     calls,
     release,
@@ -163,6 +231,7 @@ function stubRegistry(results: McpCatalogEntry[] | Error) {
         calls.push(query);
         await gate;
         if (results instanceof Error) throw results;
+
         return results;
       },
     },
@@ -170,53 +239,73 @@ function stubRegistry(results: McpCatalogEntry[] | Error) {
 }
 
 const weather = registryEntry(
-  item({ name: "com.acme/weather", remotes: [{ type: "streamable-http", url: "https://acme.com/mcp" }] }),
-)!;
-const linearCopy = registryEntry(
-  item({ name: "app.linear/linear", remotes: [{ type: "streamable-http", url: "https://mcp.linear.app/mcp/" }] }),
+  item({
+    name: 'com.acme/weather',
+    remotes: [{type: 'streamable-http', url: 'https://acme.com/mcp'}],
+  }),
 )!;
 
-test("reads return at once and pick up registry results later, without duplicating curated servers", async () => {
+const linearCopy = registryEntry(
+  item({
+    name: 'app.linear/linear',
+    remotes: [{type: 'streamable-http', url: 'https://mcp.linear.app/mcp/'}],
+  }),
+)!;
+
+test('reads return at once and pick up registry results later, without duplicating curated servers', async () => {
   let changes = 0;
   const stub = stubRegistry([weather, linearCopy]);
-  const source = new McpCatalogSource({ registry: stub.registry, onChange: () => changes++ });
+  const source = new McpCatalogSource({
+    registry: stub.registry,
+    onChange: () => changes++,
+  });
 
-  assert.deepEqual(source.list({ query: "linear" }), { entries: [source.entry("linear")], registry: "searching" });
+  assert.deepEqual(source.list({query: 'linear'}), {
+    entries: [source.entry('linear')],
+    registry: 'searching',
+  });
+
   assert.equal(source.entry(weather.id), undefined);
   stub.release();
-  const done = await source.search("linear", 1000);
-  assert.equal(done.registry, "done");
+  const done = await source.search('linear', 1000);
+  assert.equal(done.registry, 'done');
   assert.deepEqual(
-    done.entries.map((e) => e.id),
-    ["linear", "registry:com.acme/weather"],
+    done.entries.map(e => e.id),
+    ['linear', 'registry:com.acme/weather'],
   );
+
   assert.equal(changes, 1);
   assert.deepEqual(source.entry(weather.id), weather);
 
   // Cached: no second request, and short queries never reach the registry.
-  source.list({ query: "LINEAR " });
-  source.list({ query: "l" });
-  assert.deepEqual(stub.calls, ["linear"]);
-  assert.equal(source.list({}).registry, "off");
+  source.list({query: 'LINEAR '});
+  source.list({query: 'l'});
+  assert.deepEqual(stub.calls, ['linear']);
+  assert.equal(source.list({}).registry, 'off');
 });
 
-test("when the registry fails or is slow, the curated entries are still there", async () => {
-  const failing = stubRegistry(new Error("offline"));
+test('when the registry fails or is slow, the curated entries are still there', async () => {
+  const failing = stubRegistry(new Error('offline'));
   failing.release();
-  const source = new McpCatalogSource({ registry: failing.registry });
-  const result = await source.search("notion", 1000);
-  assert.equal(result.registry, "unavailable");
+  const source = new McpCatalogSource({registry: failing.registry});
+  const result = await source.search('notion', 1000);
+  assert.equal(result.registry, 'unavailable');
   assert.deepEqual(
-    result.entries.map((e) => e.id),
-    ["notion"],
+    result.entries.map(e => e.id),
+    ['notion'],
   );
 
   const slow = stubRegistry([weather]);
-  const waiting = await new McpCatalogSource({ registry: slow.registry }).search("notion", 10);
-  assert.equal(waiting.registry, "searching");
-  assert.deepEqual(
-    waiting.entries.map((e) => e.id),
-    ["notion"],
+  const waiting = await new McpCatalogSource({registry: slow.registry}).search(
+    'notion',
+    10,
   );
+
+  assert.equal(waiting.registry, 'searching');
+  assert.deepEqual(
+    waiting.entries.map(e => e.id),
+    ['notion'],
+  );
+
   slow.release();
 });

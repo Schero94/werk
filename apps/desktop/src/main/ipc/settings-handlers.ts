@@ -1,24 +1,30 @@
-import { listProviders, minimalReasoning, resolveModel, testModelConnection } from "@rokura/core";
-import type { SettingsRequest } from "@rokura/protocol";
-import type { AppContext } from "../app-context";
-import { PRESET_PROVIDERS } from "../stores/settings-store";
-import type { Handlers } from "./register";
+import {
+  listProviders,
+  minimalReasoning,
+  resolveModel,
+  testModelConnection,
+} from '@rokura/core';
+import type {SettingsRequest} from '@rokura/protocol';
+
+import type {AppContext} from '../app-context';
+import {PRESET_PROVIDERS} from '../stores/settings-store';
+import type {Handlers} from './register';
 
 type SettingsHandlers = Pick<
   Handlers,
-  | "getSettings"
-  | "updateSettings"
-  | "getCatalog"
-  | "getProviders"
-  | "addCredential"
-  | "updateCredential"
-  | "removeCredential"
-  | "testModelKey"
-  | "addModels"
-  | "updateModel"
-  | "removeModel"
-  | "selectModel"
-  | "settings"
+  | 'getSettings'
+  | 'updateSettings'
+  | 'getCatalog'
+  | 'getProviders'
+  | 'addCredential'
+  | 'updateCredential'
+  | 'removeCredential'
+  | 'testModelKey'
+  | 'addModels'
+  | 'updateModel'
+  | 'removeModel'
+  | 'selectModel'
+  | 'settings'
 >;
 
 /**
@@ -26,89 +32,124 @@ type SettingsHandlers = Pick<
  * Sessions it affects pick it up from their next message.
  */
 export function applySettings(ctx: AppContext, req: SettingsRequest): void {
-  const { settings, store, threads } = ctx;
+  const {settings, store, threads} = ctx;
+
   switch (req.type) {
-    case "settings.setPolicy":
-      settings.update({ policy: req.policy });
+    case 'settings.setPolicy':
+      settings.update({policy: req.policy});
       break;
-    case "settings.selectModel":
-      if (!settings.model(req.modelId)) throw new Error("Model not found.");
-      if (req.threadId && !store.thread(req.threadId)) throw new Error("Thread not found.");
-      if (req.effort !== undefined) settings.updateModel(req.modelId, { effort: req.effort });
-      settings.update({ defaultModelId: req.modelId });
-      if (req.threadId) store.updateThread(req.threadId, { modelId: req.modelId });
+    case 'settings.selectModel':
+      if (!settings.model(req.modelId)) throw new Error('Model not found.');
+      if (req.threadId && !store.thread(req.threadId))
+        throw new Error('Thread not found.');
+      if (req.effort !== undefined)
+        settings.updateModel(req.modelId, {effort: req.effort});
+      settings.update({defaultModelId: req.modelId});
+      if (req.threadId)
+        store.updateThread(req.threadId, {modelId: req.modelId});
       break;
-    case "settings.setThreadContext": {
+
+    case 'settings.setThreadContext': {
       const thread = store.thread(req.threadId);
-      if (!thread) throw new Error("Thread not found.");
+      if (!thread) throw new Error('Thread not found.');
       const model = settings.modelFor(thread.modelId);
       // Kept even at the full window, since it then overrides a lower cap set on the model.
-      const limit = req.contextLimit === null || !model ? undefined : Math.min(req.contextLimit, model.contextWindow);
-      store.updateThread(req.threadId, { contextLimit: limit });
+      const limit =
+        req.contextLimit === null || !model
+          ? undefined
+          : Math.min(req.contextLimit, model.contextWindow);
+
+      store.updateThread(req.threadId, {contextLimit: limit});
       break;
     }
-    case "settings.addModels":
+
+    case 'settings.addModels':
       settings.addModels(req.models, ctx.catalog);
       break;
-    case "settings.updateModel":
+    case 'settings.updateModel':
       settings.updateModel(req.modelId, req.update);
       break;
-    case "settings.removeModel":
+    case 'settings.removeModel':
       settings.removeModel(req.modelId);
       break;
-    case "settings.addCredential":
+    case 'settings.addCredential':
       settings.addCredential(req.credential, listProviders(ctx.catalog));
       break;
-    case "settings.updateCredential":
+    case 'settings.updateCredential':
       settings.updateCredential(req.credentialId, req.update);
       break;
-    case "settings.removeCredential":
+    case 'settings.removeCredential':
       settings.removeCredential(req.credentialId);
       break;
   }
+
   // Picking a model only changes the thread's; a new effort applies wherever the model runs.
-  if (req.type === "settings.selectModel" && req.effort === undefined) {
+  if (req.type === 'settings.selectModel' && req.effort === undefined) {
     if (req.threadId) threads.invalidate(req.threadId);
-  } else if (req.type === "settings.setThreadContext") {
+  } else if (req.type === 'settings.setThreadContext') {
     threads.invalidate(req.threadId);
   } else {
     threads.invalidateAll();
   }
+
   ctx.broadcastSession();
   ctx.broadcastSettings();
 }
 
 export function settingsHandlers(ctx: AppContext): SettingsHandlers {
-  const { settings, store } = ctx;
+  const {settings, store} = ctx;
   const publicSettings = () => settings.toPublic(ctx.catalog);
+
   const apply = (req: SettingsRequest) => {
     applySettings(ctx, req);
+
     return publicSettings();
   };
 
   return {
     getSettings() {
       ctx.syncFromDisk();
+
       return publicSettings();
     },
 
     settings: apply,
 
-    updateSettings({ policy, network, defaultModelId, smallModelId, subagentModelId, observerModelId }) {
+    updateSettings({
+      policy,
+      network,
+      defaultModelId,
+      smallModelId,
+      subagentModelId,
+      observerModelId,
+    }) {
       if (
         network !== undefined ||
         smallModelId !== undefined ||
         subagentModelId !== undefined ||
         observerModelId !== undefined
       ) {
-        settings.update({ network, smallModelId, subagentModelId, observerModelId });
+        settings.update({
+          network,
+          smallModelId,
+          subagentModelId,
+          observerModelId,
+        });
+
         // Sessions build their subagent tool and memory, and their models, when they're created.
         ctx.threads.invalidateAll();
         ctx.broadcastSession();
         ctx.broadcastSettings();
       }
-      if (policy !== undefined) applySettings(ctx, { type: "settings.setPolicy", policy });
-      if (defaultModelId !== undefined) applySettings(ctx, { type: "settings.selectModel", modelId: defaultModelId });
+
+      if (policy !== undefined)
+        applySettings(ctx, {type: 'settings.setPolicy', policy});
+      if (defaultModelId !== undefined)
+        applySettings(ctx, {
+          type: 'settings.selectModel',
+          modelId: defaultModelId,
+        });
+
       return publicSettings();
     },
 
@@ -116,23 +157,27 @@ export function settingsHandlers(ctx: AppContext): SettingsHandlers {
     getCatalog() {
       const ids = new Set<string>(PRESET_PROVIDERS);
       for (const c of settings.credentials) ids.add(c.providerId);
-      return [...ids].flatMap((id) => {
+
+      return [...ids].flatMap(id => {
         const p = ctx.catalog[id];
         if (!p) return [];
-        const models = p.models.map(({ id, name, contextWindow, reasoning, cost, releaseDate }) => ({
-          id,
-          name,
-          contextWindow,
-          reasoning,
-          cost,
-          releaseDate,
-        }));
-        return [{ id: p.id, name: p.name, models }];
+        const models = p.models.map(
+          ({id, name, contextWindow, reasoning, cost, releaseDate}) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+          }),
+        );
+
+        return [{id: p.id, name: p.name, models}];
       });
     },
 
     getProviders: () =>
-      listProviders(ctx.catalog).map(({ id, name, adapter, baseURL, env }) => ({
+      listProviders(ctx.catalog).map(({id, name, adapter, baseURL, env}) => ({
         id,
         name,
         adapter,
@@ -140,19 +185,25 @@ export function settingsHandlers(ctx: AppContext): SettingsHandlers {
         envKey: env[0],
       })),
 
-    addCredential: (credential) => apply({ type: "settings.addCredential", credential }),
-    updateCredential: (credentialId, update) => apply({ type: "settings.updateCredential", credentialId, update }),
-    removeCredential: (credentialId) => apply({ type: "settings.removeCredential", credentialId }),
+    addCredential: credential =>
+      apply({type: 'settings.addCredential', credential}),
+    updateCredential: (credentialId, update) =>
+      apply({type: 'settings.updateCredential', credentialId, update}),
+    removeCredential: credentialId =>
+      apply({type: 'settings.removeCredential', credentialId}),
     async testModelKey(modelId, apiKey) {
       settings.refresh();
       const connection = settings.connection(modelId);
-      if (!connection) throw new Error("Model not found.");
-      const config = { ...connection.config };
-      await testModelConnection(resolveModel(minimalReasoning(config), { model: apiKey }, {}));
+      if (!connection) throw new Error('Model not found.');
+      const config = {...connection.config};
+      await testModelConnection(
+        resolveModel(minimalReasoning(config), {model: apiKey}, {}),
+      );
 
       // Don't overwrite a connection changed in Settings (or another window) while the test was running.
       settings.refresh();
       const current = settings.connection(modelId);
+
       if (
         !current ||
         current.config.credentialId !== config.credentialId ||
@@ -161,10 +212,13 @@ export function settingsHandlers(ctx: AppContext): SettingsHandlers {
         current.config.modelId !== config.modelId ||
         current.keys.model !== connection.keys.model
       ) {
-        throw new Error("The model's connection changed during the test. Try again.");
+        throw new Error(
+          "The model's connection changed during the test. Try again.",
+        );
       }
+
       if (config.credentialId) {
-        settings.updateCredential(config.credentialId, { apiKey });
+        settings.updateCredential(config.credentialId, {apiKey});
       } else {
         const credentialId = settings.addCredential(
           {
@@ -176,21 +230,25 @@ export function settingsHandlers(ctx: AppContext): SettingsHandlers {
           },
           listProviders(ctx.catalog),
         );
-        settings.updateModel(modelId, { credentialId });
+
+        settings.updateModel(modelId, {credentialId});
       }
+
       ctx.threads.invalidateAll();
       // No session broadcast: reloading the transcript would remount the card and lose its inline result.
       ctx.broadcastSettings();
+
       return publicSettings();
     },
-    addModels: (models) => apply({ type: "settings.addModels", models }),
-    updateModel: (modelId, update) => apply({ type: "settings.updateModel", modelId, update }),
-    removeModel: (modelId) => apply({ type: "settings.removeModel", modelId }),
-    selectModel: (modelId) =>
+    addModels: models => apply({type: 'settings.addModels', models}),
+    updateModel: (modelId, update) =>
+      apply({type: 'settings.updateModel', modelId, update}),
+    removeModel: modelId => apply({type: 'settings.removeModel', modelId}),
+    selectModel: modelId =>
       apply({
-        type: "settings.selectModel",
+        type: 'settings.selectModel',
         modelId,
-        ...(store.activeThreadId ? { threadId: store.activeThreadId } : {}),
+        ...(store.activeThreadId ? {threadId: store.activeThreadId} : {}),
       }),
   };
 }

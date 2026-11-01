@@ -1,9 +1,17 @@
-import type { LanguageModel, streamText } from "ai";
-import type { ModelInputs } from "../session/attachments.ts";
-import { type AdapterId, type Catalog, defaultEffort, type ReasoningControl } from "./catalog.ts";
-import type { ModelHarness } from "./harness/harness.ts";
+import type {LanguageModel, streamText} from 'ai';
 
-export type ProviderOptions = NonNullable<Parameters<typeof streamText>[0]["providerOptions"]>;
+import type {ModelInputs} from '../session/attachments.ts';
+import {
+  type AdapterId,
+  type Catalog,
+  defaultEffort,
+  type ReasoningControl,
+} from './catalog.ts';
+import type {ModelHarness} from './harness/harness.ts';
+
+export type ProviderOptions = NonNullable<
+  Parameters<typeof streamText>[0]['providerOptions']
+>;
 
 /**
  * A model the user has enabled. It is self-contained: nothing else is needed to call it,
@@ -12,7 +20,7 @@ export type ProviderOptions = NonNullable<Parameters<typeof streamText>[0]["prov
 export interface ModelConfig {
   /** Stable identity, e.g. "anthropic/claude-sonnet-5-5" or "custom/3f2a…". */
   id: string;
-  source: "catalog" | "custom";
+  source: 'catalog' | 'custom';
   /** models.dev provider id, or "custom". */
   providerId: string;
   providerName: string;
@@ -53,19 +61,20 @@ export interface ResolvedModel {
   modelHarness: ModelHarness;
 }
 
-export type KeySource = "model" | "provider" | "env" | "missing";
+export type KeySource = 'model' | 'provider' | 'env' | 'missing';
 
 /** Finds the key for a model: its own override, then its provider's, then the environment. */
 export function findApiKey(
-  config: Pick<ModelConfig, "providerId" | "envKey">,
+  config: Pick<ModelConfig, 'providerId' | 'envKey'>,
   keys: ModelKeys = {},
   env: NodeJS.ProcessEnv = process.env,
-): { key: string; source: Exclude<KeySource, "missing"> } | undefined {
-  if (keys.model) return { key: keys.model, source: "model" };
+): {key: string; source: Exclude<KeySource, 'missing'>} | undefined {
+  if (keys.model) return {key: keys.model, source: 'model'};
   const provider = keys.providers?.[config.providerId];
-  if (provider) return { key: provider, source: "provider" };
+  if (provider) return {key: provider, source: 'provider'};
   const fromEnv = config.envKey ? env[config.envKey] : undefined;
-  if (fromEnv) return { key: fromEnv, source: "env" };
+  if (fromEnv) return {key: fromEnv, source: 'env'};
+
   return undefined;
 }
 
@@ -74,20 +83,28 @@ export function findApiKey(
  * A cap can never raise the window above what the model accepts.
  */
 export function effectiveContextWindow(
-  config: Pick<ModelConfig, "contextWindow" | "contextLimit">,
+  config: Pick<ModelConfig, 'contextWindow' | 'contextLimit'>,
   threadLimit?: number | null,
 ): number {
-  return Math.min(config.contextWindow, threadLimit ?? config.contextLimit ?? Number.POSITIVE_INFINITY);
+  return Math.min(
+    config.contextWindow,
+    threadLimit ?? config.contextLimit ?? Number.POSITIVE_INFINITY,
+  );
 }
 
 /** Builds a config for a catalog model, starting at its lowest reasoning effort. */
-export function configFromCatalog(catalog: Catalog, providerId: string, modelId: string): ModelConfig | undefined {
+export function configFromCatalog(
+  catalog: Catalog,
+  providerId: string,
+  modelId: string,
+): ModelConfig | undefined {
   const provider = catalog[providerId];
-  const model = provider?.models.find((m) => m.id === modelId);
+  const model = provider?.models.find(m => m.id === modelId);
   if (!provider || !model) return undefined;
+
   return {
     id: `${provider.id}/${model.id}`,
-    source: "catalog",
+    source: 'catalog',
     providerId: provider.id,
     providerName: provider.name,
     modelId: model.id,
@@ -109,22 +126,26 @@ export interface CustomModelInput {
   baseURL?: string;
   contextWindow: number;
   /** Reasoning levels the model accepts, lowest first; empty for none. `toggle` for an on/off switch. */
-  reasoning: string[] | "toggle";
+  reasoning: string[] | 'toggle';
 }
 
 /** Builds a config for a model the user described by hand. `id` must be unique among their models. */
-export function configFromCustom(id: string, input: CustomModelInput): ModelConfig {
+export function configFromCustom(
+  id: string,
+  input: CustomModelInput,
+): ModelConfig {
   const reasoning: ReasoningControl | null =
-    input.reasoning === "toggle"
-      ? { via: "toggle", levels: ["off", "on"] }
+    input.reasoning === 'toggle'
+      ? {via: 'toggle', levels: ['off', 'on']}
       : input.reasoning.length > 0
-        ? { via: "effort", levels: input.reasoning }
+        ? {via: 'effort', levels: input.reasoning}
         : null;
+
   return {
     id,
-    source: "custom",
-    providerId: "custom",
-    providerName: "Custom",
+    source: 'custom',
+    providerId: 'custom',
+    providerName: 'Custom',
     modelId: input.modelId,
     name: input.name,
     adapter: input.adapter,
@@ -140,16 +161,23 @@ export function configFromCustom(id: string, input: CustomModelInput): ModelConf
  * What a model reads besides text, from the catalog. Models it doesn't list, such as custom ones, are assumed
  * to read images, as nearly all tool-calling models do, but not PDFs.
  */
-export function modelInputs(catalog: Catalog, config: Pick<ModelConfig, "providerId" | "modelId">): ModelInputs {
-  const input = catalog[config.providerId]?.models.find((m) => m.id === config.modelId)?.input;
-  if (!input) return { image: true, pdf: false };
-  return { image: input.includes("image"), pdf: input.includes("pdf") };
+export function modelInputs(
+  catalog: Catalog,
+  config: Pick<ModelConfig, 'providerId' | 'modelId'>,
+): ModelInputs {
+  const input = catalog[config.providerId]?.models.find(
+    m => m.id === config.modelId,
+  )?.input;
+
+  if (!input) return {image: true, pdf: false};
+
+  return {image: input.includes('image'), pdf: input.includes('pdf')};
 }
 
 /** What `--model` picks when it names only a provider. */
 export const DEFAULT_MODELS: Record<string, string> = {
-  anthropic: "claude-sonnet-5-5",
-  openai: "gpt-5.5",
+  anthropic: 'claude-sonnet-5-5',
+  openai: 'gpt-5.5',
 };
 
 /**
@@ -170,27 +198,39 @@ export function modelFromSpec(
     const cut = spec.search(/[:/]/);
     providerId = cut === -1 ? spec : spec.slice(0, cut);
     modelId = cut === -1 ? undefined : spec.slice(cut + 1) || undefined;
+
     if (!catalog[providerId]) {
-      throw new Error(`Unknown provider "${providerId}". Known providers: ${Object.keys(catalog).join(", ")}.`);
+      throw new Error(
+        `Unknown provider "${providerId}". Known providers: ${Object.keys(catalog).join(', ')}.`,
+      );
     }
   } else {
     const found = Object.keys(DEFAULT_MODELS).find(
-      (p) => catalog[p] && findApiKey({ providerId: p, envKey: catalog[p]!.env[0] }, keys, env),
+      p =>
+        catalog[p] &&
+        findApiKey({providerId: p, envKey: catalog[p]!.env[0]}, keys, env),
     );
+
     if (!found)
-      throw new Error("No API key found. Add a provider key or set e.g. ANTHROPIC_API_KEY or OPENAI_API_KEY.");
+      throw new Error(
+        'No API key found. Add a provider key or set e.g. ANTHROPIC_API_KEY or OPENAI_API_KEY.',
+      );
     providerId = found;
   }
 
   const provider = catalog[providerId]!;
   modelId ??= DEFAULT_MODELS[providerId] ?? provider.models[0]?.id;
-  if (!modelId) throw new Error(`${provider.name} has no models listed. Use ${providerId}:<model>.`);
+  if (!modelId)
+    throw new Error(
+      `${provider.name} has no models listed. Use ${providerId}:<model>.`,
+    );
 
   const known = configFromCatalog(catalog, providerId, modelId);
   if (known) return known;
+
   return {
     id: `${providerId}/${modelId}`,
-    source: "catalog",
+    source: 'catalog',
     providerId,
     providerName: provider.name,
     modelId,

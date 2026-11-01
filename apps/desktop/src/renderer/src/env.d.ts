@@ -1,4 +1,4 @@
-import type { RokuraApi } from "@shared/ipc";
+import type {RokuraApi} from '@shared/ipc';
 
 declare global {
   interface Window {

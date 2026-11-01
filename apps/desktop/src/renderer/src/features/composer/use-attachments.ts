@@ -1,6 +1,6 @@
-import { MAX_ATTACHMENTS } from "@rokura/protocol";
-import type { AttachmentInput } from "@shared/inputs";
-import { useCallback, useState } from "react";
+import {MAX_ATTACHMENTS} from '@rokura/protocol';
+import type {AttachmentInput} from '@shared/inputs';
+import {useCallback, useState} from 'react';
 
 export interface PendingAttachment {
   key: string;
@@ -19,49 +19,67 @@ const EMPTY: PendingAttachment[] = [];
  * them.
  */
 export function useAttachments(draftKey: string) {
-  const [byDraft, setByDraft] = useState<Record<string, PendingAttachment[]>>({});
+  const [byDraft, setByDraft] = useState<Record<string, PendingAttachment[]>>(
+    {},
+  );
+
   const items = byDraft[draftKey] ?? EMPTY;
 
   const update = useCallback(
     (fn: (prev: PendingAttachment[]) => PendingAttachment[]) =>
-      setByDraft((all) => {
+      setByDraft(all => {
         const next = fn(all[draftKey] ?? EMPTY);
-        const { [draftKey]: _, ...rest } = all;
-        return next.length ? { ...rest, [draftKey]: next } : rest;
+        const {[draftKey]: _, ...rest} = all;
+
+        return next.length ? {...rest, [draftKey]: next} : rest;
       }),
     [draftKey],
   );
 
   const add = useCallback(
     (files: Iterable<File>) => {
-      const added = [...files].map((file) => ({ key: `a${nextKey++}`, file }));
-      update((prev) => [...prev, ...added].slice(0, MAX_ATTACHMENTS));
-      for (const { key, file } of added) {
-        if (!file.type.startsWith("image/")) continue;
+      const added = [...files].map(file => ({key: `a${nextKey++}`, file}));
+      update(prev => [...prev, ...added].slice(0, MAX_ATTACHMENTS));
+
+      for (const {key, file} of added) {
+        if (!file.type.startsWith('image/')) continue;
         const reader = new FileReader();
+
         reader.onload = () => {
           const preview = reader.result as string;
-          update((prev) => prev.map((a) => (a.key === key ? { ...a, preview } : a)));
+          update(prev => prev.map(a => (a.key === key ? {...a, preview} : a)));
         };
+
         reader.readAsDataURL(file);
       }
     },
     [update],
   );
 
-  const remove = useCallback((key: string) => update((prev) => prev.filter((a) => a.key !== key)), [update]);
+  const remove = useCallback(
+    (key: string) => update(prev => prev.filter(a => a.key !== key)),
+    [update],
+  );
+
   const clear = useCallback(() => update(() => []), [update]);
 
-  return { items, add, remove, clear };
+  return {items, add, remove, clear};
 }
 
 /** What main needs to store the files: a path when there is one, otherwise the bytes (e.g. a pasted image). */
-export async function toAttachmentInputs(items: readonly PendingAttachment[]): Promise<AttachmentInput[]> {
+export async function toAttachmentInputs(
+  items: readonly PendingAttachment[],
+): Promise<AttachmentInput[]> {
   return Promise.all(
-    items.map(async ({ file }) => {
+    items.map(async ({file}) => {
       const path = window.rokura.pathForFile(file);
-      if (path) return { path };
-      return { name: file.name, mediaType: file.type, data: new Uint8Array(await file.arrayBuffer()) };
+      if (path) return {path};
+
+      return {
+        name: file.name,
+        mediaType: file.type,
+        data: new Uint8Array(await file.arrayBuffer()),
+      };
     }),
   );
 }
@@ -69,17 +87,19 @@ export async function toAttachmentInputs(items: readonly PendingAttachment[]): P
 /** Lets an area take dropped files. `dragging` is true while files are held over it. */
 export function useFileDrop(onFiles: (files: FileList) => void) {
   const [dragging, setDragging] = useState(false);
-  const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
+  const hasFiles = (e: React.DragEvent) =>
+    e.dataTransfer.types.includes('Files');
 
   const handlers = {
     onDragOver: (e: React.DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
+      e.dataTransfer.dropEffect = 'copy';
       setDragging(true);
     },
     onDragLeave: (e: React.DragEvent) => {
-      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+        setDragging(false);
     },
     onDrop: (e: React.DragEvent) => {
       if (!hasFiles(e)) return;
@@ -88,5 +108,6 @@ export function useFileDrop(onFiles: (files: FileList) => void) {
       onFiles(e.dataTransfer.files);
     },
   };
-  return { dragging, handlers };
+
+  return {dragging, handlers};
 }

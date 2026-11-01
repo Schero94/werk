@@ -4,9 +4,9 @@
  * everything on multiples of 8, connected capsules in mono caps, a dot grid behind headlines, and a deboss for the
  * closing call to action.
  */
-@import "@fontsource-variable/inter";
-@import "../../desktop/src/renderer/src/styles/tokens.css";
-@import "../../desktop/src/renderer/src/styles/themes/n8n.css";
+@import '@fontsource-variable/inter';
+@import '../../desktop/src/renderer/src/styles/tokens.css';
+@import '../../desktop/src/renderer/src/styles/themes/n8n.css';
 
 :root {
   --page-width: 1216px;
@@ -40,7 +40,7 @@ body {
   font-family: var(--font-sans);
   font-size: 16px;
   line-height: 20px;
-  font-feature-settings: "liga" 1;
+  font-feature-settings: 'liga' 1;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -206,7 +206,7 @@ img {
 .capsules::before,
 .capsules::after,
 .capsules > * + *::before {
-  content: "";
+  content: '';
   flex: none;
   width: 12px;
   height: 12px;
@@ -245,7 +245,11 @@ img {
 
 /* The dot grid, a nod to the product's canvas. Dots land every 16px, in step with the layout grid. */
 .dot-grid {
-  background-image: radial-gradient(circle, var(--dot-grid) 1.25px, transparent 1.5px);
+  background-image: radial-gradient(
+    circle,
+    var(--dot-grid) 1.25px,
+    transparent 1.5px
+  );
   background-size: 16px 16px;
   background-position: 8px 8px;
 }
@@ -416,7 +420,7 @@ img {
 }
 
 .points li::before {
-  content: "";
+  content: '';
   width: 8px;
   height: 8px;
   border-radius: 50%;

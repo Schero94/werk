@@ -5,8 +5,8 @@ import {
   type PreviewPage,
   previewThumbUrl,
   previewUrl,
-} from "@shared/preview";
-import { cn } from "cn";
+} from '@shared/preview';
+import {cn} from 'cn';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -18,15 +18,41 @@ import {
   SplitIcon,
   SquareIcon,
   XIcon,
-} from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { SidebarFrame, SidebarNav, SidebarScroll, SidebarSection, SidebarTop } from "@/features/sidebar";
-import { useArtifacts } from "./context";
-import { type Artifact, type ArtifactAt, type ArtifactVersion, latest, versionAt } from "./model";
-import { ArtifactIcon, choiceText, IconButton, KindTag, Thumb } from "./parts";
+} from 'lucide-react';
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import {createPortal} from 'react-dom';
+
+import {Button} from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  SidebarFrame,
+  SidebarNav,
+  SidebarScroll,
+  SidebarSection,
+  SidebarTop,
+} from '@/features/sidebar';
+
+import {useArtifacts} from './context';
+import {
+  type Artifact,
+  type ArtifactAt,
+  type ArtifactVersion,
+  latest,
+  versionAt,
+} from './model';
+import {ArtifactIcon, choiceText, IconButton, KindTag, Thumb} from './parts';
 
 /** Which artifact a frame shows, for naming it in a fix. */
 interface FrameOf {
@@ -38,7 +64,7 @@ interface FrameOf {
 
 /** Names an artifact's version in a fix; a queued fix with it is the one a newer error replaces. */
 function fixKey(of: FrameOf): string {
-  return `"${of.title}"${of.label ? ` (${of.label})` : ""} v${of.n}`;
+  return `"${of.title}"${of.label ? ` (${of.label})` : ''} v${of.n}`;
 }
 
 /** The message Fix it sends. */
@@ -50,8 +76,16 @@ function fixText(of: FrameOf, error: string): string {
  * A page's error over the bottom of its frame, as a card with one action: Fix it sends the error to the assistant, or
  * queues it while a turn runs. Then it says so, until the next version replaces this one.
  */
-function ErrorToast({ error, of, onDismiss }: { error: string; of?: FrameOf; onDismiss: () => void }) {
-  const { fix } = useArtifacts();
+function ErrorToast({
+  error,
+  of,
+  onDismiss,
+}: {
+  error: string;
+  of?: FrameOf;
+  onDismiss: () => void;
+}) {
+  const {fix} = useArtifacts();
   const [details, setDetails] = useState(false);
   const [sent, setSent] = useState(false);
   const key = of ? fixKey(of) : null;
@@ -59,30 +93,40 @@ function ErrorToast({ error, of, onDismiss }: { error: string; of?: FrameOf; onD
   // Sent while idle: the assistant is on it. Sent while busy and since taken out of the queue: offer it again.
   const fixing = sent && !queued && fix?.busy;
 
-  const icon = (tone: "error" | "quiet", children: ReactNode) => (
+  const icon = (tone: 'error' | 'quiet', children: ReactNode) => (
     <span
       className={cn(
-        "flex size-6 shrink-0 items-center justify-center rounded-full",
-        tone === "error" ? "bg-warning-soft text-danger" : "bg-surface-card text-muted-ink",
+        'flex size-6 shrink-0 items-center justify-center rounded-full',
+        tone === 'error'
+          ? 'bg-warning-soft text-danger'
+          : 'bg-surface-card text-muted-ink',
       )}
     >
       {children}
     </span>
   );
+
   const close = (
-    <IconButton label="Dismiss" onClick={onDismiss} className="rounded-(--radius-control)">
+    <IconButton
+      label="Dismiss"
+      onClick={onDismiss}
+      className="rounded-(--radius-control)"
+    >
       <XIcon size={13} />
     </IconButton>
   );
 
   let body: ReactNode;
+
   if (queued && key && fix) {
     body = (
       <>
-        {icon("quiet", <CheckIcon size={13} />)}
+        {icon('quiet', <CheckIcon size={13} />)}
         <div className="min-w-0 flex-1">
           <div className="type-small font-medium text-ink">Fix queued</div>
-          <div className="type-caption text-muted-ink">Sends after the current response</div>
+          <div className="type-caption text-muted-ink">
+            Sends after the current response
+          </div>
         </div>
         <Button
           variant="ghost"
@@ -101,10 +145,14 @@ function ErrorToast({ error, of, onDismiss }: { error: string; of?: FrameOf; onD
   } else if (fixing) {
     body = (
       <>
-        {icon("quiet", <LoaderCircleIcon size={13} className="animate-spin" />)}
+        {icon('quiet', <LoaderCircleIcon size={13} className="animate-spin" />)}
         <div className="min-w-0 flex-1">
-          <div className="type-small font-medium text-ink">Assistant is fixing this</div>
-          <div className="type-caption text-muted-ink">A new version will appear in this tab</div>
+          <div className="type-small font-medium text-ink">
+            Assistant is fixing this
+          </div>
+          <div className="type-caption text-muted-ink">
+            A new version will appear in this tab
+          </div>
         </div>
         {close}
       </>
@@ -112,13 +160,15 @@ function ErrorToast({ error, of, onDismiss }: { error: string; of?: FrameOf; onD
   } else {
     body = (
       <>
-        {icon("error", <CircleAlertIcon size={13} />)}
+        {icon('error', <CircleAlertIcon size={13} />)}
         <div className="min-w-0 flex-1">
-          <div className="type-small font-medium text-ink">This page hit an error</div>
+          <div className="type-small font-medium text-ink">
+            This page hit an error
+          </div>
           <div
             className={cn(
-              "type-code text-[11px] text-muted-ink",
-              details ? "wrap-break-word whitespace-pre-wrap" : "truncate",
+              'type-code text-[11px] text-muted-ink',
+              details ? 'wrap-break-word whitespace-pre-wrap' : 'truncate',
             )}
           >
             {error}
@@ -129,10 +179,12 @@ function ErrorToast({ error, of, onDismiss }: { error: string; of?: FrameOf; onD
           size="sm"
           className="rounded-(--radius-button-sm)"
           aria-expanded={details}
-          onClick={() => setDetails((d) => !d)}
+          onClick={() => setDetails(d => !d)}
         >
           Details
-          <ChevronDownIcon className={cn("transition-transform", details && "rotate-180")} />
+          <ChevronDownIcon
+            className={cn('transition-transform', details && 'rotate-180')}
+          />
         </Button>
         {fix && key && of && (
           <Button
@@ -144,7 +196,7 @@ function ErrorToast({ error, of, onDismiss }: { error: string; of?: FrameOf; onD
             }}
           >
             {!fix.busy && <SparklesIcon />}
-            {fix.busy ? "Queue fix" : "Fix it"}
+            {fix.busy ? 'Queue fix' : 'Fix it'}
           </Button>
         )}
         {close}
@@ -157,8 +209,8 @@ function ErrorToast({ error, of, onDismiss }: { error: string; of?: FrameOf; onD
       <div
         role="alert"
         className={cn(
-          "flex w-full max-w-xl gap-2.5 rounded-(--radius-card) border border-hairline bg-surface py-2 pr-2 pl-2.5 shadow-(--shadow-md) animate-in fade-in-0 slide-in-from-bottom-1",
-          details ? "items-start" : "items-center",
+          'flex w-full max-w-xl gap-2.5 rounded-(--radius-card) border border-hairline bg-surface py-2 pr-2 pl-2.5 shadow-(--shadow-md) animate-in fade-in-0 slide-in-from-bottom-1',
+          details ? 'items-start' : 'items-center',
         )}
       >
         {body}
@@ -182,32 +234,38 @@ function FitFrame({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
-  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [size, setSize] = useState({w: 0, h: 0});
   const [error, setError] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const measure = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    const measure = () => setSize({w: el.clientWidth, h: el.clientHeight});
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     measure();
+
     return () => observer.disconnect();
   }, []);
+
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return;
       const msg = e.data as PreviewMessage;
-      if (msg?.source === "rokura-preview" && msg.type === "error") setError(msg.message);
+      if (msg?.source === 'rokura-preview' && msg.type === 'error')
+        setError(msg.message);
     };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+
+    window.addEventListener('message', onMessage);
+
+    return () => window.removeEventListener('message', onMessage);
   }, []);
 
   const width = page.width ?? DESKTOP_WIDTH;
   // A fixed-width page keeps the box's height; any other is a desktop window.
   const height = page.width ? Math.max(DESKTOP_HEIGHT, size.h) : DESKTOP_HEIGHT;
   const scale = Math.min(1, size.w / width, size.h / height) || 0;
+
   return (
     <div ref={box} className="relative size-full overflow-hidden">
       {scale > 0 && (
@@ -231,22 +289,28 @@ function FitFrame({
               width,
               height,
               transform: `scale(${scale})`,
-              transformOrigin: "0 0",
-              pointerEvents: interactive ? "auto" : "none",
+              transformOrigin: '0 0',
+              pointerEvents: interactive ? 'auto' : 'none',
             }}
           />
         </div>
       )}
-      {error && !dismissed && <ErrorToast error={error} of={of} onDismiss={() => setDismissed(true)} />}
+      {error && !dismissed && (
+        <ErrorToast
+          error={error}
+          of={of}
+          onDismiss={() => setDismissed(true)}
+        />
+      )}
     </div>
   );
 }
 
-type Mode = "single" | "compare";
+type Mode = 'single' | 'compare';
 
-const MODES: { value: Mode; label: string; icon: ReactNode }[] = [
-  { value: "single", label: "Single", icon: <SquareIcon size={12} /> },
-  { value: "compare", label: "Compare", icon: <SplitIcon size={12} /> },
+const MODES: {value: Mode; label: string; icon: ReactNode}[] = [
+  {value: 'single', label: 'Single', icon: <SquareIcon size={12} />},
+  {value: 'compare', label: 'Compare', icon: <SplitIcon size={12} />},
 ];
 
 /** Two pages over each other, the base one revealed up to a handle the user drags. */
@@ -254,43 +318,54 @@ function SliderCompare({
   shown,
   base,
 }: {
-  shown: { src: string; page: PreviewPage };
-  base: { src: string; page: PreviewPage };
+  shown: {src: string; page: PreviewPage};
+  base: {src: string; page: PreviewPage};
 }) {
   const [pos, setPos] = useState(50);
   const area = useRef<HTMLDivElement>(null);
+
   const drag = (e: React.PointerEvent) => {
     const r = area.current?.getBoundingClientRect();
-    if (r) setPos(Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100)));
+    if (r)
+      setPos(
+        Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100)),
+      );
   };
+
   const tag =
-    "pointer-events-none absolute top-2 rounded-full bg-surface/90 px-2 type-caption leading-5 text-ink shadow-(--shadow-sm)";
+    'pointer-events-none absolute top-2 rounded-full bg-surface/90 px-2 type-caption leading-5 text-ink shadow-(--shadow-sm)';
+
   return (
     <div ref={area} className="relative size-full select-none">
       <div className="absolute inset-0">
         <FitFrame {...shown} interactive={false} />
       </div>
-      <div className="absolute inset-0" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}>
+      <div
+        className="absolute inset-0"
+        style={{clipPath: `inset(0 ${100 - pos}% 0 0)`}}
+      >
         <FitFrame {...base} interactive={false} />
       </div>
-      <div className={cn(tag, "left-2")}>{base.page.label}</div>
-      <div className={cn(tag, "right-2")}>{shown.page.label}</div>
+      <div className={cn(tag, 'left-2')}>{base.page.label}</div>
+      <div className={cn(tag, 'right-2')}>{shown.page.label}</div>
       <div
         role="slider"
         aria-label="Compare"
         aria-valuenow={Math.round(pos)}
         tabIndex={0}
         className="absolute inset-y-0 w-6 -translate-x-1/2 cursor-ew-resize touch-none outline-none"
-        style={{ left: `${pos}%` }}
-        onPointerDown={(e) => {
+        style={{left: `${pos}%`}}
+        onPointerDown={e => {
           e.currentTarget.setPointerCapture(e.pointerId);
           drag(e);
         }}
-        onPointerMove={(e) => e.buttons && drag(e)}
-        onKeyDown={(e) => {
-          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        onPointerMove={e => e.buttons && drag(e)}
+        onKeyDown={e => {
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
           e.stopPropagation();
-          setPos((p) => Math.max(0, Math.min(100, p + (e.key === "ArrowLeft" ? -5 : 5))));
+          setPos(p =>
+            Math.max(0, Math.min(100, p + (e.key === 'ArrowLeft' ? -5 : 5))),
+          );
         }}
       >
         <div className="mx-auto h-full w-0.5 bg-ink/70" />
@@ -333,8 +408,9 @@ function VersionsPanel({
 }) {
   const page = v.pages[index]!;
   const several = v.pages.length > 1;
-  const comparing = several && mode === "compare";
+  const comparing = several && mode === 'compare';
   const versions = artifact.versions;
+
   return (
     <>
       <div className="shrink-0 px-2 pb-2">
@@ -349,17 +425,17 @@ function VersionsPanel({
             <SidebarSection>View</SidebarSection>
             <div className="flex flex-col gap-2 px-1">
               <div className="grid grid-cols-2 rounded-(--radius-sm) bg-surface-card p-0.5">
-                {MODES.map((m) => (
+                {MODES.map(m => (
                   <button
                     key={m.value}
                     type="button"
                     aria-pressed={m.value === mode}
                     onClick={() => onMode(m.value)}
                     className={cn(
-                      "flex cursor-pointer items-center justify-center gap-1.5 rounded-[calc(var(--radius-sm)-2px)] type-small leading-7 transition-colors [&_svg]:text-current",
+                      'flex cursor-pointer items-center justify-center gap-1.5 rounded-[calc(var(--radius-sm)-2px)] type-small leading-7 transition-colors [&_svg]:text-current',
                       m.value === mode
-                        ? "bg-surface font-medium text-ink shadow-(--shadow-sm)"
-                        : "text-muted-ink hover:text-ink",
+                        ? 'bg-surface font-medium text-ink shadow-(--shadow-sm)'
+                        : 'text-muted-ink hover:text-ink',
                     )}
                   >
                     {m.icon}
@@ -369,13 +445,22 @@ function VersionsPanel({
               </div>
               {comparing && (
                 <div className="flex flex-col gap-1">
-                  <span className="px-1 type-caption text-muted-ink">Against</span>
+                  <span className="px-1 type-caption text-muted-ink">
+                    Against
+                  </span>
                   <Select
                     value={String(baseIndex)}
-                    onValueChange={(x) => x != null && onBaseIndex(Number(x))}
-                    items={v.pages.map((p, i) => ({ value: String(i), label: p.label }))}
+                    onValueChange={x => x != null && onBaseIndex(Number(x))}
+                    items={v.pages.map((p, i) => ({
+                      value: String(i),
+                      label: p.label,
+                    }))}
                   >
-                    <SelectTrigger size="sm" className="w-full bg-surface type-small" aria-label="Compare against">
+                    <SelectTrigger
+                      size="sm"
+                      className="w-full bg-surface type-small"
+                      aria-label="Compare against"
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -392,22 +477,26 @@ function VersionsPanel({
           </>
         )}
 
-        {versions.toReversed().map((x) => (
+        {versions.toReversed().map(x => (
           <section key={x.callId}>
             <SidebarSection className="flex items-center gap-1.5">
               {versions.length > 1 ? (
                 <>
                   <span className="shrink-0 text-ink">v{x.n}</span>
-                  {x.title !== v.title && <span className="min-w-0 truncate">{x.title}</span>}
+                  {x.title !== v.title && (
+                    <span className="min-w-0 truncate">{x.title}</span>
+                  )}
                 </>
               ) : (
-                "Versions"
+                'Versions'
               )}
             </SidebarSection>
             <div className="flex flex-col gap-2 px-1">
               {x.pages.map((p, i) => {
                 const active = x.n === v.n && i === index;
-                const base = comparing && x.n === v.n && i === baseIndex && !active;
+                const base =
+                  comparing && x.n === v.n && i === baseIndex && !active;
+
                 return (
                   <button
                     key={p.file}
@@ -415,21 +504,26 @@ function VersionsPanel({
                     aria-current={active}
                     onClick={() => onPick(x.n, i)}
                     className={cn(
-                      "group/thumb flex cursor-pointer flex-col gap-1.5 rounded-(--radius-sm) p-1.5 text-left transition-colors",
-                      active ? "bg-surface shadow-(--shadow-sm) ring-1 ring-hairline" : "hover:bg-surface-card",
+                      'group/thumb flex cursor-pointer flex-col gap-1.5 rounded-(--radius-sm) p-1.5 text-left transition-colors',
+                      active
+                        ? 'bg-surface shadow-(--shadow-sm) ring-1 ring-hairline'
+                        : 'hover:bg-surface-card',
                     )}
                   >
                     <Thumb
                       src={previewThumbUrl(threadId, x.callId, p)}
                       label={p.label}
                       width={p.width}
-                      className={cn("max-h-40", !active && "opacity-80 group-hover/thumb:opacity-100")}
+                      className={cn(
+                        'max-h-40',
+                        !active && 'opacity-80 group-hover/thumb:opacity-100',
+                      )}
                     />
                     <span className="flex items-center gap-1.5 px-0.5">
                       <span
                         className={cn(
-                          "min-w-0 flex-1 truncate type-small",
-                          active ? "font-medium text-ink" : "text-body-strong",
+                          'min-w-0 flex-1 truncate type-small',
+                          active ? 'font-medium text-ink' : 'text-body-strong',
                         )}
                       >
                         {p.label}
@@ -440,7 +534,9 @@ function VersionsPanel({
                         </span>
                       )}
                       {x.n === v.n && several && i < 9 && (
-                        <kbd className="shrink-0 font-sans type-caption text-muted-soft">{i + 1}</kbd>
+                        <kbd className="shrink-0 font-sans type-caption text-muted-soft">
+                          {i + 1}
+                        </kbd>
                       )}
                     </span>
                   </button>
@@ -496,35 +592,51 @@ export function ArtifactView({
   onBack: () => void;
   onClose: () => void;
 }) {
-  const { threadId, onDraft } = useArtifacts();
+  const {threadId, onDraft} = useArtifacts();
   const v = versionAt(artifact, at.n);
   const index = Math.min(at.page, v.pages.length - 1);
   const page = v.pages[index]!;
   const several = v.pages.length > 1;
   const versions = artifact.versions.length;
-  const [mode, setMode] = useState<Mode>("single");
+  const [mode, setMode] = useState<Mode>('single');
   const [baseIndex, setBaseIndex] = useState(0);
   const basePage = v.pages[Math.min(baseIndex, v.pages.length - 1)]!;
-  const comparing = several && mode === "compare";
+  const comparing = several && mode === 'compare';
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (active) root.current?.focus();
   }, [active]);
+
   if (!threadId) return null;
 
-  const frame = (p: PreviewPage) => ({ src: previewUrl(threadId, v.callId, p.file), page: p });
+  const frame = (p: PreviewPage) => ({
+    src: previewUrl(threadId, v.callId, p.file),
+    page: p,
+  });
+
   // Picking the newest version follows it again; picking an older one pins it.
   const pick = (n: number, page: number) =>
-    onMove({ group: artifact.group, n: n === latest(artifact).n ? null : n, page });
-  const go = (p: number) => onMove({ ...at, page: p });
+    onMove({
+      group: artifact.group,
+      n: n === latest(artifact).n ? null : n,
+      page,
+    });
+
+  const go = (p: number) => onMove({...at, page: p});
   const flip = (d: number) => go((index + d + v.pages.length) % v.pages.length);
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     // Keys in the panel's picker are its own, even through the portal.
-    if (e.target instanceof Element && e.target.closest('[role="listbox"],[role="option"],[role="combobox"]')) return;
-    if (e.key === "Escape") onBack();
-    else if (e.key === "ArrowRight" && several) flip(1);
-    else if (e.key === "ArrowLeft" && several) flip(-1);
-    else if (/^[1-9]$/.test(e.key) && Number(e.key) <= v.pages.length) go(Number(e.key) - 1);
+    if (
+      e.target instanceof Element &&
+      e.target.closest('[role="listbox"],[role="option"],[role="combobox"]')
+    )
+      return;
+    if (e.key === 'Escape') onBack();
+    else if (e.key === 'ArrowRight' && several) flip(1);
+    else if (e.key === 'ArrowLeft' && several) flip(-1);
+    else if (/^[1-9]$/.test(e.key) && Number(e.key) <= v.pages.length)
+      go(Number(e.key) - 1);
     else return;
     e.preventDefault();
   };
@@ -573,12 +685,14 @@ export function ArtifactView({
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-3 px-4 py-2">
           <ArtifactIcon kind={v.kind} className="text-muted-ink" />
-          <span className="min-w-0 truncate type-small font-medium text-ink">{v.title}</span>
+          <span className="min-w-0 truncate type-small font-medium text-ink">
+            {v.title}
+          </span>
           <KindTag kind={v.kind} />
           <span className="shrink-0 type-caption text-muted-ink">
             {versions > 1 && `v${v.n}`}
             {versions > 1 && at.n !== null && ` of ${versions}`}
-            {versions > 1 && several && " · "}
+            {versions > 1 && several && ' · '}
             {several && page.label}
           </span>
           <span className="flex-1" />
@@ -588,7 +702,7 @@ export function ArtifactView({
         </div>
 
         <div className="relative min-h-0 flex-1 px-10 pt-1 pb-4">
-          {several && mode === "single" && (
+          {several && mode === 'single' && (
             <>
               <IconButton
                 label="Previous version"
@@ -607,12 +721,20 @@ export function ArtifactView({
             </>
           )}
           {comparing ? (
-            <SliderCompare key={`${basePage.file}-${page.file}`} shown={frame(page)} base={frame(basePage)} />
+            <SliderCompare
+              key={`${basePage.file}-${page.file}`}
+              shown={frame(page)}
+              base={frame(basePage)}
+            />
           ) : (
             <FitFrame
               key={`${v.callId}-${page.file}`}
               {...frame(page)}
-              of={{ title: v.title, n: v.n, label: several ? page.label : undefined }}
+              of={{
+                title: v.title,
+                n: v.n,
+                label: several ? page.label : undefined,
+              }}
             />
           )}
         </div>

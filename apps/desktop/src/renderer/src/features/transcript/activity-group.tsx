@@ -1,15 +1,26 @@
-import { describeProposal, describeQuestions } from "@rokura/protocol";
-import { CheckIcon, ChevronRightIcon, SpinnerIcon, XIcon } from "@/components/icons";
-import { McpLogo } from "@/features/mcp";
-import { cn } from "@/lib/utils";
-import { type ActivityItem, activityLabel } from "./group-items";
-import { ToolRow } from "./tool-row";
-import type { Item } from "./transcript-reducer";
+import {describeProposal, describeQuestions} from '@rokura/protocol';
 
-export function ActivityGroup({ items }: { items: ActivityItem[] }) {
-  const tools = items.filter((i): i is Extract<Item, { kind: "tool" }> => i.kind === "tool");
-  const running = tools.some((t) => t.status === "running");
-  const failed = tools.filter((t) => t.status === "error").length;
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  SpinnerIcon,
+  XIcon,
+} from '@/components/icons';
+import {McpLogo} from '@/features/mcp';
+import {cn} from '@/lib/utils';
+
+import {type ActivityItem, activityLabel} from './group-items';
+import {ToolRow} from './tool-row';
+import type {Item} from './transcript-reducer';
+
+export function ActivityGroup({items}: {items: ActivityItem[]}) {
+  const tools = items.filter(
+    (i): i is Extract<Item, {kind: 'tool'}> => i.kind === 'tool',
+  );
+
+  const running = tools.some(t => t.status === 'running');
+  const failed = tools.filter(t => t.status === 'error').length;
+
   return (
     <details className="group/activity">
       <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-(--radius-sm) px-1.5 py-[3px] type-small text-muted-soft transition-[color] duration-(--duration-fast) ease-(--ease-out) hover:text-ink [&::-webkit-details-marker]:hidden">
@@ -19,13 +30,18 @@ export function ActivityGroup({ items }: { items: ActivityItem[] }) {
         />
         <span className="inline-flex min-w-0 items-center gap-1.5 overflow-hidden">
           {activityLabel(items).map((part, i) => (
-            <span key={part.text} className="inline-flex min-w-0 shrink-0 items-center gap-1.5 last:shrink">
+            <span
+              key={part.text}
+              className="inline-flex min-w-0 shrink-0 items-center gap-1.5 last:shrink"
+            >
               {i > 0 && <Dot />}
               {part.mcp ? (
                 <>
                   <McpLogo server={part.mcp.server} />
-                  <span className="truncate" title={part.mcp.tools.join(", ")}>
-                    <span className="text-muted-ink capitalize">{part.mcp.server}</span>{" "}
+                  <span className="truncate" title={part.mcp.tools.join(', ')}>
+                    <span className="text-muted-ink capitalize">
+                      {part.mcp.server}
+                    </span>{' '}
                     {mcpSummary(part.mcp.tools, part.mcp.count)}
                   </span>
                 </>
@@ -47,8 +63,12 @@ export function ActivityGroup({ items }: { items: ActivityItem[] }) {
         ) : null}
       </summary>
       <div className="mt-0.5 mb-1 ml-[11px] border-l border-hairline pl-2">
-        {items.map((item) =>
-          item.kind === "tool" ? <ToolRow key={item.id} item={item} /> : <ResolvedApproval key={item.id} item={item} />,
+        {items.map(item =>
+          item.kind === 'tool' ? (
+            <ToolRow key={item.id} item={item} />
+          ) : (
+            <ResolvedApproval key={item.id} item={item} />
+          ),
         )}
       </div>
     </details>
@@ -65,38 +85,51 @@ function Dot() {
 
 /** "get issue", "get issue ×3", "get diff, get issue", or "3 calls" once there are too many tools to list. */
 function mcpSummary(tools: string[], count: number): string {
-  if (tools.length === 1) return count > 1 ? `${tools[0]} ×${count}` : tools[0]!;
-  if (tools.length === 2 && count === 2) return tools.join(", ");
+  if (tools.length === 1)
+    return count > 1 ? `${tools[0]} ×${count}` : tools[0]!;
+  if (tools.length === 2 && count === 2) return tools.join(', ');
+
   return `${count} calls`;
 }
 
-export function ResolvedApproval({ item }: { item: Extract<Item, { kind: "approval" }> }) {
-  const { action } = item;
-  const verdict = item.status === "approved" ? "Approved" : "Rejected";
+function ResolvedApproval({item}: {item: Extract<Item, {kind: 'approval'}>}) {
+  const {action} = item;
+  const verdict = item.status === 'approved' ? 'Approved' : 'Rejected';
+
   return (
     <div className="type-small">
       <div className="flex items-center gap-2 py-1.5 pr-2.5 pl-1.5 text-muted-ink">
         <span
           className={cn(
-            "inline-flex size-5 shrink-0 items-center justify-center rounded-full",
-            item.status === "approved" ? "bg-surface-card text-muted-ink" : "bg-warning-soft text-warning-ink",
+            'inline-flex size-5 shrink-0 items-center justify-center rounded-full',
+            item.status === 'approved'
+              ? 'bg-surface-card text-muted-ink'
+              : 'bg-warning-soft text-warning-ink',
           )}
         >
-          {item.status === "approved" ? <CheckIcon size={12} /> : <XIcon size={12} />}
+          {item.status === 'approved' ? (
+            <CheckIcon size={12} />
+          ) : (
+            <XIcon size={12} />
+          )}
         </span>
         <span className="font-sans text-[12.5px] text-ink">{verdict}</span>
-        {action.kind === "mcp" ? (
+        {action.kind === 'mcp' ? (
           <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-[12.5px]">
             <McpLogo server={action.server} />
             <span className="truncate">{action.tool}</span>
           </span>
-        ) : action.kind === "app" ? (
-          <span className="min-w-0 flex-1 truncate text-[12.5px]">{describeProposal(action.proposal)}</span>
-        ) : action.kind === "question" ? (
-          <span className="min-w-0 flex-1 truncate text-[12.5px]">{describeQuestions(action.questions)}</span>
+        ) : action.kind === 'app' ? (
+          <span className="min-w-0 flex-1 truncate text-[12.5px]">
+            {describeProposal(action.proposal)}
+          </span>
+        ) : action.kind === 'question' ? (
+          <span className="min-w-0 flex-1 truncate text-[12.5px]">
+            {describeQuestions(action.questions)}
+          </span>
         ) : (
           <span className="min-w-0 flex-1 truncate font-mono text-[12px]">
-            {action.kind === "exec" ? action.command : action.path}
+            {action.kind === 'exec' ? action.command : action.path}
           </span>
         )}
       </div>

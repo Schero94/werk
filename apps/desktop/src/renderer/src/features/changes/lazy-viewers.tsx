@@ -1,10 +1,16 @@
 // Monaco is big, so the viewers built on it load on first use rather than with the app.
-import { type ComponentProps, lazy, Suspense } from "react";
-import type { CodeViewer as CodeViewerImpl } from "./code-viewer";
-import type { DiffViewer as DiffViewerImpl } from "./diff-viewer";
+import {type ComponentProps, lazy, Suspense} from 'react';
 
-const LazyDiff = lazy(() => import("./diff-viewer").then((m) => ({ default: m.DiffViewer })));
-const LazyCode = lazy(() => import("./code-viewer").then((m) => ({ default: m.CodeViewer })));
+import type {CodeViewer as CodeViewerImpl} from './code-viewer';
+import type {DiffViewer as DiffViewerImpl} from './diff-viewer';
+
+const LazyDiff = lazy(() =>
+  import('./diff-viewer').then(m => ({default: m.DiffViewer})),
+);
+
+const LazyCode = lazy(() =>
+  import('./code-viewer').then(m => ({default: m.CodeViewer})),
+);
 
 /** Holds some space while Monaco loads, so the page doesn't jump much when the editor appears. */
 const Loading = () => <div className="h-10 w-full" />;

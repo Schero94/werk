@@ -1,12 +1,21 @@
-import { BotIcon } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
-import { SettingsIcon } from "@/components/icons";
-import { cn } from "@/lib/utils";
+import {BotIcon} from 'lucide-react';
+import type {ComponentProps, ReactNode} from 'react';
 
-export type RailView = "chat" | "settings";
+import {SettingsIcon} from '@/components/icons';
+import {cn} from '@/lib/utils';
+
+export type RailView = 'chat' | 'settings';
 
 /** The narrow column of app sections left of the sidebar. It stays when the sidebar is hidden. */
-export function AppRail({ view, onChat, onSettings }: { view: RailView; onChat: () => void; onSettings: () => void }) {
+export function AppRail({
+  view,
+  onChat,
+  onSettings,
+}: {
+  view: RailView;
+  onChat: () => void;
+  onSettings: () => void;
+}) {
   return (
     // The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome].
     <nav
@@ -14,9 +23,14 @@ export function AppRail({ view, onChat, onSettings }: { view: RailView; onChat: 
       aria-label="Sections"
       className="flex w-14 shrink-0 flex-col items-center gap-3 pt-2.5 [background:var(--color-floor)]"
     >
-      <RailButton active={view === "chat"} onClick={onChat} label="Chat" icon={<BotIcon size={17} />} />
       <RailButton
-        active={view === "settings"}
+        active={view === 'chat'}
+        onClick={onChat}
+        label="Chat"
+        icon={<BotIcon size={17} />}
+      />
+      <RailButton
+        active={view === 'settings'}
         onClick={onSettings}
         label="Settings"
         icon={<SettingsIcon size={17} />}
@@ -32,22 +46,27 @@ function RailButton({
   icon,
   className,
   ...props
-}: ComponentProps<"button"> & { active: boolean; label: string; icon: ReactNode }) {
+}: ComponentProps<'button'> & {
+  active: boolean;
+  label: string;
+  icon: ReactNode;
+}) {
   return (
     <button
       type="button"
-      aria-current={active ? "page" : undefined}
+      aria-current={active ? 'page' : undefined}
       className={cn(
-        "group/rail flex w-12 cursor-pointer flex-col items-center gap-0.75 text-muted-ink outline-none transition-colors duration-(--duration-fast) ease-(--ease-out) hover:text-ink",
-        active && "text-ink",
+        'group/rail flex w-12 cursor-pointer flex-col items-center gap-0.75 text-muted-ink outline-none transition-colors duration-(--duration-fast) ease-(--ease-out) hover:text-ink',
+        active && 'text-ink',
         className,
       )}
       {...props}
     >
       <span
         className={cn(
-          "flex size-8.5 items-center justify-center rounded-[9px] transition-[background-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) group-hover/rail:bg-floor-hover group-focus-visible/rail:outline-3 group-focus-visible/rail:outline-focus-ring group-focus-visible/rail:outline-solid",
-          active && "bg-surface shadow-(--shadow-card-edge) group-hover/rail:bg-surface",
+          'flex size-8.5 items-center justify-center rounded-[9px] transition-[background-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) group-hover/rail:bg-floor-hover group-focus-visible/rail:outline-3 group-focus-visible/rail:outline-focus-ring group-focus-visible/rail:outline-solid',
+          active &&
+            'bg-surface shadow-(--shadow-card-edge) group-hover/rail:bg-surface',
         )}
       >
         {icon}

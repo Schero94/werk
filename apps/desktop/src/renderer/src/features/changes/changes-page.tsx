@@ -1,4 +1,4 @@
-import type { MessageIntent } from "@rokura/protocol";
+import type {MessageIntent} from '@rokura/protocol';
 import {
   ArrowUpIcon,
   CheckIcon,
@@ -13,32 +13,41 @@ import {
   GitCommitHorizontalIcon,
   LoaderIcon,
   SparklesIcon,
-} from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import { CommitWarning, useCommitFlow } from "./commit-flow";
-import { DiffStat, FilePath } from "./diff-stat";
-import type { Draft } from "./diff-viewer";
-import type { FileChange } from "./file-changes";
-import { buildTree, treeOrder } from "./file-tree";
-import { DiffViewer } from "./lazy-viewers";
-import type { ReviewComment } from "./review";
-import { fileStatus, type LoadedDiff, lineStats, totalStats } from "./use-file-diffs";
-import type { GitActions } from "./use-git-state";
+} from 'lucide-react';
+import {type FormEvent, useEffect, useMemo, useRef, useState} from 'react';
+
+import {Button} from '@/components/ui/button';
+import {cn} from '@/lib/utils';
+
+import {CommitWarning, useCommitFlow} from './commit-flow';
+import {DiffStat, FilePath} from './diff-stat';
+import type {Draft} from './diff-viewer';
+import type {FileChange} from './file-changes';
+import {buildTree, treeOrder} from './file-tree';
+import {DiffViewer} from './lazy-viewers';
+import type {ReviewComment} from './review';
+import {
+  fileStatus,
+  type LoadedDiff,
+  lineStats,
+  totalStats,
+} from './use-file-diffs';
+import type {GitActions} from './use-git-state';
 
 // The toolbar includes the gap above the first card, so a stuck file header keeps the same gap and the code
 // scrolling past it stays hidden.
-const TOOLBAR = "h-16 pb-4";
-const BELOW_TOOLBAR = "top-16";
+const TOOLBAR = 'h-16 pb-4';
+const BELOW_TOOLBAR = 'top-16';
 
 // Shared by the commit and review popovers.
 const POPOVER =
-  "absolute top-full right-0 z-50 mt-1 w-[440px] overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md)";
+  'absolute top-full right-0 z-50 mt-1 w-[440px] overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md)';
+
 const FIELD =
-  "block w-full rounded-(--radius-input) border border-input-border bg-surface px-2.5 py-1.5 type-body text-ink outline-none placeholder:text-muted-soft focus:border-hairline-strong focus:shadow-[0_0_0_3px_var(--color-focus-ring)]";
+  'block w-full rounded-(--radius-input) border border-input-border bg-surface px-2.5 py-1.5 type-body text-ink outline-none placeholder:text-muted-soft focus:border-hairline-strong focus:shadow-[0_0_0_3px_var(--color-focus-ring)]';
+
 export const ERROR_BANNER =
-  "rounded-(--radius-control) border border-error-ink/25 bg-error-soft px-3 py-2 type-small whitespace-pre-wrap text-error-ink";
+  'rounded-(--radius-control) border border-error-ink/25 bg-error-soft px-3 py-2 type-small whitespace-pre-wrap text-error-ink';
 
 export function ChangesPage({
   diffs,
@@ -54,7 +63,7 @@ export function ChangesPage({
 }: {
   git: GitActions;
   /** Sends the agent a message, as if the user typed it. */
-  onAskAgent: (message: { text: string; intent: MessageIntent }) => void;
+  onAskAgent: (message: {text: string; intent: MessageIntent}) => void;
   diffs: Map<string, LoadedDiff>;
   changes: FileChange[];
   comments: ReviewComment[];
@@ -66,34 +75,49 @@ export function ChangesPage({
   onComments: (comments: ReviewComment[]) => void;
   onSend: (summary: string) => void;
 }) {
-  const [draft, setDraft] = useState<(Draft & { path: string }) | null>(null);
+  const [draft, setDraft] = useState<(Draft & {path: string}) | null>(null);
   const tree = useMemo(() => buildTree(changes), [changes]);
-  const { additions, deletions } = totalStats(changes, diffs);
+  const {additions, deletions} = totalStats(changes, diffs);
   // Files the user folded (true) or opened (false) by hand. Otherwise a file is open until it's marked viewed, so
   // a viewed file can be opened again without unmarking it, and "expand all" leaves viewed files closed.
   const [folds, setFolds] = useState<Map<string, boolean>>(() => new Map());
-  const isOpen = (path: string) => (folds.has(path) ? !folds.get(path) : !viewed.has(path));
-  const viewedCount = changes.filter((c) => viewed.has(c.path)).length;
+  const isOpen = (path: string) =>
+    folds.has(path) ? !folds.get(path) : !viewed.has(path);
+
+  const viewedCount = changes.filter(c => viewed.has(c.path)).length;
   const allViewed = viewedCount === changes.length;
-  const allCollapsed = changes.every((c) => !isOpen(c.path));
-  const toggleOpen = (path: string) => setFolds((prev) => new Map(prev).set(path, isOpen(path)));
+  const allCollapsed = changes.every(c => !isOpen(c.path));
+  const toggleOpen = (path: string) =>
+    setFolds(prev => new Map(prev).set(path, isOpen(path)));
+
   // Marking a file viewed folds it and unmarking opens it, whatever was chosen by hand before.
   const toggleViewed = (path: string) => {
-    setFolds((prev) => {
+    setFolds(prev => {
       const next = new Map(prev);
       next.delete(path);
+
       return next;
     });
+
     onToggleViewed(path);
   };
 
   return (
     <div className="min-h-full text-[14px] text-ink">
-      <div className={cn(TOOLBAR, "sticky top-0 z-30 flex min-w-0 items-center gap-3 bg-surface px-4")}>
-        <span className="shrink-0 font-semibold whitespace-nowrap">Files changed</span>
-        <span className="shrink-0 rounded-full bg-surface-card px-1.5 text-[12px] font-medium">{changes.length}</span>
+      <div
+        className={cn(
+          TOOLBAR,
+          'sticky top-0 z-30 flex min-w-0 items-center gap-3 bg-surface px-4',
+        )}
+      >
+        <span className="shrink-0 font-semibold whitespace-nowrap">
+          Files changed
+        </span>
+        <span className="shrink-0 rounded-full bg-surface-card px-1.5 text-[12px] font-medium">
+          {changes.length}
+        </span>
         <span className="shrink-0 font-mono text-[12px] whitespace-nowrap">
-          <span className="text-diff-insert-ink">+{additions}</span>{" "}
+          <span className="text-diff-insert-ink">+{additions}</span>{' '}
           <span className="text-diff-delete-ink">−{deletions}</span>
         </span>
         {changes.length > 0 && (
@@ -104,7 +128,7 @@ export function ChangesPage({
             <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-surface-strong">
               <span
                 className="block h-full rounded-full bg-accent-3 transition-[width] duration-300"
-                style={{ width: `${(viewedCount / changes.length) * 100}%` }}
+                style={{width: `${(viewedCount / changes.length) * 100}%`}}
               />
             </span>
             <span className="truncate">
@@ -115,29 +139,45 @@ export function ChangesPage({
         <Button
           variant="ghost"
           size="icon-sm"
-          className={cn("text-muted-ink", changes.length === 0 && "ml-auto")}
+          className={cn('text-muted-ink', changes.length === 0 && 'ml-auto')}
           disabled={changes.length === 0 || (allCollapsed && allViewed)}
-          title={allCollapsed ? "Expand all files" : "Collapse all files"}
-          aria-label={allCollapsed ? "Expand all files" : "Collapse all files"}
-          onClick={() => setFolds(allCollapsed ? new Map() : new Map(changes.map((c) => [c.path, true])))}
+          title={allCollapsed ? 'Expand all files' : 'Collapse all files'}
+          aria-label={allCollapsed ? 'Expand all files' : 'Collapse all files'}
+          onClick={() =>
+            setFolds(
+              allCollapsed
+                ? new Map()
+                : new Map(changes.map(c => [c.path, true])),
+            )
+          }
         >
-          {allCollapsed ? <ChevronsUpDownIcon size={14} /> : <ChevronsDownUpIcon size={14} />}
+          {allCollapsed ? (
+            <ChevronsUpDownIcon size={14} />
+          ) : (
+            <ChevronsDownUpIcon size={14} />
+          )}
         </Button>
         <CommitMenu git={git} running={running} onAskAgent={onAskAgent} />
         <ReviewMenu count={comments.length} running={running} onSend={onSend} />
       </div>
-      {git.error && <p className={cn(ERROR_BANNER, "mx-4 mb-4")}>{git.error}</p>}
+      {git.error && (
+        <p className={cn(ERROR_BANNER, 'mx-4 mb-4')}>{git.error}</p>
+      )}
 
       <div className="flex px-4 pb-4">
         <div className="flex min-w-0 flex-1 flex-col gap-4">
           {changes.length === 0 && (
             <div className="flex flex-col items-center gap-2 rounded-(--radius-card) border border-dashed border-hairline py-16 text-center text-muted-ink">
               <FileDiffIcon size={24} strokeWidth={1.5} />
-              <span className="text-[14px] font-medium text-ink">No changes to review</span>
-              <span className="text-[12px]">Files the agent edits in this thread show up here.</span>
+              <span className="text-[14px] font-medium text-ink">
+                No changes to review
+              </span>
+              <span className="text-[12px]">
+                Files the agent edits in this thread show up here.
+              </span>
             </div>
           )}
-          {treeOrder(tree).map((change) => (
+          {treeOrder(tree).map(change => (
             <FileCard
               key={change.path}
               diff={diffs.get(change.path)}
@@ -146,21 +186,32 @@ export function ChangesPage({
               open={isOpen(change.path)}
               onToggleOpen={() => toggleOpen(change.path)}
               onToggleViewed={() => toggleViewed(change.path)}
-              comments={comments.filter((c) => c.path === change.path)}
+              comments={comments.filter(c => c.path === change.path)}
               reviewing={comments.length > 0}
               draft={draft?.path === change.path ? draft : null}
-              onStartDraft={(d) => setDraft({ ...d, path: change.path })}
+              onStartDraft={d => setDraft({...d, path: change.path})}
               onCancelDraft={() => setDraft(null)}
-              onAddComment={(text) => {
+              onAddComment={text => {
                 if (!draft) return;
-                onComments([...comments, { id: crypto.randomUUID(), text, ...draft }]);
+                onComments([
+                  ...comments,
+                  {id: crypto.randomUUID(), text, ...draft},
+                ]);
+
                 setDraft(null);
               }}
-              onDeleteComment={(id) => onComments(comments.filter((c) => c.id !== id))}
+              onDeleteComment={id =>
+                onComments(comments.filter(c => c.id !== id))
+              }
             />
           ))}
           {changes.length > 0 && allViewed && (
-            <AllReviewed files={changes.length} comments={comments.length} running={running} onSend={onSend} />
+            <AllReviewed
+              files={changes.length}
+              comments={comments.length}
+              running={running}
+              onSend={onSend}
+            />
           )}
         </div>
       </div>
@@ -168,7 +219,7 @@ export function ChangesPage({
   );
 }
 
-export const anchor = (path: string) => `diff-${path.replace(/[^\w-]/g, "_")}`;
+export const anchor = (path: string) => `diff-${path.replace(/[^\w-]/g, '_')}`;
 
 function FileCard({
   diff,
@@ -202,6 +253,7 @@ function FileCard({
 }) {
   const section = useRef<HTMLElement>(null);
   const header = useRef<HTMLElement>(null);
+
   // Folding a file while its header is stuck pulls the files below up past the top of the view, so the page
   // scrolls back to keep the folded header where it was.
   const keepInView = (fold: () => void) => {
@@ -209,14 +261,19 @@ function FileCard({
       open &&
       section.current &&
       header.current &&
-      section.current.getBoundingClientRect().top < header.current.getBoundingClientRect().top - 1;
+      section.current.getBoundingClientRect().top <
+        header.current.getBoundingClientRect().top - 1;
+
     fold();
-    if (stuck) requestAnimationFrame(() => section.current?.scrollIntoView({ block: "start" }));
+    if (stuck)
+      requestAnimationFrame(() =>
+        section.current?.scrollIntoView({block: 'start'}),
+      );
   };
 
   const status = fileStatus(diff);
-  const isNew = status === "new";
-  const isDeleted = status === "deleted";
+  const isNew = status === 'new';
+  const isDeleted = status === 'deleted';
 
   return (
     <section
@@ -226,48 +283,80 @@ function FileCard({
     >
       {/* The backing covers the card's own top edge in the page colour, and the header draws its rounded border on
           it, so the header looks the same at rest and stuck, with code scrolling under its corners. */}
-      <header ref={header} className={cn("sticky z-20 -mx-px -mt-px bg-surface", BELOW_TOOLBAR, !open && "-mb-px")}>
+      <header
+        ref={header}
+        className={cn(
+          'sticky z-20 -mx-px -mt-px bg-surface',
+          BELOW_TOOLBAR,
+          !open && '-mb-px',
+        )}
+      >
         <div
           className={cn(
-            "group/header flex h-11 items-center gap-2 rounded-t-(--radius-card) border border-hairline bg-surface px-2",
-            !open && "rounded-b-(--radius-card)",
+            'group/header flex h-11 items-center gap-2 rounded-t-(--radius-card) border border-hairline bg-surface px-2',
+            !open && 'rounded-b-(--radius-card)',
           )}
         >
           <button
             type="button"
             className="shrink-0 cursor-pointer rounded p-1 text-muted-ink hover:bg-surface-card hover:text-ink"
             onClick={() => keepInView(onToggleOpen)}
-            title={open ? "Collapse file" : "Expand file"}
+            title={open ? 'Collapse file' : 'Expand file'}
             aria-expanded={open}
           >
-            {open ? <ChevronDownIcon size={16} /> : <ChevronRightIcon size={16} />}
+            {open ? (
+              <ChevronDownIcon size={16} />
+            ) : (
+              <ChevronRightIcon size={16} />
+            )}
           </button>
-          <span className={cn("flex min-w-0 transition-opacity", viewed && "opacity-60")}>
+          <span
+            className={cn(
+              'flex min-w-0 transition-opacity',
+              viewed && 'opacity-60',
+            )}
+          >
             <FilePath path={change.path} />
           </span>
           <CopyButton text={change.path} label="Copy file path" />
           {(isNew || isDeleted) && (
             <span
               className={cn(
-                "shrink-0 rounded-(--radius-pill) px-2 py-0.5 type-badge",
-                isNew ? "bg-diff-insert-line text-diff-insert-ink" : "bg-diff-delete-line text-diff-delete-ink",
+                'shrink-0 rounded-(--radius-pill) px-2 py-0.5 type-badge',
+                isNew
+                  ? 'bg-diff-insert-line text-diff-insert-ink'
+                  : 'bg-diff-delete-line text-diff-delete-ink',
               )}
             >
-              {isNew ? "New" : "Deleted"}
+              {isNew ? 'New' : 'Deleted'}
             </span>
           )}
-          <span className={cn("ml-auto shrink-0 pl-2 transition-opacity", viewed && "opacity-50")}>
+          <span
+            className={cn(
+              'ml-auto shrink-0 pl-2 transition-opacity',
+              viewed && 'opacity-50',
+            )}
+          >
             <DiffStat {...lineStats(change, diff)} compact />
           </span>
-          <ViewedToggle viewed={viewed} onToggle={() => (viewed ? onToggleViewed() : keepInView(onToggleViewed))} />
+          <ViewedToggle
+            viewed={viewed}
+            onToggle={() =>
+              viewed ? onToggleViewed() : keepInView(onToggleViewed)
+            }
+          />
         </div>
       </header>
       {open && (
         <div className="overflow-hidden rounded-b-(--radius-card)">
           {diff === undefined ? (
-            <p className="px-4 py-6 text-center type-small text-muted-ink">Loading diff…</p>
-          ) : "error" in diff ? (
-            <p className="px-4 py-6 text-center type-small text-error-ink">{diff.error}</p>
+            <p className="px-4 py-6 text-center type-small text-muted-ink">
+              Loading diff…
+            </p>
+          ) : 'error' in diff ? (
+            <p className="px-4 py-6 text-center type-small text-error-ink">
+              {diff.error}
+            </p>
           ) : (
             <DiffViewer
               path={change.path}
@@ -305,18 +394,18 @@ function AllReviewed({
       <CircleCheckIcon size={18} className="shrink-0 text-success-ink" />
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="font-medium text-ink">
-          All {files} {files === 1 ? "file" : "files"} reviewed
+          All {files} {files === 1 ? 'file' : 'files'} reviewed
         </span>
         <span className="text-[12px] text-muted-ink">
           {comments > 0
             ? running
-              ? "Send your comments to the agent once it finishes."
-              : `Send your ${comments === 1 ? "comment" : `${comments} comments`} to the agent, or keep adding more.`
+              ? 'Send your comments to the agent once it finishes.'
+              : `Send your ${comments === 1 ? 'comment' : `${comments} comments`} to the agent, or keep adding more.`
             : "Nice work. Commit when you're ready."}
         </span>
       </div>
       {comments > 0 && (
-        <Button size="sm" disabled={running} onClick={() => onSend("")}>
+        <Button size="sm" disabled={running} onClick={() => onSend('')}>
           Send review
         </Button>
       )}
@@ -325,15 +414,26 @@ function AllReviewed({
 }
 
 /** A file header's "Viewed" mark: a circle that ticks green. */
-export function ViewedToggle({ viewed, onToggle }: { viewed: boolean; onToggle: () => void }) {
+function ViewedToggle({
+  viewed,
+  onToggle,
+}: {
+  viewed: boolean;
+  onToggle: () => void;
+}) {
   return (
     <label
       className={cn(
-        "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-control) px-2 text-[12px] select-none hover:bg-surface-card hover:text-ink has-focus-visible:shadow-[0_0_0_3px_var(--color-focus-ring)]",
-        viewed ? "text-ink" : "text-muted-ink",
+        'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-control) px-2 text-[12px] select-none hover:bg-surface-card hover:text-ink has-focus-visible:shadow-[0_0_0_3px_var(--color-focus-ring)]',
+        viewed ? 'text-ink' : 'text-muted-ink',
       )}
     >
-      <input type="checkbox" className="sr-only" checked={viewed} onChange={onToggle} />
+      <input
+        type="checkbox"
+        className="sr-only"
+        checked={viewed}
+        onChange={onToggle}
+      />
       {viewed ? (
         <CircleCheckIcon size={15} className="text-success-ink" />
       ) : (
@@ -345,25 +445,33 @@ export function ViewedToggle({ viewed, onToggle }: { viewed: boolean; onToggle: 
 }
 
 /** Copies text, showing a tick for a moment after. Shown while the pointer is over the file header (group/header). */
-export function CopyButton({ text, label }: { text: string; label: string }) {
+function CopyButton({text, label}: {text: string; label: string}) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 1500);
+
     return () => clearTimeout(timer);
   }, [copied]);
+
   return (
     <button
       type="button"
       aria-label={label}
-      title={copied ? "Copied" : label}
+      title={copied ? 'Copied' : label}
       className={cn(
-        "shrink-0 cursor-pointer rounded p-1 text-muted-ink transition-opacity hover:bg-surface-card hover:text-ink focus-visible:opacity-100 group-hover/header:opacity-100",
-        copied ? "opacity-100" : "opacity-0",
+        'shrink-0 cursor-pointer rounded p-1 text-muted-ink transition-opacity hover:bg-surface-card hover:text-ink focus-visible:opacity-100 group-hover/header:opacity-100',
+        copied ? 'opacity-100' : 'opacity-0',
       )}
-      onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
+      onClick={() =>
+        void navigator.clipboard.writeText(text).then(() => setCopied(true))
+      }
     >
-      {copied ? <CheckIcon size={14} className="text-success-ink" /> : <CopyIcon size={14} />}
+      {copied ? (
+        <CheckIcon size={14} className="text-success-ink" />
+      ) : (
+        <CopyIcon size={14} />
+      )}
     </button>
   );
 }
@@ -379,20 +487,26 @@ function CommitMenu({
 }: {
   git: GitActions;
   running: boolean;
-  onAskAgent: (message: { text: string; intent: MessageIntent }) => void;
+  onAskAgent: (message: {text: string; intent: MessageIntent}) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState('');
   const flow = useCommitFlow(git, onAskAgent, () => {
-    setMessage("");
+    setMessage('');
     setOpen(false);
   });
-  const { state, busy } = git;
+
+  const {state, busy} = git;
   const hasChanges = state !== null && state.uncommitted > 0;
   const canCommit = hasChanges && !running;
   const canPush = state !== null && state.unpushed > 0 && state.canPush;
-  const files = state ? `${state.uncommitted} ${state.uncommitted === 1 ? "file" : "files"}` : "";
-  const commits = state ? `${state.unpushed} ${state.unpushed === 1 ? "commit" : "commits"}` : "";
+  const files = state
+    ? `${state.uncommitted} ${state.uncommitted === 1 ? 'file' : 'files'}`
+    : '';
+
+  const commits = state
+    ? `${state.unpushed} ${state.unpushed === 1 ? 'commit' : 'commits'}`
+    : '';
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -409,7 +523,11 @@ function CommitMenu({
           title={`Push ${commits}`}
           onClick={() => void git.push()}
         >
-          {busy === "push" ? <LoaderIcon size={14} className="animate-spin" /> : <ArrowUpIcon size={14} />}
+          {busy === 'push' ? (
+            <LoaderIcon size={14} className="animate-spin" />
+          ) : (
+            <ArrowUpIcon size={14} />
+          )}
           Push
         </Button>
       ) : (
@@ -418,11 +536,13 @@ function CommitMenu({
             variant="outline"
             size="sm"
             disabled={(!canCommit && !canPush) || busy !== null}
-            title={running && !canPush ? "The agent is still working" : undefined}
+            title={
+              running && !canPush ? 'The agent is still working' : undefined
+            }
             aria-expanded={open}
-            onClick={() => setOpen((o) => !o)}
+            onClick={() => setOpen(o => !o)}
           >
-            {busy === "push" ? (
+            {busy === 'push' ? (
               <LoaderIcon size={14} className="animate-spin" />
             ) : (
               <GitCommitHorizontalIcon size={14} />
@@ -442,12 +562,14 @@ function CommitMenu({
                 }}
               />
               {flow.warning ? (
-                <div className={cn(POPOVER, "text-[12px]")}>
+                <div className={cn(POPOVER, 'text-[12px]')}>
                   <CommitWarning flow={flow} busy={busy !== null} />
                 </div>
               ) : (
                 <form onSubmit={submit} className={POPOVER}>
-                  <div className="border-b border-hairline px-3 py-2 type-body-strong text-ink">Commit {files}</div>
+                  <div className="border-b border-hairline px-3 py-2 type-body-strong text-ink">
+                    Commit {files}
+                  </div>
                   <div className="p-3">
                     {!canCommit && (
                       <p className="mb-2 type-caption text-muted-ink">
@@ -455,23 +577,27 @@ function CommitMenu({
                       </p>
                     )}
                     <input
-                      ref={(el) => el?.focus()}
+                      ref={el => el?.focus()}
                       disabled={!canCommit}
                       value={message}
-                      onChange={(e) => setMessage(e.target.value)}
-                      onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+                      onChange={e => setMessage(e.target.value)}
+                      onKeyDown={e => e.key === 'Escape' && setOpen(false)}
                       placeholder="Commit message"
                       aria-label="Commit message"
                       className={FIELD}
                     />
                     {canPush && (
                       <div className="mt-3 flex items-center gap-2 type-caption text-muted-ink">
-                        <span className="mr-auto">{commits} not pushed yet</span>
+                        <span className="mr-auto">
+                          {commits} not pushed yet
+                        </span>
                         <Button
                           variant="ghost"
                           size="xs"
                           disabled={busy !== null}
-                          onClick={() => void git.push().then(() => setOpen(false))}
+                          onClick={() =>
+                            void git.push().then(() => setOpen(false))
+                          }
                         >
                           <ArrowUpIcon size={12} />
                           Push now
@@ -488,18 +614,28 @@ function CommitMenu({
                       title="Stage the changes and ask the agent to commit them, writing the message itself"
                       onClick={() => void flow.agentCommit()}
                     >
-                      {busy === "agent" ? (
+                      {busy === 'agent' ? (
                         <LoaderIcon size={14} className="animate-spin" />
                       ) : (
                         <SparklesIcon size={14} />
                       )}
                       Agent commit
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setOpen(false)}
+                    >
                       Cancel
                     </Button>
-                    <Button type="submit" size="sm" disabled={!canCommit || !message.trim() || busy !== null}>
-                      {busy === "commit" && <LoaderIcon size={14} className="animate-spin" />}
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={!canCommit || !message.trim() || busy !== null}
+                    >
+                      {busy === 'commit' && (
+                        <LoaderIcon size={14} className="animate-spin" />
+                      )}
                       Commit {files}
                     </Button>
                   </div>
@@ -523,19 +659,25 @@ function ReviewMenu({
   onSend: (summary: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [summary, setSummary] = useState("");
-  const canSend = !running && (count > 0 || summary.trim() !== "");
+  const [summary, setSummary] = useState('');
+  const canSend = !running && (count > 0 || summary.trim() !== '');
+
   const send = () => {
     if (!canSend) return;
     onSend(summary);
-    setSummary("");
+    setSummary('');
     setOpen(false);
   };
+
   return (
     <div className="relative">
-      <Button size="sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <Button size="sm" aria-expanded={open} onClick={() => setOpen(o => !o)}>
         Review changes
-        {count > 0 && <span className="rounded-full bg-primary-foreground/20 px-1.5 text-[11px]">{count}</span>}
+        {count > 0 && (
+          <span className="rounded-full bg-primary-foreground/20 px-1.5 text-[11px]">
+            {count}
+          </span>
+        )}
         <ChevronDownIcon size={14} />
       </Button>
       {open && (
@@ -547,26 +689,28 @@ function ReviewMenu({
             onClick={() => setOpen(false)}
           />
           <div className={POPOVER}>
-            <div className="border-b border-hairline px-3 py-2 type-body-strong text-ink">Finish your review</div>
+            <div className="border-b border-hairline px-3 py-2 type-body-strong text-ink">
+              Finish your review
+            </div>
             <div className="p-3">
               <textarea
-                ref={(el) => el?.focus()}
+                ref={el => el?.focus()}
                 value={summary}
                 rows={5}
                 placeholder="Leave a comment"
-                className={cn(FIELD, "resize-y")}
-                onChange={(e) => setSummary(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") setOpen(false);
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
+                className={cn(FIELD, 'resize-y')}
+                onChange={e => setSummary(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Escape') setOpen(false);
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send();
                 }}
               />
               <p className="mt-2 type-caption text-muted-ink">
                 {running
-                  ? "The agent is still working. Send the review when it finishes."
+                  ? 'The agent is still working. Send the review when it finishes.'
                   : count === 0
-                    ? "No pending comments. Click the + beside a line to add one."
-                    : `${count} pending ${count === 1 ? "comment" : "comments"} will be sent to the agent.`}
+                    ? 'No pending comments. Click the + beside a line to add one.'
+                    : `${count} pending ${count === 1 ? 'comment' : 'comments'} will be sent to the agent.`}
               </p>
             </div>
             <div className="flex justify-end gap-2 border-t border-hairline px-3 py-2">

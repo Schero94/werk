@@ -1,12 +1,12 @@
-import { assembleTools, type ToolProvider } from "../setup/providers.ts";
-import { builtinTools } from "../tools/registry.ts";
-import { catalogTools } from "../tools/tool-catalog.ts";
-import { buildSystemPrompt } from "./system-prompt.ts";
+import {assembleTools, type ToolProvider} from '../setup/providers.ts';
+import {builtinTools} from '../tools/registry.ts';
+import {catalogTools} from '../tools/tool-catalog.ts';
+import {buildSystemPrompt} from './system-prompt.ts';
 
 /** Where a tool sent with every request comes from. */
-export type ToolGroup = "built-in" | "rokura" | "catalog";
+type ToolGroup = 'built-in' | 'rokura' | 'catalog';
 
-export interface ToolInfo {
+interface ToolInfo {
   name: string;
   description: string;
   schema: unknown;
@@ -16,9 +16,14 @@ export interface ToolInfo {
 export interface RequestPreamble {
   system: string;
   /** Sent with every request. */
-  tools: (ToolInfo & { group: ToolGroup })[];
+  tools: (ToolInfo & {group: ToolGroup})[];
   /** Deferred tools, by namespace: listed by name in the context, loaded when the model looks them up. */
-  catalog: { name: string; summary?: string; instructions?: string; tools: ToolInfo[] }[];
+  catalog: {
+    name: string;
+    summary?: string;
+    instructions?: string;
+    tools: ToolInfo[];
+  }[];
 }
 
 /**
@@ -28,21 +33,34 @@ export interface RequestPreamble {
  */
 export function requestPreamble(extra: ToolProvider): RequestPreamble {
   const catalog = catalogTools(extra.deferred ?? []);
-  const info = (name: string, t: { description: string; jsonSchema: unknown }): ToolInfo => ({
+  const info = (
+    name: string,
+    t: {description: string; jsonSchema: unknown},
+  ): ToolInfo => ({
     name,
     description: t.description,
     schema: t.jsonSchema,
   });
+
   const group = (name: string): ToolGroup =>
-    Object.hasOwn(builtinTools, name) ? "built-in" : Object.hasOwn(catalog, name) ? "catalog" : "rokura";
+    Object.hasOwn(builtinTools, name)
+      ? 'built-in'
+      : Object.hasOwn(catalog, name)
+        ? 'catalog'
+        : 'rokura';
+
   const tools = assembleTools(extra, builtinTools, true);
+
   return {
-    system: buildSystemPrompt(extra.sections, undefined, { catalog: true }),
-    tools: Object.entries(tools).map(([name, t]) => ({ ...info(name, t), group: group(name) })),
-    catalog: (extra.deferred ?? []).map((ns) => ({
+    system: buildSystemPrompt(extra.sections, undefined, {catalog: true}),
+    tools: Object.entries(tools).map(([name, t]) => ({
+      ...info(name, t),
+      group: group(name),
+    })),
+    catalog: (extra.deferred ?? []).map(ns => ({
       name: ns.name,
-      ...(ns.summary ? { summary: ns.summary } : {}),
-      ...(ns.instructions ? { instructions: ns.instructions } : {}),
+      ...(ns.summary ? {summary: ns.summary} : {}),
+      ...(ns.instructions ? {instructions: ns.instructions} : {}),
       tools: Object.entries(ns.tools).map(([name, t]) => info(name, t)),
     })),
   };

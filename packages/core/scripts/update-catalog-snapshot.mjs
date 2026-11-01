@@ -1,13 +1,14 @@
 // Refreshes src/models/catalog-snapshot.json from https://models.dev/api.json.
 // Only the providers that ship as presets are kept, trimmed to the fields the parser reads.
-import { writeFileSync } from "node:fs";
+import {writeFileSync} from 'node:fs';
 
-const PRESETS = ["anthropic", "openai"];
-const res = await fetch("https://models.dev/api.json");
+const PRESETS = ['anthropic', 'openai'];
+const res = await fetch('https://models.dev/api.json');
 if (!res.ok) throw new Error(`models.dev responded ${res.status}`);
 const all = await res.json();
 
 const out = {};
+
 for (const id of PRESETS) {
   const p = all[id];
   out[id] = {
@@ -28,8 +29,11 @@ for (const id of PRESETS) {
           tool_call: m.tool_call,
           status: m.status,
           release_date: m.release_date,
-          modalities: { input: m.modalities?.input, output: m.modalities?.output },
-          limit: { context: m.limit?.context, output: m.limit?.output },
+          modalities: {
+            input: m.modalities?.input,
+            output: m.modalities?.output,
+          },
+          limit: {context: m.limit?.context, output: m.limit?.output},
           cost: {
             input: m.cost?.input,
             output: m.cost?.output,
@@ -41,5 +45,10 @@ for (const id of PRESETS) {
     ),
   };
 }
-writeFileSync(new URL("../src/models/catalog-snapshot.json", import.meta.url), `${JSON.stringify(out, null, 1)}\n`);
-console.log("wrote snapshot for", PRESETS.join(", "));
+
+writeFileSync(
+  new URL('../src/models/catalog-snapshot.json', import.meta.url),
+  `${JSON.stringify(out, null, 1)}\n`,
+);
+
+console.log('wrote snapshot for', PRESETS.join(', '));

@@ -1,26 +1,36 @@
-import { z } from "zod";
-import { AppProposal } from "./app.ts";
-import { MAX_QUESTIONS, Question, QuestionAnswer } from "./question.ts";
+import {z} from 'zod';
 
-export * from "./app.ts";
-export * from "./mcp.ts";
-export * from "./memory.ts";
-export * from "./question.ts";
-export * from "./settings.ts";
-export * from "./skills.ts";
+import {AppProposal} from './app.ts';
+import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
 
-export const PendingAction = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("exec"), command: z.string(), reason: z.string().optional() }),
-  z.object({ kind: z.literal("write"), path: z.string(), preview: z.string() }),
-  z.object({ kind: z.literal("mcp"), server: z.string(), tool: z.string(), input: z.unknown() }),
+export * from './app.ts';
+export * from './mcp.ts';
+export * from './memory.ts';
+export * from './question.ts';
+export * from './settings.ts';
+export * from './skills.ts';
+
+export const PendingAction = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('exec'),
+    command: z.string(),
+    reason: z.string().optional(),
+  }),
+  z.object({kind: z.literal('write'), path: z.string(), preview: z.string()}),
+  z.object({
+    kind: z.literal('mcp'),
+    server: z.string(),
+    tool: z.string(),
+    input: z.unknown(),
+  }),
   /** A change to Rokura itself; always asked about, whatever the approval policy. */
-  z.object({ kind: z.literal("app"), proposal: AppProposal }),
+  z.object({kind: z.literal('app'), proposal: AppProposal}),
   /**
    * Questions the agent asks the user; always asked, whatever the approval policy. Clients approve with the action
    * revised to carry `answers`, one per question (null where left unanswered), or `skipped` when the user declined.
    */
   z.object({
-    kind: z.literal("question"),
+    kind: z.literal('question'),
     questions: z.array(Question).min(1).max(MAX_QUESTIONS),
     answers: z.array(QuestionAnswer.nullable()).max(MAX_QUESTIONS).optional(),
     skipped: z.boolean().optional(),
@@ -46,7 +56,11 @@ export const ContextBreakdown = z.object({
   /** MCP tool definitions and their prompt section. Absent on older threads. */
   mcp: z.number().int().nonnegative().optional(),
   /** `mcp` split by server, largest first. */
-  mcpServers: z.array(z.object({ server: z.string(), tokens: z.number().int().nonnegative() })).optional(),
+  mcpServers: z
+    .array(
+      z.object({server: z.string(), tokens: z.number().int().nonnegative()}),
+    )
+    .optional(),
 });
 export type ContextBreakdown = z.infer<typeof ContextBreakdown>;
 
@@ -77,9 +91,9 @@ export const MAX_ATTACHMENTS = 10;
  * What a message the app wrote on the user's behalf is for, so clients can show it as such. Only the app sets it,
  * never typed text, so a user's own message never turns into a card by looking like one. The model sees just the text.
  */
-export const MessageIntent = z.discriminatedUnion("kind", [
+export const MessageIntent = z.discriminatedUnion('kind', [
   z.object({
-    kind: z.literal("commit"),
+    kind: z.literal('commit'),
     paths: z.array(z.string().max(4096)).max(10_000),
     /** The agent was also asked to push once it committed. */
     push: z.boolean().optional(),
@@ -88,44 +102,57 @@ export const MessageIntent = z.discriminatedUnion("kind", [
    * Picking up a turn that was interrupted, e.g. because the app quit or crashed while it ran; `after: "context-full"`
    * when it stopped because the conversation outgrew the context window, and continues from observations.
    */
-  z.object({ kind: z.literal("resume"), after: z.literal("context-full").optional() }),
+  z.object({
+    kind: z.literal('resume'),
+    after: z.literal('context-full').optional(),
+  }),
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;
 
 // Client -> Core
 
-export const ClientMsg = z.discriminatedUnion("type", [
+export const ClientMsg = z.discriminatedUnion('type', [
   z
     .object({
-      type: z.literal("session.message"),
+      type: z.literal('session.message'),
       text: z.string(),
       attachments: z.array(Attachment).max(MAX_ATTACHMENTS).optional(),
       intent: MessageIntent.optional(),
     })
-    .refine((m) => m.text.trim() || m.attachments?.length, "A message needs text or an attachment."),
+    .refine(
+      m => m.text.trim() || m.attachments?.length,
+      'A message needs text or an attachment.',
+    ),
   z.object({
-    type: z.literal("approval.respond"),
+    type: z.literal('approval.respond'),
     requestId: z.string(),
-    decision: z.enum(["approve", "reject"]),
+    decision: z.enum(['approve', 'reject']),
     note: z.string().optional(),
     /** The action as the user changed it before approving, for actions that allow it (app proposals). */
     revised: PendingAction.optional(),
   }),
-  z.object({ type: z.literal("session.cancel") }),
+  z.object({type: z.literal('session.cancel')}),
 ]);
 export type ClientMsg = z.infer<typeof ClientMsg>;
 
 // Core -> Client. Every event carries a per-session, monotonically increasing
 // `seq` so clients can resume a stream after reconnecting.
 
-const base = { sessionId: z.string(), seq: z.number().int().nonnegative() };
+const base = {sessionId: z.string(), seq: z.number().int().nonnegative()};
 
 /**
  * How a turn ended. `interrupted` means it never got to finish, because the app quit or crashed while it ran; the work up
  * to its last saved step is kept, and it can be continued. `cancelled` means the user stopped it. `context-full` means
  * the next model call wouldn't fit the thread's context window, so it wasn't made.
  */
-export const TurnStatus = z.enum(["completed", "failed", "cancelled", "step-limit", "interrupted", "context-full"]);
+export const TurnStatus = z.enum([
+  'completed',
+  'failed',
+  'cancelled',
+  'step-limit',
+  'interrupted',
+  'context-full',
+]);
 export type TurnStatus = z.infer<typeof TurnStatus>;
 
 /** Ties a subagent's progress to the `spawn_agent` call in the parent that runs it. */
@@ -137,11 +164,11 @@ const agentBase = {
   agentId: z.string(),
 };
 
-export const CoreEvent = z.discriminatedUnion("type", [
+export const CoreEvent = z.discriminatedUnion('type', [
   /** Carries the user's message so a transcript can be rebuilt from events alone. */
   z.object({
     ...base,
-    type: z.literal("turn.started"),
+    type: z.literal('turn.started'),
     /** When the turn started, in ms since the epoch. Absent in threads saved before it was recorded. */
     at: z.number().int().nonnegative().optional(),
     text: z.string(),
@@ -154,7 +181,7 @@ export const CoreEvent = z.discriminatedUnion("type", [
    */
   z.object({
     ...base,
-    type: z.literal("turn.steered"),
+    type: z.literal('turn.steered'),
     at: z.number().int().nonnegative(),
     text: z.string(),
     attachments: z.array(Attachment).optional(),
@@ -169,9 +196,9 @@ export const CoreEvent = z.discriminatedUnion("type", [
    */
   z.object({
     ...base,
-    type: z.literal("memory.updated"),
-    phase: z.enum(["observing", "observed", "resumed", "failed"]),
-    reason: z.literal("limit").optional(),
+    type: z.literal('memory.updated'),
+    phase: z.enum(['observing', 'observed', 'resumed', 'failed']),
+    reason: z.literal('limit').optional(),
     midTurn: z.boolean().optional(),
     reflected: z.boolean().optional(),
     tokensBefore: z.number().optional(),
@@ -179,18 +206,23 @@ export const CoreEvent = z.discriminatedUnion("type", [
     step: StepUsage.optional(),
     model: z.string().optional(),
   }),
-  z.object({ ...base, type: z.literal("assistant.delta"), text: z.string() }),
+  z.object({...base, type: z.literal('assistant.delta'), text: z.string()}),
   z.object({
     ...base,
-    type: z.literal("tool.started"),
+    type: z.literal('tool.started'),
     callId: z.string(),
     tool: z.string(),
     input: z.unknown(),
   }),
-  z.object({ ...base, type: z.literal("tool.output"), callId: z.string(), chunk: z.string() }),
   z.object({
     ...base,
-    type: z.literal("tool.finished"),
+    type: z.literal('tool.output'),
+    callId: z.string(),
+    chunk: z.string(),
+  }),
+  z.object({
+    ...base,
+    type: z.literal('tool.finished'),
     callId: z.string(),
     ok: z.boolean(),
     summary: z.string(),
@@ -200,7 +232,7 @@ export const CoreEvent = z.discriminatedUnion("type", [
   /** How many tokens the conversation occupies in the model's context window, after each model call. */
   z.object({
     ...base,
-    type: z.literal("context.updated"),
+    type: z.literal('context.updated'),
     contextTokens: z.number().int().nonnegative(),
     breakdown: ContextBreakdown.optional(),
     /** What this model call used, as the provider reported it, including how much of the prompt came from its cache. */
@@ -208,7 +240,7 @@ export const CoreEvent = z.discriminatedUnion("type", [
   }),
   z.object({
     ...base,
-    type: z.literal("approval.request"),
+    type: z.literal('approval.request'),
     requestId: z.string(),
     /** The tool call waiting for the answer. */
     callId: z.string().optional(),
@@ -216,7 +248,7 @@ export const CoreEvent = z.discriminatedUnion("type", [
   }),
   z.object({
     ...base,
-    type: z.literal("approval.resolved"),
+    type: z.literal('approval.resolved'),
     requestId: z.string(),
     approved: z.boolean(),
     /** The action that was approved, when the user changed it from the one requested. */
@@ -224,7 +256,7 @@ export const CoreEvent = z.discriminatedUnion("type", [
   }),
   z.object({
     ...base,
-    type: z.literal("turn.finished"),
+    type: z.literal('turn.finished'),
     status: TurnStatus,
     error: z.string().optional(),
     /** The turn's tokens, including those its subagents used. */
@@ -243,7 +275,7 @@ export const CoreEvent = z.discriminatedUnion("type", [
    */
   z.object({
     ...agentBase,
-    type: z.literal("agent.started"),
+    type: z.literal('agent.started'),
     /** The kind of subagent, e.g. "explore". */
     agent: z.string(),
     /** A few words saying what it's doing, for one-line displays. */
@@ -257,19 +289,19 @@ export const CoreEvent = z.discriminatedUnion("type", [
   /** One of a subagent's tool calls started (`running`) or finished. */
   z.object({
     ...agentBase,
-    type: z.literal("agent.tool"),
+    type: z.literal('agent.tool'),
     toolCallId: z.string(),
     tool: z.string(),
     /** What the call was about, e.g. its path or command; set when it starts. */
     subject: z.string().optional(),
-    status: z.enum(["running", "ok", "error"]),
+    status: z.enum(['running', 'ok', 'error']),
     summary: z.string().optional(),
   }),
   /** One of a subagent's model calls, so its tokens count towards the thread's cost. Not part of the thread's context. */
-  z.object({ ...agentBase, type: z.literal("agent.step"), step: StepUsage }),
+  z.object({...agentBase, type: z.literal('agent.step'), step: StepUsage}),
   z.object({
     ...agentBase,
-    type: z.literal("agent.finished"),
+    type: z.literal('agent.finished'),
     status: TurnStatus,
     usage: Usage,
     durationMs: z.number().nonnegative(),
@@ -277,36 +309,48 @@ export const CoreEvent = z.discriminatedUnion("type", [
 ]);
 export type CoreEvent = z.infer<typeof CoreEvent>;
 
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
 
 /** A CoreEvent before the session stamps it with `sessionId` and `seq`. */
-export type CoreEventInput = DistributiveOmit<CoreEvent, "sessionId" | "seq">;
+export type CoreEventInput = DistributiveOmit<CoreEvent, 'sessionId' | 'seq'>;
 
 /** The parent's view of a subagent's work. */
-export type AgentEvent = Extract<CoreEvent, { type: `agent.${string}` }>;
+export type AgentEvent = Extract<CoreEvent, {type: `agent.${string}`}>;
 
 /** An agent event as a tool reports it, before the session adds its own call's id. */
-export type AgentEventInput = DistributiveOmit<AgentEvent, "sessionId" | "seq" | "callId">;
+export type AgentEventInput = DistributiveOmit<
+  AgentEvent,
+  'sessionId' | 'seq' | 'callId'
+>;
 
 /**
  * Provider options that mark a user message added to a running turn by steering, so it isn't counted as a turn of its
  * own. Providers only read their own key, so the model never sees it.
  */
-export const STEERED = { rokura: { steered: true } } as const;
+export const STEERED = {rokura: {steered: true}} as const;
 
 /** Whether a history message is one the user steered a running turn with, rather than one that started a turn. */
-export function isSteered(message: { role: string; providerOptions?: unknown }): boolean {
-  const options = message.providerOptions as { rokura?: { steered?: unknown } } | undefined;
-  return message.role === "user" && options?.rokura?.steered === true;
+export function isSteered(message: {
+  role: string;
+  providerOptions?: unknown;
+}): boolean {
+  const options = message.providerOptions as
+    | {rokura?: {steered?: unknown}}
+    | undefined;
+
+  return message.role === 'user' && options?.rokura?.steered === true;
 }
 
 /** The tool that hands a task to a subagent. */
-export const SPAWN_AGENT = "spawn_agent";
+export const SPAWN_AGENT = 'spawn_agent';
 
 /** The argument that best identifies a tool call, such as its command or path, for one-line displays. */
 export function toolCallSubject(input: unknown): string | undefined {
-  if (!input || typeof input !== "object") return undefined;
+  if (!input || typeof input !== 'object') return undefined;
   const o = input as Record<string, unknown>;
   const subject = o.command ?? o.path ?? o.pattern ?? o.glob;
-  return typeof subject === "string" ? subject : undefined;
+
+  return typeof subject === 'string' ? subject : undefined;
 }

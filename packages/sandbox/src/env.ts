@@ -2,5 +2,7 @@
 const MODEL_KEY = /_API_KEY$/i;
 
 export function commandEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !MODEL_KEY.test(name)));
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => !MODEL_KEY.test(name)),
+  );
 }

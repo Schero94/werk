@@ -1,7 +1,13 @@
-import type { ComponentProps, ReactNode } from "react";
-import { ChevronLeftIcon, ChevronRightIcon, ComposeIcon, SidebarIcon } from "@/components/icons";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import type {ComponentProps, ReactNode} from 'react';
+
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ComposeIcon,
+  SidebarIcon,
+} from '@/components/icons';
+import {Button} from '@/components/ui/button';
+import {cn} from '@/lib/utils';
 
 /**
  * The draggable bar across the top of the window: the macOS window controls, the sidebar toggle, back and forward
@@ -39,33 +45,51 @@ export function WindowBar({
       <div className="flex h-full w-[320px] shrink-0 items-center gap-0.5 overflow-hidden pl-2 transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-[108px] darwin:pl-[84px] darwin:group-data-[sidebar=hidden]/app:w-[184px]">
         <BarButton
           onClick={onToggleSidebar}
-          title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-          aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+          title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+          aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
           aria-pressed={sidebarOpen}
         >
           <SidebarIcon size={15} />
         </BarButton>
-        <BarButton onClick={onBack} disabled={!canGoBack} title="Back" aria-label="Back">
+        <BarButton
+          onClick={onBack}
+          disabled={!canGoBack}
+          title="Back"
+          aria-label="Back"
+        >
           <ChevronLeftIcon size={15} />
         </BarButton>
-        <BarButton onClick={onForward} disabled={!canGoForward} title="Forward" aria-label="Forward">
+        <BarButton
+          onClick={onForward}
+          disabled={!canGoForward}
+          title="Forward"
+          aria-label="Forward"
+        >
           <ChevronRightIcon size={15} />
         </BarButton>
       </div>
       <div className="flex min-w-0 flex-1 items-center pl-2">{children}</div>
-      <BarButton onClick={onNewThread} disabled={!onNewThread} title="New thread" aria-label="New thread">
+      <BarButton
+        onClick={onNewThread}
+        disabled={!onNewThread}
+        title="New thread"
+        aria-label="New thread"
+      >
         <ComposeIcon size={15} />
       </BarButton>
     </header>
   );
 }
 
-function BarButton({ className, ...props }: ComponentProps<typeof Button>) {
+function BarButton({className, ...props}: ComponentProps<typeof Button>) {
   return (
     <Button
       variant="ghost"
       size="icon-sm"
-      className={cn("text-muted-ink hover:bg-floor-hover hover:text-ink", className)}
+      className={cn(
+        'text-muted-ink hover:bg-floor-hover hover:text-ink',
+        className,
+      )}
       {...props}
     />
   );

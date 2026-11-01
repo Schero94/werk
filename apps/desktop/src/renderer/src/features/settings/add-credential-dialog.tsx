@@ -1,12 +1,13 @@
-import type { AdapterId } from "@rokura/protocol";
-import type { CredentialInput } from "@shared/inputs";
-import type { ProviderSummary } from "@shared/types";
-import { CircleAlertIcon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { Field, FieldDescription, FieldLabel } from "@/components/field";
-import { SearchSelect, type SearchSelectGroup } from "@/components/search-select";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import type {AdapterId} from '@rokura/protocol';
+import type {CredentialInput} from '@shared/inputs';
+import type {ProviderSummary} from '@shared/types';
+import {CircleAlertIcon} from 'lucide-react';
+import {useEffect, useMemo, useState} from 'react';
+
+import {Field, FieldDescription, FieldLabel} from '@/components/field';
+import {SearchSelect, type SearchSelectGroup} from '@/components/search-select';
+import {Alert, AlertDescription} from '@/components/ui/alert';
+import {Button} from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -14,18 +15,24 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ipcErrorMessage } from "@/lib/ipc-error";
+} from '@/components/ui/dialog';
+import {Input} from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 
-const CUSTOM = "custom";
-const PINNED = ["anthropic", "openai"];
+const CUSTOM = 'custom';
+const PINNED = ['anthropic', 'openai'];
 
-const ADAPTERS: { value: AdapterId; label: string }[] = [
-  { value: "openai-compatible", label: "OpenAI-compatible" },
-  { value: "openai", label: "OpenAI" },
-  { value: "anthropic", label: "Anthropic" },
+const ADAPTERS: {value: AdapterId; label: string}[] = [
+  {value: 'openai-compatible', label: 'OpenAI-compatible'},
+  {value: 'openai', label: 'OpenAI'},
+  {value: 'anthropic', label: 'Anthropic'},
 ];
 
 /** Saves a key and endpoint that models can then point to. */
@@ -37,48 +44,65 @@ export function AddCredentialDialog({
   onAdd: (input: CredentialInput) => Promise<void>;
 }) {
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
-  const [providerId, setProviderId] = useState("anthropic");
-  const [adapter, setAdapter] = useState<AdapterId>("openai-compatible");
-  const [name, setName] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [baseURL, setBaseURL] = useState("");
+  const [providerId, setProviderId] = useState('anthropic');
+  const [adapter, setAdapter] = useState<AdapterId>('openai-compatible');
+  const [name, setName] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [baseURL, setBaseURL] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     void window.rokura.getProviders().then(setProviders);
   }, []);
 
-  const provider = providers.find((p) => p.id === providerId);
+  const provider = providers.find(p => p.id === providerId);
   const custom = providerId === CUSTOM;
-  const effectiveAdapter = custom ? adapter : (provider?.adapter ?? "openai");
-  const needsURL = effectiveAdapter === "openai-compatible";
+  const effectiveAdapter = custom ? adapter : (provider?.adapter ?? 'openai');
+  const needsURL = effectiveAdapter === 'openai-compatible';
 
   // Presets first, then a generic endpoint, then everything else alphabetically.
   const groups = useMemo<SearchSelectGroup[]>(() => {
-    const option = (p: ProviderSummary) => ({ value: p.id, label: p.name });
+    const option = (p: ProviderSummary) => ({value: p.id, label: p.name});
+
     return [
       {
         options: [
-          ...PINNED.flatMap((id) => providers.filter((p) => p.id === id)).map(option),
-          { value: CUSTOM, label: "Custom endpoint", alwaysShown: true },
+          ...PINNED.flatMap(id => providers.filter(p => p.id === id)).map(
+            option,
+          ),
+          {value: CUSTOM, label: 'Custom endpoint', alwaysShown: true},
         ],
       },
-      { label: "More providers", options: providers.filter((p) => !PINNED.includes(p.id)).map(option) },
+      {
+        label: 'More providers',
+        options: providers.filter(p => !PINNED.includes(p.id)).map(option),
+      },
     ];
   }, [providers]);
 
   const choose = (id: string | null) => {
     if (!id) return;
     setProviderId(id);
-    setBaseURL("");
+    setBaseURL('');
   };
 
-  const valid = apiKey.trim() && (!custom || !needsURL || baseURL.trim()) && (custom || provider);
+  const valid =
+    apiKey.trim() &&
+    (!custom || !needsURL || baseURL.trim()) &&
+    (custom || provider);
 
   const submit = async () => {
     if (!valid) return;
+
     try {
-      await onAdd({ name, providerId, adapter: custom ? adapter : undefined, baseURL: baseURL || undefined, apiKey });
+      await onAdd({
+        name,
+        providerId,
+        adapter: custom ? adapter : undefined,
+        baseURL: baseURL || undefined,
+        apiKey,
+      });
+
       onClose();
     } catch (err) {
       setError(ipcErrorMessage(err));
@@ -86,11 +110,11 @@ export function AddCredentialDialog({
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={open => !open && onClose()}>
       <DialogContent className="sm:max-w-md">
         <form
           className="contents"
-          onSubmit={(e) => {
+          onSubmit={e => {
             e.preventDefault();
             void submit();
           }}
@@ -98,7 +122,8 @@ export function AddCredentialDialog({
           <DialogHeader>
             <DialogTitle>Add a credential</DialogTitle>
             <DialogDescription>
-              A key and endpoint that any of your models can use. Encrypted with your OS keychain.
+              A key and endpoint that any of your models can use. Encrypted with
+              your OS keychain.
             </DialogDescription>
           </DialogHeader>
           <Field>
@@ -117,14 +142,14 @@ export function AddCredentialDialog({
               <FieldLabel htmlFor="credential-adapter">API type</FieldLabel>
               <Select
                 value={adapter}
-                onValueChange={(value) => value && setAdapter(value as AdapterId)}
+                onValueChange={value => value && setAdapter(value as AdapterId)}
                 items={ADAPTERS}
               >
                 <SelectTrigger id="credential-adapter" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {ADAPTERS.map((a) => (
+                  {ADAPTERS.map(a => (
                     <SelectItem key={a.value} value={a.value}>
                       {a.label}
                     </SelectItem>
@@ -138,10 +163,12 @@ export function AddCredentialDialog({
             <Input
               id="credential-name"
               value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={custom ? "My endpoint" : (provider?.name ?? "")}
+              onChange={e => setName(e.target.value)}
+              placeholder={custom ? 'My endpoint' : (provider?.name ?? '')}
             />
-            <FieldDescription>How you'll recognize it in the list.</FieldDescription>
+            <FieldDescription>
+              How you'll recognize it in the list.
+            </FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor="credential-key">API key</FieldLabel>
@@ -149,7 +176,7 @@ export function AddCredentialDialog({
               id="credential-key"
               type="password"
               value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
+              onChange={e => setApiKey(e.target.value)}
               autoComplete="off"
               spellCheck={false}
             />
@@ -160,14 +187,14 @@ export function AddCredentialDialog({
               <Input
                 id="credential-url"
                 value={baseURL}
-                onChange={(e) => setBaseURL(e.target.value)}
-                placeholder={provider?.baseURL ?? "https://api.example.com/v1"}
+                onChange={e => setBaseURL(e.target.value)}
+                placeholder={provider?.baseURL ?? 'https://api.example.com/v1'}
                 spellCheck={false}
               />
               <FieldDescription>
                 {custom || !provider?.baseURL
-                  ? "Must use https://, except for a server on this computer (http://localhost)."
-                  : "Filled in for this provider. Change it only for a proxy or regional endpoint you trust: the key is sent there."}
+                  ? 'Must use https://, except for a server on this computer (http://localhost).'
+                  : 'Filled in for this provider. Change it only for a proxy or regional endpoint you trust: the key is sent there.'}
               </FieldDescription>
             </Field>
           )}

@@ -1,13 +1,16 @@
-import { existsSync, readFileSync } from "node:fs";
-import type { CoreEvent, StepUsage } from "@rokura/protocol";
-import type { UsageEntry } from "../shared/types";
-import { writeFileAtomic } from "./stores/durable-file";
-import type { ThreadMeta } from "./stores/workspace-store";
+import {existsSync, readFileSync} from 'node:fs';
+
+import type {CoreEvent, StepUsage} from '@rokura/protocol';
+
+import type {UsageEntry} from '../shared/types';
+import {writeFileAtomic} from './stores/durable-file';
+import type {ThreadMeta} from './stores/workspace-store';
 
 /** A local calendar day as YYYY-MM-DD. */
 export function dayKey(ms: number): string {
   const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, "0");
+  const pad = (n: number) => String(n).padStart(2, '0');
+
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
@@ -18,29 +21,39 @@ export function dayKey(ms: number): string {
  * A fork's copied turns are left out, as the thread they came from already counts them.
  */
 export function threadUsage(
-  meta: Pick<ThreadMeta, "id" | "projectId" | "createdAt" | "updatedAt" | "inheritedTurns">,
+  meta: Pick<
+    ThreadMeta,
+    'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'inheritedTurns'
+  >,
   events: readonly CoreEvent[],
 ): UsageEntry[] {
-  const lastStart = events.findLastIndex((e) => e.type === "turn.started");
+  const lastStart = events.findLastIndex(e => e.type === 'turn.started');
   const byDay = new Map<string, UsageEntry>();
   let when = meta.createdAt;
   let approximate = false;
   let turn = -1;
   events.forEach((e, i) => {
-    if (e.type === "turn.started") {
+    if (e.type === 'turn.started') {
       turn++;
       approximate = e.at === undefined;
       when = e.at ?? (i === lastStart ? meta.updatedAt : when);
+
       return;
     }
+
     // Subagents' model calls are the thread's too, and so are observational memory's.
-    const memory = e.type === "memory.updated";
-    if ((e.type !== "context.updated" && e.type !== "agent.step" && !memory) || !e.step) return;
+    const memory = e.type === 'memory.updated';
+    if (
+      (e.type !== 'context.updated' && e.type !== 'agent.step' && !memory) ||
+      !e.step
+    )
+      return;
     if (turn < (meta.inheritedTurns ?? 0)) return;
     const day = dayKey(when);
     const model = memory ? e.model : undefined;
-    const key = memory ? `${day} memory ${model ?? ""}` : day;
+    const key = memory ? `${day} memory ${model ?? ''}` : day;
     let entry = byDay.get(key);
+
     if (!entry) {
       entry = {
         day,
@@ -49,20 +62,28 @@ export function threadUsage(
         usage: emptyUsage(),
         calls: 0,
         approximate: false,
-        ...(memory && { memory: true }),
-        ...(model && { model }),
+        ...(memory && {memory: true}),
+        ...(model && {model}),
       };
+
       byDay.set(key, entry);
     }
+
     addUsage(entry.usage, e.step);
     entry.calls++;
     entry.approximate ||= approximate;
   });
+
   return [...byDay.values()];
 }
 
 function emptyUsage(): StepUsage {
-  return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  return {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  };
 }
 
 function addUsage(into: StepUsage, u: StepUsage): void {
@@ -75,7 +96,10 @@ function addUsage(into: StepUsage, u: StepUsage): void {
 /** Bump when `threadUsage` changes what it computes, so cached results from before are recomputed. */
 const CACHE_FORMAT = 1;
 
-type Cached = { key: string; entries: UsageEntry[] };
+interface Cached {
+  key: string;
+  entries: UsageEntry[];
+}
 
 /**
  * Remembers each saved thread's usage until its file changes, so reopening the usage page doesn't reread every thread.
@@ -87,8 +111,13 @@ export class UsageCache {
 
   constructor(private readonly file?: string) {
     if (!file || !existsSync(file)) return;
+
     try {
-      const data = JSON.parse(readFileSync(file, "utf8")) as { format?: number; threads?: Record<string, Cached> };
+      const data = JSON.parse(readFileSync(file, 'utf8')) as {
+        format?: number;
+        threads?: Record<string, Cached>;
+      };
+
       if (data.format !== CACHE_FORMAT || !data.threads) return;
       for (const [id, c] of Object.entries(data.threads)) this.saved.set(id, c);
     } catch {
@@ -96,16 +125,22 @@ export class UsageCache {
     }
   }
 
-  entries(meta: ThreadMeta, version: number, load: () => readonly CoreEvent[]): UsageEntry[] {
+  entries(
+    meta: ThreadMeta,
+    version: number,
+    load: () => readonly CoreEvent[],
+  ): UsageEntry[] {
     // The file's version, plus what `threadUsage` reads from the thread's metadata.
     const key = `${version}:${meta.createdAt}:${meta.updatedAt}:${meta.inheritedTurns ?? 0}`;
     const hit = this.saved.get(meta.id);
     if (hit && hit.key === key && version !== 0) return hit.entries;
     const entries = threadUsage(meta, load());
+
     if (version !== 0) {
-      this.saved.set(meta.id, { key, entries });
+      this.saved.set(meta.id, {key, entries});
       this.dirty = true;
     }
+
     return entries;
   }
 
@@ -122,8 +157,16 @@ export class UsageCache {
   /** Writes the cache to its file, if it has one and anything changed. */
   flush(): void {
     if (!this.file || !this.dirty) return;
+
     try {
-      writeFileAtomic(this.file, JSON.stringify({ format: CACHE_FORMAT, threads: Object.fromEntries(this.saved) }));
+      writeFileAtomic(
+        this.file,
+        JSON.stringify({
+          format: CACHE_FORMAT,
+          threads: Object.fromEntries(this.saved),
+        }),
+      );
+
       this.dirty = false;
     } catch (err) {
       console.error("Couldn't save the usage cache:", err);

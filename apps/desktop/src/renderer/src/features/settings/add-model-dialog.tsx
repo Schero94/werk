@@ -1,15 +1,23 @@
-import type { AddModelInput } from "@shared/inputs";
-import type { AppSettings } from "@shared/types";
-import { CircleAlertIcon } from "lucide-react";
-import { useState } from "react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ipcErrorMessage } from "@/lib/ipc-error";
-import { CustomTab } from "./custom-model-tab";
-import { PredefinedTab } from "./predefined-models-tab";
+import type {AddModelInput} from '@shared/inputs';
+import type {AppSettings} from '@shared/types';
+import {CircleAlertIcon} from 'lucide-react';
+import {useState} from 'react';
 
-type Mode = "predefined" | "custom";
+import {Alert, AlertDescription} from '@/components/ui/alert';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+
+import {CustomTab} from './custom-model-tab';
+import {PredefinedTab} from './predefined-models-tab';
+
+type Mode = 'predefined' | 'custom';
 
 /** Adds models from the catalog or describes a custom one. */
 export function AddModelDialog({
@@ -21,7 +29,7 @@ export function AddModelDialog({
   onClose: () => void;
   onAdd: (inputs: AddModelInput[]) => Promise<void>;
 }) {
-  const [mode, setMode] = useState<Mode>("predefined");
+  const [mode, setMode] = useState<Mode>('predefined');
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (inputs: AddModelInput[]) => {
@@ -41,16 +49,18 @@ export function AddModelDialog({
   );
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={open => !open && onClose()}>
       <DialogContent className="max-h-[min(720px,calc(100%-2rem))] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Add a model</DialogTitle>
-          <DialogDescription>Pick from a provider's catalog, or connect any model by hand.</DialogDescription>
+          <DialogDescription>
+            Pick from a provider's catalog, or connect any model by hand.
+          </DialogDescription>
         </DialogHeader>
 
         <Tabs
           value={mode}
-          onValueChange={(value) => {
+          onValueChange={value => {
             setMode(value as Mode);
             setError(null);
           }}
@@ -61,7 +71,7 @@ export function AddModelDialog({
           </TabsList>
           <TabsContent value="predefined" className="pt-3">
             <PredefinedTab
-              enabled={new Set(settings.models.map((m) => m.id))}
+              enabled={new Set(settings.models.map(m => m.id))}
               credentials={settings.credentials}
               error={alert}
               onCancel={onClose}
@@ -69,7 +79,12 @@ export function AddModelDialog({
             />
           </TabsContent>
           <TabsContent value="custom" className="pt-3">
-            <CustomTab credentials={settings.credentials} error={alert} onCancel={onClose} onSubmit={submit} />
+            <CustomTab
+              credentials={settings.credentials}
+              error={alert}
+              onCancel={onClose}
+              onSubmit={submit}
+            />
           </TabsContent>
         </Tabs>
       </DialogContent>

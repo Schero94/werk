@@ -1,11 +1,16 @@
-import { generateText, type LanguageModel } from "ai";
-import type { Catalog } from "./catalog.ts";
-import { configFromCatalog, type ModelConfig, type ProviderOptions } from "./model-config.ts";
+import {generateText, type LanguageModel} from 'ai';
+
+import type {Catalog} from './catalog.ts';
+import {
+  configFromCatalog,
+  type ModelConfig,
+  type ProviderOptions,
+} from './model-config.ts';
 
 /** The cheap, fast model each provider titles threads with. */
 export const TITLE_MODELS: Record<string, string> = {
-  anthropic: "claude-haiku-4-5",
-  openai: "gpt-5.4-nano",
+  anthropic: 'claude-haiku-4-5',
+  openai: 'gpt-5.4-nano',
 };
 
 export const MAX_TITLE_LENGTH = 60;
@@ -14,22 +19,39 @@ export const MAX_TITLE_LENGTH = 60;
  * The model that titles a thread running on `config`: its provider's small model, connected with the same
  * credential and endpoint, or the thread's own model when the provider has none. Reasoning is kept to a minimum.
  */
-export function titleModelConfig(catalog: Catalog, config: ModelConfig): ModelConfig {
-  const smallId = config.source === "catalog" ? TITLE_MODELS[config.providerId] : undefined;
-  const small = smallId ? configFromCatalog(catalog, config.providerId, smallId) : undefined;
+export function titleModelConfig(
+  catalog: Catalog,
+  config: ModelConfig,
+): ModelConfig {
+  const smallId =
+    config.source === 'catalog' ? TITLE_MODELS[config.providerId] : undefined;
+
+  const small = smallId
+    ? configFromCatalog(catalog, config.providerId, smallId)
+    : undefined;
+
   return minimalReasoning(
-    small ? { ...small, baseURL: config.baseURL, envKey: config.envKey, credentialId: config.credentialId } : config,
+    small
+      ? {
+          ...small,
+          baseURL: config.baseURL,
+          envKey: config.envKey,
+          credentialId: config.credentialId,
+        }
+      : config,
   );
 }
 
 /** The model at the level that reasons least, for quick jobs where thinking only adds wait and cost. */
 export function minimalReasoning(config: ModelConfig): ModelConfig {
-  const { reasoning } = config;
+  const {reasoning} = config;
   if (!reasoning) return config;
   // Without a budget the model doesn't think at all; every budget level would turn thinking on.
-  if (reasoning.via === "budget") return { ...config, reasoning: null, effort: null };
-  if (reasoning.via === "toggle") return { ...config, effort: "off" };
-  return { ...config, effort: reasoning.levels[0] ?? null };
+  if (reasoning.via === 'budget')
+    return {...config, reasoning: null, effort: null};
+  if (reasoning.via === 'toggle') return {...config, effort: 'off'};
+
+  return {...config, effort: reasoning.levels[0] ?? null};
 }
 
 const SYSTEM = `You name chat threads between a developer and a coding agent. You get the developer's first message \
@@ -48,6 +70,7 @@ mode"). Reply in the language of the message.`;
 function excerpt(message: string, max = 4000): string {
   if (message.length <= max) return message;
   const half = Math.floor(max / 2);
+
   return `${message.slice(0, half)}\n[…]\n${message.slice(-half)}`;
 }
 
@@ -58,7 +81,7 @@ export async function generateThreadTitle(opts: {
   message: string;
   abortSignal?: AbortSignal;
 }): Promise<string | null> {
-  const { text } = await generateText({
+  const {text} = await generateText({
     model: opts.model,
     providerOptions: opts.providerOptions,
     system: SYSTEM,
@@ -67,15 +90,19 @@ export async function generateThreadTitle(opts: {
     maxOutputTokens: 1000,
     abortSignal: opts.abortSignal ?? AbortSignal.timeout(30_000),
   });
+
   return cleanTitle(text);
 }
 
 /** The first line of a model's reply, without quotes, a "Title:" label or trailing punctuation, capped in length. */
 export function cleanTitle(text: string): string | null {
-  let line = text.trim().split("\n")[0]?.trim() ?? "";
-  line = line.replace(/^(\*\*)?title(\*\*)?:\s*/i, "");
-  line = line.replace(/^["'`“”‘’*#\s]+|["'`“”‘’*\s]+$/g, "");
-  line = line.replace(/[.。!！:;,]+$/, "").trim();
+  let line = text.trim().split('\n')[0]?.trim() ?? '';
+  line = line.replace(/^(\*\*)?title(\*\*)?:\s*/i, '');
+  line = line.replace(/^["'`“”‘’*#\s]+|["'`“”‘’*\s]+$/g, '');
+  line = line.replace(/[.。!！:;,]+$/, '').trim();
   if (!line) return null;
-  return line.length > MAX_TITLE_LENGTH ? `${line.slice(0, MAX_TITLE_LENGTH - 1).trimEnd()}…` : line;
+
+  return line.length > MAX_TITLE_LENGTH
+    ? `${line.slice(0, MAX_TITLE_LENGTH - 1).trimEnd()}…`
+    : line;
 }

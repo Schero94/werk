@@ -1,9 +1,15 @@
-import type { AppDomain, AppProposal } from "@rokura/protocol";
-import type { z } from "zod";
-import { decideApp } from "../policy/approval-policy.ts";
-import { type Tool, type ToolContext, type ToolResult, toolFromDef } from "../tools/define-tool.ts";
+import type {AppDomain, AppProposal} from '@rokura/protocol';
+import type {z} from 'zod';
 
-export type ProposalOf<D extends AppDomain> = Extract<AppProposal, { domain: D }>;
+import {decideApp} from '../policy/approval-policy.ts';
+import {
+  type Tool,
+  type ToolContext,
+  type ToolResult,
+  toolFromDef,
+} from '../tools/define-tool.ts';
+
+export type ProposalOf<D extends AppDomain> = Extract<AppProposal, {domain: D}>;
 
 /**
  * A tool that manages one domain of Rokura's own setup. Reads run right away; a change becomes a proposal the
@@ -18,43 +24,75 @@ export interface AppToolDef<D extends AppDomain, S extends z.ZodType> {
   /** The proposal to apply after the user changed `proposed` on the card; throws if the change isn't allowed. */
   revise?(proposed: ProposalOf<D>, revised: ProposalOf<D>): ProposalOf<D>;
   /** Answers a read (`approved` null), or applies the proposal the user approved. */
-  run(input: z.infer<S>, approved: Approved<D> | null, ctx: ToolContext): Promise<ToolResult>;
+  run(
+    input: z.infer<S>,
+    approved: Approved<D> | null,
+    ctx: ToolContext,
+  ): Promise<ToolResult>;
 }
 
 /** A proposal as the user approved it; `edited` when they changed it first. */
-export type Approved<D extends AppDomain> = { proposal: ProposalOf<D>; edited: boolean };
+export interface Approved<D extends AppDomain> {
+  proposal: ProposalOf<D>;
+  edited: boolean;
+}
 
-export function appTool<D extends AppDomain, S extends z.ZodType>(def: AppToolDef<D, S>): Tool {
+export function appTool<D extends AppDomain, S extends z.ZodType>(
+  def: AppToolDef<D, S>,
+): Tool {
   const proposals = new WeakMap<object, ProposalOf<D> | null>();
+
   const propose = (input: z.infer<S>) => {
     const key = input as object;
     if (!proposals.has(key)) proposals.set(key, def.propose(input));
+
     return proposals.get(key)!;
   };
+
   return toolFromDef({
     description: def.description,
     schema: def.schema,
     async approval(input) {
       const proposal = propose(input);
       if (!proposal) return null;
+
       return {
         decision: decideApp(),
-        action: { kind: "app", proposal },
+        action: {kind: 'app', proposal},
         revise(revised) {
-          if (revised.kind !== "app" || revised.proposal.domain !== def.domain) {
-            throw new Error("A proposal can't change into a different kind of change.");
+          if (
+            revised.kind !== 'app' ||
+            revised.proposal.domain !== def.domain
+          ) {
+            throw new Error(
+              "A proposal can't change into a different kind of change.",
+            );
           }
+
           if (!def.revise) throw new Error("This proposal can't be changed.");
-          return { kind: "app", proposal: def.revise(proposal, revised.proposal as ProposalOf<D>) };
+
+          return {
+            kind: 'app',
+            proposal: def.revise(proposal, revised.proposal as ProposalOf<D>),
+          };
         },
       };
     },
     run(input, ctx) {
       const proposed = propose(input);
       if (!proposed) return def.run(input, null, ctx);
-      if (ctx.approved?.kind !== "app") throw new Error("This change needs the user's approval.");
+      if (ctx.approved?.kind !== 'app')
+        throw new Error("This change needs the user's approval.");
       const proposal = ctx.approved.proposal as ProposalOf<D>;
-      return def.run(input, { proposal, edited: JSON.stringify(proposal) !== JSON.stringify(proposed) }, ctx);
+
+      return def.run(
+        input,
+        {
+          proposal,
+          edited: JSON.stringify(proposal) !== JSON.stringify(proposed),
+        },
+        ctx,
+      );
     },
   });
 }

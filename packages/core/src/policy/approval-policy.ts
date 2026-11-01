@@ -1,6 +1,6 @@
-import type { ApprovalPolicy } from "@rokura/protocol";
+import type {ApprovalPolicy} from '@rokura/protocol';
 
-export type Decision = "allow" | "ask" | "deny";
+export type Decision = 'allow' | 'ask' | 'deny';
 
 // Read-only commands that are safe to run without asking under the "ask" policy.
 const SAFE_COMMANDS = [
@@ -26,20 +26,23 @@ const UNSAFE_SHELL = /[><`$()]|(?<!&)&(?!&)/;
 // Ways to chain commands; a chain is safe when every command in it is.
 const CHAIN_SPLIT = /\s*(?:&&|\|\||;|\|)\s*/;
 // Options that make an otherwise read-only command write or run something.
-const UNSAFE_OPTIONS = /\s-(exec|execdir|ok|okdir|delete|fprint\w*)\b|\s--output\b/;
+const UNSAFE_OPTIONS =
+  /\s-(exec|execdir|ok|okdir|delete|fprint\w*)\b|\s--output\b/;
 
 export function decideExec(policy: ApprovalPolicy, command: string): Decision {
   const cmd = command.trim();
-  if (policy === "yolo") return "allow";
-  if (policy === "read-only") return isSafe(cmd) ? "allow" : "deny";
-  if (DANGEROUS_COMMANDS.some((re) => re.test(cmd))) return "ask";
-  if (policy === "auto") return "allow";
-  return isSafe(cmd) ? "allow" : "ask";
+  if (policy === 'yolo') return 'allow';
+  if (policy === 'read-only') return isSafe(cmd) ? 'allow' : 'deny';
+  if (DANGEROUS_COMMANDS.some(re => re.test(cmd))) return 'ask';
+  if (policy === 'auto') return 'allow';
+
+  return isSafe(cmd) ? 'allow' : 'ask';
 }
 
 export function decideWrite(policy: ApprovalPolicy): Decision {
-  if (policy === "read-only") return "deny";
-  return policy === "auto" || policy === "yolo" ? "allow" : "ask";
+  if (policy === 'read-only') return 'deny';
+
+  return policy === 'auto' || policy === 'yolo' ? 'allow' : 'ask';
 }
 
 /**
@@ -48,9 +51,10 @@ export function decideWrite(policy: ApprovalPolicy): Decision {
  * are asked about, and the rest refused.
  */
 export function decideMcp(policy: ApprovalPolicy, readOnly: boolean): Decision {
-  if (policy === "read-only") return readOnly ? "ask" : "deny";
-  if (readOnly) return "allow";
-  return policy === "auto" || policy === "yolo" ? "allow" : "ask";
+  if (policy === 'read-only') return readOnly ? 'ask' : 'deny';
+  if (readOnly) return 'allow';
+
+  return policy === 'auto' || policy === 'yolo' ? 'allow' : 'ask';
 }
 
 /**
@@ -59,17 +63,21 @@ export function decideMcp(policy: ApprovalPolicy, readOnly: boolean): Decision {
  * the sandbox. They don't touch the workspace, so "read-only" asks too rather than refusing.
  */
 export function decideApp(): Decision {
-  return "ask";
+  return 'ask';
 }
 
 /** Each command in a chain like `cd src && ls | head` is on the safe list, with no redirects or substitution. */
 function isSafe(cmd: string): boolean {
   if (UNSAFE_SHELL.test(cmd)) return false;
   const parts = cmd.split(CHAIN_SPLIT);
-  return parts.every((part) => isSafeOne(part.trim()));
+
+  return parts.every(part => isSafeOne(part.trim()));
 }
 
 function isSafeOne(cmd: string): boolean {
   if (/^cd(\s|$)/.test(cmd)) return true;
-  return !UNSAFE_OPTIONS.test(` ${cmd}`) && SAFE_COMMANDS.some((re) => re.test(cmd));
+
+  return (
+    !UNSAFE_OPTIONS.test(` ${cmd}`) && SAFE_COMMANDS.some(re => re.test(cmd))
+  );
 }

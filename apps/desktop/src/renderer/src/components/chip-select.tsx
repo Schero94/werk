@@ -1,6 +1,7 @@
-import { ChevronDownIcon } from "lucide-react";
-import type { ReactNode } from "react";
-import { Button } from "@/components/ui/button";
+import {ChevronDownIcon} from 'lucide-react';
+import type {ReactNode} from 'react';
+
+import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,9 +11,12 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+} from '@/components/ui/dropdown-menu';
 
-export type ChipOption = { value: string; label: string };
+export interface ChipOption {
+  value: string;
+  label: string;
+}
 
 /** Compact picker used in the composer and on settings rows. */
 export function ChipSelect({
@@ -25,7 +29,7 @@ export function ChipSelect({
   disabled,
   options,
   groups,
-  "aria-label": ariaLabel,
+  'aria-label': ariaLabel,
 }: {
   icon?: ReactNode;
   label: ReactNode;
@@ -35,11 +39,11 @@ export function ChipSelect({
   onValueChange: (value: string) => void;
   disabled?: boolean;
   options?: ChipOption[];
-  groups?: { label: string; options: ChipOption[] }[];
-  "aria-label"?: string;
+  groups?: {label: string; options: ChipOption[]}[];
+  'aria-label'?: string;
 }) {
   const choose = (next: unknown) => {
-    if (typeof next === "string") onValueChange(next);
+    if (typeof next === 'string') onValueChange(next);
   };
 
   return (
@@ -49,8 +53,10 @@ export function ChipSelect({
         render={
           <Button
             variant="ghost"
-            size={small ? "xs" : "sm"}
-            className={small ? "max-w-48" : "max-w-48 px-1.5 text-[0.75rem] font-normal"}
+            size={small ? 'xs' : 'sm'}
+            className={
+              small ? 'max-w-48' : 'max-w-48 px-1.5 text-[0.75rem] font-normal'
+            }
             title={title}
             aria-label={ariaLabel}
           />
@@ -61,11 +67,11 @@ export function ChipSelect({
         <ChevronDownIcon className="opacity-60" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="max-w-72 min-w-44">
-        {groups?.map((group) => (
+        {groups?.map(group => (
           <DropdownMenuGroup key={group.label}>
             <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
             <DropdownMenuRadioGroup value={value} onValueChange={choose}>
-              {group.options.map((option) => (
+              {group.options.map(option => (
                 <DropdownMenuRadioItem key={option.value} value={option.value}>
                   {option.label}
                 </DropdownMenuRadioItem>
@@ -73,10 +79,12 @@ export function ChipSelect({
             </DropdownMenuRadioGroup>
           </DropdownMenuGroup>
         ))}
-        {groups && options && options.length > 0 ? <DropdownMenuSeparator /> : null}
+        {groups && options && options.length > 0 ? (
+          <DropdownMenuSeparator />
+        ) : null}
         {options && options.length > 0 ? (
           <DropdownMenuRadioGroup value={value} onValueChange={choose}>
-            {options.map((option) => (
+            {options.map(option => (
               <DropdownMenuRadioItem key={option.value} value={option.value}>
                 {option.label}
               </DropdownMenuRadioItem>

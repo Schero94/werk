@@ -1,87 +1,123 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-import { type CoreEvent, STEERED } from "@rokura/protocol";
-import { forkThreadData } from "../src/main/fork.ts";
-import type { History } from "../src/main/stores/workspace-store.ts";
-import { threadUsage } from "../src/main/usage.ts";
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import {type CoreEvent, STEERED} from '@rokura/protocol';
+
+import {forkThreadData} from '../src/main/fork.ts';
+import type {History} from '../src/main/stores/workspace-store.ts';
+import {threadUsage} from '../src/main/usage.ts';
 
 let seq = 0;
-const ev = (e: object) => ({ sessionId: "src", seq: seq++, ...e }) as CoreEvent;
-const usage = { inputTokens: 1, outputTokens: 1 };
+const ev = (e: object) => ({sessionId: 'src', seq: seq++, ...e}) as CoreEvent;
+const usage = {inputTokens: 1, outputTokens: 1};
 const turn = (text: string, input: number) => [
-  ev({ type: "turn.started", text, at: 1 }),
+  ev({type: 'turn.started', text, at: 1}),
   ev({
-    type: "context.updated",
+    type: 'context.updated',
     contextTokens: input,
-    step: { inputTokens: input, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    step: {
+      inputTokens: input,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
   }),
-  ev({ type: "assistant.delta", text: `re: ${text}` }),
-  ev({ type: "turn.finished", status: "completed", usage }),
+  ev({type: 'assistant.delta', text: `re: ${text}`}),
+  ev({type: 'turn.finished', status: 'completed', usage}),
 ];
 
-const events = [...turn("one", 10), ...turn("two", 20), ...turn("three", 30)];
+const events = [...turn('one', 10), ...turn('two', 20), ...turn('three', 30)];
 const history: History = [
-  { role: "user", content: "one" },
-  { role: "assistant", content: [{ type: "tool-call", toolCallId: "c1", toolName: "read_file", input: {} }] },
+  {role: 'user', content: 'one'},
   {
-    role: "tool",
-    content: [{ type: "tool-result", toolCallId: "c1", toolName: "read_file", output: { type: "text", value: "x" } }],
+    role: 'assistant',
+    content: [
+      {type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: {}},
+    ],
   },
-  { role: "assistant", content: "re: one" },
-  { role: "user", content: "two" },
-  { role: "assistant", content: "re: two" },
-  { role: "user", content: "three" },
-  { role: "assistant", content: "re: three" },
+  {
+    role: 'tool',
+    content: [
+      {
+        type: 'tool-result',
+        toolCallId: 'c1',
+        toolName: 'read_file',
+        output: {type: 'text', value: 'x'},
+      },
+    ],
+  },
+  {role: 'assistant', content: 're: one'},
+  {role: 'user', content: 'two'},
+  {role: 'assistant', content: 're: two'},
+  {role: 'user', content: 'three'},
+  {role: 'assistant', content: 're: three'},
 ];
 
-test("a fork keeps the turns up to the chosen point, renamed to the new thread", () => {
-  const fork = forkThreadData({ history, events }, 2, "new");
+test('a fork keeps the turns up to the chosen point, renamed to the new thread', () => {
+  const fork = forkThreadData({history, events}, 2, 'new');
   assert.equal(fork.events.length, 8);
-  assert.equal(fork.events.at(-1)?.type, "turn.finished");
-  assert.ok(fork.events.every((e) => e.sessionId === "new"));
+  assert.equal(fork.events.at(-1)?.type, 'turn.finished');
+  assert.ok(fork.events.every(e => e.sessionId === 'new'));
   assert.deepEqual(
-    fork.history.map((m) => m.role),
-    ["user", "assistant", "tool", "assistant", "user", "assistant"],
+    fork.history.map(m => m.role),
+    ['user', 'assistant', 'tool', 'assistant', 'user', 'assistant'],
   );
+
   // The source is left alone.
-  assert.equal(events[0]!.sessionId, "src");
+  assert.equal(events[0]!.sessionId, 'src');
 });
 
-test("a message the user steered a turn with stays in that turn", () => {
+test('a message the user steered a turn with stays in that turn', () => {
   const steered: History = [
     ...history.slice(0, 3),
-    { role: "user", content: "use tabs", providerOptions: STEERED },
+    {role: 'user', content: 'use tabs', providerOptions: STEERED},
     ...history.slice(3),
   ];
-  const fork = forkThreadData({ history: steered, events }, 1, "new");
+
+  const fork = forkThreadData({history: steered, events}, 1, 'new');
   assert.deepEqual(
-    fork.history.map((m) => m.role),
-    ["user", "assistant", "tool", "user", "assistant"],
+    fork.history.map(m => m.role),
+    ['user', 'assistant', 'tool', 'user', 'assistant'],
   );
 });
 
-test("forking after the last turn copies the whole thread", () => {
-  const fork = forkThreadData({ history, events }, 3, "new");
+test('forking after the last turn copies the whole thread', () => {
+  const fork = forkThreadData({history, events}, 3, 'new');
   assert.equal(fork.events.length, events.length);
   assert.equal(fork.history.length, history.length);
 });
 
 test("a turn that hasn't finished can't be forked from", () => {
-  const running = [...events, ev({ type: "turn.started", text: "four" })];
+  const running = [...events, ev({type: 'turn.started', text: 'four'})];
   assert.throws(() =>
-    forkThreadData({ history: [...history, { role: "user", content: "four" }], events: running }, 4, "n"),
+    forkThreadData(
+      {history: [...history, {role: 'user', content: 'four'}], events: running},
+      4,
+      'n',
+    ),
   );
-  assert.throws(() => forkThreadData({ history, events }, 0, "n"));
+
+  assert.throws(() => forkThreadData({history, events}, 0, 'n'));
 });
 
 test("history that doesn't line up with the turns is refused rather than cut wrongly", () => {
-  assert.throws(() => forkThreadData({ history: history.slice(4), events }, 1, "n"), /matched/);
+  assert.throws(
+    () => forkThreadData({history: history.slice(4), events}, 1, 'n'),
+    /matched/,
+  );
 });
 
 test("a fork's usage leaves out the turns it inherited", () => {
-  const fork = forkThreadData({ history, events }, 2, "new");
-  const more = [...fork.events, ...turn("four", 40)];
-  const meta = { id: "new", projectId: "p", createdAt: 1, updatedAt: 1, inheritedTurns: 2 };
+  const fork = forkThreadData({history, events}, 2, 'new');
+  const more = [...fork.events, ...turn('four', 40)];
+  const meta = {
+    id: 'new',
+    projectId: 'p',
+    createdAt: 1,
+    updatedAt: 1,
+    inheritedTurns: 2,
+  };
+
   const [entry] = threadUsage(meta, more);
   assert.equal(entry?.calls, 1);
   assert.equal(entry?.usage.inputTokens, 40);

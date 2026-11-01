@@ -1,7 +1,7 @@
 import {cn} from '@/lib/utils';
 
 /** A path's folder and file name, shown muted and bold in a file header. */
-export const splitPath = (path: string) => {
+const splitPath = (path: string) => {
   const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
 
   return {dir: i < 0 ? '' : path.slice(0, i), name: path.slice(i + 1)};

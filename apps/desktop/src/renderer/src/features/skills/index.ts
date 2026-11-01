@@ -1,1 +1,1 @@
-export { SkillsPanel } from "./skills-panel";
+export {SkillsPanel} from './skills-panel';

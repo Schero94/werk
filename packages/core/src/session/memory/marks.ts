@@ -1,6 +1,12 @@
-import { type MemoryMarks, memoryMarks, type Observation, type Resume } from "@rokura/protocol";
-import type { ModelMessage } from "ai";
-import { ROLE } from "../constants.ts";
+import {
+  type MemoryMarks,
+  memoryMarks,
+  type Observation,
+  type Resume,
+} from '@rokura/protocol';
+import type {ModelMessage} from 'ai';
+
+import {ROLE} from '../constants.ts';
 
 /**
  * The memory lives in the history, as marks under `providerOptions.rokura` of its messages (their shapes are in
@@ -12,34 +18,51 @@ import { ROLE } from "../constants.ts";
 export const marksOf = memoryMarks;
 
 function withMarks(message: ModelMessage, marks: MemoryMarks): ModelMessage {
-  const options = (message.providerOptions ?? {}) as Record<string, Record<string, unknown>>;
-  const providerOptions = { ...options, rokura: { ...options.rokura, ...marks } };
-  return { ...message, providerOptions } as unknown as ModelMessage;
+  const options = (message.providerOptions ?? {}) as Record<
+    string,
+    Record<string, unknown>
+  >;
+
+  const providerOptions = {...options, rokura: {...options.rokura, ...marks}};
+
+  return {...message, providerOptions} as unknown as ModelMessage;
 }
 
-export const withTime = (message: ModelMessage, at: number) => withMarks(message, { at });
-export const withObservation = (message: ModelMessage, observation: Observation) => withMarks(message, { observation });
-export const withResume = (message: ModelMessage, resume: Resume) => withMarks(message, { resume });
+export const withTime = (message: ModelMessage, at: number) =>
+  withMarks(message, {at});
+export const withObservation = (
+  message: ModelMessage,
+  observation: Observation,
+) => withMarks(message, {observation});
+export const withResume = (message: ModelMessage, resume: Resume) =>
+  withMarks(message, {resume});
 
 /** The newest observation among `messages`, and the index of the message carrying it. */
 export function latestObservation(messages: readonly ModelMessage[]) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const observation = marksOf(messages[i]).observation;
-    if (typeof observation?.observations === "string") return { observation, index: i };
+    if (typeof observation?.observations === 'string')
+      return {observation, index: i};
   }
+
   return undefined;
 }
 
 /** The newest resume point among `messages`. */
-export function latestResume(messages: readonly ModelMessage[]): Resume | undefined {
+export function latestResume(
+  messages: readonly ModelMessage[],
+): Resume | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
-    const { resume } = marksOf(messages[i]);
+    const {resume} = marksOf(messages[i]);
     if (resume) return resume;
   }
+
   return undefined;
 }
 
 /** Where each turn starts: the user messages, except those that steered a running turn. */
 export function turnStarts(messages: readonly ModelMessage[]): number[] {
-  return messages.flatMap((m, i) => (m.role === ROLE.user && !marksOf(m).steered ? [i] : []));
+  return messages.flatMap((m, i) =>
+    m.role === ROLE.user && !marksOf(m).steered ? [i] : [],
+  );
 }

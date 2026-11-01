@@ -1,17 +1,30 @@
-import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
-import type { CoreEvent } from "@rokura/protocol";
-import type { SharedChoice } from "../shared/inputs";
-import type { SharedFile } from "../shared/types";
-import { git } from "./git";
-import { locateFile } from "./locate-file";
+import {randomUUID} from 'node:crypto';
+import {
+  existsSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, relative} from 'node:path';
 
-type Folder = { name: string; path: string };
+import type {CoreEvent} from '@rokura/protocol';
+
+import type {SharedChoice} from '../shared/inputs';
+import type {SharedFile} from '../shared/types';
+import {git} from './git';
+import {locateFile} from './locate-file';
+
+interface Folder {
+  name: string;
+  path: string;
+}
 
 /** One change a thread's agent made to a file with its editing tools. */
-export type Edit = { kind: "write" } | { kind: "edit"; old: string; new: string; all: boolean };
+export type Edit =
+  | {kind: 'write'}
+  | {kind: 'edit'; old: string; new: string; all: boolean};
 
 /** A thread's edits to one file, by the path its tool call gave. */
 export interface PathEdits {
@@ -37,43 +50,72 @@ interface Planned {
 }
 
 /** Every successful edit_file, multi_edit and write_file call in a thread's events, in order, by absolute path. */
-export function threadEdits(folders: Folder[], events: readonly CoreEvent[]): Map<string, Edit[]> {
+export function threadEdits(
+  folders: Folder[],
+  events: readonly CoreEvent[],
+): Map<string, Edit[]> {
   return resolveEdits(folders, editsIn(events));
 }
 
 /** Every successful edit_file, multi_edit and write_file call in a thread's events, in order, by the path it gave. */
 export function editsIn(events: readonly CoreEvent[]): PathEdits[] {
-  const ok = new Set(events.flatMap((e) => (e.type === "tool.finished" && e.ok ? [e.callId] : [])));
+  const ok = new Set(
+    events.flatMap(e => (e.type === 'tool.finished' && e.ok ? [e.callId] : [])),
+  );
+
   const out: PathEdits[] = [];
+
   for (const e of events) {
-    if (e.type !== "tool.started" || !ok.has(e.callId)) continue;
+    if (e.type !== 'tool.started' || !ok.has(e.callId)) continue;
     const input = e.input as Record<string, unknown> | null;
-    if (!input || typeof input !== "object" || typeof input.path !== "string") continue;
+    if (!input || typeof input !== 'object' || typeof input.path !== 'string')
+      continue;
     const edits: Edit[] = [];
-    if (e.tool === "write_file") edits.push({ kind: "write" });
-    else if (e.tool === "edit_file") pushEdit(edits, input);
-    else if (e.tool === "multi_edit" && Array.isArray(input.edits)) for (const x of input.edits) pushEdit(edits, x);
-    if (edits.length > 0) out.push({ path: input.path, edits });
+    if (e.tool === 'write_file') edits.push({kind: 'write'});
+    else if (e.tool === 'edit_file') pushEdit(edits, input);
+    else if (e.tool === 'multi_edit' && Array.isArray(input.edits))
+      for (const x of input.edits) pushEdit(edits, x);
+    if (edits.length > 0) out.push({path: input.path, edits});
   }
+
   return out;
 }
 
 /** The edits by absolute path, leaving out paths outside the folders. */
-function resolveEdits(folders: Folder[], edits: PathEdits[]): Map<string, Edit[]> {
+function resolveEdits(
+  folders: Folder[],
+  edits: PathEdits[],
+): Map<string, Edit[]> {
   const byFile = new Map<string, Edit[]>();
-  for (const { path, edits: list } of edits) {
+
+  for (const {path, edits: list} of edits) {
     const file = locateFile(folders, path);
     if (!file) continue;
     byFile.set(file.absolute, [...(byFile.get(file.absolute) ?? []), ...list]);
   }
+
   return byFile;
 }
 
 function pushEdit(edits: Edit[], input: unknown): void {
-  if (!input || typeof input !== "object") return;
-  const { old_string, new_string, replace_all } = input as Record<string, unknown>;
-  if (typeof old_string !== "string" || !old_string || typeof new_string !== "string") return;
-  edits.push({ kind: "edit", old: old_string, new: new_string, all: replace_all === true });
+  if (!input || typeof input !== 'object') return;
+  const {old_string, new_string, replace_all} = input as Record<
+    string,
+    unknown
+  >;
+
+  if (
+    typeof old_string !== 'string' ||
+    !old_string ||
+    typeof new_string !== 'string'
+  )
+    return;
+  edits.push({
+    kind: 'edit',
+    old: old_string,
+    new: new_string,
+    all: replace_all === true,
+  });
 }
 
 /**
@@ -84,21 +126,29 @@ function pushEdit(edits: Edit[], input: unknown): void {
  */
 export function ownVersion(head: string, edits: Edit[]): string | null {
   let text = head;
+
   for (const [i, e] of edits.entries()) {
-    if (e.kind === "write") return null;
+    if (e.kind === 'write') return null;
     const count = text.split(e.old).length - 1;
     // Already in: its new text is there, and its old text isn't, or only as part of the new.
-    if (text.includes(e.new) && (count === 0 || e.new.includes(e.old))) continue;
+    if (text.includes(e.new) && (count === 0 || e.new.includes(e.old)))
+      continue;
     if (count === 0 && reworkedLater(e.new, edits.slice(i + 1))) continue;
     if (count === 0 || (count > 1 && !e.all)) return null;
-    text = e.all ? text.split(e.old).join(e.new) : text.replace(e.old, () => e.new);
+    text = e.all
+      ? text.split(e.old).join(e.new)
+      : text.replace(e.old, () => e.new);
   }
+
   return text;
 }
 
 /** Whether a later edit of the thread's changed the text this edit wrote, so the later one speaks for both. */
 function reworkedLater(written: string, later: Edit[]): boolean {
-  return later.some((l) => l.kind === "edit" && (l.old.includes(written) || written.includes(l.old)));
+  return later.some(
+    l =>
+      l.kind === 'edit' && (l.old.includes(written) || written.includes(l.old)),
+  );
 }
 
 /** A shared file, with what's needed to commit only the thread's part of it. */
@@ -124,30 +174,43 @@ export async function sharedFiles(
   events: readonly CoreEvent[],
   others: OtherThread[],
 ): Promise<SharedDetail[]> {
-  const byOthers = new Map<string, { threads: { id: string; title: string }[]; edits: Edit[] }>();
+  const byOthers = new Map<
+    string,
+    {threads: {id: string; title: string}[]; edits: Edit[]}
+  >();
+
   for (const t of others) {
     for (const [file, edits] of resolveEdits(folders, t.edits)) {
-      const entry = byOthers.get(file) ?? { threads: [], edits: [] };
-      entry.threads.push({ id: t.id, title: t.title });
+      const entry = byOthers.get(file) ?? {threads: [], edits: []};
+      entry.threads.push({id: t.id, title: t.title});
       entry.edits.push(...edits);
       byOthers.set(file, entry);
     }
   }
+
   if (byOthers.size === 0) return [];
   const mine = threadEdits(folders, events);
   const out: SharedDetail[] = [];
+
   for (const path of paths) {
     const file = locateFile(folders, path);
     const theirs = file && byOthers.get(file.absolute);
     // A deleted file has nothing of anyone's left to tell apart.
     if (!file || !theirs || !existsSync(file.absolute)) continue;
-    const head = (await headText(file.root, file.absolute)) ?? "";
-    const disk = readFileSync(file.absolute, "utf8");
+    const head = (await headText(file.root, file.absolute)) ?? '';
+    const disk = readFileSync(file.absolute, 'utf8');
     const own = ownVersion(head, mine.get(file.absolute) ?? []);
     if (own !== null && own === disk) continue;
     const separable = own !== null && ownVersion(own, theirs.edits) === disk;
-    out.push({ path, threads: theirs.threads, separable, head, own: separable ? own : null });
+    out.push({
+      path,
+      threads: theirs.threads,
+      separable,
+      head,
+      own: separable ? own : null,
+    });
   }
+
   return out;
 }
 
@@ -163,10 +226,14 @@ export function ownFileText(
   events: readonly CoreEvent[],
   others: OtherThread[],
 ): string | null {
-  const touched = others.some((t) => resolveEdits(folders, t.edits).has(absolute));
+  const touched = others.some(t =>
+    resolveEdits(folders, t.edits).has(absolute),
+  );
+
   if (!touched) return null;
   const edits = threadEdits(folders, events).get(absolute);
   if (!edits?.length) return null;
+
   return ownVersion(head, edits);
 }
 
@@ -174,20 +241,25 @@ export function ownFileText(
 export async function textNumstat(
   original: string,
   modified: string,
-): Promise<{ additions: number; deletions: number }> {
+): Promise<{additions: number; deletions: number}> {
   const dir = tmpdir();
   const a = join(dir, `rokura-${randomUUID()}-a`);
   const b = join(dir, `rokura-${randomUUID()}-b`);
   writeFileSync(a, original);
   writeFileSync(b, modified);
+
   try {
     // --no-index exits 1 when the files differ; git() then puts the output in the error's message.
-    const out = await git(dir, ["diff", "--no-index", "--numstat", a, b]).catch((err: Error) => err.message);
-    const [added, removed] = out.split("\t");
-    return { additions: Number(added) || 0, deletions: Number(removed) || 0 };
+    const out = await git(dir, ['diff', '--no-index', '--numstat', a, b]).catch(
+      (err: Error) => err.message,
+    );
+
+    const [added, removed] = out.split('\t');
+
+    return {additions: Number(added) || 0, deletions: Number(removed) || 0};
   } finally {
-    rmSync(a, { force: true });
-    rmSync(b, { force: true });
+    rmSync(a, {force: true});
+    rmSync(b, {force: true});
   }
 }
 
@@ -202,29 +274,41 @@ export async function othersOnly(
   others: () => OtherThread[],
 ): Promise<Set<string>> {
   const mine = threadEdits(folders, events);
-  const candidates: { path: string; absolute: string }[] = [];
+  const candidates: {path: string; absolute: string}[] = [];
+
   for (const path of paths) {
     const file = locateFile(folders, path);
     const edits = file && mine.get(file.absolute);
     if (!file || !edits?.length || !existsSync(file.absolute)) continue;
     const head = await headText(file.root, file.absolute);
-    if (head !== null && ownVersion(head, edits) === head) candidates.push({ path, absolute: file.absolute });
+    if (head !== null && ownVersion(head, edits) === head)
+      candidates.push({path, absolute: file.absolute});
   }
+
   if (candidates.length === 0) return new Set();
-  const touched = new Set(others().flatMap((t) => [...resolveEdits(folders, t.edits).keys()]));
-  return new Set(candidates.filter((c) => touched.has(c.absolute)).map((c) => c.path));
+  const touched = new Set(
+    others().flatMap(t => [...resolveEdits(folders, t.edits).keys()]),
+  );
+
+  return new Set(
+    candidates.filter(c => touched.has(c.absolute)).map(c => c.path),
+  );
 }
 
 /** The file's text at HEAD, or null when it isn't there. */
-async function headText(root: string, absolute: string): Promise<string | null> {
+async function headText(
+  root: string,
+  absolute: string,
+): Promise<string | null> {
   try {
-    return await git(root, ["show", `HEAD:./${toRel(root, absolute)}`]);
+    return await git(root, ['show', `HEAD:./${toRel(root, absolute)}`]);
   } catch {
     return null;
   }
 }
 
-const toRel = (root: string, absolute: string) => relative(root, absolute).split("\\").join("/");
+const toRel = (root: string, absolute: string) =>
+  relative(root, absolute).split('\\').join('/');
 
 /** What to commit in each folder, by its root, following `choice` for shared files. */
 export function plan(
@@ -233,22 +317,29 @@ export function plan(
   shared: SharedDetail[],
   choice: SharedChoice,
 ): Map<string, Planned[]> {
-  const byPath = new Map(shared.map((s) => [s.path, s]));
+  const byPath = new Map(shared.map(s => [s.path, s]));
   const byRoot = new Map<string, Planned[]>();
+
   for (const path of paths) {
     const file = locateFile(folders, path);
     if (!file) continue;
     const s = byPath.get(path);
-    if (s && choice === "skip") continue;
+    if (s && choice === 'skip') continue;
     let content: string | null = null;
-    if (s && choice === "own" && s.own !== null) {
+
+    if (s && choice === 'own' && s.own !== null) {
       // Everything left in it is someone else's.
       if (s.own === s.head) continue;
       content = s.own;
     }
+
     const rel = toRel(file.root, file.absolute);
-    byRoot.set(file.root, [...(byRoot.get(file.root) ?? []), { path, rel, content }]);
+    byRoot.set(file.root, [
+      ...(byRoot.get(file.root) ?? []),
+      {path, rel, content},
+    ]);
   }
+
   return byRoot;
 }
 
@@ -256,25 +347,46 @@ export function plan(
  * Puts the files into an index: whole ones as they are on disk, deletions included, and partial ones as their own
  * content, with the file's mode.
  */
-async function stage(root: string, files: Planned[], env?: Record<string, string>): Promise<void> {
-  const whole = files.filter((f) => f.content === null).map((f) => f.rel);
+async function stage(
+  root: string,
+  files: Planned[],
+  env?: Record<string, string>,
+): Promise<void> {
+  const whole = files.filter(f => f.content === null).map(f => f.rel);
+
   if (whole.length) {
     // One path git doesn't know, and that no longer exists, fails the whole call; then go one by one.
-    await git(root, ["add", "-A", "--", ...whole], env).catch(async () => {
-      for (const rel of whole) await git(root, ["add", "-A", "--", rel], env).catch(() => undefined);
+    await git(root, ['add', '-A', '--', ...whole], env).catch(async () => {
+      for (const rel of whole)
+        await git(root, ['add', '-A', '--', rel], env).catch(() => undefined);
     });
   }
+
   for (const f of files) {
     if (f.content === null) continue;
     const blob = join(tmpdir(), `rokura-blob-${randomUUID()}`);
     writeFileSync(blob, f.content);
+
     try {
-      const sha = (await git(root, ["hash-object", "-w", `--path=${f.rel}`, blob])).trim();
-      const known = (await git(root, ["ls-files", "-s", "--", f.rel], env)).split(" ")[0];
-      const mode = known || (statSync(join(root, f.rel)).mode & 0o111 ? "100755" : "100644");
-      await git(root, ["update-index", "--add", "--cacheinfo", `${mode},${sha},${f.rel}`], env);
+      const sha = (
+        await git(root, ['hash-object', '-w', `--path=${f.rel}`, blob])
+      ).trim();
+
+      const known = (
+        await git(root, ['ls-files', '-s', '--', f.rel], env)
+      ).split(' ')[0];
+
+      const mode =
+        known ||
+        (statSync(join(root, f.rel)).mode & 0o111 ? '100755' : '100644');
+
+      await git(
+        root,
+        ['update-index', '--add', '--cacheinfo', `${mode},${sha},${f.rel}`],
+        env,
+      );
     } finally {
-      rmSync(blob, { force: true });
+      rmSync(blob, {force: true});
     }
   }
 }
@@ -286,10 +398,14 @@ const locks = new Map<string, Promise<unknown>>();
  * index lock. Git commands the agents run themselves aren't covered.
  */
 export function serially<T>(root: string, work: () => Promise<T>): Promise<T> {
-  const run = (locks.get(root) ?? Promise.resolve()).catch(() => undefined).then(work);
+  const run = (locks.get(root) ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(work);
+
   const settled = run.catch(() => undefined);
   locks.set(root, settled);
   void settled.then(() => locks.get(root) === settled && locks.delete(root));
+
   return run;
 }
 
@@ -298,36 +414,63 @@ export function serially<T>(root: string, work: () => Promise<T>): Promise<T> {
  * commit just their own part. Hooks run as usual. Afterwards the real index catches up for those files, leaving
  * anything of other threads' in them unstaged. Returns false when there was nothing to commit.
  */
-export async function commitFiles(root: string, files: Planned[], message: string): Promise<boolean> {
+export async function commitFiles(
+  root: string,
+  files: Planned[],
+  message: string,
+): Promise<boolean> {
   const index = join(tmpdir(), `rokura-index-${randomUUID()}`);
-  const env = { GIT_INDEX_FILE: index };
+  const env = {GIT_INDEX_FILE: index};
+
   try {
-    const head = (await git(root, ["rev-parse", "-q", "--verify", "HEAD^{tree}"]).catch(() => "")).trim();
-    await git(root, head ? ["read-tree", "HEAD"] : ["read-tree", "--empty"], env);
+    const head = (
+      await git(root, ['rev-parse', '-q', '--verify', 'HEAD^{tree}']).catch(
+        () => '',
+      )
+    ).trim();
+
+    await git(
+      root,
+      head ? ['read-tree', 'HEAD'] : ['read-tree', '--empty'],
+      env,
+    );
+
     await stage(root, files, env);
-    const tree = (await git(root, ["write-tree"], env)).trim();
+    const tree = (await git(root, ['write-tree'], env)).trim();
     if (tree === head) return false;
-    await git(root, ["commit", "-q", "-m", message], env);
+    await git(root, ['commit', '-q', '-m', message], env);
   } finally {
-    rmSync(index, { force: true });
+    rmSync(index, {force: true});
   }
-  await git(root, ["reset", "-q", "--", ...files.map((f) => f.rel)]).catch(() => undefined);
+
+  await git(root, ['reset', '-q', '--', ...files.map(f => f.rel)]).catch(
+    () => undefined,
+  );
+
   return true;
 }
 
 /** The files' names relative to the top of the repository, mapped to their paths as the agent wrote them. */
-async function topNames(root: string, files: Planned[]): Promise<Map<string, string>> {
-  const prefix = (await git(root, ["rev-parse", "--show-prefix"])).trim();
-  return new Map(files.map((f) => [prefix + f.rel, f.path]));
+async function topNames(
+  root: string,
+  files: Planned[],
+): Promise<Map<string, string>> {
+  const prefix = (await git(root, ['rev-parse', '--show-prefix'])).trim();
+
+  return new Map(files.map(f => [prefix + f.rel, f.path]));
 }
 
 /**
  * What's staged in the folder's repository besides these files, relative to its top. A plain `git commit` by the agent
  * would take it too.
  */
-export async function otherStaged(root: string, files: Planned[]): Promise<string[]> {
+export async function otherStaged(
+  root: string,
+  files: Planned[],
+): Promise<string[]> {
   const ours = await topNames(root, files);
-  return (await stagedNames(root)).filter((name) => !ours.has(name));
+
+  return (await stagedNames(root)).filter(name => !ours.has(name));
 }
 
 /**
@@ -337,29 +480,44 @@ export async function otherStaged(root: string, files: Planned[]): Promise<strin
 export async function stageFiles(
   root: string,
   files: Planned[],
-  others: "include" | "unstage" = "include",
+  others: 'include' | 'unstage' = 'include',
 ): Promise<string[]> {
   const ours = await topNames(root, files);
   const extra = await otherStaged(root, files);
-  if (others === "unstage" && extra.length) {
-    const specs = extra.map((name) => `:(top)${name}`);
-    const hasHead = Boolean(await git(root, ["rev-parse", "-q", "--verify", "HEAD"]).catch(() => ""));
+
+  if (others === 'unstage' && extra.length) {
+    const specs = extra.map(name => `:(top)${name}`);
+    const hasHead = Boolean(
+      await git(root, ['rev-parse', '-q', '--verify', 'HEAD']).catch(() => ''),
+    );
+
     // Only the index changes; the files on disk keep their changes.
-    await git(root, hasHead ? ["reset", "-q", "--", ...specs] : ["rm", "--cached", "-q", "--", ...specs]);
+    await git(
+      root,
+      hasHead
+        ? ['reset', '-q', '--', ...specs]
+        : ['rm', '--cached', '-q', '--', ...specs],
+    );
   }
+
   await stage(root, files);
-  return (await stagedNames(root)).flatMap((name) => {
+
+  return (await stagedNames(root)).flatMap(name => {
     const path = ours.get(name);
     if (path) return [path];
-    return others === "include" ? [name] : [];
+
+    return others === 'include' ? [name] : [];
   });
 }
 
 /** Staged files, relative to the top of the repository. */
 async function stagedNames(root: string): Promise<string[]> {
   // Before the first commit there's no HEAD to compare with; everything in the index is staged.
-  const args = (await git(root, ["rev-parse", "-q", "--verify", "HEAD"]).catch(() => ""))
-    ? ["diff", "--cached", "--name-only", "--no-renames"]
-    : ["ls-files", "--full-name"];
-  return (await git(root, args).catch(() => "")).split("\n").filter(Boolean);
+  const args = (await git(root, ['rev-parse', '-q', '--verify', 'HEAD']).catch(
+    () => '',
+  ))
+    ? ['diff', '--cached', '--name-only', '--no-renames']
+    : ['ls-files', '--full-name'];
+
+  return (await git(root, args).catch(() => '')).split('\n').filter(Boolean);
 }

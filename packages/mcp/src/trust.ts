@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
-import { rokuraHome } from "./config.ts";
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import path from 'node:path';
+
+import {rokuraHome} from './config.ts';
 
 /**
  * Which project config files the user has allowed to start servers, and in what state. A repository
@@ -13,7 +14,9 @@ export interface TrustStore {
 
 /** Trust kept in a JSON file under the Rokura home directory. */
 export class FileTrustStore implements TrustStore {
-  constructor(private readonly file = path.join(rokuraHome(), "trusted-mcp.json")) {}
+  constructor(
+    private readonly file = path.join(rokuraHome(), 'trusted-mcp.json'),
+  ) {}
 
   isTrusted(file: string, hash: string): boolean {
     return this.read()[file] === hash;
@@ -22,14 +25,17 @@ export class FileTrustStore implements TrustStore {
   trust(file: string, hash: string): void {
     const data = this.read();
     data[file] = hash;
-    mkdirSync(path.dirname(this.file), { recursive: true });
-    writeFileSync(this.file, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+    mkdirSync(path.dirname(this.file), {recursive: true});
+    writeFileSync(this.file, `${JSON.stringify(data, null, 2)}\n`, {
+      mode: 0o600,
+    });
   }
 
   private read(): Record<string, string> {
     if (!existsSync(this.file)) return {};
+
     try {
-      return JSON.parse(readFileSync(this.file, "utf8"));
+      return JSON.parse(readFileSync(this.file, 'utf8'));
     } catch {
       return {};
     }
@@ -45,4 +51,4 @@ export interface SecretStore {
   set?(name: string, value: string | null): void;
 }
 
-export const noSecrets: SecretStore = { names: () => [], get: () => undefined };
+export const noSecrets: SecretStore = {names: () => [], get: () => undefined};

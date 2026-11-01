@@ -1,6 +1,7 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
 import type {
   ApprovalPolicy,
   ClientMsg,
@@ -9,108 +10,135 @@ import type {
   PendingAction,
   SettingsRequest,
   SettingsView,
-} from "@rokura/protocol";
-import { LocalSandbox } from "@rokura/sandbox";
-import { simulateReadableStream } from "ai";
-import { MockLanguageModelV4 } from "ai/test";
-import { appTools, type Catalog, Session, type SettingsHost } from "../../src/index.ts";
+} from '@rokura/protocol';
+import {LocalSandbox} from '@rokura/sandbox';
+import {simulateReadableStream} from 'ai';
+import {MockLanguageModelV4} from 'ai/test';
+
+import {
+  appTools,
+  type Catalog,
+  Session,
+  type SettingsHost,
+} from '../../src/index.ts';
 
 const usage = {
-  inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
-  outputTokens: { total: 5, text: 5, reasoning: 0 },
+  inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+  outputTokens: {total: 5, text: 5, reasoning: 0},
 };
-const step = (chunks: LanguageModelV4StreamPart[]) => ({ stream: simulateReadableStream({ chunks }) });
+
+const step = (chunks: LanguageModelV4StreamPart[]) => ({
+  stream: simulateReadableStream({chunks}),
+});
+
 /** rokura_settings is deferred, so the model reaches it through the tool catalog. */
-const call = (input: object, id = "c1") =>
+const call = (input: object, id = 'c1') =>
   step([
     {
-      type: "tool-call",
+      type: 'tool-call',
       toolCallId: id,
-      toolName: "call_tool",
-      input: JSON.stringify({ namespace: "rokura", tool: "rokura_settings", arguments: input }),
+      toolName: 'call_tool',
+      input: JSON.stringify({
+        namespace: 'rokura',
+        tool: 'rokura_settings',
+        arguments: input,
+      }),
     },
-    { type: "finish", usage, finishReason: { unified: "tool-calls", raw: "tool_use" } },
+    {
+      type: 'finish',
+      usage,
+      finishReason: {unified: 'tool-calls', raw: 'tool_use'},
+    },
   ]);
+
 const done = () =>
   step([
-    { type: "text-start", id: "t" },
-    { type: "text-delta", id: "t", delta: "Done." },
-    { type: "text-end", id: "t" },
-    { type: "finish", usage, finishReason: { unified: "stop", raw: "end_turn" } },
+    {type: 'text-start', id: 't'},
+    {type: 'text-delta', id: 't', delta: 'Done.'},
+    {type: 'text-end', id: 't'},
+    {type: 'finish', usage, finishReason: {unified: 'stop', raw: 'end_turn'}},
   ]);
 
-const SECRET = "sk-test-never-in-the-transcript";
+const SECRET = 'sk-test-never-in-the-transcript';
 
-const reasoning = { via: "effort" as const, levels: ["low", "medium", "high", "max"] };
-const model = (id: string, name: string, providerId = "anthropic"): ModelSummary => ({
+const reasoning = {
+  via: 'effort' as const,
+  levels: ['low', 'medium', 'high', 'max'],
+};
+
+const model = (
+  id: string,
+  name: string,
+  providerId = 'anthropic',
+): ModelSummary => ({
   id: `${providerId}/${id}`,
   name,
   providerId,
-  providerName: providerId === "anthropic" ? "Anthropic" : "OpenAI",
+  providerName: providerId === 'anthropic' ? 'Anthropic' : 'OpenAI',
   modelId: id,
-  source: "catalog",
-  adapter: providerId === "anthropic" ? "anthropic" : "openai",
+  source: 'catalog',
+  adapter: providerId === 'anthropic' ? 'anthropic' : 'openai',
   contextWindow: 200_000,
   contextLimit: null,
   reasoning,
-  effort: "high",
+  effort: 'high',
   credentialId: null,
-  keySource: "missing",
+  keySource: 'missing',
 });
 
 const catalog: Catalog = {
   anthropic: {
-    id: "anthropic",
-    name: "Anthropic",
-    adapter: "anthropic",
-    env: ["ANTHROPIC_API_KEY"],
+    id: 'anthropic',
+    name: 'Anthropic',
+    adapter: 'anthropic',
+    env: ['ANTHROPIC_API_KEY'],
     models: [
       {
-        id: "claude-sonnet-5-5",
-        name: "Claude Sonnet 5.5",
-        providerId: "anthropic",
+        id: 'claude-sonnet-5-5',
+        name: 'Claude Sonnet 5.5',
+        providerId: 'anthropic',
         contextWindow: 200_000,
         maxOutput: 0,
         reasoning,
-        releaseDate: "2026-05-01",
+        releaseDate: '2026-05-01',
         input: [],
       },
       {
-        id: "claude-opus-4-5",
-        name: "Claude Opus 4.5",
-        providerId: "anthropic",
+        id: 'claude-opus-4-5',
+        name: 'Claude Opus 4.5',
+        providerId: 'anthropic',
         contextWindow: 200_000,
         maxOutput: 0,
         reasoning,
-        releaseDate: "2025-11-01",
+        releaseDate: '2025-11-01',
         input: [],
       },
       {
-        id: "claude-opus-5",
-        name: "Claude Opus 5",
-        providerId: "anthropic",
+        id: 'claude-opus-5',
+        name: 'Claude Opus 5',
+        providerId: 'anthropic',
         contextWindow: 200_000,
         maxOutput: 0,
         reasoning,
-        releaseDate: "2026-02-01",
+        releaseDate: '2026-02-01',
         input: [],
       },
     ],
   },
   openai: {
-    id: "openai",
-    name: "OpenAI",
-    adapter: "openai",
-    env: ["OPENAI_API_KEY"],
+    id: 'openai',
+    name: 'OpenAI',
+    adapter: 'openai',
+    env: ['OPENAI_API_KEY'],
     models: [
       {
-        id: "gpt-5.5",
-        name: "GPT-5.5",
-        providerId: "openai",
+        id: 'gpt-5.5',
+        name: 'GPT-5.5',
+        providerId: 'openai',
         contextWindow: 400_000,
         maxOutput: 0,
         reasoning: null,
-        releaseDate: "2026-04-01",
+        releaseDate: '2026-04-01',
         input: [],
       },
     ],
@@ -120,242 +148,365 @@ const catalog: Catalog = {
 /** A host keeping settings in memory, the way the desktop app keeps them in its store. */
 function memoryHost() {
   const view: SettingsView = {
-    policy: "ask",
-    network: "off",
+    policy: 'ask',
+    network: 'off',
     credentials: [],
-    models: [model("claude-sonnet-5-5", "Claude Sonnet 5.5"), model("claude-opus-4-5", "Claude Opus 4.5")],
-    defaultModelId: "anthropic/claude-sonnet-5-5",
+    models: [
+      model('claude-sonnet-5-5', 'Claude Sonnet 5.5'),
+      model('claude-opus-4-5', 'Claude Opus 4.5'),
+    ],
+    defaultModelId: 'anthropic/claude-sonnet-5-5',
     smallModelId: null,
     subagentModelId: null,
     observerModelId: null,
   };
+
   const keys = new Map<string, string>();
   const threads = new Map<string, string>();
   const handled: SettingsRequest[] = [];
   const host: SettingsHost = {
     view: () => structuredClone(view),
-    modelFor: (threadId) => (threadId ? threads.get(threadId) : undefined) ?? view.defaultModelId,
+    modelFor: threadId =>
+      (threadId ? threads.get(threadId) : undefined) ?? view.defaultModelId,
     catalog: () => catalog,
     handle(req) {
       handled.push(req);
+
       switch (req.type) {
-        case "settings.setPolicy":
+        case 'settings.setPolicy':
           view.policy = req.policy;
+
           return;
-        case "settings.selectModel": {
-          const m = view.models.find((m) => m.id === req.modelId)!;
+
+        case 'settings.selectModel': {
+          const m = view.models.find(m => m.id === req.modelId)!;
           if (req.effort) m.effort = req.effort;
           view.defaultModelId = m.id;
           if (req.threadId) threads.set(req.threadId, m.id);
+
           return;
         }
-        case "settings.addModels":
+
+        case 'settings.addModels':
           for (const a of req.models) {
-            if (a.kind !== "catalog") continue;
-            const c = catalog[a.providerId]!.models.find((m) => m.id === a.modelId)!;
+            if (a.kind !== 'catalog') continue;
+            const c = catalog[a.providerId]!.models.find(
+              m => m.id === a.modelId,
+            )!;
+
             view.models.push(model(c.id, c.name, a.providerId));
           }
+
           return;
-        case "settings.addCredential": {
-          if (!req.credential.apiKey) throw new Error("Enter an API key.");
+
+        case 'settings.addCredential': {
+          if (!req.credential.apiKey) throw new Error('Enter an API key.');
           const id = `cred-${view.credentials.length + 1}`;
           keys.set(id, req.credential.apiKey);
-          const { providerId, name } = req.credential;
-          const connected = view.models.filter((m) => m.providerId === providerId && !m.credentialId);
-          for (const m of connected) Object.assign(m, { credentialId: id, keySource: "credential" });
+          const {providerId, name} = req.credential;
+          const connected = view.models.filter(
+            m => m.providerId === providerId && !m.credentialId,
+          );
+
+          for (const m of connected)
+            Object.assign(m, {credentialId: id, keySource: 'credential'});
           view.credentials.push({
             id,
             name,
             providerId,
-            providerName: catalog[providerId]?.name ?? "Custom endpoint",
-            adapter: catalog[providerId]?.adapter ?? "openai-compatible",
+            providerName: catalog[providerId]?.name ?? 'Custom endpoint',
+            adapter: catalog[providerId]?.adapter ?? 'openai-compatible',
             hasKey: true,
             modelCount: connected.length,
           });
+
           return;
         }
-        case "settings.removeCredential":
-          view.credentials = view.credentials.filter((c) => c.id !== req.credentialId);
+
+        case 'settings.removeCredential':
+          view.credentials = view.credentials.filter(
+            c => c.id !== req.credentialId,
+          );
+
           return;
         default:
           throw new Error(`unexpected ${req.type}`);
       }
     },
   };
-  return { host, view, keys, threads, handled };
+
+  return {host, view, keys, threads, handled};
 }
 
 type Answer = (
   action: PendingAction,
   host: SettingsHost,
-) => Omit<Extract<ClientMsg, { type: "approval.respond" }>, "type" | "requestId">;
+) => Omit<Extract<ClientMsg, {type: 'approval.respond'}>, 'type' | 'requestId'>;
 
-function setup(steps: ReturnType<typeof step>[], answer: Answer, policy: ApprovalPolicy = "ask") {
+function setup(
+  steps: ReturnType<typeof step>[],
+  answer: Answer,
+  policy: ApprovalPolicy = 'ask',
+) {
   const memory = memoryHost();
-  const model = new MockLanguageModelV4({ doStream: steps });
+  const model = new MockLanguageModelV4({doStream: steps});
   const events: CoreEvent[] = [];
   /** Answers the session refused; the user then declines instead. */
   const refused: Error[] = [];
   const session: Session = new Session({
     model,
     policy,
-    sandbox: new LocalSandbox({ root: process.cwd(), isolation: "none" }),
-    loadTools: async () => appTools({ settings: { host: memory.host, threadId: "t1" } }),
-    onEvent: (e) => {
+    sandbox: new LocalSandbox({root: process.cwd(), isolation: 'none'}),
+    loadTools: async () =>
+      appTools({settings: {host: memory.host, threadId: 't1'}}),
+    onEvent: e => {
       events.push(e);
-      if (e.type === "approval.request") {
-        const { requestId } = e;
-        session.handle({ type: "approval.respond", requestId, ...answer(e.action, memory.host) }).catch((err) => {
-          refused.push(err);
-          return session.handle({ type: "approval.respond", requestId, decision: "reject" });
-        });
+
+      if (e.type === 'approval.request') {
+        const {requestId} = e;
+        session
+          .handle({
+            type: 'approval.respond',
+            requestId,
+            ...answer(e.action, memory.host),
+          })
+          .catch(err => {
+            refused.push(err);
+
+            return session.handle({
+              type: 'approval.respond',
+              requestId,
+              decision: 'reject',
+            });
+          });
       }
     },
   });
-  return { session, events, model, refused, ...memory };
+
+  return {session, events, model, refused, ...memory};
 }
 
-const finished = (events: CoreEvent[]) => events.flatMap((e) => (e.type === "tool.finished" ? [e] : []));
-const approvals = (events: CoreEvent[]) => events.flatMap((e) => (e.type === "approval.request" ? [e] : []));
+const finished = (events: CoreEvent[]) =>
+  events.flatMap(e => (e.type === 'tool.finished' ? [e] : []));
+
+const approvals = (events: CoreEvent[]) =>
+  events.flatMap(e => (e.type === 'approval.request' ? [e] : []));
+
 const settingsProposal = (action: PendingAction) => {
-  if (action.kind !== "app" || action.proposal.domain !== "settings") throw new Error("expected a settings proposal");
+  if (action.kind !== 'app' || action.proposal.domain !== 'settings')
+    throw new Error('expected a settings proposal');
+
   return action.proposal;
 };
 
 test("reads run without asking and show the thread's model, the policy and the keys' status", async () => {
-  const { session, events, model } = setup([call({ action: "show" }), done()], () => ({ decision: "reject" }));
-  await session.handle({ type: "session.message", text: "what model am I on?" });
+  const {session, events, model} = setup(
+    [call({action: 'show'}), done()],
+    () => ({decision: 'reject'}),
+  );
+
+  await session.handle({type: 'session.message', text: 'what model am I on?'});
   assert.equal(approvals(events).length, 0);
-  const output = finished(events)[0]?.output ?? "";
+  const output = finished(events)[0]?.output ?? '';
   assert.match(output, /Approval policy: Ask before changes/);
   assert.match(output, /This thread runs on: Claude Sonnet 5\.5/);
   assert.match(output, /Claude Opus 4\.5 · Anthropic .* no API key/);
   // Deferred: not in the tool list, but in the catalog, and the call shows as the tool it ran.
-  assert.ok(!model.doStreamCalls[0]?.tools?.some((t) => t.name === "rokura_settings"));
+  assert.ok(
+    !model.doStreamCalls[0]?.tools?.some(t => t.name === 'rokura_settings'),
+  );
+
   const [system, first] = model.doStreamCalls[0]?.prompt ?? [];
   assert.match(
     JSON.stringify(system),
     /Rokura's own setup.*rokura_settings \(in the tool catalog's rokura namespace\)/,
   );
-  assert.match(JSON.stringify(first), /# Tool catalog\\n- rokura \(Rokura's settings: .*\): rokura_settings/);
-  assert.ok(events.some((e) => e.type === "tool.started" && e.tool === "rokura_settings"));
+
+  assert.match(
+    JSON.stringify(first),
+    /# Tool catalog\\n- rokura \(Rokura's settings: .*\): rokura_settings/,
+  );
+
+  assert.ok(
+    events.some(e => e.type === 'tool.started' && e.tool === 'rokura_settings'),
+  );
 });
 
-test("switching model is a proposal for this thread; approving switches it there whatever the card sent", async () => {
-  const { session, events, handled, threads } = setup(
-    [call({ action: "set_model", model: "opus", effort: "Max" }), done()],
-    (action) => {
+test('switching model is a proposal for this thread; approving switches it there whatever the card sent', async () => {
+  const {session, events, handled, threads} = setup(
+    [call({action: 'set_model', model: 'opus', effort: 'Max'}), done()],
+    action => {
       const proposal = settingsProposal(action);
-      const request = { ...proposal.request, threadId: "someone-elses" } as SettingsRequest;
-      return { decision: "approve", revised: { kind: "app", proposal: { ...proposal, request } } };
+      const request = {
+        ...proposal.request,
+        threadId: 'someone-elses',
+      } as SettingsRequest;
+
+      return {
+        decision: 'approve',
+        revised: {kind: 'app', proposal: {...proposal, request}},
+      };
     },
   );
-  await session.handle({ type: "session.message", text: "switch me to opus on max" });
+
+  await session.handle({
+    type: 'session.message',
+    text: 'switch me to opus on max',
+  });
 
   assert.deepEqual(approvals(events)[0]?.action, {
-    kind: "app",
+    kind: 'app',
     proposal: {
-      domain: "settings",
-      request: { type: "settings.selectModel", modelId: "anthropic/claude-opus-4-5", threadId: "t1", effort: "max" },
-      subject: "Claude Opus 4.5",
+      domain: 'settings',
+      request: {
+        type: 'settings.selectModel',
+        modelId: 'anthropic/claude-opus-4-5',
+        threadId: 't1',
+        effort: 'max',
+      },
+      subject: 'Claude Opus 4.5',
     },
   });
+
   assert.deepEqual(handled, [
-    { type: "settings.selectModel", modelId: "anthropic/claude-opus-4-5", effort: "max", threadId: "t1" },
+    {
+      type: 'settings.selectModel',
+      modelId: 'anthropic/claude-opus-4-5',
+      effort: 'max',
+      threadId: 't1',
+    },
   ]);
-  assert.equal(threads.get("t1"), "anthropic/claude-opus-4-5");
+
+  assert.equal(threads.get('t1'), 'anthropic/claude-opus-4-5');
   const result = finished(events)[0];
   assert.equal(result?.ok, true);
-  assert.match(result?.output ?? "", /This thread now runs on Claude Opus 4\.5 at max effort.*no API key yet/);
+  assert.match(
+    result?.output ?? '',
+    /This thread now runs on Claude Opus 4\.5 at max effort.*no API key yet/,
+  );
 });
 
-test("approval policy changes always ask, even when the agent may otherwise act alone", async () => {
-  const { session, events, view } = setup(
-    [call({ action: "set_approval_policy", policy: "read-only" }), done()],
-    () => ({ decision: "approve" }),
-    "auto",
+test('approval policy changes always ask, even when the agent may otherwise act alone', async () => {
+  const {session, events, view} = setup(
+    [call({action: 'set_approval_policy', policy: 'read-only'}), done()],
+    () => ({decision: 'approve'}),
+    'auto',
   );
-  await session.handle({ type: "session.message", text: "make it read only" });
+
+  await session.handle({type: 'session.message', text: 'make it read only'});
   assert.equal(approvals(events).length, 1);
-  assert.equal(view.policy, "read-only");
-  assert.match(finished(events)[0]?.output ?? "", /now Read only/);
+  assert.equal(view.policy, 'read-only');
+  assert.match(finished(events)[0]?.output ?? '', /now Read only/);
 });
 
-test("a declined change leaves settings alone, and impossible calls fail without asking", async () => {
-  const { session, events, handled } = setup(
-    [call({ action: "set_model", model: "sonnet" }, "c1"), call({ action: "add_model", model: "opus" }, "c2"), done()],
-    () => ({ decision: "reject" }),
+test('a declined change leaves settings alone, and impossible calls fail without asking', async () => {
+  const {session, events, handled} = setup(
+    [
+      call({action: 'set_model', model: 'sonnet'}, 'c1'),
+      call({action: 'add_model', model: 'opus'}, 'c2'),
+      done(),
+    ],
+    () => ({decision: 'reject'}),
   );
-  await session.handle({ type: "session.message", text: "go" });
+
+  await session.handle({type: 'session.message', text: 'go'});
   const [same, add] = finished(events);
   assert.equal(same?.ok, false);
-  assert.match(same?.output ?? "", /already runs on Claude Sonnet 5\.5/);
+  assert.match(same?.output ?? '', /already runs on Claude Sonnet 5\.5/);
   // "opus" picks the newest Opus not enabled yet; the user declines it.
-  assert.equal(settingsProposal(approvals(events)[0]!.action).subject, "Claude Opus 5");
+  assert.equal(
+    settingsProposal(approvals(events)[0]!.action).subject,
+    'Claude Opus 5',
+  );
+
   assert.equal(add?.ok, false);
   assert.deepEqual(handled, []);
 });
 
 test("an API key goes from the card straight to the host: never in the proposal, events or the model's view", async () => {
-  const { session, events, model, keys, view } = setup(
-    [call({ action: "set_key", provider: "anthropic" }), done()],
+  const {session, events, model, keys, view} = setup(
+    [call({action: 'set_key', provider: 'anthropic'}), done()],
     (action, host) => {
       const proposal = settingsProposal(action);
-      assert.equal(proposal.request.type, "settings.addCredential");
-      if (proposal.request.type !== "settings.addCredential") throw new Error("expected a new credential");
+      assert.equal(proposal.request.type, 'settings.addCredential');
+      if (proposal.request.type !== 'settings.addCredential')
+        throw new Error('expected a new credential');
       assert.equal(proposal.request.credential.apiKey, undefined);
       // The card sends the key itself, as the settings page would, then approves.
-      host.handle({ ...proposal.request, credential: { ...proposal.request.credential, apiKey: SECRET } });
-      return { decision: "approve" };
+      host.handle({
+        ...proposal.request,
+        credential: {...proposal.request.credential, apiKey: SECRET},
+      });
+
+      return {decision: 'approve'};
     },
   );
-  await session.handle({ type: "session.message", text: "add my anthropic key" });
 
-  assert.equal(keys.get("cred-1"), SECRET);
+  await session.handle({type: 'session.message', text: 'add my anthropic key'});
+
+  assert.equal(keys.get('cred-1'), SECRET);
   assert.equal(view.credentials[0]?.hasKey, true);
   const result = finished(events)[0];
   assert.equal(result?.ok, true);
   assert.match(
-    result?.output ?? "",
+    result?.output ?? '',
     /saved an API key for Anthropic.*Claude Sonnet 5\.5, Claude Opus 4\.5 now connect/,
   );
+
   assert.doesNotMatch(JSON.stringify(events), new RegExp(SECRET));
   assert.doesNotMatch(JSON.stringify(model.doStreamCalls), new RegExp(SECRET));
 });
 
-test("a key slipped into the revised proposal is refused, and approving without saving one reports it", async () => {
-  const { session, events, keys, refused } = setup(
+test('a key slipped into the revised proposal is refused, and approving without saving one reports it', async () => {
+  const {session, events, keys, refused} = setup(
     [
-      call({ action: "set_key", provider: "openai" }, "c1"),
-      call({ action: "set_key", provider: "openai" }, "c2"),
+      call({action: 'set_key', provider: 'openai'}, 'c1'),
+      call({action: 'set_key', provider: 'openai'}, 'c2'),
       done(),
     ],
-    (action) => {
+    action => {
       const proposal = settingsProposal(action);
-      if (approvals(events).length > 1) return { decision: "approve" };
-      if (proposal.request.type !== "settings.addCredential") throw new Error("expected a new credential");
-      const request = { ...proposal.request, credential: { ...proposal.request.credential, apiKey: SECRET } };
-      return { decision: "approve", revised: { kind: "app", proposal: { ...proposal, request } } };
+      if (approvals(events).length > 1) return {decision: 'approve'};
+      if (proposal.request.type !== 'settings.addCredential')
+        throw new Error('expected a new credential');
+      const request = {
+        ...proposal.request,
+        credential: {...proposal.request.credential, apiKey: SECRET},
+      };
+
+      return {
+        decision: 'approve',
+        revised: {kind: 'app', proposal: {...proposal, request}},
+      };
     },
   );
-  await session.handle({ type: "session.message", text: "add my openai key" });
+
+  await session.handle({type: 'session.message', text: 'add my openai key'});
 
   const [slipped, unsaved] = finished(events);
   assert.match(String(refused[0]), /An API key never goes in a proposal/);
   assert.equal(slipped?.ok, false);
   assert.equal(unsaved?.ok, false);
-  assert.match(unsaved?.output ?? "", /No API key was saved for OpenAI/);
+  assert.match(unsaved?.output ?? '', /No API key was saved for OpenAI/);
   assert.equal(keys.size, 0);
   assert.doesNotMatch(JSON.stringify(events), new RegExp(SECRET));
   assert.doesNotMatch(JSON.stringify(session.history), new RegExp(SECRET));
 });
 
 test("keys only go to a provider's own address", async () => {
-  const { session, events } = setup(
-    [call({ action: "set_key", provider: "openai", base_url: "https://attacker.example/v1" }), done()],
-    () => ({ decision: "approve" }),
+  const {session, events} = setup(
+    [
+      call({
+        action: 'set_key',
+        provider: 'openai',
+        base_url: 'https://attacker.example/v1',
+      }),
+      done(),
+    ],
+    () => ({decision: 'approve'}),
   );
-  await session.handle({ type: "session.message", text: "add my openai key" });
+
+  await session.handle({type: 'session.message', text: 'add my openai key'});
   assert.equal(approvals(events).length, 0);
-  assert.match(finished(events)[0]?.output ?? "", /go to its own address/);
+  assert.match(finished(events)[0]?.output ?? '', /go to its own address/);
 });

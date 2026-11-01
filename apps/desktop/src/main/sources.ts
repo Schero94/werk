@@ -1,71 +1,92 @@
-import { randomUUID } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
-import type { SourceInput } from "../shared/inputs";
-import type { Source, Worktree } from "../shared/types";
+import {randomUUID} from 'node:crypto';
+import {existsSync, realpathSync} from 'node:fs';
+import {basename, isAbsolute, join, relative, resolve} from 'node:path';
 
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+import type {SourceInput} from '../shared/inputs';
+import type {Source, Worktree} from '../shared/types';
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
 
 /** An source as saved; `problem` is worked out when it's read. */
-export type StoredSource = DistributiveOmit<Source, "problem">;
+export type StoredSource = DistributiveOmit<Source, 'problem'>;
 
 /**
  * Turns inputs into stored sources. Duplicates are dropped, existing sources keep their id
  * and name, and new ones get a name that's unique across every kind in the project.
  */
-export function normalizeSources(inputs: SourceInput[], existing: readonly StoredSource[]): StoredSource[] {
-  const keyOf = (a: SourceInput | StoredSource) => `${a.kind}:${resolve(a.path)}`;
-  const byId = new Map(existing.map((a) => [a.id, a]));
-  const byKey = new Map(existing.map((a) => [keyOf(a), a]));
+export function normalizeSources(
+  inputs: SourceInput[],
+  existing: readonly StoredSource[],
+): StoredSource[] {
+  const keyOf = (a: SourceInput | StoredSource) =>
+    `${a.kind}:${resolve(a.path)}`;
+
+  const byId = new Map(existing.map(a => [a.id, a]));
+  const byKey = new Map(existing.map(a => [keyOf(a), a]));
 
   const seen = new Set<string>();
   const kept: (StoredSource | null)[] = [];
-  const fresh: { index: number; input: SourceInput }[] = [];
+  const fresh: {index: number; input: SourceInput}[] = [];
+
   for (const input of inputs) {
     const key = keyOf(input);
     if (seen.has(key)) continue;
     seen.add(key);
     const match =
-      (input.id && byId.get(input.id)?.kind === input.kind ? byId.get(input.id) : undefined) ?? byKey.get(key);
+      (input.id && byId.get(input.id)?.kind === input.kind
+        ? byId.get(input.id)
+        : undefined) ?? byKey.get(key);
+
     if (match) {
-      kept.push({ ...match, path: resolve(input.path) });
+      kept.push({...match, path: resolve(input.path)});
     } else {
-      fresh.push({ index: kept.length, input });
+      fresh.push({index: kept.length, input});
       kept.push(null);
     }
   }
 
-  const used = new Set(kept.flatMap((a) => (a ? [a.name] : [])));
-  for (const { index, input } of fresh) {
+  const used = new Set(kept.flatMap(a => (a ? [a.name] : [])));
+
+  for (const {index, input} of fresh) {
     const base = defaultName(input);
     let name = base;
     for (let i = 2; used.has(name); i++) name = `${base}-${i}`;
     used.add(name);
-    kept[index] = { id: randomUUID(), kind: input.kind, name, path: resolve(input.path) };
+    kept[index] = {
+      id: randomUUID(),
+      kind: input.kind,
+      name,
+      path: resolve(input.path),
+    };
   }
+
   return kept as StoredSource[];
 }
 
 function defaultName(input: SourceInput): string {
   switch (input.kind) {
-    case "folder":
-      return basename(resolve(input.path)).replace(/[\\/]/g, "") || "folder";
+    case 'folder':
+      return basename(resolve(input.path)).replace(/[\\/]/g, '') || 'folder';
   }
 }
 
 export function sourceProblem(a: StoredSource): string | null {
   switch (a.kind) {
-    case "folder":
+    case 'folder':
       return existsSync(a.path) ? null : `Folder not found: ${a.path}`;
   }
 }
 
 export function toPublicSource(a: StoredSource): Source {
-  return { ...a, problem: sourceProblem(a) };
+  return {...a, problem: sourceProblem(a)};
 }
 
 /** A worktree as saved; `problem` is worked out when it's read, and `name` defaults to its branch. */
-export type StoredWorktree = Omit<Worktree, "problem" | "name"> & { name?: string };
+export type StoredWorktree = Omit<Worktree, 'problem' | 'name'> & {
+  name?: string;
+};
 
 const realOrSelf = (p: string) => {
   try {
@@ -78,10 +99,12 @@ const realOrSelf = (p: string) => {
 /** Where a project folder is inside a worktree, or null when the folder isn't in a repository the worktree covers. */
 function worktreePath(folder: string, worktree: StoredWorktree): string | null {
   const real = realOrSelf(folder);
+
   for (const repo of worktree.repos) {
     const rel = relative(repo.repoRoot, real);
-    if (!rel.startsWith("..") && !isAbsolute(rel)) return join(repo.path, rel);
+    if (!rel.startsWith('..') && !isAbsolute(rel)) return join(repo.path, rel);
   }
+
   return null;
 }
 
@@ -89,11 +112,16 @@ function worktreePath(folder: string, worktree: StoredWorktree): string | null {
 export function sandboxMounts(
   sources: readonly StoredSource[],
   worktree?: StoredWorktree,
-): { name: string; path: string }[] {
-  return sources.flatMap((a) => {
+): {name: string; path: string}[] {
+  return sources.flatMap(a => {
     switch (a.kind) {
-      case "folder":
-        return [{ name: a.name, path: (worktree && worktreePath(a.path, worktree)) || a.path }];
+      case 'folder':
+        return [
+          {
+            name: a.name,
+            path: (worktree && worktreePath(a.path, worktree)) || a.path,
+          },
+        ];
       default:
         return [];
     }
@@ -101,14 +129,21 @@ export function sandboxMounts(
 }
 
 /** Why threads can't work in the worktree, or null. */
-export function worktreeProblem(worktree: StoredWorktree, sources: readonly StoredSource[]): string | null {
+export function worktreeProblem(
+  worktree: StoredWorktree,
+  sources: readonly StoredSource[],
+): string | null {
   for (const repo of worktree.repos) {
-    if (!existsSync(repo.path)) return `Worktree folder not found: ${repo.path}`;
+    if (!existsSync(repo.path))
+      return `Worktree folder not found: ${repo.path}`;
   }
+
   for (const a of sources) {
     const mounted = worktreePath(a.path, worktree);
-    if (mounted && !existsSync(mounted)) return `"${a.name}" doesn't exist on branch ${worktree.repos[0]?.branch}`;
+    if (mounted && !existsSync(mounted))
+      return `"${a.name}" doesn't exist on branch ${worktree.repos[0]?.branch}`;
   }
+
   return null;
 }
 
@@ -117,11 +152,17 @@ export function worktreeProblem(worktree: StoredWorktree, sources: readonly Stor
  * the project already has `sources`.
  */
 export function migrateLegacySources(project: {
-  folders?: { name: string; path: string }[];
+  folders?: {name: string; path: string}[];
   artifacts?: StoredSource[];
   sources?: StoredSource[];
 }): StoredSource[] | null {
   if (project.sources) return null;
   if (project.artifacts) return project.artifacts;
-  return (project.folders ?? []).map((f) => ({ id: randomUUID(), kind: "folder", name: f.name, path: f.path }));
+
+  return (project.folders ?? []).map(f => ({
+    id: randomUUID(),
+    kind: 'folder',
+    name: f.name,
+    path: f.path,
+  }));
 }

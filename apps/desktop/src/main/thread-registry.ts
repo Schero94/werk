@@ -5,14 +5,19 @@ import {
   MEMORY_EVENT,
   requestPreamble,
   Session,
-} from "@rokura/core";
-import type { CoreEvent } from "@rokura/protocol";
-import type { ThreadContext, ThreadStatus } from "../shared/types";
-import { attachmentReader } from "./attachments";
-import type { Runtime } from "./runtime";
-import type { SettingsStore } from "./stores/settings-store";
-import type { History, ThreadData, WorkspaceStore } from "./stores/workspace-store";
-import { editsIn, type PathEdits } from "./thread-commit";
+} from '@rokura/core';
+import type {CoreEvent} from '@rokura/protocol';
+
+import type {ThreadContext, ThreadStatus} from '../shared/types';
+import {attachmentReader} from './attachments';
+import type {Runtime} from './runtime';
+import type {SettingsStore} from './stores/settings-store';
+import type {
+  History,
+  ThreadData,
+  WorkspaceStore,
+} from './stores/workspace-store';
+import {editsIn, type PathEdits} from './thread-commit';
 
 /** A thread that has been opened since launch. Its session is created lazily and dropped when settings change. */
 interface LiveThread {
@@ -57,12 +62,12 @@ export const KEEP_LOADED = 5;
 export class ThreadRegistry {
   private readonly live = new Map<string, LiveThread>();
   private quitting = false;
-  private readonly edits = new Map<string, { key: string; edits: PathEdits[] }>();
+  private readonly edits = new Map<string, {key: string; edits: PathEdits[]}>();
 
   constructor(private readonly deps: ThreadRegistryDeps) {}
 
   status(id: string): ThreadStatus {
-    return this.live.get(id)?.status ?? "idle";
+    return this.live.get(id)?.status ?? 'idle';
   }
 
   /** Whether the thread's session is running a turn. */
@@ -81,6 +86,7 @@ export class ThreadRegistry {
    */
   peekEvents(id: string): readonly CoreEvent[] {
     const t = this.live.get(id);
+
     return t?.session?.running ? t.events : this.deps.store.peekEvents(id);
   }
 
@@ -95,20 +101,26 @@ export class ThreadRegistry {
     const hit = this.edits.get(id);
     if (hit?.key === key) return hit.edits;
     const edits = editsIn(this.deps.store.peekEvents(id));
-    this.edits.set(id, { key, edits });
+    this.edits.set(id, {key, edits});
+
     return edits;
   }
 
   /** The events of a thread whose turn is running, which are ahead of its saved file; null otherwise. */
   runningEvents(id: string): readonly CoreEvent[] | null {
     const t = this.live.get(id);
+
     return t?.session?.running ? t.events : null;
   }
 
   /** The thread's conversation as it stands, including a running turn that hasn't been saved yet. */
   data(id: string): ThreadData {
     const t = this.get(id);
-    return { history: t.session ? [...t.session.history] : t.history, events: t.events };
+
+    return {
+      history: t.session ? [...t.session.history] : t.history,
+      events: t.events,
+    };
   }
 
   /** The thread's session, created with current settings if it has none. */
@@ -116,9 +128,18 @@ export class ThreadRegistry {
     const t = this.get(threadId);
     if (t.session) return t.session;
     const meta = this.deps.store.thread(threadId);
-    if (!meta) throw new Error("Thread not found.");
-    const { model, modelId, providerOptions, modelHarness, sandbox, inputs, contextWindow, memoryModel } =
-      this.deps.runtime(meta.projectId, threadId);
+    if (!meta) throw new Error('Thread not found.');
+    const {
+      model,
+      modelId,
+      providerOptions,
+      modelHarness,
+      sandbox,
+      inputs,
+      contextWindow,
+      memoryModel,
+    } = this.deps.runtime(meta.projectId, threadId);
+
     t.session = new Session({
       id: threadId,
       model,
@@ -126,53 +147,76 @@ export class ThreadRegistry {
       providerOptions,
       modelHarness,
       sandbox,
-      readAttachment: attachmentReader(this.deps.store.attachmentsDir(threadId)),
+      readAttachment: attachmentReader(
+        this.deps.store.attachmentsDir(threadId),
+      ),
       modelInputs: inputs,
-      ...(contextWindow ? { contextWindow } : {}),
+      ...(contextWindow ? {contextWindow} : {}),
       policy: this.deps.settings.policy,
       history: [...t.history],
       firstSeq: (t.events.at(-1)?.seq ?? -1) + 1,
       loadTools: () => this.deps.extraTools(meta.projectId, threadId),
-      onEvent: (event) => this.onSessionEvent(threadId, event),
-      onCheckpoint: (checkpoint) => this.journal(threadId, checkpoint),
-      memory: memoryModel ? { model: memoryModel } : true,
-      onMemory: (event) => {
+      onEvent: event => this.onSessionEvent(threadId, event),
+      onCheckpoint: checkpoint => this.journal(threadId, checkpoint),
+      memory: memoryModel ? {model: memoryModel} : true,
+      onMemory: event => {
         console.info(`[memory] thread ${threadId}:`, event);
+
         // An observation lands after its turn was saved; save it too, unless the next turn is running and will.
-        if (event.type === MEMORY_EVENT.observed && !this.quitting && !this.live.get(threadId)?.session?.running) {
+        if (
+          event.type === MEMORY_EVENT.observed &&
+          !this.quitting &&
+          !this.live.get(threadId)?.session?.running
+        ) {
           this.persist(threadId);
         }
       },
     });
+
     return t.session;
   }
 
   /** What the model is sent in this thread: the current system prompt and tools, and the conversation so far. */
-  async context(threadId: string): Promise<Omit<ThreadContext, "pricing" | "memoryPricing">> {
+  async context(
+    threadId: string,
+  ): Promise<Omit<ThreadContext, 'pricing' | 'memoryPricing'>> {
     const t = this.get(threadId);
     const meta = this.deps.store.thread(threadId);
-    if (!meta) throw new Error("Thread not found.");
+    if (!meta) throw new Error('Thread not found.');
     const extra = await this.deps.extraTools(meta.projectId, threadId);
     const preamble = requestPreamble(extra);
     const messages = t.session ? t.session.history : t.history;
-    const usage: ThreadContext["usage"] = [];
-    const memory: ThreadContext["memory"] = [];
+    const usage: ThreadContext['usage'] = [];
+    const memory: ThreadContext['memory'] = [];
+
     for (const e of t.events) {
-      if (e.type === "turn.started") {
+      if (e.type === 'turn.started') {
         usage.push([]);
         memory.push([]);
-      } else if (e.type === "context.updated") usage.at(-1)?.push(e.step ?? null);
-      else if (e.type === "memory.updated" && e.step) {
-        memory.at(-1)?.push({ step: e.step, ...(e.model && { model: e.model }), reflected: e.reflected ?? false });
+      } else if (e.type === 'context.updated')
+        usage.at(-1)?.push(e.step ?? null);
+      else if (e.type === 'memory.updated' && e.step) {
+        memory.at(-1)?.push({
+          step: e.step,
+          ...(e.model && {model: e.model}),
+          reflected: e.reflected ?? false,
+        });
       }
     }
-    return { ...preamble, messages: structuredClone([...messages]) as ThreadContext["messages"], usage, memory };
+
+    return {
+      ...preamble,
+      messages: structuredClone([...messages]) as ThreadContext['messages'],
+      usage,
+      memory,
+    };
   }
 
   /** Rebuilds sessions with current settings, after their turn if one is running. */
   invalidateAll(projectId?: string): void {
     for (const [id, t] of this.live) {
-      if (projectId && this.deps.store.thread(id)?.projectId !== projectId) continue;
+      if (projectId && this.deps.store.thread(id)?.projectId !== projectId)
+        continue;
       this.invalidateLive(t);
     }
   }
@@ -202,7 +246,13 @@ export class ThreadRegistry {
   /** The thread, reloaded if it is idle and another running copy of the app has saved it since. */
   private get(id: string): LiveThread {
     let t = this.live.get(id);
-    if (t && !t.session?.running && t.version !== this.deps.store.threadVersion(id)) t = undefined;
+    if (
+      t &&
+      !t.session?.running &&
+      t.version !== this.deps.store.threadVersion(id)
+    )
+      t = undefined;
+
     if (t) {
       // Map order is recency order: move it to the end.
       this.live.delete(id);
@@ -214,16 +264,18 @@ export class ThreadRegistry {
         session: null,
         history: data.history,
         events: data.events,
-        status: "idle",
+        status: 'idle',
         stale: false,
         // Loading may have recovered an interrupted turn and saved it, changing the file.
         version: Math.max(version, this.deps.store.threadVersion(id)),
         saved: data.events.length,
       };
+
       this.live.set(id, t);
       void this.backfillContextBreakdown(id, t);
       this.evict(id);
     }
+
     return t;
   }
 
@@ -233,16 +285,18 @@ export class ThreadRegistry {
    */
   private evict(keep: string): void {
     let excess = this.live.size - KEEP_LOADED;
+
     for (const [id, t] of this.live) {
       if (excess <= 0) break;
       const busy =
         id === keep ||
-        t.status !== "idle" ||
+        t.status !== 'idle' ||
         t.session?.running ||
         t.session?.memorySettled ||
         t.stale ||
         t.saved < t.events.length ||
         t.unsavedFrom !== undefined;
+
       if (busy) continue;
       t.session?.dispose();
       this.live.delete(id);
@@ -257,25 +311,36 @@ export class ThreadRegistry {
     this.deps.onEvent(event);
 
     const status: ThreadStatus =
-      event.type === "turn.finished" ? "idle" : event.type === "approval.request" ? "waiting" : "running";
-    if (event.type === "turn.started") this.deps.store.updateThread(threadId, { updatedAt: Date.now() });
+      event.type === 'turn.finished'
+        ? 'idle'
+        : event.type === 'approval.request'
+          ? 'waiting'
+          : 'running';
+
+    if (event.type === 'turn.started')
+      this.deps.store.updateThread(threadId, {updatedAt: Date.now()});
     // Waiting for an answer can take a while; record now that the call hasn't run, in case the app stops meanwhile.
-    if (event.type === "approval.request") this.journal(threadId);
-    if (event.type === "turn.finished") {
+    if (event.type === 'approval.request') this.journal(threadId);
+
+    if (event.type === 'turn.finished') {
       // A withdrawn turn leaves no trace: the session already took its message out of the history.
       if (event.withdrawn) {
-        const start = t.events.findLastIndex((e) => e.type === "turn.started");
+        const start = t.events.findLastIndex(e => e.type === 'turn.started');
         t.events.length = Math.max(0, start);
       }
+
       this.persist(threadId);
       if (t.stale) this.retire(t);
       // A cancelled turn was stopped by the user, so there's nothing new to tell them about.
-      if (event.status !== "cancelled") this.deps.onTurnFinished(threadId);
-      if (event.withdrawn) this.deps.onTurnWithdrawn(threadId, t.events.length === 0);
+      if (event.status !== 'cancelled') this.deps.onTurnFinished(threadId);
+      if (event.withdrawn)
+        this.deps.onTurnWithdrawn(threadId, t.events.length === 0);
     }
+
     // The memory works in the background after a turn; it doesn't make the thread busy.
-    if (event.type === "memory.updated") return;
-    if (status !== t.status || event.type === "turn.started") {
+    if (event.type === 'memory.updated') return;
+
+    if (status !== t.status || event.type === 'turn.started') {
       t.status = status;
       this.deps.onStatusChanged();
     }
@@ -286,7 +351,11 @@ export class ThreadRegistry {
     const t = this.live.get(threadId);
     if (!t) return;
     if (t.session) t.history = [...t.session.history];
-    this.deps.store.saveThread(threadId, { history: t.history, events: t.events });
+    this.deps.store.saveThread(threadId, {
+      history: t.history,
+      events: t.events,
+    });
+
     this.deps.store.clearJournal(threadId);
     t.version = this.deps.store.threadVersion(threadId);
     t.saved = t.events.length;
@@ -302,16 +371,27 @@ export class ThreadRegistry {
     if (!checkpoint && events.length === 0) return;
     // After a failed write, cover the history from where the journal left off, so it can still be replayed in order.
     const from = t.unsavedFrom;
+
     if (checkpoint && from !== undefined && from < checkpoint.at && t.session) {
-      checkpoint = { ...checkpoint, at: from, messages: t.session.history.slice(from) };
+      checkpoint = {
+        ...checkpoint,
+        at: from,
+        messages: t.session.history.slice(from),
+      };
     }
+
     try {
-      this.deps.store.appendJournal(threadId, { ...(checkpoint ? { checkpoint } : {}), events });
+      this.deps.store.appendJournal(threadId, {
+        ...(checkpoint ? {checkpoint} : {}),
+        events,
+      });
+
       t.saved = t.events.length;
       if (checkpoint) t.unsavedFrom = undefined;
     } catch (err) {
       // The turn goes on; the next checkpoint tries again, and the thread is saved whole when the turn ends.
-      if (checkpoint) t.unsavedFrom = Math.min(t.unsavedFrom ?? checkpoint.at, checkpoint.at);
+      if (checkpoint)
+        t.unsavedFrom = Math.min(t.unsavedFrom ?? checkpoint.at, checkpoint.at);
       console.error(`Couldn't save thread ${threadId}'s progress:`, err);
     }
   }
@@ -327,25 +407,33 @@ export class ThreadRegistry {
     const session = t.session;
     // An observation still being written would land in the dropped session's history and be lost; wait for it.
     const observing = session?.memorySettled;
+
     if (session && observing) {
       t.stale = true;
       void observing.then(() => {
-        if (t.session === session && t.stale && !session.running) this.retire(t);
+        if (t.session === session && t.stale && !session.running)
+          this.retire(t);
       });
+
       return;
     }
+
     if (t.session) {
       t.history = [...t.session.history];
       t.session.dispose();
     }
+
     t.session = null;
     t.stale = false;
   }
 
   /** Threads saved before breakdowns existed only know their context total; estimate the split so the panel can show it. */
-  private async backfillContextBreakdown(threadId: string, t: LiveThread): Promise<void> {
-    const last = t.events.findLast((e) => e.type === "context.updated");
-    if (last?.type !== "context.updated" || last.breakdown) return;
+  private async backfillContextBreakdown(
+    threadId: string,
+    t: LiveThread,
+  ): Promise<void> {
+    const last = t.events.findLast(e => e.type === 'context.updated');
+    if (last?.type !== 'context.updated' || last.breakdown) return;
     if (!this.deps.store.thread(threadId)) return;
     last.breakdown = estimateContextBreakdown(t.history, last.contextTokens);
     this.deps.onThreadChanged(threadId);

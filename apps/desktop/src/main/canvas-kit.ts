@@ -4,7 +4,7 @@
  * step when it changes. The kit's reference for the agent is KIT_REFERENCE, in the tool's system prompt section.
  */
 
-export const KIT_CSS = `
+const KIT_CSS = `
 :root {
   color-scheme: light;
   --color-canvas: #fafafa; --color-surface: #ffffff; --color-surface-soft: #f8f8f8; --color-surface-card: #f1f1f1;
@@ -99,7 +99,7 @@ svg.wires path.dashed { stroke-dasharray: 4 3; }
 .seq .msg.issue line, .seq .msg.issue path { stroke: var(--color-danger); } .seq .msg.issue text { fill: var(--color-danger); }
 `;
 
-export const KIT_JS = `(() => {
+const KIT_JS = `(() => {
   const wires = [];
   let svg;
   const el = (s) => (typeof s === "string" ? document.querySelector(s) : s);
@@ -432,8 +432,14 @@ export const KIT_REFERENCE = `The page is wrapped in a kit with the app's design
 /** The agent's HTML as a full page with the kit in its head. */
 export function canvasDocument(title: string, html: string): string {
   const head = `<meta charset="utf-8"><style>${KIT_CSS}</style><script>${KIT_JS}</script>`;
-  if (/<head[\s>]/i.test(html)) return html.replace(/<head(\s[^>]*)?>/i, (m) => `${m}${head}`);
-  if (/<html[\s>]/i.test(html)) return html.replace(/<html(\s[^>]*)?>/i, (m) => `${m}<head>${head}</head>`);
-  const escaped = title.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
+  if (/<head[\s>]/i.test(html))
+    return html.replace(/<head(\s[^>]*)?>/i, m => `${m}${head}`);
+  if (/<html[\s>]/i.test(html))
+    return html.replace(/<html(\s[^>]*)?>/i, m => `${m}<head>${head}</head>`);
+  const escaped = title.replace(
+    /[&<>]/g,
+    c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'})[c]!,
+  );
+
   return `<!doctype html><html><head>${head}<title>${escaped}</title></head><body>${html}</body></html>`;
 }

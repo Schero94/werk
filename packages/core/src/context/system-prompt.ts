@@ -1,8 +1,8 @@
-import { CATALOG_GUIDANCE } from "../tools/tool-catalog.ts";
+import {CATALOG_GUIDANCE} from '../tools/tool-catalog.ts';
 
 /** Where sections from outside the base prompt go, in order. */
-const SLOTS = ["agents", "skills", "mcp", "ask", "app"] as const;
-export type PromptSlot = (typeof SLOTS)[number];
+const SLOTS = ['agents', 'skills', 'mcp', 'ask', 'app'] as const;
+type PromptSlot = (typeof SLOTS)[number];
 
 /**
  * What a source of extra tools, such as MCP servers, tells the model. Guidance that never changes goes in the system
@@ -54,7 +54,11 @@ const REPLY = `Your final message is read by someone who didn't watch you work. 
 
 const CONTEXT = `Rokura adds context to user messages. The first one starts with a <context> block: the environment, the workspace, the project's instructions and what's available to you. When any of that changes, a later user message starts with a <system_reminder> block giving the new version, which replaces the old. Heed both, but don't mention them to the user: Rokura added them, the user didn't type them.`;
 
-export const DEFAULT_ROLE: AgentRole = { intro: INTRO, howToWork: HOW_TO_WORK, reply: REPLY };
+const DEFAULT_ROLE: AgentRole = {
+  intro: INTRO,
+  howToWork: HOW_TO_WORK,
+  reply: REPLY,
+};
 
 /**
  * The system prompt: who the agent is, how it works, and the fixed guidance for its tools. Nothing in it depends on
@@ -64,22 +68,29 @@ export const DEFAULT_ROLE: AgentRole = { intro: INTRO, howToWork: HOW_TO_WORK, r
 export function buildSystemPrompt(
   extra: readonly PromptSection[] = [],
   role: AgentRole = DEFAULT_ROLE,
-  opts: { catalog?: boolean } = {},
+  opts: {catalog?: boolean} = {},
 ): string {
-  const [firstHabit, ...habits] = role.howToWork.split("\n");
-  const extraHabits = extra.flatMap((s) => (s.howToWork ? [`- ${s.howToWork}`] : []));
-  const howToWork = [firstHabit, ...extraHabits, ...habits].join("\n");
+  const [firstHabit, ...habits] = role.howToWork.split('\n');
+  const extraHabits = extra.flatMap(s =>
+    s.howToWork ? [`- ${s.howToWork}`] : [],
+  );
+
+  const howToWork = [firstHabit, ...extraHabits, ...habits].join('\n');
 
   const guidance = [...extra]
-    .filter((s) => s.body)
+    .filter(s => s.body)
     .sort((a, b) => SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot))
-    .map((s) => ({ title: s.title, body: s.body! }));
-  const sections: { title: string; body: string }[] = [
-    { title: "How to work", body: howToWork },
-    ...(role.reply ? [{ title: "Your reply", body: role.reply }] : []),
-    { title: "Context", body: CONTEXT },
-    ...(opts.catalog ? [{ title: "Tool catalog", body: CATALOG_GUIDANCE }] : []),
+    .map(s => ({title: s.title, body: s.body!}));
+
+  const sections: {title: string; body: string}[] = [
+    {title: 'How to work', body: howToWork},
+    ...(role.reply ? [{title: 'Your reply', body: role.reply}] : []),
+    {title: 'Context', body: CONTEXT},
+    ...(opts.catalog ? [{title: 'Tool catalog', body: CATALOG_GUIDANCE}] : []),
     ...guidance,
   ];
-  return [role.intro, ...sections.map((s) => `# ${s.title}\n${s.body}`)].join("\n\n");
+
+  return [role.intro, ...sections.map(s => `# ${s.title}\n${s.body}`)].join(
+    '\n\n',
+  );
 }

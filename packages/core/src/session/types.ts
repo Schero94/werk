@@ -1,10 +1,16 @@
-import type { ApprovalPolicy, CoreEvent, TurnStatus, Usage } from "@rokura/protocol";
-import type { Sandbox } from "@rokura/sandbox";
-import type { LanguageModel, ModelMessage, ToolResultPart } from "ai";
-import type { AgentRole } from "../context/system-prompt.ts";
-import type { ModelHarness } from "../models/harness/harness.ts";
-import type { ProviderOptions } from "../models/model-config.ts";
-import type { Tools } from "../tools/registry.ts";
+import type {
+  ApprovalPolicy,
+  CoreEvent,
+  TurnStatus,
+  Usage,
+} from '@rokura/protocol';
+import type {Sandbox} from '@rokura/sandbox';
+import type {LanguageModel, ModelMessage, ToolResultPart} from 'ai';
+
+import type {AgentRole} from '../context/system-prompt.ts';
+import type {ModelHarness} from '../models/harness/harness.ts';
+import type {ProviderOptions} from '../models/model-config.ts';
+import type {Tools} from '../tools/registry.ts';
 
 /**
  * The conversation as it changed since the last checkpoint: `messages` replace the history from index `at` on (see

@@ -1,6 +1,7 @@
-import { memoryMarks, type Observation, type Resume } from "@rokura/protocol";
-import type { ContextMessage } from "@shared/types";
-import type { Turn } from "./use-thread-context";
+import {memoryMarks, type Observation, type Resume} from '@rokura/protocol';
+import type {ContextMessage} from '@shared/types';
+
+import type {Turn} from './use-thread-context';
 
 /** Observational memory as it applied to the conversation the model saw in one turn. */
 export interface TurnMemory {
@@ -24,28 +25,32 @@ export interface MemoryView {
  * resume point at or before the turn), and whether the Observer ran after it (an observation on the turn's last
  * message). `end` is where the turn's messages end.
  */
-export function turnMemory(messages: readonly ContextMessage[], turn: Turn, end: number): TurnMemory {
-  const memory: TurnMemory = { previousTokens: 0 };
+export function turnMemory(
+  messages: readonly ContextMessage[],
+  turn: Turn,
+  end: number,
+): TurnMemory {
+  const memory: TurnMemory = {previousTokens: 0};
+
   for (let i = turn.user; i >= 0; i--) {
-    const { resume } = memoryMarks(messages[i]);
+    const {resume} = memoryMarks(messages[i]);
     if (!resume) continue;
-    const { observation } = memoryMarks(messages[resume.observation]);
-    if (observation) memory.view = { resume, observation, startedHere: i === turn.user };
+    const {observation} = memoryMarks(messages[resume.observation]);
+    if (observation)
+      memory.view = {resume, observation, startedHere: i === turn.user};
     break;
   }
+
   const observed = memoryMarks(messages[end - 1]).observation;
   if (!observed) return memory;
   memory.observed = observed;
+
   for (let i = end - 2; i >= 0; i--) {
     const earlier = memoryMarks(messages[i]).observation;
     if (!earlier) continue;
     memory.previousTokens = earlier.tokens;
     break;
   }
-  return memory;
-}
 
-/** The observations as the model was given them, for sizing: the log and the Observer's hints. */
-export function observationText(o: Observation): string {
-  return [o.observations, o.currentTask, o.suggestedResponse].filter(Boolean).join("\n\n");
+  return memory;
 }

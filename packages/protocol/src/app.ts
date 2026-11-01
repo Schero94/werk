@@ -1,14 +1,15 @@
-import { z } from "zod";
-import { McpCatalogInfo, McpRequest } from "./mcp.ts";
-import { APPROVAL_POLICIES, carriesApiKey, SettingsRequest } from "./settings.ts";
+import {z} from 'zod';
+
+import {McpCatalogInfo, McpRequest} from './mcp.ts';
+import {APPROVAL_POLICIES, carriesApiKey, SettingsRequest} from './settings.ts';
 
 /**
  * A change to Rokura's own setup that the agent proposes, one kind per domain. Clients show it as a card,
  * the user may adjust it, and approving it applies it on the host with the same request the client's own UI sends.
  */
-export const AppProposal = z.discriminatedUnion("domain", [
+export const AppProposal = z.discriminatedUnion('domain', [
   z.object({
-    domain: z.literal("mcp"),
+    domain: z.literal('mcp'),
     request: McpRequest,
     /** `${NAME}` values the config needs that the host had no value for; clients ask the user for them and save them as secrets. */
     missingSecrets: z.array(z.string()).optional(),
@@ -17,54 +18,63 @@ export const AppProposal = z.discriminatedUnion("domain", [
   }),
   z
     .object({
-      domain: z.literal("settings"),
+      domain: z.literal('settings'),
       /** A credential request comes without its key: the client asks the user for it and sends the request itself. */
       request: SettingsRequest,
       /** What the request is about by name, e.g. a model or provider, for clients that show it as text. */
       subject: z.string().max(400).optional(),
     })
-    .refine((p) => !carriesApiKey(p.request), "An API key never goes in a proposal; the client sends it to the host."),
+    .refine(
+      p => !carriesApiKey(p.request),
+      'An API key never goes in a proposal; the client sends it to the host.',
+    ),
 ]);
 export type AppProposal = z.infer<typeof AppProposal>;
-export type AppDomain = AppProposal["domain"];
+export type AppDomain = AppProposal['domain'];
 
 /** The names of the tools that change Rokura's own setup, by domain. */
-export const APP_TOOLS = { mcp: "rokura_mcp", settings: "rokura_settings" } as const satisfies Record<
-  AppDomain,
-  string
->;
+export const APP_TOOLS = {
+  mcp: 'rokura_mcp',
+  settings: 'rokura_settings',
+} as const satisfies Record<AppDomain, string>;
 
 /** A proposal in one line, for clients that show it as text. */
 export function describeProposal(p: AppProposal): string {
-  return p.domain === "mcp" ? describeMcp(p.request) : describeSettings(p.request, p.subject);
+  return p.domain === 'mcp'
+    ? describeMcp(p.request)
+    : describeSettings(p.request, p.subject);
 }
 
 function describeMcp(r: McpRequest): string {
-  if (!("scope" in r)) return r.type;
-  const where = r.scope === "global" ? "for all projects" : "in this project";
+  if (!('scope' in r)) return r.type;
+  const where = r.scope === 'global' ? 'for all projects' : 'in this project';
+
   switch (r.type) {
-    case "mcp.save":
+    case 'mcp.save':
       return `Set up the MCP server ${r.name} ${where}`;
-    case "mcp.remove":
+    case 'mcp.remove':
       return `Remove the MCP server ${r.name} ${where}`;
-    case "mcp.setDisabled":
-      return `Turn ${r.disabled ? "off" : "on"} ${r.name} ${r.scope === "global" && r.projectId ? "in this project" : where}`;
-    case "mcp.signIn":
+    case 'mcp.setDisabled':
+      return `Turn ${r.disabled ? 'off' : 'on'} ${r.name} ${r.scope === 'global' && r.projectId ? 'in this project' : where}`;
+    case 'mcp.signIn':
       return `Sign in to ${r.name}`;
     default:
       return `${r.type} ${r.name}`;
   }
 }
 
-function describeSettings(r: SettingsRequest, subject: string | undefined): string {
+function describeSettings(
+  r: SettingsRequest,
+  subject: string | undefined,
+): string {
   switch (r.type) {
-    case "settings.setPolicy":
+    case 'settings.setPolicy':
       return `Change the approval policy to ${APPROVAL_POLICIES[r.policy].label}`;
-    case "settings.selectModel":
-      return `Switch to ${subject ?? r.modelId}${r.effort ? ` (${r.effort} effort)` : ""}`;
-    case "settings.addModels":
-      return `Add ${subject ?? `${r.models.length} model${r.models.length === 1 ? "" : "s"}`}`;
-    case "settings.updateModel":
+    case 'settings.selectModel':
+      return `Switch to ${subject ?? r.modelId}${r.effort ? ` (${r.effort} effort)` : ''}`;
+    case 'settings.addModels':
+      return `Add ${subject ?? `${r.models.length} model${r.models.length === 1 ? '' : 's'}`}`;
+    case 'settings.updateModel':
       return r.update.effort
         ? `Set ${subject ?? r.modelId} to ${r.update.effort} effort`
         : r.update.contextLimit !== undefined
@@ -72,17 +82,17 @@ function describeSettings(r: SettingsRequest, subject: string | undefined): stri
             ? `Let ${subject ?? r.modelId} use its full context window`
             : `Cap ${subject ?? r.modelId}'s context window at ${r.update.contextLimit} tokens`
           : `Change how ${subject ?? r.modelId} connects`;
-    case "settings.setThreadContext":
+    case 'settings.setThreadContext':
       return r.contextLimit === null
         ? "Use the model's context window in this thread"
         : `Cap this thread's context window at ${r.contextLimit} tokens`;
-    case "settings.removeModel":
+    case 'settings.removeModel':
       return `Remove ${subject ?? r.modelId}`;
-    case "settings.addCredential":
+    case 'settings.addCredential':
       return `Save an API key for ${subject ?? r.credential.providerId}`;
-    case "settings.updateCredential":
-      return `Save a new API key for ${subject ?? "this credential"}`;
-    case "settings.removeCredential":
-      return `Remove the API key for ${subject ?? "this credential"}`;
+    case 'settings.updateCredential':
+      return `Save a new API key for ${subject ?? 'this credential'}`;
+    case 'settings.removeCredential':
+      return `Remove the API key for ${subject ?? 'this credential'}`;
   }
 }

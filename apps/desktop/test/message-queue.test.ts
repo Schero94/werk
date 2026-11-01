@@ -1,10 +1,12 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-import type { CoreEvent, TurnStatus } from "@rokura/protocol";
-import { MessageQueue, type OutgoingMessage } from "../src/main/message-queue.ts";
-import type { QueuedMessage } from "../src/shared/types.ts";
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
 
-const T = "thread";
+import type {CoreEvent, TurnStatus} from '@rokura/protocol';
+
+import {MessageQueue, type OutgoingMessage} from '../src/main/message-queue.ts';
+import type {QueuedMessage} from '../src/shared/types.ts';
+
+const T = 'thread';
 
 function setup() {
   const state = {
@@ -14,6 +16,7 @@ function setup() {
     cancelled: 0,
     queued: [] as QueuedMessage[],
   };
+
   const queue = new MessageQueue({
     running: () => state.running,
     start: (_t, m: OutgoingMessage) => {
@@ -23,6 +26,7 @@ function setup() {
     steer: (_t, m) => {
       if (!state.running) return false;
       state.steered.push(m.text);
+
       return true;
     },
     cancel: () => {
@@ -32,82 +36,105 @@ function setup() {
       state.queued = queued;
     },
   });
-  const add = (text: string) => queue.add(T, { text, attachments: [] });
-  const idOf = (text: string) => state.queued.find((m) => m.text === text)!.id;
+
+  const add = (text: string) => queue.add(T, {text, attachments: []});
+  const idOf = (text: string) => state.queued.find(m => m.text === text)!.id;
+
   /** Ends the running turn the way the session does, and waits for the queue to react. */
   const finish = async (status: TurnStatus) => {
-    queue.onEvent({ type: "turn.finished", sessionId: T, seq: 0, status, usage: { inputTokens: 0, outputTokens: 0 } });
+    queue.onEvent({
+      type: 'turn.finished',
+      sessionId: T,
+      seq: 0,
+      status,
+      usage: {inputTokens: 0, outputTokens: 0},
+    });
+
     state.running = false;
-    await new Promise((r) => setImmediate(r));
+    await new Promise(r => setImmediate(r));
   };
-  return { state, queue, add, idOf, finish };
+
+  return {state, queue, add, idOf, finish};
 }
 
-test("queued messages go out one per turn, in order, as each turn completes", async () => {
-  const { state, add, finish } = setup();
-  add("one");
-  add("two");
+test('queued messages go out one per turn, in order, as each turn completes', async () => {
+  const {state, add, finish} = setup();
+  add('one');
+  add('two');
   assert.deepEqual(state.started, []);
-  await finish("completed");
-  assert.deepEqual(state.started, ["one"]);
+  await finish('completed');
+  assert.deepEqual(state.started, ['one']);
   assert.deepEqual(
-    state.queued.map((m) => m.text),
-    ["two"],
+    state.queued.map(m => m.text),
+    ['two'],
   );
-  await finish("completed");
-  assert.deepEqual(state.started, ["one", "two"]);
+
+  await finish('completed');
+  assert.deepEqual(state.started, ['one', 'two']);
   assert.deepEqual(state.queued, []);
 });
 
-test("a stopped or failed turn leaves the queue waiting", async () => {
-  const { state, add, finish } = setup();
-  add("one");
-  await finish("cancelled");
+test('a stopped or failed turn leaves the queue waiting', async () => {
+  const {state, add, finish} = setup();
+  add('one');
+  await finish('cancelled');
   assert.deepEqual(state.started, []);
   assert.equal(state.queued.length, 1);
 });
 
-test("sending now stops the turn, then sends that message ahead of the others", async () => {
-  const { state, queue, add, idOf, finish } = setup();
-  add("one");
-  add("two");
-  queue.sendNow(T, idOf("two"));
+test('sending now stops the turn, then sends that message ahead of the others', async () => {
+  const {state, queue, add, idOf, finish} = setup();
+  add('one');
+  add('two');
+  queue.sendNow(T, idOf('two'));
   assert.equal(state.cancelled, 1);
-  await finish("cancelled");
-  assert.deepEqual(state.started, ["two"]);
+  await finish('cancelled');
+  assert.deepEqual(state.started, ['two']);
   assert.deepEqual(
-    state.queued.map((m) => m.text),
-    ["one"],
+    state.queued.map(m => m.text),
+    ['one'],
   );
 });
 
-test("steering hands the message to the running turn, and it leaves once the agent takes it", () => {
-  const { state, queue, add, idOf } = setup();
-  add("use tabs");
-  queue.steer(T, idOf("use tabs"));
-  assert.deepEqual(state.steered, ["use tabs"]);
+test('steering hands the message to the running turn, and it leaves once the agent takes it', () => {
+  const {state, queue, add, idOf} = setup();
+  add('use tabs');
+  queue.steer(T, idOf('use tabs'));
+  assert.deepEqual(state.steered, ['use tabs']);
   assert.equal(state.queued[0]?.steering, true);
-  queue.remove(T, idOf("use tabs"));
-  assert.equal(state.queued.length, 1, "a message being steered can't be removed");
-  queue.onEvent({ type: "turn.steered", sessionId: T, seq: 1, at: 1, text: "use tabs" } as CoreEvent);
+  queue.remove(T, idOf('use tabs'));
+  assert.equal(
+    state.queued.length,
+    1,
+    "a message being steered can't be removed",
+  );
+
+  queue.onEvent({
+    type: 'turn.steered',
+    sessionId: T,
+    seq: 1,
+    at: 1,
+    text: 'use tabs',
+  } as CoreEvent);
+
   assert.deepEqual(state.queued, []);
 });
 
-test("a steered message the turn ended before taking goes back to waiting", async () => {
-  const { state, queue, add, idOf, finish } = setup();
-  add("use tabs");
-  queue.steer(T, idOf("use tabs"));
-  await finish("cancelled");
+test('a steered message the turn ended before taking goes back to waiting', async () => {
+  const {state, queue, add, idOf, finish} = setup();
+  add('use tabs');
+  queue.steer(T, idOf('use tabs'));
+  await finish('cancelled');
   assert.equal(state.queued[0]?.steering, false);
 });
 
-test("with no turn running, a message goes straight out", () => {
-  const { state, queue, add, idOf } = setup();
+test('with no turn running, a message goes straight out', () => {
+  const {state, queue, add, idOf} = setup();
   state.running = false;
-  add("hi");
-  assert.deepEqual(state.started, ["hi"]);
-  add("again");
+  add('hi');
+  assert.deepEqual(state.started, ['hi']);
+  add('again');
   state.running = false;
-  queue.steer(T, idOf("again"));
-  assert.deepEqual(state.started, ["hi", "again"]);
+  queue.steer(T, idOf('again'));
+  assert.deepEqual(state.started, ['hi', 'again']);
 });

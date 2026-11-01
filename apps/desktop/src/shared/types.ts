@@ -6,9 +6,13 @@ import type {
   ModelReasoning,
   SettingsView,
   StepUsage,
-} from "@rokura/protocol";
+} from '@rokura/protocol';
 
-export type { CredentialSummary, ModelKeySource, ModelReasoning, ModelSummary } from "@rokura/protocol";
+export type {
+  CredentialSummary,
+  ModelReasoning,
+  ModelSummary,
+} from '@rokura/protocol';
 
 /** A provider Rokura can connect to, for creating credentials. */
 export interface ProviderSummary {
@@ -28,7 +32,7 @@ export interface CatalogModelSummary {
   contextWindow: number;
   reasoning: ModelReasoning | null;
   /** USD per million tokens. */
-  cost?: { input: number; output: number };
+  cost?: {input: number; output: number};
   releaseDate: string;
 }
 
@@ -47,27 +51,27 @@ interface SourceBase {
 }
 
 /** A local folder the agent can read and change. */
-export interface FolderSource extends SourceBase {
-  kind: "folder";
+interface FolderSource extends SourceBase {
+  kind: 'folder';
   path: string;
 }
 
 /** Something a project gives the agent to work with. Each kind decides how it reaches the agent. */
 export type Source = FolderSource;
-export type SourceKind = Source["kind"];
+export type SourceKind = Source['kind'];
 
 export const PROJECT_COLORS = [
-  "gray",
-  "blue",
-  "purple",
-  "pink",
-  "blush",
-  "red",
-  "orange",
-  "yellow",
-  "green",
-  "teal",
-  "white",
+  'gray',
+  'blue',
+  'purple',
+  'pink',
+  'blush',
+  'red',
+  'orange',
+  'yellow',
+  'green',
+  'teal',
+  'white',
 ] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
 
@@ -125,7 +129,7 @@ export interface Project {
   warnSharedCommits?: boolean;
 }
 
-export type ThreadStatus = "idle" | "running" | "waiting";
+export type ThreadStatus = 'idle' | 'running' | 'waiting';
 
 export interface ThreadSummary {
   id: string;
@@ -169,7 +173,7 @@ export interface BranchStatus {
 }
 
 /** Whose side, from the user's point of view: their branch is "mine", what is coming in is "theirs". */
-export type ConflictSide = "mine" | "theirs";
+type ConflictSide = 'mine' | 'theirs';
 
 /** A file git left with conflicts. */
 export interface ConflictFile {
@@ -178,7 +182,7 @@ export interface ConflictFile {
   /** The file as it is on disk, markers included; null when it's gone, binary or too large to edit here. */
   text: string | null;
   /** Which side deleted the file, when one did; the other side changed it. */
-  deletedBy: ConflictSide | "both" | null;
+  deletedBy: ConflictSide | 'both' | null;
 }
 
 /** A checkout (main or worktree folder) that has conflicts, or a merge or rebase waiting to be finished. */
@@ -188,7 +192,7 @@ export interface ConflictCheckout {
   /** The repository's folder name, to tell checkouts apart in a multi-folder project. */
   name: string;
   /** What is in progress; null when files conflict with nothing to finish, e.g. after a stash was put back. */
-  operation: "merge" | "rebase" | null;
+  operation: 'merge' | 'rebase' | null;
   files: ConflictFile[];
 }
 
@@ -213,7 +217,7 @@ export interface WorktreeStatus {
 export interface BranchChoice {
   /** As git names it: `feat/x`, or `origin/feat/x` for a remote branch. */
   name: string;
-  kind: "local" | "remote";
+  kind: 'local' | 'remote';
   /** When it was last committed to, in ms. */
   committedAt: number;
   /** Why a worktree can't be opened on it, e.g. Local has it checked out; null when it can. */
@@ -251,8 +255,8 @@ export interface WorktreeResult {
 
 /** A message in the conversation as the model receives it. Content is a string or a list of typed parts. */
 export interface ContextMessage {
-  role: "user" | "assistant" | "tool" | "system";
-  content: string | { type: string; [key: string]: unknown }[];
+  role: 'user' | 'assistant' | 'tool' | 'system';
+  content: string | {type: string; [key: string]: unknown}[];
   /** Carries the `STEERED` mark on messages the user steered a running turn with. */
   providerOptions?: Record<string, unknown>;
 }
@@ -278,9 +282,16 @@ export interface AgentTranscript {
   description: string;
   task: string;
   /** `interrupted` when it was running as the app stopped and hasn't been resumed. */
-  status: "running" | "completed" | "failed" | "cancelled" | "step-limit" | "interrupted" | "context-full";
+  status:
+    | 'running'
+    | 'completed'
+    | 'failed'
+    | 'cancelled'
+    | 'step-limit'
+    | 'interrupted'
+    | 'context-full';
   events: CoreEvent[];
-  usage: { inputTokens: number; outputTokens: number };
+  usage: {inputTokens: number; outputTokens: number};
 }
 
 /** Where a thread's changed files stand in git, across the project's folders. */
@@ -305,7 +316,7 @@ export interface SharedFile {
   /** As the agent wrote it, like the paths of `GitState`. */
   path: string;
   /** The other threads that edited it. */
-  threads: { id: string; title: string }[];
+  threads: {id: string; title: string}[];
   /**
    * Whether this thread's own edits can be committed without the others'. When false, committing the file takes all
    * of its changes.
@@ -331,9 +342,14 @@ export interface ContextTool {
 export interface ThreadContext {
   system: string;
   /** Sent with every request: Rokura's own tools, the built-in ones, and the two that reach the catalog. */
-  tools: (ContextTool & { group: "built-in" | "rokura" | "catalog" })[];
+  tools: (ContextTool & {group: 'built-in' | 'rokura' | 'catalog'})[];
   /** Deferred tools by namespace (each MCP server, and Rokura's own), loaded only when the model looks them up. */
-  catalog: { name: string; summary?: string; instructions?: string; tools: ContextTool[] }[];
+  catalog: {
+    name: string;
+    summary?: string;
+    instructions?: string;
+    tools: ContextTool[];
+  }[];
   messages: ContextMessage[];
   /** Per turn, in order, the provider-reported usage of each model call; null for calls made before it was recorded. */
   usage: (StepUsage | null)[][];
@@ -386,7 +402,7 @@ export interface DevDataState {
   sharedPath: string;
   /** The data folder in use now. */
   path: string;
-  profiles: { id: string; name: string; createdAt: number; threads: number }[];
+  profiles: {id: string; name: string; createdAt: number; threads: number}[];
 }
 
 export interface UsageReport {
@@ -414,7 +430,7 @@ export interface SessionInfo {
   /** Why the agent can't run, e.g. a missing API key or source. */
   error: string | null;
   /** Where the fix for `error` lives. */
-  errorSource: "project" | "settings" | null;
+  errorSource: 'project' | 'settings' | null;
   /** The thread's events so far, for rebuilding its transcript. */
   events: CoreEvent[];
   /** Messages waiting for the thread's running turn to finish. */
@@ -439,11 +455,11 @@ export interface QueuedMessage {
 export type ToolTab = TerminalTab;
 
 export interface TerminalTab {
-  kind: "terminal";
+  kind: 'terminal';
   id: string;
   title: string;
   /** The project folder it started in, as the checkout has it. */
-  folder: { name: string; path: string };
+  folder: {name: string; path: string};
   /** The shell's id, for its output and input. A restart gives the tab a new one. */
   terminalId: string;
   /** The shell ended by itself; its output stays until the tab is restarted or closed. */

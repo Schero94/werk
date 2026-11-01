@@ -1,9 +1,17 @@
-import type { QueuedMessage } from "@shared/types";
-import { ArrowUpIcon, ClockIcon, CornerDownRightIcon, LoaderIcon, PaperclipIcon, XIcon } from "lucide-react";
-import { TAB_ACTION as ACTION, ComposerTab } from "@/components/composer-tab";
-import { cn } from "@/lib/utils";
+import type {QueuedMessage} from '@shared/types';
+import {
+  ArrowUpIcon,
+  ClockIcon,
+  CornerDownRightIcon,
+  LoaderIcon,
+  PaperclipIcon,
+  XIcon,
+} from 'lucide-react';
 
-export type QueueAction = "send" | "steer" | "remove";
+import {TAB_ACTION as ACTION, ComposerTab} from '@/components/composer-tab';
+import {cn} from '@/lib/utils';
+
+export type QueueAction = 'send' | 'steer' | 'remove';
 
 /**
  * A strip above the composer listing messages sent while the agent was working, one row each, like the changes bar.
@@ -20,12 +28,22 @@ export function QueueBar({
   onAction: (id: string, action: QueueAction) => void;
 }) {
   if (queued.length === 0) return null;
+
   return (
     <ComposerTab>
       {queued.map((m, i) => (
-        <div key={m.id} className={cn("flex items-center gap-1.5 py-1 pr-2 pl-4", i > 0 && "border-t border-hairline")}>
+        <div
+          key={m.id}
+          className={cn(
+            'flex items-center gap-1.5 py-1 pr-2 pl-4',
+            i > 0 && 'border-t border-hairline',
+          )}
+        >
           {m.steering ? (
-            <LoaderIcon size={12} className="shrink-0 animate-spin text-muted-ink" />
+            <LoaderIcon
+              size={12}
+              className="shrink-0 animate-spin text-muted-ink"
+            />
           ) : (
             <ClockIcon size={12} className="shrink-0 text-muted-ink" />
           )}
@@ -35,7 +53,7 @@ export function QueueBar({
           {m.attachments.length > 0 && (
             <span
               className="inline-flex shrink-0 items-center gap-0.5 text-muted-ink"
-              title={m.attachments.map((a) => a.name).join(", ")}
+              title={m.attachments.map(a => a.name).join(', ')}
             >
               <PaperclipIcon size={11} />
               {m.attachments.length}
@@ -50,7 +68,7 @@ export function QueueBar({
                   type="button"
                   className={ACTION}
                   title="Give the agent this message now, without stopping it; it reads it after its current step"
-                  onClick={() => onAction(m.id, "steer")}
+                  onClick={() => onAction(m.id, 'steer')}
                 >
                   <CornerDownRightIcon size={12} />
                   Steer
@@ -59,18 +77,22 @@ export function QueueBar({
               <button
                 type="button"
                 className={ACTION}
-                title={running ? "Stop the agent and send this message instead" : "Send this message"}
-                onClick={() => onAction(m.id, "send")}
+                title={
+                  running
+                    ? 'Stop the agent and send this message instead'
+                    : 'Send this message'
+                }
+                onClick={() => onAction(m.id, 'send')}
               >
                 <ArrowUpIcon size={12} />
                 Send now
               </button>
               <button
                 type="button"
-                className={cn(ACTION, "px-1")}
+                className={cn(ACTION, 'px-1')}
                 title="Remove from the queue"
                 aria-label="Remove from the queue"
-                onClick={() => onAction(m.id, "remove")}
+                onClick={() => onAction(m.id, 'remove')}
               >
                 <XIcon size={12} />
               </button>

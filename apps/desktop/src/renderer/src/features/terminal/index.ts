@@ -1,1 +1,1 @@
-export { CommandTerminal, TerminalView } from "./lazy-terminals";
+export {CommandTerminal, TerminalView} from './lazy-terminals';

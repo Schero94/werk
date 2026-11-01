@@ -1,73 +1,98 @@
-import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { test } from "node:test";
-import { LocalSandbox } from "../src/index.ts";
+import assert from 'node:assert/strict';
+import {mkdtempSync, realpathSync, symlinkSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+
+import {LocalSandbox} from '../src/index.ts';
 
 function tempDir(prefix: string): string {
   return realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
 }
 
-test("a single mount resolves paths inside it and rejects escapes", () => {
-  const root = tempDir("rokura-sb-");
-  const sandbox = new LocalSandbox({ root, isolation: "none" });
+test('a single mount resolves paths inside it and rejects escapes', () => {
+  const root = tempDir('rokura-sb-');
+  const sandbox = new LocalSandbox({root, isolation: 'none'});
 
   assert.equal(sandbox.mounts.length, 1);
-  assert.equal(sandbox.resolve("src/main.ts"), path.join(root, "src/main.ts"));
-  assert.equal(sandbox.resolve("."), root);
-  assert.throws(() => sandbox.resolve("../outside"), /outside the workspace/);
-  assert.throws(() => sandbox.resolve("/etc/passwd"), /outside the workspace/);
+  assert.equal(sandbox.resolve('src/main.ts'), path.join(root, 'src/main.ts'));
+  assert.equal(sandbox.resolve('.'), root);
+  assert.throws(() => sandbox.resolve('../outside'), /outside the workspace/);
+  assert.throws(() => sandbox.resolve('/etc/passwd'), /outside the workspace/);
 });
 
-test("several mounts are addressed by folder name", () => {
-  const api = tempDir("rokura-api-");
-  const web = tempDir("rokura-web-");
+test('several mounts are addressed by folder name', () => {
+  const api = tempDir('rokura-api-');
+  const web = tempDir('rokura-web-');
   const sandbox = new LocalSandbox({
     mounts: [
-      { name: "api", path: api },
-      { name: "web", path: web },
+      {name: 'api', path: api},
+      {name: 'web', path: web},
     ],
-    isolation: "none",
+    isolation: 'none',
   });
 
-  assert.equal(sandbox.resolve("api/src/index.ts"), path.join(api, "src/index.ts"));
-  assert.equal(sandbox.resolve("web"), web);
+  assert.equal(
+    sandbox.resolve('api/src/index.ts'),
+    path.join(api, 'src/index.ts'),
+  );
+
+  assert.equal(sandbox.resolve('web'), web);
   assert.deepEqual(
-    sandbox.locate(".").map((location) => location.abs),
+    sandbox.locate('.').map(location => location.abs),
     [api, web],
   );
-  assert.throws(() => sandbox.resolve("."), /only holds folders/);
-  assert.throws(() => sandbox.resolve("other/file.ts"), /must start with a workspace folder/);
-  assert.throws(() => sandbox.resolve("../api/file.ts"), /outside the workspace/);
+
+  assert.throws(() => sandbox.resolve('.'), /only holds folders/);
+  assert.throws(
+    () => sandbox.resolve('other/file.ts'),
+    /must start with a workspace folder/,
+  );
+
+  assert.throws(
+    () => sandbox.resolve('../api/file.ts'),
+    /outside the workspace/,
+  );
 });
 
-test("a symlink cannot point a path outside its mount", () => {
-  const root = tempDir("rokura-link-");
-  const outside = tempDir("rokura-outside-");
-  writeFileSync(path.join(outside, "secret.txt"), "nope");
-  symlinkSync(outside, path.join(root, "escape"));
-  const sandbox = new LocalSandbox({ root, isolation: "none" });
+test('a symlink cannot point a path outside its mount', () => {
+  const root = tempDir('rokura-link-');
+  const outside = tempDir('rokura-outside-');
+  writeFileSync(path.join(outside, 'secret.txt'), 'nope');
+  symlinkSync(outside, path.join(root, 'escape'));
+  const sandbox = new LocalSandbox({root, isolation: 'none'});
 
-  assert.throws(() => sandbox.resolve("escape/secret.txt"), /outside the workspace/);
+  assert.throws(
+    () => sandbox.resolve('escape/secret.txt'),
+    /outside the workspace/,
+  );
 });
 
-test("folder names must be unique and path-free", () => {
-  const root = tempDir("rokura-name-");
+test('folder names must be unique and path-free', () => {
+  const root = tempDir('rokura-name-');
   assert.throws(
     () =>
       new LocalSandbox({
         mounts: [
-          { name: "api", path: root },
-          { name: "api", path: root },
+          {name: 'api', path: root},
+          {name: 'api', path: root},
         ],
-        isolation: "none",
+        isolation: 'none',
       }),
     /Duplicate folder name/,
   );
+
   assert.throws(
-    () => new LocalSandbox({ mounts: [{ name: "a/b", path: root }], isolation: "none" }),
+    () =>
+      new LocalSandbox({
+        mounts: [{name: 'a/b', path: root}],
+        isolation: 'none',
+      }),
     /Invalid folder name/,
   );
-  assert.throws(() => new LocalSandbox({ isolation: "none" }), /at least one folder/);
+
+  assert.throws(
+    () => new LocalSandbox({isolation: 'none'}),
+    /at least one folder/,
+  );
 });

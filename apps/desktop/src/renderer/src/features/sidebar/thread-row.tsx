@@ -1,10 +1,18 @@
-import type { ThreadSummary } from "@shared/types";
-import { ArchiveIcon } from "lucide-react";
-import { useState } from "react";
-import { PencilIcon, SpinnerIcon } from "@/components/icons";
-import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
-import { SidebarAction, SidebarLabel, SidebarRow, SidebarRowActions, SidebarRowMain } from "./sidebar-parts";
+import type {ThreadSummary} from '@shared/types';
+import {ArchiveIcon} from 'lucide-react';
+import {useState} from 'react';
+
+import {PencilIcon, SpinnerIcon} from '@/components/icons';
+import {Input} from '@/components/ui/input';
+import {cn} from '@/lib/utils';
+
+import {
+  SidebarAction,
+  SidebarLabel,
+  SidebarRow,
+  SidebarRowActions,
+  SidebarRowMain,
+} from './sidebar-parts';
 
 /** A thread in the sidebar. `depth` indents it under a group header. */
 export function ThreadRow({
@@ -25,9 +33,11 @@ export function ThreadRow({
     setTitle(thread.title);
     setEditing(true);
   };
+
   const commit = () => {
     setEditing(false);
-    if (title.trim() && title !== thread.title) void window.rokura.renameThread(thread.id, title);
+    if (title.trim() && title !== thread.title)
+      void window.rokura.renameThread(thread.id, title);
     else setTitle(thread.title);
   };
 
@@ -38,17 +48,18 @@ export function ThreadRow({
           <Input
             // Input's md:text-sm is a variant, so it outranks type-small unless the size is restated at md.
             className={cn(
-              "mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border-hairline-strong bg-surface px-1 py-0 type-small text-ink outline-3 outline-focus-ring outline-solid focus-visible:border-hairline-strong md:text-(length:--text-small-size)",
-              depth ? "ml-[26px]" : "ml-[7px]",
+              'mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border-hairline-strong bg-surface px-1 py-0 type-small text-ink outline-3 outline-focus-ring outline-solid focus-visible:border-hairline-strong md:text-(length:--text-small-size)',
+              depth ? 'ml-[26px]' : 'ml-[7px]',
             )}
             value={title}
             autoFocus
-            onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => setTitle(e.target.value)}
+            onFocus={e => e.currentTarget.select()}
+            onChange={e => setTitle(e.target.value)}
             onBlur={commit}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") commit();
-              if (e.key === "Escape") {
+            onKeyDown={e => {
+              if (e.key === 'Enter') commit();
+
+              if (e.key === 'Escape') {
                 setTitle(thread.title);
                 setEditing(false);
               }
@@ -57,7 +68,7 @@ export function ThreadRow({
         ) : (
           <>
             <SidebarRowMain
-              className={depth ? "pl-[30px]" : "pl-[11px]"}
+              className={depth ? 'pl-[30px]' : 'pl-[11px]'}
               onClick={() => {
                 onOpen?.();
                 void window.rokura.openThread(thread.id);
@@ -65,17 +76,27 @@ export function ThreadRow({
               onDoubleClick={startEditing}
               title={thread.title}
             >
-              <SidebarLabel className={cn(thread.unread && !active && "font-medium text-ink")}>
+              <SidebarLabel
+                className={cn(
+                  thread.unread && !active && 'font-medium text-ink',
+                )}
+              >
                 {thread.title}
               </SidebarLabel>
               <ThreadStatusMark thread={thread} />
             </SidebarRowMain>
             <SidebarRowActions>
-              <SidebarAction onClick={startEditing} title="Rename" aria-label="Rename thread">
+              <SidebarAction
+                onClick={startEditing}
+                title="Rename"
+                aria-label="Rename thread"
+              >
                 <PencilIcon size={12} />
               </SidebarAction>
               <SidebarAction
-                onClick={() => void window.rokura.archiveThreads([thread.id], true)}
+                onClick={() =>
+                  void window.rokura.archiveThreads([thread.id], true)
+                }
                 title="Archive"
                 aria-label="Archive thread"
               >
@@ -89,9 +110,10 @@ export function ThreadRow({
   );
 }
 
-function ThreadStatusMark({ thread }: { thread: ThreadSummary }) {
-  if (thread.status === "running") return <SpinnerIcon size={12} className="shrink-0 text-muted-ink" />;
-  if (thread.status === "waiting")
+function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
+  if (thread.status === 'running')
+    return <SpinnerIcon size={12} className="shrink-0 text-muted-ink" />;
+  if (thread.status === 'waiting')
     return (
       <span
         className="size-2 shrink-0 rounded-full bg-attention shadow-[0_0_0_3px_var(--color-attention-ring)]"
@@ -105,5 +127,6 @@ function ThreadStatusMark({ thread }: { thread: ThreadSummary }) {
         title="Done, not read yet"
       />
     );
+
   return null;
 }

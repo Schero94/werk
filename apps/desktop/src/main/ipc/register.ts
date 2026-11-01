@@ -1,9 +1,17 @@
-import { type IpcMainInvokeEvent, ipcMain } from "electron";
-import { type InvokeArgs, type InvokeName, type InvokeResult, invokes } from "../../shared/ipc";
-import { invokeChannels } from "../../shared/ipc-channels";
+import {type IpcMainInvokeEvent, ipcMain} from 'electron';
+
+import {
+  type InvokeArgs,
+  type InvokeName,
+  type InvokeResult,
+  invokes,
+} from '../../shared/ipc';
+import {invokeChannels} from '../../shared/ipc-channels';
 
 export type Handlers = {
-  [K in InvokeName]: (...args: InvokeArgs<K>) => InvokeResult<K> | Promise<InvokeResult<K>>;
+  [K in InvokeName]: (
+    ...args: InvokeArgs<K>
+  ) => InvokeResult<K> | Promise<InvokeResult<K>>;
 };
 
 /**
@@ -11,15 +19,20 @@ export type Handlers = {
  * window are rejected, and arguments are parsed against the contract before the handler runs.
  * `handlers` is read on every call, so the table can be swapped (the dev build does when it changes data folder).
  */
-export function registerHandlers(handlers: () => Handlers, trusted: (e: IpcMainInvokeEvent) => boolean): void {
+export function registerHandlers(
+  handlers: () => Handlers,
+  trusted: (e: IpcMainInvokeEvent) => boolean,
+): void {
   for (const name of Object.keys(invokes) as InvokeName[]) {
     const channel = invokeChannels[name];
-    const { args } = invokes[name];
+    const {args} = invokes[name];
     ipcMain.handle(channel, (e, ...raw: unknown[]) => {
-      if (!trusted(e)) throw new Error("Blocked IPC from an untrusted sender.");
+      if (!trusted(e)) throw new Error('Blocked IPC from an untrusted sender.');
       const parsed = args.safeParse(raw);
-      if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Invalid input.");
+      if (!parsed.success)
+        throw new Error(parsed.error.issues[0]?.message ?? 'Invalid input.');
       const handler = handlers()[name] as (...parsed: unknown[]) => unknown;
+
       return handler(...parsed.data);
     });
   }

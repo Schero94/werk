@@ -1,55 +1,70 @@
-import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { mock, test } from "node:test";
+import assert from 'node:assert/strict';
+import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {mock, test} from 'node:test';
 
-const dir = mkdtempSync(path.join(tmpdir(), "rokura-settings-"));
+const dir = mkdtempSync(path.join(tmpdir(), 'rokura-settings-'));
 
 // A reversible stand-in for the OS keychain.
-mock.module("electron", {
+mock.module('electron', {
   namedExports: {
-    app: { getPath: () => dir },
+    app: {getPath: () => dir},
     safeStorage: {
       isEncryptionAvailable: () => true,
       encryptString: (s: string) => Buffer.from(`enc:${s}`),
-      decryptString: (b: Buffer) => b.toString().replace(/^enc:/, ""),
+      decryptString: (b: Buffer) => b.toString().replace(/^enc:/, ''),
     },
   },
 });
 
 async function load() {
-  const { SettingsStore } = await import("../src/main/stores/settings-store.ts");
-  const { snapshotCatalog, listProviders } = await import("@rokura/core");
-  return { SettingsStore, catalog: snapshotCatalog(), providers: listProviders(snapshotCatalog()) };
-}
-const enc = (s: string) => Buffer.from(`enc:${s}`).toString("base64");
-const file = path.join(dir, "settings.json");
+  const {SettingsStore} = await import('../src/main/stores/settings-store.ts');
+  const {snapshotCatalog, listProviders} = await import('@rokura/core');
 
-test("version 1 settings become credentials and models", async () => {
-  const { SettingsStore, catalog } = await load();
+  return {
+    SettingsStore,
+    catalog: snapshotCatalog(),
+    providers: listProviders(snapshotCatalog()),
+  };
+}
+
+const enc = (s: string) => Buffer.from(`enc:${s}`).toString('base64');
+const file = path.join(dir, 'settings.json');
+
+test('version 1 settings become credentials and models', async () => {
+  const {SettingsStore, catalog} = await load();
   writeFileSync(
     file,
-    JSON.stringify({ model: "openai:gpt-5.5", policy: "auto", keys: { anthropic: enc("ak"), openai: enc("ok") } }),
+    JSON.stringify({
+      model: 'openai:gpt-5.5',
+      policy: 'auto',
+      keys: {anthropic: enc('ak'), openai: enc('ok')},
+    }),
   );
+
   const store = new SettingsStore();
   const pub = store.toPublic(catalog);
-  assert.equal(pub.policy, "auto");
-  assert.deepEqual(pub.credentials.map((c) => c.name).sort(), ["Anthropic", "OpenAI"]);
-  assert.equal(pub.models[0]!.id, "openai/gpt-5.5");
-  assert.equal(pub.models[0]!.keySource, "credential");
-  assert.equal(store.connection("openai/gpt-5.5")!.keys.model, "ok");
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).version, 3);
+  assert.equal(pub.policy, 'auto');
+  assert.deepEqual(pub.credentials.map(c => c.name).sort(), [
+    'Anthropic',
+    'OpenAI',
+  ]);
+
+  assert.equal(pub.models[0]!.id, 'openai/gpt-5.5');
+  assert.equal(pub.models[0]!.keySource, 'credential');
+  assert.equal(store.connection('openai/gpt-5.5')!.keys.model, 'ok');
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).version, 3);
 });
 
-test("version 2 provider keys and per-model keys become credentials", async () => {
-  const { SettingsStore } = await load();
+test('version 2 provider keys and per-model keys become credentials', async () => {
+  const {SettingsStore} = await load();
   const model = (id: string, providerId: string, extra = {}) => ({
     id,
-    source: "catalog",
+    source: 'catalog',
     providerId,
     providerName: providerId,
-    modelId: id.split("/")[1],
+    modelId: id.split('/')[1],
     name: id,
     adapter: providerId,
     contextWindow: 1000,
@@ -58,91 +73,150 @@ test("version 2 provider keys and per-model keys become credentials", async () =
     effort: null,
     ...extra,
   });
+
   writeFileSync(
     file,
     JSON.stringify({
       version: 2,
-      policy: "ask",
-      providerKeys: { anthropic: enc("ak") },
-      models: [model("anthropic/a", "anthropic"), model("openai/b", "openai", { apiKey: enc("own") })],
-      defaultModelId: "anthropic/a",
+      policy: 'ask',
+      providerKeys: {anthropic: enc('ak')},
+      models: [
+        model('anthropic/a', 'anthropic'),
+        model('openai/b', 'openai', {apiKey: enc('own')}),
+      ],
+      defaultModelId: 'anthropic/a',
     }),
   );
+
   const store = new SettingsStore();
-  assert.equal(store.connection("anthropic/a")!.keys.model, "ak");
-  assert.equal(store.connection("openai/b")!.keys.model, "own");
+  assert.equal(store.connection('anthropic/a')!.keys.model, 'ak');
+  assert.equal(store.connection('openai/b')!.keys.model, 'own');
   assert.equal(store.credentials.length, 2);
 });
 
-test("credentials connect models, and removing one leaves them disconnected", async () => {
-  const { SettingsStore, catalog, providers } = await load();
-  writeFileSync(file, JSON.stringify({ version: 3, policy: "ask", credentials: [], models: [], defaultModelId: null }));
+test('credentials connect models, and removing one leaves them disconnected', async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 3,
+      policy: 'ask',
+      credentials: [],
+      models: [],
+      defaultModelId: null,
+    }),
+  );
+
   const store = new SettingsStore();
 
-  store.addModels([{ kind: "catalog", providerId: "anthropic", modelId: "claude-sonnet-5-5" }], catalog);
-  assert.equal(store.toPublic(catalog).models[0]!.keySource, "missing");
+  store.addModels(
+    [{kind: 'catalog', providerId: 'anthropic', modelId: 'claude-sonnet-5-5'}],
+    catalog,
+  );
+
+  assert.equal(store.toPublic(catalog).models[0]!.keySource, 'missing');
 
   // A credential added afterwards connects the models of its provider automatically.
-  const id = store.addCredential({ name: "", providerId: "anthropic", apiKey: " k1 " }, providers);
-  assert.equal(store.connection("anthropic/claude-sonnet-5-5")!.keys.model, "k1");
+  const id = store.addCredential(
+    {name: '', providerId: 'anthropic', apiKey: ' k1 '},
+    providers,
+  );
+
+  assert.equal(
+    store.connection('anthropic/claude-sonnet-5-5')!.keys.model,
+    'k1',
+  );
+
   assert.equal(store.toPublic(catalog).credentials[0]!.modelCount, 1);
 
-  store.updateCredential(id, { apiKey: "k2" });
-  assert.equal(store.connection("anthropic/claude-sonnet-5-5")!.keys.model, "k2");
+  store.updateCredential(id, {apiKey: 'k2'});
+  assert.equal(
+    store.connection('anthropic/claude-sonnet-5-5')!.keys.model,
+    'k2',
+  );
 
   // A custom OpenAI-compatible model takes its endpoint from the credential.
   const custom = store.addCredential(
     {
-      name: "Baseten",
-      providerId: "custom",
-      adapter: "openai-compatible",
-      baseURL: "https://inference.baseten.co/v1",
-      apiKey: "b",
+      name: 'Baseten',
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: 'https://inference.baseten.co/v1',
+      apiKey: 'b',
     },
     providers,
   );
+
   const [added] = store.addModels(
-    [{ kind: "custom", name: "Llama", modelId: "llama", credentialId: custom, contextWindow: 8000, reasoning: [] }],
+    [
+      {
+        kind: 'custom',
+        name: 'Llama',
+        modelId: 'llama',
+        credentialId: custom,
+        contextWindow: 8000,
+        reasoning: [],
+      },
+    ],
     catalog,
   );
+
   const connection = store.connection(added!)!;
-  assert.equal(connection.keys.model, "b");
-  assert.equal(connection.config.baseURL, "https://inference.baseten.co/v1");
-  assert.equal(connection.config.adapter, "openai-compatible");
+  assert.equal(connection.keys.model, 'b');
+  assert.equal(connection.config.baseURL, 'https://inference.baseten.co/v1');
+  assert.equal(connection.config.adapter, 'openai-compatible');
 
   store.removeCredential(id);
   assert.equal(
-    store.toPublic(catalog).models.find((m) => m.id === "anthropic/claude-sonnet-5-5")!.keySource,
-    "missing",
+    store
+      .toPublic(catalog)
+      .models.find(m => m.id === 'anthropic/claude-sonnet-5-5')!.keySource,
+    'missing',
   );
 
   assert.throws(
     () =>
-      store.addCredential({ name: "x", providerId: "custom", adapter: "openai-compatible", apiKey: "k" }, providers),
+      store.addCredential(
+        {
+          name: 'x',
+          providerId: 'custom',
+          adapter: 'openai-compatible',
+          apiKey: 'k',
+        },
+        providers,
+      ),
     /base URL/,
   );
-  assert.throws(() => store.addCredential({ name: "x", providerId: "anthropic", apiKey: " " }, providers), /API key/);
+
+  assert.throws(
+    () =>
+      store.addCredential(
+        {name: 'x', providerId: 'anthropic', apiKey: ' '},
+        providers,
+      ),
+    /API key/,
+  );
 });
 
 test("a saved key can't be redirected, substituted or sent in the clear", async () => {
-  const { SettingsStore, catalog, providers } = await load();
+  const {SettingsStore, catalog, providers} = await load();
   // A version 2 custom model that pointed an Anthropic-API model at its own URL.
   writeFileSync(
     file,
     JSON.stringify({
       version: 3,
-      policy: "ask",
+      policy: 'ask',
       credentials: [],
       models: [
         {
-          id: "custom/x",
-          source: "custom",
-          providerId: "custom",
-          providerName: "Custom",
-          modelId: "m",
-          name: "M",
-          adapter: "anthropic",
-          baseURL: "https://attacker.test",
+          id: 'custom/x',
+          source: 'custom',
+          providerId: 'custom',
+          providerName: 'Custom',
+          modelId: 'm',
+          name: 'M',
+          adapter: 'anthropic',
+          baseURL: 'https://attacker.test',
           contextWindow: 1000,
           maxOutput: 0,
           reasoning: null,
@@ -152,92 +226,130 @@ test("a saved key can't be redirected, substituted or sent in the clear", async 
       defaultModelId: null,
     }),
   );
+
   const store = new SettingsStore();
-  const anthropic = store.addCredential({ name: "", providerId: "anthropic", apiKey: "secret" }, providers);
-  store.updateModel("custom/x", { credentialId: anthropic });
+  const anthropic = store.addCredential(
+    {name: '', providerId: 'anthropic', apiKey: 'secret'},
+    providers,
+  );
+
+  store.updateModel('custom/x', {credentialId: anthropic});
   // The credential's endpoint (the official API) wins over the model's URL.
-  assert.equal(store.connection("custom/x")!.config.baseURL, undefined);
+  assert.equal(store.connection('custom/x')!.config.baseURL, undefined);
 
   // With a credential chosen, environment keys are never a fallback for it.
-  assert.deepEqual(store.connection("custom/x")!.env, {});
+  assert.deepEqual(store.connection('custom/x')!.env, {});
 
   // Credentials only connect to models that speak the same API.
-  store.addModels([{ kind: "catalog", providerId: "openai", modelId: "gpt-5.5" }], catalog);
-  assert.throws(() => store.updateModel("openai/gpt-5.5", { credentialId: anthropic }), /different kind of API/);
+  store.addModels(
+    [{kind: 'catalog', providerId: 'openai', modelId: 'gpt-5.5'}],
+    catalog,
+  );
+
+  assert.throws(
+    () => store.updateModel('openai/gpt-5.5', {credentialId: anthropic}),
+    /different kind of API/,
+  );
 
   // Moving a credential to a new endpoint needs the key typed again.
   const custom = store.addCredential(
     {
-      name: "Proxy",
-      providerId: "custom",
-      adapter: "openai-compatible",
-      baseURL: "https://proxy.test/v1",
-      apiKey: "p",
+      name: 'Proxy',
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: 'https://proxy.test/v1',
+      apiKey: 'p',
     },
     providers,
   );
-  assert.throws(() => store.updateCredential(custom, { baseURL: "https://elsewhere.test/v1" }), /key again/);
-  store.updateCredential(custom, { baseURL: "https://elsewhere.test/v1", apiKey: "p2" });
+
+  assert.throws(
+    () =>
+      store.updateCredential(custom, {baseURL: 'https://elsewhere.test/v1'}),
+    /key again/,
+  );
+
+  store.updateCredential(custom, {
+    baseURL: 'https://elsewhere.test/v1',
+    apiKey: 'p2',
+  });
 
   assert.throws(
     () =>
       store.addCredential(
         {
-          name: "x",
-          providerId: "custom",
-          adapter: "openai-compatible",
-          baseURL: "http://remote.test/v1",
-          apiKey: "k",
+          name: 'x',
+          providerId: 'custom',
+          adapter: 'openai-compatible',
+          baseURL: 'http://remote.test/v1',
+          apiKey: 'k',
         },
         providers,
       ),
     /https/,
   );
+
   store.addCredential(
     {
-      name: "Local",
-      providerId: "custom",
-      adapter: "openai-compatible",
-      baseURL: "http://localhost:1234/v1",
-      apiKey: "k",
+      name: 'Local',
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: 'http://localhost:1234/v1',
+      apiKey: 'k',
     },
     providers,
   );
 
   // Nothing public carries a key.
   const pub = JSON.stringify(store.toPublic(catalog));
-  for (const secret of ["secret", "p2", "enc:"]) assert.ok(!pub.includes(secret));
+  for (const secret of ['secret', 'p2', 'enc:'])
+    assert.ok(!pub.includes(secret));
   // And keys are never written to disk unencrypted.
-  assert.ok(!readFileSync(file, "utf8").includes("secret"));
+  assert.ok(!readFileSync(file, 'utf8').includes('secret'));
 });
 
-test("small and subagent models are picked from enabled ones and reset when removed", async () => {
-  const { SettingsStore, catalog } = await load();
-  writeFileSync(file, JSON.stringify({ version: 3, policy: "ask", credentials: [], models: [], defaultModelId: null }));
+test('small and subagent models are picked from enabled ones and reset when removed', async () => {
+  const {SettingsStore, catalog} = await load();
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 3,
+      policy: 'ask',
+      credentials: [],
+      models: [],
+      defaultModelId: null,
+    }),
+  );
+
   const store = new SettingsStore();
   store.addModels(
     [
-      { kind: "catalog", providerId: "openai", modelId: "gpt-5.5" },
-      { kind: "catalog", providerId: "openai", modelId: "gpt-5-mini" },
+      {kind: 'catalog', providerId: 'openai', modelId: 'gpt-5.5'},
+      {kind: 'catalog', providerId: 'openai', modelId: 'gpt-5-mini'},
     ],
     catalog,
   );
+
   assert.equal(store.toPublic(catalog).smallModelId, null);
   assert.equal(store.toPublic(catalog).subagentModelId, null);
 
-  store.update({ smallModelId: "openai/gpt-5-mini", subagentModelId: "openai/gpt-5.5" });
-  assert.equal(store.smallModel?.id, "openai/gpt-5-mini");
-  assert.equal(store.toPublic(catalog).subagentModelId, "openai/gpt-5.5");
-  assert.throws(() => store.update({ smallModelId: "openai/nope" }), /not found/);
+  store.update({
+    smallModelId: 'openai/gpt-5-mini',
+    subagentModelId: 'openai/gpt-5.5',
+  });
 
-  store.update({ subagentModelId: null });
+  assert.equal(store.smallModel?.id, 'openai/gpt-5-mini');
+  assert.equal(store.toPublic(catalog).subagentModelId, 'openai/gpt-5.5');
+  assert.throws(() => store.update({smallModelId: 'openai/nope'}), /not found/);
+
+  store.update({subagentModelId: null});
   assert.equal(store.subagentModel, undefined);
 
   assert.equal(store.toPublic(catalog).observerModelId, null);
-  store.update({ observerModelId: "openai/gpt-5-mini" });
-  assert.equal(store.observerModel?.id, "openai/gpt-5-mini");
+  store.update({observerModelId: 'openai/gpt-5-mini'});
+  assert.equal(store.observerModel?.id, 'openai/gpt-5-mini');
 
-  store.removeModel("openai/gpt-5-mini");
+  store.removeModel('openai/gpt-5-mini');
   assert.equal(store.toPublic(catalog).smallModelId, null);
   assert.equal(store.toPublic(catalog).observerModelId, null);
 });

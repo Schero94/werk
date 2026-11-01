@@ -1,10 +1,12 @@
-import { ARTIFACT_KIND_LABEL, type ArtifactKind } from "@shared/artifacts";
-import { DESKTOP_HEIGHT, DESKTOP_WIDTH, type PreviewPage } from "@shared/preview";
-import { cn } from "cn";
-import { AppWindowIcon, PresentationIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { ArtifactVersion } from "./model";
+import {ARTIFACT_KIND_LABEL, type ArtifactKind} from '@shared/artifacts';
+import {DESKTOP_HEIGHT, DESKTOP_WIDTH, type PreviewPage} from '@shared/preview';
+import {cn} from 'cn';
+import {AppWindowIcon, PresentationIcon} from 'lucide-react';
+import {type ReactNode, useState} from 'react';
+
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+
+import type {ArtifactVersion} from './model';
 
 /** A page the agent built, or a canvas it drew. */
 export function ArtifactIcon({
@@ -16,16 +18,29 @@ export function ArtifactIcon({
   size?: number;
   className?: string;
 }) {
-  const Icon = kind === "canvas" ? PresentationIcon : AppWindowIcon;
-  return <Icon size={size} aria-label={ARTIFACT_KIND_LABEL[kind]} className={cn("shrink-0", className)} />;
+  const Icon = kind === 'canvas' ? PresentationIcon : AppWindowIcon;
+
+  return (
+    <Icon
+      size={size}
+      aria-label={ARTIFACT_KIND_LABEL[kind]}
+      className={cn('shrink-0', className)}
+    />
+  );
 }
 
 /** The artifact's kind by name, e.g. "Canvas", so users know what they're looking at. */
-export function KindTag({ kind, className }: { kind: ArtifactKind; className?: string }) {
+export function KindTag({
+  kind,
+  className,
+}: {
+  kind: ArtifactKind;
+  className?: string;
+}) {
   return (
     <span
       className={cn(
-        "shrink-0 rounded-full border border-hairline-soft px-1.5 type-caption leading-5 text-muted-ink",
+        'shrink-0 rounded-full border border-hairline-soft px-1.5 type-caption leading-5 text-muted-ink',
         className,
       )}
     >
@@ -35,9 +50,9 @@ export function KindTag({ kind, className }: { kind: ArtifactKind; className?: s
 }
 
 export const pillClass =
-  "shrink-0 cursor-pointer rounded-full border border-hairline-soft bg-surface px-2 type-caption leading-5 text-ink transition-colors hover:bg-surface-soft";
+  'shrink-0 cursor-pointer rounded-full border border-hairline-soft bg-surface px-2 type-caption leading-5 text-ink transition-colors hover:bg-surface-soft';
 const iconButtonClass =
-  "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-ink hover:bg-surface-soft hover:text-ink";
+  'inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-ink hover:bg-surface-soft hover:text-ink';
 
 export function IconButton({
   label,
@@ -54,7 +69,12 @@ export function IconButton({
     <Tooltip>
       <TooltipTrigger
         render={
-          <button type="button" aria-label={label} className={cn(iconButtonClass, className)} onClick={onClick} />
+          <button
+            type="button"
+            aria-label={label}
+            className={cn(iconButtonClass, className)}
+            onClick={onClick}
+          />
         }
       >
         {children}
@@ -65,8 +85,12 @@ export function IconButton({
 }
 
 /** The message Choose puts in the composer. */
-export function choiceText(page: PreviewPage, v: ArtifactVersion, versions: number): string {
-  return `Let's go with "${page.label}" from "${v.title}"${versions > 1 ? ` (v${v.n})` : ""}.`;
+export function choiceText(
+  page: PreviewPage,
+  v: ArtifactVersion,
+  versions: number,
+): string {
+  return `Let's go with "${page.label}" from "${v.title}"${versions > 1 ? ` (v${v.n})` : ''}.`;
 }
 
 /** A page as it first renders, captured once; a quiet placeholder while it's made or if it can't be. */
@@ -81,29 +105,36 @@ export function Thumb({
   width?: number;
   className?: string;
 }) {
-  const [state, setState] = useState<"loading" | "ok" | "failed">("loading");
+  const [state, setState] = useState<'loading' | 'ok' | 'failed'>('loading');
+
   return (
     <div
-      className={cn("relative overflow-hidden rounded-[8px] border border-hairline-soft bg-surface", className)}
-      style={{ aspectRatio: `${width ?? DESKTOP_WIDTH} / ${DESKTOP_HEIGHT}` }}
+      className={cn(
+        'relative overflow-hidden rounded-[8px] border border-hairline-soft bg-surface',
+        className,
+      )}
+      style={{aspectRatio: `${width ?? DESKTOP_WIDTH} / ${DESKTOP_HEIGHT}`}}
     >
-      {state !== "ok" && (
+      {state !== 'ok' && (
         <div
           className={cn(
-            "absolute inset-0 flex items-center justify-center bg-surface-soft p-2 text-center type-caption text-muted-soft",
-            state === "loading" && "animate-pulse",
+            'absolute inset-0 flex items-center justify-center bg-surface-soft p-2 text-center type-caption text-muted-soft',
+            state === 'loading' && 'animate-pulse',
           )}
         >
-          {state === "failed" ? label : null}
+          {state === 'failed' ? label : null}
         </div>
       )}
       <img
         src={src}
         alt={label}
         draggable={false}
-        onLoad={() => setState("ok")}
-        onError={() => setState("failed")}
-        className={cn("block size-full object-cover object-top-left", state !== "ok" && "opacity-0")}
+        onLoad={() => setState('ok')}
+        onError={() => setState('failed')}
+        className={cn(
+          'block size-full object-cover object-top-left',
+          state !== 'ok' && 'opacity-0',
+        )}
       />
     </div>
   );

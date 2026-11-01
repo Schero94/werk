@@ -1,300 +1,441 @@
-import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { test } from "node:test";
-import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { type CoreEvent, isSteered } from "@rokura/protocol";
-import { LocalSandbox } from "@rokura/sandbox";
-import { simulateReadableStream } from "ai";
-import { MockLanguageModelV4 } from "ai/test";
-import { decideExec, Session, tools } from "../../src/index.ts";
+import assert from 'node:assert/strict';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+
+import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
+import {type CoreEvent, isSteered} from '@rokura/protocol';
+import {LocalSandbox} from '@rokura/sandbox';
+import {simulateReadableStream} from 'ai';
+import {MockLanguageModelV4} from 'ai/test';
+
+import {decideExec, Session, tools} from '../../src/index.ts';
 
 const usage = {
-  inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
-  outputTokens: { total: 5, text: 5, reasoning: 0 },
+  inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+  outputTokens: {total: 5, text: 5, reasoning: 0},
 };
 
-function toolCallStep(toolName: string, input: object, id = "call-1") {
+function toolCallStep(toolName: string, input: object, id = 'call-1') {
   const chunks: LanguageModelV4StreamPart[] = [
-    { type: "tool-call", toolCallId: id, toolName, input: JSON.stringify(input) },
-    { type: "finish", usage, finishReason: { unified: "tool-calls", raw: "tool_use" } },
+    {type: 'tool-call', toolCallId: id, toolName, input: JSON.stringify(input)},
+    {
+      type: 'finish',
+      usage,
+      finishReason: {unified: 'tool-calls', raw: 'tool_use'},
+    },
   ];
-  return { stream: simulateReadableStream({ chunks }) };
+
+  return {stream: simulateReadableStream({chunks})};
 }
 
 function textStep(text: string) {
   const chunks: LanguageModelV4StreamPart[] = [
-    { type: "text-start", id: "t" },
-    { type: "text-delta", id: "t", delta: text },
-    { type: "text-end", id: "t" },
-    { type: "finish", usage, finishReason: { unified: "stop", raw: "end_turn" } },
+    {type: 'text-start', id: 't'},
+    {type: 'text-delta', id: 't', delta: text},
+    {type: 'text-end', id: 't'},
+    {type: 'finish', usage, finishReason: {unified: 'stop', raw: 'end_turn'}},
   ];
-  return { stream: simulateReadableStream({ chunks }) };
+
+  return {stream: simulateReadableStream({chunks})};
 }
 
 function setup(
   steps: ReturnType<typeof textStep>[],
-  answer: "approve" | "reject",
-  policy: "ask" | "read-only" = "ask",
+  answer: 'approve' | 'reject',
+  policy: 'ask' | 'read-only' = 'ask',
 ) {
-  const dir = mkdtempSync(path.join(tmpdir(), "rokura-test-"));
-  const model = new MockLanguageModelV4({ doStream: steps });
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-test-'));
+  const model = new MockLanguageModelV4({doStream: steps});
   const events: CoreEvent[] = [];
   const session: Session = new Session({
     model,
     policy,
-    sandbox: new LocalSandbox({ root: dir, isolation: "none" }),
-    onEvent: (e) => {
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    onEvent: e => {
       events.push(e);
-      if (e.type === "approval.request") {
-        void session.handle({ type: "approval.respond", requestId: e.requestId, decision: answer, note: "use tabs" });
+
+      if (e.type === 'approval.request') {
+        void session.handle({
+          type: 'approval.respond',
+          requestId: e.requestId,
+          decision: answer,
+          note: 'use tabs',
+        });
       }
     },
   });
-  return { dir, model, events, session };
+
+  return {dir, model, events, session};
 }
 
-test("runs an approved write and continues the loop until the model stops", async () => {
-  const { dir, model, events, session } = setup(
-    [toolCallStep("write_file", { path: "hello.txt", content: "hi\n" }), textStep("Done.")],
-    "approve",
+test('runs an approved write and continues the loop until the model stops', async () => {
+  const {dir, model, events, session} = setup(
+    [
+      toolCallStep('write_file', {path: 'hello.txt', content: 'hi\n'}),
+      textStep('Done.'),
+    ],
+    'approve',
   );
 
-  await session.handle({ type: "session.message", text: "create hello.txt" });
+  await session.handle({type: 'session.message', text: 'create hello.txt'});
 
-  assert.equal(readFileSync(path.join(dir, "hello.txt"), "utf8"), "hi\n");
+  assert.equal(readFileSync(path.join(dir, 'hello.txt'), 'utf8'), 'hi\n');
   assert.equal(model.doStreamCalls.length, 2);
   assert.deepEqual(
-    events.map((e) => e.type),
+    events.map(e => e.type),
     [
-      "turn.started",
-      "context.updated",
-      "tool.started",
-      "approval.request",
-      "approval.resolved",
-      "tool.finished",
-      "assistant.delta",
-      "context.updated",
-      "turn.finished",
+      'turn.started',
+      'context.updated',
+      'tool.started',
+      'approval.request',
+      'approval.resolved',
+      'tool.finished',
+      'assistant.delta',
+      'context.updated',
+      'turn.finished',
     ],
   );
-  const contextSizes = events.flatMap((e) => (e.type === "context.updated" ? [e.contextTokens] : []));
+
+  const contextSizes = events.flatMap(e =>
+    e.type === 'context.updated' ? [e.contextTokens] : [],
+  );
+
   assert.deepEqual(contextSizes, [15, 15]);
+
   for (const event of events) {
-    if (event.type !== "context.updated" || !event.breakdown) continue;
-    const { system, rules, tools, conversation } = event.breakdown;
+    if (event.type !== 'context.updated' || !event.breakdown) continue;
+    const {system, rules, tools, conversation} = event.breakdown;
     assert.equal(system + rules + tools + conversation, event.contextTokens);
-    assert.ok(system > 0 && tools > 0, "system prompt and tool definitions get their own share");
+    assert.ok(
+      system > 0 && tools > 0,
+      'system prompt and tool definitions get their own share',
+    );
   }
+
   const finished = events.at(-1);
-  assert.equal(finished?.type === "turn.finished" && finished.status, "completed");
-  assert.deepEqual(finished?.type === "turn.finished" && finished.usage, { inputTokens: 20, outputTokens: 10 });
+  assert.equal(
+    finished?.type === 'turn.finished' && finished.status,
+    'completed',
+  );
+
+  assert.deepEqual(finished?.type === 'turn.finished' && finished.usage, {
+    inputTokens: 20,
+    outputTokens: 10,
+  });
+
   assert.deepEqual(
-    events.map((e) => e.seq),
+    events.map(e => e.seq),
     events.map((_, i) => i),
   );
 });
 
 test("a rejected action is reported to the model with the user's note", async () => {
-  const { dir, model, session } = setup(
-    [toolCallStep("write_file", { path: "hello.txt", content: "hi\n" }), textStep("OK.")],
-    "reject",
+  const {dir, model, session} = setup(
+    [
+      toolCallStep('write_file', {path: 'hello.txt', content: 'hi\n'}),
+      textStep('OK.'),
+    ],
+    'reject',
   );
 
-  await session.handle({ type: "session.message", text: "create hello.txt" });
+  await session.handle({type: 'session.message', text: 'create hello.txt'});
 
-  assert.throws(() => readFileSync(path.join(dir, "hello.txt")));
+  assert.throws(() => readFileSync(path.join(dir, 'hello.txt')));
   const secondPrompt = JSON.stringify(model.doStreamCalls[1]?.prompt);
   assert.match(secondPrompt, /execution-denied|rejected this action/);
   assert.match(secondPrompt, /use tabs/);
 });
 
-test("edit_file asks the model to retry when old_string is ambiguous", async () => {
-  const { dir, model, session } = setup(
-    [toolCallStep("edit_file", { path: "a.txt", old_string: "x", new_string: "y" }), textStep("OK.")],
-    "approve",
-  );
-  writeFileSync(path.join(dir, "a.txt"), "x x\n");
-
-  await session.handle({ type: "session.message", text: "edit" });
-
-  assert.equal(readFileSync(path.join(dir, "a.txt"), "utf8"), "x x\n");
-  assert.match(JSON.stringify(model.doStreamCalls[1]?.prompt), /matches 2 times/);
-});
-
-test("read-only policy blocks writes without asking", async () => {
-  const { dir, events, session } = setup(
-    [toolCallStep("write_file", { path: "hello.txt", content: "hi" }), textStep("OK.")],
-    "approve",
-    "read-only",
+test('edit_file asks the model to retry when old_string is ambiguous', async () => {
+  const {dir, model, session} = setup(
+    [
+      toolCallStep('edit_file', {
+        path: 'a.txt',
+        old_string: 'x',
+        new_string: 'y',
+      }),
+      textStep('OK.'),
+    ],
+    'approve',
   );
 
-  await session.handle({ type: "session.message", text: "create hello.txt" });
+  writeFileSync(path.join(dir, 'a.txt'), 'x x\n');
 
-  assert.throws(() => readFileSync(path.join(dir, "hello.txt")));
-  assert.ok(!events.some((e) => e.type === "approval.request"));
+  await session.handle({type: 'session.message', text: 'edit'});
+
+  assert.equal(readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'x x\n');
+  assert.match(
+    JSON.stringify(model.doStreamCalls[1]?.prompt),
+    /matches 2 times/,
+  );
 });
 
-test("a steered message joins the running turn after the current calls, without starting a new turn", async () => {
-  const { model, events, session } = setup([toolCallStep("list_files", {}), textStep("Using tabs.")], "approve");
+test('read-only policy blocks writes without asking', async () => {
+  const {dir, events, session} = setup(
+    [
+      toolCallStep('write_file', {path: 'hello.txt', content: 'hi'}),
+      textStep('OK.'),
+    ],
+    'approve',
+    'read-only',
+  );
+
+  await session.handle({type: 'session.message', text: 'create hello.txt'});
+
+  assert.throws(() => readFileSync(path.join(dir, 'hello.txt')));
+  assert.ok(!events.some(e => e.type === 'approval.request'));
+});
+
+test('a steered message joins the running turn after the current calls, without starting a new turn', async () => {
+  const {model, events, session} = setup(
+    [toolCallStep('list_files', {}), textStep('Using tabs.')],
+    'approve',
+  );
+
   let steered = false;
   const push = events.push.bind(events);
+
   events.push = (...e: CoreEvent[]) => {
-    for (const x of e) if (x.type === "tool.started") steered = session.steer("use tabs");
+    for (const x of e)
+      if (x.type === 'tool.started') steered = session.steer('use tabs');
+
     return push(...e);
   };
 
-  await session.handle({ type: "session.message", text: "format it" });
+  await session.handle({type: 'session.message', text: 'format it'});
 
   assert.ok(steered);
   assert.equal(model.doStreamCalls.length, 2);
-  const types = events.map((e) => e.type);
-  assert.equal(types.filter((t) => t === "turn.started").length, 1);
-  assert.ok(types.indexOf("turn.steered") > types.indexOf("tool.finished"));
+  const types = events.map(e => e.type);
+  assert.equal(types.filter(t => t === 'turn.started').length, 1);
+  assert.ok(types.indexOf('turn.steered') > types.indexOf('tool.finished'));
   assert.match(JSON.stringify(model.doStreamCalls[1]?.prompt), /use tabs/);
-  const users = session.history.filter((m) => m.role === "user");
+  const users = session.history.filter(m => m.role === 'user');
   assert.equal(users.length, 2);
   assert.ok(isSteered(users[1]!) && !isSteered(users[0]!));
   const finished = events.at(-1);
-  assert.equal(finished?.type === "turn.finished" && finished.status, "completed");
+  assert.equal(
+    finished?.type === 'turn.finished' && finished.status,
+    'completed',
+  );
 });
 
-test("steering during the final reply makes the agent answer it before the turn finishes", async () => {
-  const { model, events, session } = setup([textStep("Done."), textStep("Also done.")], "approve");
+test('steering during the final reply makes the agent answer it before the turn finishes', async () => {
+  const {model, events, session} = setup(
+    [textStep('Done.'), textStep('Also done.')],
+    'approve',
+  );
+
   const push = events.push.bind(events);
+
   events.push = (...e: CoreEvent[]) => {
-    for (const x of e) if (x.type === "assistant.delta" && x.text === "Done.") session.steer("one more thing");
+    for (const x of e)
+      if (x.type === 'assistant.delta' && x.text === 'Done.')
+        session.steer('one more thing');
+
     return push(...e);
   };
 
-  await session.handle({ type: "session.message", text: "go" });
+  await session.handle({type: 'session.message', text: 'go'});
 
   assert.equal(model.doStreamCalls.length, 2);
-  assert.match(JSON.stringify(model.doStreamCalls[1]?.prompt), /one more thing/);
+  assert.match(
+    JSON.stringify(model.doStreamCalls[1]?.prompt),
+    /one more thing/,
+  );
+
   const finished = events.at(-1);
-  assert.equal(finished?.type === "turn.finished" && finished.status, "completed");
+  assert.equal(
+    finished?.type === 'turn.finished' && finished.status,
+    'completed',
+  );
 });
 
-test("steering an idle session does nothing", () => {
-  const { session } = setup([], "approve");
-  assert.equal(session.steer("hello"), false);
+test('steering an idle session does nothing', () => {
+  const {session} = setup([], 'approve');
+  assert.equal(session.steer('hello'), false);
   assert.equal(session.history.length, 0);
 });
 
 function twoFolders() {
-  const base = mkdtempSync(path.join(tmpdir(), "rokura-test-"));
-  for (const name of ["api", "web"]) {
-    mkdirSync(path.join(base, name, "src"), { recursive: true });
-    writeFileSync(path.join(base, name, "src", "index.ts"), `export const name = "${name}";\n`);
+  const base = mkdtempSync(path.join(tmpdir(), 'rokura-test-'));
+
+  for (const name of ['api', 'web']) {
+    mkdirSync(path.join(base, name, 'src'), {recursive: true});
+    writeFileSync(
+      path.join(base, name, 'src', 'index.ts'),
+      `export const name = "${name}";\n`,
+    );
   }
-  mkdirSync(path.join(base, "outside"));
+
+  mkdirSync(path.join(base, 'outside'));
   const sandbox = new LocalSandbox({
     mounts: [
-      { name: "api", path: path.join(base, "api") },
-      { name: "web", path: path.join(base, "web") },
+      {name: 'api', path: path.join(base, 'api')},
+      {name: 'web', path: path.join(base, 'web')},
     ],
-    isolation: "none",
+    isolation: 'none',
   });
-  return { base, sandbox };
+
+  return {base, sandbox};
 }
 
-test("a multi-folder sandbox addresses files by folder name and rejects everything else", async () => {
-  const { base, sandbox } = twoFolders();
+test('a multi-folder sandbox addresses files by folder name and rejects everything else', async () => {
+  const {base, sandbox} = twoFolders();
 
-  assert.match(await sandbox.readFile("web/src/index.ts"), /"web"/);
-  assert.match(await sandbox.readFile(path.join(base, "api/src/index.ts")), /"api"/);
-  assert.throws(() => sandbox.resolve("src/index.ts"), /must start with a workspace folder \(api\/, web\/\)/);
-  assert.throws(() => sandbox.resolve("api/../../outside"), /outside the workspace/);
-  assert.throws(() => sandbox.resolve("api/../outside"), /must start with a workspace folder/);
-  assert.throws(() => sandbox.resolve(path.join(base, "outside")), /outside the workspace/);
-  assert.throws(() => sandbox.resolve("."), /only holds folders/);
-  assert.deepEqual(
-    sandbox.locate(".").map((l) => l.mount.name),
-    ["api", "web"],
+  assert.match(await sandbox.readFile('web/src/index.ts'), /"web"/);
+  assert.match(
+    await sandbox.readFile(path.join(base, 'api/src/index.ts')),
+    /"api"/,
   );
 
-  await sandbox.writeFile("api/new.txt", "hi");
-  assert.equal(readFileSync(path.join(base, "api", "new.txt"), "utf8"), "hi");
-  const r = await sandbox.exec("pwd", { cwd: "web/src" });
-  assert.equal(r.output.trim(), realpathSync(path.join(base, "web", "src")));
+  assert.throws(
+    () => sandbox.resolve('src/index.ts'),
+    /must start with a workspace folder \(api\/, web\/\)/,
+  );
+
+  assert.throws(
+    () => sandbox.resolve('api/../../outside'),
+    /outside the workspace/,
+  );
+
+  assert.throws(
+    () => sandbox.resolve('api/../outside'),
+    /must start with a workspace folder/,
+  );
+
+  assert.throws(
+    () => sandbox.resolve(path.join(base, 'outside')),
+    /outside the workspace/,
+  );
+
+  assert.throws(() => sandbox.resolve('.'), /only holds folders/);
+  assert.deepEqual(
+    sandbox.locate('.').map(l => l.mount.name),
+    ['api', 'web'],
+  );
+
+  await sandbox.writeFile('api/new.txt', 'hi');
+  assert.equal(readFileSync(path.join(base, 'api', 'new.txt'), 'utf8'), 'hi');
+  const r = await sandbox.exec('pwd', {cwd: 'web/src'});
+  assert.equal(r.output.trim(), realpathSync(path.join(base, 'web', 'src')));
 });
 
-test("list_files and search prefix results with the folder name in a multi-folder sandbox", async () => {
-  const { sandbox } = twoFolders();
-  const ctx = { sandbox, policy: "ask" as const, signal: new AbortController().signal, onOutput: () => {} };
+test('list_files and search prefix results with the folder name in a multi-folder sandbox', async () => {
+  const {sandbox} = twoFolders();
+  const ctx = {
+    sandbox,
+    policy: 'ask' as const,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+  };
 
   const listed = await tools.list_files.run({}, ctx);
-  assert.deepEqual(listed.output.split("\n"), ["api/src/index.ts", "web/src/index.ts"]);
-  const inOne = await tools.list_files.run({ path: "web" }, ctx);
-  assert.equal(inOne.output, "src/index.ts");
+  assert.deepEqual(listed.output.split('\n'), [
+    'api/src/index.ts',
+    'web/src/index.ts',
+  ]);
 
-  const found = await tools.search.run({ pattern: "export const" }, ctx);
-  assert.deepEqual(found.output.trim().split("\n").sort(), [
+  const inOne = await tools.list_files.run({path: 'web'}, ctx);
+  assert.equal(inOne.output, 'src/index.ts');
+
+  const found = await tools.search.run({pattern: 'export const'}, ctx);
+  assert.deepEqual(found.output.trim().split('\n').sort(), [
     'api/src/index.ts:1:export const name = "api";',
     'web/src/index.ts:1:export const name = "web";',
   ]);
 });
 
-test("a session resumes from saved history and tells the model a cut-off call was interrupted", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "rokura-test-"));
-  const model = new MockLanguageModelV4({ doStream: [textStep("Welcome back.")] });
+test('a session resumes from saved history and tells the model a cut-off call was interrupted', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-test-'));
+  const model = new MockLanguageModelV4({
+    doStream: [textStep('Welcome back.')],
+  });
+
   const events: CoreEvent[] = [];
   const session = new Session({
     model,
-    id: "thread-1",
+    id: 'thread-1',
     firstSeq: 7,
-    sandbox: new LocalSandbox({ root: dir, isolation: "none" }),
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     history: [
-      { role: "user", content: "hello" },
-      { role: "assistant", content: [{ type: "text", text: "Hi!" }] },
-      { role: "user", content: "read a file" },
+      {role: 'user', content: 'hello'},
+      {role: 'assistant', content: [{type: 'text', text: 'Hi!'}]},
+      {role: 'user', content: 'read a file'},
       {
-        role: "assistant",
-        content: [{ type: "tool-call", toolCallId: "c1", toolName: "read_file", input: { path: "a" } }],
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: 'c1',
+            toolName: 'read_file',
+            input: {path: 'a'},
+          },
+        ],
       },
     ],
-    onEvent: (e) => events.push(e),
+    onEvent: e => events.push(e),
   });
 
   // The call keeps its place, answered, rather than vanishing: its side effects may have happened.
   assert.equal(session.history.length, 5);
-  assert.equal(session.history[4]?.role, "tool");
-  await session.handle({ type: "session.message", text: "are you there?" });
+  assert.equal(session.history[4]?.role, 'tool');
+  await session.handle({type: 'session.message', text: 'are you there?'});
 
   const prompt = JSON.stringify(model.doStreamCalls[0]?.prompt);
   assert.match(prompt, /Hi!/);
-  assert.match(prompt, /Interrupted: Rokura stopped while this call was running/);
-  assert.equal(events[0]?.type === "turn.started" && events[0].text, "are you there?");
-  assert.deepEqual(
-    events.map((e) => [e.sessionId, e.seq]),
-    events.map((_, i) => ["thread-1", 7 + i]),
+  assert.match(
+    prompt,
+    /Interrupted: Rokura stopped while this call was running/,
   );
+
+  assert.equal(
+    events[0]?.type === 'turn.started' && events[0].text,
+    'are you there?',
+  );
+
+  assert.deepEqual(
+    events.map(e => [e.sessionId, e.seq]),
+    events.map((_, i) => ['thread-1', 7 + i]),
+  );
+
   assert.equal(session.history.length, 7);
 });
 
-test("command policy", () => {
-  assert.equal(decideExec("ask", "git status"), "allow");
-  assert.equal(decideExec("ask", "ls -la"), "allow");
-  assert.equal(decideExec("ask", "ls; rm -rf ~"), "ask");
-  assert.equal(decideExec("ask", "npm test"), "ask");
-  assert.equal(decideExec("auto", "npm test"), "allow");
-  assert.equal(decideExec("auto", "git push origin main"), "ask");
-  assert.equal(decideExec("auto", "sudo rm file"), "ask");
-  assert.equal(decideExec("read-only", "npm install"), "deny");
-  assert.equal(decideExec("read-only", "git diff"), "allow");
-  assert.equal(decideExec("yolo", "git push origin main"), "allow");
-  assert.equal(decideExec("yolo", "sudo rm file"), "allow");
+test('command policy', () => {
+  assert.equal(decideExec('ask', 'git status'), 'allow');
+  assert.equal(decideExec('ask', 'ls -la'), 'allow');
+  assert.equal(decideExec('ask', 'ls; rm -rf ~'), 'ask');
+  assert.equal(decideExec('ask', 'npm test'), 'ask');
+  assert.equal(decideExec('auto', 'npm test'), 'allow');
+  assert.equal(decideExec('auto', 'git push origin main'), 'ask');
+  assert.equal(decideExec('auto', 'sudo rm file'), 'ask');
+  assert.equal(decideExec('read-only', 'npm install'), 'deny');
+  assert.equal(decideExec('read-only', 'git diff'), 'allow');
+  assert.equal(decideExec('yolo', 'git push origin main'), 'allow');
+  assert.equal(decideExec('yolo', 'sudo rm file'), 'allow');
 });
 
 test("commands the agent runs don't see model API keys", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "rokura-env-"));
-  process.env.ROKURA_TEST_API_KEY = "sk-secret";
-  process.env.ROKURA_TEST_OTHER = "visible";
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-env-'));
+  process.env.ROKURA_TEST_API_KEY = 'sk-secret';
+  process.env.ROKURA_TEST_OTHER = 'visible';
+
   try {
-    const sandbox = new LocalSandbox({ root: dir, isolation: "none" });
-    const result = await sandbox.exec('echo "[$ROKURA_TEST_API_KEY][$ROKURA_TEST_OTHER]"');
-    assert.equal(result.output.trim(), "[][visible]");
+    const sandbox = new LocalSandbox({root: dir, isolation: 'none'});
+    const result = await sandbox.exec(
+      'echo "[$ROKURA_TEST_API_KEY][$ROKURA_TEST_OTHER]"',
+    );
+
+    assert.equal(result.output.trim(), '[][visible]');
   } finally {
     delete process.env.ROKURA_TEST_API_KEY;
     delete process.env.ROKURA_TEST_OTHER;

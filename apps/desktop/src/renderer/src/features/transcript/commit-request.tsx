@@ -1,18 +1,24 @@
-import { ChevronRightIcon, FolderIcon, GitCommitHorizontalIcon } from "lucide-react";
-import { useId, useState } from "react";
-import { SpinnerIcon } from "@/components/icons";
-import { cn } from "@/lib/utils";
-import type { Item } from "./transcript-reducer";
+import {
+  ChevronRightIcon,
+  FolderIcon,
+  GitCommitHorizontalIcon,
+} from 'lucide-react';
+import {useId, useState} from 'react';
+
+import {SpinnerIcon} from '@/components/icons';
+import {cn} from '@/lib/utils';
+
+import type {Item} from './transcript-reducer';
 
 const linkClass =
-  "cursor-pointer rounded-sm type-caption text-muted-ink underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring";
+  'cursor-pointer rounded-sm type-caption text-muted-ink underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring';
 
 /** Lines of the message body shown before "Show more". */
 const BODY_LINES = 3;
 
 /** What became of a commit request, read from the agent's `git commit` and `git push` calls after it. */
 export interface CommitOutcome {
-  status: "pending" | "committed" | "failed";
+  status: 'pending' | 'committed' | 'failed';
   message?: string;
   /** The short hash git printed, e.g. "a3f9c1e". */
   hash?: string;
@@ -39,29 +45,34 @@ export function CommitRequestCard({
   const id = useId();
   const [files, setFiles] = useState(false);
   const [more, setMore] = useState(false);
-  const status = outcome?.status ?? "pending";
-  const waiting = status === "pending" && running;
-  const [subject, ...rest] = (outcome?.message ?? "").split("\n");
-  const body = rest.join("\n").trim();
-  const long = body.split("\n").length > BODY_LINES || body.length > 240;
+  const status = outcome?.status ?? 'pending';
+  const waiting = status === 'pending' && running;
+  const [subject, ...rest] = (outcome?.message ?? '').split('\n');
+  const body = rest.join('\n').trim();
+  const long = body.split('\n').length > BODY_LINES || body.length > 240;
   const groups = byFolder(paths);
-  const fileCount = `${paths.length} ${paths.length === 1 ? "file" : "files"}`;
-  const count = groups.length > 1 ? `${fileCount} in ${groups.length} folders` : fileCount;
+  const fileCount = `${paths.length} ${paths.length === 1 ? 'file' : 'files'}`;
+  const count =
+    groups.length > 1 ? `${fileCount} in ${groups.length} folders` : fileCount;
+
   const title =
-    status === "committed"
+    status === 'committed'
       ? outcome?.pushed
-        ? "Committed and pushed"
-        : "Committed"
-      : status === "failed"
-        ? "Commit failed"
+        ? 'Committed and pushed'
+        : 'Committed'
+      : status === 'failed'
+        ? 'Commit failed'
         : push
-          ? "Commit and push"
-          : "Commit changes";
+          ? 'Commit and push'
+          : 'Commit changes';
 
   return (
     <div className="w-[480px] max-w-full overflow-hidden rounded-[16px] rounded-br-[6px] border border-hairline bg-surface-card">
       <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
-        <GitCommitHorizontalIcon size={14} className="shrink-0 text-muted-ink" />
+        <GitCommitHorizontalIcon
+          size={14}
+          className="shrink-0 text-muted-ink"
+        />
         <span className="min-w-0 type-small font-medium text-ink">{title}</span>
         <span className="type-caption text-muted-ink">· {count}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2 type-caption text-muted-soft">
@@ -78,12 +89,14 @@ export function CommitRequestCard({
       <div className="mx-2 mb-2 flex flex-col gap-2.5 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
         {subject ? (
           <div className="flex flex-col gap-1">
-            <p className="type-small font-medium wrap-break-word text-pretty text-ink">{subject}</p>
+            <p className="type-small font-medium wrap-break-word text-pretty text-ink">
+              {subject}
+            </p>
             {body && (
               <p
                 className={cn(
-                  "type-small whitespace-pre-wrap text-pretty text-muted-ink",
-                  more ? "max-h-[240px] overflow-y-auto pr-1" : "line-clamp-3",
+                  'type-small whitespace-pre-wrap text-pretty text-muted-ink',
+                  more ? 'max-h-[240px] overflow-y-auto pr-1' : 'line-clamp-3',
                 )}
               >
                 {body}
@@ -92,11 +105,15 @@ export function CommitRequestCard({
           </div>
         ) : waiting ? (
           <p className="type-small text-muted-ink">
-            <span className="animate-thinking">Writing the commit message…</span>
+            <span className="animate-thinking">
+              Writing the commit message…
+            </span>
           </p>
         ) : (
           <p className="type-small text-muted-ink">
-            {status === "failed" ? "The commit didn't go through." : "No commit was made."}
+            {status === 'failed'
+              ? "The commit didn't go through."
+              : 'No commit was made.'}
           </p>
         )}
 
@@ -113,18 +130,23 @@ export function CommitRequestCard({
 
         <div className="flex items-center gap-3">
           {long && (
-            <button type="button" aria-expanded={more} onClick={() => setMore((m) => !m)} className={linkClass}>
-              {more ? "Show less" : "Show more"}
+            <button
+              type="button"
+              aria-expanded={more}
+              onClick={() => setMore(m => !m)}
+              className={linkClass}
+            >
+              {more ? 'Show less' : 'Show more'}
             </button>
           )}
           <button
             type="button"
             aria-expanded={files}
             aria-controls={`${id}-files`}
-            onClick={() => setFiles((f) => !f)}
+            onClick={() => setFiles(f => !f)}
             className={linkClass}
           >
-            {files ? "Hide files" : `Show ${fileCount}`}
+            {files ? 'Hide files' : `Show ${fileCount}`}
           </button>
         </div>
       </div>
@@ -135,13 +157,15 @@ export function CommitRequestCard({
 /** Files grouped by folder, folders in the order they first appear. */
 function byFolder(paths: string[]): [string, string[]][] {
   const groups = new Map<string, string[]>();
+
   for (const path of paths) {
-    const slash = path.lastIndexOf("/");
-    const dir = path.slice(0, slash + 1) || "./";
+    const slash = path.lastIndexOf('/');
+    const dir = path.slice(0, slash + 1) || './';
     const names = groups.get(dir) ?? [];
     names.push(path.slice(slash + 1));
     groups.set(dir, names);
   }
+
   return [...groups];
 }
 
@@ -149,32 +173,38 @@ function byFolder(paths: string[]): [string, string[]][] {
  * A folder and its file count, opening to the file names alone since the folder is said once above them. A long folder
  * is cut from the left, so its last, most telling part stays visible.
  */
-function Folder({ dir, names }: { dir: string; names: string[] }) {
+function Folder({dir, names}: {dir: string; names: string[]}) {
   const [open, setOpen] = useState(false);
+
   return (
     <div>
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setOpen(o => !o)}
         className="sticky top-0 flex w-full cursor-pointer items-center gap-1.5 bg-surface-card px-2.5 py-1 text-left"
       >
         <ChevronRightIcon
           size={12}
           className={cn(
-            "shrink-0 text-muted-soft transition-transform duration-(--duration-fast)",
-            open && "rotate-90",
+            'shrink-0 text-muted-soft transition-transform duration-(--duration-fast)',
+            open && 'rotate-90',
           )}
         />
         <FolderIcon size={12} className="shrink-0 text-muted-soft" />
-        <span className="min-w-0 truncate text-left font-mono text-[11.5px] text-muted-ink [direction:rtl]" title={dir}>
+        <span
+          className="min-w-0 truncate text-left font-mono text-[11.5px] text-muted-ink [direction:rtl]"
+          title={dir}
+        >
           <bdi>{dir}</bdi>
         </span>
-        <span className="ml-auto shrink-0 type-caption tabular-nums text-muted-soft">{names.length}</span>
+        <span className="ml-auto shrink-0 type-caption tabular-nums text-muted-soft">
+          {names.length}
+        </span>
       </button>
       {open && (
         <ul className="flex flex-col pb-1">
-          {names.map((name) => (
+          {names.map(name => (
             <li
               key={name}
               className="truncate py-px pr-2.5 pl-[42px] font-mono text-[11.5px] text-ink"
@@ -193,45 +223,67 @@ function Folder({ dir, names }: { dir: string; names: string[] }) {
 export function commitOutcomes(items: Item[]): Map<string, CommitOutcome> {
   const outcomes = new Map<string, CommitOutcome>();
   let current: CommitOutcome | null = null;
+
   for (const item of items) {
-    if (item.kind === "user") {
+    if (item.kind === 'user') {
       // A message steered into the turn doesn't end the request it's working on.
       if (item.steered) continue;
-      current = item.intent?.kind === "commit" ? { status: "pending" } : null;
+      current = item.intent?.kind === 'commit' ? {status: 'pending'} : null;
       if (current) outcomes.set(item.id, current);
       continue;
     }
-    if (!current || item.kind !== "tool" || item.tool !== "run_command") continue;
+
+    if (!current || item.kind !== 'tool' || item.tool !== 'run_command')
+      continue;
     const command = commandOf(item.input);
+
     if (/\bgit\s+commit\b/.test(command)) {
       const message = commitMessage(command);
       if (message) current.message = message;
-      if (item.status === "ok") {
-        current.status = "committed";
-        current.hash = item.output.match(/^\[[^\]\s]+(?: \([^)]*\))? ([0-9a-f]{7,})\]/m)?.[1] ?? current.hash;
-      } else if (item.status === "error" && current.status !== "committed") {
-        current.status = "failed";
+
+      if (item.status === 'ok') {
+        current.status = 'committed';
+        current.hash =
+          item.output.match(
+            /^\[[^\]\s]+(?: \([^)]*\))? ([0-9a-f]{7,})\]/m,
+          )?.[1] ?? current.hash;
+      } else if (item.status === 'error' && current.status !== 'committed') {
+        current.status = 'failed';
       }
     }
-    if (/\bgit\s+push\b/.test(command) && item.status === "ok") current.pushed = true;
+
+    if (/\bgit\s+push\b/.test(command) && item.status === 'ok')
+      current.pushed = true;
   }
+
   return outcomes;
 }
 
 function commandOf(input: unknown): string {
-  const c = input && typeof input === "object" ? (input as { command?: unknown }).command : undefined;
-  return typeof c === "string" ? c : "";
+  const c =
+    input && typeof input === 'object'
+      ? (input as {command?: unknown}).command
+      : undefined;
+
+  return typeof c === 'string' ? c : '';
 }
 
 /** The message a `git commit` command sets: its `-m` parts joined as git joins them, or a heredoc's text. */
-export function commitMessage(command: string): string | undefined {
+function commitMessage(command: string): string | undefined {
   const heredoc = command.match(/<<-?\s*['"]?(\w+)['"]?\n([\s\S]*?)\n\s*\1\b/);
   if (heredoc) return heredoc[2]!.trim();
   const parts: string[] = [];
-  const re = /(?:^|\s)(?:-m|--message)(?:\s+|=)("((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+))/g;
+  const re =
+    /(?:^|\s)(?:-m|--message)(?:\s+|=)("((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+))/g;
+
   for (const m of command.matchAll(re)) {
-    const text = m[2] !== undefined ? m[2].replace(/\\(["\\$`])/g, "$1") : (m[3] ?? m[4] ?? "");
+    const text =
+      m[2] !== undefined
+        ? m[2].replace(/\\(["\\$`])/g, '$1')
+        : (m[3] ?? m[4] ?? '');
+
     parts.push(text.trim());
   }
-  return parts.length ? parts.join("\n\n") : undefined;
+
+  return parts.length ? parts.join('\n\n') : undefined;
 }

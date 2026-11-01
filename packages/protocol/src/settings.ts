@@ -1,42 +1,64 @@
-import { z } from "zod";
+import {z} from 'zod';
 
-export const ApprovalPolicy = z.enum(["read-only", "ask", "auto", "yolo"]);
+export const ApprovalPolicy = z.enum(['read-only', 'ask', 'auto', 'yolo']);
 export type ApprovalPolicy = z.infer<typeof ApprovalPolicy>;
 
 /** How each approval policy is presented, from least to most the agent may do on its own. */
-export const APPROVAL_POLICIES: Record<ApprovalPolicy, { label: string; detail: string }> = {
-  "read-only": { label: "Read only", detail: "Can look at your files, never change them." },
-  ask: { label: "Ask before changes", detail: "Every edit and command waits for your approval." },
-  auto: { label: "Auto", detail: "Works on its own and only asks for risky commands." },
-  yolo: { label: "YOLO", detail: "Runs every edit and command without asking, risky ones included." },
+export const APPROVAL_POLICIES: Record<
+  ApprovalPolicy,
+  {label: string; detail: string}
+> = {
+  'read-only': {
+    label: 'Read only',
+    detail: 'Can look at your files, never change them.',
+  },
+  ask: {
+    label: 'Ask before changes',
+    detail: 'Every edit and command waits for your approval.',
+  },
+  auto: {
+    label: 'Auto',
+    detail: 'Works on its own and only asks for risky commands.',
+  },
+  yolo: {
+    label: 'YOLO',
+    detail: 'Runs every edit and command without asking, risky ones included.',
+  },
 };
 
 /** What commands the agent runs may reach over the network. */
-export const NetworkAccess = z.enum(["off", "git", "full"]);
+export const NetworkAccess = z.enum(['off', 'git', 'full']);
 export type NetworkAccess = z.infer<typeof NetworkAccess>;
 
-export const NETWORK_ACCESS: Record<NetworkAccess, { label: string; detail: string }> = {
-  off: { label: "Blocked", detail: "Commands can't reach the network." },
+export const NETWORK_ACCESS: Record<
+  NetworkAccess,
+  {label: string; detail: string}
+> = {
+  off: {label: 'Blocked', detail: "Commands can't reach the network."},
   git: {
-    label: "Git and web only",
-    detail: "Commands may connect on SSH (22), HTTPS (443), HTTP (80) and git (9418) ports only, e.g. git push.",
+    label: 'Git and web only',
+    detail:
+      'Commands may connect on SSH (22), HTTPS (443), HTTP (80) and git (9418) ports only, e.g. git push.',
   },
-  full: { label: "Allowed", detail: "Commands can reach any host on any port." },
+  full: {label: 'Allowed', detail: 'Commands can reach any host on any port.'},
 };
 
 /** The AI SDK adapters Rokura can drive a model with. */
-export const AdapterId = z.enum(["anthropic", "openai", "openai-compatible"]);
+export const AdapterId = z.enum(['anthropic', 'openai', 'openai-compatible']);
 export type AdapterId = z.infer<typeof AdapterId>;
 
 const Id = z.string().min(1).max(200);
 const text = (max: number) => z.string().max(max);
 
 /** How a model exposes reasoning, reduced to ordered levels (lowest first). */
-export const ModelReasoning = z.object({ via: z.enum(["effort", "budget", "toggle"]), levels: z.array(z.string()) });
+export const ModelReasoning = z.object({
+  via: z.enum(['effort', 'budget', 'toggle']),
+  levels: z.array(z.string()),
+});
 export type ModelReasoning = z.infer<typeof ModelReasoning>;
 
 /** `credential`: the model's credential holds a key. `env`: from an environment variable. */
-export const ModelKeySource = z.enum(["credential", "env", "missing"]);
+export const ModelKeySource = z.enum(['credential', 'env', 'missing']);
 export type ModelKeySource = z.infer<typeof ModelKeySource>;
 
 /** A model the user has enabled, as clients see it. Never contains a key. */
@@ -46,7 +68,7 @@ export const ModelSummary = z.object({
   providerId: z.string(),
   providerName: z.string(),
   modelId: z.string(),
-  source: z.enum(["catalog", "custom"]),
+  source: z.enum(['catalog', 'custom']),
   adapter: AdapterId,
   baseURL: z.string().optional(),
   /** The most the model accepts, from the catalog or as entered for a custom model. */
@@ -117,17 +139,22 @@ export const CredentialUpdate = z.strictObject({
 });
 export type CredentialUpdate = z.infer<typeof CredentialUpdate>;
 
-export const AddModelInput = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("catalog"), providerId: Id, modelId: Id, credentialId: Id.optional() }),
+export const AddModelInput = z.discriminatedUnion('kind', [
   z.strictObject({
-    kind: z.literal("custom"),
+    kind: z.literal('catalog'),
+    providerId: Id,
+    modelId: Id,
+    credentialId: Id.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('custom'),
     name: text(200),
     modelId: text(200),
     /** Required: the credential supplies the key, endpoint and API type. */
     credentialId: Id.optional(),
     contextWindow: z.number().int().min(1000).max(100_000_000),
     /** Levels the model accepts, lowest first; empty for none. */
-    reasoning: z.union([z.literal("toggle"), z.array(text(40)).max(20)]),
+    reasoning: z.union([z.literal('toggle'), z.array(text(40)).max(20)]),
   }),
 ]);
 export type AddModelInput = z.infer<typeof AddModelInput>;
@@ -145,30 +172,51 @@ export const ModelUpdate = z.strictObject({
 export type ModelUpdate = z.infer<typeof ModelUpdate>;
 
 /** Changes to settings any client (desktop, mobile) sends to the host that keeps them. */
-export const SettingsRequest = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("settings.setPolicy"), policy: ApprovalPolicy }),
+export const SettingsRequest = z.discriminatedUnion('type', [
+  z.object({type: z.literal('settings.setPolicy'), policy: ApprovalPolicy}),
   /** Runs the thread on the model, at `effort` when given, and makes it the default for new threads. */
   z.object({
-    type: z.literal("settings.selectModel"),
+    type: z.literal('settings.selectModel'),
     modelId: Id,
     threadId: Id.optional(),
     effort: text(40).optional(),
   }),
   /** Caps the thread's context window below its model's setting; null goes back to the model's. */
-  z.object({ type: z.literal("settings.setThreadContext"), threadId: Id, contextLimit: ContextLimit.nullable() }),
-  z.object({ type: z.literal("settings.addModels"), models: z.array(AddModelInput).min(1).max(200) }),
-  z.object({ type: z.literal("settings.updateModel"), modelId: Id, update: ModelUpdate }),
-  z.object({ type: z.literal("settings.removeModel"), modelId: Id }),
+  z.object({
+    type: z.literal('settings.setThreadContext'),
+    threadId: Id,
+    contextLimit: ContextLimit.nullable(),
+  }),
+  z.object({
+    type: z.literal('settings.addModels'),
+    models: z.array(AddModelInput).min(1).max(200),
+  }),
+  z.object({
+    type: z.literal('settings.updateModel'),
+    modelId: Id,
+    update: ModelUpdate,
+  }),
+  z.object({type: z.literal('settings.removeModel'), modelId: Id}),
   /** Saves a key and endpoint, and connects the provider's models that have none yet. */
-  z.object({ type: z.literal("settings.addCredential"), credential: CredentialInput }),
-  z.object({ type: z.literal("settings.updateCredential"), credentialId: Id, update: CredentialUpdate }),
-  z.object({ type: z.literal("settings.removeCredential"), credentialId: Id }),
+  z.object({
+    type: z.literal('settings.addCredential'),
+    credential: CredentialInput,
+  }),
+  z.object({
+    type: z.literal('settings.updateCredential'),
+    credentialId: Id,
+    update: CredentialUpdate,
+  }),
+  z.object({type: z.literal('settings.removeCredential'), credentialId: Id}),
 ]);
 export type SettingsRequest = z.infer<typeof SettingsRequest>;
 
 /** Whether a request carries an API key, which only a client may send, straight to the host. */
 export function carriesApiKey(req: SettingsRequest): boolean {
-  if (req.type === "settings.addCredential") return Boolean(req.credential.apiKey);
-  if (req.type === "settings.updateCredential") return Boolean(req.update.apiKey);
+  if (req.type === 'settings.addCredential')
+    return Boolean(req.credential.apiKey);
+  if (req.type === 'settings.updateCredential')
+    return Boolean(req.update.apiKey);
+
   return false;
 }

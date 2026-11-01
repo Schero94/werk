@@ -1,7 +1,13 @@
-import { ExternalLinkIcon } from "lucide-react";
-import { useEffect, useState } from "react";
-import { FileIcon, XIcon } from "@/components/icons";
-import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import {ExternalLinkIcon} from 'lucide-react';
+import {useEffect, useState} from 'react';
+
+import {FileIcon, XIcon} from '@/components/icons';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+} from '@/components/ui/dialog';
 
 /** The full-size image, or a way to load it when the thumbnail is only a small preview. */
 type FullImage = string | (() => Promise<string | null>);
@@ -30,8 +36,8 @@ export function AttachmentChip({
   onRemove?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const dot = name.lastIndexOf(".");
-  const ext = dot > 0 ? name.slice(dot + 1).toUpperCase() : "";
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 ? name.slice(dot + 1).toUpperCase() : '';
   const base = dot > 0 ? name.slice(0, dot) : name;
   const label = (
     <>
@@ -39,14 +45,22 @@ export function AttachmentChip({
         <FileIcon size={15} className="text-muted-ink" />
       </span>
       <span className="flex min-w-0 flex-col items-start text-left leading-tight">
-        <span className="max-w-full truncate type-small font-medium text-ink">{base}</span>
+        <span className="max-w-full truncate type-small font-medium text-ink">
+          {base}
+        </span>
         <span className="text-[11px] text-muted-ink">
-          {ext === "HTML" || ext === "HTM" ? "HTML page" : ext ? `${ext} file` : "File"}
+          {ext === 'HTML' || ext === 'HTM'
+            ? 'HTML page'
+            : ext
+              ? `${ext} file`
+              : 'File'}
         </span>
       </span>
     </>
   );
+
   const onLabel = page ? () => setOpen(true) : onOpenExternal;
+
   return (
     <div
       title={name}
@@ -59,7 +73,11 @@ export function AttachmentChip({
           aria-label={`View ${name}`}
           className="h-full w-12 cursor-zoom-in"
         >
-          <img src={preview} alt={name} className="h-full w-full object-cover" />
+          <img
+            src={preview}
+            alt={name}
+            className="h-full w-full object-cover"
+          />
         </button>
       ) : onLabel ? (
         <button
@@ -71,7 +89,9 @@ export function AttachmentChip({
           {label}
         </button>
       ) : (
-        <div className="flex min-w-0 items-center gap-2.5 pr-3.5 pl-2">{label}</div>
+        <div className="flex min-w-0 items-center gap-2.5 pr-3.5 pl-2">
+          {label}
+        </div>
       )}
       {onRemove && (
         <button
@@ -85,12 +105,20 @@ export function AttachmentChip({
       )}
       {preview && (
         <Dialog open={open} onOpenChange={setOpen}>
-          {open && <ImageViewer name={name} preview={preview} full={full ?? preview} />}
+          {open && (
+            <ImageViewer name={name} preview={preview} full={full ?? preview} />
+          )}
         </Dialog>
       )}
       {!preview && page && (
         <Dialog open={open} onOpenChange={setOpen}>
-          {open && <PageViewer name={name} src={page} onOpenExternal={onOpenExternal} />}
+          {open && (
+            <PageViewer
+              name={name}
+              src={page}
+              onOpenExternal={onOpenExternal}
+            />
+          )}
         </Dialog>
       )}
     </div>
@@ -98,7 +126,15 @@ export function AttachmentChip({
 }
 
 /** An HTML page in a sandboxed frame: its scripts run, but it can't reach the app or the network. */
-function PageViewer({ name, src, onOpenExternal }: { name: string; src: string; onOpenExternal?: () => void }) {
+function PageViewer({
+  name,
+  src,
+  onOpenExternal,
+}: {
+  name: string;
+  src: string;
+  onOpenExternal?: () => void;
+}) {
   return (
     <DialogContent
       showCloseButton={false}
@@ -106,7 +142,9 @@ function PageViewer({ name, src, onOpenExternal }: { name: string; src: string; 
     >
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-hairline bg-surface-soft pr-2 pl-4">
         <FileIcon size={15} className="shrink-0 text-muted-ink" />
-        <DialogTitle className="min-w-0 flex-1 truncate type-small font-medium text-ink">{name}</DialogTitle>
+        <DialogTitle className="min-w-0 flex-1 truncate type-small font-medium text-ink">
+          {name}
+        </DialogTitle>
         {onOpenExternal && (
           <button
             type="button"
@@ -136,14 +174,23 @@ function PageViewer({ name, src, onOpenExternal }: { name: string; src: string; 
   );
 }
 
-function ImageViewer({ name, preview, full }: { name: string; preview: string; full: FullImage }) {
-  const [src, setSrc] = useState(typeof full === "string" ? full : preview);
+function ImageViewer({
+  name,
+  preview,
+  full,
+}: {
+  name: string;
+  preview: string;
+  full: FullImage;
+}) {
+  const [src, setSrc] = useState(typeof full === 'string' ? full : preview);
   useEffect(() => {
-    if (typeof full === "string") return;
+    if (typeof full === 'string') return;
     let live = true;
     full()
-      .then((url) => live && url && setSrc(url))
+      .then(url => live && url && setSrc(url))
       .catch(() => {});
+
     return () => {
       live = false;
     };

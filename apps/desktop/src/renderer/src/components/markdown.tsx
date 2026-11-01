@@ -1,38 +1,53 @@
-import { createElement, type JSX, memo } from "react";
-import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { cn } from "@/lib/utils";
-import { CodeBlock, languageFor } from "./code-block";
-import { FileLink, hrefPath, looksLikePath } from "./file-link";
-import { remarkFileLinks } from "./remark-file-links";
+import {createElement, type JSX, memo} from 'react';
+import ReactMarkdown, {type Components, type ExtraProps} from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+
+import {cn} from '@/lib/utils';
+
+import {CodeBlock, languageFor} from './code-block';
+import {FileLink, hrefPath, looksLikePath} from './file-link';
+import {remarkFileLinks} from './remark-file-links';
 
 /** Renders `tag` with `classes`, keeping any class react-markdown adds (task lists, footnotes). */
-function styled<T extends keyof JSX.IntrinsicElements>(tag: T, classes: string) {
-  return ({ node: _node, className, ...props }: JSX.IntrinsicElements[T] & ExtraProps) =>
-    createElement(tag, { ...props, className: cn(classes, className) });
+function styled<T extends keyof JSX.IntrinsicElements>(
+  tag: T,
+  classes: string,
+) {
+  return ({
+    node: _node,
+    className,
+    ...props
+  }: JSX.IntrinsicElements[T] & ExtraProps) =>
+    createElement(tag, {...props, className: cn(classes, className)});
 }
 
-const BLOCK = "mb-3";
-const HEADING = "mt-6 mb-2 type-h3 text-ink";
-const LIST = cn(BLOCK, "pl-[22px] [li>&]:mt-[3px] [li>&]:mb-0");
-const CELL = "border-b border-hairline-soft px-3 py-1.5 text-left";
+const BLOCK = 'mb-3';
+const HEADING = 'mt-6 mb-2 type-h3 text-ink';
+const LIST = cn(BLOCK, 'pl-[22px] [li>&]:mt-[3px] [li>&]:mb-0');
+const CELL = 'border-b border-hairline-soft px-3 py-1.5 text-left';
 
 const components: Components = {
   // Opening in a new window routes the link through the main process, which hands it to the system browser.
   // A link to a local file gets the file menu instead; one that isn't in the project is left as plain text.
-  a: ({ node: _node, className, ...props }) => {
+  a: ({node: _node, className, ...props}) => {
     const path = hrefPath(props.href);
+
     if (path) {
       return (
-        <FileLink path={path} fallback={<span className={className}>{props.children}</span>} className="text-ink">
+        <FileLink
+          path={path}
+          fallback={<span className={className}>{props.children}</span>}
+          className="text-ink"
+        >
           {props.children}
         </FileLink>
       );
     }
+
     return (
       <a
         className={cn(
-          "text-ink underline decoration-link-underline underline-offset-3 hover:decoration-current",
+          'text-ink underline decoration-link-underline underline-offset-3 hover:decoration-current',
           className,
         )}
         {...props}
@@ -42,16 +57,17 @@ const components: Components = {
     );
   },
   // Fenced blocks render their own <pre> in CodeBlock.
-  pre: ({ children }) => <>{children}</>,
-  code: ({ node: _node, className, children, ...props }) => {
-    const text = String(children ?? "");
-    const tag = /language-([\w+-]+)/.exec(className ?? "")?.[1];
+  pre: ({children}) => <>{children}</>,
+  code: ({node: _node, className, children, ...props}) => {
+    const text = String(children ?? '');
+    const tag = /language-([\w+-]+)/.exec(className ?? '')?.[1];
+
     // Fenced blocks always end in a newline; inline code never contains one.
-    if (!tag && !text.includes("\n")) {
+    if (!tag && !text.includes('\n')) {
       const code = (
         <code
           className={cn(
-            "rounded-(--radius-xs) bg-surface-card px-[5px] py-px font-mono text-[0.86em] text-ink",
+            'rounded-(--radius-xs) bg-surface-card px-[5px] py-px font-mono text-[0.86em] text-ink',
             className,
           )}
           {...props}
@@ -59,42 +75,67 @@ const components: Components = {
           {children}
         </code>
       );
+
       // A file path the agent mentions can be opened, once it's found in the project.
       if (!looksLikePath(text)) return code;
+
       return (
-        <FileLink path={text} fallback={code} className="rounded-(--radius-xs) hover:[&>code]:bg-surface-strong">
+        <FileLink
+          path={text}
+          fallback={code}
+          className="rounded-(--radius-xs) hover:[&>code]:bg-surface-strong"
+        >
           {code}
         </FileLink>
       );
     }
-    return <CodeBlock className={BLOCK} code={text.replace(/\n$/, "")} language={languageFor(tag)} />;
+
+    return (
+      <CodeBlock
+        className={BLOCK}
+        code={text.replace(/\n$/, '')}
+        language={languageFor(tag)}
+      />
+    );
   },
-  p: styled("p", BLOCK),
+  p: styled('p', BLOCK),
   // Tailwind's preflight strips list markers, so they're set here; task lists keep their checkboxes instead.
-  ul: styled("ul", cn(LIST, "list-disc [li>&]:list-[circle] [&.contains-task-list]:list-none")),
-  ol: styled("ol", cn(LIST, "list-decimal")),
-  li: styled("li", "my-[3px] marker:text-muted-ink"),
-  blockquote: styled("blockquote", cn(BLOCK, "border-l-3 border-hairline pl-3 text-body")),
-  hr: styled("hr", "my-4 border-t border-hairline"),
+  ul: styled(
+    'ul',
+    cn(LIST, 'list-disc [li>&]:list-[circle] [&.contains-task-list]:list-none'),
+  ),
+  ol: styled('ol', cn(LIST, 'list-decimal')),
+  li: styled('li', 'my-[3px] marker:text-muted-ink'),
+  blockquote: styled(
+    'blockquote',
+    cn(BLOCK, 'border-l-3 border-hairline pl-3 text-body'),
+  ),
+  hr: styled('hr', 'my-4 border-t border-hairline'),
   // type-h3 sorts after text-[…] utilities, so the larger sizes go through its size variable.
-  h1: styled("h1", cn(HEADING, "[--text-h3-size:19px]")),
-  h2: styled("h2", cn(HEADING, "[--text-h3-size:17px]")),
-  h3: styled("h3", HEADING),
-  h4: styled("h4", HEADING),
-  strong: styled("strong", "font-semibold text-ink"),
-  table: ({ node: _node, className, ...props }) => (
-    <div className={cn(BLOCK, "overflow-x-auto")}>
-      <table className={cn("border-collapse text-[13.5px]", className)} {...props} />
+  h1: styled('h1', cn(HEADING, '[--text-h3-size:19px]')),
+  h2: styled('h2', cn(HEADING, '[--text-h3-size:17px]')),
+  h3: styled('h3', HEADING),
+  h4: styled('h4', HEADING),
+  strong: styled('strong', 'font-semibold text-ink'),
+  table: ({node: _node, className, ...props}) => (
+    <div className={cn(BLOCK, 'overflow-x-auto')}>
+      <table
+        className={cn('border-collapse text-[13.5px]', className)}
+        {...props}
+      />
     </div>
   ),
-  th: styled("th", cn(CELL, "border-hairline font-semibold text-ink")),
-  td: styled("td", CELL),
+  th: styled('th', cn(CELL, 'border-hairline font-semibold text-ink')),
+  td: styled('td', CELL),
 };
 
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({text}: {text: string}) {
   return (
     <div className="[&>:first-child]:mt-0 [&>:last-child]:mb-0">
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkFileLinks]} components={components}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkFileLinks]}
+        components={components}
+      >
         {text}
       </ReactMarkdown>
     </div>

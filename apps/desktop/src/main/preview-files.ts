@@ -1,26 +1,40 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { copyFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {copyFile} from 'node:fs/promises';
+import {dirname, isAbsolute, join, relative} from 'node:path';
 
 /** Where threads build previews in a project folder; ignored by git through the .gitignore the app puts there. */
-export const PREVIEWS_DIR = join(".rokura", "previews");
+export const PREVIEWS_DIR = join('.rokura', 'previews');
 
 /** The folder one thread's previews are built in, inside a project folder. */
-export const threadPreviewRoot = (projectDir: string, threadId: string): string =>
-  join(projectDir, PREVIEWS_DIR, threadId);
+export const threadPreviewRoot = (
+  projectDir: string,
+  threadId: string,
+): string => join(projectDir, PREVIEWS_DIR, threadId);
 
 /** Keeps the previews folder out of git: its .gitignore ignores everything in it, itself included. */
 export function ensurePreviewsIgnored(projectDir: string): void {
-  const file = join(projectDir, PREVIEWS_DIR, ".gitignore");
+  const file = join(projectDir, PREVIEWS_DIR, '.gitignore');
   if (existsSync(file)) return;
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, "# Previews Rokura's agent builds: scratch files, never committed.\n*\n");
+  mkdirSync(dirname(file), {recursive: true});
+  writeFileSync(
+    file,
+    "# Previews Rokura's agent builds: scratch files, never committed.\n*\n",
+  );
 }
 
 /** Whether `child` is `parent` or inside it. Both should be absolute and symlink-resolved. */
 export function isInside(parent: string, child: string): boolean {
   const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
 /** The real path of something that may not exist yet, resolving as much of it as does. */
@@ -29,77 +43,102 @@ export function realish(p: string): string {
     return realpathSync(p);
   } catch {
     const parent = dirname(p);
+
     return parent === p ? p : join(realish(parent), p.slice(parent.length + 1));
   }
 }
 
-export const SNAPSHOT_LIMITS = { maxBytes: 50 * 1024 * 1024, maxFiles: 5000 };
+export const SNAPSHOT_LIMITS = {maxBytes: 50 * 1024 * 1024, maxFiles: 5000};
 
 /**
  * Copies a built preview to where it's kept with the thread, replacing an earlier copy. Symlinks are skipped, so a
  * preview can't pull in files from outside its folder; a folder too large to keep throws.
  */
-export async function snapshotFolder(src: string, dest: string, limits = SNAPSHOT_LIMITS): Promise<number> {
+export async function snapshotFolder(
+  src: string,
+  dest: string,
+  limits = SNAPSHOT_LIMITS,
+): Promise<number> {
   const files: string[] = [];
   let bytes = 0;
+
   const walk = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    for (const entry of readdirSync(dir, {withFileTypes: true})) {
       const path = join(dir, entry.name);
+
       if (entry.isDirectory()) walk(path);
       else if (entry.isFile()) {
         bytes += lstatSync(path).size;
         files.push(relative(src, path));
+
         if (files.length > limits.maxFiles) {
-          throw new Error(`The preview folder has more than ${limits.maxFiles} files; build only what the page needs.`);
+          throw new Error(
+            `The preview folder has more than ${limits.maxFiles} files; build only what the page needs.`,
+          );
         }
       }
     }
   };
+
   walk(src);
+
   if (bytes > limits.maxBytes) {
     const mb = (n: number) => `${Math.ceil(n / 1024 / 1024)} MB`;
-    throw new Error(`The preview folder is ${mb(bytes)}, over the ${mb(limits.maxBytes)} limit.`);
+    throw new Error(
+      `The preview folder is ${mb(bytes)}, over the ${mb(limits.maxBytes)} limit.`,
+    );
   }
-  rmSync(dest, { recursive: true, force: true });
+
+  rmSync(dest, {recursive: true, force: true});
+
   for (const file of files) {
-    mkdirSync(dirname(join(dest, file)), { recursive: true });
+    mkdirSync(dirname(join(dest, file)), {recursive: true});
     await copyFile(join(src, file), join(dest, file));
   }
+
   return files.length;
 }
 
 export const CONTENT_TYPES: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".htm": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".map": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".avif": "image/avif",
-  ".ico": "image/x-icon",
-  ".woff": "font/woff",
-  ".woff2": "font/woff2",
-  ".ttf": "font/ttf",
-  ".otf": "font/otf",
-  ".wasm": "application/wasm",
-  ".mp4": "video/mp4",
-  ".webm": "video/webm",
-  ".mp3": "audio/mpeg",
-  ".txt": "text/plain; charset=utf-8",
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.wasm': 'application/wasm',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
 /** Puts a script first in the page's head, before anything of the page's own runs. */
 export function injectScript(html: string, script: string): string {
   const tag = `<script>${script}</script>`;
   const head = /<head(\s[^>]*)?>/i.exec(html);
-  if (head) return html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length);
+  if (head)
+    return (
+      html.slice(0, head.index + head[0].length) +
+      tag +
+      html.slice(head.index + head[0].length)
+    );
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-  return doctype ? doctype[0] + tag + html.slice(doctype[0].length) : tag + html;
+
+  return doctype
+    ? doctype[0] + tag + html.slice(doctype[0].length)
+    : tag + html;
 }

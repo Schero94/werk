@@ -1,5 +1,6 @@
-import { createContext, useContext } from "react";
-import type { ArtifactAt, Artifacts } from "./model";
+import {createContext, useContext} from 'react';
+
+import type {ArtifactAt, Artifacts} from './model';
 
 /** How an artifact's error gets to the assistant: sent now, or queued behind the running turn. */
 export interface ArtifactFix {
@@ -27,7 +28,7 @@ export interface ArtifactsContextValue {
 
 export const ArtifactsContext = createContext<ArtifactsContextValue>({
   threadId: null,
-  artifacts: { byGroup: new Map(), groupOf: new Map() },
+  artifacts: {byGroup: new Map(), groupOf: new Map()},
   open: () => {},
 });
 

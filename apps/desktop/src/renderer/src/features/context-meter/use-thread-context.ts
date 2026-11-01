@@ -1,7 +1,8 @@
-import { isSteered } from "@rokura/protocol";
-import type { ContextMessage, ThreadContext } from "@shared/types";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { typedText } from "./context-model";
+import {isSteered} from '@rokura/protocol';
+import type {ContextMessage, ThreadContext} from '@shared/types';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+
+import {typedText} from './context-model';
 
 export interface Step {
   /** Index in `messages` of the assistant message this model call produced. */
@@ -21,9 +22,10 @@ export interface Turn {
 export function turnsOf(messages: ContextMessage[]): Turn[] {
   const turns: Turn[] = [];
   messages.forEach((m, i) => {
-    if (m.role === "user" && !isSteered(m)) turns.push({ user: i, steps: [] });
-    else if (m.role === "assistant") turns.at(-1)?.steps.push({ reply: i });
+    if (m.role === 'user' && !isSteered(m)) turns.push({user: i, steps: []});
+    else if (m.role === 'assistant') turns.at(-1)?.steps.push({reply: i});
   });
+
   return turns;
 }
 
@@ -46,7 +48,7 @@ export function useThreadContext(threadId: string | null) {
     if (!threadId) return;
     let live = true;
     window.rokura.getThreadContext(threadId).then(
-      (c) => {
+      c => {
         if (!live) return;
         setContext(c);
         const count = turnsOf(c.messages).length;
@@ -55,21 +57,28 @@ export function useThreadContext(threadId: string | null) {
       },
       (err: Error) => live && setError(err.message),
     );
+
     return () => {
       live = false;
     };
   }, [threadId]);
 
-  const turns = useMemo(() => (context ? turnsOf(context.messages) : []), [context]);
+  const turns = useMemo(
+    () => (context ? turnsOf(context.messages) : []),
+    [context],
+  );
+
   /** Selects the turn with `turnsAfter` turns after it, now or once the context has loaded. */
   const selectFromEnd = useCallback(
     (turnsAfter: number) => {
-      if (context) setSelected(clampTurn(turns.length - 1 - turnsAfter, turns.length));
+      if (context)
+        setSelected(clampTurn(turns.length - 1 - turnsAfter, turns.length));
       else focus.current = turnsAfter;
     },
     [context, turns],
   );
-  return { context, error, turns, selected, setSelected, selectFromEnd };
+
+  return {context, error, turns, selected, setSelected, selectFromEnd};
 }
 
 function clampTurn(index: number, count: number): number {

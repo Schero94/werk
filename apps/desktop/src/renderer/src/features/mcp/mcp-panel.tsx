@@ -1,64 +1,100 @@
-import type { McpRequest, McpScope, McpServerStatus, McpView } from "@rokura/protocol";
-import { CircleAlertIcon } from "lucide-react";
-import { useState } from "react";
-import { EmptyStateButton } from "@/components/empty-state";
-import { KeyIcon, PlusIcon, XIcon } from "@/components/icons";
-import { InfoHint } from "@/components/info-hint";
-import { ItemDetail, ItemIcon, ItemMain, ItemName, ItemRow, ItemText } from "@/components/item-row";
+import type {
+  McpRequest,
+  McpScope,
+  McpServerStatus,
+  McpView,
+} from '@rokura/protocol';
+import {CircleAlertIcon} from 'lucide-react';
+import {useState} from 'react';
+
+import {EmptyStateButton} from '@/components/empty-state';
+import {KeyIcon, PlusIcon, XIcon} from '@/components/icons';
+import {InfoHint} from '@/components/info-hint';
+import {
+  ItemDetail,
+  ItemIcon,
+  ItemMain,
+  ItemName,
+  ItemRow,
+  ItemText,
+} from '@/components/item-row';
 import {
   SettingsCard,
   SettingsCount,
   SettingsGroup,
   SettingsGroupHead,
   SettingsGroupTitle,
-} from "@/components/settings-group";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { ServerDialog, type ServerEntry } from "./server-dialog";
-import { ServerRow, serverRowActions } from "./server-row";
-import { useMcpView } from "./use-mcp-view";
+} from '@/components/settings-group';
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from '@/components/ui/alert';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+
+import {ServerDialog, type ServerEntry} from './server-dialog';
+import {ServerRow, serverRowActions} from './server-row';
+import {useMcpView} from './use-mcp-view';
 
 /** MCP servers for a project, or the global ones and secrets when `projectId` is null. */
-export function McpPanel({ projectId }: { projectId: string | null }) {
-  const { view, error, send, run } = useMcpView(projectId);
-  const [dialog, setDialog] = useState<{ scope: McpScope; server?: McpServerStatus } | null>(null);
-  const target = projectId ? { projectId } : {};
+export function McpPanel({projectId}: {projectId: string | null}) {
+  const {view, error, send, run} = useMcpView(projectId);
+  const [dialog, setDialog] = useState<{
+    scope: McpScope;
+    server?: McpServerStatus;
+  } | null>(null);
+
+  const target = projectId ? {projectId} : {};
 
   if (!view) return null;
 
-  const save = async (scope: McpScope, entries: ServerEntry[], previous?: string) => {
-    for (const { name, config } of entries) await send({ type: "mcp.save", scope, ...target, name, config });
-    if (previous && !entries.some((e) => e.name === previous)) {
-      await send({ type: "mcp.remove", scope, ...target, name: previous });
+  const save = async (
+    scope: McpScope,
+    entries: ServerEntry[],
+    previous?: string,
+  ) => {
+    for (const {name, config} of entries)
+      await send({type: 'mcp.save', scope, ...target, name, config});
+
+    if (previous && !entries.some(e => e.name === previous)) {
+      await send({type: 'mcp.remove', scope, ...target, name: previous});
     }
   };
 
   const rowActions = (s: McpServerStatus) =>
-    serverRowActions(s, projectId, run, (server) => setDialog({ scope: server.scope, server }));
+    serverRowActions(s, projectId, run, server =>
+      setDialog({scope: server.scope, server}),
+    );
 
-  const projectServers = view.servers.filter((s) => s.scope === "project");
-  const globalServers = view.servers.filter((s) => s.scope === "global");
+  const projectServers = view.servers.filter(s => s.scope === 'project');
+  const globalServers = view.servers.filter(s => s.scope === 'global');
   const mine = projectId ? projectServers : globalServers;
-  const addHere = () => setDialog({ scope: projectId ? "project" : "global" });
+  const addHere = () => setDialog({scope: projectId ? 'project' : 'global'});
 
   return (
     <>
       {projectId && view.untrustedFiles.length > 0 && (
         <Alert>
           <CircleAlertIcon />
-          <AlertTitle>This project's MCP servers are waiting for you</AlertTitle>
+          <AlertTitle>
+            This project's MCP servers are waiting for you
+          </AlertTitle>
           <AlertDescription>
-            {view.untrustedFiles.join(", ")} starts{" "}
+            {view.untrustedFiles.join(', ')} starts{' '}
             {projectServers
-              .filter((s) => s.state === "untrusted")
-              .map((s) => s.name)
-              .join(", ")}{" "}
-            on this computer. Review the servers below, then trust the file to start them. Changes to it need trusting
-            again.
+              .filter(s => s.state === 'untrusted')
+              .map(s => s.name)
+              .join(', ')}{' '}
+            on this computer. Review the servers below, then trust the file to
+            start them. Changes to it need trusting again.
           </AlertDescription>
           <AlertAction>
-            <Button size="sm" onClick={() => void run({ type: "mcp.trust", projectId })}>
+            <Button
+              size="sm"
+              onClick={() => void run({type: 'mcp.trust', projectId})}
+            >
               Trust and start
             </Button>
           </AlertAction>
@@ -67,7 +103,9 @@ export function McpPanel({ projectId }: { projectId: string | null }) {
 
       <SettingsGroup>
         <SettingsGroupHead>
-          <SettingsGroupTitle>{projectId ? "MCP servers" : "Servers"}</SettingsGroupTitle>
+          <SettingsGroupTitle>
+            {projectId ? 'MCP servers' : 'Servers'}
+          </SettingsGroupTitle>
           <SettingsCount>{mine.length}</SettingsCount>
           <InfoHint>
             {projectId
@@ -88,12 +126,14 @@ export function McpPanel({ projectId }: { projectId: string | null }) {
               detail={
                 projectId
                   ? "Give this project's threads tools from GitHub, a database, your docs, and more."
-                  : "Give every project tools from GitHub, Linear, a browser, and more."
+                  : 'Give every project tools from GitHub, Linear, a browser, and more.'
               }
               onClick={addHere}
             />
           ) : (
-            mine.map((s) => <ServerRow key={s.name} server={s} actions={rowActions(s)} />)
+            mine.map(s => (
+              <ServerRow key={s.name} server={s} actions={rowActions(s)} />
+            ))
           )}
         </SettingsCard>
       </SettingsGroup>
@@ -103,10 +143,13 @@ export function McpPanel({ projectId }: { projectId: string | null }) {
           <SettingsGroupHead>
             <SettingsGroupTitle>From settings</SettingsGroupTitle>
             <SettingsCount>{globalServers.length}</SettingsCount>
-            <InfoHint>Servers every project gets. Turning one off here only affects this project.</InfoHint>
+            <InfoHint>
+              Servers every project gets. Turning one off here only affects this
+              project.
+            </InfoHint>
           </SettingsGroupHead>
           <SettingsCard>
-            {globalServers.map((s) => (
+            {globalServers.map(s => (
               <ServerRow key={s.name} server={s} actions={rowActions(s)} />
             ))}
           </SettingsCard>
@@ -115,43 +158,60 @@ export function McpPanel({ projectId }: { projectId: string | null }) {
 
       {!projectId && <Secrets view={view} run={run} />}
 
-      {[...view.problems.map((p) => `${p.file}: ${p.error}`), ...(error ? [error] : [])].map((message) => (
+      {[
+        ...view.problems.map(p => `${p.file}: ${p.error}`),
+        ...(error ? [error] : []),
+      ].map(message => (
         <Alert key={message} variant="destructive">
           <CircleAlertIcon />
-          <AlertDescription className="whitespace-pre-wrap">{message}</AlertDescription>
+          <AlertDescription className="whitespace-pre-wrap">
+            {message}
+          </AlertDescription>
         </Alert>
       ))}
 
       {dialog && (
         <ServerDialog
           server={dialog.server}
-          where={dialog.scope === "global" ? "in every project" : "in this project"}
+          where={
+            dialog.scope === 'global' ? 'in every project' : 'in this project'
+          }
           onClose={() => setDialog(null)}
-          onSave={(entries) => save(dialog.scope, entries, dialog.server?.name)}
-          secrets={{ saved: view.secrets, canSave: view.canSaveSecrets }}
-          taken={view.servers.filter((s) => s.scope === dialog.scope).map((s) => s.name)}
+          onSave={entries => save(dialog.scope, entries, dialog.server?.name)}
+          secrets={{saved: view.secrets, canSave: view.canSaveSecrets}}
+          taken={view.servers
+            .filter(s => s.scope === dialog.scope)
+            .map(s => s.name)}
         />
       )}
     </>
   );
 }
 
-function Secrets({ view, run }: { view: McpView; run: (req: McpRequest) => Promise<boolean> }) {
-  const [name, setName] = useState("");
-  const [value, setValue] = useState("");
+function Secrets({
+  view,
+  run,
+}: {
+  view: McpView;
+  run: (req: McpRequest) => Promise<boolean>;
+}) {
+  const [name, setName] = useState('');
+  const [value, setValue] = useState('');
   if (!view.canSaveSecrets) return null;
+
   return (
     <SettingsGroup>
       <SettingsGroupHead>
         <SettingsGroupTitle>Secrets</SettingsGroupTitle>
         <SettingsCount>{view.secrets.length}</SettingsCount>
         <InfoHint>
-          Tokens for server configs: write {"${NAME}"} in a command, environment value or header. Encrypted with your OS
-          keychain; environment variables of the same name work too.
+          Tokens for server configs: write {'${NAME}'} in a command, environment
+          value or header. Encrypted with your OS keychain; environment
+          variables of the same name work too.
         </InfoHint>
       </SettingsGroupHead>
       <SettingsCard>
-        {view.secrets.map((secret) => (
+        {view.secrets.map(secret => (
           <ItemRow key={secret}>
             <ItemMain>
               <ItemIcon>
@@ -167,7 +227,7 @@ function Secrets({ view, run }: { view: McpView; run: (req: McpRequest) => Promi
                 title={`Delete ${secret}`}
                 onClick={() =>
                   confirm(`Delete the secret ${secret}?`) &&
-                  void run({ type: "mcp.setSecret", name: secret, value: null })
+                  void run({type: 'mcp.setSecret', name: secret, value: null})
                 }
               >
                 <XIcon size={13} />
@@ -178,18 +238,20 @@ function Secrets({ view, run }: { view: McpView; run: (req: McpRequest) => Promi
         <ItemRow>
           <form
             className="flex items-center gap-2"
-            onSubmit={(e) => {
+            onSubmit={e => {
               e.preventDefault();
-              void run({ type: "mcp.setSecret", name: name.trim(), value }).then((saved) => {
-                if (!saved) return;
-                setName("");
-                setValue("");
-              });
+              void run({type: 'mcp.setSecret', name: name.trim(), value}).then(
+                saved => {
+                  if (!saved) return;
+                  setName('');
+                  setValue('');
+                },
+              );
             }}
           >
             <Input
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={e => setName(e.target.value)}
               placeholder="GITHUB_TOKEN"
               aria-label="Secret name"
               className="font-mono"
@@ -198,7 +260,7 @@ function Secrets({ view, run }: { view: McpView; run: (req: McpRequest) => Promi
             <Input
               type="password"
               value={value}
-              onChange={(e) => setValue(e.target.value)}
+              onChange={e => setValue(e.target.value)}
               placeholder="Value"
               aria-label="Secret value"
               autoComplete="off"

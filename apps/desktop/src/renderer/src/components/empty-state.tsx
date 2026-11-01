@@ -1,6 +1,7 @@
-import type { ComponentProps, ReactNode } from "react";
-import { Mascot } from "@/components/mascot";
-import { cn } from "@/lib/utils";
+import type {ComponentProps, ReactNode} from 'react';
+
+import {Mascot} from '@/components/mascot';
+import {cn} from '@/lib/utils';
 
 interface EmptyStateText {
   title: ReactNode;
@@ -12,9 +13,9 @@ interface EmptyStateParts extends EmptyStateText {
 }
 
 const emptyStateClass =
-  "flex w-full items-center gap-3 p-4 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out)";
+  'flex w-full items-center gap-3 p-4 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out)';
 
-function EmptyStateText({ title, detail }: EmptyStateText) {
+function EmptyStateText({title, detail}: EmptyStateText) {
   return (
     <span className="flex flex-col gap-0.5">
       <span className="type-small font-semibold text-ink">{title}</span>
@@ -24,7 +25,12 @@ function EmptyStateText({ title, detail }: EmptyStateText) {
 }
 
 /** The placeholder row of an empty SettingsCard: a sleepy mascot, a title and a detail line. */
-function EmptyState({ title, detail, className, ...props }: EmptyStateText & Omit<ComponentProps<"div">, "title">) {
+function EmptyState({
+  title,
+  detail,
+  className,
+  ...props
+}: EmptyStateText & Omit<ComponentProps<'div'>, 'title'>) {
   return (
     <div className={cn(emptyStateClass, className)} {...props}>
       <span className="inline-flex size-9 shrink-0 items-center justify-center">
@@ -41,11 +47,19 @@ function EmptyStateButton({
   title,
   detail,
   className,
-  type = "button",
+  type = 'button',
   ...props
-}: EmptyStateParts & Omit<ComponentProps<"button">, "title">) {
+}: EmptyStateParts & Omit<ComponentProps<'button'>, 'title'>) {
   return (
-    <button type={type} className={cn(emptyStateClass, "cursor-pointer hover:bg-surface", className)} {...props}>
+    <button
+      type={type}
+      className={cn(
+        emptyStateClass,
+        'cursor-pointer hover:bg-surface',
+        className,
+      )}
+      {...props}
+    >
       <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-dashed border-muted-soft text-ink">
         {icon}
       </span>
@@ -54,4 +68,4 @@ function EmptyStateButton({
   );
 }
 
-export { EmptyState, EmptyStateButton };
+export {EmptyState, EmptyStateButton};

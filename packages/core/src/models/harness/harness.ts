@@ -1,9 +1,10 @@
-import type { ModelMessage, SystemModelMessage, ToolSet } from "ai";
-import type { ModelConfig, ProviderOptions } from "../model-config.ts";
+import type {ModelMessage, SystemModelMessage, ToolSet} from 'ai';
+
+import type {ModelConfig, ProviderOptions} from '../model-config.ts';
 
 /** Which models a harness layer applies to. Every field given must match; an empty rule matches every model. */
 export interface ModelHarnessMatch {
-  adapter?: ModelConfig["adapter"];
+  adapter?: ModelConfig['adapter'];
   providerId?: string;
   /** Tested against the model id sent to the provider, e.g. /^claude-/. */
   model?: RegExp;
@@ -65,11 +66,17 @@ export interface ModelHarnessLayer {
   name: string;
   match: ModelHarnessMatch;
   /** Request options fixed for the model's config, e.g. reasoning effort. Computed once when the model resolves. */
-  providerOptions?: (config: ModelConfig, prev: ProviderOptions) => ProviderOptions;
+  providerOptions?: (
+    config: ModelConfig,
+    prev: ProviderOptions,
+  ) => ProviderOptions;
   /** The system prompt. */
   system?: (prompt: string, call: CallInfo) => string;
   /** The system prompt as the message it's sent in, e.g. to give it a cache point of its own. */
-  systemMessage?: (message: SystemModelMessage, call: CallInfo) => SystemModelMessage;
+  systemMessage?: (
+    message: SystemModelMessage,
+    call: CallInfo,
+  ) => SystemModelMessage;
   /** The tool definitions; rename by changing keys and recording the new name in `names`. */
   tools?: (tools: ModelTools, call: CallInfo) => ModelTools;
   /** The conversation sent on this call, e.g. to compact or to mark cache points. Must not mutate the history. */
@@ -86,7 +93,10 @@ export interface ModelHarness {
   layers: string[];
   providerOptions(config: ModelConfig): ProviderOptions;
   system(prompt: string, call: CallInfo): string;
-  systemMessage(message: SystemModelMessage, call: CallInfo): SystemModelMessage;
+  systemMessage(
+    message: SystemModelMessage,
+    call: CallInfo,
+  ): SystemModelMessage;
   tools(tools: ToolSet, call: CallInfo): ModelTools;
   messages(messages: ModelMessage[], call: CallInfo): ModelMessage[];
   request(options: ProviderOptions, call: CallInfo): ProviderOptions;
@@ -95,33 +105,43 @@ export interface ModelHarness {
 
 export function matches(
   rule: ModelHarnessMatch,
-  config: Pick<ModelConfig, "adapter" | "providerId" | "modelId">,
+  config: Pick<ModelConfig, 'adapter' | 'providerId' | 'modelId'>,
 ): boolean {
   if (rule.adapter && rule.adapter !== config.adapter) return false;
   if (rule.providerId && rule.providerId !== config.providerId) return false;
   if (rule.model && !rule.model.test(config.modelId)) return false;
+
   return true;
 }
 
 /** Folds layers into a harness, each hook running on the previous layer's output in order. */
-export function composeModelHarness(layers: readonly ModelHarnessLayer[]): ModelHarness {
+export function composeModelHarness(
+  layers: readonly ModelHarnessLayer[],
+): ModelHarness {
   const pipe =
-    <T>(key: "system" | "systemMessage" | "tools" | "messages" | "request") =>
+    <T>(key: 'system' | 'systemMessage' | 'tools' | 'messages' | 'request') =>
     (value: T, call: CallInfo): T =>
       layers.reduce((v, l) => {
         const hook = l[key] as ((v: T, c: CallInfo) => T) | undefined;
+
         return hook ? hook(v, call) : v;
       }, value);
-  const tools = pipe<ModelTools>("tools");
+
+  const tools = pipe<ModelTools>('tools');
+
   return {
-    layers: layers.map((l) => l.name),
-    providerOptions: (config) =>
-      layers.reduce((v, l) => (l.providerOptions ? l.providerOptions(config, v) : v), {} as ProviderOptions),
-    system: pipe("system"),
-    systemMessage: pipe("systemMessage"),
-    tools: (set, call) => tools({ tools: set, names: {} }, call),
-    messages: pipe("messages"),
-    request: pipe("request"),
-    memory: (policy, info) => layers.reduce((v, l) => (l.memory ? l.memory(v, info) : v), policy),
+    layers: layers.map(l => l.name),
+    providerOptions: config =>
+      layers.reduce(
+        (v, l) => (l.providerOptions ? l.providerOptions(config, v) : v),
+        {} as ProviderOptions,
+      ),
+    system: pipe('system'),
+    systemMessage: pipe('systemMessage'),
+    tools: (set, call) => tools({tools: set, names: {}}, call),
+    messages: pipe('messages'),
+    request: pipe('request'),
+    memory: (policy, info) =>
+      layers.reduce((v, l) => (l.memory ? l.memory(v, info) : v), policy),
   };
 }

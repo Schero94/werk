@@ -4,19 +4,20 @@ import {
   type McpCatalogQuery,
   type McpServerConfig,
   mcpSecretRefs,
-} from "@rokura/protocol";
-import { z } from "zod";
-import type { IconFinder } from "./icons.ts";
+} from '@rokura/protocol';
+import {z} from 'zod';
 
-type Curated = Omit<McpCatalogEntry, "source" | "icon"> & {
+import type {IconFinder} from './icons.ts';
+
+type Curated = Omit<McpCatalogEntry, 'source' | 'icon'> & {
   /** The vendor's site, where its logo is found. */
   site: string;
   /** More words people search for it by. */
   tags?: string[];
 };
 
-const oauth = { auth: "oauth" as const, secrets: [] };
-const none = { auth: "none" as const, secrets: [] };
+const oauth = {auth: 'oauth' as const, secrets: []};
+const none = {auth: 'none' as const, secrets: []};
 
 /**
  * Servers whose config was checked against the vendor's docs, and for OAuth ones that the endpoint
@@ -25,203 +26,220 @@ const none = { auth: "none" as const, secrets: [] };
  */
 export const CURATED: readonly Curated[] = [
   {
-    id: "github",
-    server: "github",
-    name: "GitHub",
-    description: "Repositories, issues, pull requests and Actions.",
-    homepage: "https://github.com/github/github-mcp-server",
-    site: "github.com",
-    tags: ["git", "code", "pull requests"],
+    id: 'github',
+    server: 'github',
+    name: 'GitHub',
+    description: 'Repositories, issues, pull requests and Actions.',
+    homepage: 'https://github.com/github/github-mcp-server',
+    site: 'github.com',
+    tags: ['git', 'code', 'pull requests'],
     // GitHub's OAuth needs an app registered per client, so other clients use a token.
     config: {
-      url: "https://api.githubcopilot.com/mcp/",
-      headers: { Authorization: "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}" },
+      url: 'https://api.githubcopilot.com/mcp/',
+      headers: {Authorization: 'Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}'},
     },
-    auth: "secret",
+    auth: 'secret',
     secrets: [
       {
-        name: "GITHUB_PERSONAL_ACCESS_TOKEN",
-        label: "GitHub personal access token",
-        help: "https://github.com/settings/personal-access-tokens/new",
+        name: 'GITHUB_PERSONAL_ACCESS_TOKEN',
+        label: 'GitHub personal access token',
+        help: 'https://github.com/settings/personal-access-tokens/new',
       },
     ],
   },
   {
-    id: "linear",
-    server: "linear",
-    name: "Linear",
-    description: "Issues, projects and comments in Linear.",
-    homepage: "https://linear.app/docs/mcp",
-    site: "linear.app",
-    tags: ["issues", "tickets", "project management"],
-    config: { url: "https://mcp.linear.app/mcp" },
+    id: 'linear',
+    server: 'linear',
+    name: 'Linear',
+    description: 'Issues, projects and comments in Linear.',
+    homepage: 'https://linear.app/docs/mcp',
+    site: 'linear.app',
+    tags: ['issues', 'tickets', 'project management'],
+    config: {url: 'https://mcp.linear.app/mcp'},
     ...oauth,
   },
   {
-    id: "notion",
-    server: "notion",
-    name: "Notion",
-    description: "Search, read and edit your Notion pages and databases.",
-    homepage: "https://developers.notion.com/docs/mcp",
-    site: "notion.com",
-    tags: ["docs", "wiki", "notes"],
-    config: { url: "https://mcp.notion.com/mcp" },
+    id: 'notion',
+    server: 'notion',
+    name: 'Notion',
+    description: 'Search, read and edit your Notion pages and databases.',
+    homepage: 'https://developers.notion.com/docs/mcp',
+    site: 'notion.com',
+    tags: ['docs', 'wiki', 'notes'],
+    config: {url: 'https://mcp.notion.com/mcp'},
     ...oauth,
   },
   {
-    id: "sentry",
-    server: "sentry",
-    name: "Sentry",
-    description: "Errors, issues and performance data from Sentry.",
-    homepage: "https://docs.sentry.io/product/sentry-mcp/",
-    site: "sentry.io",
-    tags: ["errors", "monitoring", "crashes"],
-    config: { url: "https://mcp.sentry.dev/mcp" },
+    id: 'sentry',
+    server: 'sentry',
+    name: 'Sentry',
+    description: 'Errors, issues and performance data from Sentry.',
+    homepage: 'https://docs.sentry.io/product/sentry-mcp/',
+    site: 'sentry.io',
+    tags: ['errors', 'monitoring', 'crashes'],
+    config: {url: 'https://mcp.sentry.dev/mcp'},
     ...oauth,
   },
   {
-    id: "atlassian",
-    server: "atlassian",
-    name: "Atlassian",
-    description: "Jira issues and Confluence pages.",
-    homepage: "https://github.com/atlassian/atlassian-mcp-server",
-    site: "atlassian.com",
-    tags: ["jira", "confluence", "issues", "wiki"],
-    config: { url: "https://mcp.atlassian.com/v1/mcp" },
+    id: 'atlassian',
+    server: 'atlassian',
+    name: 'Atlassian',
+    description: 'Jira issues and Confluence pages.',
+    homepage: 'https://github.com/atlassian/atlassian-mcp-server',
+    site: 'atlassian.com',
+    tags: ['jira', 'confluence', 'issues', 'wiki'],
+    config: {url: 'https://mcp.atlassian.com/v1/mcp'},
     ...oauth,
   },
   {
-    id: "posthog",
-    server: "posthog",
-    name: "PostHog",
-    description: "Product analytics, feature flags and experiments.",
-    homepage: "https://posthog.com/docs/model-context-protocol",
-    site: "posthog.com",
-    tags: ["analytics", "feature flags"],
-    config: { url: "https://mcp.posthog.com/mcp" },
+    id: 'posthog',
+    server: 'posthog',
+    name: 'PostHog',
+    description: 'Product analytics, feature flags and experiments.',
+    homepage: 'https://posthog.com/docs/model-context-protocol',
+    site: 'posthog.com',
+    tags: ['analytics', 'feature flags'],
+    config: {url: 'https://mcp.posthog.com/mcp'},
     ...oauth,
   },
   {
-    id: "stripe",
-    server: "stripe",
-    name: "Stripe",
+    id: 'stripe',
+    server: 'stripe',
+    name: 'Stripe',
     description: "Customers, payments, subscriptions and Stripe's docs.",
-    homepage: "https://docs.stripe.com/mcp",
-    site: "stripe.com",
-    tags: ["payments", "billing"],
-    config: { url: "https://mcp.stripe.com" },
+    homepage: 'https://docs.stripe.com/mcp',
+    site: 'stripe.com',
+    tags: ['payments', 'billing'],
+    config: {url: 'https://mcp.stripe.com'},
     ...oauth,
   },
   {
-    id: "supabase",
-    server: "supabase",
-    name: "Supabase",
-    description: "Supabase projects: database, tables, migrations and logs.",
-    homepage: "https://supabase.com/docs/guides/getting-started/mcp",
-    site: "supabase.com",
-    tags: ["database", "postgres", "sql"],
-    config: { url: "https://mcp.supabase.com/mcp" },
+    id: 'supabase',
+    server: 'supabase',
+    name: 'Supabase',
+    description: 'Supabase projects: database, tables, migrations and logs.',
+    homepage: 'https://supabase.com/docs/guides/getting-started/mcp',
+    site: 'supabase.com',
+    tags: ['database', 'postgres', 'sql'],
+    config: {url: 'https://mcp.supabase.com/mcp'},
     ...oauth,
   },
   {
-    id: "neon",
-    server: "neon",
-    name: "Neon",
-    description: "Neon Postgres projects, branches and queries.",
-    homepage: "https://neon.com/docs/ai/neon-mcp-server",
-    site: "neon.com",
-    tags: ["database", "postgres", "sql"],
-    config: { url: "https://mcp.neon.tech/mcp" },
+    id: 'neon',
+    server: 'neon',
+    name: 'Neon',
+    description: 'Neon Postgres projects, branches and queries.',
+    homepage: 'https://neon.com/docs/ai/neon-mcp-server',
+    site: 'neon.com',
+    tags: ['database', 'postgres', 'sql'],
+    config: {url: 'https://mcp.neon.tech/mcp'},
     ...oauth,
   },
   {
-    id: "cloudflare",
-    server: "cloudflare",
-    name: "Cloudflare",
-    description: "Your Cloudflare account through its API: Workers, DNS, storage and more.",
-    homepage: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/",
-    site: "cloudflare.com",
-    tags: ["workers", "dns", "hosting"],
-    config: { url: "https://mcp.cloudflare.com/mcp" },
+    id: 'cloudflare',
+    server: 'cloudflare',
+    name: 'Cloudflare',
+    description:
+      'Your Cloudflare account through its API: Workers, DNS, storage and more.',
+    homepage:
+      'https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/',
+    site: 'cloudflare.com',
+    tags: ['workers', 'dns', 'hosting'],
+    config: {url: 'https://mcp.cloudflare.com/mcp'},
     ...oauth,
   },
   {
-    id: "langsmith",
-    server: "langsmith",
-    name: "LangSmith",
-    description: "Traces, runs, prompts, datasets and experiments from LangSmith.",
-    homepage: "https://docs.langchain.com/langsmith/langsmith-mcp-server",
-    site: "langchain.com",
-    tags: ["langchain", "tracing", "llm", "observability"],
-    config: { url: "https://api.smith.langchain.com/mcp" },
+    id: 'langsmith',
+    server: 'langsmith',
+    name: 'LangSmith',
+    description:
+      'Traces, runs, prompts, datasets and experiments from LangSmith.',
+    homepage: 'https://docs.langchain.com/langsmith/langsmith-mcp-server',
+    site: 'langchain.com',
+    tags: ['langchain', 'tracing', 'llm', 'observability'],
+    config: {url: 'https://api.smith.langchain.com/mcp'},
     ...oauth,
   },
   {
-    id: "context7",
-    server: "context7",
-    name: "Context7",
-    description: "Up-to-date docs and code examples for libraries and frameworks.",
-    homepage: "https://github.com/upstash/context7",
-    site: "context7.com",
-    tags: ["docs", "documentation", "libraries"],
-    config: { url: "https://mcp.context7.com/mcp" },
+    id: 'context7',
+    server: 'context7',
+    name: 'Context7',
+    description:
+      'Up-to-date docs and code examples for libraries and frameworks.',
+    homepage: 'https://github.com/upstash/context7',
+    site: 'context7.com',
+    tags: ['docs', 'documentation', 'libraries'],
+    config: {url: 'https://mcp.context7.com/mcp'},
     ...none,
   },
   {
-    id: "deepwiki",
-    server: "deepwiki",
-    name: "DeepWiki",
-    description: "Ask questions about any public GitHub repository.",
-    homepage: "https://docs.devin.ai/work-with-devin/deepwiki-mcp",
-    site: "deepwiki.com",
-    tags: ["docs", "github", "repositories"],
-    config: { url: "https://mcp.deepwiki.com/mcp" },
+    id: 'deepwiki',
+    server: 'deepwiki',
+    name: 'DeepWiki',
+    description: 'Ask questions about any public GitHub repository.',
+    homepage: 'https://docs.devin.ai/work-with-devin/deepwiki-mcp',
+    site: 'deepwiki.com',
+    tags: ['docs', 'github', 'repositories'],
+    config: {url: 'https://mcp.deepwiki.com/mcp'},
     ...none,
   },
   {
-    id: "playwright",
-    server: "playwright",
-    name: "Playwright",
-    description: "Drives a browser on this computer to open pages, click, fill forms and test.",
-    homepage: "https://github.com/microsoft/playwright-mcp",
-    site: "playwright.dev",
-    tags: ["browser", "testing", "web"],
-    config: { command: "npx", args: ["-y", "@playwright/mcp@latest"] },
+    id: 'playwright',
+    server: 'playwright',
+    name: 'Playwright',
+    description:
+      'Drives a browser on this computer to open pages, click, fill forms and test.',
+    homepage: 'https://github.com/microsoft/playwright-mcp',
+    site: 'playwright.dev',
+    tags: ['browser', 'testing', 'web'],
+    config: {command: 'npx', args: ['-y', '@playwright/mcp@latest']},
     ...none,
   },
   {
-    id: "chrome-devtools",
-    server: "chrome-devtools",
-    name: "Chrome DevTools",
-    description: "Debugs pages in Chrome on this computer: console, network and performance.",
-    homepage: "https://github.com/ChromeDevTools/chrome-devtools-mcp",
-    site: "developer.chrome.com",
-    tags: ["browser", "debugging", "performance", "web"],
-    config: { command: "npx", args: ["-y", "chrome-devtools-mcp@latest"] },
+    id: 'chrome-devtools',
+    server: 'chrome-devtools',
+    name: 'Chrome DevTools',
+    description:
+      'Debugs pages in Chrome on this computer: console, network and performance.',
+    homepage: 'https://github.com/ChromeDevTools/chrome-devtools-mcp',
+    site: 'developer.chrome.com',
+    tags: ['browser', 'debugging', 'performance', 'web'],
+    config: {command: 'npx', args: ['-y', 'chrome-devtools-mcp@latest']},
     ...none,
   },
 ];
 
 /** Curated entries matching every word of `query`, best first; all of them for an empty query. */
-export function searchCurated(query = ""): Curated[] {
+export function searchCurated(query = ''): Curated[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [...CURATED];
-  const scored = CURATED.flatMap((e) => {
+  const scored = CURATED.flatMap(e => {
     const names = [e.id, e.name.toLowerCase()];
     const tags = e.tags ?? [];
     let score = 0;
+
     for (const w of words) {
-      if (names.some((n) => n.startsWith(w))) score += 3;
-      else if (names.some((n) => n.includes(w)) || tags.some((t) => t.startsWith(w))) score += 2;
-      else if (e.description.toLowerCase().includes(w) || tags.some((t) => t.includes(w))) score += 1;
+      if (names.some(n => n.startsWith(w))) score += 3;
+      else if (
+        names.some(n => n.includes(w)) ||
+        tags.some(t => t.startsWith(w))
+      )
+        score += 2;
+      else if (
+        e.description.toLowerCase().includes(w) ||
+        tags.some(t => t.includes(w))
+      )
+        score += 1;
       else return [];
     }
-    return [{ e, score }];
+
+    return [{e, score}];
   });
-  return scored.sort((a, b) => b.score - a.score).map((s) => s.e);
+
+  return scored.sort((a, b) => b.score - a.score).map(s => s.e);
 }
 
-const REGISTRY_URL = "https://registry.modelcontextprotocol.io";
+const REGISTRY_URL = 'https://registry.modelcontextprotocol.io';
 
 export interface McpRegistryOptions {
   url?: string;
@@ -242,17 +260,21 @@ export class McpRegistry {
   }
 
   async search(query: string): Promise<McpCatalogEntry[]> {
-    const url = new URL("/v0/servers", this.url);
-    url.searchParams.set("search", query);
-    url.searchParams.set("version", "latest");
-    url.searchParams.set("limit", "30");
+    const url = new URL('/v0/servers', this.url);
+    url.searchParams.set('search', query);
+    url.searchParams.set('version', 'latest');
+    url.searchParams.set('limit', '30');
     const res = await this.fetch(url, {
-      headers: { accept: "application/json" },
+      headers: {accept: 'application/json'},
       signal: AbortSignal.timeout(this.timeoutMs),
     });
+
     if (!res.ok) throw new Error(`The MCP registry answered ${res.status}.`);
-    const body = (await res.json()) as { servers?: unknown };
-    return Array.isArray(body.servers) ? body.servers.flatMap((s) => registryEntry(s) ?? []) : [];
+    const body = (await res.json()) as {servers?: unknown};
+
+    return Array.isArray(body.servers)
+      ? body.servers.flatMap(s => registryEntry(s) ?? [])
+      : [];
   }
 }
 
@@ -264,6 +286,7 @@ const RegistryInput = z.looseObject({
   isRequired: z.boolean().optional(),
   isSecret: z.boolean().optional(),
 });
+
 type RegistryInput = z.infer<typeof RegistryInput>;
 
 const RegistryServer = z.looseObject({
@@ -271,9 +294,15 @@ const RegistryServer = z.looseObject({
   title: z.string().optional(),
   description: z.string().optional(),
   websiteUrl: z.string().optional(),
-  repository: z.looseObject({ url: z.string().optional() }).optional(),
+  repository: z.looseObject({url: z.string().optional()}).optional(),
   remotes: z
-    .array(z.looseObject({ type: z.string(), url: z.string(), headers: z.array(RegistryInput).optional() }))
+    .array(
+      z.looseObject({
+        type: z.string(),
+        url: z.string(),
+        headers: z.array(RegistryInput).optional(),
+      }),
+    )
     .optional(),
   packages: z
     .array(
@@ -281,19 +310,22 @@ const RegistryServer = z.looseObject({
         registryType: z.string(),
         identifier: z.string(),
         version: z.string().optional(),
-        transport: z.looseObject({ type: z.string() }).optional(),
+        transport: z.looseObject({type: z.string()}).optional(),
         environmentVariables: z.array(RegistryInput).optional(),
       }),
     )
     .optional(),
 });
+
 type RegistryServer = z.infer<typeof RegistryServer>;
 
 const RegistryItem = z.looseObject({
   server: RegistryServer,
   _meta: z
     .looseObject({
-      "io.modelcontextprotocol.registry/official": z.looseObject({ status: z.string().optional() }).optional(),
+      'io.modelcontextprotocol.registry/official': z
+        .looseObject({status: z.string().optional()})
+        .optional(),
     })
     .optional(),
 });
@@ -306,52 +338,68 @@ const RegistryItem = z.looseObject({
 export function registryEntry(item: unknown): McpCatalogEntry | undefined {
   const parsed = RegistryItem.safeParse(item);
   if (!parsed.success) return undefined;
-  const status = parsed.data._meta?.["io.modelcontextprotocol.registry/official"]?.status;
-  if (status && status !== "active") return undefined;
+  const status =
+    parsed.data._meta?.['io.modelcontextprotocol.registry/official']?.status;
+
+  if (status && status !== 'active') return undefined;
   const s = parsed.data.server;
   const server = serverName(s.name);
   const labels = new Map<string, string>();
   const config = remoteConfig(s, server, labels) ?? packageConfig(s, labels);
   if (!config) return undefined;
-  const secrets = mcpSecretRefs(config).map((name) => ({ name, label: labels.get(name) ?? name }));
-  const homepage = [s.websiteUrl, s.repository?.url].find((u) => u && /^https?:\/\//.test(u));
+  const secrets = mcpSecretRefs(config).map(name => ({
+    name,
+    label: labels.get(name) ?? name,
+  }));
+
+  const homepage = [s.websiteUrl, s.repository?.url].find(
+    u => u && /^https?:\/\//.test(u),
+  );
+
   const entry = McpCatalogEntry.safeParse({
     id: `registry:${s.name}`,
     server,
     name: s.title?.trim() || server,
-    description: (s.description ?? "").split("\n")[0]!.trim().slice(0, 300),
-    ...(homepage ? { homepage } : {}),
-    source: "registry",
-    auth: secrets.length > 0 ? "secret" : "none",
+    description: (s.description ?? '').split('\n')[0]!.trim().slice(0, 300),
+    ...(homepage ? {homepage} : {}),
+    source: 'registry',
+    auth: secrets.length > 0 ? 'secret' : 'none',
     secrets,
     config,
   });
+
   return entry.success ? entry.data : undefined;
 }
 
 /** `io.github.acme/weather-mcp` → `weather-mcp`, as a valid server name. */
 function serverName(registryName: string): string {
-  const last = registryName.split("/").at(-1) ?? registryName;
+  const last = registryName.split('/').at(-1) ?? registryName;
+
   return (
     last
-      .replace(/[^A-Za-z0-9_-]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 40) || "server"
+      .replace(/[^A-Za-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'server'
   );
 }
 
 const envName = (s: string) =>
   s
     .toUpperCase()
-    .replace(/[^A-Z0-9_]+/g, "_")
-    .replace(/^(?=\d)/, "_")
+    .replace(/[^A-Z0-9_]+/g, '_')
+    .replace(/^(?=\d)/, '_')
     .slice(0, 100);
 
 /** A registry value with `{name}` placeholders, as a config value with `${NAME}` ones. */
-function placeholders(value: string, label: string, labels: Map<string, string>): string {
+function placeholders(
+  value: string,
+  label: string,
+  labels: Map<string, string>,
+): string {
   return value.replace(/(?<!\$)\{([^{}\s]+)\}/g, (_, name: string) => {
     const env = envName(name);
     if (!labels.has(env)) labels.set(env, label);
+
     return `\${${env}}`;
   });
 }
@@ -363,72 +411,122 @@ function inputValue(
   labels: Map<string, string>,
   wrap = (v: string) => v,
 ): string | undefined {
-  const label = input.description?.split("\n")[0]?.trim().slice(0, 200) || input.name;
+  const label =
+    input.description?.split('\n')[0]?.trim().slice(0, 200) || input.name;
+
   if (input.value) return placeholders(input.value, label, labels);
   if (!input.isRequired && !input.isSecret) return undefined;
   if (input.default && !input.isSecret) return input.default;
   const name = secret();
   labels.set(name, label);
+
   return wrap(`\${${name}}`);
 }
 
-function remoteConfig(s: RegistryServer, server: string, labels: Map<string, string>): McpServerConfig | undefined {
-  const remotes = (s.remotes ?? []).filter((r) => /^https?:\/\//.test(r.url) && !r.url.includes("{"));
-  const remote = remotes.find((r) => r.type === "streamable-http") ?? remotes.find((r) => r.type === "sse");
+function remoteConfig(
+  s: RegistryServer,
+  server: string,
+  labels: Map<string, string>,
+): McpServerConfig | undefined {
+  const remotes = (s.remotes ?? []).filter(
+    r => /^https?:\/\//.test(r.url) && !r.url.includes('{'),
+  );
+
+  const remote =
+    remotes.find(r => r.type === 'streamable-http') ??
+    remotes.find(r => r.type === 'sse');
+
   if (!remote) return undefined;
   const headers: Record<string, string> = {};
+
   for (const h of remote.headers ?? []) {
     const auth = /^authorization$/i.test(h.name);
     const value = inputValue(
       h,
-      () => envName(`${server}_${auth ? "token" : h.name}`),
+      () => envName(`${server}_${auth ? 'token' : h.name}`),
       labels,
-      auth ? (v) => `Bearer ${v}` : undefined,
+      auth ? v => `Bearer ${v}` : undefined,
     );
+
     if (value !== undefined) headers[h.name] = value;
   }
-  return { url: remote.url, ...(Object.keys(headers).length > 0 ? { headers } : {}) };
+
+  return {
+    url: remote.url,
+    ...(Object.keys(headers).length > 0 ? {headers} : {}),
+  };
 }
 
-function packageConfig(s: RegistryServer, labels: Map<string, string>): McpServerConfig | undefined {
+function packageConfig(
+  s: RegistryServer,
+  labels: Map<string, string>,
+): McpServerConfig | undefined {
   for (const p of s.packages ?? []) {
-    if (p.transport && p.transport.type !== "stdio") continue;
+    if (p.transport && p.transport.type !== 'stdio') continue;
     const env: Record<string, string> = {};
+
     for (const v of p.environmentVariables ?? []) {
       const value = inputValue(v, () => envName(v.name), labels);
       if (value !== undefined) env[v.name] = value;
     }
-    const withEnv = Object.keys(env).length > 0 ? { env } : {};
+
+    const withEnv = Object.keys(env).length > 0 ? {env} : {};
     const id = p.identifier;
+
     switch (p.registryType) {
-      case "npm":
-        return { command: "npx", args: ["-y", p.version ? `${id}@${p.version}` : id], ...withEnv };
-      case "pypi":
-        return { command: "uvx", args: [p.version ? `${id}==${p.version}` : id], ...withEnv };
-      case "oci":
+      case 'npm':
         return {
-          command: "docker",
-          args: ["run", "-i", "--rm", ...Object.keys(env).flatMap((n) => ["-e", n]), id],
+          command: 'npx',
+          args: ['-y', p.version ? `${id}@${p.version}` : id],
+          ...withEnv,
+        };
+      case 'pypi':
+        return {
+          command: 'uvx',
+          args: [p.version ? `${id}==${p.version}` : id],
+          ...withEnv,
+        };
+      case 'oci':
+        return {
+          command: 'docker',
+          args: [
+            'run',
+            '-i',
+            '--rm',
+            ...Object.keys(env).flatMap(n => ['-e', n]),
+            id,
+          ],
           ...withEnv,
         };
     }
   }
+
   return undefined;
 }
 
 /** What makes two entries the same server: its address, or the package a command runs. */
 function sameServerKey(config: McpServerConfig): string | undefined {
-  if (config.url) return config.url.replace(/\/+$/, "").toLowerCase();
-  const pkg = config.command === "docker" ? config.args?.at(-1) : config.args?.find((a) => !a.startsWith("-"));
-  return pkg?.replace(/(?<=.)[@=]=?[^@/]*$/, "").toLowerCase();
+  if (config.url) return config.url.replace(/\/+$/, '').toLowerCase();
+  const pkg =
+    config.command === 'docker'
+      ? config.args?.at(-1)
+      : config.args?.find(a => !a.startsWith('-'));
+
+  return pkg?.replace(/(?<=.)[@=]=?[^@/]*$/, '').toLowerCase();
 }
 
-const CURATED_KEYS = new Set(CURATED.flatMap((e) => sameServerKey(e.config) ?? []));
+const CURATED_KEYS = new Set(
+  CURATED.flatMap(e => sameServerKey(e.config) ?? []),
+);
 
 /** Where to look for a registry entry's logo: its website or its server, not a code host's. */
 function registryIconUrl(e: McpCatalogEntry): string | undefined {
   if (e.config.url) return e.config.url;
-  return e.homepage && !/^https?:\/\/(www\.)?(github|gitlab)\.com\//.test(e.homepage) ? e.homepage : undefined;
+
+  return e.homepage &&
+    !/^https?:\/\/(www\.)?(github|gitlab)\.com\//.test(e.homepage)
+    ? e.homepage
+    : undefined;
 }
 
 const CACHE_MS = 10 * 60_000;
@@ -436,11 +534,16 @@ const FAILED_CACHE_MS = 60_000;
 const MAX_SEARCHES = 100;
 const MAX_REGISTRY_RESULTS = 10;
 
-type Search = { at: number; entries?: McpCatalogEntry[]; failed?: boolean; pending?: Promise<void> };
+interface Search {
+  at: number;
+  entries?: McpCatalogEntry[];
+  failed?: boolean;
+  pending?: Promise<void>;
+}
 
 export interface McpCatalogOptions {
   /** Searched as well as the curated list when given. */
-  registry?: Pick<McpRegistry, "search">;
+  registry?: Pick<McpRegistry, 'search'>;
   icons?: IconFinder;
   /** Registry results arrived; clients should fetch the catalog again. */
   onChange?: () => void;
@@ -460,60 +563,85 @@ export class McpCatalogSource {
   list(q: McpCatalogQuery = {}): McpCatalog {
     if (q.id) {
       const entry = this.entry(q.id);
-      return { entries: entry ? [entry] : [], registry: "off" };
+
+      return {entries: entry ? [entry] : [], registry: 'off'};
     }
-    const curated = searchCurated(q.query).map((e) => this.curated(e));
-    const query = q.query?.trim() ?? "";
-    if (!this.opts.registry || query.length < 2) return { entries: curated, registry: "off" };
+
+    const curated = searchCurated(q.query).map(e => this.curated(e));
+    const query = q.query?.trim() ?? '';
+    if (!this.opts.registry || query.length < 2)
+      return {entries: curated, registry: 'off'};
     const search = this.lookup(query);
     const found = (search.entries ?? [])
-      .filter((e) => !CURATED_KEYS.has(sameServerKey(e.config) ?? ""))
+      .filter(e => !CURATED_KEYS.has(sameServerKey(e.config) ?? ''))
       .slice(0, MAX_REGISTRY_RESULTS)
-      .map((e) => this.withIcon(e, registryIconUrl(e)));
+      .map(e => this.withIcon(e, registryIconUrl(e)));
+
     return {
       entries: [...curated, ...found],
-      registry: search.pending ? "searching" : search.failed ? "unavailable" : "done",
+      registry: search.pending
+        ? 'searching'
+        : search.failed
+          ? 'unavailable'
+          : 'done',
     };
   }
 
   /** Like `list`, but waits up to `timeoutMs` for the registry. */
   async search(query: string, timeoutMs: number): Promise<McpCatalog> {
     const trimmed = query.trim();
+
     if (this.opts.registry && trimmed.length >= 2) {
-      const { pending } = this.lookup(trimmed);
-      if (pending) await Promise.race([pending, new Promise((resolve) => setTimeout(resolve, timeoutMs).unref())]);
+      const {pending} = this.lookup(trimmed);
+      if (pending)
+        await Promise.race([
+          pending,
+          new Promise(resolve => setTimeout(resolve, timeoutMs).unref()),
+        ]);
     }
-    return this.list({ query: trimmed });
+
+    return this.list({query: trimmed});
   }
 
   /** A curated entry, or a registry entry from an earlier search. */
   entry(id: string): McpCatalogEntry | undefined {
-    const curated = CURATED.find((e) => e.id === id);
+    const curated = CURATED.find(e => e.id === id);
     if (curated) return this.curated(curated);
     const found = this.seen.get(id);
+
     return found && this.withIcon(found, registryIconUrl(found));
   }
 
-  private curated({ site, tags: _, ...e }: Curated): McpCatalogEntry {
-    return this.withIcon({ ...e, source: "curated" }, `https://${site}/`);
+  private curated({site, tags: _, ...e}: Curated): McpCatalogEntry {
+    return this.withIcon({...e, source: 'curated'}, `https://${site}/`);
   }
 
-  private withIcon(e: McpCatalogEntry, url: string | undefined): McpCatalogEntry {
+  private withIcon(
+    e: McpCatalogEntry,
+    url: string | undefined,
+  ): McpCatalogEntry {
     const icon = url ? this.opts.icons?.get(url) : undefined;
-    return icon ? { ...e, icon } : e;
+
+    return icon ? {...e, icon} : e;
   }
 
   private lookup(query: string): Search {
     const key = query.toLowerCase();
     const cached = this.searches.get(key);
-    if (cached && (cached.pending || Date.now() - cached.at < (cached.failed ? FAILED_CACHE_MS : CACHE_MS))) {
+
+    if (
+      cached &&
+      (cached.pending ||
+        Date.now() - cached.at < (cached.failed ? FAILED_CACHE_MS : CACHE_MS))
+    ) {
       return cached;
     }
-    const search: Search = { at: Date.now() };
+
+    const search: Search = {at: Date.now()};
     search.pending = this.opts
       .registry!.search(query)
       .then(
-        (entries) => {
+        entries => {
           search.entries = entries;
           for (const e of entries) this.seen.set(e.id, e);
         },
@@ -526,9 +654,12 @@ export class McpCatalogSource {
         search.at = Date.now();
         this.opts.onChange?.();
       });
+
     this.searches.delete(key);
     this.searches.set(key, search);
-    if (this.searches.size > MAX_SEARCHES) this.searches.delete(this.searches.keys().next().value!);
+    if (this.searches.size > MAX_SEARCHES)
+      this.searches.delete(this.searches.keys().next().value!);
+
     return search;
   }
 }

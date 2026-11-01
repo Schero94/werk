@@ -79,7 +79,11 @@ export interface Sandbox {
    * Runs a program directly, without a shell, for the harness's own read-only lookups (rg, git status). Rejects with an
    * error whose `code` is "ENOENT" when the program isn't installed; a non-zero exit is a result, not an error.
    */
-  run(file: string, args: readonly string[], opts: RunOptions): Promise<RunResult>;
+  run(
+    file: string,
+    args: readonly string[],
+    opts: RunOptions,
+  ): Promise<RunResult>;
   /** The entries of an absolute directory. */
   readDir(abs: string): Promise<DirEntry[]>;
   /** Size and modification time of an absolute path, or undefined when nothing is there. */
@@ -89,14 +93,14 @@ export interface Sandbox {
   readonly platform: Platform;
 }
 
-export type IsolationMode = "auto" | "seatbelt" | "none";
+export type IsolationMode = 'auto' | 'seatbelt' | 'none';
 
 export interface LocalSandboxOptions {
   /** A single folder. Ignored when `mounts` is given. */
   root?: string;
-  mounts?: { name: string; path: string }[];
+  mounts?: {name: string; path: string}[];
   isolation?: IsolationMode;
   /** `true` is `"full"`, `false` is `"off"`. `"git"` allows only SSH, HTTP(S) and git ports (and DNS). */
-  allowNetwork?: boolean | "off" | "git" | "full";
+  allowNetwork?: boolean | 'off' | 'git' | 'full';
   maxOutputBytes?: number;
 }

@@ -9,16 +9,24 @@ const HIDE_AFTER_MS = 900;
 export function showScrollbarsWhileScrolling(): void {
   const timers = new WeakMap<Element, number>();
   document.addEventListener(
-    "scroll",
-    (event) => {
-      const el = event.target instanceof Element ? event.target : document.documentElement;
+    'scroll',
+    event => {
+      const el =
+        event.target instanceof Element
+          ? event.target
+          : document.documentElement;
+
       window.clearTimeout(timers.get(el));
-      if (!el.hasAttribute("data-scrolling")) el.setAttribute("data-scrolling", "");
+      if (!el.hasAttribute('data-scrolling'))
+        el.setAttribute('data-scrolling', '');
       timers.set(
         el,
-        window.setTimeout(() => el.removeAttribute("data-scrolling"), HIDE_AFTER_MS),
+        window.setTimeout(
+          () => el.removeAttribute('data-scrolling'),
+          HIDE_AFTER_MS,
+        ),
       );
     },
-    { capture: true, passive: true },
+    {capture: true, passive: true},
   );
 }

@@ -1,10 +1,11 @@
-import type { ContextTool } from "@shared/types";
-import { type ReactNode, type SyntheticEvent, useState } from "react";
-import { CodePre } from "@/components/code-block";
-import { cn } from "@/lib/utils";
+import type {ContextTool} from '@shared/types';
+import {type ReactNode, type SyntheticEvent, useState} from 'react';
+
+import {CodePre} from '@/components/code-block';
+import {cn} from '@/lib/utils';
 
 export function json(value: unknown): string {
-  return JSON.stringify(value, null, 2) ?? "";
+  return JSON.stringify(value, null, 2) ?? '';
 }
 
 /** Rough token count from characters, the same ~4 chars per token the context meter assumes. */
@@ -15,6 +16,7 @@ export function tokens(chars: number): number {
 export function compact(n: number): string {
   if (n < 1000) return String(n);
   const k = n / 1000;
+
   return `${k >= 100 ? Math.round(k) : Math.round(k * 10) / 10}K`;
 }
 
@@ -27,9 +29,11 @@ export const approx = (chars: number) => `~${compact(tokens(chars))}`;
  */
 export function useOpened(initiallyOpen = false) {
   const [opened, setOpened] = useState(initiallyOpen);
+
   const onToggle = (e: SyntheticEvent<HTMLDetailsElement>) => {
     if (e.currentTarget.open) setOpened(true);
   };
+
   return [opened, onToggle] as const;
 }
 
@@ -49,14 +53,27 @@ export function Collapsible({
   children: ReactNode;
 }) {
   const [opened, onToggle] = useOpened(open);
+
   return (
-    <details open={open} onToggle={onToggle} className="group/c rounded-(--radius-control) border border-hairline-soft">
+    <details
+      open={open}
+      onToggle={onToggle}
+      className="group/c rounded-(--radius-control) border border-hairline-soft"
+    >
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 type-small [&::-webkit-details-marker]:hidden">
-        <span className="text-muted-ink transition-transform group-open/c:rotate-90">›</span>
-        {color && <span className={cn("size-2.5 shrink-0 rounded-[3px]", color)} />}
+        <span className="text-muted-ink transition-transform group-open/c:rotate-90">
+          ›
+        </span>
+        {color && (
+          <span className={cn('size-2.5 shrink-0 rounded-[3px]', color)} />
+        )}
         <span className="min-w-0 truncate text-ink">{title}</span>
         {badge}
-        {meta && <span className="ml-auto shrink-0 type-caption text-muted-ink tabular-nums">{meta}</span>}
+        {meta && (
+          <span className="ml-auto shrink-0 type-caption text-muted-ink tabular-nums">
+            {meta}
+          </span>
+        )}
       </summary>
       {opened && <div className="px-3 pb-3">{children}</div>}
     </details>
@@ -65,20 +82,20 @@ export function Collapsible({
 
 /** A small label for a state, e.g. "called ×2". */
 export function Pill({
-  tone = "muted",
+  tone = 'muted',
   children,
 }: {
-  tone?: "muted" | "blue" | "green" | "amber";
+  tone?: 'muted' | 'blue' | 'green' | 'amber';
   children: ReactNode;
 }) {
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center rounded-(--radius-pill) px-1.5 py-px type-caption font-medium whitespace-nowrap",
-        tone === "muted" && "bg-surface-card text-muted-ink",
-        tone === "blue" && "bg-[#3d86d9]/12 text-[#2a6cb8]",
-        tone === "green" && "bg-success-soft text-success-ink",
-        tone === "amber" && "bg-warning-soft text-warning-ink",
+        'inline-flex shrink-0 items-center rounded-(--radius-pill) px-1.5 py-px type-caption font-medium whitespace-nowrap',
+        tone === 'muted' && 'bg-surface-card text-muted-ink',
+        tone === 'blue' && 'bg-[#3d86d9]/12 text-[#2a6cb8]',
+        tone === 'green' && 'bg-success-soft text-success-ink',
+        tone === 'amber' && 'bg-warning-soft text-warning-ink',
       )}
     >
       {children}
@@ -87,19 +104,36 @@ export function Pill({
 }
 
 /** A tool that opens to its description and input schema. */
-export function ToolDetails({ tool, badge }: { tool: ContextTool; badge?: ReactNode }) {
+export function ToolDetails({
+  tool,
+  badge,
+}: {
+  tool: ContextTool;
+  badge?: ReactNode;
+}) {
   const [opened, onToggle] = useOpened();
+
   return (
     <details onToggle={onToggle} className="group/t rounded-(--radius-xs)">
       <summary className="flex cursor-pointer list-none items-center gap-2 rounded-(--radius-xs) px-1.5 py-1 type-small hover:bg-surface-soft [&::-webkit-details-marker]:hidden">
-        <span className="w-3 shrink-0 text-center text-muted-ink transition-transform group-open/t:rotate-90">›</span>
-        <span className="shrink-0 font-mono text-[12px] text-ink">{tool.name}</span>
-        <span className="min-w-0 truncate type-caption text-muted-ink">{firstLine(tool.description)}</span>
-        <span className="ml-auto flex shrink-0 items-center gap-1.5">{badge}</span>
+        <span className="w-3 shrink-0 text-center text-muted-ink transition-transform group-open/t:rotate-90">
+          ›
+        </span>
+        <span className="shrink-0 font-mono text-[12px] text-ink">
+          {tool.name}
+        </span>
+        <span className="min-w-0 truncate type-caption text-muted-ink">
+          {firstLine(tool.description)}
+        </span>
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          {badge}
+        </span>
       </summary>
       {opened && (
         <div className="py-1.5 pl-6">
-          <p className="mb-2 type-caption whitespace-pre-wrap text-body">{tool.description}</p>
+          <p className="mb-2 type-caption whitespace-pre-wrap text-body">
+            {tool.description}
+          </p>
           <CodePre>{json(tool.schema)}</CodePre>
         </div>
       )}
@@ -107,10 +141,19 @@ export function ToolDetails({ tool, badge }: { tool: ContextTool; badge?: ReactN
   );
 }
 
-const firstLine = (text: string) => text.split("\n")[0]!.replace(/\s+/g, " ").slice(0, 160);
+const firstLine = (text: string) =>
+  text.split('\n')[0]!.replace(/\s+/g, ' ').slice(0, 160);
 
 /** A titled block of the page, with an optional line under the title. */
-export function Section({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+export function Section({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <section className="flex flex-col gap-2">
       <div className="flex flex-col gap-0.5">
@@ -123,6 +166,8 @@ export function Section({ title, hint, children }: { title: string; hint?: React
 }
 
 /** "Message 3, step 2", as the page names a place in the thread. */
-export function where(p: { turn: number; step: number }): string {
-  return p.step === 0 ? `Message ${p.turn + 1}` : `Message ${p.turn + 1}, step ${p.step}`;
+export function where(p: {turn: number; step: number}): string {
+  return p.step === 0
+    ? `Message ${p.turn + 1}`
+    : `Message ${p.turn + 1}, step ${p.step}`;
 }

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "ignore": ["**/components/ui/**", ".agents/**"],
+  "workspaces": {
+    "apps/desktop": {
+      "entry": ["scripts/*.{cjs,mjs}"]
+    },
+    "apps/web": {
+      "ignoreDependencies": ["@fontsource-variable/inter"]
+    },
+    "packages/core": {
+      "entry": ["scripts/*.mjs"]
+    }
+  }
+}

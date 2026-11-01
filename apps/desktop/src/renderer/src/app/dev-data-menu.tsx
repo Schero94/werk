@@ -1,16 +1,24 @@
-import type { DevDataState } from "@shared/types";
-import { CheckIcon, DatabaseIcon, FolderOpenIcon, SparklesIcon, Trash2Icon } from "lucide-react";
+import type {DevDataState} from '@shared/types';
+import {
+  CheckIcon,
+  DatabaseIcon,
+  FolderOpenIcon,
+  SparklesIcon,
+  Trash2Icon,
+} from 'lucide-react';
 
-type Appearance = "light" | "dark" | "system";
-const APPEARANCES: { id: Appearance; label: string }[] = [
-  { id: "light", label: "Light" },
-  { id: "dark", label: "Dark" },
-  { id: "system", label: "Follow system" },
+type Appearance = 'light' | 'dark' | 'system';
+const APPEARANCES: {id: Appearance; label: string}[] = [
+  {id: 'light', label: 'Light'},
+  {id: 'dark', label: 'Dark'},
+  {id: 'system', label: 'Follow system'},
 ];
-// Main starts every window in light, so that's where the menu starts; the choice lasts until the app restarts.
-let appearance: Appearance = "light";
 
-import { useState } from "react";
+// Main starts every window in light, so that's where the menu starts; the choice lasts until the app restarts.
+let appearance: Appearance = 'light';
+
+import {useState} from 'react';
+
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,10 +27,10 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+} from '@/components/ui/dropdown-menu';
 
 function threads(n: number): string {
-  return n === 1 ? "1 thread" : `${n} threads`;
+  return n === 1 ? '1 thread' : `${n} threads`;
 }
 
 /**
@@ -42,6 +50,7 @@ export function DevDataMenu() {
 
   const use = async (id: string | null) => {
     setBusy(true);
+
     try {
       await window.rokura.devDataUse(id);
     } catch (e) {
@@ -51,25 +60,36 @@ export function DevDataMenu() {
   };
 
   return (
-    <DropdownMenu onOpenChange={(open) => open && void window.rokura.devData().then(setState)}>
+    <DropdownMenu
+      onOpenChange={open => open && void window.rokura.devData().then(setState)}
+    >
       <DropdownMenuTrigger
         render={
           <button
             type="button"
-            title={state?.path ?? "Development build (pnpm desktop): click to switch databases"}
+            title={
+              state?.path ??
+              'Development build (pnpm desktop): click to switch databases'
+            }
             // The same accent as the logo tile in the sidebar, so the two always match.
             className="mr-1.5 shrink-0 cursor-pointer rounded-full bg-accent-3 px-2 py-px text-[10px] leading-4 font-semibold tracking-wide text-white uppercase [-webkit-app-region:no-drag] disabled:opacity-60"
             disabled={busy}
           />
         }
       >
-        {busy ? "Switching…" : "Dev"}
+        {busy ? 'Switching…' : 'Dev'}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={6} className="max-w-80 min-w-64">
+      <DropdownMenuContent
+        align="end"
+        sideOffset={6}
+        className="max-w-80 min-w-64"
+      >
         <DropdownMenuGroup>
           <DropdownMenuLabel>Data in use</DropdownMenuLabel>
-          <DropdownMenuItem onClick={() => state?.active !== null && void use(null)}>
-            <span className={state?.active === null ? "" : "invisible"}>
+          <DropdownMenuItem
+            onClick={() => state?.active !== null && void use(null)}
+          >
+            <span className={state?.active === null ? '' : 'invisible'}>
               <CheckIcon size={13} />
             </span>
             Shared with stable app
@@ -80,21 +100,32 @@ export function DevDataMenu() {
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
               <DropdownMenuLabel>Saved databases</DropdownMenuLabel>
-              {state.profiles.map((p) => (
-                <DropdownMenuItem key={p.id} className="group" onClick={() => p.id !== state.active && void use(p.id)}>
-                  <span className={p.id === state.active ? "" : "invisible"}>
+              {state.profiles.map(p => (
+                <DropdownMenuItem
+                  key={p.id}
+                  className="group"
+                  onClick={() => p.id !== state.active && void use(p.id)}
+                >
+                  <span className={p.id === state.active ? '' : 'invisible'}>
                     <CheckIcon size={13} />
                   </span>
                   <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                  <span className="text-muted-soft group-hover:hidden">{threads(p.threads)}</span>
+                  <span className="text-muted-soft group-hover:hidden">
+                    {threads(p.threads)}
+                  </span>
                   {p.id !== state.active && (
                     <button
                       type="button"
                       title="Delete this database"
                       className="hidden cursor-pointer text-muted-soft group-hover:block hover:text-ink"
-                      onClick={(e) => {
+                      onClick={e => {
                         e.stopPropagation();
-                        if (confirm(`Delete "${p.name}" (${threads(p.threads)})? This can't be undone.`)) {
+
+                        if (
+                          confirm(
+                            `Delete "${p.name}" (${threads(p.threads)})? This can't be undone.`,
+                          )
+                        ) {
                           void window.rokura.devDataDelete(p.id).then(setState);
                         }
                       }}
@@ -110,9 +141,13 @@ export function DevDataMenu() {
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuLabel>Appearance</DropdownMenuLabel>
-          {APPEARANCES.map((a) => (
-            <DropdownMenuItem key={a.id} closeOnClick={false} onClick={() => pickAppearance(a.id)}>
-              <span className={mode === a.id ? "" : "invisible"}>
+          {APPEARANCES.map(a => (
+            <DropdownMenuItem
+              key={a.id}
+              closeOnClick={false}
+              onClick={() => pickAppearance(a.id)}
+            >
+              <span className={mode === a.id ? '' : 'invisible'}>
                 <CheckIcon size={13} />
               </span>
               {a.label}
@@ -120,7 +155,7 @@ export function DevDataMenu() {
           ))}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void use("fresh")}>
+        <DropdownMenuItem onClick={() => void use('fresh')}>
           <SparklesIcon size={13} />
           Start fresh (factory settings)
         </DropdownMenuItem>

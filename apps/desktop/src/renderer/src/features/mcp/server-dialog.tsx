@@ -1,11 +1,16 @@
-import { type McpCatalogEntry, McpServerConfig, McpServerName } from "@rokura/protocol";
-import { CircleAlertIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import { Field, FieldLabel } from "@/components/field";
-import { ChevronLeftIcon, PlusIcon, TrashIcon } from "@/components/icons";
-import { InfoHint } from "@/components/info-hint";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import {
+  type McpCatalogEntry,
+  McpServerConfig,
+  McpServerName,
+} from '@rokura/protocol';
+import {CircleAlertIcon} from 'lucide-react';
+import {type ReactNode, useState} from 'react';
+
+import {Field, FieldLabel} from '@/components/field';
+import {ChevronLeftIcon, PlusIcon, TrashIcon} from '@/components/icons';
+import {InfoHint} from '@/components/info-hint';
+import {Alert, AlertDescription} from '@/components/ui/alert';
+import {Button} from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -13,25 +18,26 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
-import { ipcErrorMessage } from "@/lib/ipc-error";
-import { CatalogPicker } from "./catalog-picker";
-import { SecretFields, saveSecrets } from "./secret-fields";
-import { ServerTile } from "./server-row";
+} from '@/components/ui/dialog';
+import {Input} from '@/components/ui/input';
+import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {Textarea} from '@/components/ui/textarea';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+
+import {CatalogPicker} from './catalog-picker';
+import {SecretFields, saveSecrets} from './secret-fields';
+import {ServerTile} from './server-row';
 
 export interface ServerEntry {
   name: string;
   config: McpServerConfig;
 }
 
-type Mode = "command" | "url" | "json";
+type Mode = 'command' | 'url' | 'json';
 /** Adding starts from the catalog; picking an entry shows what it needs; `form` is the config by hand. */
-type Step = "catalog" | "entry" | "form";
+type Step = 'catalog' | 'entry' | 'form';
 
-const LINK = "underline decoration-dotted underline-offset-2 hover:text-ink";
+const LINK = 'underline decoration-dotted underline-offset-2 hover:text-ink';
 
 /** Adds servers, or edits `server` (a saved one, or one the agent proposed) when given. Saving several at once is possible by pasting an `mcpServers` object. */
 export function ServerDialog({
@@ -48,53 +54,72 @@ export function ServerDialog({
   onClose: () => void;
   onSave: (entries: ServerEntry[]) => Promise<void>;
   /** The secrets the host has, and whether it can save more, for servers added from the catalog. */
-  secrets?: { saved: string[]; canSave: boolean };
+  secrets?: {saved: string[]; canSave: boolean};
   /** Names of the servers already where new ones are added. */
   taken?: string[];
 }) {
   const config = server?.config;
-  const [step, setStep] = useState<Step>(server ? "form" : "catalog");
+  const [step, setStep] = useState<Step>(server ? 'form' : 'catalog');
   const [entry, setEntry] = useState<McpCatalogEntry | null>(null);
   const [details, setDetails] = useState(false);
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<Mode>(config?.command ? "command" : "url");
-  const [name, setName] = useState(server?.name ?? "");
-  const [commandLine, setCommandLine] = useState(config?.command ? joinCommand(config.command, config.args) : "");
+  const [mode, setMode] = useState<Mode>(config?.command ? 'command' : 'url');
+  const [name, setName] = useState(server?.name ?? '');
+  const [commandLine, setCommandLine] = useState(
+    config?.command ? joinCommand(config.command, config.args) : '',
+  );
+
   const [env, setEnv] = useState(() => toRows(config?.env));
-  const [url, setUrl] = useState(config?.url ?? "");
+  const [url, setUrl] = useState(config?.url ?? '');
   const [headers, setHeaders] = useState(() => toRows(config?.headers));
-  const [json, setJson] = useState("");
+  const [json, setJson] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const canSaveSecrets = secrets?.canSave ?? false;
-  const fromEntry = step === "entry" ? entry : null;
-  const asks = fromEntry && canSaveSecrets ? fromEntry.secrets.filter((s) => !secrets?.saved.includes(s.name)) : [];
+  const fromEntry = step === 'entry' ? entry : null;
+  const asks =
+    fromEntry && canSaveSecrets
+      ? fromEntry.secrets.filter(s => !secrets?.saved.includes(s.name))
+      : [];
+
   const unsaved = fromEntry && !canSaveSecrets ? fromEntry.secrets : [];
-  const ready = asks.every((s) => secretValues[s.name]?.trim());
+  const ready = asks.every(s => secretValues[s.name]?.trim());
 
   const entries = (): ServerEntry[] => {
-    if (mode === "json") return unique(parseJson(json, name));
-    const keep = config?.disabled ? { disabled: true } : {};
+    if (mode === 'json') return unique(parseJson(json, name));
+    const keep = config?.disabled ? {disabled: true} : {};
     let draft: unknown;
-    if (mode === "command") {
+
+    if (mode === 'command') {
       const [command, ...args] = splitCommand(commandLine);
-      draft = { ...keep, command, args, env: fromRows(env, "environment variable") };
+      draft = {
+        ...keep,
+        command,
+        args,
+        env: fromRows(env, 'environment variable'),
+      };
     } else {
-      draft = { ...keep, url: url.trim(), headers: fromRows(headers, "header") };
+      draft = {...keep, url: url.trim(), headers: fromRows(headers, 'header')};
     }
-    return unique([{ name: checkName(name), config: checkConfig(draft) }]);
+
+    return unique([{name: checkName(name), config: checkConfig(draft)}]);
   };
 
   const unique = (list: ServerEntry[]): ServerEntry[] => {
-    const clash = server ? undefined : list.find((e) => taken.includes(e.name));
-    if (clash) throw new Error(`There's already a server named "${clash.name}" here. Pick another name.`);
+    const clash = server ? undefined : list.find(e => taken.includes(e.name));
+    if (clash)
+      throw new Error(
+        `There's already a server named "${clash.name}" here. Pick another name.`,
+      );
+
     return list;
   };
 
   const submit = async (direct?: ServerEntry[]) => {
     setBusy(true);
     setError(null);
+
     try {
       const list = direct ?? entries();
       if (!direct) await saveSecrets(asks, secretValues);
@@ -110,17 +135,25 @@ export function ServerDialog({
   const pick = (e: McpCatalogEntry) => {
     setEntry(e);
     setName(e.server);
-    setMode(e.config.command ? "command" : "url");
-    setCommandLine(e.config.command ? joinCommand(e.config.command, e.config.args) : "");
+    setMode(e.config.command ? 'command' : 'url');
+    setCommandLine(
+      e.config.command ? joinCommand(e.config.command, e.config.args) : '',
+    );
+
     setEnv(toRows(e.config.env));
-    setUrl(e.config.url ?? "");
+    setUrl(e.config.url ?? '');
     setHeaders(toRows(e.config.headers));
     setSecretValues({});
     setDetails(false);
     setError(null);
-    const oneClick = e.source === "curated" && e.config.url && e.secrets.length === 0 && !taken.includes(e.server);
-    if (oneClick) void submit([{ name: e.server, config: e.config }]);
-    else setStep("entry");
+    const oneClick =
+      e.source === 'curated' &&
+      e.config.url &&
+      e.secrets.length === 0 &&
+      !taken.includes(e.server);
+
+    if (oneClick) void submit([{name: e.server, config: e.config}]);
+    else setStep('entry');
   };
 
   const nameField = (
@@ -128,7 +161,7 @@ export function ServerDialog({
       <HintedLabel
         htmlFor="mcp-name"
         hint={
-          mode === "json"
+          mode === 'json'
             ? "Only needed when the JSON is a single server's entry."
             : "Letters, digits, - and _. The agent finds the server's tools by this name."
         }
@@ -138,25 +171,27 @@ export function ServerDialog({
       <Input
         id="mcp-name"
         value={name}
-        onChange={(e) => setName(e.target.value)}
+        onChange={e => setName(e.target.value)}
         placeholder="github"
         spellCheck={false}
-        autoFocus={step === "form"}
+        autoFocus={step === 'form'}
       />
     </Field>
   );
 
   const configFields = (
     <>
-      <Tabs value={mode} onValueChange={(value) => setMode(value as Mode)}>
+      <Tabs value={mode} onValueChange={value => setMode(value as Mode)}>
         <TabsList>
           <TabsTrigger value="url">URL</TabsTrigger>
           <TabsTrigger value="command">Command</TabsTrigger>
-          {!server && !fromEntry && <TabsTrigger value="json">Paste JSON</TabsTrigger>}
+          {!server && !fromEntry && (
+            <TabsTrigger value="json">Paste JSON</TabsTrigger>
+          )}
         </TabsList>
       </Tabs>
       {!fromEntry && nameField}
-      {mode === "command" && (
+      {mode === 'command' && (
         <>
           <Field>
             <HintedLabel
@@ -168,28 +203,34 @@ export function ServerDialog({
             <Input
               id="mcp-command"
               value={commandLine}
-              onChange={(e) => setCommandLine(e.target.value)}
+              onChange={e => setCommandLine(e.target.value)}
               placeholder="npx -y @modelcontextprotocol/server-github"
               className="font-mono"
               spellCheck={false}
             />
           </Field>
           <Field>
-            <HintedLabel hint={`Passed to the command. Write \${NAME} in a value to use a saved secret.`}>
+            <HintedLabel
+              hint={`Passed to the command. Write \${NAME} in a value to use a saved secret.`}
+            >
               Environment variables
             </HintedLabel>
-            <PairRows rows={env} onChange={setEnv} addLabel="Add environment variable" />
+            <PairRows
+              rows={env}
+              onChange={setEnv}
+              addLabel="Add environment variable"
+            />
           </Field>
         </>
       )}
-      {mode === "url" && (
+      {mode === 'url' && (
         <>
           <Field>
             <FieldLabel htmlFor="mcp-url">URL</FieldLabel>
             <Input
               id="mcp-url"
               value={url}
-              onChange={(e) => setUrl(e.target.value)}
+              onChange={e => setUrl(e.target.value)}
               placeholder="https://mcp.example.com/mcp"
               spellCheck={false}
             />
@@ -200,11 +241,16 @@ export function ServerDialog({
             >
               Headers
             </HintedLabel>
-            <PairRows rows={headers} onChange={setHeaders} addLabel="Add header" keyPlaceholder="Name" />
+            <PairRows
+              rows={headers}
+              onChange={setHeaders}
+              addLabel="Add header"
+              keyPlaceholder="Name"
+            />
           </Field>
         </>
       )}
-      {mode === "json" && (
+      {mode === 'json' && (
         <Field>
           <HintedLabel
             htmlFor="mcp-json"
@@ -215,8 +261,10 @@ export function ServerDialog({
           <Textarea
             id="mcp-json"
             value={json}
-            onChange={(e) => setJson(e.target.value)}
-            placeholder={'{ "mcpServers": { "github": { "command": "npx", "args": ["-y", "…"] } } }'}
+            onChange={e => setJson(e.target.value)}
+            placeholder={
+              '{ "mcpServers": { "github": { "command": "npx", "args": ["-y", "…"] } } }'
+            }
             className="font-mono"
             rows={8}
             spellCheck={false}
@@ -232,33 +280,47 @@ export function ServerDialog({
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg" onKeyDown={(e) => e.stopPropagation()}>
+    <Dialog open onOpenChange={open => !open && onClose()}>
+      <DialogContent
+        className="sm:max-w-lg"
+        onKeyDown={e => e.stopPropagation()}
+      >
         <form
           className="contents"
-          onSubmit={(e) => {
+          onSubmit={e => {
             // The dialog may sit inside another form, e.g. the project page.
             e.preventDefault();
             e.stopPropagation();
-            if (step !== "catalog" && ready && !busy) void submit();
+            if (step !== 'catalog' && ready && !busy) void submit();
           }}
         >
           <DialogHeader>
-            <DialogTitle className={fromEntry ? "flex items-center gap-3" : undefined}>
+            <DialogTitle
+              className={fromEntry ? 'flex items-center gap-3' : undefined}
+            >
               {fromEntry && <ServerTile server={fromEntry} />}
-              {server ? `Edit ${server.name}` : fromEntry ? `Add ${fromEntry.name}` : "Add an MCP server"}
+              {server
+                ? `Edit ${server.name}`
+                : fromEntry
+                  ? `Add ${fromEntry.name}`
+                  : 'Add an MCP server'}
             </DialogTitle>
             <DialogDescription>
               {fromEntry ? (
                 <>
-                  {fromEntry.description}{" "}
+                  {fromEntry.description}{' '}
                   {fromEntry.homepage && (
-                    <a href={fromEntry.homepage} target="_blank" rel="noreferrer" className={LINK}>
+                    <a
+                      href={fromEntry.homepage}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={LINK}
+                    >
                       Docs
                     </a>
                   )}
                 </>
-              ) : step === "catalog" ? (
+              ) : step === 'catalog' ? (
                 `Connect a service to give the agent its tools ${where}.`
               ) : (
                 `Its tools become available to the agent ${where}. Servers started with a command run on this computer as you, outside the sandbox.`
@@ -266,31 +328,45 @@ export function ServerDialog({
             </DialogDescription>
           </DialogHeader>
 
-          {step === "catalog" && <CatalogPicker onPick={pick} onCustom={back("form")} disabled={busy} />}
+          {step === 'catalog' && (
+            <CatalogPicker
+              onPick={pick}
+              onCustom={back('form')}
+              disabled={busy}
+            />
+          )}
 
           {fromEntry && (
             <>
-              {fromEntry.source === "registry" && (
+              {fromEntry.source === 'registry' && (
                 <Alert>
                   <CircleAlertIcon />
                   <AlertDescription>
-                    This comes from the public MCP registry and Roku hasn't checked it. Add it only if you trust who
-                    published it.
+                    This comes from the public MCP registry and Roku hasn't
+                    checked it. Add it only if you trust who published it.
                   </AlertDescription>
                 </Alert>
               )}
-              {(fromEntry.auth === "oauth" || fromEntry.config.command) && (
+              {(fromEntry.auth === 'oauth' || fromEntry.config.command) && (
                 <p className="type-caption text-muted-ink">
-                  {fromEntry.auth === "oauth"
+                  {fromEntry.auth === 'oauth'
                     ? `Once it's added, sign in to ${fromEntry.name} in your browser with the Sign in button.`
                     : `It runs on this computer as you, outside the sandbox, ${where}.`}
                 </p>
               )}
-              <SecretFields asks={asks} values={secretValues} onChange={setSecretValues} disabled={busy} />
+              <SecretFields
+                asks={asks}
+                values={secretValues}
+                onChange={setSecretValues}
+                disabled={busy}
+              />
               {unsaved.length > 0 && (
                 <p className="type-caption text-muted-ink">
-                  Set {unsaved.map((s) => s.name).join(", ")} as{" "}
-                  {unsaved.length === 1 ? "an environment variable" : "environment variables"} for Roku first.
+                  Set {unsaved.map(s => s.name).join(', ')} as{' '}
+                  {unsaved.length === 1
+                    ? 'an environment variable'
+                    : 'environment variables'}{' '}
+                  for Roku first.
                 </p>
               )}
               {nameField}
@@ -308,7 +384,7 @@ export function ServerDialog({
             </>
           )}
 
-          {step === "form" && configFields}
+          {step === 'form' && configFields}
 
           {error && (
             <Alert variant="destructive">
@@ -317,8 +393,13 @@ export function ServerDialog({
             </Alert>
           )}
           <DialogFooter>
-            {!server && step !== "catalog" && (
-              <Button variant="ghost" className="mr-auto" onClick={back("catalog")} disabled={busy}>
+            {!server && step !== 'catalog' && (
+              <Button
+                variant="ghost"
+                className="mr-auto"
+                onClick={back('catalog')}
+                disabled={busy}
+              >
                 <ChevronLeftIcon size={14} />
                 All servers
               </Button>
@@ -326,9 +407,13 @@ export function ServerDialog({
             <Button variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            {step !== "catalog" && (
+            {step !== 'catalog' && (
               <Button type="submit" disabled={busy || !ready}>
-                {server ? "Save" : fromEntry ? `Add ${fromEntry.name}` : "Add server"}
+                {server
+                  ? 'Save'
+                  : fromEntry
+                    ? `Add ${fromEntry.name}`
+                    : 'Add server'}
               </Button>
             )}
           </DialogFooter>
@@ -340,60 +425,99 @@ export function ServerDialog({
 
 function checkName(name: string): string {
   const parsed = McpServerName.safeParse(name.trim());
-  if (!parsed.success) throw new Error(name.trim() ? parsed.error.issues[0]!.message : "Give the server a name.");
+  if (!parsed.success)
+    throw new Error(
+      name.trim() ? parsed.error.issues[0]!.message : 'Give the server a name.',
+    );
+
   return parsed.data;
 }
 
 function checkConfig(value: unknown, name?: string): McpServerConfig {
   const parsed = McpServerConfig.safeParse(value);
-  if (!parsed.success) throw new Error(`${name ? `"${name}": ` : ""}${parsed.error.issues[0]!.message}`);
+  if (!parsed.success)
+    throw new Error(
+      `${name ? `"${name}": ` : ''}${parsed.error.issues[0]!.message}`,
+    );
+
   return parsed.data;
 }
 
 /** Accepts `{ "mcpServers": {…} }`, a map of servers, or one server's entry. */
 function parseJson(text: string, name: string): ServerEntry[] {
   let value: unknown;
+
   try {
     value = JSON.parse(text);
   } catch {
     throw new Error("That isn't valid JSON.");
   }
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
+
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Expected a JSON object.');
   const obj = value as Record<string, unknown>;
-  if ("command" in obj || "url" in obj) return [{ name: checkName(name), config: checkConfig(obj) }];
+  if ('command' in obj || 'url' in obj)
+    return [{name: checkName(name), config: checkConfig(obj)}];
   const servers = (obj.mcpServers ?? obj) as Record<string, unknown>;
-  const entries = Object.entries(servers).map(([n, c]) => ({ name: checkName(n), config: checkConfig(c, n) }));
-  if (entries.length === 0) throw new Error("No servers found in the JSON.");
+  const entries = Object.entries(servers).map(([n, c]) => ({
+    name: checkName(n),
+    config: checkConfig(c, n),
+  }));
+
+  if (entries.length === 0) throw new Error('No servers found in the JSON.');
+
   return entries;
 }
 
 /** Splits a command line on spaces, keeping quoted parts together. */
 function splitCommand(line: string): string[] {
-  const parts = [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
-  if (parts.length === 0) throw new Error("Enter the command that starts the server.");
+  const parts = [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(
+    m => m[1] ?? m[2] ?? m[3]!,
+  );
+
+  if (parts.length === 0)
+    throw new Error('Enter the command that starts the server.');
+
   return parts;
 }
 
 function joinCommand(command: string, args: string[] = []): string {
-  return [command, ...args].map((p) => (/[\s"']/.test(p) || p === "" ? JSON.stringify(p) : p)).join(" ");
+  return [command, ...args]
+    .map(p => (/[\s"']/.test(p) || p === '' ? JSON.stringify(p) : p))
+    .join(' ');
 }
 
-type Row = { id: number; key: string; value: string };
+interface Row {
+  id: number;
+  key: string;
+  value: string;
+}
 
 let nextRowId = 0;
-const emptyRow = (): Row => ({ id: nextRowId++, key: "", value: "" });
+const emptyRow = (): Row => ({id: nextRowId++, key: '', value: ''});
 
 function toRows(vars: Record<string, string> | undefined): Row[] {
-  const rows = Object.entries(vars ?? {}).map(([key, value]) => ({ ...emptyRow(), key, value }));
+  const rows = Object.entries(vars ?? {}).map(([key, value]) => ({
+    ...emptyRow(),
+    key,
+    value,
+  }));
+
   return rows.length > 0 ? rows : [emptyRow()];
 }
 
-function fromRows(rows: Row[], what: string): Record<string, string> | undefined {
-  const filled = rows.filter((r) => r.key.trim() || r.value.trim());
+function fromRows(
+  rows: Row[],
+  what: string,
+): Record<string, string> | undefined {
+  const filled = rows.filter(r => r.key.trim() || r.value.trim());
   if (filled.length === 0) return undefined;
+
   return Object.fromEntries(
-    filled.map((r) => {
-      if (!r.key.trim()) throw new Error(`Give the ${what} with the value "${r.value}" a name.`);
+    filled.map(r => {
+      if (!r.key.trim())
+        throw new Error(`Give the ${what} with the value "${r.value}" a name.`);
+
       return [r.key.trim(), r.value.trim()];
     }),
   );
@@ -403,32 +527,35 @@ function PairRows({
   rows,
   onChange,
   addLabel,
-  keyPlaceholder = "Key",
+  keyPlaceholder = 'Key',
 }: {
   rows: Row[];
   onChange: (rows: Row[]) => void;
   addLabel: string;
   keyPlaceholder?: string;
 }) {
-  const update = (id: number, patch: Partial<Row>) => onChange(rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  const update = (id: number, patch: Partial<Row>) =>
+    onChange(rows.map(r => (r.id === id ? {...r, ...patch} : r)));
+
   const remove = (id: number) => {
-    const rest = rows.filter((r) => r.id !== id);
+    const rest = rows.filter(r => r.id !== id);
     onChange(rest.length > 0 ? rest : [emptyRow()]);
   };
+
   return (
     <div className="grid gap-2">
-      {rows.map((r) => (
+      {rows.map(r => (
         <div key={r.id} className="flex items-center gap-2">
           <Input
             value={r.key}
-            onChange={(e) => update(r.id, { key: e.target.value })}
+            onChange={e => update(r.id, {key: e.target.value})}
             placeholder={keyPlaceholder}
             aria-label={keyPlaceholder}
             spellCheck={false}
           />
           <Input
             value={r.value}
-            onChange={(e) => update(r.id, { value: e.target.value })}
+            onChange={e => update(r.id, {value: e.target.value})}
             placeholder="Value"
             aria-label="Value"
             autoComplete="off"
@@ -457,7 +584,15 @@ function PairRows({
   );
 }
 
-function HintedLabel({ htmlFor, hint, children }: { htmlFor?: string; hint: ReactNode; children: ReactNode }) {
+function HintedLabel({
+  htmlFor,
+  hint,
+  children,
+}: {
+  htmlFor?: string;
+  hint: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div className="flex items-center gap-1">
       <FieldLabel htmlFor={htmlFor}>{children}</FieldLabel>

@@ -1,12 +1,20 @@
 // xterm loads on first use rather than with the app: most sessions never show a terminal.
-import { type ComponentProps, lazy, Suspense } from "react";
-import type { CommandTerminal as CommandTerminalImpl } from "./command-terminal";
-import type { TerminalView as TerminalViewImpl } from "./terminal-view";
+import {type ComponentProps, lazy, Suspense} from 'react';
 
-const LazyCommand = lazy(() => import("./command-terminal").then((m) => ({ default: m.CommandTerminal })));
-const LazyView = lazy(() => import("./terminal-view").then((m) => ({ default: m.TerminalView })));
+import type {CommandTerminal as CommandTerminalImpl} from './command-terminal';
+import type {TerminalView as TerminalViewImpl} from './terminal-view';
 
-export function CommandTerminal(props: ComponentProps<typeof CommandTerminalImpl>) {
+const LazyCommand = lazy(() =>
+  import('./command-terminal').then(m => ({default: m.CommandTerminal})),
+);
+
+const LazyView = lazy(() =>
+  import('./terminal-view').then(m => ({default: m.TerminalView})),
+);
+
+export function CommandTerminal(
+  props: ComponentProps<typeof CommandTerminalImpl>,
+) {
   return (
     <Suspense fallback={<div className="h-10 w-full" />}>
       <LazyCommand {...props} />
