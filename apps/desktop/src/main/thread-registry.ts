@@ -7,8 +7,11 @@ import {
   Session,
 } from '@rokura/core';
 import type {CoreEvent} from '@rokura/protocol';
+import type {
+  ThreadContext,
+  ThreadStatus,
+} from '@rokura/protocol/host-api/types';
 
-import type {ThreadContext, ThreadStatus} from '../shared/types';
 import {attachmentReader} from './attachments';
 import type {Runtime} from './runtime';
 import type {SettingsStore} from './stores/settings-store';

@@ -10,6 +10,7 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 // Workspace packages ship TypeScript source, so they must be bundled rather than required at runtime.
 const bundled = [
   '@rokura/core',
+  '@rokura/host',
   '@rokura/mcp',
   '@rokura/protocol',
   '@rokura/sandbox',
@@ -29,7 +30,8 @@ export default defineConfig({
     resolve: {
       alias: {
         '@': path.resolve(root, 'src/renderer/src'),
-        '@shared': path.resolve(root, 'src/shared'),
+        // The host API contract lives in @rokura/protocol so a headless host and other clients share it.
+        '@shared': path.resolve(root, '../../packages/protocol/src/host-api'),
       },
     },
     plugins: [react(), tailwindcss()],

@@ -1,0 +1,57 @@
+import {invokeCapability} from '@rokura/protocol/host-api/capabilities';
+import {
+  type InvokeArgs,
+  type InvokeName,
+  type InvokeResult,
+  invokes,
+} from '@rokura/protocol/host-api/ipc';
+
+export type Handlers = {
+  [K in InvokeName]: (
+    ...args: InvokeArgs<K>
+  ) => InvokeResult<K> | Promise<InvokeResult<K>>;
+};
+
+export interface DispatchOptions {
+  /** A client on another machine: `local-only` calls are refused. */
+  remote?: boolean;
+}
+
+/**
+ * Serves calls of the host API contract, whatever carries them (Electron IPC, an in-memory client in tests, later a
+ * WebSocket). Arguments are parsed against the contract before the handler runs. `handlers` is read on every call, so
+ * the table can be swapped (the dev build does when it changes data folder).
+ */
+export class Dispatcher {
+  constructor(private readonly handlers: () => Handlers) {}
+
+  /** Whether `name` is a call in the contract. */
+  static has(name: string): name is InvokeName {
+    return Object.hasOwn(invokes, name);
+  }
+
+  async call(
+    name: string,
+    raw: readonly unknown[],
+    {remote = false}: DispatchOptions = {},
+  ): Promise<unknown> {
+    return this.callSync(name, raw, {remote});
+  }
+
+  /** As `call`, but returns what the handler returns, so a synchronous handler's errors throw here. */
+  callSync(
+    name: string,
+    raw: readonly unknown[],
+    {remote = false}: DispatchOptions = {},
+  ): unknown {
+    if (!Dispatcher.has(name)) throw new Error(`Unknown call: ${name}.`);
+    if (remote && invokeCapability(name) === 'local-only')
+      throw new Error(`${name} only works on the computer running the host.`);
+    const parsed = invokes[name].args.safeParse(raw);
+    if (!parsed.success)
+      throw new Error(parsed.error.issues[0]?.message ?? 'Invalid input.');
+    const handler = this.handlers()[name] as (...args: unknown[]) => unknown;
+
+    return handler(...parsed.data);
+  }
+}

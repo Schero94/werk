@@ -1,0 +1,21 @@
+{
+  "name": "@rokura/host",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "node --import tsx --test test/**/*.test.ts"
+  },
+  "dependencies": {
+    "@rokura/protocol": "workspace:*",
+    "@rokura/sandbox": "workspace:*",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@rokura/config": "workspace:*"
+  }
+}

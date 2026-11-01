@@ -8,9 +8,8 @@ import {
 } from 'node:fs';
 import {join} from 'node:path';
 
+import type {DevDataState} from '@rokura/protocol/host-api/types';
 import {app} from 'electron';
-
-import type {DevDataState} from '../shared/types';
 
 /**
  * Dev-only data folders, so `pnpm desktop` can start from factory settings and go back to an earlier

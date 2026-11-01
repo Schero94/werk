@@ -1,0 +1,346 @@
+import {z} from 'zod';
+
+import {
+  Attachment,
+  ClientMsg,
+  type CoreEvent,
+  type McpCatalog,
+  McpCatalogQuery,
+  McpRequest,
+  type McpView,
+  SettingsRequest,
+  SkillOpen,
+  SkillsQuery,
+  type SkillsView,
+} from '../index.ts';
+import type {FileArtifact} from './artifacts.ts';
+import {
+  AddModelInput,
+  CreateWorktreeInput,
+  CredentialInput,
+  CredentialUpdate,
+  Id,
+  LocalBranchName,
+  MergeCurrentInput,
+  MergeWorktreeInput,
+  MessageInput,
+  ModelUpdate,
+  Place,
+  ProjectInput,
+  RemoveWorktreeInput,
+  ResolveConflictInput,
+  SettingsUpdate,
+  SharedChoice,
+  SyncInput,
+  WorktreeName,
+} from './inputs.ts';
+import type {invokeChannels, pushChannels} from './ipc-channels.ts';
+import type {
+  AgentStaging,
+  AgentTranscript,
+  AppSettings,
+  BranchChoice,
+  CatalogProviderSummary,
+  ConflictState,
+  DevDataState,
+  FileDiff,
+  GitState,
+  LocalBranch,
+  PlaceTabs,
+  ProviderSummary,
+  QueuedMessage,
+  SessionInfo,
+  SharedFile,
+  TerminalSnapshot,
+  TerminalTab,
+  ThreadContext,
+  ToolTab,
+  UsageReport,
+  Workspace,
+  WorktreeResult,
+  WorktreeStatus,
+} from './types.ts';
+
+/**
+ * The renderer <-> main contract. Each entry is one `ipcRenderer.invoke` call on the channel of
+ * the same name in `invokeChannels`: a schema for its arguments, checked in main before the
+ * handler runs, and its result type. The preload API and the main handler table derive from it.
+ */
+interface InvokeDef<Args extends z.ZodTuple, Result> {
+  args: Args;
+  /** Type-only marker for the result. */
+  result?: Result;
+}
+
+const returns =
+  <Result = void>() =>
+  <Args extends z.ZodTuple>(args: Args): InvokeDef<Args, Result> => ({args});
+
+const none = z.tuple([]);
+const DevDataId = z
+  .string()
+  .regex(/^[\w.-]+$/)
+  .max(200);
+
+const Paths = z.array(z.string().min(1).max(4096)).max(10_000);
+
+export const invokes = {
+  getSettings: returns<AppSettings>()(none),
+  updateSettings: returns<AppSettings>()(z.tuple([SettingsUpdate])),
+  getCatalog: returns<CatalogProviderSummary[]>()(none),
+  getProviders: returns<ProviderSummary[]>()(none),
+  addCredential: returns<AppSettings>()(z.tuple([CredentialInput])),
+  updateCredential: returns<AppSettings>()(z.tuple([Id, CredentialUpdate])),
+  removeCredential: returns<AppSettings>()(z.tuple([Id])),
+  /** Tests a replacement key on this model's endpoint, saving it only when the provider accepts the call. */
+  testModelKey: returns<AppSettings>()(
+    z.tuple([Id, z.string().trim().min(1).max(4096)]),
+  ),
+  addModels: returns<AppSettings>()(z.tuple([z.array(AddModelInput).max(200)])),
+  updateModel: returns<AppSettings>()(z.tuple([Id, ModelUpdate])),
+  removeModel: returns<AppSettings>()(z.tuple([Id])),
+  /** Runs the open thread on this model, and makes it the default for new threads. */
+  selectModel: returns<AppSettings>()(z.tuple([Id])),
+  /** Any settings change, as every client sends it, e.g. a proposal card saving the API key the user typed. */
+  settings: returns<AppSettings>()(z.tuple([SettingsRequest])),
+  getWorkspace: returns<Workspace>()(none),
+  pickFolders: returns<string[]>()(none),
+  createProject: returns()(z.tuple([ProjectInput])),
+  /** Opens the Personal project on ~/Rokura/Personal, creating the folder and the project when they don't exist. */
+  createPersonalProject: returns()(none),
+  updateProject: returns()(z.tuple([Id, ProjectInput])),
+  deleteProject: returns()(z.tuple([Id])),
+  /** Moves a project to this position in the sidebar's list. */
+  moveProject: returns()(z.tuple([Id, z.number().int().min(0)])),
+  /**
+   * Selects the project with a blank thread; the thread is created when its first message is sent. With a worktree id
+   * the thread will work there, else in Local.
+   */
+  newThread: returns()(z.tuple([Id, Id.optional()])),
+  openThread: returns()(z.tuple([Id])),
+  renameThread: returns()(z.tuple([Id, z.string().max(200)])),
+  deleteThread: returns()(z.tuple([Id])),
+  /** Copies a thread's first `turns` finished turns into a new thread and opens it. */
+  forkThread: returns()(z.tuple([Id, z.number().int().min(1).max(100_000)])),
+  /** Archives the threads, stopping any that are running, or brings them back with `false`. */
+  archiveThreads: returns()(z.tuple([z.array(Id).max(10_000), z.boolean()])),
+  getSession: returns<SessionInfo>()(none),
+  /** Approvals and cancels. Messages go through `sendMessage`, which stores their attachments first. */
+  send: returns()(z.tuple([ClientMsg])),
+  /** Starts a turn with the message. Resolves false when the user stopped it before the turn began, so nothing ran. */
+  sendMessage: returns<boolean>()(z.tuple([MessageInput])),
+  /** Queues a message for the open thread, to go out when its running turn finishes; sent at once if it's idle. */
+  queueMessage: returns()(z.tuple([MessageInput])),
+  /**
+   * Acts on a queued message of a thread: `send` stops the running turn and sends it as the next one, `steer` hands it
+   * to the running turn without stopping it, `remove` drops it.
+   */
+  queuedMessage: returns()(
+    z.tuple([Id, Id, z.enum(['send', 'steer', 'remove'])]),
+  ),
+  /** A small data URL of an attached image in a thread, or null when it can't be shown. */
+  attachmentPreview: returns<string | null>()(
+    z.tuple([Id, Attachment.shape.id]),
+  ),
+  /** The full-size data URL of an attached image in a thread, or null when it can't be shown. */
+  attachmentImage: returns<string | null>()(z.tuple([Id, Attachment.shape.id])),
+  /** Opens an attached file in its default app: the original when it's still there, else the thread's copy. */
+  openAttachment: returns()(z.tuple([Id, Attachment.shape.id])),
+  /** Holds an HTML file that's about to be sent and returns a sandboxed URL to view it at. */
+  stagePendingPage: returns<string>()(z.tuple([z.string().max(20_000_000)])),
+  /** The system prompt, tool definitions and messages the model works from in a thread. */
+  getThreadContext: returns<ThreadContext>()(z.tuple([Id])),
+  /** A subagent's own transcript in a thread, or null when it wasn't saved. */
+  getAgentTranscript: returns<AgentTranscript | null>()(
+    z.tuple([Id, z.string().regex(/^[\w-]{1,100}$/)]),
+  ),
+  /** The before and after text of a file a thread changed, given its path as the agent wrote it. */
+  getFileDiff: returns<FileDiff>()(z.tuple([Id, z.string().min(1).max(4096)])),
+  /** Whether a thread's changed files (paths as the agent wrote them) are committed and pushed. */
+  getGitState: returns<GitState>()(
+    z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)]),
+  ),
+  /**
+   * Commits just the given changed files of a thread, in each folder's repository, with the message. Files other threads
+   * changed too are handled as `shared` says (default `own`). Anything else staged is left alone.
+   */
+  commitChanges: returns<GitState>()(
+    z.tuple([
+      Id,
+      Paths.min(1),
+      z.string().trim().min(1).max(10_000),
+      SharedChoice.optional(),
+    ]),
+  ),
+  /** Which of a thread's changed files other threads in the same checkout changed too, and still differ from HEAD. */
+  getSharedChanges: returns<SharedFile[]>()(z.tuple([Id, Paths])),
+  /**
+   * Stages exactly what a commit of the files would take, for the agent to commit. When other changes are staged
+   * already, nothing is done and they come back in `otherStaged`, unless `others` says to include or unstage them.
+   */
+  stageForAgent: returns<AgentStaging>()(
+    z.tuple([
+      Id,
+      Paths.min(1),
+      SharedChoice,
+      z.enum(['include', 'unstage']).optional(),
+    ]),
+  ),
+  /** Pushes the current branch of every project folder that has unpushed commits. */
+  pushChanges: returns<GitState>()(
+    z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)]),
+  ),
+  /** How Local and each worktree of a project stand: changes, and commits ahead of or behind the base. */
+  getWorktreeStatus: returns<WorktreeStatus>()(z.tuple([Id])),
+  /**
+   * A worktree on a new branch, or on an existing local or remote one, with a blank thread open in it. Uncommitted work
+   * stays where it is.
+   */
+  createWorktree: returns<WorktreeResult>()(z.tuple([Id, CreateWorktreeInput])),
+  /** Local and remote branches whose name has the query in it, the most recently committed to first; a few dozen each. */
+  listBranches: returns<BranchChoice[]>()(z.tuple([Id, z.string().max(200)])),
+  /** Local branches for Local to check out: the default first, then the most recently committed to. */
+  listLocalBranches: returns<LocalBranch[]>()(z.tuple([Id])),
+  /**
+   * Checks out a branch in Local, as `git checkout` would: uncommitted changes come along unless they clash, and Local's
+   * threads stay in Local.
+   */
+  checkoutLocal: returns<WorktreeResult>()(z.tuple([Id, LocalBranchName])),
+  renameWorktree: returns()(z.tuple([Id, Id, WorktreeName])),
+  /**
+   * Trades branches between Local and a worktree, threads included: a repair for a worktree that holds the default
+   * branch, which older versions of the app could leave behind.
+   */
+  swapWithLocal: returns<WorktreeResult>()(z.tuple([Id, Id])),
+  /** Shows Local (null) or a worktree's folder in the file manager. */
+  openPlace: returns()(z.tuple([Place, z.enum(['reveal'])])),
+  /**
+   * Brings a worktree's base branch into it. When uncommitted work clashes with the update, nothing changes and the
+   * result is `blocked` until it is run again with `commit`.
+   */
+  syncWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, SyncInput])),
+  /** Brings the default branch into the branch Local has checked out; blocked like `syncWorktree`. */
+  syncCurrent: returns<WorktreeResult>()(z.tuple([Id, SyncInput])),
+  /** Pulls the branch Local has checked out from its upstream (fast-forward only), in each repository that has one. */
+  pullCurrent: returns<WorktreeResult>()(z.tuple([Id])),
+  /** Merges a worktree's branch into the default branch, which must be the one Local has checked out. */
+  mergeWorktree: returns<WorktreeResult>()(
+    z.tuple([Id, Id, MergeWorktreeInput]),
+  ),
+  /** Merges the branch Local has checked out into the default branch, leaving Local on the default branch. */
+  mergeCurrent: returns<WorktreeResult>()(z.tuple([Id, MergeCurrentInput])),
+  /** The conflicts in a place's checkouts (Local, or a worktree), and any merge or rebase in progress. */
+  getConflicts: returns<ConflictState>()(z.tuple([Place])),
+  /** Saves one conflicted file's resolution and marks it resolved (git add). */
+  resolveConflict: returns<ConflictState>()(
+    z.tuple([Place, ResolveConflictInput]),
+  ),
+  /** Commits the merge, or continues the rebase, in each checkout of the place whose conflicts are all resolved. */
+  finishConflicts: returns<ConflictState>()(z.tuple([Place])),
+  /** Aborts the merge or rebase in each checkout of the place, putting it back as it was before. */
+  abortConflicts: returns<ConflictState>()(z.tuple([Place])),
+  /** Removes a worktree and its folder; its branch is deleted only when everything on it is merged. */
+  removeWorktree: returns<WorktreeResult>()(
+    z.tuple([Id, Id, RemoveWorktreeInput]),
+  ),
+  /** Any MCP request, as every client sends it; returns the view for the request's project, or the global one. */
+  mcp: returns<McpView>()(z.tuple([McpRequest])),
+  /** Known servers to add; answers at once, and `mcpChanged` follows when registry results or logos arrive. */
+  mcpCatalog: returns<McpCatalog>()(z.tuple([McpCatalogQuery])),
+  /** The skills found on disk for a project, or the global ones without `projectId`. Read-only. */
+  skills: returns<SkillsView>()(z.tuple([SkillsQuery])),
+  openSkill: returns()(z.tuple([SkillOpen])),
+  /** Where a path the agent mentioned is in the open project, or null when it isn't an existing file there. */
+  findFile: returns<{absolute: string; relative: string} | null>()(
+    z.tuple([z.string().min(1).max(4096)]),
+  ),
+  /** Opens a file of the open project: shown in Finder, in the default browser, or in its default app. */
+  openFile: returns()(
+    z.tuple([
+      z.string().min(1).max(4096),
+      z.enum(['reveal', 'browser', 'default']),
+    ]),
+  ),
+  /** Reads a file of the open project to show in a tab, as an artifact. */
+  readFile: returns<FileArtifact>()(z.tuple([z.string().min(1).max(4096)])),
+  /** Token use across every thread, by day, with each thread's prices. */
+  getUsage: returns<UsageReport>()(none),
+  /** The tabs beside the threads of a checkout: the project's main one, or a worktree. */
+  getTabs: returns<ToolTab[]>()(z.tuple([Place])),
+  /** A new terminal tab in a checkout, in its folder at this index of the project's folders (default: the first). */
+  openTerminalTab: returns<TerminalTab>()(
+    z.tuple([Place, z.number().int().min(0).max(10_000).optional()]),
+  ),
+  /** Starts a fresh shell for a terminal tab whose shell ended. */
+  restartTab: returns<ToolTab>()(z.tuple([Place, Id])),
+  renameTab: returns()(z.tuple([Place, Id, z.string().trim().min(1).max(100)])),
+  /** Closes a tab, ending its shell. */
+  closeTab: returns()(z.tuple([Place, Id])),
+  /** What a shell has printed so far, or null once its tab is closed. */
+  terminalSnapshot: returns<TerminalSnapshot | null>()(z.tuple([Id])),
+  /** Keystrokes and pastes for a shell. */
+  terminalWrite: returns()(z.tuple([Id, z.string().max(1_000_000)])),
+  terminalResize: returns()(
+    z.tuple([
+      Id,
+      z.number().int().min(1).max(2000),
+      z.number().int().min(1).max(1000),
+    ]),
+  ),
+  /** Forgets a shell's past output, so a tab shown again later doesn't replay what ⌘K cleared. */
+  terminalClear: returns()(z.tuple([Id])),
+  /** Dev build only: the saved databases and which one is in use. */
+  devData: returns<DevDataState>()(none),
+  /** Dev build only: switches to a saved database, a new empty one ("fresh"), or the shared folder (null), then reloads. */
+  devDataUse: returns()(z.tuple([z.union([DevDataId, z.null()])])),
+  /** Dev build only: deletes a saved database that isn't in use. */
+  devDataDelete: returns<DevDataState>()(z.tuple([DevDataId])),
+  /** Dev build only: shows the data folder in use in Finder. */
+  devDataReveal: returns()(none),
+  /** Dev build only: forces the native light or dark appearance (window glass, menus), or follows the system. */
+  devAppearance: returns()(z.tuple([z.enum(['light', 'dark', 'system'])])),
+} satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
+
+export interface Pushes {
+  event: CoreEvent;
+  sessionChanged: SessionInfo;
+  workspaceChanged: Workspace;
+  /** A thread's queued messages changed. */
+  queueChanged: {threadId: string; queued: QueuedMessage[]};
+  /** Settings changed, from any client or the agent. */
+  settingsChanged: AppSettings;
+  /** A server's state changed, or catalog results arrived; MCP views and catalogs should be fetched again. */
+  mcpChanged: null;
+  /** A shell printed something; `end` counts its characters so far, to line up with a snapshot. */
+  terminalData: {id: string; data: string; end: number};
+  /** A shell exited by itself. */
+  terminalExit: {id: string; exitCode: number};
+  /** A checkout's tabs changed: one opened, closed, renamed, restarted or ended. */
+  tabsChanged: PlaceTabs;
+  /** The window entered or left full screen; macOS hides the traffic lights there. */
+  fullscreenChanged: boolean;
+}
+
+type PushName = keyof typeof pushChannels;
+
+type Invokes = typeof invokes;
+export type InvokeName = keyof Invokes;
+/** Arguments as the handler receives them, after parsing. */
+export type InvokeArgs<K extends InvokeName> = z.output<Invokes[K]['args']>;
+export type InvokeResult<K extends InvokeName> =
+  Invokes[K] extends InvokeDef<z.ZodTuple, infer R> ? R : never;
+
+/** The API the preload script exposes to the renderer as `window.rokura`. */
+export type RokuraApi = {
+  platform: string;
+  /** The path of a dropped or picked file, or "" for one with no path, such as a pasted image. */
+  pathForFile(file: File): string;
+} & {
+  [K in InvokeName]: (
+    ...args: z.input<Invokes[K]['args']>
+  ) => Promise<InvokeResult<K>>;
+} & {
+  [K in PushName as `on${Capitalize<K>}`]: (
+    listener: (payload: Pushes[K]) => void,
+  ) => () => void;
+};

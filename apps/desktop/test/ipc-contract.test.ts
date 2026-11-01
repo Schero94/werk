@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {invokeChannels, pushChannels} from '../src/shared/ipc-channels.ts';
-import {invokes} from '../src/shared/ipc.ts';
+import {invokes} from '@rokura/protocol/host-api/ipc';
+import {
+  invokeChannels,
+  pushChannels,
+} from '@rokura/protocol/host-api/ipc-channels';
 
 const parse = (name: keyof typeof invokes, ...args: unknown[]) =>
   invokes[name].args.parse(args);

@@ -8,27 +8,20 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {mock, test} from 'node:test';
+import {test} from 'node:test';
 
 import type {Tool} from '@rokura/core';
 import type {CoreEvent} from '@rokura/protocol';
 import {LocalSandbox} from '@rokura/sandbox';
 import {z} from 'zod';
 
+import {testEnv} from './host-env.ts';
+
 const dir = mkdtempSync(path.join(tmpdir(), 'rokura-durable-'));
 const work = mkdtempSync(path.join(tmpdir(), 'rokura-work-'));
 writeFileSync(path.join(work, 'a.txt'), 'alpha\n');
 
-mock.module('electron', {
-  namedExports: {
-    app: {getPath: () => dir},
-    safeStorage: {
-      isEncryptionAvailable: () => true,
-      encryptString: (s: string) => Buffer.from(`enc:${s}`),
-      decryptString: (b: Buffer) => b.toString().replace(/^enc:/, ''),
-    },
-  },
-});
+const env = testEnv(dir);
 
 async function load() {
   const {WorkspaceStore} =
@@ -87,7 +80,7 @@ const finish = (unified: string) => ({
 
 test('a turn that dies mid-step keeps its finished steps and is marked interrupted', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
-  const store = new WorkspaceStore(null);
+  const store = new WorkspaceStore(null, dir);
   const project = store.createProject({
     name: 'p',
     sources: [{kind: 'folder', path: work}],
@@ -127,7 +120,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
   ]);
 
   const registry = new ThreadRegistry({
-    settings: new SettingsStore(),
+    settings: new SettingsStore(env),
     store,
     runtime: () =>
       ({
@@ -150,7 +143,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
   await hanging;
 
   // The app "crashes" here: nothing was saved at the end of the turn. A fresh start reads what's on disk.
-  const after = new WorkspaceStore(null).loadThread(thread.id);
+  const after = new WorkspaceStore(null, dir).loadThread(thread.id);
 
   const roles = after.history.map(m => m.role);
   assert.deepEqual(roles, ['user', 'assistant', 'tool']);
@@ -183,7 +176,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
     false,
   );
 
-  assert.deepEqual(new WorkspaceStore(null).loadThread(thread.id), after);
+  assert.deepEqual(new WorkspaceStore(null, dir).loadThread(thread.id), after);
 
   registry.shutdown();
   await turn;
@@ -191,7 +184,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
 
 test('a call still waiting for approval is recorded as not run, and a torn last line is dropped', async () => {
   const {WorkspaceStore} = await load();
-  const store = new WorkspaceStore(null);
+  const store = new WorkspaceStore(null, dir);
   const project = store.projects[0]!;
   const thread = store.createThread(project.id, 'approval');
   const ev = (seq: number, e: object) =>
@@ -246,7 +239,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
     {flag: 'a'},
   );
 
-  const data = new WorkspaceStore(null).loadThread(thread.id);
+  const data = new WorkspaceStore(null, dir).loadThread(thread.id);
 
   assert.equal(data.history.length, 3);
   assert.match(
@@ -262,7 +255,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
 
 test('a leftover journal of a turn that was saved whole changes nothing', async () => {
   const {WorkspaceStore} = await load();
-  const store = new WorkspaceStore(null);
+  const store = new WorkspaceStore(null, dir);
   const thread = store.createThread(store.projects[0]!.id, 'stale');
   const events = [
     {type: 'turn.started', sessionId: thread.id, seq: 0, text: 'hi'},
@@ -289,7 +282,7 @@ test('a leftover journal of a turn that was saved whole changes nothing', async 
     events: [events[0]!],
   });
 
-  assert.deepEqual(new WorkspaceStore(null).loadThread(thread.id), {
+  assert.deepEqual(new WorkspaceStore(null, dir).loadThread(thread.id), {
     history,
     events,
   });
@@ -297,7 +290,7 @@ test('a leftover journal of a turn that was saved whole changes nothing', async 
 
 test('a turn another running copy of the app is writing is left alone', async () => {
   const {WorkspaceStore} = await load();
-  const store = new WorkspaceStore(null);
+  const store = new WorkspaceStore(null, dir);
   const thread = store.createThread(store.projects[0]!.id, 'elsewhere');
   const file = path.join(dir, 'threads', `${thread.id}.journal.jsonl`);
   const entry = {
@@ -315,7 +308,7 @@ test('a turn another running copy of the app is writing is left alone', async ()
 
 test("a thread file that can't be read is moved aside rather than overwritten", async () => {
   const {WorkspaceStore} = await load();
-  const store = new WorkspaceStore(null);
+  const store = new WorkspaceStore(null, dir);
   const thread = store.createThread(store.projects[0]!.id, 'corrupt');
   writeFileSync(
     path.join(dir, 'threads', `${thread.id}.json`),
@@ -341,7 +334,7 @@ test("a thread file that can't be read is moved aside rather than overwritten", 
 
 test('subagent records are kept per thread under safe names', async () => {
   const {WorkspaceStore} = await load();
-  const store = new WorkspaceStore(null);
+  const store = new WorkspaceStore(null, dir);
   const thread = store.createThread(store.projects[0]!.id, 'agents');
   const agents = store.agentStore(thread.id);
   const record = {

@@ -8,6 +8,7 @@ import {
   skillsForSession,
   snapshotCatalog,
 } from '@rokura/core';
+import type {HostEnv, HostEvents} from '@rokura/host';
 import {
   type McpProject,
   McpRegistry,
@@ -15,9 +16,12 @@ import {
   mcpAppTool,
 } from '@rokura/mcp';
 import type {McpRequest} from '@rokura/protocol';
-import {shell} from 'electron';
+import type {
+  ModelPricing,
+  SessionInfo,
+  Workspace,
+} from '@rokura/protocol/host-api/types';
 
-import type {ModelPricing, SessionInfo, Workspace} from '../shared/types';
 import {canvasTools} from './canvas';
 import {invalidateSessions} from './ipc/mcp-handlers';
 import {applySettings} from './ipc/settings-handlers';
@@ -30,7 +34,7 @@ import type {WorkspaceStore} from './stores/workspace-store';
 import {Tabs} from './tabs';
 import {Terminals} from './terminals';
 import {ThreadRegistry} from './thread-registry';
-import type {MainWindow} from './window';
+import {ThreadSnapshots} from './thread-snapshots';
 
 /** Everything IPC handlers work with: the stores, live threads, and the views pushed to the renderer. */
 export class AppContext {
@@ -45,6 +49,8 @@ export class AppContext {
   readonly terminals: Terminals;
   /** The tabs beside threads, per checkout. */
   readonly tabs: Tabs;
+  /** Each worktree thread's files, saved to a git ref after its turns. */
+  readonly snapshots: ThreadSnapshots;
   /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */
   readonly settingsHost: SettingsHost = {
     view: () => this.settings.toPublic(this.catalog),
@@ -59,17 +65,26 @@ export class AppContext {
   constructor(
     readonly settings: SettingsStore,
     readonly store: WorkspaceStore,
-    readonly window: MainWindow,
+    /** Where the host runs: its data folder, secrets, and the desktop when there is one. */
+    readonly env: HostEnv,
+    /** Pushes to every connected client: the window, and later remote ones. */
+    readonly events: HostEvents,
   ) {
+    const push = events.push.bind(events);
     this.mcp = new McpService({
       secrets: settings.mcpSecrets,
       auth: settings.mcpAuth,
-      openUrl: url => void shell.openExternal(url),
+      openUrl: url => {
+        if (env.desktop) void env.desktop.openExternal(url);
+        else console.log(`Open this link to sign in: ${url}`);
+      },
       autoStart: true,
       findIcons: true,
       registry: new McpRegistry(),
-      onChange: () => window.push('mcpChanged', null),
+      onChange: () => push('mcpChanged', null),
     });
+
+    this.snapshots = new ThreadSnapshots(store, settings);
 
     this.threads = new ThreadRegistry({
       settings,
@@ -117,10 +132,11 @@ export class AppContext {
         );
       },
       onEvent: event => {
-        window.push('event', event);
+        push('event', event);
         this.queue.onEvent(event);
       },
       onTurnFinished: threadId => {
+        void this.snapshots.request(threadId);
         // Unread unless the user is looking at it right now; the renderer chimes when a thread turns unread.
         if (!this.isWatching(threadId))
           store.updateThread(threadId, {unread: true});
@@ -148,16 +164,14 @@ export class AppContext {
     });
 
     this.terminals = new Terminals({
-      onData: (id, data, end) => window.push('terminalData', {id, data, end}),
+      onData: (id, data, end) => push('terminalData', {id, data, end}),
       onExit: (id, exitCode) => {
-        window.push('terminalExit', {id, exitCode});
+        push('terminalExit', {id, exitCode});
         this.tabs.terminalExited(id);
       },
     });
 
-    this.tabs = new Tabs(this.terminals, tabs =>
-      window.push('tabsChanged', tabs),
-    );
+    this.tabs = new Tabs(this.terminals, tabs => push('tabsChanged', tabs));
 
     this.queue = new MessageQueue({
       running: threadId => this.threads.running(threadId),
@@ -165,8 +179,7 @@ export class AppContext {
       steer: (threadId, {text, attachments}) =>
         this.threads.session(threadId).steer(text, attachments),
       cancel: threadId => this.threads.session(threadId).cancel(),
-      onChanged: (threadId, queued) =>
-        window.push('queueChanged', {threadId, queued}),
+      onChanged: (threadId, queued) => push('queueChanged', {threadId, queued}),
     });
   }
 
@@ -200,6 +213,7 @@ export class AppContext {
       this.settings,
       this.store,
       this.catalog,
+      this.env.sandboxes,
       projectId,
       threadId,
     );
@@ -319,15 +333,15 @@ export class AppContext {
   }
 
   broadcastWorkspace(): void {
-    this.window.push('workspaceChanged', this.workspace());
+    this.events.push('workspaceChanged', this.workspace());
   }
 
   broadcastSession(): void {
-    this.window.push('sessionChanged', this.sessionInfo());
+    this.events.push('sessionChanged', this.sessionInfo());
   }
 
   broadcastSettings(): void {
-    this.window.push('settingsChanged', this.settings.toPublic(this.catalog));
+    this.events.push('settingsChanged', this.settings.toPublic(this.catalog));
   }
 
   /** Opens a project, and a thread in it or a blank one, which will work in `worktreeId` (default: Local). */
@@ -347,7 +361,7 @@ export class AppContext {
   isWatching(threadId: string): boolean {
     return (
       this.store.activeThreadId === threadId &&
-      (this.window.browserWindow?.isFocused() ?? false)
+      (this.env.desktop?.isFocused() ?? false)
     );
   }
 

@@ -1,19 +1,14 @@
-import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {readFile, stat} from 'node:fs/promises';
 import {extname, relative} from 'node:path';
-import {pathToFileURL} from 'node:url';
-import {promisify} from 'node:util';
 
-import {app, shell} from 'electron';
+import {requireDesktop} from '@rokura/host';
+import type {FileArtifact} from '@rokura/protocol/host-api/artifacts';
 
-import type {FileArtifact} from '../../shared/artifacts';
 import type {AppContext} from '../app-context';
 import {locateFile} from '../locate-file';
 import {stagePendingPage} from '../preview';
 import type {Handlers} from './register';
-
-const exec = promisify(execFile);
 
 /** Past these a file isn't shown in a tab: open it in its own app instead. */
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
@@ -116,6 +111,7 @@ export function fileHandlers(
     async openFile(path, action) {
       const file = find(path);
       if (!file) throw new Error(`${path} isn't in this project.`);
+      const shell = requireDesktop(ctx.env);
       if (action === 'reveal') return shell.showItemInFolder(file.absolute);
 
       if (action === 'default') {
@@ -125,16 +121,7 @@ export function fileHandlers(
         return;
       }
 
-      // The default browser, whatever app the file type would normally open in.
-      const browser = await app
-        .getApplicationInfoForProtocol('https://')
-        .catch(() => null);
-
-      if (process.platform === 'darwin' && browser?.path) {
-        await exec('open', ['-a', browser.path, file.absolute]);
-      } else {
-        await shell.openExternal(pathToFileURL(file.absolute).href);
-      }
+      await shell.openInBrowser(file.absolute);
     },
   };
 }

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import type {PlaceTabs} from '@rokura/protocol/host-api/types';
+
 import {Tabs} from '../src/main/tabs.ts';
 import type {Terminals} from '../src/main/terminals.ts';
-import type {PlaceTabs} from '../src/shared/types.ts';
 
 /** Shells that only record what happened to them. */
 function fakeTerminals() {

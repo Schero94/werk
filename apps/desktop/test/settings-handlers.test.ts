@@ -7,18 +7,10 @@ import {after, mock, test} from 'node:test';
 import {listProviders, snapshotCatalog} from '@rokura/core';
 
 import type {AppContext} from '../src/main/app-context.ts';
+import {testEnv} from './host-env.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'rokura-key-test-'));
-mock.module('electron', {
-  namedExports: {
-    app: {getPath: () => dir},
-    safeStorage: {
-      isEncryptionAvailable: () => true,
-      encryptString: (s: string) => Buffer.from(`enc:${s}`),
-      decryptString: (b: Buffer) => b.toString().replace(/^enc:/, ''),
-    },
-  },
-});
+const env = testEnv(dir);
 
 after(() => rmSync(dir, {recursive: true, force: true}));
 
@@ -30,7 +22,7 @@ async function setup(credential = true, custom = false) {
     await import('../src/main/ipc/settings-handlers.ts');
 
   rmSync(join(dir, 'settings.json'), {force: true});
-  const settings = new SettingsStore();
+  const settings = new SettingsStore(env);
   const credentialId = credential
     ? settings.addCredential(
         {

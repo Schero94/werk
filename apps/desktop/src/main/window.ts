@@ -2,16 +2,15 @@ import {existsSync, statSync} from 'node:fs';
 import {extname, join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
+import type {Pushes} from '@rokura/protocol/host-api/ipc';
+import {pushChannels} from '@rokura/protocol/host-api/ipc-channels';
+import {PREVIEW_SCHEME} from '@rokura/protocol/host-api/preview';
 import {
   BrowserWindow,
   type IpcMainInvokeEvent,
   nativeTheme,
   shell,
 } from 'electron';
-
-import type {Pushes} from '../shared/ipc';
-import {pushChannels} from '../shared/ipc-channels';
-import {PREVIEW_SCHEME} from '../shared/preview';
 
 /**
  * The mascot app icon, rendered from resources/icon.svg. Resolved from the built main folder:

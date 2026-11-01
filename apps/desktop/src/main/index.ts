@@ -2,10 +2,12 @@ import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {loadCatalog} from '@rokura/core';
+import {adoptLoginShellPath, HostEvents} from '@rokura/host';
 import {app, BrowserWindow} from 'electron';
 
 import {AppContext} from './app-context';
 import {DevData} from './dev-data';
+import {electronEnv} from './electron-env';
 import {devDataHandlers} from './ipc/dev-data-handlers';
 import {fileHandlers} from './ipc/file-handlers';
 import {mcpHandlers} from './ipc/mcp-handlers';
@@ -17,8 +19,8 @@ import {terminalHandlers} from './ipc/terminal-handlers';
 import {threadHandlers} from './ipc/thread-handlers';
 import {usageHandlers} from './ipc/usage-handlers';
 import {worktreeHandlers} from './ipc/worktree-handlers';
-import {handlePreviews, registerPreviewScheme} from './preview';
-import {adoptLoginShellPath} from './shell-path';
+import {handlePreviews, registerPreviewScheme} from './preview-scheme';
+import {refreshRepoIdentities} from './repo-identity';
 import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
 import {APP_ICON, MainWindow} from './window';
@@ -35,18 +37,24 @@ if (
 const devData = new DevData();
 if (DevData.enabled) devData.apply();
 
-adoptLoginShellPath();
+// A dev build is started from a terminal and already has the shell's PATH.
+if (app.isPackaged) adoptLoginShellPath();
 registerPreviewScheme();
 
 const window = new MainWindow();
+// The window is one subscriber to what the host pushes; a remote client would be another.
+const events = new HostEvents();
+events.subscribe((name, payload) => window.push(name, payload));
 let ctx: AppContext | undefined;
 let handlers: Handlers | undefined;
 
 /** Builds the stores, context and handlers on the current userData folder. */
 function boot(): AppContext {
-  const settings = new SettingsStore();
-  const store = new WorkspaceStore(settings.takeLegacyWorkspace());
-  const context = new AppContext(settings, store, window);
+  // Built on every boot: the dev build can switch the data folder between boots.
+  const env = electronEnv(window);
+  const settings = new SettingsStore(env);
+  const store = new WorkspaceStore(settings.takeLegacyWorkspace(), env.dataDir);
+  const context = new AppContext(settings, store, env, events);
   ctx = context;
   handlers = {
     ...settingsHandlers(context),
@@ -63,16 +71,33 @@ function boot(): AppContext {
 
   // Fresh model data arrives in the background; the bundled catalog covers the first launch and offline use.
   void loadCatalog({
-    cacheFile: join(app.getPath('userData'), 'models-catalog.json'),
+    cacheFile: join(env.dataDir, 'models-catalog.json'),
   }).then(c => {
     context.catalog = c;
   });
 
+  // Projects made before repo identity was recorded, or whose folders' remotes changed since.
+  void refreshRepoIdentities(store);
+
   return context;
 }
 
+/** Longest the app waits on quit for the last snapshots. */
+const QUIT_SNAPSHOT_MS = 5000;
+
 async function shutdown(): Promise<void> {
+  // Threads in the middle of a turn haven't been snapshotted since their files last changed.
+  const busy =
+    ctx?.store.threads
+      .filter(t => ctx?.threads.status(t.id) !== 'idle')
+      .map(t => t.id) ?? [];
+
   ctx?.threads.shutdown();
+  if (ctx)
+    await Promise.race([
+      ctx.snapshots.flush(busy),
+      new Promise(resolve => setTimeout(resolve, QUIT_SNAPSHOT_MS)),
+    ]);
   ctx?.terminals.shutdown();
   await ctx?.mcp.close();
 }
@@ -103,8 +128,16 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => {
-  void shutdown();
+let quitReady = false;
+
+app.on('before-quit', event => {
+  if (quitReady) return;
+  // Hold the quit until the last snapshots are written, then quit for real.
+  event.preventDefault();
+  void shutdown().finally(() => {
+    quitReady = true;
+    app.quit();
+  });
 });
 
 app.on('window-all-closed', () => {

@@ -1,8 +1,12 @@
 import {readFileSync, statSync, writeFileSync} from 'node:fs';
 import {basename, join, resolve, sep} from 'node:path';
 
-import type {ResolveConflictInput} from '../shared/inputs';
-import type {ConflictCheckout, ConflictState} from '../shared/types';
+import type {ResolveConflictInput} from '@rokura/protocol/host-api/inputs';
+import type {
+  ConflictCheckout,
+  ConflictState,
+} from '@rokura/protocol/host-api/types';
+
 import {
   abortIntegration,
   conflictedFiles,

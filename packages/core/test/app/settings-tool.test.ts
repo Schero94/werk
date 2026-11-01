@@ -160,6 +160,7 @@ function memoryHost() {
     smallModelId: null,
     subagentModelId: null,
     observerModelId: null,
+    pushSnapshots: false,
   };
 
   const keys = new Map<string, string>();

@@ -107,6 +107,35 @@ export function AgentTab({
             />
           </ItemMain>
         </ItemRow>
+        <ItemRow>
+          <ItemMain>
+            <ItemIcon>
+              <ShieldIcon size={16} />
+            </ItemIcon>
+            <ItemText>
+              <ItemName>Push thread snapshots</ItemName>
+              <ItemDetail>
+                After each turn, worktree threads save their files to
+                refs/rokura/… in the repository. When on, those refs are also
+                pushed to origin.
+              </ItemDetail>
+            </ItemText>
+            <ChipSelect
+              small
+              title="Push thread snapshots"
+              label={settings.pushSnapshots ? 'On' : 'Off'}
+              value={settings.pushSnapshots ? 'on' : 'off'}
+              aria-label="Push thread snapshots"
+              onValueChange={value =>
+                void onSave({pushSnapshots: value === 'on'})
+              }
+              options={[
+                {value: 'off', label: 'Off'},
+                {value: 'on', label: 'On'},
+              ]}
+            />
+          </ItemMain>
+        </ItemRow>
       </SettingsCard>
       <SettingsGroupHead>
         <SettingsGroupTitle>Saved answers</SettingsGroupTitle>

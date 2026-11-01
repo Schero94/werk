@@ -1,10 +1,10 @@
 import {mkdirSync} from 'node:fs';
 import path from 'node:path';
 
-import {app, dialog} from 'electron';
+import type {ProjectInput} from '@rokura/protocol/host-api/inputs';
 
-import type {ProjectInput} from '../../shared/inputs';
 import type {AppContext} from '../app-context';
+import {refreshRepoIdentities} from '../repo-identity';
 import type {Handlers} from './register';
 
 type ProjectHandlers = Pick<
@@ -19,8 +19,8 @@ type ProjectHandlers = Pick<
 >;
 
 /** Where the Personal project lives: a folder Rokura makes for users who don't want to pick one. */
-const personalFolder = () =>
-  path.join(app.getPath('home'), 'Rokura', 'Personal');
+const personalFolder = (homeDir: string) =>
+  path.join(homeDir, 'Rokura', 'Personal');
 
 /** Projects need a folder: it is where shell commands run. */
 function requireFolder(input: ProjectInput): ProjectInput {
@@ -41,25 +41,18 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     },
 
     async pickFolders() {
-      const win = ctx.window.browserWindow;
-      if (!win) return [];
-      const result = await dialog.showOpenDialog(win, {
-        title: 'Add folders',
-        properties: ['openDirectory', 'createDirectory', 'multiSelections'],
-        defaultPath: app.getPath('home'),
-      });
-
-      return result.canceled ? [] : result.filePaths;
+      return (await ctx.env.desktop?.pickFolders(ctx.env.homeDir)) ?? [];
     },
 
     createProject(input) {
       const project = store.createProject(requireFolder(input));
       ctx.activate(project.id, null);
+      void refreshRepoIdentities(store, project.id);
     },
 
     // Opens the project on the Personal folder, making both when they don't exist yet.
     createPersonalProject() {
-      const folder = personalFolder();
+      const folder = personalFolder(ctx.env.homeDir);
       mkdirSync(folder, {recursive: true});
       const existing = store.projects.find(p =>
         p.sources.some(a => a.kind === 'folder' && a.path === folder),
@@ -76,8 +69,11 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     },
 
     updateProject(id, input) {
-      if (store.updateProject(id, requireFolder(input)))
+      if (store.updateProject(id, requireFolder(input))) {
         ctx.threads.invalidateAll(id);
+        void refreshRepoIdentities(store, id);
+      }
+
       ctx.broadcastWorkspace();
       if (store.activeProjectId === id) ctx.broadcastSession();
     },

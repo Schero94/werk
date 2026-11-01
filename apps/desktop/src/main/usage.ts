@@ -1,8 +1,8 @@
 import {existsSync, readFileSync} from 'node:fs';
 
 import type {CoreEvent, StepUsage} from '@rokura/protocol';
+import type {UsageEntry} from '@rokura/protocol/host-api/types';
 
-import type {UsageEntry} from '../shared/types';
 import {writeFileAtomic} from './stores/durable-file';
 import type {ThreadMeta} from './stores/workspace-store';
 

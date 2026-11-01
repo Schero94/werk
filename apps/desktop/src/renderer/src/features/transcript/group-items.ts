@@ -6,11 +6,11 @@ import {
   parseMcpToolName,
   SPAWN_AGENT,
 } from '@rokura/protocol';
-
-import {ARTIFACT_TOOLS} from '../../../../shared/artifacts';
+import {ARTIFACT_TOOLS} from '@rokura/protocol/host-api/artifacts';
 // Relative, not @shared: the main process's tests load this file without the renderer's path aliases.
-import {SHOW_CANVAS} from '../../../../shared/canvas';
-import {SHOW_PREVIEW} from '../../../../shared/preview';
+import {SHOW_CANVAS} from '@rokura/protocol/host-api/canvas';
+import {SHOW_PREVIEW} from '@rokura/protocol/host-api/preview';
+
 import type {Item} from './transcript-reducer';
 
 export type ToolItem = Extract<Item, {kind: 'tool'}>;

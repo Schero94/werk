@@ -10,9 +10,9 @@ import {tmpdir} from 'node:os';
 import {join, relative} from 'node:path';
 
 import type {CoreEvent} from '@rokura/protocol';
+import type {SharedChoice} from '@rokura/protocol/host-api/inputs';
+import type {SharedFile} from '@rokura/protocol/host-api/types';
 
-import type {SharedChoice} from '../shared/inputs';
-import type {SharedFile} from '../shared/types';
 import {git} from './git';
 import {locateFile} from './locate-file';
 

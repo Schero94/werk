@@ -9,7 +9,7 @@ import {
   resolveModel,
   titleModelConfig,
 } from '@rokura/core';
-import {LocalSandbox} from '@rokura/sandbox';
+import type {SandboxFactory} from '@rokura/sandbox';
 
 import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
@@ -25,6 +25,7 @@ export function resolveRuntime(
   settings: SettingsStore,
   store: WorkspaceStore,
   catalog: Catalog,
+  sandboxes: SandboxFactory,
   projectId: string,
   threadId: string | null,
 ) {
@@ -68,7 +69,7 @@ export function resolveRuntime(
     /** The model's name on its own, e.g. "Claude Sonnet 4.5", where `label` also names the provider. */
     modelName: config.name,
     inputs: modelInputs(catalog, config),
-    sandbox: new LocalSandbox({mounts, allowNetwork: settings.network}),
+    sandbox: sandboxes({mounts, allowNetwork: settings.network}),
     memoryModel: resolveMemoryModel(settings, catalog, {
       config: connected,
       keys,

@@ -3,9 +3,8 @@ import {accessSync, chmodSync, constants, existsSync, statSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 
+import type {TerminalSnapshot} from '@rokura/protocol/host-api/types';
 import {type IPty, spawn} from 'node-pty';
-
-import type {TerminalSnapshot} from '../shared/types';
 
 /** What a shell printed is kept up to this many characters, so a tab shown again later has recent output. */
 const MAX_BUFFER = 256 * 1024;

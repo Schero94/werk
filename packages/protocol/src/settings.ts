@@ -118,6 +118,8 @@ export const SettingsView = z.object({
   subagentModelId: z.string().nullable(),
   /** The model observational memory's Observer and Reflector run on; null uses the small model. */
   observerModelId: z.string().nullable(),
+  /** Push worktree threads' snapshots (`refs/rokura/<thread>`) to the repository's origin after each turn. */
+  pushSnapshots: z.boolean(),
 });
 export type SettingsView = z.infer<typeof SettingsView>;
 

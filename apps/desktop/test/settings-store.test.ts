@@ -2,21 +2,14 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {mock, test} from 'node:test';
+import {test} from 'node:test';
+
+import {testEnv} from './host-env.ts';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'rokura-settings-'));
 
 // A reversible stand-in for the OS keychain.
-mock.module('electron', {
-  namedExports: {
-    app: {getPath: () => dir},
-    safeStorage: {
-      isEncryptionAvailable: () => true,
-      encryptString: (s: string) => Buffer.from(`enc:${s}`),
-      decryptString: (b: Buffer) => b.toString().replace(/^enc:/, ''),
-    },
-  },
-});
+const env = testEnv(dir);
 
 async function load() {
   const {SettingsStore} = await import('../src/main/stores/settings-store.ts');
@@ -43,7 +36,7 @@ test('version 1 settings become credentials and models', async () => {
     }),
   );
 
-  const store = new SettingsStore();
+  const store = new SettingsStore(env);
   const pub = store.toPublic(catalog);
   assert.equal(pub.policy, 'auto');
   assert.deepEqual(pub.credentials.map(c => c.name).sort(), [
@@ -88,7 +81,7 @@ test('version 2 provider keys and per-model keys become credentials', async () =
     }),
   );
 
-  const store = new SettingsStore();
+  const store = new SettingsStore(env);
   assert.equal(store.connection('anthropic/a')!.keys.model, 'ak');
   assert.equal(store.connection('openai/b')!.keys.model, 'own');
   assert.equal(store.credentials.length, 2);
@@ -107,7 +100,7 @@ test('credentials connect models, and removing one leaves them disconnected', as
     }),
   );
 
-  const store = new SettingsStore();
+  const store = new SettingsStore(env);
 
   store.addModels(
     [{kind: 'catalog', providerId: 'anthropic', modelId: 'claude-sonnet-5-5'}],
@@ -227,7 +220,7 @@ test("a saved key can't be redirected, substituted or sent in the clear", async 
     }),
   );
 
-  const store = new SettingsStore();
+  const store = new SettingsStore(env);
   const anthropic = store.addCredential(
     {name: '', providerId: 'anthropic', apiKey: 'secret'},
     providers,
@@ -321,7 +314,7 @@ test('small and subagent models are picked from enabled ones and reset when remo
     }),
   );
 
-  const store = new SettingsStore();
+  const store = new SettingsStore(env);
   store.addModels(
     [
       {kind: 'catalog', providerId: 'openai', modelId: 'gpt-5.5'},

@@ -13,14 +13,13 @@ import path from 'node:path';
 import {mock, test} from 'node:test';
 
 import type {CoreEvent} from '@rokura/protocol';
-
 import {
   previewKey,
   previewPages,
   previewThumbUrl,
   previewUrl,
   SHOW_PREVIEW,
-} from '../src/shared/preview.ts';
+} from '@rokura/protocol/host-api/preview';
 
 // The protocol handler is captured, so the tests can ask it for files the way a preview frame would.
 let handler: ((req: Request) => Promise<Response>) | undefined;
@@ -38,6 +37,7 @@ mock.module('electron', {
 // Loaded after the mock, so they get it.
 const load = async () => ({
   ...(await import('../src/main/preview.ts')),
+  ...(await import('../src/main/preview-scheme.ts')),
   ...(await import('../src/main/preview-files.ts')),
   ...(await import('../src/renderer/src/features/transcript/group-items.ts')),
   ...(await import('../src/renderer/src/features/transcript/transcript-reducer.ts')),

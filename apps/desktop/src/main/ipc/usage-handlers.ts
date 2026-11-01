@@ -1,16 +1,13 @@
 import {join} from 'node:path';
 
-import {app} from 'electron';
+import type {UsageReport} from '@rokura/protocol/host-api/types';
 
-import type {UsageReport} from '../../shared/types';
 import type {AppContext} from '../app-context';
 import {UsageCache} from '../usage';
 import type {Handlers} from './register';
 
 export function usageHandlers(ctx: AppContext): Pick<Handlers, 'getUsage'> {
-  const cache = new UsageCache(
-    join(app.getPath('userData'), 'usage-cache.json'),
-  );
+  const cache = new UsageCache(join(ctx.env.dataDir, 'usage-cache.json'));
 
   return {
     getUsage() {

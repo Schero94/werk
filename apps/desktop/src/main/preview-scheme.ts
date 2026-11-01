@@ -1,0 +1,25 @@
+import {PREVIEW_SCHEME} from '@rokura/protocol/host-api/preview';
+import {protocol} from 'electron';
+
+import {previewHandler} from './preview';
+import {pageThumbnail} from './preview-thumbs';
+
+/** Before the app is ready: lets previews load as their own origins, apart from the app's page. */
+export function registerPreviewScheme(): void {
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: PREVIEW_SCHEME,
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+      },
+    },
+  ]);
+}
+
+/** Serves saved previews, attachments and pending pages on the preview scheme, with thumbnails from a hidden window. */
+export function handlePreviews(threadDir: (threadId: string) => string): void {
+  protocol.handle(PREVIEW_SCHEME, previewHandler(threadDir, pageThumbnail));
+}

@@ -1,4 +1,9 @@
 export {commandEnv} from './env.ts';
+export {
+  localSandboxes,
+  type SandboxFactory,
+  type SandboxRequest,
+} from './factory.ts';
 export {LocalSandbox} from './local-sandbox.ts';
 export type {
   DirEntry,

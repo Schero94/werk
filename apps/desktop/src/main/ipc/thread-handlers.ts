@@ -9,10 +9,11 @@ import {
   resolveModel,
   titleModelConfig,
 } from '@rokura/core';
+import {requireDesktop} from '@rokura/host';
 import type {Attachment} from '@rokura/protocol';
+import type {AttachmentInput} from '@rokura/protocol/host-api/inputs';
+import type {GitState} from '@rokura/protocol/host-api/types';
 
-import type {AttachmentInput} from '../../shared/inputs';
-import type {GitState} from '../../shared/types';
 import type {AppContext} from '../app-context';
 import {
   attachmentImage,
@@ -380,18 +381,30 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     attachmentPreview(threadId, id) {
       if (!store.thread(threadId)) return null;
 
-      return attachmentPreview(store.attachmentsDir(threadId), id);
+      return attachmentPreview(
+        store.attachmentsDir(threadId),
+        id,
+        ctx.env.images,
+      );
     },
 
     async attachmentImage(threadId, id) {
       if (!store.thread(threadId)) return null;
 
-      return attachmentImage(store.attachmentsDir(threadId), id);
+      return attachmentImage(
+        store.attachmentsDir(threadId),
+        id,
+        ctx.env.images,
+      );
     },
 
     async openAttachment(threadId, id) {
       if (!store.thread(threadId)) return;
-      await openAttachment(store.attachmentsDir(threadId), id);
+      await openAttachment(
+        store.attachmentsDir(threadId),
+        id,
+        requireDesktop(ctx.env),
+      );
     },
 
     stagePendingPage(html) {
@@ -447,7 +460,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
   ): Attachment[] {
     const dir = store.attachmentsDir(threadId);
 
-    return inputs.map(a => saveAttachment(dir, a));
+    return inputs.map(a => saveAttachment(dir, a, ctx.env.images));
   }
 
   /** The other threads working in the same checkout, archived ones aside. */

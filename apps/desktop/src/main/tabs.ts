@@ -1,6 +1,11 @@
 import {randomUUID} from 'node:crypto';
 
-import type {PlaceTabs, TerminalTab, ToolTab} from '../shared/types';
+import type {
+  PlaceTabs,
+  TerminalTab,
+  ToolTab,
+} from '@rokura/protocol/host-api/types';
+
 import type {Terminals} from './terminals';
 
 /** A checkout: a project's main one (`worktreeId` null) or one of its worktrees. */

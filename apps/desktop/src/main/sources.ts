@@ -2,8 +2,8 @@ import {randomUUID} from 'node:crypto';
 import {existsSync, realpathSync} from 'node:fs';
 import {basename, isAbsolute, join, relative, resolve} from 'node:path';
 
-import type {SourceInput} from '../shared/inputs';
-import type {Source, Worktree} from '../shared/types';
+import type {SourceInput} from '@rokura/protocol/host-api/inputs';
+import type {Source, Worktree} from '@rokura/protocol/host-api/types';
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
   ? Omit<T, K>

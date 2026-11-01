@@ -4,10 +4,12 @@ import {readFile} from 'node:fs/promises';
 import {basename, extname, join} from 'node:path';
 
 import type {AttachmentReader} from '@rokura/core';
+import type {DesktopShell, ImageCodec} from '@rokura/host';
 import type {Attachment} from '@rokura/protocol';
-import {type NativeImage, nativeImage, shell} from 'electron';
-
-import {type AttachmentInput, MAX_ATTACHMENT_BYTES} from '../shared/inputs';
+import {
+  type AttachmentInput,
+  MAX_ATTACHMENT_BYTES,
+} from '@rokura/protocol/host-api/inputs';
 
 /** Longest image edge sent to the model; larger images cost more tokens without helping it. */
 const MAX_IMAGE_EDGE = 1568;
@@ -35,6 +37,7 @@ function mediaTypeOf(name: string): string {
 export function saveAttachment(
   dir: string,
   input: AttachmentInput,
+  images: ImageCodec,
 ): Attachment {
   let name: string;
   let mediaType: string;
@@ -58,7 +61,8 @@ export function saveAttachment(
     bytes = Buffer.from(input.data);
   }
 
-  bytes = downscale(bytes, mediaType);
+  if (mediaType === 'image/png' || mediaType === 'image/jpeg')
+    bytes = images.downscale(bytes, mediaType, MAX_IMAGE_EDGE);
 
   const ext = extname(name).toLowerCase();
   const id = `${randomUUID()}${/^\.\w{1,10}$/.test(ext) ? ext : ''}`;
@@ -78,16 +82,19 @@ export function attachmentReader(dir: string): AttachmentReader {
   return id => readFile(storedFile(dir, id));
 }
 
-export function attachmentPreview(dir: string, id: string): string | null {
-  const image = nativeImage.createFromPath(storedFile(dir, id));
-
-  return image.isEmpty() ? null : fit(image, PREVIEW_EDGE).toDataURL();
+export function attachmentPreview(
+  dir: string,
+  id: string,
+  images: ImageCodec,
+): string | null {
+  return images.dataUrl(storedFile(dir, id), PREVIEW_EDGE);
 }
 
 /** The stored image at full size, keeping its format (so GIFs stay animated). */
 export async function attachmentImage(
   dir: string,
   id: string,
+  images: ImageCodec,
 ): Promise<string | null> {
   const file = storedFile(dir, id);
   const mediaType = mediaTypeOf(id);
@@ -98,20 +105,22 @@ export async function attachmentImage(
     return bytes && `data:${mediaType};base64,${bytes.toString('base64')}`;
   }
 
-  // Pasted images may be stored without an extension; let Electron sniff them.
-  const image = nativeImage.createFromPath(file);
-
-  return image.isEmpty() ? null : image.toDataURL();
+  // Pasted images may be stored without an extension; let the codec sniff them.
+  return images.dataUrl(file);
 }
 
 /**
  * Opens the thread's copy of an attachment in its default app. Only types the app knows (images, PDFs, text, HTML) open:
  * anything else could be an app or a script.
  */
-export async function openAttachment(dir: string, id: string): Promise<void> {
+export async function openAttachment(
+  dir: string,
+  id: string,
+  desktop: DesktopShell,
+): Promise<void> {
   if (!MEDIA_TYPES[extname(id).toLowerCase()])
     throw new Error("This kind of file can't be opened from here.");
-  const error = await shell.openPath(storedFile(dir, id));
+  const error = await desktop.openPath(storedFile(dir, id));
   if (error) throw new Error(error);
 }
 
@@ -119,25 +128,4 @@ function storedFile(dir: string, id: string): string {
   if (basename(id) !== id) throw new Error('Invalid attachment.');
 
   return join(dir, id);
-}
-
-/** Shrinks PNG and JPEG images to the size the model gets, keeping their format. Others are kept as they are. */
-function downscale(bytes: Buffer, mediaType: string): Buffer {
-  if (mediaType !== 'image/png' && mediaType !== 'image/jpeg') return bytes;
-  const image = nativeImage.createFromBuffer(bytes);
-  const {width, height} = image.getSize();
-  if (image.isEmpty() || Math.max(width, height) <= MAX_IMAGE_EDGE)
-    return bytes;
-  const small = fit(image, MAX_IMAGE_EDGE);
-
-  return mediaType === 'image/png' ? small.toPNG() : small.toJPEG(85);
-}
-
-function fit(image: NativeImage, edge: number): NativeImage {
-  const {width, height} = image.getSize();
-  if (Math.max(width, height) <= edge) return image;
-
-  return width >= height
-    ? image.resize({width: edge, quality: 'good'})
-    : image.resize({height: edge, quality: 'good'});
 }

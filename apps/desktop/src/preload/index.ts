@@ -1,12 +1,14 @@
+import type {RokuraApi} from '@rokura/protocol/host-api/ipc';
+import {
+  invokeChannels,
+  pushChannels,
+} from '@rokura/protocol/host-api/ipc-channels';
 import {
   contextBridge,
   type IpcRendererEvent,
   ipcRenderer,
   webUtils,
 } from 'electron';
-
-import type {RokuraApi} from '../shared/ipc';
-import {invokeChannels, pushChannels} from '../shared/ipc-channels';
 
 const api: Record<string, unknown> = {
   platform: process.platform,

@@ -2,9 +2,8 @@ import {existsSync} from 'node:fs';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {dirname} from 'node:path';
 
+import {DESKTOP_HEIGHT} from '@rokura/protocol/host-api/preview';
 import {BrowserWindow} from 'electron';
-
-import {DESKTOP_HEIGHT} from '../shared/preview';
 
 /** How long a page gets to load, and then to settle (fonts, first data) before it's captured. */
 const LOAD_TIMEOUT_MS = 15_000;

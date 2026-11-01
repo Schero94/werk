@@ -16,6 +16,7 @@ import {
   snapshotCatalog,
   validEffort,
 } from '@rokura/core';
+import type {HostEnv} from '@rokura/host';
 import type {AuthStore, SecretStore} from '@rokura/mcp';
 import {
   type AdapterId,
@@ -24,27 +25,26 @@ import {
   PermissionRule,
   sameRule,
 } from '@rokura/protocol';
-import {app, safeStorage} from 'electron';
-
 import type {
   AddModelInput,
   CredentialInput,
   CredentialUpdate,
   ModelUpdate,
   SettingsUpdate,
-} from '../../shared/inputs';
+} from '@rokura/protocol/host-api/inputs';
 import type {
   AppSettings,
   CredentialSummary,
   ModelSummary,
   ProviderSummary,
-} from '../../shared/types';
+} from '@rokura/protocol/host-api/types';
+
 import {fileVersion} from './file-version';
 
 /** Providers that always show up in Settings so their key can be added before any model is. */
 export const PRESET_PROVIDERS = ['anthropic', 'openai'] as const;
 
-/** A saved key and endpoint. The key is encrypted with the OS keychain and base64-encoded. */
+/** A saved key and endpoint. The key is encrypted with the host's cipher (the OS keychain on desktop). */
 interface StoredCredential {
   id: string;
   name: string;
@@ -70,6 +70,8 @@ interface StoredSettings {
   smallModelId?: string | null;
   subagentModelId?: string | null;
   observerModelId?: string | null;
+  /** Push thread snapshots to origin; off when absent. */
+  pushSnapshots?: boolean;
   /** Values for `${NAME}` in MCP server configs, encrypted like API keys. */
   mcpSecrets?: Record<string, string>;
   /** OAuth registrations and tokens for MCP servers, by server URL, encrypted like API keys. */
@@ -90,12 +92,15 @@ const DEFAULTS: StoredSettings = {
 };
 
 export class SettingsStore {
-  private readonly file = join(app.getPath('userData'), 'settings.json');
+  private readonly file: string;
+  private readonly cipher: HostEnv['cipher'];
   private data: StoredSettings;
   /** The version of the file this copy last read or wrote. */
   private version = 0;
 
-  constructor() {
+  constructor(env: Pick<HostEnv, 'dataDir' | 'cipher'>) {
+    this.file = join(env.dataDir, 'settings.json');
+    this.cipher = env.cipher;
     this.data = {...DEFAULTS, credentials: [], models: []};
     if (existsSync(this.file)) this.load();
   }
@@ -186,6 +191,10 @@ export class SettingsStore {
   }
 
   /** The model the user picked for observational memory, if it's still enabled. */
+  get pushSnapshots(): boolean {
+    return this.data.pushSnapshots ?? false;
+  }
+
   get observerModel(): ModelConfig | undefined {
     return this.model(this.data.observerModelId);
   }
@@ -250,6 +259,8 @@ export class SettingsStore {
     this.refresh();
     if (u.policy !== undefined) this.data.policy = u.policy;
     if (u.network !== undefined) this.data.network = u.network;
+    if (u.pushSnapshots !== undefined)
+      this.data.pushSnapshots = u.pushSnapshots;
     if (u.defaultModelId !== undefined && this.model(u.defaultModelId))
       this.data.defaultModelId = u.defaultModelId;
 
@@ -552,6 +563,7 @@ export class SettingsStore {
       smallModelId: this.smallModel?.id ?? null,
       subagentModelId: this.subagentModel?.id ?? null,
       observerModelId: this.observerModel?.id ?? null,
+      pushSnapshots: this.pushSnapshots,
     };
   }
 
@@ -654,27 +666,15 @@ export class SettingsStore {
 
   private encrypt(value: string): string | undefined {
     if (!value) return undefined;
-    if (!safeStorage.isEncryptionAvailable())
-      throw new Error('OS encryption is unavailable; cannot store API keys.');
 
-    // On Linux without a keyring, Electron falls back to a fixed, publicly known key: effectively plaintext.
-    if (
-      process.platform === 'linux' &&
-      safeStorage.getSelectedStorageBackend() === 'basic_text'
-    ) {
-      throw new Error(
-        "No system keyring found (e.g. GNOME Keyring or KWallet), so keys can't be stored securely. Use environment variables instead.",
-      );
-    }
-
-    return safeStorage.encryptString(value).toString('base64');
+    return this.cipher.encrypt(value);
   }
 
   private decrypt(value: string | undefined): string | undefined {
     if (!value) return undefined;
 
     try {
-      return safeStorage.decryptString(Buffer.from(value, 'base64'));
+      return this.cipher.decrypt(value);
     } catch {
       return undefined;
     }

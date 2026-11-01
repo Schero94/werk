@@ -10,11 +10,11 @@ import {
 import {basename, join} from 'node:path';
 
 import type {AgentRecord, AgentStore, SessionOptions} from '@rokura/core';
+import {dropSnapshot, hostId} from '@rokura/host';
 import type {CoreEvent} from '@rokura/protocol';
-import {app} from 'electron';
+import type {ProjectInput} from '@rokura/protocol/host-api/inputs';
+import type {Project, RepoIdentity} from '@rokura/protocol/host-api/types';
 
-import type {ProjectInput} from '../../shared/inputs';
-import type {Project} from '../../shared/types';
 import {threadPreviewRoot} from '../preview-files';
 import {
   migrateLegacySources,
@@ -28,6 +28,7 @@ import {
 import {type JournalEntry, recoverThread} from '../thread-recovery';
 import {appendLineDurable, readLines, writeFileAtomic} from './durable-file';
 import {fileVersion} from './file-version';
+import {fromPortable, mapWorktreePaths, toPortable} from './portable-paths';
 
 export type History = NonNullable<SessionOptions['history']>;
 
@@ -56,6 +57,13 @@ export interface ThreadMeta {
   forkedFrom?: string;
   /** How many of its first turns were copied from the thread it was forked from; their usage counts there. */
   inheritedTurns?: number;
+  /** How many of its events have been sent to a sync store. Nothing syncs yet; the cursor is kept for when it does. */
+  lastSyncedSeq?: number;
+  /**
+   * The host allowed to run the thread's turns, so a sync store can keep a single writer. Every thread is owned by the
+   * host that made it; absent on threads from before this was recorded, which this host owns.
+   */
+  owner?: {hostId: string; since: number};
 }
 
 export interface ThreadData {
@@ -84,8 +92,8 @@ const LIVE_JOURNAL_MS = 30 * 60_000;
 
 /** Projects and thread metadata live in one file; each thread's conversation lives in its own. */
 export class WorkspaceStore {
-  private readonly file = join(app.getPath('userData'), 'workspace.json');
-  private readonly threadsDir = join(app.getPath('userData'), 'threads');
+  private readonly file: string;
+  private readonly threadsDir: string;
   private data: StoredWorkspace = {
     version: VERSION,
     projects: [],
@@ -97,7 +105,14 @@ export class WorkspaceStore {
   /** The version of the file this copy last read or wrote. */
   private version = 0;
 
-  constructor(legacyWorkspace: string | null) {
+  constructor(
+    legacyWorkspace: string | null,
+    /** The host's data folder. */
+    readonly dataDir: string,
+  ) {
+    this.file = join(dataDir, 'workspace.json');
+    this.threadsDir = join(dataDir, 'threads');
+
     if (existsSync(this.file)) {
       const parsed = this.read();
 
@@ -318,6 +333,29 @@ export class WorkspaceStore {
     return changed;
   }
 
+  /** Records which repository each of a project's folders is; saves only when something changed. */
+  setRepoIdentities(
+    projectId: string,
+    identities: ReadonlyMap<string, RepoIdentity | undefined>,
+  ): void {
+    this.refresh();
+    const project = this.project(projectId);
+    if (!project) return;
+    let changed = false;
+
+    project.sources = project.sources.map(source => {
+      if (!identities.has(source.id)) return source;
+      const repo = identities.get(source.id);
+      if (JSON.stringify(repo) === JSON.stringify(source.repo)) return source;
+      changed = true;
+      const {repo: _, ...rest} = source;
+
+      return repo ? {...rest, repo} : rest;
+    });
+
+    if (changed) this.save();
+  }
+
   /** Moves the project to `index` in the list, clamped to its ends. */
   moveProject(id: string, index: number): void {
     this.refresh();
@@ -367,6 +405,7 @@ export class WorkspaceStore {
       updatedAt: now,
       modelId,
       ...(worktreeId && {worktreeId}),
+      owner: {hostId: hostId(this.dataDir), since: now},
     };
 
     this.data.threads.push(thread);
@@ -448,6 +487,15 @@ export class WorkspaceStore {
 
     if (projectDir)
       rmSync(threadPreviewRoot(projectDir, id), {recursive: true, force: true});
+    // Its snapshots, kept in the worktree's repositories.
+    const worktree = meta?.worktreeId
+      ? this.project(meta.projectId)?.worktrees?.find(
+          w => w.id === meta.worktreeId,
+        )
+      : undefined;
+
+    for (const repo of worktree?.repos ?? [])
+      void dropSnapshot(repo.path, id).catch(() => {});
     this.data.threads = this.data.threads.filter(t => t.id !== id);
     if (this.data.activeThreadId === id) this.data.activeThreadId = null;
     rmSync(this.threadFile(id), {force: true});
@@ -653,7 +701,11 @@ export class WorkspaceStore {
     this.version = fileVersion(this.file);
 
     try {
-      return JSON.parse(readFileSync(this.file, 'utf8'));
+      const parsed = JSON.parse(
+        readFileSync(this.file, 'utf8'),
+      ) as Partial<StoredWorkspace>;
+
+      return mapWorktreePaths(parsed, p => fromPortable(p, this.dataDir));
     } catch {
       return undefined;
     }
@@ -681,7 +733,11 @@ export class WorkspaceStore {
   }
 
   private save(): void {
-    writeFileAtomic(this.file, JSON.stringify(this.data, null, 2));
+    const portable = mapWorktreePaths(this.data, p =>
+      toPortable(p, this.dataDir),
+    );
+
+    writeFileAtomic(this.file, JSON.stringify(portable, null, 2));
     this.version = fileVersion(this.file);
   }
 }

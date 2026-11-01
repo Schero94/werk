@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import type {CoreEvent, TurnStatus} from '@rokura/protocol';
+import type {QueuedMessage} from '@rokura/protocol/host-api/types';
 
 import {MessageQueue, type OutgoingMessage} from '../src/main/message-queue.ts';
-import type {QueuedMessage} from '../src/shared/types.ts';
 
 const T = 'thread';
 

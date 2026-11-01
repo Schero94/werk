@@ -1,7 +1,8 @@
 import {existsSync, mkdirSync, rmSync} from 'node:fs';
 import {basename, join} from 'node:path';
 
-import type {BranchStatus, WorktreeRepo} from '../shared/types';
+import type {BranchStatus, WorktreeRepo} from '@rokura/protocol/host-api/types';
+
 import {
   abortIntegration,
   aheadBehind,
@@ -191,8 +192,19 @@ async function addWorktrees(
       const p = await plan(root);
       const path = join(dir, uniqueName(name(root), used));
       await git(root, p.args(path));
+      // Where it started, so a snapshot or another host can rebuild the worktree from the repository alone.
+      const baseCommit = (
+        await git(path, ['rev-parse', 'HEAD']).catch(() => '')
+      ).trim();
+
       done.push({
-        repo: {repoRoot: root, path, branch: p.branch, baseBranch: p.base},
+        repo: {
+          repoRoot: root,
+          path,
+          branch: p.branch,
+          baseBranch: p.base,
+          ...(baseCommit && {baseCommit}),
+        },
         created: p.created,
       });
     }

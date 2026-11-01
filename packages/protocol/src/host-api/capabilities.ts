@@ -1,0 +1,50 @@
+import type {invokeChannels, pushChannels} from './ipc-channels.ts';
+
+/**
+ * Where a call can be served. `portable` calls only need the host's data folder, git and the sandbox, so any host
+ * (the desktop app, a headless server on the laptop, a cloud container) can answer them. `local-only` calls need the
+ * machine the user sits at: a native dialog, the file manager, a shell attached to a terminal, the dev build's tools.
+ * Clients talking to a remote host hide what it can't do.
+ */
+export type Capability = 'portable' | 'local-only';
+
+type InvokeName = keyof typeof invokeChannels;
+type PushName = keyof typeof pushChannels;
+
+const LOCAL_ONLY_INVOKES = [
+  'pickFolders',
+  'openAttachment',
+  'openPlace',
+  'openSkill',
+  'openFile',
+  'getTabs',
+  'openTerminalTab',
+  'restartTab',
+  'renameTab',
+  'closeTab',
+  'terminalSnapshot',
+  'terminalWrite',
+  'terminalResize',
+  'terminalClear',
+  'devData',
+  'devDataUse',
+  'devDataDelete',
+  'devDataReveal',
+  'devAppearance',
+] as const satisfies readonly InvokeName[];
+
+const LOCAL_ONLY_PUSHES = [
+  'terminalData',
+  'terminalExit',
+  'tabsChanged',
+  'fullscreenChanged',
+] as const satisfies readonly PushName[];
+
+const localInvokes: ReadonlySet<string> = new Set(LOCAL_ONLY_INVOKES);
+const localPushes: ReadonlySet<string> = new Set(LOCAL_ONLY_PUSHES);
+
+export const invokeCapability = (name: InvokeName): Capability =>
+  localInvokes.has(name) ? 'local-only' : 'portable';
+
+export const pushCapability = (name: PushName): Capability =>
+  localPushes.has(name) ? 'local-only' : 'portable';

@@ -3,10 +3,6 @@ import {readFile} from 'node:fs/promises';
 import {basename, extname, join, normalize, resolve} from 'node:path';
 
 import {type ExtraTools, fail, ok, toolFromDef} from '@rokura/core';
-import type {Mount} from '@rokura/sandbox';
-import {protocol} from 'electron';
-import {z} from 'zod';
-
 import {
   ATTACHMENT_KEY,
   DESKTOP_WIDTH,
@@ -15,7 +11,10 @@ import {
   previewKey,
   SHOW_PREVIEW,
   THUMB_PATH,
-} from '../shared/preview';
+} from '@rokura/protocol/host-api/preview';
+import type {Mount} from '@rokura/sandbox';
+import {z} from 'zod';
+
 import {
   CONTENT_TYPES,
   ensurePreviewsIgnored,
@@ -26,7 +25,13 @@ import {
   snapshotFolder,
   threadPreviewRoot,
 } from './preview-files';
-import {pageThumbnail} from './preview-thumbs';
+
+/** Captures a page as a PNG, cached at `cache`; null when it can't. Only the desktop app can. */
+export type PageThumbnailer = (opts: {
+  url: string;
+  cache: string;
+  width: number;
+}) => Promise<Buffer | null>;
 
 const schema = z.object({
   title: z.string().min(1).max(100).describe('Shown above the preview.'),
@@ -183,21 +188,6 @@ export function previewTools({
   };
 }
 
-/** Before the app is ready: lets previews load as their own origins, apart from the app's page. */
-export function registerPreviewScheme(): void {
-  protocol.registerSchemesAsPrivileged([
-    {
-      scheme: PREVIEW_SCHEME,
-      privileges: {
-        standard: true,
-        secure: true,
-        supportFetchAPI: true,
-        corsEnabled: true,
-      },
-    },
-  ]);
-}
-
 const HOST =
   /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([0-9a-f]{16})$/;
 
@@ -316,9 +306,15 @@ function servePending(url: URL): Response {
   });
 }
 
-/** Serves the files of saved previews, each from its own host. */
-export function handlePreviews(threadDir: (threadId: string) => string): void {
-  protocol.handle(PREVIEW_SCHEME, async req => {
+/**
+ * Serves the files of saved previews, each from its own host, as `rokura-preview://` requests. A plain fetch handler, so
+ * the desktop app serves it through Electron's protocol and a headless host could serve it over HTTP.
+ */
+export function previewHandler(
+  threadDir: (threadId: string) => string,
+  thumbnail?: PageThumbnailer,
+): (req: Request) => Promise<Response> {
+  return async req => {
     const url = new URL(req.url);
     if (url.hostname === PENDING_HOST) return servePending(url);
     const attached = ATTACHMENT_HOST.exec(url.hostname);
@@ -335,6 +331,7 @@ export function handlePreviews(threadDir: (threadId: string) => string): void {
     }
 
     if (path.startsWith(THUMB_PATH)) {
+      if (!thumbnail) return new Response(null, {status: 404});
       const page = join(root, normalize(path.slice(THUMB_PATH.length)));
       if (!isInside(root, page) || !/\.html?$/i.test(page) || !existsSync(page))
         return new Response(null, {status: 404});
@@ -350,7 +347,7 @@ export function handlePreviews(threadDir: (threadId: string) => string): void {
         '',
       );
 
-      const png = await pageThumbnail({
+      const png = await thumbnail({
         url: `${url.protocol}//${url.host}/${rel.split(/[/\\]/).map(encodeURIComponent).join('/')}`,
         cache: join(`${root}.thumbs`, `${rel}.${width}.png`),
         width,
@@ -385,5 +382,5 @@ export function handlePreviews(threadDir: (threadId: string) => string): void {
       });
 
     return new Response(new Uint8Array(body), {headers});
-  });
+  };
 }

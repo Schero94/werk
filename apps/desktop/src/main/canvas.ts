@@ -2,10 +2,10 @@ import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
 import {type ExtraTools, fail, ok, toolFromDef} from '@rokura/core';
+import {SHOW_CANVAS} from '@rokura/protocol/host-api/canvas';
+import {previewKey} from '@rokura/protocol/host-api/preview';
 import {z} from 'zod';
 
-import {SHOW_CANVAS} from '../shared/canvas';
-import {previewKey} from '../shared/preview';
 import {canvasDocument, KIT_REFERENCE} from './canvas-kit';
 
 /** Large enough for a rich page, small enough to keep transcripts sane. */

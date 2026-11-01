@@ -2,14 +2,14 @@ import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {basename, join} from 'node:path';
 
-import {app, shell} from 'electron';
-
+import {requireDesktop} from '@rokura/host';
 import type {
   BranchChoice,
   WorktreeRepo,
   WorktreeResult,
   WorktreeStatus,
-} from '../../shared/types';
+} from '@rokura/protocol/host-api/types';
+
 import type {AppContext} from '../app-context';
 import {gitRoots, moving, refreshWorktreeBranches} from '../branch-sync';
 import * as conflicts from '../conflicts';
@@ -156,7 +156,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
   }
 
   const dirFor = (projectId: string, worktreeId: string) =>
-    join(app.getPath('userData'), 'worktrees', projectId, worktreeId);
+    join(ctx.env.dataDir, 'worktrees', projectId, worktreeId);
 
   /** Sessions rebuild so their sandbox points at the right folders; the sidebar and open thread follow. */
   function changed(threadIds: readonly string[]): void {
@@ -455,7 +455,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       const dir = sandboxMounts(p.sources, w)[0]?.path;
       if (!dir || !existsSync(dir))
         throw new Error("That folder doesn't exist any more.");
-      const error = await shell.openPath(dir);
+      const error = await requireDesktop(ctx.env).openPath(dir);
       if (error) throw new Error(error);
     },
 

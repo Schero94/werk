@@ -2,22 +2,15 @@ import assert from 'node:assert/strict';
 import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {mock, test} from 'node:test';
+import {test} from 'node:test';
 
 import type {CoreEvent} from '@rokura/protocol';
 
+import {testEnv} from './host-env.ts';
+
 const dir = mkdtempSync(path.join(tmpdir(), 'rokura-evict-'));
 
-mock.module('electron', {
-  namedExports: {
-    app: {getPath: () => dir},
-    safeStorage: {
-      isEncryptionAvailable: () => true,
-      encryptString: (s: string) => Buffer.from(`enc:${s}`),
-      decryptString: (b: Buffer) => b.toString().replace(/^enc:/, ''),
-    },
-  },
-});
+const env = testEnv(dir);
 
 const message = (text: string, seq: number) =>
   ({type: 'assistant.delta', sessionId: 's', seq, text}) as CoreEvent;
@@ -30,7 +23,7 @@ test('only the most recently used threads stay loaded, and dropped ones reload a
   const {ThreadRegistry, KEEP_LOADED} =
     await import('../src/main/thread-registry.ts');
 
-  const store = new WorkspaceStore(null);
+  const store = new WorkspaceStore(null, dir);
   const project = store.createProject({
     name: 'p',
     sources: [{kind: 'folder', path: dir}],
@@ -53,7 +46,7 @@ test('only the most recently used threads stay loaded, and dropped ones reload a
   };
 
   const registry = new ThreadRegistry({
-    settings: new SettingsStore(),
+    settings: new SettingsStore(env),
     store,
     runtime: () => {
       throw new Error('unused');

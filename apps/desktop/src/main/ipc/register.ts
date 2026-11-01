@@ -1,12 +1,11 @@
-import {type IpcMainInvokeEvent, ipcMain} from 'electron';
-
 import {
   type InvokeArgs,
   type InvokeName,
   type InvokeResult,
   invokes,
-} from '../../shared/ipc';
-import {invokeChannels} from '../../shared/ipc-channels';
+} from '@rokura/protocol/host-api/ipc';
+import {invokeChannels} from '@rokura/protocol/host-api/ipc-channels';
+import {type IpcMainInvokeEvent, ipcMain} from 'electron';
 
 export type Handlers = {
   [K in InvokeName]: (
