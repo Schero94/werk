@@ -170,9 +170,6 @@ importers:
       '@rokura/protocol':
         specifier: workspace:*
         version: link:../protocol
-      '@rokura/sandbox':
-        specifier: workspace:*
-        version: link:../sandbox
       ai:
         specifier: ^7.0.120
         version: 7.0.127(zod@4.6.5)
@@ -186,6 +183,9 @@ importers:
       '@rokura/config':
         specifier: workspace:*
         version: link:../config
+      '@rokura/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
 
   packages/mcp:
     dependencies:
@@ -226,6 +226,10 @@ importers:
         version: link:../config
 
   packages/sandbox:
+    dependencies:
+      '@rokura/protocol':
+        specifier: workspace:*
+        version: link:../protocol
     devDependencies:
       '@rokura/config':
         specifier: workspace:*

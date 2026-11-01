@@ -102,8 +102,10 @@ export function useProjectSort(
     const measure = (dy: number) => {
       const boxes = order.map(o => {
         const el = nodes.current.get(o);
+
         return {top: el?.offsetTop ?? 0, height: el?.offsetHeight ?? 0};
       });
+
       const [first, second] = boxes;
       const self = boxes[from];
       if (!first || !second || !self) return {to: from, size: 0};
@@ -115,6 +117,7 @@ export function useProjectSort(
         if (i > from && center > b.top + b.height - edge) to = i;
         if (i < from && i < to && center < b.top + edge) to = i;
       });
+
       return {to, size};
     };
 

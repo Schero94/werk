@@ -4,7 +4,7 @@
   "private": true,
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev --watch",
+    "dev": "node scripts/dev.mjs",
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "bench:memory": "electron --js-flags=--expose-gc scripts/bench-memory.cjs",

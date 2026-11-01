@@ -280,6 +280,7 @@ export function Sidebar({
           // A dragged project folds to its header, like Linear's, so the gap it opens is easy to aim for.
           const open =
             !collapsed.has(project.id) && sort.dragging !== project.id;
+
           const active = workspace.activeProjectId === project.id;
           const threads = workspace.threads.filter(
             t => t.projectId === project.id && !t.archivedAt,
