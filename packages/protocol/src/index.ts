@@ -6,6 +6,7 @@ import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
 
 export * from './app.ts';
 export * from './mcp.ts';
+export * from './long-term-memory.ts';
 export * from './memory.ts';
 export * from './permissions.ts';
 export * from './question.ts';

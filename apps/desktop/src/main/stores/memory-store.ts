@@ -1,0 +1,353 @@
+import {randomUUID} from 'node:crypto';
+import {existsSync, mkdirSync, readFileSync} from 'node:fs';
+import {join} from 'node:path';
+
+import {findSecrets, type HostEnv} from '@rokura/host';
+import {
+  type MemoryActor,
+  type MemoryChange,
+  type MemoryEntry,
+  type MemoryOrigin,
+  type MemoryProposal,
+  MemoryProposalInput,
+  type MemoryQuery,
+  type MemoryRevision,
+  type MemoryScope,
+  memoryScopeKey,
+  MemorySecretError,
+  type MemoryStore,
+} from '@rokura/protocol';
+
+import {appendLineDurable, readLines, writeFileAtomic} from './durable-file';
+import {fileVersion} from './file-version';
+
+interface StoredMemory {
+  version: number;
+  entries: MemoryEntry[];
+  proposals: MemoryProposal[];
+}
+
+const VERSION = 1;
+/** Decided proposals kept, newest first, so the Memory view can show what was recently approved or turned down. */
+const KEEP_DECIDED = 200;
+const DEFAULT_LIMIT = 100;
+
+const empty = (): StoredMemory => ({
+  version: VERSION,
+  entries: [],
+  proposals: [],
+});
+
+/**
+ * Long-term memory in the host's data folder: the entries and proposals in `memory/memory.json`, rewritten atomically
+ * like settings, and every change to an entry appended to `memory/history.jsonl`. Another running copy of the app's
+ * writes are picked up before every call. A cloud host implements the same `MemoryStore` on a database.
+ */
+export class JsonMemoryStore implements MemoryStore {
+  private readonly file: string;
+  private readonly historyFile: string;
+  private data: StoredMemory = empty();
+  private version = 0;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(
+    env: Pick<HostEnv, 'dataDir'>,
+    /** Values the host keeps secret, such as saved API keys, refused wherever they appear. */
+    private readonly knownSecrets: () => Iterable<string> = () => [],
+  ) {
+    const dir = join(env.dataDir, 'memory');
+    mkdirSync(dir, {recursive: true, mode: 0o700});
+    this.file = join(dir, 'memory.json');
+    this.historyFile = join(dir, 'history.jsonl');
+    if (existsSync(this.file)) this.load();
+  }
+
+  async find(query: MemoryQuery): Promise<MemoryEntry[]> {
+    this.refresh();
+    const keys = new Set(query.scopes.map(memoryScopeKey));
+    const words = (query.text ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    const now = Date.now();
+
+    return this.data.entries
+      .filter(e => keys.has(memoryScopeKey(e.scope)))
+      .filter(
+        e =>
+          query.all ||
+          (e.status === 'active' && !(e.expires && e.expires <= now)),
+      )
+      .filter(e => {
+        const hay = `${e.topic} ${e.text}`.toLowerCase();
+
+        return words.every(w => hay.includes(w));
+      })
+      .sort(
+        (a, b) =>
+          Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt,
+      )
+      .slice(0, query.limit ?? DEFAULT_LIMIT);
+  }
+
+  async get(entryId: string): Promise<MemoryEntry | undefined> {
+    this.refresh();
+
+    return this.data.entries.find(e => e.id === entryId);
+  }
+
+  async propose(input: MemoryProposalInput): Promise<MemoryProposal> {
+    const parsed = MemoryProposalInput.parse(input);
+    this.refresh();
+    this.check(parsed.scope, parsed.change);
+    const proposal: MemoryProposal = {
+      ...parsed,
+      id: `mp_${randomUUID()}`,
+      createdAt: Date.now(),
+      status: 'pending',
+    };
+
+    this.data.proposals.push(proposal);
+    this.save();
+
+    return proposal;
+  }
+
+  async proposals(scopes?: MemoryScope[]): Promise<MemoryProposal[]> {
+    this.refresh();
+    const keys = scopes && new Set(scopes.map(memoryScopeKey));
+
+    return this.data.proposals.filter(
+      p =>
+        p.status === 'pending' && (!keys || keys.has(memoryScopeKey(p.scope))),
+    );
+  }
+
+  async approve(
+    proposalId: string,
+    actor: MemoryActor,
+    revised?: MemoryChange,
+  ): Promise<MemoryEntry | null> {
+    this.refresh();
+    const proposal = this.pending(proposalId);
+    const change = revised ?? proposal.change;
+    const entry = this.write(
+      proposal.scope,
+      change,
+      proposal.source,
+      proposal.origin,
+      actor,
+      proposal.reason,
+    );
+
+    proposal.status = 'approved';
+    proposal.decidedAt = Date.now();
+    if (revised) proposal.change = revised;
+    this.save();
+
+    return entry;
+  }
+
+  async reject(proposalId: string): Promise<void> {
+    this.refresh();
+    const proposal = this.pending(proposalId);
+    proposal.status = 'rejected';
+    proposal.decidedAt = Date.now();
+    this.save();
+  }
+
+  async apply(
+    scope: MemoryScope,
+    change: MemoryChange,
+    actor: MemoryActor,
+    reason?: string,
+  ): Promise<MemoryEntry | null> {
+    this.refresh();
+    const entry = this.write(scope, change, actor, 'user', actor, reason);
+    this.save();
+
+    return entry;
+  }
+
+  async history(entryId: string): Promise<MemoryRevision[]> {
+    return readLines<MemoryRevision>(this.historyFile).filter(
+      r => r.entryId === entryId,
+    );
+  }
+
+  async revert(
+    entryId: string,
+    version: number,
+    actor: MemoryActor,
+  ): Promise<MemoryEntry | null> {
+    this.refresh();
+    const revisions = await this.history(entryId);
+    const target = revisions.find(r => r.version === version)?.after;
+    if (!target)
+      throw new Error('That version of the entry is not in its history.');
+    this.scan(target.text);
+    const before = this.data.entries.find(e => e.id === entryId) ?? null;
+    const latest = Math.max(...revisions.map(r => r.version));
+    const entry: MemoryEntry = {
+      ...target,
+      version: latest + 1,
+      updatedAt: Date.now(),
+    };
+
+    this.record(before, entry, actor, `Reverted to version ${version}.`);
+    this.data.entries = [
+      ...this.data.entries.filter(e => e.id !== entryId),
+      entry,
+    ];
+
+    this.save();
+
+    return entry;
+  }
+
+  /** Validates a change against the current entries without making it. */
+  private check(scope: MemoryScope, change: MemoryChange): void {
+    if (change.kind === 'add') this.scan(change.fields.text);
+    else this.entryIn(scope, change.entryId);
+    if (change.kind === 'update' && change.fields.text)
+      this.scan(change.fields.text);
+  }
+
+  /** Makes a change in memory and records it in the history; the caller saves. */
+  private write(
+    scope: MemoryScope,
+    change: MemoryChange,
+    source: string,
+    origin: MemoryOrigin,
+    actor: MemoryActor,
+    reason?: string,
+  ): MemoryEntry | null {
+    this.check(scope, change);
+    const now = Date.now();
+
+    if (change.kind === 'add') {
+      const entry: MemoryEntry = {
+        ...change.fields,
+        topic: change.fields.topic ?? 'general',
+        id: `m_${randomUUID()}`,
+        scope,
+        source,
+        origin,
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+        version: 1,
+      };
+
+      this.record(null, entry, actor, reason);
+      this.data.entries.push(entry);
+
+      return entry;
+    }
+
+    const before = this.entryIn(scope, change.entryId);
+
+    if (change.kind === 'remove') {
+      this.record(before, null, actor, reason);
+      this.data.entries = this.data.entries.filter(e => e.id !== before.id);
+
+      return null;
+    }
+
+    const after: MemoryEntry = {
+      ...before,
+      ...change.fields,
+      topic: change.fields.topic ?? before.topic,
+      status: change.status ?? before.status,
+      updatedAt: now,
+      version: before.version + 1,
+    };
+
+    this.record(before, after, actor, reason);
+    this.data.entries = this.data.entries.map(e =>
+      e.id === after.id ? after : e,
+    );
+
+    return after;
+  }
+
+  private record(
+    before: MemoryEntry | null,
+    after: MemoryEntry | null,
+    actor: MemoryActor,
+    reason?: string,
+  ): void {
+    const entry = after ?? before;
+    if (!entry) return;
+    const revision: MemoryRevision = {
+      entryId: entry.id,
+      // A removal is a change of its own, one past the version removed.
+      version: after ? after.version : entry.version + 1,
+      before,
+      after,
+      actor,
+      ...(reason ? {reason} : {}),
+      at: Date.now(),
+    };
+
+    appendLineDurable(this.historyFile, JSON.stringify(revision));
+  }
+
+  private scan(text: string): void {
+    const kinds = findSecrets(text, this.knownSecrets());
+    if (kinds.length) throw new MemorySecretError(kinds);
+  }
+
+  private entryIn(scope: MemoryScope, entryId: string): MemoryEntry {
+    const entry = this.data.entries.find(e => e.id === entryId);
+    if (!entry || memoryScopeKey(entry.scope) !== memoryScopeKey(scope))
+      throw new Error('Memory entry not found.');
+
+    return entry;
+  }
+
+  private pending(proposalId: string): MemoryProposal {
+    const proposal = this.data.proposals.find(p => p.id === proposalId);
+    if (!proposal || proposal.status !== 'pending')
+      throw new Error('That proposal was already decided or no longer exists.');
+
+    return proposal;
+  }
+
+  private refresh(): void {
+    if (fileVersion(this.file) !== this.version) this.load();
+  }
+
+  private load(): void {
+    this.version = fileVersion(this.file);
+
+    try {
+      this.data = {...empty(), ...JSON.parse(readFileSync(this.file, 'utf8'))};
+    } catch {
+      this.data = empty();
+    }
+  }
+
+  private save(): void {
+    const pending = this.data.proposals.filter(p => p.status === 'pending');
+    const decided = this.data.proposals
+      .filter(p => p.status !== 'pending')
+      .sort((a, b) => (b.decidedAt ?? 0) - (a.decidedAt ?? 0))
+      .slice(0, KEEP_DECIDED);
+
+    this.data.proposals = [...pending, ...decided];
+    writeFileAtomic(this.file, JSON.stringify(this.data, null, 2));
+    this.version = fileVersion(this.file);
+
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch (err) {
+        console.error('Memory listener failed:', err);
+      }
+    }
+  }
+
+  watch(listener: () => void): () => void {
+    this.listeners.add(listener);
+
+    return () => this.listeners.delete(listener);
+  }
+}

@@ -3,6 +3,7 @@ import type {ComponentType} from 'react';
 
 import type {ProposalCardProps} from '@/components/proposal-card';
 import {McpProposalCard} from '@/features/mcp';
+import {MemoryProposalCard} from '@/features/memory/memory-proposal-card';
 import {SettingsProposalCard} from '@/features/settings';
 
 import type {ApprovalItem, ToolItem} from './group-items';
@@ -16,6 +17,7 @@ const CARDS: {
 } = {
   mcp: McpProposalCard,
   settings: SettingsProposalCard,
+  memory: MemoryProposalCard,
 };
 
 /** A change to Rokura the agent proposed, drawn by its domain's card; it stays in place, live, once answered. */

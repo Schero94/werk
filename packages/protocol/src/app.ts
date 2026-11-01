@@ -1,5 +1,6 @@
 import {z} from 'zod';
 
+import {MemoryChange, MemoryOrigin, MemoryScope} from './long-term-memory.ts';
 import {McpCatalogInfo, McpRequest} from './mcp.ts';
 import {describeRule} from './permissions.ts';
 import {APPROVAL_POLICIES, carriesApiKey, SettingsRequest} from './settings.ts';
@@ -29,6 +30,16 @@ export const AppProposal = z.discriminatedUnion('domain', [
       p => !carriesApiKey(p.request),
       'An API key never goes in a proposal; the client sends it to the host.',
     ),
+  z.object({
+    domain: z.literal('memory'),
+    scope: MemoryScope,
+    change: MemoryChange,
+    origin: MemoryOrigin,
+    /** Why it's worth remembering. */
+    reason: z.string().max(1000).optional(),
+    /** The entry's text now, for changes to one, so the card can show before and after. */
+    current: z.string().max(1000).optional(),
+  }),
 ]);
 export type AppProposal = z.infer<typeof AppProposal>;
 export type AppDomain = AppProposal['domain'];
@@ -37,13 +48,35 @@ export type AppDomain = AppProposal['domain'];
 export const APP_TOOLS = {
   mcp: 'rokura_mcp',
   settings: 'rokura_settings',
+  memory: 'memory',
 } as const satisfies Record<AppDomain, string>;
 
 /** A proposal in one line, for clients that show it as text. */
 export function describeProposal(p: AppProposal): string {
-  return p.domain === 'mcp'
-    ? describeMcp(p.request)
-    : describeSettings(p.request, p.subject);
+  if (p.domain === 'mcp') return describeMcp(p.request);
+  if (p.domain === 'memory') return describeMemory(p);
+
+  return describeSettings(p.request, p.subject);
+}
+
+function describeMemory(p: Extract<AppProposal, {domain: 'memory'}>): string {
+  const where =
+    p.scope.kind === 'user'
+      ? 'your memory'
+      : p.scope.kind === 'repo'
+        ? `${p.scope.remote}'s memory`
+        : "this project's memory";
+
+  switch (p.change.kind) {
+    case 'add':
+      return `Remember in ${where}: ${p.change.fields.text}`;
+    case 'update':
+      return p.change.fields.text
+        ? `Change in ${where}: ${p.current ?? 'an entry'} → ${p.change.fields.text}`
+        : `Mark as ${p.change.status ?? 'changed'} in ${where}: ${p.current ?? 'an entry'}`;
+    case 'remove':
+      return `Forget from ${where}: ${p.current ?? 'an entry'}`;
+  }
 }
 
 function describeMcp(r: McpRequest): string {

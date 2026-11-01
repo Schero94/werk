@@ -11,6 +11,7 @@ import {electronEnv} from './electron-env';
 import {devDataHandlers} from './ipc/dev-data-handlers';
 import {fileHandlers} from './ipc/file-handlers';
 import {mcpHandlers} from './ipc/mcp-handlers';
+import {memoryHandlers} from './ipc/memory-handlers';
 import {projectHandlers} from './ipc/project-handlers';
 import {type Handlers, registerHandlers} from './ipc/register';
 import {settingsHandlers} from './ipc/settings-handlers';
@@ -62,6 +63,7 @@ function boot(): AppContext {
     ...threadHandlers(context),
     ...mcpHandlers(context),
     ...skillHandlers(context),
+    ...memoryHandlers(context),
     ...fileHandlers(context),
     ...usageHandlers(context),
     ...worktreeHandlers(context),

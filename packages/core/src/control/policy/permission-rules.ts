@@ -82,7 +82,16 @@ export function suggestRules(action: PendingAction): PermissionRule[] {
     case 'mcp':
       return [allow({kind: 'mcp', server: action.server, tool: action.tool})];
     case 'app':
-      return [allow({kind: 'app', domain: action.proposal.domain})];
+      // Memory is offered per scope: keeping preferences about the user is a different call from project facts.
+      return action.proposal.domain === 'memory'
+        ? [
+            allow({
+              kind: 'app',
+              domain: 'memory',
+              scope: action.proposal.scope.kind,
+            }),
+          ]
+        : [allow({kind: 'app', domain: action.proposal.domain})];
     case 'question':
       return [];
   }
@@ -120,9 +129,19 @@ function matches(m: RuleMatch, action: PendingAction): boolean {
         (m.tool === '*' || action.tool === m.tool)
       );
     case 'app':
-      return action.kind === 'app' && action.proposal.domain === m.domain;
+      return (
+        action.kind === 'app' &&
+        action.proposal.domain === m.domain &&
+        (!m.scope ||
+          (action.proposal.domain === 'memory' &&
+            sameMemoryKind(action.proposal.scope.kind, m.scope)))
+      );
   }
 }
+
+/** Repo and project memory are the same thing to the user (this project's), whichever key it's stored under. */
+const sameMemoryKind = (a: string, b: string) =>
+  a === b || (a !== 'user' && b !== 'user');
 
 /** `pnpm test` matches only itself; `pnpm test *` also matches it followed by anything. */
 function execMatches(m: RuleMatch, cmd: string): boolean {

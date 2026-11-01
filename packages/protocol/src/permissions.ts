@@ -5,7 +5,8 @@ import {z} from 'zod';
  * - `exec`: a shell command. `pnpm test` matches that command only; `pnpm test *` also matches it with anything after.
  * - `write`: a file path in the workspace, as a glob: `*` within a folder, `**` across folders, e.g. `docs/**`.
  * - `mcp`: a server's tool, or all of its tools with `*`.
- * - `app`: a kind of change to Rokura's own setup.
+ * - `app`: a kind of change to Rokura's own setup. For memory, `scope` narrows it to one kind of memory, e.g. the
+ *   user's own, so the agent can keep personal preferences without asking while project facts still ask.
  */
 export const RuleMatch = z.discriminatedUnion('kind', [
   z.object({
@@ -18,7 +19,11 @@ export const RuleMatch = z.discriminatedUnion('kind', [
     server: z.string().min(1).max(100),
     tool: z.string().min(1).max(200),
   }),
-  z.object({kind: z.literal('app'), domain: z.string().min(1).max(100)}),
+  z.object({
+    kind: z.literal('app'),
+    domain: z.string().min(1).max(100),
+    scope: z.enum(['user', 'repo', 'project']).optional(),
+  }),
 ]);
 export type RuleMatch = z.infer<typeof RuleMatch>;
 
@@ -47,6 +52,13 @@ export function describeRule(rule: PermissionRule): string {
     case 'mcp':
       return m.tool === '*' ? `Any ${m.server} tool` : `${m.server}: ${m.tool}`;
     case 'app':
+      if (m.domain === 'memory')
+        return m.scope === 'user'
+          ? 'Remember things about you'
+          : m.scope
+            ? 'Remember things about this project'
+            : 'Change long-term memory';
+
       return `Change Rokura's ${m.domain} settings`;
   }
 }

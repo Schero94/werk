@@ -56,3 +56,48 @@ test('suggestions: a prefix for ordinary commands, the exact text for dangerous 
     'git push origin main',
   );
 });
+
+test('memory rules are offered and matched per kind of memory', () => {
+  const remember = (
+    scope: {kind: 'user'} | {kind: 'repo'; remote: string},
+  ) => ({
+    kind: 'app' as const,
+    proposal: {
+      domain: 'memory' as const,
+      scope,
+      change: {
+        kind: 'add' as const,
+        fields: {text: 'Prefers pnpm', confidence: 'observed' as const},
+      },
+      origin: 'agent' as const,
+    },
+  });
+
+  const mine = remember({kind: 'user'});
+  const repo = remember({kind: 'repo', remote: 'github.com/a/b'});
+
+  const rules = suggestRules(mine);
+  assert.deepEqual(rules[0]?.match, {
+    kind: 'app',
+    domain: 'memory',
+    scope: 'user',
+  });
+
+  assert.equal(checkRules(rules, mine), 'allow');
+  assert.equal(checkRules(rules, repo), null);
+
+  const project: PermissionRule[] = [
+    {
+      decision: 'allow',
+      match: {kind: 'app', domain: 'memory', scope: 'project'},
+    },
+  ];
+
+  assert.equal(checkRules(project, repo), 'allow');
+
+  const any: PermissionRule[] = [
+    {decision: 'allow', match: {kind: 'app', domain: 'memory'}},
+  ];
+
+  assert.equal(checkRules(any, repo), 'allow');
+});

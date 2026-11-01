@@ -122,6 +122,8 @@ export type {TurnResult} from './types.ts';
 export interface MemoryOptions extends Partial<MemoryPolicy> {
   /** The model the Observer and Reflector run on; the session's own by default. A cheap, fast one is best. */
   model?: MemoryModel;
+  /** Long-term memory as rendered for the prompt, shown to the Observer so it doesn't suggest keeping it again. */
+  longTerm?: () => Promise<string | undefined>;
 }
 
 /**
@@ -1110,7 +1112,13 @@ export class Session {
     const previous = latestObservation(before)?.observation;
     const start = previous?.covers ?? 0;
     const window = this.memoryWindow(memory);
+    const longTerm =
+      typeof this.opts.memory === 'object'
+        ? await this.opts.memory.longTerm?.().catch(() => undefined)
+        : undefined;
+
     const result = await observe({
+      ...(longTerm && {longTerm}),
       memory: memory.model,
       previous,
       messages: before.slice(start),
@@ -1131,7 +1139,7 @@ export class Session {
     const files = await hashFiles(this.opts.sandbox, touched);
     // The turn it covers was taken back meanwhile.
     if (this.messages[covers - 1] !== last) return false;
-    const {reflected, usage, count: _, ...memoryState} = result;
+    const {reflected, usage, durable, count: _, ...memoryState} = result;
     const model = memory.model.id;
     const cacheModel = this.opts.modelId;
     this.messages[covers - 1] = withObservation(last, {
@@ -1164,6 +1172,7 @@ export class Session {
       tokens: memoryState.tokens,
       reflected,
       usage,
+      durable,
     });
 
     return true;

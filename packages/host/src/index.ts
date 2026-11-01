@@ -11,6 +11,7 @@ export {HostEvents, type PushListener, type PushName} from './events.ts';
 export {hostId} from './host-id.ts';
 export {KeyCipher} from './key-cipher.ts';
 export {adoptLoginShellPath} from './platform.ts';
+export {findSecrets} from './secret-scan.ts';
 export {connectInMemory, type HostClient} from './memory-transport.ts';
 export {type GitHost, localGit} from './git-host.ts';
 export {

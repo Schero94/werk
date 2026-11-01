@@ -8,6 +8,12 @@ import {
   McpCatalogQuery,
   McpRequest,
   type McpView,
+  MemoryChange,
+  type MemoryEntry,
+  type MemoryProposal,
+  MemoryQuery,
+  type MemoryRevision,
+  MemoryScope,
   SettingsRequest,
   SkillOpen,
   SkillsQuery,
@@ -250,6 +256,29 @@ export const invokes = {
   /** The skills found on disk for a project, or the global ones without `projectId`. Read-only. */
   skills: returns<SkillsView>()(z.tuple([SkillsQuery])),
   openSkill: returns()(z.tuple([SkillOpen])),
+  /** Long-term memory entries matching a query. */
+  memoryFind: returns<MemoryEntry[]>()(z.tuple([MemoryQuery])),
+  /** Changes waiting for approval, oldest first; for some scopes only when given. */
+  memoryProposals: returns<MemoryProposal[]>()(
+    z.tuple([z.array(MemoryScope).max(10).optional()]),
+  ),
+  /** Approves a proposal, as proposed or as the user changed it; returns the entry, or null when it removed one. */
+  memoryApprove: returns<MemoryEntry | null>()(
+    z.tuple([Id, MemoryChange.optional()]),
+  ),
+  memoryReject: returns()(z.tuple([Id])),
+  /** A change the user makes directly in the Memory view. */
+  memoryApply: returns<MemoryEntry | null>()(
+    z.tuple([MemoryScope, MemoryChange]),
+  ),
+  /** Every change to an entry, oldest first. */
+  memoryHistory: returns<MemoryRevision[]>()(z.tuple([Id])),
+  /** Puts an entry back as it was at a version. */
+  memoryRevert: returns<MemoryEntry | null>()(
+    z.tuple([Id, z.number().int().min(1)]),
+  ),
+  /** A thread's observation log (its short-term memory), or null before the Observer first ran. Read-only. */
+  memoryThreadNotes: returns<string | null>()(z.tuple([Id])),
   /** Where a path the agent mentioned is in the open project, or null when it isn't an existing file there. */
   findFile: returns<{absolute: string; relative: string} | null>()(
     z.tuple([z.string().min(1).max(4096)]),
@@ -311,6 +340,8 @@ export interface Pushes {
   settingsChanged: AppSettings;
   /** A server's state changed, or catalog results arrived; MCP views and catalogs should be fetched again. */
   mcpChanged: null;
+  /** Long-term memory or its pending changes changed; Memory views should fetch again. */
+  memoryChanged: null;
   /** A shell printed something; `end` counts its characters so far, to line up with a snapshot. */
   terminalData: {id: string; data: string; end: number};
   /** A shell exited by itself. */

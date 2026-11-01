@@ -306,6 +306,7 @@ export class WorkspaceStore {
       sources,
       ...(input.icon && {icon: input.icon}),
       ...(input.warnSharedCommits && {warnSharedCommits: true}),
+      ...(input.memoryOff && {memoryOff: true}),
       createdAt: Date.now(),
     };
 
@@ -329,6 +330,8 @@ export class WorkspaceStore {
     if (input.warnSharedCommits) project.warnSharedCommits = true;
     else if (input.warnSharedCommits === false)
       delete project.warnSharedCommits;
+    if (input.memoryOff) project.memoryOff = true;
+    else if (input.memoryOff === false) delete project.memoryOff;
     this.save();
 
     return changed;

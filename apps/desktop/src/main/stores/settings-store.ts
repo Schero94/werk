@@ -202,6 +202,23 @@ export class SettingsStore {
     return (this.data.turnHistoryMB ?? 50) * 1024 * 1024;
   }
 
+  /** Every secret value saved here, decrypted, so other stores can refuse to save a copy of one in plain text. */
+  *secretValues(): Generator<string> {
+    this.refresh();
+    const d = this.data.daytona;
+    const encrypted = [
+      ...this.data.credentials.map(c => c.apiKey),
+      d?.apiKey,
+      d?.gitToken,
+      ...Object.values(this.data.mcpSecrets ?? {}),
+    ];
+
+    for (const value of encrypted) {
+      const plain = this.decrypt(value);
+      if (plain) yield plain;
+    }
+  }
+
   /** Daytona's connection, decrypted, or undefined when no API key is saved. */
   get daytona():
     | {apiKey: string; apiUrl?: string; gitToken?: string}

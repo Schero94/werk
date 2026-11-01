@@ -1,6 +1,6 @@
 import {BookOpenIcon, PlugIcon} from 'lucide-react';
 
-import {ShieldIcon, SparkIcon} from '@/components/icons';
+import {BrainIcon, ShieldIcon, SparkIcon} from '@/components/icons';
 
 export const SETTINGS_TABS = [
   {
@@ -28,6 +28,13 @@ export const SETTINGS_TABS = [
     icon: BookOpenIcon,
     blurb:
       'Instructions for specific tasks, each a folder with a SKILL.md. These are the ones in your home folder.',
+  },
+  {
+    id: 'memory',
+    label: 'Memory',
+    icon: BrainIcon,
+    blurb:
+      'What the agent remembers between threads: your preferences, and facts about each project. Nothing is kept without your approval.',
   },
 ] as const;
 

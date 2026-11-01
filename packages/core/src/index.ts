@@ -17,6 +17,10 @@ export {
   type AppToolsOptions,
   appTools,
 } from './control/capabilities/app/app-tools.ts';
+export {
+  type MemoryToolsOptions,
+  memoryTools,
+} from './control/capabilities/app/memory-tool.ts';
 export type {
   SettingsAppToolOptions,
   SettingsHost,
@@ -108,6 +112,21 @@ export {
   lastCalls,
   type Unanswered,
 } from './control/loop/history.ts';
+export {
+  type DurableCandidate,
+  MEMORY_CONTEXT_CHARS,
+  type MemorySection,
+  memoryLine,
+  parseDurable,
+  renderMemory,
+} from './intelligence/memory/long-term.ts';
+export {
+  DREAM_SYSTEM,
+  type DreamInput,
+  type DreamResult,
+  dream,
+  parseDream,
+} from './intelligence/memory/dreaming.ts';
 export {
   latestObservation,
   type MemoryEvent,

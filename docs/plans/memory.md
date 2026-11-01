@@ -1,121 +1,134 @@
 # Memory: plan
 
-One memory concept with two layers, built in Cognition's open Agent Memory Repo format and ready for a later cloud and mobile app.
+One memory concept with two layers, stored as records in a `MemoryStore` (not files), built on the host layer so desktop, a headless server and a later cloud/phone client all get it the same way.
 
-- **Thread memory** (exists today): observational memory, i.e. the Observer and Reflector in `packages/core/src/intelligence/memory/`. It's lossy, belongs to one thread, and keeps a long thread inside the context window.
-- **Long-term memory** (new): a small set of stable facts every future thread sees. Markdown, one-line entries with metadata, `[[links]]`.
+- **Thread memory** (exists): observational memory, the Observer and Reflector in `packages/core/src/intelligence/memory/`. Lossy, belongs to one thread, keeps a long thread inside the context window.
+- **Long-term memory** (new): a small set of stable facts every future thread sees. Stored as entry records with metadata and links. Cognition's Agent Memory Repo format (Markdown) is only an import/export and prompt rendering, never the source of truth.
 
-The Observer finds candidates, dreaming (the Reflector across threads) consolidates them, and the user approves them. Nothing is written to long-term memory without passing through Pending, except entries matching explicit auto-approve rules.
+The Observer finds candidates, dreaming (the Reflector across threads) consolidates them, the user approves them in Pending. Nothing reaches long-term memory without approval, except entries matched by explicit auto-approve rules.
+
+## What changed since the first draft
+
+Recent commits reshape where things go:
+
+- **Core planes** (`e2373f1`, `a1767dc`): a tool is now `{spec, policy, run}`. Spec is what the model sees, policy is the control plane's approval/display (gets `PolicyContext`), run is execution (gets `RunContext`: the sandbox, no policy). Memory tools must follow this split.
+- **Host layer** (`4b3f31b`): `@rokura/host` with `HostEnv` (`dataDir`, `cipher`, `sandboxes`, optional `desktop`), a `Dispatcher` serving the host API contract over any transport, and every call marked `portable` or `local-only` (`packages/protocol/src/host-api/capabilities.ts`). This replaces "main process owns storage": the **host** owns it, and memory calls are `portable`, so a remote client gets them for free.
+- **Repo identity** (`repo-identity.ts`): each folder records its canonical remote (`github.com/acme/api`). Project memory is keyed on that, so the same repo shares memory across clones, worktrees and machines.
+- **Owner lease and sync cursor** on threads, and **snapshot push** (`pushSnapshots`): patterns to reuse for "one host writes memory at a time" and for syncing it.
+- **Saved permission rules** (`control/policy/permission-rules.ts`): auto-approve becomes a permission rule, not a new mechanism.
+- **Note ledger** (`intelligence/context/notes.ts`): memory notes in the prompt go through it.
+- **KeyCipher**: encryption at rest for hosts without a keychain.
+
+## The planes
+
+| Plane          | Package                                         | Memory's part                                                                                                                                                                      |
+| -------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contract       | `packages/protocol`                             | Entry, proposal and `MemoryStore` types; host-API channels + schemas (`host-api/ipc-channels.ts`, `ipc.ts`), all `portable`; new `memory` domain in `app.ts`                       |
+| Intelligence   | `packages/core/src/intelligence`                | Rendering entries for the prompt, `<durable>` extraction in the Observer, dreaming prompt and logic (`memory/longterm.ts`, `memory/dream.ts`), memory context section (`context/`) |
+| Control        | `packages/core/src/control`                     | Tool **spec + policy** for `search_memory` and `remember`; origin rules and permission-rule auto-approve (`policy/`); collecting candidates after `observe()` in `loop/session.ts` |
+| Execution      | `packages/core/src/execution`                   | Tool **run**: calls the store through an injected handle, never the sandbox. The store is never reachable from the sandbox                                                         |
+| Host           | `packages/host` (+ new `packages/memory-store`) | `MemoryStore` implementation on `HostEnv.dataDir`, secret scanner, dreaming scheduler with an owner lease, Dispatcher handlers                                                     |
+| Sandbox        | `packages/sandbox`                              | No change. Memory stays outside every `SandboxFactory`                                                                                                                             |
+| Client         | `apps/desktop/src/renderer`                     | Memory rail item and view, memory proposal card; talks only to portable host-API calls                                                                                             |
+| Electron shell | `apps/desktop/src/main`                         | Only wiring (`app-context.ts`, `electron-env.ts`); no memory logic here                                                                                                            |
 
 ## Principles
 
-1. **Storage behind an interface.** Core depends on `MemoryStore`, not on files or git. Local git now, a server database later.
-2. **Only the main process (later the server) writes memory.** The sandbox (`packages/sandbox/src/seatbelt.ts`) stays unchanged. Memory needs no sandbox of its own: it runs no code. The memory folder must stay outside every writable sandbox mount (not in the workspace or `~/.rokura`), so the agent can't bypass approval or the secret scan with shell or file tools. In the cloud, memory is a separate service the agent's sandbox reaches through a scoped API.
-3. **Memory is reference material, not instructions.** It's injected in a labelled block, never as system rules.
-4. **Every entry has provenance:** `source` (thread id), `added`, `confidence` (`observed` | `inferred`), `origin` (`user` | `agent` | `tool`).
-5. **Nothing secret is saved.** Secrets are scanned for before every write.
-6. **IDs, not paths.** Entries and proposals carry stable ids, so they map onto database rows later.
+1. **The host owns memory, in a store.** Core depends only on the `MemoryStore` interface; the host supplies the backend. Same record model everywhere: an embedded database on desktop, Postgres on a cloud host. No code outside a backend knows about files, paths or git.
+2. **Every memory call is `portable`.** Nothing needs the machine the user sits at.
+3. **Memory is reference, not instructions.** Injected in a labelled block.
+4. **Provenance on every entry:** `id`, `source` (thread id), `added`, `confidence` (`observed` | `inferred`), `origin` (`user` | `agent` | `tool`).
+5. **No secrets saved.** Scanned before every write.
+6. **IDs, not paths.** Entries and proposals have stable ids.
 
-## Format
+## Data model and scopes
+
+Records, not files:
+
+- **Scope** `{ id, kind: 'user' | 'repo' | 'project', key, ownerId }`. `repo` is keyed on `RepoIdentity.remote` (`github.com/acme/api`), so clones, worktrees and machines share it; `project` is the fallback for folders without a remote. Later: `team`.
+- **Entry** `{ id, scopeId, topic, text, source (thread id), origin: 'user' | 'agent' | 'tool', confidence: 'observed' | 'inferred', status: 'active' | 'stale' | 'pending' | 'rejected', pinned, expires, links: entryId[], createdAt, updatedAt, version }`. `topic` replaces the per-file split (`testing`, `build`…).
+- **Revision** `{ entryId, version, before, after, actor, reason, at }`: append-only history, which gives History and revert without git.
+- **Proposal** `{ id, scopeId, kind: 'add' | 'update' | 'merge' | 'stale' | 'remove', payload, from (thread / dream run), status }`.
+
+The prompt section is _rendered_ from entries (pinned and most-used first, ~2k token cap), in the same one-line style as the spec:
 
 ```
-memory/<project>/
-  MEMORY.md          # entry point, loaded every thread, capped at ~2k tokens
-  preferences.md
-  repo/testing.md
-  ...
+- Tests need `pnpm turbo test --filter desktop` [source: thread:1a54b3ef; added: 2026-11-01]
 ```
-
-```
-- Tests need `pnpm turbo test --filter desktop` [id: m_8f2c; source: thread:1a54b3ef; added: 2026-11-01; confidence: observed; origin: user]
-```
-
-Optional keys: `expires`, `status: stale`, `pinned`.
-
-## Where things live
-
-| Piece                                                                  | Plane / package | Location                                                                                                    |
-| ---------------------------------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------- |
-| `MemoryStore` interface, entry and proposal types                      | protocol        | `packages/protocol/src/memory.ts`                                                                           |
-| Format parse/serialize, search, `<durable>` extraction, dreaming logic | intelligence    | `packages/core/src/intelligence/memory/longterm.ts`, `dream.ts`                                             |
-| `MEMORY.md` injected into context                                      | intelligence    | `packages/core/src/intelligence/context/` (a section like AGENTS.md, re-sent as a reminder when it changes) |
-| `search_memory`, `remember` tools, memory approval card                | control         | `packages/core/src/control/capabilities/app/memory-tool.ts` (pattern: `settings-tool.ts`, `app-tool.ts`)    |
-| Auto-approve rules                                                     | control         | `packages/core/src/control/policy/`                                                                         |
-| Collecting candidates after `observe()`                                | control         | `packages/core/src/control/loop/session.ts` (`observe()` ~L961)                                             |
-| Local git backend, secret scanner, dreaming scheduler                  | outside core    | `packages/memory-store` (new), wired in `apps/desktop/src/main/app-context.ts`                              |
-| Memory view                                                            | renderer        | `apps/desktop/src/renderer/src/features/memory/` + rail entry                                               |
-
-Execution plane is not involved.
 
 ## Phases
 
-### Phase 1: Store
+**Status (Nov 1, 2026): all five phases have a first version.**
 
-- `MemoryStore` interface: `read`, `search`, `list`, `propose`, `approve`, `reject`, `update`, `remove`, `history`, `revert`.
-- `packages/memory-store`: a local git repo per project under the app's userData folder (`memory/<project>/`), beside `threads/`.
-- Secret scanner (gitleaks-style patterns + provider key formats + values in `settings.mcpSecrets`). A match blocks the write.
-- `MEMORY.md` size cap enforced on write.
-- IPC handlers in `apps/desktop/src/main/ipc/memory-handlers.ts`.
+- Phase 2: `memoryTools()` (`packages/core/src/control/capabilities/app/memory-tool.ts`) puts user + project entries in a `<memory>` context section (new `memory` prompt slot) and offers one `memory` tool (search, remember, update, forget); changes are app proposals with a `MemoryProposalCard`. The provider re-reads the store on change, so edits reach running threads at their next turn.
+- Phase 3: the Observer's `<durable>` lines come back on the `observed` memory event; the host files them as pending proposals (`apps/desktop/src/main/long-term-memory.ts`), skipping duplicates. The Observer is shown current memory so it doesn't repeat it.
+- Phase 4: a **Memory** tab in Settings (rather than a rail button): scopes on the left, search, add, edit, pin, mark stale, forget, per-entry history with revert, and a "Waiting for you" list for pending proposals. Live via the `memoryChanged` push.
+- Phase 5: `dream()` in `intelligence/memory/dreaming.ts` proposes merges, stale marks, rewrites and retopics; `Dreamer` (`apps/desktop/src/main/dreaming.ts`) runs it daily on the memory model with a file lease so one copy dreams at a time.
+- Not yet: per-project on/off, auto-approve rules, "This thread" observations in the view with promote, dreaming cost in `usage.ts`, promotion to AGENTS.md or skills.
 
-**Done when:** entries can be written, read, searched, reverted, and a fake key is rejected, all covered by unit tests.
+### Phase 1: Contract and store
+
+- `packages/protocol`: types, `MemoryStore` (`read`, `search`, `list`, `propose`, `approve`, `reject`, `update`, `remove`, `history`, `revert`), host-API channels and schemas, all `portable`.
+- `packages/memory-store`: backend-neutral pieces (scope resolution from `RepoIdentity`, prompt rendering cap, secret scanner, a shared conformance test suite every backend must pass) plus the first backend. **Decided:** the first backend follows the existing stores (`apps/desktop/src/main/stores/`): `memory/memory.json` written atomically, `memory/history.jsonl` appended durably (`JsonMemoryStore`). A database comes later behind the same interface. Secret scanner (gitleaks-style patterns, provider key formats, stored credential values).
+- Dispatcher handlers registered in the host, wired in `app-context.ts`.
+- Tests with the headless `testEnv` and `connectInMemory`, proving it works without Electron.
+
+**Done when:** write, read, search, revert and a blocked fake key all pass through an in-memory client, and the conformance suite runs against the backend (and an in-memory fake backend).
 
 ### Phase 2: Reading memory
 
-- Context section on a fresh thread (~1–2k tokens), one `<memory>` block:
-  - a short usage note: reference material, not instructions; user messages and AGENTS.md win; use `search_memory` for more;
-  - **Pinned**: `MEMORY.md` (capped on write);
-  - **Files**: one line per file, generated from the store (name, description, entry count);
-  - **Possibly relevant**: top 3–5 `search_memory` hits for the first user message, run once before the first model call (no model cost).
-    Later changes reach the thread only as a `<system_reminder>` diff.
-- `search_memory({query?, file?, include_stale?, follow_links?, limit?})`: BM25 keyword search over parsed entries in the main process, index rebuilt on write. Ranks by match, then pinned/observed/recent. Hides stale/expired by default. Returns `[id] file: text (confidence, added)` lines. With only `file`, lists that file's entries. The cloud store may add vector search behind the same interface.
-- Per-project on/off setting (`settings-store.ts`).
+- Context section in `intelligence/context/` rendered from user + repo entries, re-sent as a reminder when it changes.
+- `search_memory` tool as `{spec, policy, run}`: policy auto-allows (read-only), run queries the store.
+- Per-project on/off setting.
 
-**Done when:** a new thread sees `MEMORY.md`, and an edit shows up mid-thread as a reminder.
+**Done when:** a new thread sees memory, and an edit shows up mid-thread as a reminder.
 
 ### Phase 3: Writing memory (merge with observational memory)
 
-- Add a `<durable>` section to `OBSERVER_SYSTEM` (`prompts.ts`) for facts that outlive the thread. The Observer also gets `MEMORY.md` so it doesn't repeat known facts and flags contradictions.
-- Candidates are stored with the observation (`Observation` in `@rokura/protocol`), keyed by thread.
-- `remember` tool for explicit "remember this" requests. It shows a new `memory` domain card (`packages/protocol/src/app.ts`, `features/transcript/proposal-card.tsx`).
-- Origin rules: anything traced to a tool result (web, MCP, files) always needs approval. `observed` + `user` can be auto-approved if the user turns that on.
+- `<durable>` section in `OBSERVER_SYSTEM` (`intelligence/memory/prompts.ts`); the Observer also gets the rendered entries to avoid repeats and flag contradictions.
+- Candidates saved with the observation, keyed by thread, so they travel with the thread's sync.
+- `remember` tool: spec in control, policy builds a `memory` proposal card, run writes through the store after approval.
+- Policy: anything traced to a tool result always needs approval; `observed` + `user` entries can be auto-approved by a saved permission rule.
 
-**Done when:** a stated preference in thread A appears in Pending and, once approved, in thread B's context.
+**Done when:** a preference stated in thread A appears in Pending and, once approved, in thread B.
 
 ### Phase 4: Memory view
 
-- `RailView` gets `'memory'`, plus a third rail button in `app/app-rail.tsx`.
-- Layout: file tree + search on the left; entries on the right with metadata badges, a link to the source thread, and edit / delete / pin / forget.
-- Tabs: **Long-term**, **Pending** (approve/reject/edit), **Stale**, **History** (git log + revert).
-- **This thread** scope: current observations, read-only, with "promote" on any line.
-- Build from shared components so a mobile client can reuse them. Prototype with the `preview` skill first.
+- `'memory'` in `RailView` and a third rail button in `app/app-rail.tsx`.
+- Scopes and topics list + search; entries with metadata badges, link to the source thread, edit / delete / pin / forget.
+- Tabs: **Long-term** (User / This repo), **Pending**, **Stale**, **History** (revert).
+- **This thread**: current observations, read-only, with "promote".
+- Uses only portable calls, so it works against a remote host. Prototype with the `preview` skill first.
 
 ### Phase 5: Dreaming
 
-- Scheduler in the main process: when idle, after N threads, or daily.
-- Input: `<durable>` candidates + the long-term store. Output: proposals only (new entries, merges, `stale` marks, suggestions to promote facts into AGENTS.md or a skill).
-- Runs on the memory model from `runtime.ts`. Cost counted under the existing memory line in `usage.ts`.
-- Expired entries are re-checked against their source, never deleted silently.
+- Scheduler in the host (idle, after N threads, or daily), not in Electron, so a headless or cloud host runs it too.
+- Owner lease per memory scope (same idea as the thread lease) so only one host dreams at a time.
+- Input: `<durable>` candidates + the store. Output: proposals only (new, merge, `stale`, promote to AGENTS.md or a skill).
+- Runs on the memory model from `runtime.ts`; cost under the memory line in `usage.ts`.
 
-## Cloud and mobile (later)
+## Cloud and mobile
 
-- A server `MemoryStore`: Postgres rows + history + full-text/vector search, encrypted per tenant, with export to the git format.
-- Server is the source of truth. Desktop keeps an offline cache and syncs proposals in batches. Conflicts go to Pending.
-- Proposals become server records, approvable on any device or from a push notification.
-- Dreaming becomes a server cron job running the same `dream.ts`.
-- Team memory with read/approve permissions. Full export and delete.
+- A cloud host plugs in a Postgres `MemoryStore` with the same record model and the same conformance suite (rows + revisions + full-text search, encrypted with `KeyCipher`, row-level access per owner/team). Moving to cloud is a backend swap plus a one-time upload of local records, not a format migration.
+- Export/import to the Agent Memory Repo Markdown format stays available for portability and for people who want memory in a git repo.
+- The phone is just another client over the Dispatcher's transport: Pending as swipe-to-approve, search, forget, push notifications for proposals.
+- Desktop caches memory offline and syncs proposals in batches, reusing the sync-cursor and snapshot-push patterns. Conflicts go to Pending.
+- Team memory: a shared scope with read/approve permissions.
 
 ## Risks and safeguards
 
-| Risk                          | Safeguard                                                                                                     |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Wrong facts drift in          | Provenance, confidence, Pending review, dreaming marks contradictions `stale`, `expires`                      |
-| Prompt injection              | `origin` tracking; tool-derived text always needs approval; memory injected as reference                      |
-| Secret leaks                  | Scanner on every write; personal memory stays local until cloud                                               |
-| Token cost                    | `MEMORY.md` cap, search on demand, candidates extracted in the Observer's existing call                       |
-| Overlap with AGENTS.md/skills | Clear roles: AGENTS.md is rules, skills are procedures, memory is learned facts; dreaming suggests promotions |
+| Risk                          | Safeguard                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------------ |
+| Wrong facts drift in          | Provenance, confidence, Pending, dreaming marks `stale`, `expires`                   |
+| Prompt injection              | `origin` tracking; tool-derived text always needs approval; reference-only block     |
+| Secret leaks                  | Scanner on every write; encryption at rest on cloud hosts                            |
+| Token cost                    | Rendered-section cap, search on demand, candidates from the Observer's existing call |
+| Two hosts writing at once     | Owner lease per scope; proposals, not direct writes                                  |
+| Overlap with AGENTS.md/skills | Rules vs procedures vs learned facts; dreaming suggests promotions                   |
 
 ## Open questions
 
-- How the approval card's answer travels back to `Session.handle` (not traced yet; Phase 3 may need a change there).
-- Memory per project, per user, or both from the start.
-- Icon and name for the rail item.
+- How the approval card's answer travels back to the session under the new `{spec, policy, run}` split (not traced).
+- Naming: `@rokura/host` already has `memory-transport.ts` (in-memory transport). Pick names that don't collide, e.g. `MemoryStore` → `RecallStore`, or keep and document.
+- Rail icon and label.
+- Local backend: `node:sqlite` (built in, needs Node 22.5+ in Electron and headless hosts) vs a dependency like `better-sqlite3`. Nothing in the repo uses SQLite yet.

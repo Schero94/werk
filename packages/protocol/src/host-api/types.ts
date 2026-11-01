@@ -142,6 +142,8 @@ export interface Project {
   createdAt: number;
   /** Before committing, show which files other threads changed too and ask what to do with them. Off when absent. */
   warnSharedCommits?: boolean;
+  /** Its threads neither see long-term memory nor suggest entries for it. On when absent. */
+  memoryOff?: boolean;
 }
 
 export type ThreadStatus = 'idle' | 'running' | 'waiting';

@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import type {MemoryEntry, MemoryStore} from '@rokura/protocol';
+
+import {
+  memoryTools,
+  parseDream,
+  parseDurable,
+  renderMemory,
+} from '../../src/index.ts';
+import {parseOutput} from '../../src/intelligence/memory/index.ts';
+
+const entry = (id: string, text: string, topic = 'general'): MemoryEntry => ({
+  id,
+  text,
+  topic,
+  scope: {kind: 'repo', remote: 'github.com/acme/api'},
+  source: 'thread:t1',
+  origin: 'agent',
+  confidence: 'observed',
+  status: 'active',
+  createdAt: Date.UTC(2026, 9, 1),
+  updatedAt: Date.UTC(2026, 9, 1),
+  version: 1,
+});
+
+test('durable lines become tagged candidates', () => {
+  assert.deepEqual(
+    parseDurable(
+      '- [user] Prefers pnpm\n- [project] Tests run with node --test\n- untagged fact\n(none)',
+    ),
+    [
+      {scope: 'user', text: 'Prefers pnpm'},
+      {scope: 'project', text: 'Tests run with node --test'},
+      {scope: 'project', text: 'untagged fact'},
+    ],
+  );
+});
+
+test('the Observer output carries durable candidates beside the log', () => {
+  const out = parseOutput(
+    '<observations>\n* 🔴 (10:00) User asked for X\n</observations>\n<durable>\n- [user] Wants short replies\n</durable>',
+  );
+
+  assert.deepEqual(out.durable, [{scope: 'user', text: 'Wants short replies'}]);
+});
+
+test('rendering groups by topic and says what did not fit', () => {
+  const text = renderMemory(
+    [
+      {
+        title: 'acme/api',
+        entries: [
+          entry('a', 'Uses pnpm', 'tooling'),
+          entry('b', 'x'.repeat(200), 'tooling'),
+        ],
+      },
+    ],
+    100,
+  );
+
+  assert.match(
+    text,
+    /## acme\/api\n### tooling\n- Uses pnpm \[id: a; source: thread:t1; added: 2026-10-01\]/,
+  );
+
+  assert.match(text, /1 more entry/);
+});
+
+test('dreaming lines become proposals, dropping unknown ids and double claims', () => {
+  const entries = [
+    entry('a', 'Uses pnpm'),
+    entry('b', 'Package manager is pnpm'),
+    entry('c', 'Old CI'),
+  ];
+
+  const proposals = parseDream(
+    'MERGE a, b | tooling | Uses pnpm as its package manager\nSTALE c | Replaced by GitHub Actions\nSTALE a | dup\nREWRITE zz | x | y',
+    entries,
+    entries[0]!.scope,
+    'dream:2026-11-01',
+  );
+
+  assert.deepEqual(
+    proposals.map(p => p.change),
+    [
+      {
+        kind: 'update',
+        entryId: 'a',
+        fields: {text: 'Uses pnpm as its package manager', topic: 'tooling'},
+      },
+      {kind: 'remove', entryId: 'b'},
+      {kind: 'update', entryId: 'c', fields: {}, status: 'stale'},
+    ],
+  );
+});
+
+test('memory tools put the entries in the context as reference material', async () => {
+  const store = {
+    find: async () => [entry('a', 'Uses pnpm', 'tooling')],
+    watch: () => () => {},
+  } as unknown as MemoryStore;
+
+  const provider = await memoryTools({
+    store,
+    threadId: 't1',
+    project: {kind: 'repo', remote: 'github.com/acme/api'},
+  });
+
+  const section = provider.sections![0]!;
+  assert.match(
+    section.context!,
+    /^<memory>\n[\s\S]*Uses pnpm[\s\S]*<\/memory>$/,
+  );
+
+  assert.match(section.body!, /reference material, not instructions/);
+  assert.ok(provider.tools.memory);
+});

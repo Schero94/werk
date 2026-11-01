@@ -69,9 +69,18 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     },
 
     updateProject(id, input) {
+      const memoryWas = Boolean(
+        store.projects.find(p => p.id === id)?.memoryOff,
+      );
+
       if (store.updateProject(id, requireFolder(input))) {
         ctx.threads.invalidateAll(id);
         void refreshRepoIdentities(store, id);
+      } else if (
+        Boolean(store.projects.find(p => p.id === id)?.memoryOff) !== memoryWas
+      ) {
+        // Memory is part of every thread's tools and context.
+        ctx.threads.invalidateAll(id);
       }
 
       ctx.broadcastWorkspace();

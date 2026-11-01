@@ -82,6 +82,8 @@ export function ProjectPage({
     project?.warnSharedCommits ?? false,
   );
 
+  const [memoryOn, setMemoryOn] = useState(!project?.memoryOff);
+
   const [drafts, setDrafts] = useState<Draft[]>(
     project?.sources.map(a => ({
       input: {id: a.id, kind: a.kind, path: a.path},
@@ -114,6 +116,7 @@ export function ProjectPage({
         sources: drafts.map(d => d.input),
         icon,
         warnSharedCommits: warnShared,
+        memoryOff: !memoryOn,
       };
 
       if (project) await window.rokura.updateProject(project.id, input);
@@ -300,6 +303,32 @@ export function ProjectPage({
                         className="size-4 shrink-0 accent-(--color-ink)"
                         checked={warnShared}
                         onChange={e => setWarnShared(e.target.checked)}
+                      />
+                    </label>
+                  </ItemRow>
+                </SettingsCard>
+              </SettingsGroup>
+
+              <SettingsGroup>
+                <SettingsGroupHead>
+                  <SettingsGroupTitle>Memory</SettingsGroupTitle>
+                </SettingsGroupHead>
+                <SettingsCard>
+                  <ItemRow className="hover:bg-transparent">
+                    <label className="flex cursor-pointer items-center gap-3">
+                      <ItemText>
+                        <ItemName>Use long-term memory</ItemName>
+                        <span className="text-pretty type-caption text-muted-ink">
+                          Threads see what was remembered in earlier ones, and
+                          suggest new facts to keep. Off keeps this project's
+                          threads out of memory entirely.
+                        </span>
+                      </ItemText>
+                      <input
+                        type="checkbox"
+                        className="size-4 shrink-0 accent-(--color-ink)"
+                        checked={memoryOn}
+                        onChange={e => setMemoryOn(e.target.checked)}
                       />
                     </label>
                   </ItemRow>

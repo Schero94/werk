@@ -35,6 +35,19 @@ export function usageHandlers(ctx: AppContext): Pick<Handlers, 'getUsage'> {
         }
       }
 
+      // Dreaming isn't any thread's, so it comes from the dreamer; it always runs on the memory model.
+      const dreams = ctx.dreamer.usage();
+
+      if (dreams.length) {
+        report.entries.push(...dreams);
+        report.pricing[dreams[0]!.threadId] = null;
+
+        for (const e of dreams) {
+          if (e.model && !(e.model in report.modelPricing))
+            report.modelPricing[e.model] = ctx.modelPricing(e.model);
+        }
+      }
+
       cache.keep(new Set(store.threads.map(t => t.id)));
       cache.flush();
 

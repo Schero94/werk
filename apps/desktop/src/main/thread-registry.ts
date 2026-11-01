@@ -1,5 +1,6 @@
 import {
   type Checkpoint,
+  type DurableCandidate,
   type ExtraTools,
   estimateContextBreakdown,
   MEMORY_EVENT,
@@ -44,6 +45,15 @@ export interface ThreadRegistryDeps {
   runtime(projectId: string, threadId: string | null): Runtime;
   /** Tools beyond the built-in ones: the project's skills, its MCP tools once its servers have started, and those that manage Rokura. */
   extraTools(projectId: string, threadId: string): Promise<ExtraTools>;
+  /** Long-term memory: what the Observer is shown, and where the facts it finds worth keeping go. */
+  longTerm?: {
+    render(projectId: string): Promise<string>;
+    durable(
+      projectId: string,
+      threadId: string,
+      candidates: readonly DurableCandidate[],
+    ): void;
+  };
   onEvent(event: CoreEvent): void;
   /** A thread's turn finished, just before the status change is reported. */
   onTurnFinished(threadId: string): void;
@@ -165,9 +175,17 @@ export class ThreadRegistry {
       loadTools: () => this.deps.extraTools(meta.projectId, threadId),
       onEvent: event => this.onSessionEvent(threadId, event),
       onCheckpoint: checkpoint => this.journal(threadId, checkpoint),
-      memory: memoryModel ? {model: memoryModel} : true,
+      memory: {
+        ...(memoryModel && {model: memoryModel}),
+        ...(this.deps.longTerm && {
+          longTerm: () => this.deps.longTerm!.render(meta.projectId),
+        }),
+      },
       onMemory: event => {
         console.info(`[memory] thread ${threadId}:`, event);
+
+        if (event.type === MEMORY_EVENT.observed && event.durable.length)
+          this.deps.longTerm?.durable(meta.projectId, threadId, event.durable);
 
         // An observation lands after its turn was saved; save it too, unless the next turn is running and will.
         if (

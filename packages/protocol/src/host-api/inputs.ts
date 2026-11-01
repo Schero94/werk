@@ -113,6 +113,8 @@ export const ProjectInput = z.strictObject({
   icon: ProjectIconInput.nullable().optional(),
   /** Omitted keeps the current setting. */
   warnSharedCommits: z.boolean().optional(),
+  /** Keeps the project's threads out of long-term memory. Omitted keeps the current setting. */
+  memoryOff: z.boolean().optional(),
 });
 export type ProjectInput = z.infer<typeof ProjectInput>;
 

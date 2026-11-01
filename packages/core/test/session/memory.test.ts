@@ -647,11 +647,19 @@ test('Observer replies are split into observations, current task and suggested r
     parseOutput(
       '<observations>\n* 🔴 a\n</observations>\n\n<current-task>\nfix b\n</current-task>\n<suggested-response>\nask c\n</suggested-response>',
     ),
-    {observations: '* 🔴 a', currentTask: 'fix b', suggestedResponse: 'ask c'},
+    {
+      observations: '* 🔴 a',
+      currentTask: 'fix b',
+      suggestedResponse: 'ask c',
+      durable: [],
+    },
   );
 
   // Without tags, the reply is the observations.
-  assert.deepEqual(parseOutput('* 🔴 a'), {observations: '* 🔴 a'});
+  assert.deepEqual(parseOutput('* 🔴 a'), {
+    observations: '* 🔴 a',
+    durable: [],
+  });
 });
 
 test("the files observations rely on come from each tool's own files hook, whatever the tool is called", () => {

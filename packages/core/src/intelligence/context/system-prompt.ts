@@ -1,7 +1,7 @@
 import {CATALOG_GUIDANCE} from './catalog.ts';
 
 /** Where sections from outside the base prompt go, in order. */
-const SLOTS = ['agents', 'skills', 'mcp', 'ask', 'app'] as const;
+const SLOTS = ['agents', 'skills', 'mcp', 'ask', 'app', 'memory'] as const;
 type PromptSlot = (typeof SLOTS)[number];
 
 /**

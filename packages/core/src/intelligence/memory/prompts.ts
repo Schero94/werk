@@ -1,5 +1,6 @@
 import type {ModelMessage} from 'ai';
 
+import {type DurableCandidate, parseDurable} from './long-term.ts';
 import {formatTranscript} from './transcript.ts';
 import type {Memory} from './types.ts';
 
@@ -39,6 +40,20 @@ A hint for the agent's next message, e.g. "Wait for the user to confirm the flag
 "Run pnpm test in packages/ui to check the change."
 </suggested-response>`;
 
+/** The Observer's extra section: facts worth keeping beyond the thread, for long-term memory. Only the Observer writes it. */
+const DURABLE_FORMAT = `<durable>
+- [user] Prefers small commits with imperative messages
+- [project] Tests run with \`pnpm turbo test --filter desktop\`
+</durable>`;
+
+const DURABLE_GUIDELINES = `=== DURABLE FACTS ===
+
+Last, in <durable>, list facts from the new messages that will still be true and useful in future, unrelated conversations: the user's stated preferences and habits ([user]), and stable facts about the codebase, its commands and conventions ([project]). One line each, tagged, self-contained.
+- Only what the user said or the agent verified; never guesses, plans or the state of the current task
+- Never secrets, credentials, tokens or personal data
+- Leave out what is already in the long-term memory you are given
+- Most exchanges have none: then write <durable></durable>`;
+
 const GUIDELINES = `- Be specific enough for the agent to act on. Good: "User wants errors logged, not thrown, in the sync job". Bad: "User stated a preference"
 - Add 1 to 5 observations per exchange; use terse, dense language
 - Don't repeat what's already observed. Group repeated similar actions (reads, searches) under one parent with sub-bullets for new results
@@ -63,6 +78,10 @@ ${OUTPUT_FORMAT}
 === GUIDELINES ===
 
 ${GUIDELINES}
+
+${DURABLE_GUIDELINES}
+
+${DURABLE_FORMAT}
 
 Remember: these observations are the agent's ONLY memory of this conversation. Make them count.
 
@@ -94,8 +113,11 @@ IMPORTANT: your reflection becomes the ENTIRE memory. Anything you leave out is 
 export function observerPrompt(
   previous: Memory | undefined,
   messages: readonly ModelMessage[],
+  longTerm?: string,
 ): string {
   return sections(
+    longTerm &&
+      `## Long-term Memory\n\nAlready remembered beyond this thread; don't list these in <durable>:\n\n${longTerm}`,
     previous && `## Previous Observations\n\n${previous.observations}`,
     previous &&
       'Do not repeat these existing observations. Your new observations will be appended to them.',
@@ -103,7 +125,7 @@ export function observerPrompt(
     previous && '---',
     `## New Message History to Observe\n\n${formatTranscript(messages)}`,
     '---',
-    '## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations. Use the format in your instructions: <observations>, then <current-task> and <suggested-response>.',
+    '## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations. Use the format in your instructions: <observations>, then <current-task>, <suggested-response> and <durable>.',
   );
 }
 
@@ -138,18 +160,24 @@ function sections(...parts: (string | false | undefined)[]): string {
 }
 
 /** The sections of an Observer's or Reflector's reply. A reply without tags is taken as the observations. */
-export function parseOutput(text: string): Omit<Memory, 'tokens'> {
+export function parseOutput(
+  text: string,
+): Omit<Memory, 'tokens'> & {durable: DurableCandidate[]} {
   const section = (tag: string) =>
     text.match(new RegExp(`<${tag}>([\\s\\S]*?)(?:</${tag}>|$)`))?.[1]?.trim();
 
   const observations =
     section('observations') ??
-    text.replace(/<(current-task|suggested-response)>[\s\S]*/, '').trim();
+    text
+      .replace(/<(current-task|suggested-response|durable)>[\s\S]*/, '')
+      .trim();
 
   const currentTask = section('current-task');
   const suggestedResponse = section('suggested-response');
+  const durable = parseDurable(section('durable'));
 
   return {
+    durable,
     observations,
     ...(currentTask && {currentTask}),
     ...(suggestedResponse && {suggestedResponse}),

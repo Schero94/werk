@@ -3,6 +3,7 @@ import {
   appTools,
   askUserTools,
   type Catalog,
+  memoryTools,
   mergeProviders,
   type SettingsHost,
   skillsForSession,
@@ -15,7 +16,7 @@ import {
   McpService,
   mcpAppTool,
 } from '@rokura/mcp';
-import type {McpRequest} from '@rokura/protocol';
+import type {McpRequest, MemoryStore} from '@rokura/protocol';
 import type {
   ModelPricing,
   SessionInfo,
@@ -23,12 +24,20 @@ import type {
 } from '@rokura/protocol/host-api/types';
 
 import {canvasTools} from './canvas';
+import {Dreamer} from './dreaming';
 import {invalidateSessions} from './ipc/mcp-handlers';
 import {applySettings} from './ipc/settings-handlers';
+import {
+  longTermForObserver,
+  memoryOn,
+  projectMemoryScopes,
+  proposeDurable,
+} from './long-term-memory';
 import {MessageQueue, type OutgoingMessage} from './message-queue';
 import {previewTools} from './preview';
 import {ProjectError, resolveRuntime, resolveSubagentModel} from './runtime';
 import {sandboxMounts} from './sources';
+import {JsonMemoryStore} from './stores/memory-store';
 import type {SettingsStore} from './stores/settings-store';
 import type {WorkspaceStore} from './stores/workspace-store';
 import {Tabs} from './tabs';
@@ -53,6 +62,10 @@ export class AppContext {
   readonly tabs: Tabs;
   /** Each thread's files, saved to a git ref after its turns, and each turn's changes. */
   readonly snapshots: ThreadSnapshots;
+  /** Long-term memory: facts every thread of every project can use, kept by the host. */
+  readonly memory: MemoryStore;
+  /** Tidies long-term memory once a day, as proposals the user approves. */
+  readonly dreamer: Dreamer;
   /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */
   readonly settingsHost: SettingsHost = {
     view: () => this.settings.toPublic(this.catalog),
@@ -86,6 +99,36 @@ export class AppContext {
       onChange: () => push('mcpChanged', null),
     });
 
+    this.memory = new JsonMemoryStore(env, () => settings.secretValues());
+    this.memory.watch(() => push('memoryChanged', null));
+    this.dreamer = new Dreamer({
+      env,
+      memory: this.memory,
+      scopes: () => [
+        {kind: 'user'},
+        ...store.projects.flatMap(p => {
+          if (!memoryOn(store, p.id)) return [];
+          const s = projectMemoryScopes(store, p.id);
+
+          return [s.project, ...s.alsoRead];
+        }),
+      ],
+      model: () => {
+        for (const p of store.projects) {
+          try {
+            const m = this.runtime(p.id, null).memoryModel;
+            if (m) return m;
+          } catch {
+            // No model for this project yet; try the next.
+          }
+        }
+
+        return undefined;
+      },
+    });
+
+    this.dreamer.start();
+
     this.snapshots = new ThreadSnapshots(store, settings, threadId =>
       this.threadRepos(threadId),
     );
@@ -94,14 +137,39 @@ export class AppContext {
       settings,
       store,
       runtime: (projectId, threadId) => this.runtime(projectId, threadId),
+      longTerm: {
+        render: async projectId =>
+          !memoryOn(store, projectId)
+            ? ''
+            : longTermForObserver(
+                this.memory,
+                projectMemoryScopes(store, projectId),
+              ),
+        durable: (projectId, threadId, candidates) =>
+          memoryOn(store, projectId) &&
+          void proposeDurable(
+            this.memory,
+            projectMemoryScopes(store, projectId),
+            threadId,
+            candidates,
+            settings.rules,
+          ),
+      },
       extraTools: async (projectId, threadId) => {
         const project = this.mcpProject(projectId) ?? {id: projectId, dirs: []};
         const onChanged = (req: McpRequest) =>
           invalidateSessions(this, req, project);
 
-        const [skills, mcp] = await Promise.all([
+        const [skills, mcp, memory] = await Promise.all([
           skillsForSession(project.dirs),
           this.mcp.forSession(project),
+          memoryOn(store, projectId)
+            ? memoryTools({
+                store: this.memory,
+                threadId,
+                ...projectMemoryScopes(store, projectId),
+              })
+            : undefined,
         ]);
 
         // Subagents run on the model picked for them, else the thread's, and save their progress with the thread
@@ -133,6 +201,7 @@ export class AppContext {
             mcp: mcpAppTool({service: this.mcp, project, onChanged}),
             settings: {host: this.settingsHost, threadId},
           }),
+          ...(memory ? [memory] : []),
         );
       },
       onEvent: event => {

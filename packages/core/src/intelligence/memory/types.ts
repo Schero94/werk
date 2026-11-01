@@ -3,6 +3,7 @@ import type {LanguageModel} from 'ai';
 
 import type {MEMORY_EVENT} from '../../shared/constants.ts';
 import type {ProviderOptions} from '../models/model-config.ts';
+import type {DurableCandidate} from './long-term.ts';
 
 /** The marks the memory leaves on the history; shared with the apps that show them. */
 export type {Observation, Resume} from '@rokura/protocol';
@@ -34,6 +35,8 @@ export type MemoryEvent =
       tokens: number;
       reflected: boolean;
       usage: MemoryUsage;
+      /** Facts the Observer found worth keeping beyond the thread, for the host to propose to long-term memory. */
+      durable: DurableCandidate[];
     }
   | {
       type: typeof MEMORY_EVENT.resumed;

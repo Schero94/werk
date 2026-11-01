@@ -66,8 +66,13 @@ export function UsagePage({
     const threads = new Map(workspace.threads.map(t => [t.id, t]));
 
     return {
-      project: (id: string) => projects.get(id) ?? 'Deleted project',
-      thread: (id: string) => threads.get(id)?.title ?? 'Untitled thread',
+      // Dreaming isn't any project's or thread's (see main/dreaming.ts).
+      project: (id: string) =>
+        id === '' ? 'Memory' : (projects.get(id) ?? 'Deleted project'),
+      thread: (id: string) =>
+        id === 'memory-dreaming'
+          ? 'Memory tidy-up'
+          : (threads.get(id)?.title ?? 'Untitled thread'),
       /** When the thread was created; 0 for deleted threads, which sort last. */
       created: (id: string) => threads.get(id)?.createdAt ?? 0,
     };
@@ -140,7 +145,9 @@ export function UsagePage({
               parts={parts}
               onClear={selected ? () => setSelected(null) : undefined}
               projectName={names.project}
-              onOpenThread={onOpenThread}
+              onOpenThread={id => {
+                if (id !== 'memory-dreaming') onOpenThread(id);
+              }}
             />
           </>
         )}

@@ -2,6 +2,7 @@ import {generateText, type ModelMessage} from 'ai';
 
 import {ROLE} from '../../shared/constants.ts';
 import {wellFormed} from '../../shared/text.ts';
+import type {DurableCandidate} from './long-term.ts';
 import {
   OBSERVER_SYSTEM,
   observerPrompt,
@@ -28,6 +29,8 @@ export interface ObserveInput {
    * Only applies when the memory model's window is known and the messages don't fit one call.
    */
   maxBatches?: number;
+  /** Long-term memory as rendered for the prompt, so the Observer doesn't suggest keeping what's already kept. */
+  longTerm?: string;
   signal?: AbortSignal;
 }
 
@@ -36,6 +39,8 @@ export interface ObserveResult extends Memory {
   count: number;
   reflected: boolean;
   usage: MemoryUsage;
+  /** Facts the Observer found worth keeping beyond the thread; candidates for long-term memory, not saved with it. */
+  durable: DurableCandidate[];
 }
 
 /**
@@ -56,7 +61,12 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     cacheWriteTokens: 0,
   };
 
-  const ask = async (system: string, prompt: string): Promise<Memory> => {
+  const durable: DurableCandidate[] = [];
+
+  const ask = async (
+    system: string,
+    prompt: string,
+  ): Promise<Memory & {durable: DurableCandidate[]}> => {
     const result = await generateText({
       model: input.memory.model,
       providerOptions: input.memory.providerOptions,
@@ -97,12 +107,15 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     const end = batchEnd(messages, count, room);
     const observed = await ask(
       OBSERVER_SYSTEM,
-      observerPrompt(memory, messages.slice(count, end)),
+      observerPrompt(memory, messages.slice(count, end), input.longTerm),
     );
+
+    durable.push(...observed.durable);
 
     if (!observed.observations)
       throw new Error('The Observer wrote no observations');
-    memory = append(memory, observed);
+    const {durable: _, ...log} = observed;
+    memory = append(memory, log);
     count = end;
     batches++;
   }
@@ -110,18 +123,21 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
   if (!memory) throw new Error('The Observer had nothing to observe');
 
   if (reflectAboveTokens === undefined || memory.tokens <= reflectAboveTokens) {
-    return {...memory, count, reflected: false, usage};
+    return {...memory, count, reflected: false, usage, durable};
   }
 
-  const reflected = await reflect(memory, budget, prompt =>
-    ask(REFLECTOR_SYSTEM, prompt),
-  );
+  const reflected = await reflect(memory, budget, async prompt => {
+    const {durable: _, ...log} = await ask(REFLECTOR_SYSTEM, prompt);
+
+    return log;
+  });
 
   return {
     ...(reflected ?? memory),
     count,
     reflected: Boolean(reflected),
     usage,
+    durable,
   };
 }
 
