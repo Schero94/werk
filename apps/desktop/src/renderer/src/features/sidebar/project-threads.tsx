@@ -859,7 +859,7 @@ function useWorktreeStatus(
       }
     }
   }, [projectId, cacheKey]);
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- `signature` is what says the places changed.
+  // `signature` is what says the places changed.
   useEffect(() => {
     if (enabled) load();
   }, [enabled, load, signature]);
@@ -935,7 +935,7 @@ function PlaceHeader({
             className="mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border border-hairline-strong bg-surface px-1 type-small text-ink outline-3 outline-focus-ring outline-solid"
             aria-label="Worktree name"
             value={draft}
-            // oxlint-disable-next-line jsx-a11y/no-autofocus -- renaming starts from an explicit action, so the field should take focus.
+            // Renaming starts from an explicit action, so the field should take focus.
             autoFocus
             onFocus={e => {
               setDraft(name);
@@ -1431,7 +1431,7 @@ function NoticeCard({
     timer.current = undefined;
     left.current = Math.max(1500, left.current - (Date.now() - since.current));
   }, []);
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new notice restarts the timer
+  // A new notice restarts the timer
   useEffect(() => {
     if (sticky) return;
     left.current = duration;

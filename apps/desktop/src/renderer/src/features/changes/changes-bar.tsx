@@ -62,8 +62,8 @@ export function ChangesBar({
     void (queued.kind === 'agent'
       ? flow.agentCommit()
       : flow.commit(queued.message));
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs once when the run ends; `flow` is rebuilt every render
-  }, [running, queued]);
+    // `flow` is rebuilt every render, but clearing `queued` above means the commit still runs once.
+  }, [running, queued, uncommitted, flow]);
 
   const canPush = state !== null && state.unpushed > 0 && state.canPush;
   if (changes.length === 0 && !canPush) return null;
@@ -189,7 +189,7 @@ export function ChangesBar({
             className="flex items-center gap-1.5 border-t border-hairline py-1.5 pr-1.5 pl-3"
           >
             <input
-              // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by clicking Commit, so typing the message comes next
+              // Opened by clicking Commit, so typing the message comes next
               autoFocus
               value={message}
               onChange={e => setMessage(e.target.value)}

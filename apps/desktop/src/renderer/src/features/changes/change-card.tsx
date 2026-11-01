@@ -94,7 +94,7 @@ export function ChangeCard({
         )}
       </header>
       {edits.map((edit, i) => (
-        // oxlint-disable-next-line react/no-array-index-key -- a call's edits are a fixed list
+        // A call's edits are a fixed list
         <Fragment key={i}>
           {i > 0 && (
             <div className="border-y border-hairline bg-code-hunk px-3 py-1 font-mono text-[length:var(--text-caption-size)] text-muted-ink">

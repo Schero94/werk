@@ -456,7 +456,7 @@ function Messages({messages}: {messages: ContextMessage[]}) {
   return (
     <div className="flex flex-col gap-2">
       {messages.map((m, i) => (
-        // oxlint-disable-next-line react/no-array-index-key -- messages have no ids and never reorder
+        // Messages have no ids and never reorder
         <MessageView key={i} message={m} />
       ))}
     </div>
@@ -519,7 +519,7 @@ function MessageView({message}: {message: ContextMessage}) {
   return (
     <div className="flex flex-col gap-1">
       {shown.map((part, i) => (
-        // oxlint-disable-next-line react/no-array-index-key -- parts have no ids and never reorder
+        // Parts have no ids and never reorder
         <PartView key={i} role={message.role} part={part} />
       ))}
     </div>

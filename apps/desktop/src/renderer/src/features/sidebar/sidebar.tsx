@@ -116,6 +116,26 @@ export function Sidebar({
     setCollapsed(next);
     localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
   };
+  // Reordering projects: drag a header onto another project, or Alt+Shift+Up/Down on a focused header.
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{id: string; after: boolean} | null>(null);
+  const move = (id: string, index: number) => {
+    if (index < 0 || index >= workspace.projects.length) return;
+    void window.rokura.moveProject(id, index);
+  };
+  const dropOn = (targetId: string, after: boolean) => {
+    const ids = workspace.projects.map(p => p.id);
+    if (!dragging || dragging === targetId) return;
+    const from = ids.indexOf(dragging);
+    if (from === -1) return;
+    let to = ids.indexOf(targetId) + (after ? 1 : 0);
+    if (from < to) to--;
+    if (to !== from) move(dragging, to);
+  };
+  const endDrag = () => {
+    setDragging(null);
+    setDrop(null);
+  };
 
   if (changesView) {
     return (
@@ -147,7 +167,7 @@ export function Sidebar({
           <div className="flex flex-col gap-0.5">
             {contextView.turns.map((t, i) => (
               <SidebarNav
-                // oxlint-disable-next-line react/no-array-index-key -- turns have no ids and never reorder
+                // Turns have no ids and never reorder
                 key={i}
                 active={contextView.selected === i}
                 onClick={() => contextView.onSelect(i)}
@@ -261,63 +281,110 @@ export function Sidebar({
             Your projects will show up here.
           </p>
         )}
-        {workspace.projects.map(project => {
+        {workspace.projects.map((project, index) => {
           const open = !collapsed.has(project.id);
           const active = workspace.activeProjectId === project.id;
           const threads = workspace.threads.filter(
             t => t.projectId === project.id && !t.archivedAt,
           );
           return (
-            <section key={project.id} className="[&+&]:mt-4">
-              {/* A header row, with no fill: the chevron darkening on hover says it folds. */}
-              <SidebarRow header>
-                <SidebarRowMain
-                  className="font-medium text-ink"
-                  onClick={() => toggle(project.id)}
-                  aria-expanded={open}
-                >
-                  <ChevronRightIcon
-                    size={11}
-                    className={cn(
-                      'shrink-0 text-muted-ink transition-[rotate,color] duration-(--duration-fast) ease-(--ease-out) group-hover/row:text-ink',
-                      open && 'rotate-90',
-                    )}
-                  />
-                  <ProjectGlyph
-                    icon={project.icon}
-                    size={14}
-                    className={active ? 'text-ink' : 'text-muted-ink'}
-                  />
-                  <SidebarLabel>{project.name}</SidebarLabel>
-                  {project.sources.length > 1 && (
-                    <SidebarMeta title={`${project.sources.length} sources`}>
-                      {project.sources.length}
-                    </SidebarMeta>
+            <section
+              key={project.id}
+              className={cn(
+                'relative [&+&]:mt-4',
+                dragging === project.id && 'opacity-40',
+              )}
+              onDragOver={e => {
+                if (!dragging) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                const r = e.currentTarget.getBoundingClientRect();
+                // Above the header's middle drops before; anywhere lower, after.
+                const after = e.clientY >= r.top + Math.min(r.height / 2, 16);
+                if (drop?.id !== project.id || drop.after !== after)
+                  setDrop({id: project.id, after});
+              }}
+              onDrop={e => {
+                e.preventDefault();
+                if (drop) dropOn(drop.id, drop.after);
+                endDrag();
+              }}
+            >
+              {drop?.id === project.id && dragging !== project.id && (
+                <span
+                  aria-hidden
+                  className={cn(
+                    'pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-primary',
+                    drop.after ? '-bottom-2' : '-top-1',
                   )}
-                </SidebarRowMain>
-                {/* A project row's icons stay muted, even on a hovered action. */}
-                <SidebarRowActions header>
-                  <ProjectMenu
-                    project={project}
-                    threadIds={threads.map(t => t.id)}
-                    onEdit={() => onEditProject(project)}
-                    onNewThread={() => {
-                      if (!open) toggle(project.id);
-                      void window.rokura.newThread(project.id);
-                    }}
-                  />
-                  <SidebarAction
-                    onClick={() => {
-                      if (!open) toggle(project.id);
-                      void window.rokura.newThread(project.id);
-                    }}
-                    title="New thread"
-                    aria-label="New thread"
+                />
+              )}
+              {/* A header row, with no fill: the chevron darkening on hover says it folds. Dragging it reorders. */}
+              <div
+                draggable
+                onDragStart={e => {
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', project.name);
+                  setDragging(project.id);
+                }}
+                onDragEnd={endDrag}
+                onKeyDown={e => {
+                  if (!e.altKey || !e.shiftKey) return;
+                  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    move(project.id, index + (e.key === 'ArrowUp' ? -1 : 1));
+                  }
+                }}
+              >
+                <SidebarRow header>
+                  <SidebarRowMain
+                    className="font-medium text-ink"
+                    onClick={() => toggle(project.id)}
+                    aria-expanded={open}
                   >
-                    <ComposeIcon size={14} />
-                  </SidebarAction>
-                </SidebarRowActions>
-              </SidebarRow>
+                    <ChevronRightIcon
+                      size={11}
+                      className={cn(
+                        'shrink-0 text-muted-ink transition-[rotate,color] duration-(--duration-fast) ease-(--ease-out) group-hover/row:text-ink',
+                        open && 'rotate-90',
+                      )}
+                    />
+                    <ProjectGlyph
+                      icon={project.icon}
+                      size={14}
+                      className={active ? 'text-ink' : 'text-muted-ink'}
+                    />
+                    <SidebarLabel>{project.name}</SidebarLabel>
+                    {project.sources.length > 1 && (
+                      <SidebarMeta title={`${project.sources.length} sources`}>
+                        {project.sources.length}
+                      </SidebarMeta>
+                    )}
+                  </SidebarRowMain>
+                  {/* A project row's icons stay muted, even on a hovered action. */}
+                  <SidebarRowActions header>
+                    <ProjectMenu
+                      project={project}
+                      threadIds={threads.map(t => t.id)}
+                      onEdit={() => onEditProject(project)}
+                      onNewThread={() => {
+                        if (!open) toggle(project.id);
+                        void window.rokura.newThread(project.id);
+                      }}
+                    />
+                    <SidebarAction
+                      onClick={() => {
+                        if (!open) toggle(project.id);
+                        void window.rokura.newThread(project.id);
+                      }}
+                      title="New thread"
+                      aria-label="New thread"
+                    >
+                      <ComposeIcon size={14} />
+                    </SidebarAction>
+                  </SidebarRowActions>
+                </SidebarRow>
+              </div>
               <div className="relative pl-[18px]">
                 <ProjectThreads
                   project={project}

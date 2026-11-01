@@ -565,7 +565,7 @@ function SliceList<S extends Slice>({
           );
         })}
         {Array.from({length: filler}, (_, i) => (
-          // oxlint-disable-next-line react/no-array-index-key -- placeholders have nothing else to key on.
+          // Placeholders have nothing else to key on.
           <div key={i} className={ROW} aria-hidden>
             <span className="type-small">&nbsp;</span>
           </div>

@@ -162,25 +162,17 @@ export function TranscriptView({
   onAnswer: Answer;
 }) {
   const end = useRef<HTMLDivElement>(null);
-  const following = useFollowEnd(end);
   // Stable callbacks, so memoized rows don't re-render when the parent passes new closures.
   const showCost = useLatest(onShowCost);
   const answer = useLatest(onAnswer) as Answer;
   const [shown, setShown] = useState(TURNS_SHOWN);
   const top = useRef<HTMLDivElement>(null);
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- start from the latest turns in each thread
+  // Start from the latest turns in each thread
   useEffect(() => setShown(TURNS_SHOWN), [threadId]);
   // Sending a message or opening another thread jumps to the end, even from up the transcript.
   const lastUser = items.findLast(item => item.kind === 'user')?.id;
   const awaiting = awaitingUser(items);
-  useEffect(() => {
-    following.current = true;
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- re-follow on a new thread or a new message
-  }, [threadId, lastUser]);
-  useEffect(() => {
-    if (following.current) end.current?.scrollIntoView({block: 'end'});
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- scroll whenever new items arrive
-  }, [items]);
+  useFollowEnd(end, items, `${threadId}:${lastUser}`);
 
   // Each segment is one turn, ending at its fork point, so hovering anywhere in it reveals the fork button.
   const segments: {
@@ -334,11 +326,21 @@ const GROUP_KINDS = new Set([
 const FOLLOW_SLACK = 32;
 
 /**
- * Whether the transcript should keep scrolling to its end as items arrive: true while the reader is at the bottom,
- * false once they scroll up to read something, and true again when they come back down.
+ * Keeps the transcript scrolled to its end as items arrive while the reader is at the bottom. It lets go once they
+ * scroll up to read something, and follows again when they come back down or when `restart` changes.
  */
-function useFollowEnd(end: React.RefObject<HTMLElement | null>) {
+function useFollowEnd(
+  end: React.RefObject<HTMLElement | null>,
+  items: unknown,
+  restart: string,
+): void {
   const following = useRef(true);
+  useEffect(() => {
+    following.current = true;
+  }, [restart]);
+  useEffect(() => {
+    if (following.current) end.current?.scrollIntoView({block: 'end'});
+  }, [items, end]);
   useEffect(() => {
     let el = end.current?.parentElement ?? null;
     while (el && !/auto|scroll|overlay/.test(getComputedStyle(el).overflowY))
@@ -362,7 +364,6 @@ function useFollowEnd(end: React.RefObject<HTMLElement | null>) {
       target.removeEventListener('wheel', onWheel as EventListener);
     };
   }, [end]);
-  return following;
 }
 
 interface GroupedItemProps {

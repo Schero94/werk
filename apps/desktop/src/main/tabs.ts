@@ -93,8 +93,8 @@ export class Tabs {
 
   /** Closes every tab of a project's checkouts, e.g. a project that was deleted. */
   closeProject(projectId: string): void {
-    // oxlint-disable-next-line unicorn/no-useless-spread -- closePlace deletes from the map, so iterate a copy
-    for (const {place} of [...this.places.values()])
+    // closePlace deletes from the map, so iterate a copy
+    for (const {place} of Array.from(this.places.values()))
       if (place.projectId === projectId) this.closePlace(place);
   }
 

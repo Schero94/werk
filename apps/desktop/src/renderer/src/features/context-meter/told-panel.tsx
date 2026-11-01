@@ -95,7 +95,7 @@ export function ToldPanel({
           <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
             {reminders.map((r, i) => (
               <li
-                // oxlint-disable-next-line react/no-array-index-key -- activity never reorders
+                // Activity never reorders
                 key={i}
                 className={cn(
                   'flex items-start gap-3',

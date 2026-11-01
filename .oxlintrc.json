@@ -21,8 +21,8 @@
 
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "warn",
-    "react/no-array-index-key": "warn",
-    "jsx-a11y/no-autofocus": "warn",
+    "react/no-array-index-key": "off",
+    "jsx-a11y/no-autofocus": "off",
     "jsx-a11y/no-static-element-interactions": "warn",
     "unicorn/filename-case": ["error", {"case": "kebabCase"}],
 

@@ -129,8 +129,8 @@ export class Terminals {
   }
 
   shutdown(): void {
-    // oxlint-disable-next-line unicorn/no-useless-spread -- close deletes from the map, so iterate a copy
-    for (const id of [...this.shells.keys()]) this.close(id);
+    // close deletes from the map, so iterate a copy
+    for (const id of Array.from(this.shells.keys())) this.close(id);
   }
 }
 

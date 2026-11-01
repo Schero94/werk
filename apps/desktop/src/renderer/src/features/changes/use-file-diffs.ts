@@ -43,7 +43,7 @@ export function useFileDiffs(
   // Another edit to a file already listed changes its hunks, not its path, and should load it again.
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
 
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- `edits` and `version` only trigger a reload
+  // `edits` and `version` only trigger a reload
   useEffect(() => {
     if (!threadId || !paths) return setEntry({threadId, diffs: new Map()});
     let live = true;

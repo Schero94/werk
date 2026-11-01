@@ -166,8 +166,8 @@ function Pending({
   };
 
   return (
-    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- catches ⌘↵ from the fields inside
-    <div onKeyDown={onKeyDown}>
+    // role="presentation": it only catches ⌘↵ from the fields inside, and isn't a control itself.
+    <div role="presentation" onKeyDown={onKeyDown}>
       <ProposalFrame>
         {/* Where you are, then the question. The progress bar stands in for a number tile. */}
         <div className="flex flex-col gap-2.5 px-5 pt-4">
@@ -183,7 +183,7 @@ function Pending({
               <div className="ml-auto flex items-center gap-1" aria-hidden>
                 {questions.map((_, i) => (
                   <button
-                    // oxlint-disable-next-line react/no-array-index-key -- the questions never change
+                    // The questions never change
                     key={i}
                     type="button"
                     tabIndex={-1}
@@ -229,7 +229,7 @@ function Pending({
             {questions.map((other, i) =>
               i === step ? null : (
                 <QuestionRow
-                  // oxlint-disable-next-line react/no-array-index-key -- the questions never change
+                  // The questions never change
                   key={i}
                   number={i + 1}
                   prompt={other.prompt}
@@ -472,10 +472,11 @@ function QuestionField({
   const field = useRef<HTMLFieldSetElement>(null);
   // Focus the question itself when it opens, not its first option: number keys pick straight away and Tab moves into
   // the options, but no option shows the keyboard focus mark before the user has moved to it.
+  // A question's rows don't change while it's open, so this runs once.
+  const hasRows = rows.length > 0;
   useEffect(() => {
-    if (rows.length) field.current?.focus({preventScroll: true});
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- focus once, when the question opens
-  }, []);
+    if (hasRows) field.current?.focus({preventScroll: true});
+  }, [hasRows]);
 
   return (
     // tabIndex -1: focused from code so number keys work, never a Tab stop.
@@ -661,7 +662,7 @@ function Answered({
       <ol className="flex flex-col px-2 pb-2">
         {questions.map((q, i) => (
           <AnsweredRow
-            // oxlint-disable-next-line react/no-array-index-key -- the questions never change
+            // The questions never change
             key={i}
             number={i + 1}
             prompt={q.prompt}
@@ -693,7 +694,7 @@ function AnsweredRow({
   const expandable = overflows || !!answer?.includes('\n');
 
   // Measured only while closed: open, nothing is cut off, and the row must stay closable.
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- the spans remount when the row turns into a button
+  // The spans remount when the row turns into a button
   useLayoutEffect(() => {
     if (open) return;
     const els = [promptRef.current, answerRef.current].filter(

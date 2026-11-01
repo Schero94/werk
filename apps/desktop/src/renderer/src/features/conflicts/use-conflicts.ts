@@ -54,7 +54,7 @@ export function useConflicts(
     if (id === latest.current) setState(next);
   }, []);
 
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- the place's key and `signal` are what say to read again.
+  // The place's key and `signal` are what say to read again.
   useEffect(() => {
     setError(null);
     void reload();

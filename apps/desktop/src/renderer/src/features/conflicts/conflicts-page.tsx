@@ -9,7 +9,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
 import {ERROR_BANNER} from '@/features/changes';
@@ -423,7 +423,7 @@ function Blocks({
         if (s.kind === 'text') {
           return (
             <Context
-              // oxlint-disable-next-line react/no-array-index-key -- segments are positional; they re-parse as the draft changes.
+              // Segments are positional; they re-parse as the draft changes.
               key={i}
               text={s.text}
               first={i === 0}
@@ -435,7 +435,6 @@ function Blocks({
         const at = index;
         return (
           <Block
-            // oxlint-disable-next-line react/no-array-index-key -- as above.
             key={i}
             block={s}
             names={names}
@@ -583,13 +582,19 @@ function Editor({
   const [height, setHeight] = useState(200);
   const latest = useRef(onChange);
   latest.current = onChange;
+  // The editor is made once per file from the values at that moment; the effects below keep them in step.
+  const initial = useRef({value, readOnly});
+  useLayoutEffect(() => {
+    initial.current = {value, readOnly};
+  });
 
   useEffect(() => {
-    const model = monaco.editor.createModel(value, languageFor(path));
+    const start = initial.current;
+    const model = monaco.editor.createModel(start.value, languageFor(path));
     const e = monaco.editor.create(host.current!, {
       model,
       ...codeEditorOptions(),
-      readOnly,
+      readOnly: start.readOnly,
       wordWrap: 'on',
       minimap: {enabled: false},
       scrollBeyondLastLine: false,
@@ -612,7 +617,6 @@ function Editor({
       model.dispose();
       editor.current = null;
     };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- made once per file; value and readOnly follow below.
   }, [path]);
 
   useEffect(() => {

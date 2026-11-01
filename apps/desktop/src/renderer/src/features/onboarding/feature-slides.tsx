@@ -437,7 +437,7 @@ export function FeatureSlides() {
     () => !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
 
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- restarts the timer on every slide, so each gets its full time.
+  // Restarts the timer on every slide, so each gets its full time.
   useEffect(() => {
     if (!auto) return;
     const id = setTimeout(() => setI(n => (n + 1) % SLIDES.length), SLIDE_MS);

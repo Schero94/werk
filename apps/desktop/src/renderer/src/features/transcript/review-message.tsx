@@ -27,7 +27,7 @@ export function ReviewMessageCard({review}: {review: ReviewMessage}) {
             const slash = c.path.lastIndexOf('/');
             return (
               <li
-                // oxlint-disable-next-line react/no-array-index-key -- a sent review never changes
+                // A sent review never changes
                 key={i}
                 className="overflow-hidden rounded-[12px] border border-hairline-soft bg-surface"
               >

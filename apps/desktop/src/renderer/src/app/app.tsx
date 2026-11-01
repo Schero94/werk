@@ -287,10 +287,10 @@ export function App() {
   );
   // Read again when a turn ends and when the workspace changes, as it does after the sidebar's branch actions.
   const conflicts = useConflicts(conflictPlace, `${transcript.running}`);
+  const reloadConflicts = conflicts.reload;
   useEffect(() => {
-    void conflicts.reload();
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new workspace is the signal; reload reads git itself.
-  }, [workspace, conflicts.reload]);
+    void reloadConflicts();
+  }, [workspace, reloadConflicts]);
 
   // Ctrl+` flips between the conversation and a terminal, as in most editors. Capture phase, so it works while a
   // terminal has focus and the shell never sees it.

@@ -38,7 +38,7 @@ export function DiffStat({
       <span className="inline-flex gap-px">
         {Array.from({length: 5}, (_, i) => (
           <span
-            // oxlint-disable-next-line react/no-array-index-key -- five fixed squares
+            // Five fixed squares
             key={i}
             className={cn(
               'size-2 rounded-[2px]',

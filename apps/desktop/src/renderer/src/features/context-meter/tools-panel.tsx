@@ -198,7 +198,7 @@ export function ToolsPanel({
           <ol className="m-0 flex list-none flex-col p-0">
             {events.map((a, i) => (
               <li
-                // oxlint-disable-next-line react/no-array-index-key -- activity never reorders
+                // Activity never reorders
                 key={i}
                 className={cn(
                   'flex items-baseline gap-3 border-hairline-soft border-b py-1.5 last:border-b-0',

@@ -79,8 +79,8 @@ export function useGitState(
       live = false;
       window.removeEventListener('focus', refresh);
     };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `edits` and `running` only trigger a refresh
-  }, [threadId, paths, edits, running]);
+    // `edits` and `running` only trigger a refresh.
+  }, [threadId, paths, edits, running, setState]);
 
   const commit = useCallback(
     async (message: string, shared?: SharedChoice) => {
