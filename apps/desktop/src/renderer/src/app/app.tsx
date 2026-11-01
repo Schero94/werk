@@ -1,10 +1,15 @@
-import { memoryMarks } from "@rokura/protocol";
-import type { Project } from "@shared/types";
-import { CircleAlertIcon, FileDiffIcon, GaugeIcon, GitMergeIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {memoryMarks} from '@rokura/protocol';
+import type {Project} from '@shared/types';
+import {
+  CircleAlertIcon,
+  FileDiffIcon,
+  GaugeIcon,
+  GitMergeIcon,
+} from 'lucide-react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 
-import { PaperclipIcon } from "@/components/icons";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import {PaperclipIcon} from '@/components/icons';
+import {Alert, AlertDescription} from '@/components/ui/alert';
 import {
   type ArtifactFix,
   ArtifactsContext,
@@ -14,7 +19,7 @@ import {
   isArtifactTabId,
   useArtifactTabs,
   versionAt,
-} from "@/features/artifacts";
+} from '@/features/artifacts';
 import {
   anchor,
   buildTree,
@@ -27,7 +32,7 @@ import {
   type ReviewComment,
   useFileDiffs,
   useGitState,
-} from "@/features/changes";
+} from '@/features/changes';
 import {
   BranchLabel,
   Composer,
@@ -36,87 +41,99 @@ import {
   QueueBar,
   useAttachments,
   useFileDrop,
-} from "@/features/composer";
-import { ConflictsPage, useConflicts } from "@/features/conflicts";
-import { ContextPage, ContextPanel, ContextToggle, textOf, useThreadContext } from "@/features/context-meter";
-import { NewThread, StartError, Welcome } from "@/features/home";
-import { McpIconsContext, useMcpIcons } from "@/features/mcp";
-import { Onboarding } from "@/features/onboarding";
-import { ProjectPage, type ProjectTabId } from "@/features/projects";
-import { SettingsPage, type SettingsTabId } from "@/features/settings";
-import { Sidebar, useSidebarOpen } from "@/features/sidebar";
-import { TabStrip, ToolView, usePlaceTabs } from "@/features/tabs";
-import { awaitingUser, TranscriptView } from "@/features/transcript";
-import { UsageCard, UsagePage, useUsage } from "@/features/usage";
-import { totalCost } from "@/lib/cost";
-import { cn } from "@/lib/utils";
+} from '@/features/composer';
+import {ConflictsPage, useConflicts} from '@/features/conflicts';
+import {
+  ContextPage,
+  ContextPanel,
+  ContextToggle,
+  textOf,
+  useThreadContext,
+} from '@/features/context-meter';
+import {NewThread, StartError, Welcome} from '@/features/home';
+import {McpIconsContext, useMcpIcons} from '@/features/mcp';
+import {Onboarding} from '@/features/onboarding';
+import {ProjectPage, type ProjectTabId} from '@/features/projects';
+import {SettingsPage, type SettingsTabId} from '@/features/settings';
+import {Sidebar, useSidebarOpen} from '@/features/sidebar';
+import {TabStrip, ToolView, usePlaceTabs} from '@/features/tabs';
+import {awaitingUser, TranscriptView} from '@/features/transcript';
+import {UsageCard, UsagePage, useUsage} from '@/features/usage';
+import {totalCost} from '@/lib/cost';
+import {cn} from '@/lib/utils';
 
-import { AppRail } from "./app-rail";
-import { Titlebar } from "./titlebar";
-import { useAppState } from "./use-app-state";
-import { useProjectEditor } from "./use-project-editor";
-import { useScrollFade } from "./use-scroll-fade";
-import { useThreadHistory } from "./use-thread-history";
-import { WindowBar } from "./window-bar";
+import {AppRail} from './app-rail';
+import {Titlebar} from './titlebar';
+import {useAppState} from './use-app-state';
+import {useProjectEditor} from './use-project-editor';
+import {useScrollFade} from './use-scroll-fade';
+import {useThreadHistory} from './use-thread-history';
+import {WindowBar} from './window-bar';
 
-const CONTEXT_KEY = "rokura.contextPage";
-const CHANGES_KEY = "rokura.changesPage";
+const CONTEXT_KEY = 'rokura.contextPage';
+const CHANGES_KEY = 'rokura.changesPage';
 
 /**
  * What the model is told when the user continues a turn that filled the context window. The session condenses the
  * conversation into observations before sending it; the transcript shows a marker instead.
  */
 const CONDENSE_MESSAGE =
-  "Your previous turn stopped because the conversation outgrew the context window. Continue the task from where you left off, keeping what you read focused (search, read_file with offset and limit, no large outputs).";
+  'Your previous turn stopped because the conversation outgrew the context window. Continue the task from where you left off, keeping what you read focused (search, read_file with offset and limit, no large outputs).';
 
 /** What the model is told when the user continues an interrupted turn; the transcript shows a marker instead. */
 const RESUME_MESSAGE =
-  "Your previous turn was interrupted because Rokura closed while you were working. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.";
+  'Your previous turn was interrupted because Rokura closed while you were working. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
 
 /** What the agent is asked from the conflicts page. */
 const RESOLVE_MESSAGE =
   "A merge here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.";
 
-const placeKey = (projectId: string, worktreeId: string | null) => `${projectId}:${worktreeId ?? ""}`;
+const placeKey = (projectId: string, worktreeId: string | null) =>
+  `${projectId}:${worktreeId ?? ''}`;
 
 export function App() {
   const [showSettings, setShowSettings] = useState(false);
   // First-run setup covers the app until it's finished or skipped; shown while no model has a key.
   const [onboarding, setOnboarding] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTabId>("models");
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('models');
   const [editor, setEditor] = useProjectEditor();
   const [contextOpen, setContextOpen] = useState(false);
   const [pageRef, pageFade] = useScrollFade<HTMLElement>();
   // An artifact's tab puts its versions over the sidebar while it's in front.
-  const [artifactSidebarHost, setArtifactSidebarHost] = useState<HTMLDivElement | null>(null);
+  const [artifactSidebarHost, setArtifactSidebarHost] =
+    useState<HTMLDivElement | null>(null);
   /** The checkout (by `placeKey`) whose conflicts page is open; it shows while that checkout is the one in view. */
   const [conflictsFor, setConflictsFor] = useState<string | null>(null);
-  const [showChanges, setShowChangesState] = useState(() => localStorage.getItem(CHANGES_KEY) === "1");
+  const [showChanges, setShowChangesState] = useState(
+    () => localStorage.getItem(CHANGES_KEY) === '1',
+  );
   // Code review and context are pages of the conversation, so opening one brings its tab to the front.
   const setShowChanges = (open: boolean) => {
     if (open) {
       setActiveTabId(null);
       setConflictsFor(null);
-      localStorage.setItem(CHANGES_KEY, "1");
+      localStorage.setItem(CHANGES_KEY, '1');
     } else localStorage.removeItem(CHANGES_KEY);
     setShowChangesState(open);
   };
   const [review, setReview] = useState<ReviewComment[]>([]);
   const [viewed, setViewed] = useState<Set<string>>(() => new Set());
   const toggleViewed = (path: string) =>
-    setViewed((prev) => {
+    setViewed(prev => {
       const next = new Set(prev);
       if (!next.delete(path)) next.add(path);
       return next;
     });
-  const [showContext, setShowContextState] = useState(() => localStorage.getItem(CONTEXT_KEY) === "1");
+  const [showContext, setShowContextState] = useState(
+    () => localStorage.getItem(CONTEXT_KEY) === '1',
+  );
   // Remembered so a refresh stays on the context page, like the project pages.
   const setShowContext = (open: boolean) => {
     if (open) {
       setActiveTabId(null);
       setConflictsFor(null);
-      localStorage.setItem(CONTEXT_KEY, "1");
+      localStorage.setItem(CONTEXT_KEY, '1');
     } else localStorage.removeItem(CONTEXT_KEY);
     setShowContextState(open);
   };
@@ -144,8 +161,8 @@ export function App() {
     stop,
     fork,
   } = useAppState({
-    onSettingsLoaded: (s) => {
-      if (s.models.every((m) => m.keySource === "missing")) setOnboarding(true);
+    onSettingsLoaded: s => {
+      if (s.models.every(m => m.keySource === 'missing')) setOnboarding(true);
     },
     onSessionShown: (_info, navigated) => {
       // A session refresh (settings, a running turn) stays on this page. Opening another thread leaves it.
@@ -161,17 +178,19 @@ export function App() {
     },
   });
   // Each thread keeps its own unsent text and files; a blank thread keeps one per project.
-  const draftKey = session?.threadId ?? `new:${session?.projectId ?? ""}`;
+  const draftKey = session?.threadId ?? `new:${session?.projectId ?? ''}`;
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
   const mcpIcons = useMcpIcons(session?.projectId ?? undefined);
   const usage = useUsage(workspace);
   const contextThread =
-    showContext && !showSettings && !showUsage && editor === undefined ? (session?.threadId ?? null) : null;
+    showContext && !showSettings && !showUsage && editor === undefined
+      ? (session?.threadId ?? null)
+      : null;
   const threadContext = useThreadContext(contextThread);
   const history = useThreadHistory(
     session?.threadId ?? null,
-    (id) => workspace?.threads.some((t) => t.id === id) ?? false,
+    id => workspace?.threads.some(t => t.id === id) ?? false,
   );
 
   // An artifact's Fix it: sends straight away, or queues behind the running turn, replacing a queued fix for the same
@@ -179,27 +198,31 @@ export function App() {
   const busy = transcript.running || sending;
   const threadId = session?.threadId ?? null;
   const artifactFix = useMemo((): ArtifactFix => {
-    const waiting = (key: string) => queued.find((m) => !m.steering && m.text.includes(key));
+    const waiting = (key: string) =>
+      queued.find(m => !m.steering && m.text.includes(key));
     return {
       busy,
       send: (text: string, key: string) => {
         if (!busy || !threadId) return void send(text, []);
         const old = waiting(key);
         void (async () => {
-          if (old) await actOnQueued(old.id, "remove");
+          if (old) await actOnQueued(old.id, 'remove');
           await queue(text, []);
         })();
       },
       queued: (key: string) => !!waiting(key),
       unqueue: (key: string) => {
         const old = waiting(key);
-        if (old) void actOnQueued(old.id, "remove");
+        if (old) void actOnQueued(old.id, 'remove');
       },
     };
   }, [busy, queued, threadId, send, queue, actOnQueued]);
 
   // The pages the agent showed in this thread, and the ones open in tabs.
-  const artifacts = useMemo(() => collectArtifacts(transcript.items), [transcript.items]);
+  const artifacts = useMemo(
+    () => collectArtifacts(transcript.items),
+    [transcript.items],
+  );
   const artifactTabs = useArtifactTabs(threadId, artifacts);
   const openArtifactTab = artifactTabs.open;
   const artifactsContext = useMemo(
@@ -208,40 +231,58 @@ export function App() {
       artifacts,
       onDraft: draft,
       fix: artifactFix,
-      open: (at) => setActiveTabId(openArtifactTab(at)),
+      open: at => setActiveTabId(openArtifactTab(at)),
     }),
     [threadId, artifacts, draft, artifactFix, openArtifactTab],
   );
 
-  const allChanges = useMemo(() => fileChanges(transcript.items), [transcript.items]);
-  const warnShared = Boolean(workspace?.projects.find((p) => p.id === session?.projectId)?.warnSharedCommits);
-  const git = useGitState(session?.threadId ?? null, allChanges, transcript.running, warnShared);
+  const allChanges = useMemo(
+    () => fileChanges(transcript.items),
+    [transcript.items],
+  );
+  const warnShared = Boolean(
+    workspace?.projects.find(p => p.id === session?.projectId)
+      ?.warnSharedCommits,
+  );
+  const git = useGitState(
+    session?.threadId ?? null,
+    allChanges,
+    transcript.running,
+    warnShared,
+  );
   // Only what changed since the last commit: committed files drop out, and come back when edited again.
   const changes = useMemo(() => {
     if (!git.state) return allChanges;
     const pending = new Set(git.state.uncommittedPaths);
-    return allChanges.filter((c) => pending.has(c.path));
+    return allChanges.filter(c => pending.has(c.path));
   }, [allChanges, git.state]);
   const changesTree = useMemo(() => buildTree(changes), [changes]);
   const diffs = useFileDiffs(session?.threadId ?? null, changes, git.version);
   const statuses = useMemo(
-    () => new Map([...diffs].flatMap(([path, d]) => (fileStatus(d) ? [[path, fileStatus(d)!] as const] : []))),
+    () =>
+      new Map(
+        [...diffs].flatMap(([path, d]) =>
+          fileStatus(d) ? [[path, fileStatus(d)!] as const] : [],
+        ),
+      ),
     [diffs],
   );
 
   useEffect(() => {
     if (!workspace || !editor?.projectId) return;
-    if (!workspace.projects.some((p) => p.id === editor.projectId)) setEditor(undefined);
+    if (!workspace.projects.some(p => p.id === editor.projectId))
+      setEditor(undefined);
   }, [workspace, editor, setEditor]);
 
   // Tool tabs belong to the place the thread works in: its worktree, or Local.
   const placeWorktreeId = session?.threadId
-    ? (workspace?.threads.find((t) => t.id === session.threadId)?.worktreeId ?? null)
+    ? (workspace?.threads.find(t => t.id === session.threadId)?.worktreeId ??
+      null)
     : (workspace?.activeWorktreeId ?? null);
   const toolTabs = usePlaceTabs(session?.projectId ?? null, placeWorktreeId);
   const projectId = session?.projectId ?? null;
   const conflictPlace = useMemo(
-    () => (projectId ? { projectId, worktreeId: placeWorktreeId } : null),
+    () => (projectId ? {projectId, worktreeId: placeWorktreeId} : null),
     [projectId, placeWorktreeId],
   );
   // Read again when a turn ends and when the workspace changes, as it does after the sidebar's branch actions.
@@ -256,19 +297,24 @@ export function App() {
   const toggleTerminal = useRef<() => void>(() => undefined);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || e.metaKey || e.altKey || e.code !== "Backquote") return;
+      if (!e.ctrlKey || e.metaKey || e.altKey || e.code !== 'Backquote') return;
       e.preventDefault();
       e.stopPropagation();
       toggleTerminal.current();
     };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
   // A terminal tab to bring to the front once its checkout is in view. Going to another thread puts the conversation in
   // front first, so the tab waits until the checkout it belongs to is the one shown.
-  const [pendingTab, setPendingTab] = useState<{ place: string; id: string } | null>(null);
-  const placeInView = session?.projectId ? placeKey(session.projectId, placeWorktreeId) : null;
+  const [pendingTab, setPendingTab] = useState<{
+    place: string;
+    id: string;
+  } | null>(null);
+  const placeInView = session?.projectId
+    ? placeKey(session.projectId, placeWorktreeId)
+    : null;
   useEffect(() => {
     if (!pendingTab || pendingTab.place !== placeInView) return;
     lastToolTab.current = pendingTab.id;
@@ -278,20 +324,27 @@ export function App() {
 
   if (!settings || !workspace || !session) return null;
   if (onboarding)
-    return <Onboarding settings={settings} onSettings={setSettings} onDone={() => setOnboarding(false)} />;
+    return (
+      <Onboarding
+        settings={settings}
+        onSettings={setSettings}
+        onDone={() => setOnboarding(false)}
+      />
+    );
 
   const editingProject: Project | null | undefined = !editor
     ? undefined
     : editor.projectId === null
       ? null
-      : workspace.projects.find((p) => p.id === editor.projectId);
-  const projectTab = editor?.tab ?? "threads";
+      : workspace.projects.find(p => p.id === editor.projectId);
+  const projectTab = editor?.tab ?? 'threads';
 
-  const project = workspace.projects.find((p) => p.id === session.projectId);
-  const thread = workspace.threads.find((t) => t.id === session.threadId);
+  const project = workspace.projects.find(p => p.id === session.projectId);
+  const thread = workspace.threads.find(t => t.id === session.threadId);
   const ready = Boolean(project && !session.error);
   // Usage, like settings, overlays the current view, so closing it returns to where the user was.
-  const showingUsage = showUsage && !showSettings && editingProject === undefined;
+  const showingUsage =
+    showUsage && !showSettings && editingProject === undefined;
   // The conflicts page belongs to one checkout, and shows (over the other pages) while that checkout is in view.
   const showingConflicts =
     conflictsFor !== null &&
@@ -315,10 +368,14 @@ export function App() {
     !showingUsage &&
     editingProject === undefined;
   // Tabs sit over the thread; settings, usage and project editing cover them like everything else.
-  const showingThreadArea = Boolean(project) && !showSettings && !showingUsage && editingProject === undefined;
-  const activeTool = toolTabs.find((t) => t.id === activeTabId);
+  const showingThreadArea =
+    Boolean(project) &&
+    !showSettings &&
+    !showingUsage &&
+    editingProject === undefined;
+  const activeTool = toolTabs.find(t => t.id === activeTabId);
   const showingTool = showingThreadArea && Boolean(activeTool);
-  const activeArtifact = artifactTabs.tabs.find((t) => t.id === activeTabId);
+  const activeArtifact = artifactTabs.tabs.find(t => t.id === activeTabId);
   const showingArtifact = showingThreadArea && Boolean(activeArtifact);
   // A tab other than the conversation is in front, covering it.
   const showingTab = showingTool || showingArtifact;
@@ -336,34 +393,38 @@ export function App() {
     setShowSettings(true);
   };
   // Tests and saves a replacement key in place; only once it works is the user's last message sent again.
-  const threadModel = settings?.models.find((m) => m.id === session.modelId);
+  const threadModel = settings?.models.find(m => m.id === session.modelId);
   const keyFix = threadModel
     ? {
         provider: threadModel.providerName,
         openSettings: () => {
-          setSettingsTab("models");
+          setSettingsTab('models');
           openSettings();
         },
         save: async (apiKey: string) => {
           setSettings(await window.rokura.testModelKey(threadModel.id, apiKey));
-          const last = transcript.items.findLast((item) => item.kind === "user");
-          if (last?.kind === "user") void send(last.text, []);
+          const last = transcript.items.findLast(item => item.kind === 'user');
+          if (last?.kind === 'user') void send(last.text, []);
         },
       }
     : undefined;
   const newThread = () => {
     setShowUsage(false);
     // On the branch or worktree the user is on now: the open thread's checkout, or the draft's.
-    if (project) void window.rokura.newThread(project.id, placeWorktreeId ?? undefined);
+    if (project)
+      void window.rokura.newThread(project.id, placeWorktreeId ?? undefined);
   };
-  const openProject = (next: Project | null, tab: ProjectTabId = "general") => {
+  const openProject = (next: Project | null, tab: ProjectTabId = 'general') => {
     setShowSettings(false);
     setShowUsage(false);
-    setEditor({ projectId: next?.id ?? null, tab });
+    setEditor({projectId: next?.id ?? null, tab});
   };
   const closeProject = () => setEditor(undefined);
   /** Opens the conflicts page for a checkout, going to it first (its latest thread, or a new one) if it isn't in view. */
-  const openConflicts = (target: { projectId: string; worktreeId: string | null }) => {
+  const openConflicts = (target: {
+    projectId: string;
+    worktreeId: string | null;
+  }) => {
     setShowSettings(false);
     setShowUsage(false);
     setEditor(undefined);
@@ -371,24 +432,32 @@ export function App() {
     setShowContext(false);
     setActiveTabId(null);
     setConflictsFor(placeKey(target.projectId, target.worktreeId));
-    const here = project?.id === target.projectId && placeWorktreeId === target.worktreeId;
+    const here =
+      project?.id === target.projectId && placeWorktreeId === target.worktreeId;
     if (here) {
       void conflicts.reload();
       return;
     }
     const latest = workspace.threads.find(
-      (t) => t.projectId === target.projectId && (t.worktreeId ?? null) === target.worktreeId && !t.archivedAt,
+      t =>
+        t.projectId === target.projectId &&
+        (t.worktreeId ?? null) === target.worktreeId &&
+        !t.archivedAt,
     );
     if (latest) void window.rokura.openThread(latest.id);
-    else void window.rokura.newThread(target.projectId, target.worktreeId ?? undefined);
+    else
+      void window.rokura.newThread(
+        target.projectId,
+        target.worktreeId ?? undefined,
+      );
   };
   const selectProjectTab = (tab: ProjectTabId) => {
-    if (editor) setEditor({ ...editor, tab });
+    if (editor) setEditor({...editor, tab});
   };
   const editProject = () => project && openProject(project);
   const hasItems = transcript.items.length > 0;
   const worktreeId = placeWorktreeId;
-  const place = project ? { projectId: project.id, worktreeId } : null;
+  const place = project ? {projectId: project.id, worktreeId} : null;
 
   const selectTab = (id: string | null) => {
     if (id) lastToolTab.current = id;
@@ -404,8 +473,9 @@ export function App() {
   };
   /** The terminal last in front, or the first one, or a new one when the checkout has none. */
   const showTerminal = () => {
-    const terminals = toolTabs.filter((t) => t.kind === "terminal");
-    const tab = terminals.find((t) => t.id === lastToolTab.current) ?? terminals[0];
+    const terminals = toolTabs.filter(t => t.kind === 'terminal');
+    const tab =
+      terminals.find(t => t.id === lastToolTab.current) ?? terminals[0];
     if (tab) selectTab(tab.id);
     else void openTerminalTab();
   };
@@ -418,26 +488,43 @@ export function App() {
    * From the sidebar: goes to a checkout (its latest thread, or a new one there) and brings its terminal to the front,
    * the one last used there, or a new one when it has none.
    */
-  const openTerminalAt = async (target: { projectId: string; worktreeId: string | null }) => {
+  const openTerminalAt = async (target: {
+    projectId: string;
+    worktreeId: string | null;
+  }) => {
     setShowSettings(false);
     setShowUsage(false);
     setEditor(undefined);
     setShowChanges(false);
     setShowContext(false);
     try {
-      const terminals = (await window.rokura.getTabs(target)).filter((t) => t.kind === "terminal");
+      const terminals = (await window.rokura.getTabs(target)).filter(
+        t => t.kind === 'terminal',
+      );
       const tab =
-        terminals.find((t) => t.id === lastToolTab.current) ??
+        terminals.find(t => t.id === lastToolTab.current) ??
         terminals.at(-1) ??
         (await window.rokura.openTerminalTab(target));
-      const here = project?.id === target.projectId && placeWorktreeId === target.worktreeId;
-      setPendingTab({ place: placeKey(target.projectId, target.worktreeId), id: tab.id });
+      const here =
+        project?.id === target.projectId &&
+        placeWorktreeId === target.worktreeId;
+      setPendingTab({
+        place: placeKey(target.projectId, target.worktreeId),
+        id: tab.id,
+      });
       if (here) return;
       const latest = workspace.threads.find(
-        (t) => t.projectId === target.projectId && (t.worktreeId ?? null) === target.worktreeId && !t.archivedAt,
+        t =>
+          t.projectId === target.projectId &&
+          (t.worktreeId ?? null) === target.worktreeId &&
+          !t.archivedAt,
       );
       if (latest) await window.rokura.openThread(latest.id);
-      else await window.rokura.newThread(target.projectId, target.worktreeId ?? undefined);
+      else
+        await window.rokura.newThread(
+          target.projectId,
+          target.worktreeId ?? undefined,
+        );
     } catch (err) {
       console.error(err);
     }
@@ -445,11 +532,14 @@ export function App() {
   const closeTab = (id: string) => {
     // The neighbour to the left takes its place, or the conversation when it was the first.
     if (id === activeTabId) {
-      const order = [...artifactTabs.tabs, ...toolTabs].map((t) => t.id);
+      const order = [...artifactTabs.tabs, ...toolTabs].map(t => t.id);
       selectTab(order[order.indexOf(id) - 1] ?? null);
     }
     if (isArtifactTabId(id)) artifactTabs.close(id);
-    else if (place) void window.rokura.closeTab(place, id).catch((err: unknown) => console.error(err));
+    else if (place)
+      void window.rokura
+        .closeTab(place, id)
+        .catch((err: unknown) => console.error(err));
   };
 
   const composer = (docked: boolean) => (
@@ -465,7 +555,9 @@ export function App() {
       attachments={attachments}
       onSend={(text, files) => void send(text, files)}
       // A blank thread has no turn to wait for, so only a real one queues.
-      onQueue={session.threadId ? (text, files) => void queue(text, files) : undefined}
+      onQueue={
+        session.threadId ? (text, files) => void queue(text, files) : undefined
+      }
       onStop={stop}
       left={
         <ComposerControls
@@ -473,7 +565,7 @@ export function App() {
           session={session}
           onSettings={setSettings}
           onAddModel={() => {
-            setSettingsTab("models");
+            setSettingsTab('models');
             openSettings();
           }}
         />
@@ -487,13 +579,13 @@ export function App() {
           />
           <ChangesBar
             // A commit queued behind one thread's run mustn't go off in another thread.
-            key={session.threadId ?? "new"}
+            key={session.threadId ?? 'new'}
             changes={changes}
             diffs={diffs}
             git={git}
             running={transcript.running}
             onOpen={() => setShowChanges(true)}
-            onAskAgent={({ text, intent }) => void send(text, [], intent)}
+            onAskAgent={({text, intent}) => void send(text, [], intent)}
           />
           {contextOpen && session.contextWindow ? (
             <ContextPanel
@@ -511,13 +603,17 @@ export function App() {
       }
       right={
         <>
-          <BranchLabel project={project} worktreeId={worktreeId} onOpenTerminal={showTerminal} />
+          <BranchLabel
+            project={project}
+            worktreeId={worktreeId}
+            onOpenTerminal={showTerminal}
+          />
           {session.contextWindow ? (
             <ContextToggle
               contextTokens={transcript.contextTokens}
               contextWindow={session.contextWindow}
               open={contextOpen}
-              onToggle={() => setContextOpen((open) => !open)}
+              onToggle={() => setContextOpen(open => !open)}
             />
           ) : null}
         </>
@@ -528,7 +624,10 @@ export function App() {
   return (
     // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
     <ArtifactsContext.Provider value={artifactsContext}>
-      <div data-sidebar={sidebarOpen ? "open" : "hidden"} className="group/app flex h-full flex-col">
+      <div
+        data-sidebar={sidebarOpen ? 'open' : 'hidden'}
+        className="group/app flex h-full flex-col"
+      >
         <WindowBar
           sidebarOpen={sidebarOpen}
           onToggleSidebar={toggleSidebar}
@@ -546,46 +645,57 @@ export function App() {
             tabs={
               place && (
                 <TabStrip
-                  threadTitle={thread?.title ?? "New thread"}
+                  threadTitle={thread?.title ?? 'New thread'}
                   subpage={
                     showingConflicts
                       ? {
-                          label: "Conflicts",
+                          label: 'Conflicts',
                           icon: <GitMergeIcon size={14} className="shrink-0" />,
                           close: () => setConflictsFor(null),
                         }
                       : showingContextPage
                         ? {
-                            label: "Context",
+                            label: 'Context',
                             icon: <GaugeIcon size={14} className="shrink-0" />,
                             close: () => setShowContext(false),
                           }
                         : showingChanges
                           ? {
-                              label: "Code Review",
-                              icon: <FileDiffIcon size={14} className="shrink-0" />,
+                              label: 'Code Review',
+                              icon: (
+                                <FileDiffIcon size={14} className="shrink-0" />
+                              ),
                               close: () => setShowChanges(false),
                             }
                           : null
                   }
                   conflicts={
                     conflicts.active && !showingConflicts
-                      ? { count: conflicts.count, open: () => openConflicts(place) }
+                      ? {
+                          count: conflicts.count,
+                          open: () => openConflicts(place),
+                        }
                       : null
                   }
-                  artifacts={artifactTabs.tabs.flatMap((t) => {
+                  artifacts={artifactTabs.tabs.flatMap(t => {
                     const a = artifacts.byGroup.get(t.group);
                     if (!a) return [];
                     const v = versionAt(a, t.n);
-                    return [{ id: t.id, title: v.title, kind: v.kind }];
+                    return [{id: t.id, title: v.title, kind: v.kind}];
                   })}
                   tabs={toolTabs}
                   activeId={showingTab ? activeTabId : null}
-                  folders={project?.sources.filter((a) => a.kind === "folder").map((a) => a.name) ?? []}
+                  folders={
+                    project?.sources
+                      .filter(a => a.kind === 'folder')
+                      .map(a => a.name) ?? []
+                  }
                   onSelect={selectTab}
-                  onNewTerminal={(i) => void openTerminalTab(i)}
+                  onNewTerminal={i => void openTerminalTab(i)}
                   onRename={(id, title) =>
-                    void window.rokura.renameTab(place, id, title).catch((err: unknown) => console.error(err))
+                    void window.rokura
+                      .renameTab(place, id, title)
+                      .catch((err: unknown) => console.error(err))
                   }
                   onClose={closeTab}
                 />
@@ -593,7 +703,11 @@ export function App() {
             }
             showingUsage={showingUsage}
             cost={
-              !showSettings && !showingUsage && !editingProject && session.pricing && transcript.steps.length > 0
+              !showSettings &&
+              !showingUsage &&
+              !editingProject &&
+              session.pricing &&
+              transcript.steps.length > 0
                 ? totalCost(transcript.steps, session.pricing)
                 : undefined
             }
@@ -608,7 +722,7 @@ export function App() {
         half has the card's edge shadow, clipped off on the side where they meet so the seam doesn't stack three lines. */}
         <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
           <AppRail
-            view={showSettings ? "settings" : "chat"}
+            view={showSettings ? 'settings' : 'chat'}
             onChat={() => {
               // Back to the conversation from any page shown over it.
               setShowSettings(false);
@@ -632,7 +746,7 @@ export function App() {
               onSettingsTab={setSettingsTab}
               onCloseSettings={() => setShowSettings(false)}
               projectTab={editingProject ? projectTab : null}
-              projectName={editingProject?.name ?? ""}
+              projectName={editingProject?.name ?? ''}
               onProjectTab={selectProjectTab}
               onCloseProject={closeProject}
               usage={
@@ -651,7 +765,7 @@ export function App() {
               }
               onOpenThread={() => setShowUsage(false)}
               onOpenConflicts={openConflicts}
-              onOpenTerminal={(target) => void openTerminalAt(target)}
+              onOpenTerminal={target => void openTerminalAt(target)}
               changesView={
                 showingChanges
                   ? {
@@ -662,7 +776,11 @@ export function App() {
                           comments={review}
                           viewed={viewed}
                           statuses={statuses}
-                          onSelect={(path) => document.getElementById(anchor(path))?.scrollIntoView({ block: "start" })}
+                          onSelect={path =>
+                            document
+                              .getElementById(anchor(path))
+                              ?.scrollIntoView({block: 'start'})
+                          }
                         />
                       ),
                       onClose: () => setShowChanges(false),
@@ -672,15 +790,16 @@ export function App() {
               contextView={
                 showingContextPage
                   ? {
-                      turns: threadContext.turns.map((t) => ({
+                      turns: threadContext.turns.map(t => ({
                         text: threadContext.context?.messages[t.user]
                           ? textOf(threadContext.context.messages[t.user]!)
-                          : "",
+                          : '',
                         steps: t.steps.length,
                         // The turn that switched the model from the earlier messages to observations.
                         resumed: Boolean(
                           threadContext.context?.messages[t.user] &&
-                          memoryMarks(threadContext.context.messages[t.user]!).resume,
+                          memoryMarks(threadContext.context.messages[t.user]!)
+                            .resume,
                         ),
                       })),
                       selected: threadContext.selected,
@@ -691,7 +810,10 @@ export function App() {
               }
             />
             {/* An artifact's tab puts its versions and controls here, over the sidebar. */}
-            <div ref={setArtifactSidebarHost} className="absolute inset-0 z-10 empty:hidden" />
+            <div
+              ref={setArtifactSidebarHost}
+              className="absolute inset-0 z-10 empty:hidden"
+            />
           </div>
 
           {/* The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome]. With the
@@ -712,7 +834,13 @@ export function App() {
 
             <div className="relative flex min-h-0 flex-1 flex-col">
               {/* The conversation stays laid out under a tool tab, so it comes back exactly where it was. */}
-              <div className={cn("flex min-h-0 flex-1 flex-col", showingTab && "invisible")} inert={showingTab}>
+              <div
+                className={cn(
+                  'flex min-h-0 flex-1 flex-col',
+                  showingTab && 'invisible',
+                )}
+                inert={showingTab}
+              >
                 <main
                   ref={pageRef}
                   style={pageFade}
@@ -723,19 +851,34 @@ export function App() {
                       settings={settings}
                       tab={settingsTab}
                       onClose={() => setShowSettings(false)}
-                      onSave={async (update) => {
+                      onSave={async update => {
                         setSettings(await window.rokura.updateSettings(update));
                       }}
                       onCredentials={{
-                        add: async (input) => void setSettings(await window.rokura.addCredential(input)),
+                        add: async input =>
+                          void setSettings(
+                            await window.rokura.addCredential(input),
+                          ),
                         update: async (id, update) =>
-                          void setSettings(await window.rokura.updateCredential(id, update)),
-                        remove: async (id) => void setSettings(await window.rokura.removeCredential(id)),
+                          void setSettings(
+                            await window.rokura.updateCredential(id, update),
+                          ),
+                        remove: async id =>
+                          void setSettings(
+                            await window.rokura.removeCredential(id),
+                          ),
                       }}
                       onModels={{
-                        add: async (inputs) => void setSettings(await window.rokura.addModels(inputs)),
-                        update: async (id, update) => void setSettings(await window.rokura.updateModel(id, update)),
-                        remove: async (id) => void setSettings(await window.rokura.removeModel(id)),
+                        add: async inputs =>
+                          void setSettings(
+                            await window.rokura.addModels(inputs),
+                          ),
+                        update: async (id, update) =>
+                          void setSettings(
+                            await window.rokura.updateModel(id, update),
+                          ),
+                        remove: async id =>
+                          void setSettings(await window.rokura.removeModel(id)),
                       }}
                     />
                   ) : showingUsage ? (
@@ -743,7 +886,7 @@ export function App() {
                       entries={usage.entries}
                       error={usage.error}
                       workspace={workspace}
-                      onOpenThread={(id) => {
+                      onOpenThread={id => {
                         setShowUsage(false);
                         void window.rokura.openThread(id);
                       }}
@@ -767,12 +910,12 @@ export function App() {
                       onToggleViewed={toggleViewed}
                       running={transcript.running}
                       git={git}
-                      onAskAgent={({ text, intent }) => {
+                      onAskAgent={({text, intent}) => {
                         void send(text, [], intent);
                         setShowChanges(false);
                       }}
                       onComments={setReview}
-                      onSend={(summary) => {
+                      onSend={summary => {
                         void send(formatReview(review, summary), []);
                         setReview([]);
                         setShowChanges(false);
@@ -787,14 +930,21 @@ export function App() {
                       usageIndex={
                         // Usage is recorded per started turn; align from the end in case early turns predate it.
                         threadContext.selected +
-                        ((threadContext.context?.usage.length ?? 0) - threadContext.turns.length)
+                        ((threadContext.context?.usage.length ?? 0) -
+                          threadContext.turns.length)
                       }
                     />
                   ) : showingProjectPage ? (
                     <ProjectPage
-                      key={editingProject?.id ?? "new"}
+                      key={editingProject?.id ?? 'new'}
                       project={editingProject ?? undefined}
-                      threads={editingProject ? workspace.threads.filter((t) => t.projectId === editingProject.id) : []}
+                      threads={
+                        editingProject
+                          ? workspace.threads.filter(
+                              t => t.projectId === editingProject.id,
+                            )
+                          : []
+                      }
                       tab={projectTab}
                       onClose={closeProject}
                     />
@@ -808,7 +958,11 @@ export function App() {
                       onEditProject={editProject}
                     />
                   ) : !hasItems ? (
-                    <NewThread project={project} worktreeId={workspace.activeWorktreeId} composer={composer(false)} />
+                    <NewThread
+                      project={project}
+                      worktreeId={workspace.activeWorktreeId}
+                      composer={composer(false)}
+                    />
                   ) : (
                     <McpIconsContext.Provider value={mcpIcons}>
                       <TranscriptView
@@ -816,13 +970,24 @@ export function App() {
                         items={transcript.items}
                         running={transcript.running}
                         pricing={session.pricing}
-                        onShowCost={(turnsAfter) => {
+                        onShowCost={turnsAfter => {
                           threadContext.selectFromEnd(turnsAfter);
                           setShowContext(true);
                         }}
-                        onFork={session.threadId ? (turns) => void fork(turns) : undefined}
-                        onResume={() => void send(RESUME_MESSAGE, [], { kind: "resume" })}
-                        onCondense={() => void send(CONDENSE_MESSAGE, [], { kind: "resume", after: "context-full" })}
+                        onFork={
+                          session.threadId
+                            ? turns => void fork(turns)
+                            : undefined
+                        }
+                        onResume={() =>
+                          void send(RESUME_MESSAGE, [], {kind: 'resume'})
+                        }
+                        onCondense={() =>
+                          void send(CONDENSE_MESSAGE, [], {
+                            kind: 'resume',
+                            after: 'context-full',
+                          })
+                        }
                         keyFix={keyFix}
                         onAnswer={answer}
                       />
@@ -830,43 +995,65 @@ export function App() {
                   )}
                 </main>
 
-                {!showingProjectPage && project && session.error && hasItems && (
-                  <ComposerDock>
-                    <Alert variant="destructive">
-                      <CircleAlertIcon />
-                      <AlertDescription>{session.error}</AlertDescription>
-                    </Alert>
-                  </ComposerDock>
-                )}
+                {!showingProjectPage &&
+                  project &&
+                  session.error &&
+                  hasItems && (
+                    <ComposerDock>
+                      <Alert variant="destructive">
+                        <CircleAlertIcon />
+                        <AlertDescription>{session.error}</AlertDescription>
+                      </Alert>
+                    </ComposerDock>
+                  )}
 
-                {!showingProjectPage && project && !session.error && hasItems && composer(true)}
+                {!showingProjectPage &&
+                  project &&
+                  !session.error &&
+                  hasItems &&
+                  composer(true)}
               </div>
 
               {project && place && toolTabs.length > 0 && (
                 <ToolView
                   tabs={toolTabs}
                   activeId={activeTool?.id ?? null}
-                  className={cn("absolute inset-0", !showingTool && "hidden")}
-                  onRestart={(id) =>
-                    void window.rokura.restartTab(place, id).catch((err: unknown) => console.error(err))
+                  className={cn('absolute inset-0', !showingTool && 'hidden')}
+                  onRestart={id =>
+                    void window.rokura
+                      .restartTab(place, id)
+                      .catch((err: unknown) => console.error(err))
                   }
                 />
               )}
 
               {/* Every open artifact stays mounted, like tool tabs, so its page keeps its state between visits. */}
               {artifactTabs.tabs.length > 0 && (
-                <div className={cn("absolute inset-0 overflow-hidden", !showingArtifact && "hidden")}>
-                  {artifactTabs.tabs.map((t) => {
+                <div
+                  className={cn(
+                    'absolute inset-0 overflow-hidden',
+                    !showingArtifact && 'hidden',
+                  )}
+                >
+                  {artifactTabs.tabs.map(t => {
                     const a = artifacts.byGroup.get(t.group);
                     const active = showingArtifact && t.id === activeTabId;
                     return (
                       a && (
-                        <div key={t.id} className={cn("absolute inset-0", !active && "hidden")}>
+                        <div
+                          key={t.id}
+                          className={cn(
+                            'absolute inset-0',
+                            !active && 'hidden',
+                          )}
+                        >
                           <ArtifactView
                             artifact={a}
                             at={t}
                             active={active}
-                            sidebarHost={sidebarOpen ? artifactSidebarHost : null}
+                            sidebarHost={
+                              sidebarOpen ? artifactSidebarHost : null
+                            }
                             onMove={openArtifactTab}
                             onBack={() => selectTab(null)}
                             onClose={() => closeTab(t.id)}

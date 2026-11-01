@@ -1,14 +1,14 @@
-import type { SharedChoice } from "@shared/inputs";
-import type { AgentStaging, GitState, SharedFile } from "@shared/types";
-import { useCallback, useEffect, useState } from "react";
+import type {SharedChoice} from '@shared/inputs';
+import type {AgentStaging, GitState, SharedFile} from '@shared/types';
+import {useCallback, useEffect, useState} from 'react';
 
-import { ipcErrorMessage } from "@/lib/ipc-error";
+import {ipcErrorMessage} from '@/lib/ipc-error';
 
-import type { FileChange } from "./file-changes";
+import type {FileChange} from './file-changes';
 
 export interface GitActions {
   state: GitState | null;
-  busy: "commit" | "push" | "agent" | null;
+  busy: 'commit' | 'push' | 'agent' | null;
   error: string | null;
   /** Whether the project asks what to do with files other threads changed too before committing them. */
   warnShared: boolean;
@@ -19,7 +19,10 @@ export interface GitActions {
    * Stages what a commit would take, for the agent to commit; null when it failed. Without `others`, changes staged
    * already come back in `otherStaged` and nothing is staged.
    */
-  stageForAgent: (shared: SharedChoice, others?: "include" | "unstage") => Promise<AgentStaging | null>;
+  stageForAgent: (
+    shared: SharedChoice,
+    others?: 'include' | 'unstage',
+  ) => Promise<AgentStaging | null>;
   push: () => Promise<void>;
   /** Bumps after a commit, so diffs against HEAD load again. */
   version: number;
@@ -35,23 +38,29 @@ export function useGitState(
   running: boolean,
   warnShared: boolean,
 ): GitActions {
-  const [entry, setEntry] = useState<{ threadId: string | null; state: GitState | null }>(() => ({
+  const [entry, setEntry] = useState<{
+    threadId: string | null;
+    state: GitState | null;
+  }>(() => ({
     threadId,
     state: (threadId && stateCache.get(threadId)) || null,
   }));
   // Until the new thread's state arrives, show what it was last time, never the thread before's.
-  const state = entry.threadId === threadId ? entry.state : (threadId && stateCache.get(threadId)) || null;
+  const state =
+    entry.threadId === threadId
+      ? entry.state
+      : (threadId && stateCache.get(threadId)) || null;
   const setState = useCallback(
     (s: GitState | null) => {
       if (threadId) stateCache.set(threadId, s);
-      setEntry({ threadId, state: s });
+      setEntry({threadId, state: s});
     },
     [threadId],
   );
-  const [busy, setBusy] = useState<GitActions["busy"]>(null);
+  const [busy, setBusy] = useState<GitActions['busy']>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
-  const paths = changes.map((c) => c.path).join("\n");
+  const paths = changes.map(c => c.path).join('\n');
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
 
   useEffect(() => {
@@ -60,15 +69,15 @@ export function useGitState(
     let live = true;
     const refresh = () =>
       window.rokura
-        .getGitState(threadId, paths.split("\n"))
-        .then((s) => live && setState(s))
+        .getGitState(threadId, paths.split('\n'))
+        .then(s => live && setState(s))
         .catch(() => live && setState(null));
     void refresh();
     // The user may commit or push outside the app; pick that up when they come back to it.
-    window.addEventListener("focus", refresh);
+    window.addEventListener('focus', refresh);
     return () => {
       live = false;
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener('focus', refresh);
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- `edits` and `running` only trigger a refresh
   }, [threadId, paths, edits, running]);
@@ -76,11 +85,18 @@ export function useGitState(
   const commit = useCallback(
     async (message: string, shared?: SharedChoice) => {
       if (!threadId || !paths) return false;
-      setBusy("commit");
+      setBusy('commit');
       setError(null);
       try {
-        setState(await window.rokura.commitChanges(threadId, paths.split("\n"), message, shared));
-        setVersion((v) => v + 1);
+        setState(
+          await window.rokura.commitChanges(
+            threadId,
+            paths.split('\n'),
+            message,
+            shared,
+          ),
+        );
+        setVersion(v => v + 1);
         return true;
       } catch (err) {
         setError(ipcErrorMessage(err));
@@ -95,19 +111,24 @@ export function useGitState(
   const sharedChanges = useCallback(async () => {
     if (!threadId || !paths) return [];
     try {
-      return await window.rokura.getSharedChanges(threadId, paths.split("\n"));
+      return await window.rokura.getSharedChanges(threadId, paths.split('\n'));
     } catch {
       return [];
     }
   }, [threadId, paths]);
 
   const stageForAgent = useCallback(
-    async (shared: SharedChoice, others?: "include" | "unstage") => {
+    async (shared: SharedChoice, others?: 'include' | 'unstage') => {
       if (!threadId || !paths) return null;
-      setBusy("agent");
+      setBusy('agent');
       setError(null);
       try {
-        return await window.rokura.stageForAgent(threadId, paths.split("\n"), shared, others);
+        return await window.rokura.stageForAgent(
+          threadId,
+          paths.split('\n'),
+          shared,
+          others,
+        );
       } catch (err) {
         setError(ipcErrorMessage(err));
         return null;
@@ -120,10 +141,15 @@ export function useGitState(
 
   const push = useCallback(async () => {
     if (!threadId) return;
-    setBusy("push");
+    setBusy('push');
     setError(null);
     try {
-      setState(await window.rokura.pushChanges(threadId, paths ? paths.split("\n") : []));
+      setState(
+        await window.rokura.pushChanges(
+          threadId,
+          paths ? paths.split('\n') : [],
+        ),
+      );
     } catch (err) {
       setError(ipcErrorMessage(err));
     } finally {
@@ -131,5 +157,15 @@ export function useGitState(
     }
   }, [threadId, paths, setState]);
 
-  return { state, busy, error, warnShared, commit, sharedChanges, stageForAgent, push, version };
+  return {
+    state,
+    busy,
+    error,
+    warnShared,
+    commit,
+    sharedChanges,
+    stageForAgent,
+    push,
+    version,
+  };
 }

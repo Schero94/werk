@@ -5,7 +5,7 @@
   cursor: pointer;
 }
 .review-add-glyph::before {
-  content: "+";
+  content: '+';
   position: absolute;
   /* Kept inside its column: the code layer is drawn above the gutter, so anything past it is covered. */
   top: 2px;
@@ -142,11 +142,11 @@
   font-size: var(--text-code-size);
 }
 .review-sign-insert::before {
-  content: "+";
+  content: '+';
   color: var(--color-diff-insert-ink);
 }
 .review-sign-delete::before {
-  content: "\2212";
+  content: '\2212';
   color: var(--color-diff-delete-ink);
 }
 

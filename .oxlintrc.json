@@ -6,7 +6,7 @@
   },
   "rules": {
     "react/react-in-jsx-scope": "off",
-    "no-unused-vars": ["error", { "ignoreRestSiblings": true }],
+    "no-unused-vars": ["error", {"ignoreRestSiblings": true}],
 
     "react/set-state-in-effect": "warn",
     "react/refs": "warn",
@@ -24,7 +24,18 @@
     "react/no-array-index-key": "warn",
     "jsx-a11y/no-autofocus": "warn",
     "jsx-a11y/no-static-element-interactions": "warn",
-    "unicorn/filename-case": ["error", { "case": "kebabCase" }]
+    "unicorn/filename-case": ["error", {"case": "kebabCase"}],
+
+    "eqeqeq": ["error", "always", {"null": "ignore"}],
+    "prefer-const": "error",
+    "no-var": "error",
+    "typescript/no-namespace": "error",
+    "typescript/no-wrapper-object-types": "error",
+    "no-new-wrappers": "error",
+    "typescript/consistent-type-definitions": ["error", "interface"],
+    "typescript/no-non-null-assertion": "warn",
+    "typescript/explicit-module-boundary-types": "warn"
   },
+
   "ignorePatterns": ["**/catalog-snapshot.json", "**/components/ui"]
 }

@@ -1,28 +1,40 @@
-import { Fragment } from "react";
+import {Fragment} from 'react';
 
-import { DiffStat, FilePath } from "./diff-stat";
-import { CodeViewer, DiffViewer } from "./lazy-viewers";
+import {DiffStat, FilePath} from './diff-stat';
+import {CodeViewer, DiffViewer} from './lazy-viewers';
 
 export interface SnippetEdit {
   oldString: string;
   newString: string;
 }
 
-const lines = (text: string) => (text === "" ? [] : text.split("\n"));
+const lines = (text: string) => (text === '' ? [] : text.split('\n'));
 
 // A Changes page file card's frame and header.
-const CARD = "overflow-hidden rounded-(--radius-card) border border-hairline bg-code-bg";
-const HEADER = "flex h-11 items-center gap-2 border-b border-hairline bg-surface px-3";
+const CARD =
+  'overflow-hidden rounded-(--radius-card) border border-hairline bg-code-bg';
+const HEADER =
+  'flex h-11 items-center gap-2 border-b border-hairline bg-surface px-3';
 
 /** Lines of a file a tool call read, in a Changes page file card with the file's own line numbers. */
-export function ExcerptCard({ path, code, startLine }: { path: string; code: string; startLine: number }) {
+export function ExcerptCard({
+  path,
+  code,
+  startLine,
+}: {
+  path: string;
+  code: string;
+  startLine: number;
+}) {
   const endLine = startLine + lines(code).length - 1;
   return (
     <section className={CARD}>
       <header className={HEADER}>
         <FilePath path={path} />
         <span className="ml-auto shrink-0 font-mono text-[12px] whitespace-nowrap text-muted-ink">
-          {endLine > startLine ? `Lines ${startLine}–${endLine}` : `Line ${startLine}`}
+          {endLine > startLine
+            ? `Lines ${startLine}–${endLine}`
+            : `Line ${startLine}`}
         </span>
       </header>
       <CodeViewer path={path} code={code} startLine={startLine} />
@@ -31,20 +43,29 @@ export function ExcerptCard({ path, code, startLine }: { path: string; code: str
 }
 
 /** Lines an edit adds and removes: what's left once the lines both sides start and end with are set aside. */
-export function editStats(edits: SnippetEdit[]): { additions: number; deletions: number } {
+export function editStats(edits: SnippetEdit[]): {
+  additions: number;
+  deletions: number;
+} {
   let additions = 0;
   let deletions = 0;
   for (const edit of edits) {
     const a = lines(edit.oldString);
     const b = lines(edit.newString);
     let start = 0;
-    while (start < a.length && start < b.length && a[start] === b[start]) start++;
+    while (start < a.length && start < b.length && a[start] === b[start])
+      start++;
     let end = 0;
-    while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+    while (
+      end < a.length - start &&
+      end < b.length - start &&
+      a[a.length - 1 - end] === b[b.length - 1 - end]
+    )
+      end++;
     deletions += a.length - start - end;
     additions += b.length - start - end;
   }
-  return { additions, deletions };
+  return {additions, deletions};
 }
 
 /**
@@ -52,7 +73,13 @@ export function editStats(edits: SnippetEdit[]): { additions: number; deletions:
  * diff, view-only. The call only says what text it replaced, not where, so the diff has no line numbers; a
  * multi_edit's edits follow each other, split by a bar like the diff's hidden-lines bars.
  */
-export function ChangeCard({ path, edits }: { path: string; edits: SnippetEdit[] }) {
+export function ChangeCard({
+  path,
+  edits,
+}: {
+  path: string;
+  edits: SnippetEdit[];
+}) {
   return (
     <section className={CARD}>
       <header className={HEADER}>
@@ -61,7 +88,9 @@ export function ChangeCard({ path, edits }: { path: string; edits: SnippetEdit[]
         </span>
         <FilePath path={path} />
         {edits.length > 1 && (
-          <span className="ml-auto shrink-0 type-caption whitespace-nowrap text-muted-ink">{edits.length} edits</span>
+          <span className="ml-auto shrink-0 type-caption whitespace-nowrap text-muted-ink">
+            {edits.length} edits
+          </span>
         )}
       </header>
       {edits.map((edit, i) => (
@@ -72,7 +101,12 @@ export function ChangeCard({ path, edits }: { path: string; edits: SnippetEdit[]
               Edit {i + 1} of {edits.length}
             </div>
           )}
-          <DiffViewer path={path} original={edit.oldString} modified={edit.newString} lineNumbers={false} />
+          <DiffViewer
+            path={path}
+            original={edit.oldString}
+            modified={edit.newString}
+            lineNumbers={false}
+          />
         </Fragment>
       ))}
     </section>

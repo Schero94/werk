@@ -1,4 +1,4 @@
-import type { MessageIntent } from "@rokura/protocol";
+import type {MessageIntent} from '@rokura/protocol';
 import {
   ArrowUpIcon,
   CheckIcon,
@@ -9,19 +9,23 @@ import {
   LoaderIcon,
   SparklesIcon,
   XIcon,
-} from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+} from 'lucide-react';
+import {type FormEvent, useEffect, useState} from 'react';
 
-import { TAB_ACTION as ACTION, ComposerTab, TAB_ACTION_PRIMARY } from "@/components/composer-tab";
-import { cn } from "@/lib/utils";
+import {
+  TAB_ACTION as ACTION,
+  ComposerTab,
+  TAB_ACTION_PRIMARY,
+} from '@/components/composer-tab';
+import {cn} from '@/lib/utils';
 
-import { CommitWarning, useCommitFlow } from "./commit-flow";
-import type { FileChange } from "./file-changes";
-import { type LoadedDiff, totalStats } from "./use-file-diffs";
-import type { GitActions } from "./use-git-state";
+import {CommitWarning, useCommitFlow} from './commit-flow';
+import type {FileChange} from './file-changes';
+import {type LoadedDiff, totalStats} from './use-file-diffs';
+import type {GitActions} from './use-git-state';
 
 /** A commit asked for while the agent was working, waiting for its run to finish. */
-type Queued = { kind: "commit"; message: string } | { kind: "agent" };
+type Queued = {kind: 'commit'; message: string} | {kind: 'agent'};
 
 /**
  * A strip above the composer summing up the thread's file changes; opens the diff view, commits the changed
@@ -42,11 +46,11 @@ export function ChangesBar({
   running: boolean;
   onOpen: () => void;
   /** Sends the agent a message, as if the user typed it. */
-  onAskAgent: (message: { text: string; intent: MessageIntent }) => void;
+  onAskAgent: (message: {text: string; intent: MessageIntent}) => void;
 }) {
   const [message, setMessage] = useState<string | null>(null);
   const flow = useCommitFlow(git, onAskAgent, () => setMessage(null));
-  const { state, busy } = git;
+  const {state, busy} = git;
   // A commit asked for while the agent works waits for its run to finish, since its files may still change.
   const [queued, setQueued] = useState<Queued | null>(null);
   const uncommitted = state?.uncommitted ?? 0;
@@ -55,13 +59,15 @@ export function ChangesBar({
     setQueued(null);
     // The agent may have committed everything itself by then; nothing's left to do.
     if (uncommitted === 0) return;
-    void (queued.kind === "agent" ? flow.agentCommit() : flow.commit(queued.message));
+    void (queued.kind === 'agent'
+      ? flow.agentCommit()
+      : flow.commit(queued.message));
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs once when the run ends; `flow` is rebuilt every render
   }, [running, queued]);
 
   const canPush = state !== null && state.unpushed > 0 && state.canPush;
   if (changes.length === 0 && !canPush) return null;
-  const { additions, deletions } = totalStats(changes, diffs);
+  const {additions, deletions} = totalStats(changes, diffs);
   const canCommit = state !== null && state.uncommitted > 0 && !queued;
 
   const queue = (q: Queued) => {
@@ -72,10 +78,10 @@ export function ChangesBar({
     e.preventDefault();
     const text = message?.trim();
     if (!text) return;
-    if (running) queue({ kind: "commit", message: text });
+    if (running) queue({kind: 'commit', message: text});
     else await flow.commit(text);
   };
-  const files = `${uncommitted} ${uncommitted === 1 ? "file" : "files"}`;
+  const files = `${uncommitted} ${uncommitted === 1 ? 'file' : 'files'}`;
 
   return (
     <ComposerTab>
@@ -88,10 +94,14 @@ export function ChangesBar({
           >
             <FileDiffIcon size={12} className="shrink-0 text-muted-ink" />
             <span className="font-medium">
-              {changes.length} {changes.length === 1 ? "file" : "files"} changed
+              {changes.length} {changes.length === 1 ? 'file' : 'files'} changed
             </span>
-            <span className="font-mono text-[11px] text-diff-insert-ink">+{additions}</span>
-            <span className="font-mono text-[11px] text-diff-delete-ink">−{deletions}</span>
+            <span className="font-mono text-[11px] text-diff-insert-ink">
+              +{additions}
+            </span>
+            <span className="font-mono text-[11px] text-diff-delete-ink">
+              −{deletions}
+            </span>
             <span className="ml-auto inline-flex h-6 items-center gap-1 rounded-md border border-hairline pr-1.5 pl-2 font-medium text-ink transition-colors group-hover:bg-surface-soft">
               Review
               <ChevronRightIcon size={12} />
@@ -102,7 +112,8 @@ export function ChangesBar({
           // Same height as the changes row, whose Review button sets it, so the bar doesn't jump between states.
           <span className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 text-muted-ink">
             <CheckIcon size={12} className="shrink-0" />
-            {state?.unpushed} {state?.unpushed === 1 ? "commit" : "commits"} to push
+            {state?.unpushed} {state?.unpushed === 1 ? 'commit' : 'commits'} to
+            push
           </span>
         )}
         {canCommit && message === null && (
@@ -110,15 +121,24 @@ export function ChangesBar({
             type="button"
             className={cn(ACTION, TAB_ACTION_PRIMARY)}
             disabled={busy !== null}
-            onClick={() => setMessage("")}
+            onClick={() => setMessage('')}
           >
             <GitCommitHorizontalIcon size={12} />
             Commit
           </button>
         )}
         {canPush && (
-          <button type="button" className={ACTION} disabled={busy !== null} onClick={() => void git.push()}>
-            {busy === "push" ? <LoaderIcon size={12} className="animate-spin" /> : <ArrowUpIcon size={12} />}
+          <button
+            type="button"
+            className={ACTION}
+            disabled={busy !== null}
+            onClick={() => void git.push()}
+          >
+            {busy === 'push' ? (
+              <LoaderIcon size={12} className="animate-spin" />
+            ) : (
+              <ArrowUpIcon size={12} />
+            )}
             Push
             <span className="text-muted-ink">{state.unpushed}</span>
           </button>
@@ -129,13 +149,23 @@ export function ChangesBar({
         // Laid out like a queued message's row, so it reads as waiting its turn.
         <div className="flex items-center gap-1.5 border-t border-hairline py-1 pr-2 pl-4">
           <ClockIcon size={12} className="shrink-0 text-muted-ink" />
-          <span className="min-w-0 flex-1 truncate py-1" title={queued.kind === "commit" ? queued.message : undefined}>
-            {queued.kind === "agent" ? "Agent commit" : <>Commit “{queued.message}”</>}
-            <span className="text-muted-ink"> · {running ? "after the agent finishes" : "starting…"}</span>
+          <span
+            className="min-w-0 flex-1 truncate py-1"
+            title={queued.kind === 'commit' ? queued.message : undefined}
+          >
+            {queued.kind === 'agent' ? (
+              'Agent commit'
+            ) : (
+              <>Commit “{queued.message}”</>
+            )}
+            <span className="text-muted-ink">
+              {' '}
+              · {running ? 'after the agent finishes' : 'starting…'}
+            </span>
           </span>
           <button
             type="button"
-            className={cn(ACTION, "px-1")}
+            className={cn(ACTION, 'px-1')}
             title="Cancel the queued commit"
             aria-label="Cancel the queued commit"
             onClick={() => setQueued(null)}
@@ -146,22 +176,33 @@ export function ChangesBar({
       )}
 
       {flow.warning && canCommit && !running ? (
-        <CommitWarning flow={flow} busy={busy !== null} className="border-t border-hairline" />
+        <CommitWarning
+          flow={flow}
+          busy={busy !== null}
+          className="border-t border-hairline"
+        />
       ) : (
         message !== null &&
         canCommit && (
-          <form onSubmit={submit} className="flex items-center gap-1.5 border-t border-hairline py-1.5 pr-1.5 pl-3">
+          <form
+            onSubmit={submit}
+            className="flex items-center gap-1.5 border-t border-hairline py-1.5 pr-1.5 pl-3"
+          >
             <input
               // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by clicking Commit, so typing the message comes next
               autoFocus
               value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              onKeyDown={(e) => e.key === "Escape" && setMessage(null)}
+              onChange={e => setMessage(e.target.value)}
+              onKeyDown={e => e.key === 'Escape' && setMessage(null)}
               placeholder="Commit message"
               aria-label="Commit message"
               className="min-w-0 flex-1 self-center bg-transparent py-0.5 text-ink outline-none placeholder:text-muted-ink"
             />
-            <button type="button" className={ACTION} onClick={() => setMessage(null)}>
+            <button
+              type="button"
+              className={ACTION}
+              onClick={() => setMessage(null)}
+            >
               Cancel
             </button>
             <button
@@ -170,20 +211,29 @@ export function ChangesBar({
               disabled={busy !== null}
               title={
                 running
-                  ? "Once the agent finishes this run, stage the changes and ask it to commit them"
-                  : "Stage the changes and ask the agent to commit them, writing the message itself"
+                  ? 'Once the agent finishes this run, stage the changes and ask it to commit them'
+                  : 'Stage the changes and ask the agent to commit them, writing the message itself'
               }
-              onClick={() => (running ? queue({ kind: "agent" }) : void flow.agentCommit())}
+              onClick={() =>
+                running ? queue({kind: 'agent'}) : void flow.agentCommit()
+              }
             >
-              {busy === "agent" ? <LoaderIcon size={12} className="animate-spin" /> : <SparklesIcon size={12} />}
+              {busy === 'agent' ? (
+                <LoaderIcon size={12} className="animate-spin" />
+              ) : (
+                <SparklesIcon size={12} />
+              )}
               Agent commit {files}
             </button>
             <button
               type="submit"
               disabled={!message.trim() || busy !== null}
-              className={cn(ACTION, "bg-ink text-surface hover:bg-ink/85 hover:text-surface")}
+              className={cn(
+                ACTION,
+                'bg-ink text-surface hover:bg-ink/85 hover:text-surface',
+              )}
             >
-              {busy === "commit" ? (
+              {busy === 'commit' ? (
                 <LoaderIcon size={12} className="animate-spin" />
               ) : running ? (
                 <ClockIcon size={12} />
@@ -197,7 +247,9 @@ export function ChangesBar({
       )}
 
       {git.error && (
-        <p className="border-t border-hairline px-3 py-1.5 whitespace-pre-wrap text-error-ink">{git.error}</p>
+        <p className="border-t border-hairline px-3 py-1.5 whitespace-pre-wrap text-error-ink">
+          {git.error}
+        </p>
       )}
     </ComposerTab>
   );

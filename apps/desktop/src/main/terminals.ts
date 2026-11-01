@@ -1,11 +1,11 @@
-import { randomUUID } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import {randomUUID} from 'node:crypto';
+import {accessSync, chmodSync, constants, existsSync, statSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {dirname, join} from 'node:path';
 
-import { type IPty, spawn } from "node-pty";
+import {type IPty, spawn} from 'node-pty';
 
-import type { TerminalSnapshot } from "../shared/types";
+import type {TerminalSnapshot} from '../shared/types';
 
 /** What a shell printed is kept up to this many characters, so a tab shown again later has recent output. */
 const MAX_BUFFER = 256 * 1024;
@@ -40,7 +40,14 @@ export class Terminals {
    */
   start(path: string): string {
     if (!existsSync(path)) throw new Error(`${path} doesn't exist.`);
-    const shell: Shell = { id: randomUUID(), path, pty: null, exited: false, buffer: "", end: 0 };
+    const shell: Shell = {
+      id: randomUUID(),
+      path,
+      pty: null,
+      exited: false,
+      buffer: '',
+      end: 0,
+    };
     this.shells.set(shell.id, shell);
     return shell.id;
   }
@@ -48,21 +55,28 @@ export class Terminals {
   private spawn(shell: Shell, cols: number, rows: number): void {
     try {
       ensureSpawnHelper();
-      shell.pty = spawn(shellCommand(), process.platform === "win32" ? [] : ["-l"], {
-        name: "xterm-256color",
-        cols,
-        rows,
-        cwd: shell.path,
-        env: shellEnv(),
-      });
+      shell.pty = spawn(
+        shellCommand(),
+        process.platform === 'win32' ? [] : ['-l'],
+        {
+          name: 'xterm-256color',
+          cols,
+          rows,
+          cwd: shell.path,
+          env: shellEnv(),
+        },
+      );
     } catch (err) {
-      this.output(shell, `\x1b[31mCouldn't start the shell: ${(err as Error).message}\x1b[0m\r\n`);
+      this.output(
+        shell,
+        `\x1b[31mCouldn't start the shell: ${(err as Error).message}\x1b[0m\r\n`,
+      );
       shell.exited = true;
       this.events.onExit(shell.id, -1);
       return;
     }
-    shell.pty.onData((data) => this.output(shell, data));
-    shell.pty.onExit(({ exitCode }) => {
+    shell.pty.onData(data => this.output(shell, data));
+    shell.pty.onExit(({exitCode}) => {
       // A shell closed on purpose is already gone; only one that ended by itself is reported.
       if (this.shells.get(shell.id) !== shell) return;
       shell.exited = true;
@@ -72,7 +86,8 @@ export class Terminals {
 
   private output(shell: Shell, data: string): void {
     shell.buffer += data;
-    if (shell.buffer.length > MAX_BUFFER) shell.buffer = shell.buffer.slice(-MAX_BUFFER);
+    if (shell.buffer.length > MAX_BUFFER)
+      shell.buffer = shell.buffer.slice(-MAX_BUFFER);
     shell.end += data.length;
     this.events.onData(shell.id, data, shell.end);
   }
@@ -80,7 +95,7 @@ export class Terminals {
   /** What a shell has printed so far, or null once it's closed. */
   snapshot(id: string): TerminalSnapshot | null {
     const s = this.shells.get(id);
-    return s ? { data: s.buffer, end: s.end } : null;
+    return s ? {data: s.buffer, end: s.end} : null;
   }
 
   write(id: string, data: string): void {
@@ -91,7 +106,7 @@ export class Terminals {
   /** Forgets what a shell printed, like iTerm's Clear Buffer, keeping only the line being typed on (the prompt). */
   clear(id: string): void {
     const s = this.shells.get(id);
-    if (s) s.buffer = s.buffer.slice(s.buffer.lastIndexOf("\n") + 1);
+    if (s) s.buffer = s.buffer.slice(s.buffer.lastIndexOf('\n') + 1);
   }
 
   /** Tells a shell its tab's size in characters; the first call starts it. */
@@ -127,17 +142,22 @@ let helperChecked = false;
  * bring the problem back.
  */
 function ensureSpawnHelper(): void {
-  if (helperChecked || process.platform === "win32") return;
+  if (helperChecked || process.platform === 'win32') return;
   helperChecked = true;
   let root: string;
   try {
-    root = dirname(createRequire(__filename).resolve("node-pty/package.json"));
+    root = dirname(createRequire(__filename).resolve('node-pty/package.json'));
   } catch {
     return;
   }
   const candidates = [
-    join(root, "build", "Release", "spawn-helper"),
-    join(root, "prebuilds", `${process.platform}-${process.arch}`, "spawn-helper"),
+    join(root, 'build', 'Release', 'spawn-helper'),
+    join(
+      root,
+      'prebuilds',
+      `${process.platform}-${process.arch}`,
+      'spawn-helper',
+    ),
   ];
   for (const file of candidates) {
     if (!existsSync(file)) continue;
@@ -154,15 +174,21 @@ function ensureSpawnHelper(): void {
 }
 
 function shellCommand(): string {
-  if (process.platform === "win32") return process.env.COMSPEC || "powershell.exe";
-  return process.env.SHELL || "/bin/zsh";
+  if (process.platform === 'win32')
+    return process.env.COMSPEC || 'powershell.exe';
+  return process.env.SHELL || '/bin/zsh';
 }
 
 /** The app's environment, minus what only makes sense to Electron itself. */
 function shellEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !key.startsWith("ELECTRON_")) env[key] = value;
+    if (value !== undefined && !key.startsWith('ELECTRON_')) env[key] = value;
   }
-  return { ...env, TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "Rokura" };
+  return {
+    ...env,
+    TERM: 'xterm-256color',
+    COLORTERM: 'truecolor',
+    TERM_PROGRAM: 'Rokura',
+  };
 }

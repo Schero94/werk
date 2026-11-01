@@ -1,7 +1,7 @@
-import type { Project, Workspace } from "@shared/types";
-import { ArchiveIcon } from "lucide-react";
-import type { ReactNode } from "react";
-import { useState } from "react";
+import type {Project, Workspace} from '@shared/types';
+import {ArchiveIcon} from 'lucide-react';
+import type {ReactNode} from 'react';
+import {useState} from 'react';
 
 import {
   ChevronLeftIcon,
@@ -11,19 +11,23 @@ import {
   PencilIcon,
   PlusIcon,
   TrashIcon,
-} from "@/components/icons";
+} from '@/components/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { PROJECT_TABS, ProjectGlyph, type ProjectTabId } from "@/features/projects";
-import { SETTINGS_TABS, type SettingsTabId } from "@/features/settings";
-import { cn } from "@/lib/utils";
+} from '@/components/ui/dropdown-menu';
+import {
+  PROJECT_TABS,
+  ProjectGlyph,
+  type ProjectTabId,
+} from '@/features/projects';
+import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
+import {cn} from '@/lib/utils';
 
-import { ProjectThreads } from "./project-threads";
+import {ProjectThreads} from './project-threads';
 import {
   SidebarAction,
   SidebarFrame,
@@ -36,13 +40,13 @@ import {
   SidebarScroll,
   SidebarSection,
   SidebarTop,
-} from "./sidebar-parts";
+} from './sidebar-parts';
 
-const COLLAPSED_KEY = "rokura.collapsedProjects";
+const COLLAPSED_KEY = 'rokura.collapsedProjects';
 
 function loadCollapsed(): Set<string> {
   try {
-    return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]"));
+    return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]'));
   } catch {
     return new Set();
   }
@@ -83,21 +87,27 @@ export function Sidebar({
   /** Non-null while the context details page is open; the sidebar then lists the thread's user messages. */
   contextView: {
     /** `resumed`: the turn where the model got observations in place of the earlier messages. */
-    turns: { text: string; steps: number; resumed?: boolean }[];
+    turns: {text: string; steps: number; resumed?: boolean}[];
     selected: number;
     onSelect: (index: number) => void;
     onClose: () => void;
   } | null;
   /** Non-null while the code review is open; the sidebar then shows the changed files. */
-  changesView: { files: ReactNode; onClose: () => void } | null;
+  changesView: {files: ReactNode; onClose: () => void} | null;
   /** The spend-at-a-glance card, pinned to the bottom below the projects. */
   usage?: ReactNode;
   /** A thread was clicked, even the one already open, e.g. to leave a page shown over it. */
   onOpenThread?: () => void;
   /** Opens the page to resolve a checkout's conflicts by hand. */
-  onOpenConflicts?: (place: { projectId: string; worktreeId: string | null }) => void;
+  onOpenConflicts?: (place: {
+    projectId: string;
+    worktreeId: string | null;
+  }) => void;
   /** Goes to a place (Local, or a worktree) and brings a terminal tab there to the front. */
-  onOpenTerminal?: (place: { projectId: string; worktreeId: string | null }) => void;
+  onOpenTerminal?: (place: {
+    projectId: string;
+    worktreeId: string | null;
+  }) => void;
 }) {
   const [collapsed, setCollapsed] = useState(loadCollapsed);
   const toggle = (id: string) => {
@@ -141,13 +151,15 @@ export function Sidebar({
                 key={i}
                 active={contextView.selected === i}
                 onClick={() => contextView.onSelect(i)}
-                aria-current={contextView.selected === i ? "page" : undefined}
+                aria-current={contextView.selected === i ? 'page' : undefined}
                 className="h-auto flex-col items-start gap-0 py-1.5"
               >
-                <span className="line-clamp-2 w-full whitespace-normal">{t.text || "(empty message)"}</span>
+                <span className="line-clamp-2 w-full whitespace-normal">
+                  {t.text || '(empty message)'}
+                </span>
                 <span className="flex items-center gap-1.5">
                   <SidebarMeta className="text-left">
-                    {t.steps} {t.steps === 1 ? "step" : "steps"}
+                    {t.steps} {t.steps === 1 ? 'step' : 'steps'}
                   </SidebarMeta>
                   {t.resumed && (
                     <span
@@ -179,12 +191,12 @@ export function Sidebar({
         <SidebarScroll>
           <SidebarSection>Settings</SidebarSection>
           <div className="flex flex-col gap-0.5">
-            {SETTINGS_TABS.map((t) => (
+            {SETTINGS_TABS.map(t => (
               <SidebarNav
                 key={t.id}
                 active={settingsTab === t.id}
                 onClick={() => onSettingsTab(t.id)}
-                aria-current={settingsTab === t.id ? "page" : undefined}
+                aria-current={settingsTab === t.id ? 'page' : undefined}
               >
                 <t.icon size={14} />
                 {t.label}
@@ -209,12 +221,12 @@ export function Sidebar({
         <SidebarScroll>
           <SidebarSection className="truncate">{projectName}</SidebarSection>
           <div className="flex flex-col gap-0.5">
-            {PROJECT_TABS.map((t) => (
+            {PROJECT_TABS.map(t => (
               <SidebarNav
                 key={t.id}
                 active={projectTab === t.id}
                 onClick={() => onProjectTab(t.id)}
-                aria-current={projectTab === t.id ? "page" : undefined}
+                aria-current={projectTab === t.id ? 'page' : undefined}
               >
                 <t.icon size={14} />
                 {t.label}
@@ -234,8 +246,8 @@ export function Sidebar({
           <SidebarSection className="m-0">Projects</SidebarSection>
           <SidebarAction
             className={cn(
-              "opacity-0 transition-opacity duration-(--duration-fast) group-hover/projects:opacity-100 focus-visible:opacity-100",
-              creatingProject && "bg-hairline-soft text-ink opacity-100",
+              'opacity-0 transition-opacity duration-(--duration-fast) group-hover/projects:opacity-100 focus-visible:opacity-100',
+              creatingProject && 'bg-hairline-soft text-ink opacity-100',
             )}
             onClick={onNewProject}
             title="New project"
@@ -245,12 +257,16 @@ export function Sidebar({
           </SidebarAction>
         </div>
         {workspace.projects.length === 0 && (
-          <p className="px-2 py-1 type-small text-muted-ink">Your projects will show up here.</p>
+          <p className="px-2 py-1 type-small text-muted-ink">
+            Your projects will show up here.
+          </p>
         )}
-        {workspace.projects.map((project) => {
+        {workspace.projects.map(project => {
           const open = !collapsed.has(project.id);
           const active = workspace.activeProjectId === project.id;
-          const threads = workspace.threads.filter((t) => t.projectId === project.id && !t.archivedAt);
+          const threads = workspace.threads.filter(
+            t => t.projectId === project.id && !t.archivedAt,
+          );
           return (
             <section key={project.id} className="[&+&]:mt-4">
               {/* A header row, with no fill: the chevron darkening on hover says it folds. */}
@@ -263,21 +279,27 @@ export function Sidebar({
                   <ChevronRightIcon
                     size={11}
                     className={cn(
-                      "shrink-0 text-muted-ink transition-[rotate,color] duration-(--duration-fast) ease-(--ease-out) group-hover/row:text-ink",
-                      open && "rotate-90",
+                      'shrink-0 text-muted-ink transition-[rotate,color] duration-(--duration-fast) ease-(--ease-out) group-hover/row:text-ink',
+                      open && 'rotate-90',
                     )}
                   />
-                  <ProjectGlyph icon={project.icon} size={14} className={active ? "text-ink" : "text-muted-ink"} />
+                  <ProjectGlyph
+                    icon={project.icon}
+                    size={14}
+                    className={active ? 'text-ink' : 'text-muted-ink'}
+                  />
                   <SidebarLabel>{project.name}</SidebarLabel>
                   {project.sources.length > 1 && (
-                    <SidebarMeta title={`${project.sources.length} sources`}>{project.sources.length}</SidebarMeta>
+                    <SidebarMeta title={`${project.sources.length} sources`}>
+                      {project.sources.length}
+                    </SidebarMeta>
                   )}
                 </SidebarRowMain>
                 {/* A project row's icons stay muted, even on a hovered action. */}
                 <SidebarRowActions header>
                   <ProjectMenu
                     project={project}
-                    threadIds={threads.map((t) => t.id)}
+                    threadIds={threads.map(t => t.id)}
                     onEdit={() => onEditProject(project)}
                     onNewThread={() => {
                       if (!open) toggle(project.id);
@@ -341,7 +363,12 @@ function ProjectMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<SidebarAction title="Project actions" aria-label={`Actions for ${project.name}`} />}
+        render={
+          <SidebarAction
+            title="Project actions"
+            aria-label={`Actions for ${project.name}`}
+          />
+        }
       >
         <MoreIcon size={14} />
       </DropdownMenuTrigger>
@@ -358,8 +385,12 @@ function ProjectMenu({
           disabled={threadIds.length === 0}
           onClick={() => {
             const n = threadIds.length;
-            const what = n === 1 ? "its thread" : `all ${n} threads`;
-            if (confirm(`Archive ${what} in "${project.name}"? Running threads are stopped.`)) {
+            const what = n === 1 ? 'its thread' : `all ${n} threads`;
+            if (
+              confirm(
+                `Archive ${what} in "${project.name}"? Running threads are stopped.`,
+              )
+            ) {
               void window.rokura.archiveThreads(threadIds, true);
             }
           }}
@@ -371,7 +402,11 @@ function ProjectMenu({
         <DropdownMenuItem
           variant="destructive"
           onClick={() => {
-            if (confirm(`Delete "${project.name}" and all of its threads? Nothing on disk is touched.`)) {
+            if (
+              confirm(
+                `Delete "${project.name}" and all of its threads? Nothing on disk is touched.`,
+              )
+            ) {
               void window.rokura.deleteProject(project.id);
             }
           }}

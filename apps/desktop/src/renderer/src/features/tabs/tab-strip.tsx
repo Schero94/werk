@@ -1,9 +1,14 @@
-import { ARTIFACT_KIND_LABEL, type ArtifactKind } from "@shared/artifacts";
-import type { ToolTab } from "@shared/types";
-import { BotIcon, ChevronDownIcon, GitMergeIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import {ARTIFACT_KIND_LABEL, type ArtifactKind} from '@shared/artifacts';
+import type {ToolTab} from '@shared/types';
+import {BotIcon, ChevronDownIcon, GitMergeIcon} from 'lucide-react';
+import {type ReactNode, useState} from 'react';
 
-import { ChevronRightIcon, PlusIcon, TerminalIcon, XIcon } from "@/components/icons";
+import {
+  ChevronRightIcon,
+  PlusIcon,
+  TerminalIcon,
+  XIcon,
+} from '@/components/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -11,9 +16,9 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { ArtifactIcon } from "@/features/artifacts";
-import { cn } from "@/lib/utils";
+} from '@/components/ui/dropdown-menu';
+import {ArtifactIcon} from '@/features/artifacts';
+import {cn} from '@/lib/utils';
 
 /** A thread's artifact open in a tab, as the strip shows it. */
 export interface ArtifactTabItem {
@@ -22,15 +27,16 @@ export interface ArtifactTabItem {
   kind: ArtifactKind;
 }
 
-const ICONS: Record<ToolTab["kind"], ReactNode> = {
+const ICONS: Record<ToolTab['kind'], ReactNode> = {
   terminal: <TerminalIcon size={14} className="shrink-0" />,
 };
 
 /** Looks like the title bar's breadcrumb items, so the tabs read as the last step of it. Not a window drag handle. */
 const TAB =
-  "group/tab inline-flex h-7 max-w-[260px] min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 type-small font-medium text-muted-ink transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) [-webkit-app-region:no-drag] hover:bg-floor-hover hover:text-ink";
+  'group/tab inline-flex h-7 max-w-[260px] min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 type-small font-medium text-muted-ink transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) [-webkit-app-region:no-drag] hover:bg-floor-hover hover:text-ink';
 // A white tile on the floor, like the current section in the rail.
-const ACTIVE = "bg-surface text-ink shadow-(--shadow-card-edge) hover:bg-surface";
+const ACTIVE =
+  'bg-surface text-ink shadow-(--shadow-card-edge) hover:bg-surface';
 
 /**
  * The thread's tabs, in the title bar after the project name: the conversation first, then the thread's artifacts,
@@ -52,9 +58,9 @@ export function TabStrip({
 }: {
   threadTitle: string;
   /** A page of the conversation that's open, e.g. Context; clicking the conversation's tab leaves it. */
-  subpage: { label: string; icon: ReactNode; close: () => void } | null;
+  subpage: {label: string; icon: ReactNode; close: () => void} | null;
   /** The checkout is mid-merge or has conflicts, and the page to resolve them isn't open: a tab that opens it. */
-  conflicts?: { count: number; open: () => void } | null;
+  conflicts?: {count: number; open: () => void} | null;
   /** The thread's artifacts open in tabs. */
   artifacts: ArtifactTabItem[];
   tabs: ToolTab[];
@@ -72,7 +78,10 @@ export function TabStrip({
   const conversationActive = threadActive && !subpage;
 
   return (
-    <div role="tablist" className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
+    <div
+      role="tablist"
+      className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
+    >
       <button
         type="button"
         role="tab"
@@ -89,7 +98,11 @@ export function TabStrip({
       </button>
       {subpage && (
         <>
-          <ChevronRightIcon size={12} className="mx-1.5 shrink-0 text-muted-soft" aria-hidden />
+          <ChevronRightIcon
+            size={12}
+            className="mx-1.5 shrink-0 text-muted-soft"
+            aria-hidden
+          />
           <Tab
             title={subpage.label}
             icon={subpage.icon}
@@ -106,20 +119,30 @@ export function TabStrip({
           aria-selected={false}
           title={
             conflicts.count
-              ? `${conflicts.count} ${conflicts.count === 1 ? "file has" : "files have"} conflicts. Resolve them`
-              : "A merge is waiting to be finished"
+              ? `${conflicts.count} ${conflicts.count === 1 ? 'file has' : 'files have'} conflicts. Resolve them`
+              : 'A merge is waiting to be finished'
           }
-          className={cn(TAB, "text-attention hover:text-attention")}
+          className={cn(TAB, 'text-attention hover:text-attention')}
           onClick={conflicts.open}
         >
           <GitMergeIcon size={14} className="shrink-0" />
-          <span className="truncate">{conflicts.count ? `Conflicts (${conflicts.count})` : "Finish merge"}</span>
+          <span className="truncate">
+            {conflicts.count
+              ? `Conflicts (${conflicts.count})`
+              : 'Finish merge'}
+          </span>
         </button>
       )}
-      {artifacts.length > 0 && <ChevronRightIcon size={12} className="mx-1.5 shrink-0 text-muted-soft" aria-hidden />}
+      {artifacts.length > 0 && (
+        <ChevronRightIcon
+          size={12}
+          className="mx-1.5 shrink-0 text-muted-soft"
+          aria-hidden
+        />
+      )}
       <TabGroup
         label="Artifacts in this thread"
-        items={artifacts.map((t) => ({
+        items={artifacts.map(t => ({
           id: t.id,
           title: t.title,
           note: ARTIFACT_KIND_LABEL[t.kind],
@@ -131,16 +154,23 @@ export function TabStrip({
       />
       {/* With no artifacts, the terminals take the breadcrumb chevron after the conversation, like artifacts do. */}
       {artifacts.length === 0 && tabs.length > 0 && (
-        <ChevronRightIcon size={12} className="mx-1.5 shrink-0 text-muted-soft" aria-hidden />
+        <ChevronRightIcon
+          size={12}
+          className="mx-1.5 shrink-0 text-muted-soft"
+          aria-hidden
+        />
       )}
       {artifacts.length > 0 && tabs.length > 0 && (
-        <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-hairline-strong" />
+        <span
+          aria-hidden
+          className="mx-1 h-4 w-px shrink-0 bg-hairline-strong"
+        />
       )}
-      {renaming && tabs.some((t) => t.id === renaming) ? (
+      {renaming && tabs.some(t => t.id === renaming) ? (
         <RenameField
-          initial={tabs.find((t) => t.id === renaming)?.title ?? ""}
-          onDone={(title) => {
-            const t = tabs.find((x) => x.id === renaming);
+          initial={tabs.find(t => t.id === renaming)?.title ?? ''}
+          onDone={title => {
+            const t = tabs.find(x => x.id === renaming);
             setRenaming(null);
             if (t && title && title !== t.title) onRename(t.id, title);
           }}
@@ -148,12 +178,12 @@ export function TabStrip({
       ) : (
         <TabGroup
           label="Terminals in this checkout"
-          items={tabs.map((t) => ({
+          items={tabs.map(t => ({
             id: t.id,
             title: t.title,
-            tooltip: t.kind === "terminal" ? t.folder.path : undefined,
+            tooltip: t.kind === 'terminal' ? t.folder.path : undefined,
             icon: ICONS[t.kind],
-            ended: t.kind === "terminal" && t.exited,
+            ended: t.kind === 'terminal' && t.exited,
           }))}
           activeId={activeId}
           onSelect={onSelect}
@@ -163,7 +193,14 @@ export function TabStrip({
       )}
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={<button type="button" title="New tab" aria-label="New tab" className={cn(TAB, "ml-1 px-1.5")} />}
+          render={
+            <button
+              type="button"
+              title="New tab"
+              aria-label="New tab"
+              className={cn(TAB, 'ml-1 px-1.5')}
+            />
+          }
         >
           <PlusIcon size={14} />
         </DropdownMenuTrigger>
@@ -220,15 +257,20 @@ function TabGroup({
   onClose: (id: string) => void;
 }) {
   const [last, setLast] = useState<string | null>(null);
-  const inGroup = items.find((t) => t.id === activeId);
+  const inGroup = items.find(t => t.id === activeId);
   if (inGroup && last !== inGroup.id) setLast(inGroup.id);
-  const front = inGroup ?? items.find((t) => t.id === last) ?? items[items.length - 1];
+  const front =
+    inGroup ?? items.find(t => t.id === last) ?? items[items.length - 1];
   if (!front) return null;
 
   const menu = items.length > 1 && (
     // The menu renders in a portal, but React still bubbles its events to the tab: keep them from selecting it.
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- only stops events from reaching the tab.
-    <span className="contents" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+    <span
+      className="contents"
+      onClick={e => e.stopPropagation()}
+      onKeyDown={e => e.stopPropagation()}
+    >
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
@@ -245,25 +287,33 @@ function TabGroup({
         <DropdownMenuContent align="start" sideOffset={6} className="min-w-56">
           <DropdownMenuGroup>
             <DropdownMenuLabel>{label}</DropdownMenuLabel>
-            {items.map((t) => (
-              <DropdownMenuItem key={t.id} title={t.tooltip ?? t.title} onClick={() => onSelect(t.id)}>
+            {items.map(t => (
+              <DropdownMenuItem
+                key={t.id}
+                title={t.tooltip ?? t.title}
+                onClick={() => onSelect(t.id)}
+              >
                 {t.icon}
                 <span
                   className={cn(
-                    "min-w-0 flex-1 truncate",
-                    t.id === front.id && "font-medium text-ink",
-                    t.ended && "text-muted-soft line-through",
+                    'min-w-0 flex-1 truncate',
+                    t.id === front.id && 'font-medium text-ink',
+                    t.ended && 'text-muted-soft line-through',
                   )}
                 >
                   {t.title}
                 </span>
-                {t.note && <span className="shrink-0 type-caption text-muted-ink">{t.note}</span>}
+                {t.note && (
+                  <span className="shrink-0 type-caption text-muted-ink">
+                    {t.note}
+                  </span>
+                )}
                 <button
                   type="button"
                   title="Close tab"
                   aria-label={`Close ${t.title}`}
                   className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-floor-hover hover:text-ink"
-                  onClick={(e) => {
+                  onClick={e => {
                     e.stopPropagation();
                     onClose(t.id);
                   }}
@@ -328,10 +378,10 @@ function Tab({
       tabIndex={0}
       aria-selected={active}
       title={tooltip ?? title}
-      className={cn(TAB, "pr-1", active && ACTIVE)}
+      className={cn(TAB, 'pr-1', active && ACTIVE)}
       onClick={onSelect}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") onSelect();
+      onKeyDown={e => {
+        if (e.key === 'Enter' || e.key === ' ') onSelect();
       }}
       onDoubleClick={onRename}
     >
@@ -343,16 +393,24 @@ function Tab({
           </span>
         )}
       </span>
-      <span className={cn("truncate", count && "ml-1", ended && "text-muted-soft line-through")}>{title}</span>
+      <span
+        className={cn(
+          'truncate',
+          count && 'ml-1',
+          ended && 'text-muted-soft line-through',
+        )}
+      >
+        {title}
+      </span>
       <button
         type="button"
         title="Close tab"
         aria-label={`Close ${title}`}
         className={cn(
-          "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink opacity-0 hover:bg-floor-hover hover:text-ink group-hover/tab:opacity-100 focus-visible:opacity-100",
-          active && !count && "opacity-100",
+          'inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink opacity-0 hover:bg-floor-hover hover:text-ink group-hover/tab:opacity-100 focus-visible:opacity-100',
+          active && !count && 'opacity-100',
         )}
-        onClick={(e) => {
+        onClick={e => {
           e.stopPropagation();
           onClose();
         }}
@@ -364,7 +422,13 @@ function Tab({
   );
 }
 
-function RenameField({ initial, onDone }: { initial: string; onDone: (title: string | null) => void }) {
+function RenameField({
+  initial,
+  onDone,
+}: {
+  initial: string;
+  onDone: (title: string | null) => void;
+}) {
   const [value, setValue] = useState(initial);
   return (
     <input
@@ -374,12 +438,12 @@ function RenameField({ initial, onDone }: { initial: string; onDone: (title: str
       value={value}
       maxLength={100}
       className="h-7 w-36 shrink-0 rounded-(--radius-sm) bg-surface px-2 type-small font-medium text-ink ring-1 ring-hairline-strong outline-none [-webkit-app-region:no-drag]"
-      onChange={(e) => setValue(e.target.value)}
-      onFocus={(e) => e.target.select()}
+      onChange={e => setValue(e.target.value)}
+      onFocus={e => e.target.select()}
       onBlur={() => onDone(value.trim() || null)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
-        if (e.key === "Escape") onDone(null);
+      onKeyDown={e => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') onDone(null);
       }}
     />
   );

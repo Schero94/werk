@@ -1,11 +1,17 @@
-import type { ConflictState } from "@shared/types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type {ConflictState} from '@shared/types';
+import {useCallback, useEffect, useRef, useState} from 'react';
 
-type Place = { projectId: string; worktreeId: string | null };
+interface Place {
+  projectId: string;
+  worktreeId: string | null;
+}
 
 /** Electron prefixes errors thrown in main; the message after it is the one meant for the user. */
 const cleanError = (err: unknown) =>
-  (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+  (err instanceof Error ? err.message : String(err)).replace(
+    /^Error invoking remote method '[^']+': (Error: )?/,
+    '',
+  );
 
 export interface ConflictsApi {
   state: ConflictState | null;
@@ -24,11 +30,14 @@ export interface ConflictsApi {
  * The conflicts in the checkout a place works in. Read when the place changes, when `signal` does (e.g. a turn
  * finished, a branch action ran), and when the window comes back into focus, since git may have run outside the app.
  */
-export function useConflicts(place: Place | null, signal: unknown): ConflictsApi {
+export function useConflicts(
+  place: Place | null,
+  signal: unknown,
+): ConflictsApi {
   const [state, setState] = useState<ConflictState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const key = place ? `${place.projectId}:${place.worktreeId ?? ""}` : null;
+  const key = place ? `${place.projectId}:${place.worktreeId ?? ''}` : null;
   const latest = useRef(0);
   const placeRef = useRef(place);
   placeRef.current = place;
@@ -53,8 +62,8 @@ export function useConflicts(place: Place | null, signal: unknown): ConflictsApi
 
   useEffect(() => {
     const onFocus = () => void reload();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, [reload]);
 
   const act = useCallback(
@@ -80,5 +89,13 @@ export function useConflicts(place: Place | null, signal: unknown): ConflictsApi
   );
 
   const count = state?.checkouts.reduce((n, c) => n + c.files.length, 0) ?? 0;
-  return { state, count, active: (state?.checkouts.length ?? 0) > 0, busy, error, reload, act };
+  return {
+    state,
+    count,
+    active: (state?.checkouts.length ?? 0) > 0,
+    busy,
+    error,
+    reload,
+    act,
+  };
 }

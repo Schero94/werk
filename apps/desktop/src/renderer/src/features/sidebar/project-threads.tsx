@@ -8,7 +8,7 @@ import type {
   Worktree,
   WorktreeResult,
   WorktreeStatus,
-} from "@shared/types";
+} from '@shared/types';
 import {
   ArrowDownToLineIcon,
   ChevronDownIcon,
@@ -22,9 +22,9 @@ import {
   RefreshCwIcon,
   SquareTerminalIcon,
   XIcon,
-} from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+} from 'lucide-react';
+import {type ReactNode, useCallback, useEffect, useRef, useState} from 'react';
+import {createPortal} from 'react-dom';
 
 import {
   AlertIcon,
@@ -36,34 +36,46 @@ import {
   PlusIcon,
   SpinnerIcon,
   TrashIcon,
-} from "@/components/icons";
+} from '@/components/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import type { ProjectTabId } from "@/features/projects";
-import { relativeTime } from "@/lib/relative-time";
-import { cn } from "@/lib/utils";
+} from '@/components/ui/dropdown-menu';
+import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
+import type {ProjectTabId} from '@/features/projects';
+import {relativeTime} from '@/lib/relative-time';
+import {cn} from '@/lib/utils';
 
-import { NewWorktreeDialog } from "./new-worktree-dialog";
-import { SidebarAction, SidebarLabel, SidebarMeta, SidebarRow, SidebarRowActions } from "./sidebar-parts";
-import { ThreadRow } from "./thread-row";
+import {NewWorktreeDialog} from './new-worktree-dialog';
+import {
+  SidebarAction,
+  SidebarLabel,
+  SidebarMeta,
+  SidebarRow,
+  SidebarRowActions,
+} from './sidebar-parts';
+import {ThreadRow} from './thread-row';
 
 const THREAD_LIMIT = 5;
 /** A branch, as a caption on its own line under a place's name. */
-const BRANCH_LINE = "flex max-w-full min-w-0 items-center gap-1 self-start type-caption leading-4";
+const BRANCH_LINE =
+  'flex max-w-full min-w-0 items-center gap-1 self-start type-caption leading-4';
 
 /** A folder as the user would type it in a terminal, with the home folder as ~. */
-const displayPath = (path: string) => path.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/, "~");
+const displayPath = (path: string) =>
+  path.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/, '~');
 /** Electron prefixes errors thrown in main; the message after it is the one meant for the user. */
 const cleanError = (err: unknown) =>
-  (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+  (err instanceof Error ? err.message : String(err)).replace(
+    /^Error invoking remote method '[^']+': (Error: )?/,
+    '',
+  );
 /** A worktree's branches, each once: one per repository, usually all the same. */
-const branchesOf = (w: Worktree) => [...new Set(w.repos.map((r) => r.branch))].join(", ");
+const branchesOf = (w: Worktree) =>
+  [...new Set(w.repos.map(r => r.branch))].join(', ');
 
 interface Notice {
   result?: WorktreeResult;
@@ -78,7 +90,7 @@ interface Notice {
 
 /** A merge or update that can be run again with the go-ahead a blocked result asked for. */
 interface Again {
-  verb: "merge" | "update";
+  verb: 'merge' | 'update';
   run: (blocked: MergeBlocked) => Promise<WorktreeResult>;
 }
 
@@ -107,28 +119,40 @@ export function ProjectThreads({
   open: boolean;
   onEditProject: (project: Project, tab?: ProjectTabId) => void;
   onOpenThread?: () => void;
-  onOpenConflicts?: (place: { projectId: string; worktreeId: string | null }) => void;
+  onOpenConflicts?: (place: {
+    projectId: string;
+    worktreeId: string | null;
+  }) => void;
   /** Goes to a place and brings a terminal tab there to the front. */
-  onOpenTerminal?: (place: { projectId: string; worktreeId: string | null }) => void;
+  onOpenTerminal?: (place: {
+    projectId: string;
+    worktreeId: string | null;
+  }) => void;
 }) {
   /** Opens the conflicts page for Local (null) or a worktree, when the app offers one. */
   const openConflicts = onOpenConflicts
-    ? (worktreeId: string | null) => onOpenConflicts({ projectId: project.id, worktreeId })
+    ? (worktreeId: string | null) =>
+        onOpenConflicts({projectId: project.id, worktreeId})
     : undefined;
   /** Opens a terminal tab in Local (null) or a worktree, when the app offers them. */
   const openTerminal = onOpenTerminal
-    ? (worktreeId: string | null) => () => onOpenTerminal({ projectId: project.id, worktreeId })
+    ? (worktreeId: string | null) => () =>
+        onOpenTerminal({projectId: project.id, worktreeId})
     : undefined;
   const active = workspace.activeProjectId === project.id;
-  const threads = workspace.threads.filter((t) => t.projectId === project.id && !t.archivedAt);
+  const threads = workspace.threads.filter(
+    t => t.projectId === project.id && !t.archivedAt,
+  );
   const drafting = active && workspace.activeThreadId === null;
   const draftWorktree = workspace.activeWorktreeId;
 
   // Anything that changes a place's state: a turn finishing, a worktree added or removed.
   const signature = [
-    project.worktrees.map((w) => w.id).join(),
-    ...workspace.threads.filter((t) => t.projectId === project.id).map((t) => `${t.id}${t.status}${t.updatedAt}`),
-  ].join("|");
+    project.worktrees.map(w => w.id).join(),
+    ...workspace.threads
+      .filter(t => t.projectId === project.id)
+      .map(t => `${t.id}${t.status}${t.updatedAt}`),
+  ].join('|');
   const [status, reload] = useWorktreeStatus(project.id, open, signature);
   /** A git change (worktree create/remove, switch, merge…) is running. Only the actions that would race it are
    * disabled; threads and the rest of the sidebar stay usable. */
@@ -141,9 +165,9 @@ export function ProjectThreads({
   const run: Run = async (fn, worktreeId = null, inLocal = false, again) => {
     setBusy(true);
     try {
-      setNotice({ result: await fn(), worktreeId, inLocal, again });
+      setNotice({result: await fn(), worktreeId, inLocal, again});
     } catch (err) {
-      setNotice({ error: cleanError(err) });
+      setNotice({error: cleanError(err)});
     } finally {
       await reload();
       setBusy(false);
@@ -163,37 +187,46 @@ export function ProjectThreads({
           depth={0}
           activeThreadId={workspace.activeThreadId}
           onOpenThread={onOpenThread}
-          onMore={() => onEditProject(project, "threads")}
+          onMore={() => onEditProject(project, 'threads')}
         />
       </ul>
     );
   }
 
   /** The project's first folder: Local's path, where its terminal opens. */
-  const folder = project.sources.find((a) => a.kind === "folder")?.path ?? null;
+  const folder = project.sources.find(a => a.kind === 'folder')?.path ?? null;
   const defaultBranch = status?.defaultBranch ?? null;
   const localBranch = status?.branch ?? null;
   /** What Local updates from and merges into: the default branch, unless Local is on it. */
-  const localBase = localBranch && defaultBranch && localBranch !== defaultBranch ? defaultBranch : null;
+  const localBase =
+    localBranch && defaultBranch && localBranch !== defaultBranch
+      ? defaultBranch
+      : null;
   /**
    * A worktree holding the default branch while Local is on another one. Older versions of the app left projects like
    * this; git won't check a branch out twice, so Local can't switch to the default branch or merge into it until the
    * two trade branches.
    */
   const stuck = (w: Worktree) =>
-    !!defaultBranch && localBranch !== defaultBranch && !w.problem && w.repos.some((r) => r.branch === defaultBranch);
+    !!defaultBranch &&
+    localBranch !== defaultBranch &&
+    !w.problem &&
+    w.repos.some(r => r.branch === defaultBranch);
 
   /** Goes to a worktree: its latest thread, or a new one there when it has none. */
   const goTo = async (worktreeId: string) => {
-    const own = threads.filter((t) => t.worktreeId === worktreeId);
-    const latest = own.reduce<ThreadSummary | null>((a, t) => (!a || t.updatedAt > a.updatedAt ? t : a), null);
+    const own = threads.filter(t => t.worktreeId === worktreeId);
+    const latest = own.reduce<ThreadSummary | null>(
+      (a, t) => (!a || t.updatedAt > a.updatedAt ? t : a),
+      null,
+    );
     if (latest) await window.rokura.openThread(latest.id);
     else await window.rokura.newThread(project.id, worktreeId);
   };
 
   /** Opens a thread where the conflicts are (a worktree, or Local with null) and asks the agent to fix them. */
   const askAgent = async (worktreeId: string | null) => {
-    const latest = threads.find((t) => t.worktreeId === worktreeId);
+    const latest = threads.find(t => t.worktreeId === worktreeId);
     if (latest) await window.rokura.openThread(latest.id);
     else await window.rokura.newThread(project.id, worktreeId ?? undefined);
     await window.rokura.sendMessage({
@@ -211,19 +244,27 @@ export function ProjectThreads({
         name="Local"
         tooltip={[
           `Local · ${folder ? displayPath(folder) : "the project's folders"}`,
-          "Your own checkout: what your terminal and editor see.",
-          localBranch ? `On ${localBranch}.` : "Not on a branch (detached HEAD).",
-        ].join("\n")}
+          'Your own checkout: what your terminal and editor see.',
+          localBranch
+            ? `On ${localBranch}.`
+            : 'Not on a branch (detached HEAD).',
+        ].join('\n')}
         branch={
           <BranchPicker
             projectId={project.id}
             current={localBranch}
             dirty={status?.current.dirty ?? 0}
             disabled={busy}
-            onSwitch={(branch) => void run(() => window.rokura.checkoutLocal(project.id, branch))}
-            onWorktree={(branch) => void run(() => window.rokura.createWorktree(project.id, { existing: branch }))}
-            onGoTo={(name) => {
-              const w = project.worktrees.find((x) => x.name === name);
+            onSwitch={branch =>
+              void run(() => window.rokura.checkoutLocal(project.id, branch))
+            }
+            onWorktree={branch =>
+              void run(() =>
+                window.rokura.createWorktree(project.id, {existing: branch}),
+              )
+            }
+            onGoTo={name => {
+              const w = project.worktrees.find(x => x.name === name);
               if (w) void goTo(w.id);
             }}
             onNewWorktree={() => setNaming(true)}
@@ -247,7 +288,13 @@ export function ProjectThreads({
             {localBranch && (
               <DropdownMenuItem
                 disabled={busy}
-                onClick={() => void run(() => window.rokura.pullCurrent(project.id), null, true)}
+                onClick={() =>
+                  void run(
+                    () => window.rokura.pullCurrent(project.id),
+                    null,
+                    true,
+                  )
+                }
               >
                 <ArrowDownToLineIcon size={13} />
                 Pull {localBranch}
@@ -271,16 +318,28 @@ export function ProjectThreads({
                   onClick={() => {
                     // Conflicts land in Local, which is where the agent is sent to resolve them.
                     const sync = (commit: boolean) =>
-                      window.rokura.syncCurrent(project.id, { strategy: "merge", commit });
-                    void run(() => sync(false), null, true, { verb: "update", run: (b) => sync(b.commit) });
+                      window.rokura.syncCurrent(project.id, {
+                        strategy: 'merge',
+                        commit,
+                      });
+                    void run(() => sync(false), null, true, {
+                      verb: 'update',
+                      run: b => sync(b.commit),
+                    });
                   }}
                 >
                   <RefreshCwIcon size={13} />
                   Update from {localBase}
-                  {status.current.behind ? ` (${status.current.behind} new)` : ""}
+                  {status.current.behind
+                    ? ` (${status.current.behind} new)`
+                    : ''}
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  disabled={busy || status.current.ahead === 0 || project.worktrees.some(stuck)}
+                  disabled={
+                    busy ||
+                    status.current.ahead === 0 ||
+                    project.worktrees.some(stuck)
+                  }
                   onClick={() => {
                     if (
                       !confirm(
@@ -288,8 +347,12 @@ export function ProjectThreads({
                       )
                     )
                       return;
-                    const merge = (commit: boolean) => window.rokura.mergeCurrent(project.id, { commit });
-                    void run(() => merge(false), null, true, { verb: "merge", run: (b) => merge(b.commit) });
+                    const merge = (commit: boolean) =>
+                      window.rokura.mergeCurrent(project.id, {commit});
+                    void run(() => merge(false), null, true, {
+                      verb: 'merge',
+                      run: b => merge(b.commit),
+                    });
                   }}
                 >
                   <GitMergeIcon size={13} />
@@ -303,13 +366,13 @@ export function ProjectThreads({
       <ul>
         <ThreadList
           project={project}
-          threads={threads.filter((t) => t.worktreeId === null)}
+          threads={threads.filter(t => t.worktreeId === null)}
           worktreeId={null}
           drafting={drafting && !draftWorktree}
           depth={1}
           activeThreadId={workspace.activeThreadId}
           onOpenThread={onOpenThread}
-          onMore={() => onEditProject(project, "threads")}
+          onMore={() => onEditProject(project, 'threads')}
         />
       </ul>
     </div>
@@ -318,16 +381,22 @@ export function ProjectThreads({
   // Worktrees follow Local in the order they were made, so a new one doesn't reshuffle the others.
   const worktreeGroups = [...project.worktrees]
     .sort((a, b) => a.createdAt - b.createdAt)
-    .map((w) => {
+    .map(w => {
       const ws = status?.worktrees[w.id];
       const branch = branchesOf(w);
       const base = w.repos[0]?.baseBranch ?? null;
-      const own = threads.filter((t) => t.worktreeId === w.id);
+      const own = threads.filter(t => t.worktreeId === w.id);
       // Nothing left that its base lacks, after threads worked in it: a fresh worktree with no threads isn't "merged".
       const merged =
-        !!base && !!ws && !ws.missing && ws.ahead === 0 && ws.dirty === 0 && !hasConflicts(ws) && own.length > 0;
+        !!base &&
+        !!ws &&
+        !ws.missing &&
+        ws.ahead === 0 &&
+        ws.dirty === 0 &&
+        !hasConflicts(ws) &&
+        own.length > 0;
       const blocked = stuck(w);
-      const last = Math.max(0, ...own.map((t) => t.updatedAt));
+      const last = Math.max(0, ...own.map(t => t.updatedAt));
       return (
         <div key={w.id}>
           <PlaceHeader
@@ -335,42 +404,55 @@ export function ProjectThreads({
             name={w.name}
             tooltip={[
               `${w.name} · worktree`,
-              "A separate folder Roku keeps for its threads.",
-              `On ${branch}${base && base !== defaultBranch ? `, made from ${base}` : ""}.`,
+              'A separate folder Roku keeps for its threads.',
+              `On ${branch}${base && base !== defaultBranch ? `, made from ${base}` : ''}.`,
               own.length
-                ? `${own.length} ${own.length === 1 ? "thread" : "threads"}, last active ${relativeTime(last)}`
-                : "No threads yet",
-            ].join("\n")}
+                ? `${own.length} ${own.length === 1 ? 'thread' : 'threads'}, last active ${relativeTime(last)}`
+                : 'No threads yet',
+            ].join('\n')}
             branch={
               // Its branch and the branch it was made from, which it's measured and merged against. A worktree named
               // after its branch doesn't need the branch twice, so it shows only where it came from.
               (w.name !== branch || base) && (
                 <span
-                  className={cn(BRANCH_LINE, "text-muted-soft")}
-                  title={`On ${branch}${base ? `, made from ${base}` : ""}`}
+                  className={cn(BRANCH_LINE, 'text-muted-soft')}
+                  title={`On ${branch}${base ? `, made from ${base}` : ''}`}
                 >
                   <GitBranchIcon size={10} className="shrink-0" />
                   {/* The branch gives way first, and faster; where it came from is the short, stable part. A max
                       width in % would resolve against this content-sized line and truncate it for no reason. */}
-                  {w.name !== branch && <span className="min-w-0 shrink-[4] truncate">{branch}</span>}
-                  {w.name !== branch && base && <span className="shrink-0">·</span>}
-                  {base && <span className="min-w-0 truncate">from {base}</span>}
+                  {w.name !== branch && (
+                    <span className="min-w-0 shrink-[4] truncate">
+                      {branch}
+                    </span>
+                  )}
+                  {w.name !== branch && base && (
+                    <span className="shrink-0">·</span>
+                  )}
+                  {base && (
+                    <span className="min-w-0 truncate">from {base}</span>
+                  )}
                 </span>
               )
             }
             renaming={renaming === w.id}
-            onRename={(name) => {
+            onRename={name => {
               setRenaming(null);
               if (name === null || name === w.name) return;
               void window.rokura
                 .renameWorktree(project.id, w.id, name)
-                .catch((err) => setNotice({ error: cleanError(err) }));
+                .catch(err => setNotice({error: cleanError(err)}));
             }}
             onStartRename={() => setRenaming(w.id)}
             status={ws}
             base={base}
             merged={merged}
-            problem={w.problem ?? (blocked ? `${defaultBranch} is checked out here, so Local can't use it` : null)}
+            problem={
+              w.problem ??
+              (blocked
+                ? `${defaultBranch} is checked out here, so Local can't use it`
+                : null)
+            }
             onConflicts={openConflicts && (() => openConflicts(w.id))}
             onNewThread={() => void window.rokura.newThread(project.id, w.id)}
             menu={worktreeMenu({
@@ -395,7 +477,9 @@ export function ProjectThreads({
               text={`${defaultBranch} is checked out in this worktree, so Local can't switch to it or merge into it. Swap them: Local takes ${defaultBranch} and this worktree takes ${localBranch}, each with its threads.`}
               action="Swap with Local"
               disabled={busy}
-              onRun={() => void run(() => window.rokura.swapWithLocal(project.id, w.id))}
+              onRun={() =>
+                void run(() => window.rokura.swapWithLocal(project.id, w.id))
+              }
             />
           )}
           <ul>
@@ -407,7 +491,7 @@ export function ProjectThreads({
               depth={1}
               activeThreadId={workspace.activeThreadId}
               onOpenThread={onOpenThread}
-              onMore={() => onEditProject(project, "threads")}
+              onMore={() => onEditProject(project, 'threads')}
             />
           </ul>
         </div>
@@ -421,7 +505,10 @@ export function ProjectThreads({
       <div className="space-y-1" aria-busy={busy}>
         {nodes}
         {busy && (
-          <div role="status" className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-ink">
+          <div
+            role="status"
+            className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-ink"
+          >
             <SpinnerIcon size={12} />
             Working…
           </div>
@@ -433,11 +520,13 @@ export function ProjectThreads({
           projectId={project.id}
           current={localBranch}
           onClose={() => setNaming(false)}
-          onCreate={async (input) => {
+          onCreate={async input => {
             // Errors stay in the dialog, so the user can fix the name or pick another branch.
             setBusy(true);
             try {
-              setNotice({ result: await window.rokura.createWorktree(project.id, input) });
+              setNotice({
+                result: await window.rokura.createWorktree(project.id, input),
+              });
             } finally {
               await reload();
               setBusy(false);
@@ -452,13 +541,18 @@ export function ProjectThreads({
           onDismiss={() => setNotice(null)}
           onResolve={
             notice.inLocal || notice.worktreeId
-              ? () => void askAgent(notice.inLocal ? null : (notice.worktreeId ?? null))
+              ? () =>
+                  void askAgent(
+                    notice.inLocal ? null : (notice.worktreeId ?? null),
+                  )
               : undefined
           }
           onResolveManually={
             openConflicts && (notice.inLocal || notice.worktreeId)
               ? () => {
-                  openConflicts(notice.inLocal ? null : (notice.worktreeId ?? null));
+                  openConflicts(
+                    notice.inLocal ? null : (notice.worktreeId ?? null),
+                  );
                   setNotice(null);
                 }
               : undefined
@@ -469,7 +563,12 @@ export function ProjectThreads({
                   const blocked = notice.result?.blocked;
                   const again = notice.again;
                   if (!blocked || !again) return;
-                  void run(() => again.run(blocked), notice.worktreeId, notice.inLocal, again);
+                  void run(
+                    () => again.run(blocked),
+                    notice.worktreeId,
+                    notice.inLocal,
+                    again,
+                  );
                 }
               : undefined
           }
@@ -515,14 +614,17 @@ function worktreeMenu({
   openTerminal?: () => void;
 }) {
   const usable = !busy && !worktree.problem;
-  const target = defaultBranch ?? "the default branch";
+  const target = defaultBranch ?? 'the default branch';
   const remove = (
     <DropdownMenuItem
       variant="destructive"
       disabled={busy}
       onClick={() => {
         const dirty = ws?.dirty ?? 0;
-        const threads = own.length === 1 ? "Its thread moves" : `Its ${own.length} threads move`;
+        const threads =
+          own.length === 1
+            ? 'Its thread moves'
+            : `Its ${own.length} threads move`;
         if (
           !confirm(
             `Remove ${worktree.name}?\n${threads} to Local. Its branch ${branch} is deleted only if everything on it is merged.`,
@@ -533,15 +635,20 @@ function worktreeMenu({
         if (
           force &&
           !confirm(
-            `It has ${dirty} uncommitted ${dirty === 1 ? "change" : "changes"} that will be lost. Remove it anyway?`,
+            `It has ${dirty} uncommitted ${dirty === 1 ? 'change' : 'changes'} that will be lost. Remove it anyway?`,
           )
         )
           return;
-        void run(() => window.rokura.removeWorktree(project.id, worktree.id, { threads: "local", force }));
+        void run(() =>
+          window.rokura.removeWorktree(project.id, worktree.id, {
+            threads: 'local',
+            force,
+          }),
+        );
       }}
     >
       <TrashIcon size={13} />
-      Remove worktree{merged ? " (merged)" : ""}…
+      Remove worktree{merged ? ' (merged)' : ''}…
     </DropdownMenuItem>
   );
   return (
@@ -557,7 +664,12 @@ function worktreeMenu({
         <PencilIcon size={13} />
         Rename
       </DropdownMenuItem>
-      {placeItems(project.id, worktree.id, worktree.repos[0]?.path ?? null, openTerminal)}
+      {placeItems(
+        project.id,
+        worktree.id,
+        worktree.repos[0]?.path ?? null,
+        openTerminal,
+      )}
       <DropdownMenuSeparator />
       {merged && (
         <>
@@ -576,13 +688,19 @@ function worktreeMenu({
           disabled={!usable || ws?.behind === 0}
           onClick={() => {
             const sync = (commit: boolean) =>
-              window.rokura.syncWorktree(project.id, worktree.id, { strategy: "merge", commit });
-            void run(() => sync(false), worktree.id, false, { verb: "update", run: (b) => sync(b.commit) });
+              window.rokura.syncWorktree(project.id, worktree.id, {
+                strategy: 'merge',
+                commit,
+              });
+            void run(() => sync(false), worktree.id, false, {
+              verb: 'update',
+              run: b => sync(b.commit),
+            });
           }}
         >
           <RefreshCwIcon size={13} />
           Update from {base}
-          {ws?.behind ? ` (${ws.behind} new)` : ""}
+          {ws?.behind ? ` (${ws.behind} new)` : ''}
         </DropdownMenuItem>
       )}
       {!blocked && (
@@ -601,10 +719,15 @@ function worktreeMenu({
                 commit: b.commit,
                 switchMain: b.switchTo !== null,
               });
-            void run(() => merge({ commit: false, switchTo: null }), worktree.id, true, {
-              verb: "merge",
-              run: merge,
-            });
+            void run(
+              () => merge({commit: false, switchTo: null}),
+              worktree.id,
+              true,
+              {
+                verb: 'merge',
+                run: merge,
+              },
+            );
           }}
         >
           <GitMergeIcon size={13} />
@@ -622,10 +745,17 @@ function worktreeMenu({
 }
 
 /** A place's folder: a terminal tab in it, shown in the file manager, or its path to paste somewhere. */
-function placeItems(projectId: string, worktreeId: string | null, path: string | null, openTerminal?: () => void) {
+function placeItems(
+  projectId: string,
+  worktreeId: string | null,
+  path: string | null,
+  openTerminal?: () => void,
+) {
   const reveal = () =>
-    void window.rokura.openPlace({ projectId, worktreeId }, "reveal").catch((err) => alert(cleanError(err)));
-  const files = window.rokura.platform === "darwin" ? "Finder" : "file manager";
+    void window.rokura
+      .openPlace({projectId, worktreeId}, 'reveal')
+      .catch(err => alert(cleanError(err)));
+  const files = window.rokura.platform === 'darwin' ? 'Finder' : 'file manager';
   return (
     <>
       <DropdownMenuSeparator />
@@ -639,7 +769,10 @@ function placeItems(projectId: string, worktreeId: string | null, path: string |
         <FolderOpenIcon size={13} />
         Reveal in {files}
       </DropdownMenuItem>
-      <DropdownMenuItem disabled={!path} onClick={() => path && void navigator.clipboard.writeText(path)}>
+      <DropdownMenuItem
+        disabled={!path}
+        onClick={() => path && void navigator.clipboard.writeText(path)}
+      >
         <CopyIcon size={13} />
         Copy path
       </DropdownMenuItem>
@@ -651,9 +784,14 @@ function placeItems(projectId: string, worktreeId: string | null, path: string |
 const hasConflicts = (s: BranchStatus) => s.conflicts > 0 || s.unfinished;
 
 /** A problem with a place's folder, as a mark on its row; the words are in its tooltip. */
-function ProblemMark({ text }: { text: string }) {
+function ProblemMark({text}: {text: string}) {
   return (
-    <span className="flex shrink-0 items-center text-attention" title={text} role="img" aria-label={text}>
+    <span
+      className="flex shrink-0 items-center text-attention"
+      title={text}
+      role="img"
+      aria-label={text}
+    >
       <AlertIcon size={12} />
     </span>
   );
@@ -675,8 +813,8 @@ function ConflictBadge({
       type="button"
       title={
         status.conflicts
-          ? `${status.conflicts} ${status.conflicts === 1 ? "file has" : "files have"} conflicts. Resolve them`
-          : "A merge is waiting to be finished"
+          ? `${status.conflicts} ${status.conflicts === 1 ? 'file has' : 'files have'} conflicts. Resolve them`
+          : 'A merge is waiting to be finished'
       }
       aria-label={`Resolve conflicts in ${label}`}
       disabled={!onConflicts}
@@ -684,12 +822,16 @@ function ConflictBadge({
       className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 type-caption text-attention tabular-nums hover:bg-hairline-soft"
     >
       <GitMergeIcon size={11} />
-      {status.conflicts || "!"}
+      {status.conflicts || '!'}
     </button>
   );
 }
 
-function useWorktreeStatus(projectId: string, enabled: boolean, signature: string) {
+function useWorktreeStatus(
+  projectId: string,
+  enabled: boolean,
+  signature: string,
+) {
   // Starts from the last status seen, so after a reload the project keeps its shape (Local, branch, badges) while
   // git is asked again, instead of showing a flat list that jumps once the answer lands.
   const cacheKey = `rokura.worktreeStatus.${projectId}`;
@@ -705,7 +847,9 @@ function useWorktreeStatus(projectId: string, enabled: boolean, signature: strin
   const load = useCallback(async () => {
     // Several loads can be in flight at once; only the newest may land, or an old answer overwrites a new one.
     const id = ++latest.current;
-    const next = await window.rokura.getWorktreeStatus(projectId).catch(() => undefined);
+    const next = await window.rokura
+      .getWorktreeStatus(projectId)
+      .catch(() => undefined);
     if (next && id === latest.current) {
       setStatus(next);
       try {
@@ -722,8 +866,8 @@ function useWorktreeStatus(projectId: string, enabled: boolean, signature: strin
   useEffect(() => {
     if (!enabled) return;
     // Commits and edits made outside the app show up when the user comes back to it.
-    window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
+    window.addEventListener('focus', load);
+    return () => window.removeEventListener('focus', load);
   }, [enabled, load]);
   return [status, load] as const;
 }
@@ -748,7 +892,7 @@ function PlaceHeader({
   onNewThread,
   onConflicts,
 }: {
-  kind: "local" | "worktree";
+  kind: 'local' | 'worktree';
   name: string;
   tooltip: string;
   /** The branch, on a line under the name: Local's picker, or a worktree's label. */
@@ -768,19 +912,22 @@ function PlaceHeader({
   onConflicts?: () => void;
 }) {
   const [draft, setDraft] = useState(name);
-  const Icon = kind === "local" ? LaptopIcon : GitForkIcon;
-  const trouble = problem ?? (status?.missing ? "Folder missing" : null);
+  const Icon = kind === 'local' ? LaptopIcon : GitForkIcon;
+  const trouble = problem ?? (status?.missing ? 'Folder missing' : null);
   // The branch gets its own line, so neither it nor the name squeezes the other. Renaming keeps the row one line.
   const twoLines = !!branch && !renaming;
   return (
-    <SidebarRow header className={cn(twoLines && "h-[42px]")}>
+    <SidebarRow header className={cn(twoLines && 'h-[42px]')}>
       <div
         className={cn(
-          "flex h-full min-w-0 flex-1 gap-1.5 pr-2 pl-[4px] type-small text-body-strong",
-          twoLines ? "items-start py-[3px]" : "items-center",
+          'flex h-full min-w-0 flex-1 gap-1.5 pr-2 pl-[4px] type-small text-body-strong',
+          twoLines ? 'items-start py-[3px]' : 'items-center',
         )}
       >
-        <span className="flex size-5 shrink-0 items-center justify-center text-muted-ink" title={tooltip}>
+        <span
+          className="flex size-5 shrink-0 items-center justify-center text-muted-ink"
+          title={tooltip}
+        >
           <Icon size={12} />
         </span>
         {renaming ? (
@@ -790,15 +937,15 @@ function PlaceHeader({
             value={draft}
             // oxlint-disable-next-line jsx-a11y/no-autofocus -- renaming starts from an explicit action, so the field should take focus.
             autoFocus
-            onFocus={(e) => {
+            onFocus={e => {
               setDraft(name);
               e.currentTarget.select();
             }}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={e => setDraft(e.target.value)}
             onBlur={() => onRename?.(draft.trim() || null)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") e.currentTarget.blur();
-              if (e.key === "Escape") onRename?.(null);
+            onKeyDown={e => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+              if (e.key === 'Escape') onRename?.(null);
             }}
           />
         ) : (
@@ -814,7 +961,10 @@ function PlaceHeader({
                   {name}
                 </button>
               ) : (
-                <span className="min-w-0 shrink truncate font-medium" title={tooltip}>
+                <span
+                  className="min-w-0 shrink truncate font-medium"
+                  title={tooltip}
+                >
                   {name}
                 </span>
               )}
@@ -824,7 +974,11 @@ function PlaceHeader({
               ) : (
                 status && <Badges status={status} base={base} merged={merged} />
               )}
-              <ConflictBadge status={status} label={name} onConflicts={onConflicts} />
+              <ConflictBadge
+                status={status}
+                label={name}
+                onConflicts={onConflicts}
+              />
             </div>
             {branch}
           </div>
@@ -834,15 +988,28 @@ function PlaceHeader({
         <SidebarRowActions header>
           <DropdownMenu>
             <DropdownMenuTrigger
-              render={<SidebarAction title={`${name} actions`} aria-label={`Actions for ${name}`} />}
+              render={
+                <SidebarAction
+                  title={`${name} actions`}
+                  aria-label={`Actions for ${name}`}
+                />
+              }
             >
               <MoreIcon size={14} />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" sideOffset={6} className="min-w-56">
+            <DropdownMenuContent
+              align="end"
+              sideOffset={6}
+              className="min-w-56"
+            >
               {menu}
             </DropdownMenuContent>
           </DropdownMenu>
-          <SidebarAction onClick={onNewThread} title={`New thread in ${name}`} aria-label={`New thread in ${name}`}>
+          <SidebarAction
+            onClick={onNewThread}
+            title={`New thread in ${name}`}
+            aria-label={`New thread in ${name}`}
+          >
             <ComposeIcon size={14} />
           </SidebarAction>
         </SidebarRowActions>
@@ -887,13 +1054,13 @@ function BranchPicker({
   };
   // Local's own branch first: it's where you are, and the one row with nothing to do.
   const ordered = branches && [
-    ...branches.filter((b) => b.name === current),
-    ...branches.filter((b) => b.name !== current),
+    ...branches.filter(b => b.name === current),
+    ...branches.filter(b => b.name !== current),
   ];
   return (
     <Popover
       open={open}
-      onOpenChange={(next) => {
+      onOpenChange={next => {
         setOpen(next);
         if (!next) return;
         setBranches(null);
@@ -908,11 +1075,11 @@ function BranchPicker({
         title="Branches"
         className={cn(
           BRANCH_LINE,
-          "-ml-1 cursor-pointer rounded-(--radius-xs) px-1 text-muted-ink hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink",
+          '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 text-muted-ink hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
         )}
       >
         <GitBranchIcon size={10} className="shrink-0" />
-        <span className="truncate">{current ?? "detached HEAD"}</span>
+        <span className="truncate">{current ?? 'detached HEAD'}</span>
         <ChevronDownIcon size={10} className="shrink-0" />
       </PopoverTrigger>
       <PopoverContent
@@ -925,7 +1092,8 @@ function BranchPicker({
           <span className="min-w-0 truncate">
             {current ? (
               <>
-                Local is on <span className="font-medium text-ink">{current}</span>
+                Local is on{' '}
+                <span className="font-medium text-ink">{current}</span>
               </>
             ) : (
               "Local isn't on a branch"
@@ -935,7 +1103,7 @@ function BranchPicker({
           {dirty > 0 && (
             <span
               className="flex shrink-0 items-center gap-0.5"
-              title={`${dirty} uncommitted ${dirty === 1 ? "file comes" : "files come"} along when Local switches`}
+              title={`${dirty} uncommitted ${dirty === 1 ? 'file comes' : 'files come'} along when Local switches`}
             >
               <FileDiffIcon size={11} className="text-accent-1" />
               {dirty} uncommitted
@@ -950,8 +1118,12 @@ function BranchPicker({
               Loading branches
             </p>
           )}
-          {ordered?.length === 0 && <p className="px-2 py-1.5 type-caption text-muted-soft">No branches</p>}
-          {ordered?.map((b) => (
+          {ordered?.length === 0 && (
+            <p className="px-2 py-1.5 type-caption text-muted-soft">
+              No branches
+            </p>
+          )}
+          {ordered?.map(b => (
             <BranchRow
               key={b.name}
               branch={b}
@@ -991,34 +1163,54 @@ function BranchRow({
   onGoTo: () => void;
 }) {
   const button =
-    "cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface px-1.5 type-caption leading-5 text-body-strong outline-hidden hover:border-hairline-strong hover:text-ink focus-visible:border-hairline-strong focus-visible:text-ink";
+    'cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface px-1.5 type-caption leading-5 text-body-strong outline-hidden hover:border-hairline-strong hover:text-ink focus-visible:border-hairline-strong focus-visible:text-ink';
   const Icon = b.heldBy ? GitForkIcon : GitBranchIcon;
   // Git checks a branch out in one place at a time, so Local's own branch can't get a worktree and has no actions.
   const actions = !current;
   return (
     <div className="group/branch relative flex h-8 items-center gap-2 rounded-(--radius-xs) px-2 type-small text-ink hover:bg-surface-card has-focus-visible:bg-surface-card">
       <Icon size={13} className="shrink-0 text-muted-ink" />
-      <span className={cn("min-w-0 flex-1 truncate", current && "font-medium")} title={b.name}>
+      <span
+        className={cn('min-w-0 flex-1 truncate', current && 'font-medium')}
+        title={b.name}
+      >
         {b.name}
       </span>
       <span
         className={cn(
-          "max-w-28 shrink-0 truncate type-caption text-muted-soft",
-          actions && "group-hover/branch:invisible group-has-focus-visible/branch:invisible",
+          'max-w-28 shrink-0 truncate type-caption text-muted-soft',
+          actions &&
+            'group-hover/branch:invisible group-has-focus-visible/branch:invisible',
         )}
       >
-        {current ? "current" : b.heldBy ? `in ${b.heldBy}` : b.isDefault ? "default" : ""}
+        {current
+          ? 'current'
+          : b.heldBy
+            ? `in ${b.heldBy}`
+            : b.isDefault
+              ? 'default'
+              : ''}
       </span>
       {actions && (
         // Always in the tab order; shown over the label on hover or focus.
         <span className="absolute inset-y-0 right-1 flex items-center gap-1 bg-[linear-gradient(to_right,transparent,var(--color-surface-card)_12px)] pl-4 opacity-0 group-hover/branch:opacity-100 group-has-focus-visible/branch:opacity-100">
           {b.heldBy ? (
-            <button type="button" className={button} onClick={onGoTo} title={`Go to the ${b.heldBy} worktree`}>
+            <button
+              type="button"
+              className={button}
+              onClick={onGoTo}
+              title={`Go to the ${b.heldBy} worktree`}
+            >
               Go to worktree
             </button>
           ) : (
             <>
-              <button type="button" className={button} onClick={onSwitch} title={`Check out ${b.name} in Local`}>
+              <button
+                type="button"
+                className={button}
+                onClick={onSwitch}
+                title={`Check out ${b.name} in Local`}
+              >
                 Switch
               </button>
               <button
@@ -1065,11 +1257,22 @@ function RepairCard({
 }
 
 /** Uncommitted files, or a check once all its work is in its base. */
-function Badges({ status, base, merged }: { status: BranchStatus; base: string | null; merged: boolean }) {
+function Badges({
+  status,
+  base,
+  merged,
+}: {
+  status: BranchStatus;
+  base: string | null;
+  merged: boolean;
+}) {
   if (status.missing) return null;
   if (merged)
     return (
-      <SidebarMeta title={`Merged into ${base ?? "its base branch"}`} className="flex items-center">
+      <SidebarMeta
+        title={`Merged into ${base ?? 'its base branch'}`}
+        className="flex items-center"
+      >
         <CheckIcon size={11} />
       </SidebarMeta>
     );
@@ -1077,7 +1280,7 @@ function Badges({ status, base, merged }: { status: BranchStatus; base: string |
     <span className="flex shrink-0 items-center gap-1.5">
       {status.dirty > 0 && (
         <SidebarMeta
-          title={`${status.dirty} ${status.dirty === 1 ? "file has" : "files have"} uncommitted changes`}
+          title={`${status.dirty} ${status.dirty === 1 ? 'file has' : 'files have'} uncommitted changes`}
           className="flex items-center gap-0.5"
         >
           <FileDiffIcon size={11} className="text-accent-1" />
@@ -1107,7 +1310,7 @@ function ThreadList({
   onOpenThread?: () => void;
   onMore: () => void;
 }) {
-  const pad = depth ? "pl-[30px]" : "pl-[11px]";
+  const pad = depth ? 'pl-[30px]' : 'pl-[11px]';
   // Newest first by creation, so a thread keeps its place when it gets new activity.
   const ordered = [...threads].sort((a, b) => b.createdAt - a.createdAt);
   return (
@@ -1117,16 +1320,18 @@ function ThreadList({
           <SidebarRow active>
             <span
               className={cn(
-                "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 pr-2 text-left type-small",
+                'flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 pr-2 text-left type-small',
                 pad,
               )}
             >
-              <SidebarLabel className="text-muted-ink italic">New thread</SidebarLabel>
+              <SidebarLabel className="text-muted-ink italic">
+                New thread
+              </SidebarLabel>
             </span>
           </SidebarRow>
         </li>
       )}
-      {ordered.slice(0, THREAD_LIMIT).map((thread) => (
+      {ordered.slice(0, THREAD_LIMIT).map(thread => (
         <ThreadRow
           key={thread.id}
           thread={thread}
@@ -1140,7 +1345,7 @@ function ThreadList({
           <button
             type="button"
             className={cn(
-              "flex h-6 w-full cursor-pointer items-center gap-1 rounded-(--radius-sm) pr-2 text-left type-caption text-muted-soft hover:bg-surface-card hover:text-ink",
+              'flex h-6 w-full cursor-pointer items-center gap-1 rounded-(--radius-sm) pr-2 text-left type-caption text-muted-soft hover:bg-surface-card hover:text-ink',
               pad,
             )}
             title="See all threads in project settings"
@@ -1157,10 +1362,12 @@ function ThreadList({
           <button
             type="button"
             className={cn(
-              "h-7 w-full cursor-pointer rounded-(--radius-sm) pr-2 text-left type-small text-muted-ink hover:bg-surface-card hover:text-ink",
+              'h-7 w-full cursor-pointer rounded-(--radius-sm) pr-2 text-left type-small text-muted-ink hover:bg-surface-card hover:text-ink',
               pad,
             )}
-            onClick={() => void window.rokura.newThread(project.id, worktreeId ?? undefined)}
+            onClick={() =>
+              void window.rokura.newThread(project.id, worktreeId ?? undefined)
+            }
           >
             Start a thread
           </button>
@@ -1185,24 +1392,29 @@ function NoticeCard({
   /** Agrees to what a blocked merge needs, e.g. committing first, and runs it again. */
   onFix?: () => void;
 }) {
-  const { result, error } = notice;
+  const {result, error} = notice;
   const blocked = result?.blocked ?? null;
   const conflicts = result?.conflicts ?? [];
   const warnings = result?.warnings ?? [];
   const warn = Boolean(error) || blocked !== null || warnings.length > 0;
-  const verb = notice.again?.verb ?? "merge";
+  const verb = notice.again?.verb ?? 'merge';
   const fixLabel = blocked
-    ? [blocked.commit && "commit", blocked.switchTo && `switch Local to ${blocked.switchTo}`, verb]
+    ? [
+        blocked.commit && 'commit',
+        blocked.switchTo && `switch Local to ${blocked.switchTo}`,
+        verb,
+      ]
         .filter(Boolean)
-        .join(", ")
+        .join(', ')
         .replace(new RegExp(`, ${verb}$`), ` and ${verb}`)
-        .replace(/^./, (c) => c.toUpperCase())
-    : "";
+        .replace(/^./, c => c.toUpperCase())
+    : '';
   const buttonClass =
-    "cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface/70 px-2.5 py-1 type-small text-ink transition-colors hover:bg-surface";
+    'cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface/70 px-2.5 py-1 type-small text-ink transition-colors hover:bg-surface';
   // Conflicts, a blocked action and warnings need a look, so those stay; anything else lingers a while, and holds still
   // while the pointer is on it.
-  const sticky = conflicts.length > 0 || blocked !== null || warnings.length > 0;
+  const sticky =
+    conflicts.length > 0 || blocked !== null || warnings.length > 0;
   const duration = error ? 14000 : 9000;
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
@@ -1230,12 +1442,18 @@ function NoticeCard({
     };
   }, [notice, sticky, duration, start]);
   // The first sentence is the headline; whatever follows it is detail.
-  const text = error ?? result?.message ?? "";
+  const text = error ?? result?.message ?? '';
   // A blocked merge reads "Can't merge yet: <reason>."; the part before the colon is the headline.
-  const colon = blocked ? text.indexOf(": ") : -1;
-  const cut = error ? -1 : colon > 0 ? colon : text.indexOf(". ");
-  const headline = colon > 0 ? `${text.slice(0, colon)}.` : cut > 0 ? text.slice(0, cut + 1) : text;
-  const detail = cut > 0 ? text.slice(cut + 2).replace(/^./, (c) => c.toUpperCase()) : "";
+  const colon = blocked ? text.indexOf(': ') : -1;
+  const cut = error ? -1 : colon > 0 ? colon : text.indexOf('. ');
+  const headline =
+    colon > 0
+      ? `${text.slice(0, colon)}.`
+      : cut > 0
+        ? text.slice(0, cut + 1)
+        : text;
+  const detail =
+    cut > 0 ? text.slice(cut + 2).replace(/^./, c => c.toUpperCase()) : '';
   return createPortal(
     <div
       role="status"
@@ -1246,22 +1464,26 @@ function NoticeCard({
       <div className="flex items-start gap-3 px-4 py-3.5">
         <span
           className={cn(
-            "mt-px flex size-5 shrink-0 items-center justify-center rounded-full text-surface",
-            warn ? "bg-muted-ink" : "bg-ink",
+            'mt-px flex size-5 shrink-0 items-center justify-center rounded-full text-surface',
+            warn ? 'bg-muted-ink' : 'bg-ink',
           )}
         >
           {warn ? <AlertIcon size={12} /> : <CheckIcon size={12} />}
         </span>
         <div className="min-w-0 flex-1 space-y-0.5">
           <p className="whitespace-normal font-medium text-ink">{headline}</p>
-          {detail && <p className="whitespace-normal text-muted-ink">{detail}</p>}
-          {warnings.map((w) => (
+          {detail && (
+            <p className="whitespace-normal text-muted-ink">{detail}</p>
+          )}
+          {warnings.map(w => (
             <p key={w} className="whitespace-normal text-muted-ink">
               {w}
             </p>
           ))}
           {conflicts.length > 0 && (
-            <p className="whitespace-normal text-muted-ink">Conflicts: {conflicts.join(", ")}</p>
+            <p className="whitespace-normal text-muted-ink">
+              Conflicts: {conflicts.join(', ')}
+            </p>
           )}
           {blocked && onFix && (
             <div className="pt-1.5">
@@ -1273,12 +1495,20 @@ function NoticeCard({
           {conflicts.length > 0 && (onResolve || onResolveManually) && (
             <div className="flex flex-wrap gap-1.5 pt-1.5">
               {onResolveManually && (
-                <button type="button" className={buttonClass} onClick={onResolveManually}>
+                <button
+                  type="button"
+                  className={buttonClass}
+                  onClick={onResolveManually}
+                >
                   Resolve manually
                 </button>
               )}
               {onResolve && (
-                <button type="button" className={buttonClass} onClick={onResolve}>
+                <button
+                  type="button"
+                  className={buttonClass}
+                  onClick={onResolve}
+                >
                   Ask the agent to resolve
                 </button>
               )}
@@ -1297,9 +1527,9 @@ function NoticeCard({
       {!sticky && (
         // Time left before it goes away; it stops while the pointer is on the card.
         <div
-          key={`${notice.result?.message ?? ""}${notice.error ?? ""}`}
+          key={`${notice.result?.message ?? ''}${notice.error ?? ''}`}
           className="absolute inset-x-0 bottom-0 h-px origin-left bg-ink/20 group-hover:[animation-play-state:paused]"
-          style={{ animation: `toast-countdown ${duration}ms linear forwards` }}
+          style={{animation: `toast-countdown ${duration}ms linear forwards`}}
         />
       )}
     </div>,

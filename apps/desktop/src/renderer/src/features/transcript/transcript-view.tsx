@@ -1,33 +1,51 @@
-import type { Attachment } from "@rokura/protocol";
-import { attachmentUrl } from "@shared/preview";
-import type { ModelPricing } from "@shared/types";
-import { CircleAlertIcon, CircleCheckIcon, GaugeIcon, SquareIcon } from "lucide-react";
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type {Attachment} from '@rokura/protocol';
+import {attachmentUrl} from '@shared/preview';
+import type {ModelPricing} from '@shared/types';
+import {
+  CircleAlertIcon,
+  CircleCheckIcon,
+  GaugeIcon,
+  SquareIcon,
+} from 'lucide-react';
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
-import { AttachmentChip } from "@/components/attachment-chip";
-import { CostTag } from "@/components/cost-tag";
-import { ChevronRightIcon, ForkIcon } from "@/components/icons";
-import { Markdown } from "@/components/markdown";
-import { Mascot } from "@/components/mascot";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ArtifactCard } from "@/features/artifacts";
-import { totalCost } from "@/lib/cost";
-import { parseReviewMessage } from "@/lib/review-message";
-import { cn } from "@/lib/utils";
+import {AttachmentChip} from '@/components/attachment-chip';
+import {CostTag} from '@/components/cost-tag';
+import {ChevronRightIcon, ForkIcon} from '@/components/icons';
+import {Markdown} from '@/components/markdown';
+import {Mascot} from '@/components/mascot';
+import {Alert, AlertDescription, AlertTitle} from '@/components/ui/alert';
+import {Button} from '@/components/ui/button';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {ArtifactCard} from '@/features/artifacts';
+import {totalCost} from '@/lib/cost';
+import {parseReviewMessage} from '@/lib/review-message';
+import {cn} from '@/lib/utils';
 
-import { ActivityGroup } from "./activity-group";
-import { AgentsCard } from "./agent-row";
-import { ApprovalCard } from "./approval-card";
-import { type CommitOutcome, CommitRequestCard, commitOutcomes } from "./commit-request";
-import { formatDuration, type Grouped, groupItems } from "./group-items";
-import { KeyErrorCard, type KeyFix, KeyFixContext } from "./key-error-card";
-import { ProposalCard } from "./proposal-card";
-import { QuestionCard } from "./question-card";
-import { ReviewMessageCard } from "./review-message";
-import { type Answer, awaitingUser, type Item } from "./transcript-reducer";
-import { UserMessageText } from "./user-message-text";
+import {ActivityGroup} from './activity-group';
+import {AgentsCard} from './agent-row';
+import {ApprovalCard} from './approval-card';
+import {
+  type CommitOutcome,
+  CommitRequestCard,
+  commitOutcomes,
+} from './commit-request';
+import {formatDuration, type Grouped, groupItems} from './group-items';
+import {KeyErrorCard, type KeyFix, KeyFixContext} from './key-error-card';
+import {ProposalCard} from './proposal-card';
+import {QuestionCard} from './question-card';
+import {ReviewMessageCard} from './review-message';
+import {type Answer, awaitingUser, type Item} from './transcript-reducer';
+import {UserMessageText} from './user-message-text';
 
 /** "12.3K" for a token count. */
 function kilo(n: number): string {
@@ -35,18 +53,21 @@ function kilo(n: number): string {
 }
 
 /** What a memory divider says: the agent's context is being, or was, replaced by observations. */
-function memoryLabel(item: Extract<Item, { kind: "memory" }>): { text: string; hint: string } {
+function memoryLabel(item: Extract<Item, {kind: 'memory'}>): {
+  text: string;
+  hint: string;
+} {
   const size =
     item.tokensAfter !== undefined
-      ? ` · ${item.tokensBefore ? `${kilo(item.tokensBefore)} → ` : ""}${kilo(item.tokensAfter)} tokens`
-      : "";
+      ? ` · ${item.tokensBefore ? `${kilo(item.tokensBefore)} → ` : ''}${kilo(item.tokensAfter)} tokens`
+      : '';
   switch (item.phase) {
-    case "observing":
+    case 'observing':
       return {
-        text: "Writing observations…",
-        hint: "A separate model is condensing this conversation into observations, in the background.",
+        text: 'Writing observations…',
+        hint: 'A separate model is condensing this conversation into observations, in the background.',
       };
-    case "resumed":
+    case 'resumed':
       if (item.limit) {
         return {
           text: `Continued from observations to fit the context window${size}`,
@@ -55,7 +76,7 @@ function memoryLabel(item: Extract<Item, { kind: "memory" }>): { text: string; h
       }
       return {
         text: `Continued from observations${size}`,
-        hint: "The prompt cache had expired, so the agent got observations of the earlier conversation instead of all of it. The full history is kept.",
+        hint: 'The prompt cache had expired, so the agent got observations of the earlier conversation instead of all of it. The full history is kept.',
       };
     default:
       return item.reflected
@@ -71,15 +92,21 @@ function memoryLabel(item: Extract<Item, { kind: "memory" }>): { text: string; h
 }
 
 /** A dotted divider marking where observational memory changed, or is changing, the agent's context. */
-function MemoryDivider({ item }: { item: Extract<Item, { kind: "memory" }> }) {
-  const { text, hint } = memoryLabel(item);
+function MemoryDivider({item}: {item: Extract<Item, {kind: 'memory'}>}) {
+  const {text, hint} = memoryLabel(item);
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <div className="flex items-center gap-3 py-1 type-caption text-muted-soft">
             <span className="h-px flex-1 border-hairline border-t border-dotted" />
-            <span className={item.phase === "observing" ? "animate-pulse" : undefined}>{text}</span>
+            <span
+              className={
+                item.phase === 'observing' ? 'animate-pulse' : undefined
+              }
+            >
+              {text}
+            </span>
             <span className="h-px flex-1 border-hairline border-t border-dotted" />
           </div>
         }
@@ -96,7 +123,10 @@ const ResumeContext = createContext<(() => void) | undefined>(undefined);
 const CondenseContext = createContext<(() => void) | undefined>(undefined);
 
 /** What became of each commit request, by its message's id, and whether the thread is still working on it. */
-const CommitsContext = createContext<{ outcomes: Map<string, CommitOutcome>; running: boolean }>({
+const CommitsContext = createContext<{
+  outcomes: Map<string, CommitOutcome>;
+  running: boolean;
+}>({
   outcomes: new Map(),
   running: false,
 });
@@ -141,30 +171,36 @@ export function TranscriptView({
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- start from the latest turns in each thread
   useEffect(() => setShown(TURNS_SHOWN), [threadId]);
   // Sending a message or opening another thread jumps to the end, even from up the transcript.
-  const lastUser = items.findLast((item) => item.kind === "user")?.id;
+  const lastUser = items.findLast(item => item.kind === 'user')?.id;
   const awaiting = awaitingUser(items);
   useEffect(() => {
     following.current = true;
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- re-follow on a new thread or a new message
   }, [threadId, lastUser]);
   useEffect(() => {
-    if (following.current) end.current?.scrollIntoView({ block: "end" });
+    if (following.current) end.current?.scrollIntoView({block: 'end'});
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- scroll whenever new items arrive
   }, [items]);
 
   // Each segment is one turn, ending at its fork point, so hovering anywhere in it reveals the fork button.
   const segments: {
     key: string;
-    items: Exclude<ReturnType<typeof groupItems>[number], { kind: "fork-point" }>[];
+    items: Exclude<
+      ReturnType<typeof groupItems>[number],
+      {kind: 'fork-point'}
+    >[];
     fork?: number;
     /** When the turn finished, if known. */
     at?: number;
   }[] = [];
   let current: (typeof segments)[number] | null = null;
   const grouped = useMemo(() => groupItems(items), [items]);
-  const commits = useMemo(() => ({ outcomes: commitOutcomes(items), running }), [items, running]);
+  const commits = useMemo(
+    () => ({outcomes: commitOutcomes(items), running}),
+    [items, running],
+  );
   for (const item of grouped) {
-    if (item.kind === "fork-point") {
+    if (item.kind === 'fork-point') {
       if (current) {
         current.fork = item.turns;
         current.at = item.at;
@@ -173,7 +209,7 @@ export function TranscriptView({
       continue;
     }
     if (!current) {
-      current = { key: item.id, items: [] };
+      current = {key: item.id, items: []};
       segments.push(current);
     }
     current.items.push(item);
@@ -184,7 +220,7 @@ export function TranscriptView({
     const el = top.current;
     if (!el || hidden === 0) return;
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) setShown((n) => n + TURNS_SHOWN);
+      if (entry?.isIntersecting) setShown(n => n + TURNS_SHOWN);
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -197,13 +233,24 @@ export function TranscriptView({
           <CommitsContext.Provider value={commits}>
             <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
               {hidden > 0 && <div ref={top} className="h-px" />}
-              {segments.slice(hidden).map((seg) => (
+              {segments.slice(hidden).map(seg => (
                 <div key={seg.key} className="group/turn flex flex-col gap-3">
-                  {seg.items.map((item) => (
-                    <GroupedItem key={item.id} item={item} pricing={pricing} onShowCost={showCost} onAnswer={answer} />
+                  {seg.items.map(item => (
+                    <GroupedItem
+                      key={item.id}
+                      item={item}
+                      pricing={pricing}
+                      onShowCost={showCost}
+                      onAnswer={answer}
+                    />
                   ))}
                   {seg.fork && (onFork || seg.at !== undefined) && (
-                    <TurnFooter at={seg.at} onFork={onFork ? () => onFork(seg.fork as number) : undefined} />
+                    <TurnFooter
+                      at={seg.at}
+                      onFork={
+                        onFork ? () => onFork(seg.fork as number) : undefined
+                      }
+                    />
                   )}
                 </div>
               ))}
@@ -212,7 +259,11 @@ export function TranscriptView({
                   {awaiting ? (
                     <>
                       <Mascot size={36} />
-                      <span>{awaiting === "answers" ? "Waiting for your answers" : "Waiting for your approval"}</span>
+                      <span>
+                        {awaiting === 'answers'
+                          ? 'Waiting for your answers'
+                          : 'Waiting for your approval'}
+                      </span>
                     </>
                   ) : (
                     <>
@@ -235,10 +286,15 @@ export function TranscriptView({
 const TURNS_SHOWN = 20;
 
 /** A stable function that calls the latest `fn`, or undefined when there is none. */
-function useLatest<A extends unknown[], R>(fn: ((...args: A) => R) | undefined): ((...args: A) => R) | undefined {
+function useLatest<A extends unknown[], R>(
+  fn: ((...args: A) => R) | undefined,
+): ((...args: A) => R) | undefined {
   const ref = useRef(fn);
   ref.current = fn;
-  const stable = useCallback((...args: A) => (ref.current as (...args: A) => R)(...args), []);
+  const stable = useCallback(
+    (...args: A) => (ref.current as (...args: A) => R)(...args),
+    [],
+  );
   return fn ? stable : undefined;
 }
 
@@ -248,17 +304,31 @@ function useLatest<A extends unknown[], R>(fn: ((...args: A) => R) | undefined):
  */
 function sameGrouped(a: unknown, b: unknown): boolean {
   if (a === b) return true;
-  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => sameGrouped(x, b[i]));
-  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
-  const kind = (a as { kind?: unknown }).kind;
-  if (!GROUP_KINDS.has(kind as string) || kind !== (b as { kind?: unknown }).kind) return false;
+  if (Array.isArray(a) && Array.isArray(b))
+    return a.length === b.length && a.every((x, i) => sameGrouped(x, b[i]));
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const kind = (a as {kind?: unknown}).kind;
+  if (!GROUP_KINDS.has(kind as string) || kind !== (b as {kind?: unknown}).kind)
+    return false;
   const ka = Object.keys(a);
   return (
     ka.length === Object.keys(b).length &&
-    ka.every((k) => sameGrouped((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+    ka.every(k =>
+      sameGrouped(
+        (a as Record<string, unknown>)[k],
+        (b as Record<string, unknown>)[k],
+      ),
+    )
   );
 }
-const GROUP_KINDS = new Set(["worked", "activity", "agents", "proposal", "question", "preview"]);
+const GROUP_KINDS = new Set([
+  'worked',
+  'activity',
+  'agents',
+  'proposal',
+  'question',
+  'preview',
+]);
 
 /** How close to the bottom, in pixels, still counts as reading the latest. */
 const FOLLOW_SLACK = 32;
@@ -271,33 +341,36 @@ function useFollowEnd(end: React.RefObject<HTMLElement | null>) {
   const following = useRef(true);
   useEffect(() => {
     let el = end.current?.parentElement ?? null;
-    while (el && !/auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) el = el.parentElement;
+    while (el && !/auto|scroll|overlay/.test(getComputedStyle(el).overflowY))
+      el = el.parentElement;
     const scroller = el ?? document.scrollingElement;
     if (!scroller) return;
     const target: HTMLElement | Window = el ?? window;
     const onScroll = () => {
-      following.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= FOLLOW_SLACK;
+      following.current =
+        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <=
+        FOLLOW_SLACK;
     };
     // A wheel up lets go at once, before an item arriving in the same frame can pull the reader back down.
     const onWheel = (e: WheelEvent) => {
       if (e.deltaY < 0) following.current = false;
     };
-    target.addEventListener("scroll", onScroll, { passive: true });
-    target.addEventListener("wheel", onWheel as EventListener, { passive: true });
+    target.addEventListener('scroll', onScroll, {passive: true});
+    target.addEventListener('wheel', onWheel as EventListener, {passive: true});
     return () => {
-      target.removeEventListener("scroll", onScroll);
-      target.removeEventListener("wheel", onWheel as EventListener);
+      target.removeEventListener('scroll', onScroll);
+      target.removeEventListener('wheel', onWheel as EventListener);
     };
   }, [end]);
   return following;
 }
 
-type GroupedItemProps = {
+interface GroupedItemProps {
   item: Grouped;
   pricing: ModelPricing | null;
   onShowCost?: (turnsAfter: number) => void;
   onAnswer: Answer;
-};
+}
 
 const GroupedItem = memo(
   GroupedItemBody,
@@ -308,19 +381,31 @@ const GroupedItem = memo(
     sameGrouped(a.item, b.item),
 );
 
-function GroupedItemBody({ item, pricing, onShowCost, onAnswer }: GroupedItemProps) {
+function GroupedItemBody({
+  item,
+  pricing,
+  onShowCost,
+  onAnswer,
+}: GroupedItemProps) {
   const commits = useContext(CommitsContext);
   switch (item.kind) {
-    case "worked":
-      return <WorkedGroup item={item} pricing={pricing} onShowCost={onShowCost} onAnswer={onAnswer} />;
-    case "activity":
+    case 'worked':
+      return (
+        <WorkedGroup
+          item={item}
+          pricing={pricing}
+          onShowCost={onShowCost}
+          onAnswer={onAnswer}
+        />
+      );
+    case 'activity':
       return <ActivityGroup items={item.items} />;
-    case "agents":
+    case 'agents':
       return <AgentsCard calls={item.calls} pricing={pricing} />;
-    case "user": {
-      if (item.intent?.kind === "resume") {
+    case 'user': {
+      if (item.intent?.kind === 'resume') {
         // After an interruption the card above already says it continued.
-        if (item.intent.after !== "context-full") return null;
+        if (item.intent.after !== 'context-full') return null;
         return (
           <div className="flex items-center gap-1.5 self-end px-1.5 py-[3px] type-small text-muted-soft">
             Continued where it stopped
@@ -328,13 +413,17 @@ function GroupedItemBody({ item, pricing, onShowCost, onAnswer }: GroupedItemPro
         );
       }
       const review = parseReviewMessage(item.text);
-      const commit = item.intent?.kind === "commit" ? item.intent : null;
+      const commit = item.intent?.kind === 'commit' ? item.intent : null;
       return (
         <div className="my-2 flex max-w-[80%] flex-col items-end gap-2 self-end">
           {item.attachments.length > 0 && (
             <div className="flex flex-wrap justify-end gap-2">
-              {item.attachments.map((a) => (
-                <SentAttachment key={a.id} threadId={item.threadId} attachment={a} />
+              {item.attachments.map(a => (
+                <SentAttachment
+                  key={a.id}
+                  threadId={item.threadId}
+                  attachment={a}
+                />
               ))}
             </div>
           )}
@@ -350,32 +439,52 @@ function GroupedItemBody({ item, pricing, onShowCost, onAnswer }: GroupedItemPro
           ) : (
             item.text && <UserMessageText text={item.text} />
           )}
-          {item.steered && <span className="px-1.5 type-caption text-muted-soft">Steered while working</span>}
+          {item.steered && (
+            <span className="px-1.5 type-caption text-muted-soft">
+              Steered while working
+            </span>
+          )}
         </div>
       );
     }
-    case "assistant":
+    case 'assistant':
       return (
         <div className="text-[14.5px] leading-[1.65] wrap-break-word text-body-strong">
           <Markdown text={item.text} />
         </div>
       );
-    case "approval":
+    case 'approval':
       return <ApprovalCard item={item} onAnswer={onAnswer} />;
-    case "proposal":
-      return <ProposalCard item={item.approval} call={item.call} onAnswer={onAnswer} />;
-    case "question":
+    case 'proposal':
+      return (
+        <ProposalCard
+          item={item.approval}
+          call={item.call}
+          onAnswer={onAnswer}
+        />
+      );
+    case 'question':
       return <QuestionCard item={item.approval} onAnswer={onAnswer} />;
-    case "preview":
+    case 'preview':
       return <ArtifactCard callId={item.call.id} />;
-    case "memory":
+    case 'memory':
       return <MemoryDivider item={item} />;
-    case "notice":
-      if (item.resumable || item.resumed) return <ResumeNotice resumed={!!item.resumed} />;
+    case 'notice':
+      if (item.resumable || item.resumed)
+        return <ResumeNotice resumed={!!item.resumed} />;
       if (item.authFailed)
-        return <KeyErrorCard text={item.text} offer={item.authFailed.offer} resolved={item.authFailed.resolved} />;
-      if (item.contextFull) return <ContextFullNotice text={item.text} offer={item.contextFull.offer} />;
-      if (item.tone === "info") {
+        return (
+          <KeyErrorCard
+            text={item.text}
+            offer={item.authFailed.offer}
+            resolved={item.authFailed.resolved}
+          />
+        );
+      if (item.contextFull)
+        return (
+          <ContextFullNotice text={item.text} offer={item.contextFull.offer} />
+        );
+      if (item.tone === 'info') {
         const row = (
           <div className="flex w-fit items-center gap-1.5 px-1.5 py-[3px] type-small text-muted-soft">
             <span className="flex size-3 shrink-0 items-center justify-center">
@@ -384,7 +493,7 @@ function GroupedItemBody({ item, pricing, onShowCost, onAnswer }: GroupedItemPro
             {item.text}
           </div>
         );
-        if (item.text !== "Stopped.") return row;
+        if (item.text !== 'Stopped.') return row;
         return (
           <Tooltip>
             <TooltipTrigger render={row} />
@@ -393,8 +502,8 @@ function GroupedItemBody({ item, pricing, onShowCost, onAnswer }: GroupedItemPro
         );
       }
       return (
-        <Alert variant={item.tone === "error" ? "destructive" : "default"}>
-          {item.tone === "error" && <CircleAlertIcon />}
+        <Alert variant={item.tone === 'error' ? 'destructive' : 'default'}>
+          {item.tone === 'error' && <CircleAlertIcon />}
           <AlertDescription>{item.text}</AlertDescription>
         </Alert>
       );
@@ -409,16 +518,19 @@ function WorkedGroup({
   onShowCost,
   onAnswer,
 }: {
-  item: Extract<Grouped, { kind: "worked" }>;
+  item: Extract<Grouped, {kind: 'worked'}>;
   pricing: ModelPricing | null;
   onShowCost?: (turnsAfter: number) => void;
   onAnswer: Answer;
 }) {
-  const cost = pricing && item.steps.length > 0 ? totalCost(item.steps, pricing) : null;
+  const cost =
+    pricing && item.steps.length > 0 ? totalCost(item.steps, pricing) : null;
   return (
     <details className="group/worked border-b border-hairline pb-2">
       <summary className="flex cursor-pointer list-none items-center gap-1.5 px-1.5 py-[3px] type-small text-muted-soft transition-[color] duration-(--duration-fast) ease-(--ease-out) hover:text-ink [&::-webkit-details-marker]:hidden">
-        {item.durationMs === undefined ? "Worked" : `Worked for ${formatDuration(item.durationMs)}`}
+        {item.durationMs === undefined
+          ? 'Worked'
+          : `Worked for ${formatDuration(item.durationMs)}`}
         <ChevronRightIcon
           size={12}
           className="shrink-0 transition-transform duration-(--duration-fast) ease-(--ease-out) group-open/worked:rotate-90"
@@ -434,8 +546,14 @@ function WorkedGroup({
         )}
       </summary>
       <div className="mt-2 flex flex-col gap-3">
-        {item.items.map((child) => (
-          <GroupedItem key={child.id} item={child} pricing={pricing} onShowCost={onShowCost} onAnswer={onAnswer} />
+        {item.items.map(child => (
+          <GroupedItem
+            key={child.id}
+            item={child}
+            pricing={pricing}
+            onShowCost={onShowCost}
+            onAnswer={onAnswer}
+          />
         ))}
       </div>
     </details>
@@ -447,12 +565,12 @@ function WorkedGroup({
  * saying what was kept, with the one action, Continue, beside it as the primary button. Once continued, it turns into
  * the resolved state, like a verified key: check icon, green pill, and no button.
  */
-function ResumeNotice({ resumed }: { resumed: boolean }) {
+function ResumeNotice({resumed}: {resumed: boolean}) {
   const context = useContext(ResumeContext);
   const onResume = resumed ? undefined : context;
   return (
     <div
-      role={resumed ? "status" : "alert"}
+      role={resumed ? 'status' : 'alert'}
       className="max-w-[480px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card"
     >
       <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
@@ -461,21 +579,25 @@ function ResumeNotice({ resumed }: { resumed: boolean }) {
         ) : (
           <CircleAlertIcon size={14} className="shrink-0 text-muted-ink" />
         )}
-        <span className="min-w-0 type-small font-medium text-ink">{resumed ? "Turn resumed" : "Turn interrupted"}</span>
+        <span className="min-w-0 type-small font-medium text-ink">
+          {resumed ? 'Turn resumed' : 'Turn interrupted'}
+        </span>
         <span
           className={cn(
-            "ml-auto inline-flex h-5 shrink-0 items-center rounded-full px-2 type-caption",
-            resumed ? "bg-[#a7e3b9] text-[#14532d]" : "bg-[#f9a8b4] text-[#7f1d2d]",
+            'ml-auto inline-flex h-5 shrink-0 items-center rounded-full px-2 type-caption',
+            resumed
+              ? 'bg-[#a7e3b9] text-[#14532d]'
+              : 'bg-[#f9a8b4] text-[#7f1d2d]',
           )}
         >
-          {resumed ? "Continued" : "Error"}
+          {resumed ? 'Continued' : 'Error'}
         </span>
       </div>
       <div className="mx-2 mb-2 flex items-center gap-3 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
         <p className="min-w-0 flex-1 type-small text-pretty text-muted-ink">
           {resumed
-            ? "Roku closed mid-turn. The agent continued from the last finished step."
-            : `Roku closed mid-turn. Work up to the last finished step is saved${onResume ? ", and Continue picks up from there." : "."}`}
+            ? 'Roku closed mid-turn. The agent continued from the last finished step.'
+            : `Roku closed mid-turn. Work up to the last finished step is saved${onResume ? ', and Continue picks up from there.' : '.'}`}
         </p>
         {onResume && (
           <Button size="sm" onClick={onResume} className="shrink-0">
@@ -488,7 +610,7 @@ function ResumeNotice({ resumed }: { resumed: boolean }) {
 }
 
 /** The turn stopped short of the context window: why, and how to go on. */
-function ContextFullNotice({ text, offer }: { text: string; offer: boolean }) {
+function ContextFullNotice({text, offer}: {text: string; offer: boolean}) {
   const onCondense = useContext(CondenseContext);
   const canContinue = offer && onCondense;
   return (
@@ -499,7 +621,7 @@ function ContextFullNotice({ text, offer }: { text: string; offer: boolean }) {
         <span>
           {text}
           {canContinue &&
-            " The earlier conversation can be condensed into observations, and the agent continues from those. The full history is kept."}
+            ' The earlier conversation can be condensed into observations, and the agent continues from those. The full history is kept.'}
         </span>
         {canContinue && (
           <div className="flex">
@@ -517,17 +639,20 @@ function ContextFullNotice({ text, offer }: { text: string; offer: boolean }) {
  * Sits under a finished reply: the fork button and when the turn finished. Hidden until the turn is hovered, so it
  * doesn't compete with the conversation.
  */
-function TurnFooter({ at, onFork }: { at?: number; onFork?: () => void }) {
+function TurnFooter({at, onFork}: {at?: number; onFork?: () => void}) {
   return (
     <div className="-mt-1 flex items-center gap-1">
       {onFork && <ForkButton onClick={onFork} />}
       {at !== undefined && (
         <time
           dateTime={new Date(at).toISOString()}
-          title={new Date(at).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" })}
+          title={new Date(at).toLocaleString(undefined, {
+            dateStyle: 'full',
+            timeStyle: 'short',
+          })}
           className={cn(
-            "type-small text-muted-soft opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100",
-            !onFork && "py-1",
+            'type-small text-muted-soft opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100',
+            !onFork && 'py-1',
           )}
         >
           {finishedAt(at)}
@@ -540,15 +665,18 @@ function TurnFooter({ at, onFork }: { at?: number; onFork?: () => void }) {
 /** "just now", "5 minutes ago" or "3 hours ago" within the last day; otherwise a plain date and time. */
 function finishedAt(ms: number): string {
   const minutes = Math.floor((Date.now() - ms) / 60_000);
-  if (minutes < 1) return "just now";
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-  if (minutes < 60) return rtf.format(-minutes, "minute");
-  if (minutes < 24 * 60) return rtf.format(-Math.floor(minutes / 60), "hour");
-  return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  if (minutes < 1) return 'just now';
+  const rtf = new Intl.RelativeTimeFormat(undefined, {numeric: 'auto'});
+  if (minutes < 60) return rtf.format(-minutes, 'minute');
+  if (minutes < 24 * 60) return rtf.format(-Math.floor(minutes / 60), 'hour');
+  return new Date(ms).toLocaleString(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
 }
 
 /** Faint until hovered, so it doesn't compete with the conversation. */
-function ForkButton({ onClick }: { onClick: () => void }) {
+function ForkButton({onClick}: {onClick: () => void}) {
   return (
     <div className="flex">
       <Tooltip>
@@ -569,10 +697,18 @@ function ForkButton({ onClick }: { onClick: () => void }) {
 /** Thumbnails already loaded, by thread and attachment, so revisiting a thread shows them at once. */
 const previewCache = new Map<string, string | null>();
 
-function SentAttachment({ threadId, attachment }: { threadId: string; attachment: Attachment }) {
+function SentAttachment({
+  threadId,
+  attachment,
+}: {
+  threadId: string;
+  attachment: Attachment;
+}) {
   const key = `${threadId}/${attachment.id}`;
-  const isImage = attachment.mediaType.startsWith("image/");
-  const [preview, setPreview] = useState<string | null | undefined>(() => previewCache.get(key));
+  const isImage = attachment.mediaType.startsWith('image/');
+  const [preview, setPreview] = useState<string | null | undefined>(() =>
+    previewCache.get(key),
+  );
   useEffect(() => {
     if (!isImage) return;
     if (previewCache.has(key)) {
@@ -582,7 +718,7 @@ function SentAttachment({ threadId, attachment }: { threadId: string; attachment
     let live = true;
     window.rokura
       .attachmentPreview(threadId, attachment.id)
-      .then((url) => {
+      .then(url => {
         previewCache.set(key, url);
         if (live) setPreview(url);
       })
@@ -591,15 +727,24 @@ function SentAttachment({ threadId, attachment }: { threadId: string; attachment
       live = false;
     };
   }, [key, isImage, threadId, attachment.id]);
-  const full = useCallback(() => window.rokura.attachmentImage(threadId, attachment.id), [threadId, attachment.id]);
-  const isPage = attachment.mediaType === "text/html" && /\.html?$/i.test(attachment.id);
+  const full = useCallback(
+    () => window.rokura.attachmentImage(threadId, attachment.id),
+    [threadId, attachment.id],
+  );
+  const isPage =
+    attachment.mediaType === 'text/html' && /\.html?$/i.test(attachment.id);
   const openExternal = useCallback(
-    () => void window.rokura.openAttachment(threadId, attachment.id).catch(() => {}),
+    () =>
+      void window.rokura
+        .openAttachment(threadId, attachment.id)
+        .catch(() => {}),
     [threadId, attachment.id],
   );
   // Hold a thumbnail-sized slot while the preview loads, rather than flashing the wider file-name chip.
   if (isImage && preview === undefined) {
-    return <div className="size-12 shrink-0 rounded-lg border border-hairline bg-surface-soft" />;
+    return (
+      <div className="size-12 shrink-0 rounded-lg border border-hairline bg-surface-soft" />
+    );
   }
   return (
     <AttachmentChip
@@ -607,7 +752,9 @@ function SentAttachment({ threadId, attachment }: { threadId: string; attachment
       preview={preview ?? null}
       full={full}
       page={isPage ? attachmentUrl(threadId, attachment.id) : undefined}
-      onOpenExternal={attachment.mediaType.startsWith("image/") ? undefined : openExternal}
+      onOpenExternal={
+        attachment.mediaType.startsWith('image/') ? undefined : openExternal
+      }
     />
   );
 }
