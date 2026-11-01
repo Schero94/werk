@@ -34,7 +34,9 @@ import type {WorkspaceStore} from './stores/workspace-store';
 import {Tabs} from './tabs';
 import {Terminals} from './terminals';
 import {ThreadRegistry} from './thread-registry';
+import {localThreadRepos} from './thread-repos';
 import {ThreadSnapshots} from './thread-snapshots';
+import type {LiveRepo} from './turn-history';
 
 /** Everything IPC handlers work with: the stores, live threads, and the views pushed to the renderer. */
 export class AppContext {
@@ -49,7 +51,7 @@ export class AppContext {
   readonly terminals: Terminals;
   /** The tabs beside threads, per checkout. */
   readonly tabs: Tabs;
-  /** Each worktree thread's files, saved to a git ref after its turns. */
+  /** Each thread's files, saved to a git ref after its turns, and each turn's changes. */
   readonly snapshots: ThreadSnapshots;
   /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */
   readonly settingsHost: SettingsHost = {
@@ -84,7 +86,9 @@ export class AppContext {
       onChange: () => push('mcpChanged', null),
     });
 
-    this.snapshots = new ThreadSnapshots(store, settings);
+    this.snapshots = new ThreadSnapshots(store, settings, threadId =>
+      this.threadRepos(threadId),
+    );
 
     this.threads = new ThreadRegistry({
       settings,
@@ -181,6 +185,11 @@ export class AppContext {
       cancel: threadId => this.threads.session(threadId).cancel(),
       onChanged: (threadId, queued) => push('queueChanged', {threadId, queued}),
     });
+  }
+
+  /** The repositories a thread works in, wherever it runs. */
+  threadRepos(threadId: string): Promise<LiveRepo[]> {
+    return localThreadRepos(this.store, threadId);
   }
 
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */

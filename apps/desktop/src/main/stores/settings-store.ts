@@ -72,6 +72,10 @@ interface StoredSettings {
   observerModelId?: string | null;
   /** Push thread snapshots to origin; off when absent. */
   pushSnapshots?: boolean;
+  /** MB of per-turn changes kept per thread; 50 when absent. */
+  turnHistoryMB?: number;
+  /** Daytona's API key and the git token its sandboxes use, encrypted like API keys. */
+  daytona?: {apiKey?: string; apiUrl?: string; gitToken?: string};
   /** Values for `${NAME}` in MCP server configs, encrypted like API keys. */
   mcpSecrets?: Record<string, string>;
   /** OAuth registrations and tokens for MCP servers, by server URL, encrypted like API keys. */
@@ -190,11 +194,31 @@ export class SettingsStore {
     return this.model(this.data.subagentModelId);
   }
 
-  /** The model the user picked for observational memory, if it's still enabled. */
   get pushSnapshots(): boolean {
     return this.data.pushSnapshots ?? false;
   }
 
+  get turnHistoryBytes(): number {
+    return (this.data.turnHistoryMB ?? 50) * 1024 * 1024;
+  }
+
+  /** Daytona's connection, decrypted, or undefined when no API key is saved. */
+  get daytona():
+    | {apiKey: string; apiUrl?: string; gitToken?: string}
+    | undefined {
+    const d = this.data.daytona;
+    const apiKey = this.decrypt(d?.apiKey);
+    if (!apiKey) return undefined;
+    const gitToken = this.decrypt(d?.gitToken);
+
+    return {
+      apiKey,
+      ...(d?.apiUrl && {apiUrl: d.apiUrl}),
+      ...(gitToken && {gitToken}),
+    };
+  }
+
+  /** The model the user picked for observational memory, if it's still enabled. */
   get observerModel(): ModelConfig | undefined {
     return this.model(this.data.observerModelId);
   }
@@ -261,6 +285,32 @@ export class SettingsStore {
     if (u.network !== undefined) this.data.network = u.network;
     if (u.pushSnapshots !== undefined)
       this.data.pushSnapshots = u.pushSnapshots;
+    if (u.turnHistoryMB !== undefined)
+      this.data.turnHistoryMB = u.turnHistoryMB;
+
+    if (
+      u.daytonaApiKey !== undefined ||
+      u.daytonaApiUrl !== undefined ||
+      u.gitToken !== undefined
+    ) {
+      const d = {...this.data.daytona};
+
+      const set = (field: 'apiKey' | 'gitToken', v: string | null) => {
+        if (v?.trim()) d[field] = this.encrypt(v.trim());
+        else delete d[field];
+      };
+
+      if (u.daytonaApiKey !== undefined) set('apiKey', u.daytonaApiKey);
+      if (u.gitToken !== undefined) set('gitToken', u.gitToken);
+
+      if (u.daytonaApiUrl !== undefined) {
+        if (u.daytonaApiUrl?.trim()) d.apiUrl = u.daytonaApiUrl.trim();
+        else delete d.apiUrl;
+      }
+
+      this.data.daytona = d;
+    }
+
     if (u.defaultModelId !== undefined && this.model(u.defaultModelId))
       this.data.defaultModelId = u.defaultModelId;
 
@@ -564,6 +614,12 @@ export class SettingsStore {
       subagentModelId: this.subagentModel?.id ?? null,
       observerModelId: this.observerModel?.id ?? null,
       pushSnapshots: this.pushSnapshots,
+      turnHistoryMB: this.data.turnHistoryMB ?? 50,
+      daytona: {
+        hasApiKey: Boolean(this.decrypt(this.data.daytona?.apiKey)),
+        apiUrl: this.data.daytona?.apiUrl ?? null,
+        hasGitToken: Boolean(this.decrypt(this.data.daytona?.gitToken)),
+      },
     };
   }
 

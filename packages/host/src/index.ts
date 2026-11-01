@@ -12,11 +12,25 @@ export {hostId} from './host-id.ts';
 export {KeyCipher} from './key-cipher.ts';
 export {adoptLoginShellPath} from './platform.ts';
 export {connectInMemory, type HostClient} from './memory-transport.ts';
+export {type GitHost, localGit} from './git-host.ts';
+export {
+  DEFAULT_MAX_DIFF_FILE_BYTES,
+  type NotCarried,
+  rebuildWorkspace,
+  type RebuildResult,
+  type TurnDiff,
+  turnDiff,
+  workingTree,
+} from './turns.ts';
 export {
   DEFAULT_MAX_SNAPSHOT_BYTES,
   dropSnapshot,
+  dropTurnSnapshots,
   fetchSnapshot,
+  hasSnapshot,
+  listTurnSnapshots,
   pushSnapshot,
+  turnRef,
   restoreSnapshot,
   SECRET_EXCLUDES,
   type SnapshotOptions,

@@ -26,6 +26,7 @@ import {
   worktreeProblem,
 } from '../sources';
 import {type JournalEntry, recoverThread} from '../thread-recovery';
+import {TurnHistory} from '../turn-history';
 import {appendLineDurable, readLines, writeFileAtomic} from './durable-file';
 import {fileVersion} from './file-version';
 import {fromPortable, mapWorktreePaths, toPortable} from './portable-paths';
@@ -487,15 +488,19 @@ export class WorkspaceStore {
 
     if (projectDir)
       rmSync(threadPreviewRoot(projectDir, id), {recursive: true, force: true});
-    // Its snapshots, kept in the worktree's repositories.
+    // Its snapshots, kept in the repositories it worked in: the worktree's, or the project's own for Local.
+    const project = meta ? this.project(meta.projectId) : undefined;
     const worktree = meta?.worktreeId
-      ? this.project(meta.projectId)?.worktrees?.find(
-          w => w.id === meta.worktreeId,
-        )
+      ? project?.worktrees?.find(w => w.id === meta.worktreeId)
       : undefined;
 
-    for (const repo of worktree?.repos ?? [])
-      void dropSnapshot(repo.path, id).catch(() => {});
+    const repoDirs = meta?.worktreeId
+      ? (worktree?.repos.map(r => r.path) ?? [])
+      : (project?.sources.map(s => s.path) ?? []);
+
+    for (const dir of repoDirs)
+      if (existsSync(dir)) void dropSnapshot(dir, id).catch(() => {});
+    this.turnHistory(id).remove();
     this.data.threads = this.data.threads.filter(t => t.id !== id);
     if (this.data.activeThreadId === id) this.data.activeThreadId = null;
     rmSync(this.threadFile(id), {force: true});
@@ -503,6 +508,11 @@ export class WorkspaceStore {
     rmSync(this.attachmentsDir(id), {recursive: true, force: true});
     rmSync(this.agentsDir(id), {recursive: true, force: true});
     this.save();
+  }
+
+  /** Each of the thread's turns' changes to its files, to rebuild them elsewhere. */
+  turnHistory(id: string): TurnHistory {
+    return new TurnHistory(join(this.threadsDir, `${id}.turns`), id);
   }
 
   /** Where a thread's attached files are copied. */

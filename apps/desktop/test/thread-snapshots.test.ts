@@ -13,6 +13,7 @@ const git = (dir: string, ...args: string[]) =>
 test('a worktree thread is snapshotted, owned by this host, and its snapshot dropped with it', async () => {
   const {WorkspaceStore} =
     await import('../src/main/stores/workspace-store.ts');
+
   const {SettingsStore} = await import('../src/main/stores/settings-store.ts');
   const {ThreadSnapshots} = await import('../src/main/thread-snapshots.ts');
   const {hostId} = await import('@rokura/host');
@@ -50,11 +51,14 @@ test('a worktree thread is snapshotted, owned by this host, and its snapshot dro
   assert.equal(thread.owner?.hostId, hostId(dataDir));
 
   writeFileSync(path.join(repo, 'a.txt'), 'two\n');
+  const {localThreadRepos} = await import('../src/main/thread-repos.ts');
   const snapshots = new ThreadSnapshots(
     store,
     new SettingsStore(testEnv(dataDir)),
+    id => localThreadRepos(store, id),
     () => {},
   );
+
   await snapshots.flush([thread.id]);
   const ref = `refs/rokura/${thread.id}`;
   assert.equal(git(repo, 'show', `${ref}:a.txt`), 'two');
@@ -62,4 +66,136 @@ test('a worktree thread is snapshotted, owned by this host, and its snapshot dro
   store.deleteThread(thread.id);
   await new Promise(r => setTimeout(r, 300));
   assert.throws(() => git(repo, 'rev-parse', '--verify', '-q', ref));
+  assert.equal(store.turnHistory(thread.id).exists(), false);
+});
+
+test('a Local thread records each turn, and its history rebuilds it in a fresh checkout after a wipe', async () => {
+  const {WorkspaceStore} =
+    await import('../src/main/stores/workspace-store.ts');
+
+  const {SettingsStore} = await import('../src/main/stores/settings-store.ts');
+  const {ThreadSnapshots} = await import('../src/main/thread-snapshots.ts');
+  const {localThreadRepos} = await import('../src/main/thread-repos.ts');
+  const {rebuildWorkspace} = await import('@rokura/host');
+
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-snap-data-'));
+  const repo = mkdtempSync(path.join(tmpdir(), 'rokura-snap-repo-'));
+  git(repo, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(repo, 'a.txt'), 'one\n');
+  git(repo, 'add', '.');
+  git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'i');
+  const base = git(repo, 'rev-parse', 'HEAD');
+
+  const store = new WorkspaceStore(null, dataDir);
+  const project = store.createProject({
+    name: 'p',
+    sources: [{kind: 'folder', path: repo}],
+  });
+
+  const thread = store.createThread(project.id, 'hi');
+  const snapshots = new ThreadSnapshots(
+    store,
+    new SettingsStore(testEnv(dataDir)),
+    id => localThreadRepos(store, id),
+    () => {},
+  );
+
+  writeFileSync(path.join(repo, 'a.txt'), 'two\n');
+  await snapshots.request(thread.id);
+  // Nothing changed: no new turn.
+  await snapshots.request(thread.id);
+  writeFileSync(path.join(repo, 'b.txt'), 'new\n');
+  await snapshots.request(thread.id);
+
+  const history = store.turnHistory(thread.id);
+  const index = history.read();
+  assert.deepEqual(
+    index.turns.map(t => t.turn),
+    [1, 2],
+  );
+
+  const [only] = index.repos;
+  assert.equal(only?.base, base);
+  assert.equal(only?.branch, 'main');
+
+  // git checkout -f && git clean -fd: the uncommitted work is gone from the checkout.
+  git(repo, 'checkout', '-f');
+  git(repo, 'clean', '-fdq');
+
+  const target = path.join(mkdtempSync(path.join(tmpdir(), 'rk-')), 'w');
+  const result = await rebuildWorkspace({
+    repoDir: repo,
+    target,
+    base: only!.base,
+    patches: history.patches().get(only!.key)!,
+    expectTree: index.turns.at(-1)!.repos[only!.key]!.tree,
+  });
+
+  assert.equal(result.verified, true);
+  assert.equal(git(target, 'show', ':a.txt').trim(), 'one');
+  assert.match(
+    git(target, 'status', '--porcelain'),
+    /M a\.txt[\s\S]*\?\? b\.txt/,
+  );
+});
+
+test('turn history over its cap squashes the oldest turns into one patch', async () => {
+  const {WorkspaceStore} =
+    await import('../src/main/stores/workspace-store.ts');
+
+  const {SettingsStore} = await import('../src/main/stores/settings-store.ts');
+  const {ThreadSnapshots} = await import('../src/main/thread-snapshots.ts');
+  const {localThreadRepos} = await import('../src/main/thread-repos.ts');
+  const {listTurnSnapshots, rebuildWorkspace} = await import('@rokura/host');
+
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-snap-data-'));
+  const repo = mkdtempSync(path.join(tmpdir(), 'rokura-snap-repo-'));
+  git(repo, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(repo, 'a.txt'), 'one\n');
+  git(repo, 'add', '.');
+  git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'i');
+
+  const store = new WorkspaceStore(null, dataDir);
+  const project = store.createProject({
+    name: 'p',
+    sources: [{kind: 'folder', path: repo}],
+  });
+
+  const thread = store.createThread(project.id, 'hi');
+  const settings = new SettingsStore(testEnv(dataDir));
+  const snapshots = new ThreadSnapshots(
+    store,
+    settings,
+    id => localThreadRepos(store, id),
+    () => {},
+  );
+
+  // A cap of a few KB: each turn adds a 2 KB file.
+  Object.defineProperty(settings, 'turnHistoryBytes', {value: 5000});
+
+  for (let i = 1; i <= 4; i++) {
+    writeFileSync(path.join(repo, `f${i}.txt`), `${i}`.repeat(2000));
+    await snapshots.request(thread.id);
+  }
+
+  const history = store.turnHistory(thread.id);
+  const index = history.read();
+  assert.ok(index.turns.length < 4);
+  assert.equal(index.turns[0]?.squashed, true);
+  assert.deepEqual(
+    (await listTurnSnapshots(repo, thread.id)).map(t => t.turn),
+    index.turns.map(t => t.turn),
+  );
+
+  const [only] = index.repos;
+  const target = path.join(mkdtempSync(path.join(tmpdir(), 'rk-')), 'w');
+  const result = await rebuildWorkspace({
+    repoDir: repo,
+    target,
+    base: only!.base,
+    patches: history.patches().get(only!.key)!,
+    expectTree: index.turns.at(-1)!.repos[only!.key]!.tree,
+  });
+
+  assert.equal(result.verified, true);
 });

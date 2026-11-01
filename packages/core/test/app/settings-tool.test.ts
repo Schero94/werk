@@ -161,6 +161,8 @@ function memoryHost() {
     subagentModelId: null,
     observerModelId: null,
     pushSnapshots: false,
+    turnHistoryMB: 50,
+    daytona: {hasApiKey: false, apiUrl: null, hasGitToken: false},
   };
 
   const keys = new Map<string, string>();
