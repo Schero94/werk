@@ -1,12 +1,21 @@
-import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
-import type { AgentRecord, AgentStore, SessionOptions } from "@rokura/core";
-import type { CoreEvent } from "@rokura/protocol";
-import { app } from "electron";
-import type { ProjectInput } from "../../shared/inputs";
-import type { Project } from "../../shared/types";
-import { threadPreviewRoot } from "../preview-files";
+import {randomUUID} from 'node:crypto';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from 'node:fs';
+import {basename, join} from 'node:path';
+
+import type {AgentRecord, AgentStore, SessionOptions} from '@rokura/core';
+import type {CoreEvent} from '@rokura/protocol';
+import {app} from 'electron';
+
+import type {ProjectInput} from '../../shared/inputs';
+import type {Project} from '../../shared/types';
+import {threadPreviewRoot} from '../preview-files';
 import {
   migrateLegacySources,
   normalizeSources,
@@ -15,14 +24,14 @@ import {
   sandboxMounts,
   toPublicSource,
   worktreeProblem,
-} from "../sources";
-import { type JournalEntry, recoverThread } from "../thread-recovery";
-import { appendLineDurable, readLines, writeFileAtomic } from "./durable-file";
-import { fileVersion } from "./file-version";
+} from '../sources';
+import {type JournalEntry, recoverThread} from '../thread-recovery';
+import {appendLineDurable, readLines, writeFileAtomic} from './durable-file';
+import {fileVersion} from './file-version';
 
-export type History = NonNullable<SessionOptions["history"]>;
+export type History = NonNullable<SessionOptions['history']>;
 
-export type StoredProject = Omit<Project, "sources" | "worktrees"> & {
+export type StoredProject = Omit<Project, 'sources' | 'worktrees'> & {
   sources: StoredSource[];
   /** Absent in projects saved before worktrees existed. */
   worktrees?: StoredWorktree[];
@@ -75,8 +84,8 @@ const LIVE_JOURNAL_MS = 30 * 60_000;
 
 /** Projects and thread metadata live in one file; each thread's conversation lives in its own. */
 export class WorkspaceStore {
-  private readonly file = join(app.getPath("userData"), "workspace.json");
-  private readonly threadsDir = join(app.getPath("userData"), "threads");
+  private readonly file = join(app.getPath('userData'), 'workspace.json');
+  private readonly threadsDir = join(app.getPath('userData'), 'threads');
   private data: StoredWorkspace = {
     version: VERSION,
     projects: [],
@@ -91,15 +100,20 @@ export class WorkspaceStore {
   constructor(legacyWorkspace: string | null) {
     if (existsSync(this.file)) {
       const parsed = this.read();
+
       if (parsed) {
-        this.data = { ...this.data, version: 1, ...parsed };
+        this.data = {...this.data, version: 1, ...parsed};
         if (this.data.version < VERSION) this.migrate();
       }
     } else if (legacyWorkspace) {
-      this.createProject({ name: basename(legacyWorkspace), sources: [{ kind: "folder", path: legacyWorkspace }] });
+      this.createProject({
+        name: basename(legacyWorkspace),
+        sources: [{kind: 'folder', path: legacyWorkspace}],
+      });
     }
+
     this.checkActive();
-    mkdirSync(this.threadsDir, { recursive: true });
+    mkdirSync(this.threadsDir, {recursive: true});
   }
 
   /**
@@ -110,8 +124,16 @@ export class WorkspaceStore {
     if (fileVersion(this.file) === this.version) return;
     const parsed = this.read();
     if (!parsed) return;
-    const { activeProjectId, activeThreadId, draftWorktreeId } = this.data;
-    this.data = { ...this.data, version: 1, ...parsed, activeProjectId, activeThreadId, draftWorktreeId };
+    const {activeProjectId, activeThreadId, draftWorktreeId} = this.data;
+    this.data = {
+      ...this.data,
+      version: 1,
+      ...parsed,
+      activeProjectId,
+      activeThreadId,
+      draftWorktreeId,
+    };
+
     if (this.data.version < VERSION) this.migrate();
     this.checkActive();
   }
@@ -138,36 +160,49 @@ export class WorkspaceStore {
   }
 
   project(id: string | null): StoredProject | undefined {
-    return this.data.projects.find((p) => p.id === id);
+    return this.data.projects.find(p => p.id === id);
   }
 
   thread(id: string | null): ThreadMeta | undefined {
-    return this.data.threads.find((t) => t.id === id);
+    return this.data.threads.find(t => t.id === id);
   }
 
   toPublicProject(p: StoredProject): Project {
     return {
       ...p,
       sources: p.sources.map(toPublicSource),
-      worktrees: (p.worktrees ?? []).map((w) => ({
+      worktrees: (p.worktrees ?? []).map(w => ({
         ...w,
-        name: w.name ?? w.repos[0]?.branch ?? "Worktree",
+        name: w.name ?? w.repos[0]?.branch ?? 'Worktree',
         problem: worktreeProblem(w, p.sources),
       })),
     };
   }
 
   /** The folders a thread, or a blank thread of the project, works in: the worktree's copies of git folders, if it has one. */
-  mounts(projectId: string, threadId: string | null): { name: string; path: string }[] {
+  mounts(
+    projectId: string,
+    threadId: string | null,
+  ): {name: string; path: string}[] {
     const project = this.project(projectId);
     if (!project) return [];
-    const worktreeId = threadId ? this.thread(threadId)?.worktreeId : this.draftWorktreeId;
-    const worktree = worktreeId ? project.worktrees?.find((w) => w.id === worktreeId) : undefined;
+    const worktreeId = threadId
+      ? this.thread(threadId)?.worktreeId
+      : this.draftWorktreeId;
+
+    const worktree = worktreeId
+      ? project.worktrees?.find(w => w.id === worktreeId)
+      : undefined;
+
     return sandboxMounts(project.sources, worktree);
   }
 
   /** Opens a project, and a thread in it or a blank one, which works in `worktreeId` (default: Local). */
-  setActive(projectId: string | null, threadId: string | null, worktreeId: string | null = null): void {
+  setActive(
+    projectId: string | null,
+    threadId: string | null,
+    worktreeId: string | null = null,
+  ): void {
     this.refresh();
     this.data.activeProjectId = projectId;
     this.data.activeThreadId = threadId;
@@ -179,15 +214,22 @@ export class WorkspaceStore {
   addWorktree(projectId: string, worktree: StoredWorktree): void {
     this.refresh();
     const project = this.project(projectId);
-    if (!project) throw new Error("Project not found");
+    if (!project) throw new Error('Project not found');
     project.worktrees = [...(project.worktrees ?? []), worktree];
     this.save();
   }
 
   /** Saves which branches a worktree's repositories now hold, e.g. after a checkout made outside the app. */
-  updateWorktreeRepos(projectId: string, worktreeId: string, repos: StoredWorktree["repos"]): void {
+  updateWorktreeRepos(
+    projectId: string,
+    worktreeId: string,
+    repos: StoredWorktree['repos'],
+  ): void {
     this.refresh();
-    const worktree = this.project(projectId)?.worktrees?.find((w) => w.id === worktreeId);
+    const worktree = this.project(projectId)?.worktrees?.find(
+      w => w.id === worktreeId,
+    );
+
     if (!worktree) return;
     worktree.repos = repos;
     this.save();
@@ -196,8 +238,11 @@ export class WorkspaceStore {
   /** A blank name goes back to the worktree's branch. */
   renameWorktree(projectId: string, worktreeId: string, name: string): void {
     this.refresh();
-    const worktree = this.project(projectId)?.worktrees?.find((w) => w.id === worktreeId);
-    if (!worktree) throw new Error("Worktree not found.");
+    const worktree = this.project(projectId)?.worktrees?.find(
+      w => w.id === worktreeId,
+    );
+
+    if (!worktree) throw new Error('Worktree not found.');
     const trimmed = name.trim();
     if (trimmed) worktree.name = trimmed;
     else delete worktree.name;
@@ -209,21 +254,30 @@ export class WorkspaceStore {
     this.refresh();
     const project = this.project(projectId);
     if (!project) return;
-    project.worktrees = (project.worktrees ?? []).filter((w) => w.id !== worktreeId);
-    for (const t of this.data.threads) if (t.worktreeId === worktreeId) delete t.worktreeId;
+    project.worktrees = (project.worktrees ?? []).filter(
+      w => w.id !== worktreeId,
+    );
+
+    for (const t of this.data.threads)
+      if (t.worktreeId === worktreeId) delete t.worktreeId;
     this.checkActive();
     this.save();
   }
 
   /** Points threads at a worktree, or at Local with null. */
-  setThreadsWorktree(threadIds: readonly string[], worktreeId: string | null): void {
+  setThreadsWorktree(
+    threadIds: readonly string[],
+    worktreeId: string | null,
+  ): void {
     this.refresh();
+
     for (const id of threadIds) {
       const t = this.thread(id);
       if (!t) continue;
       if (worktreeId) t.worktreeId = worktreeId;
       else delete t.worktreeId;
     }
+
     this.save();
   }
 
@@ -232,14 +286,16 @@ export class WorkspaceStore {
     const sources = normalizeSources(input.sources, []);
     const project: StoredProject = {
       id: randomUUID(),
-      name: input.name.trim() || sources[0]?.name || "Untitled",
+      name: input.name.trim() || sources[0]?.name || 'Untitled',
       sources,
-      ...(input.icon && { icon: input.icon }),
-      ...(input.warnSharedCommits && { warnSharedCommits: true }),
+      ...(input.icon && {icon: input.icon}),
+      ...(input.warnSharedCommits && {warnSharedCommits: true}),
       createdAt: Date.now(),
     };
+
     this.data.projects.push(project);
     this.save();
+
     return project;
   }
 
@@ -247,7 +303,7 @@ export class WorkspaceStore {
   updateProject(id: string, input: ProjectInput): boolean {
     this.refresh();
     const project = this.project(id);
-    if (!project) throw new Error("Project not found");
+    if (!project) throw new Error('Project not found');
     const sources = normalizeSources(input.sources, project.sources);
     const changed = JSON.stringify(sources) !== JSON.stringify(project.sources);
     project.name = input.name.trim() || sources[0]?.name || project.name;
@@ -255,44 +311,83 @@ export class WorkspaceStore {
     if (input.icon) project.icon = input.icon;
     else if (input.icon === null) delete project.icon;
     if (input.warnSharedCommits) project.warnSharedCommits = true;
-    else if (input.warnSharedCommits === false) delete project.warnSharedCommits;
+    else if (input.warnSharedCommits === false)
+      delete project.warnSharedCommits;
     this.save();
+
     return changed;
+  }
+
+  /** Moves the project to `index` in the list, clamped to its ends. */
+  moveProject(id: string, index: number): void {
+    this.refresh();
+    const from = this.data.projects.findIndex(p => p.id === id);
+    if (from === -1) throw new Error('Project not found');
+    const [project] = this.data.projects.splice(from, 1);
+    const to = Math.max(0, Math.min(this.data.projects.length, index));
+    this.data.projects.splice(to, 0, project!);
+    this.save();
   }
 
   /** Deletes the project and its threads, returning the deleted thread IDs. */
   deleteProject(id: string): string[] {
     this.refresh();
-    const threadIds = this.data.threads.filter((t) => t.projectId === id).map((t) => t.id);
+    const threadIds = this.data.threads
+      .filter(t => t.projectId === id)
+      .map(t => t.id);
+
     for (const threadId of threadIds) this.deleteThread(threadId);
-    this.data.projects = this.data.projects.filter((p) => p.id !== id);
-    if (this.data.activeProjectId === id) this.data.activeProjectId = this.data.projects[0]?.id ?? null;
+    this.data.projects = this.data.projects.filter(p => p.id !== id);
+    if (this.data.activeProjectId === id)
+      this.data.activeProjectId = this.data.projects[0]?.id ?? null;
     this.save();
+
     return threadIds;
   }
 
-  createThread(projectId: string, firstMessage: string, modelId?: string, worktreeId?: string): ThreadMeta {
+  createThread(
+    projectId: string,
+    firstMessage: string,
+    modelId?: string,
+    worktreeId?: string,
+  ): ThreadMeta {
     this.refresh();
     const now = Date.now();
-    const line = firstMessage.trim().split("\n")[0]!.trim();
-    const title = line.length > MAX_TITLE ? `${line.slice(0, MAX_TITLE - 1).trimEnd()}…` : line;
+    const line = firstMessage.trim().split('\n')[0]!.trim();
+    const title =
+      line.length > MAX_TITLE
+        ? `${line.slice(0, MAX_TITLE - 1).trimEnd()}…`
+        : line;
+
     const thread: ThreadMeta = {
       id: randomUUID(),
       projectId,
-      title: title || "New thread",
+      title: title || 'New thread',
       createdAt: now,
       updatedAt: now,
       modelId,
-      ...(worktreeId && { worktreeId }),
+      ...(worktreeId && {worktreeId}),
     };
+
     this.data.threads.push(thread);
     this.save();
+
     return thread;
   }
 
   updateThread(
     id: string,
-    patch: Partial<Pick<ThreadMeta, "title" | "updatedAt" | "modelId" | "contextLimit" | "archivedAt" | "unread">>,
+    patch: Partial<
+      Pick<
+        ThreadMeta,
+        | 'title'
+        | 'updatedAt'
+        | 'modelId'
+        | 'contextLimit'
+        | 'archivedAt'
+        | 'unread'
+      >
+    >,
   ): void {
     this.refresh();
     const thread = this.thread(id);
@@ -305,17 +400,21 @@ export class WorkspaceStore {
    * A new thread in the source's project with its first `turns` turns, as `cut` makes them for the new id.
    * Attachments are copied so either thread can be deleted on its own.
    */
-  forkThread(sourceId: string, turns: number, cut: (forkId: string) => ThreadData): ThreadMeta {
+  forkThread(
+    sourceId: string,
+    turns: number,
+    cut: (forkId: string) => ThreadData,
+  ): ThreadMeta {
     this.refresh();
     const source = this.thread(sourceId);
-    if (!source) throw new Error("Thread not found.");
+    if (!source) throw new Error('Thread not found.');
     const id = randomUUID();
     const data = cut(id);
     const now = Date.now();
     const thread: ThreadMeta = {
       id,
       projectId: source.projectId,
-      ...(source.worktreeId && { worktreeId: source.worktreeId }),
+      ...(source.worktreeId && {worktreeId: source.worktreeId}),
       title: source.title,
       createdAt: now,
       updatedAt: now,
@@ -323,14 +422,18 @@ export class WorkspaceStore {
       forkedFrom: sourceId,
       inheritedTurns: turns,
     };
+
     const attachments = this.attachmentsDir(sourceId);
-    if (existsSync(attachments)) cpSync(attachments, this.attachmentsDir(id), { recursive: true });
+    if (existsSync(attachments))
+      cpSync(attachments, this.attachmentsDir(id), {recursive: true});
     // Subagent transcripts too, so the fork can show them and resume an interrupted one.
     const agents = this.agentsDir(sourceId);
-    if (existsSync(agents)) cpSync(agents, this.agentsDir(id), { recursive: true });
+    if (existsSync(agents))
+      cpSync(agents, this.agentsDir(id), {recursive: true});
     this.data.threads.push(thread);
     this.save();
     this.saveThread(id, data);
+
     return thread;
   }
 
@@ -339,14 +442,18 @@ export class WorkspaceStore {
     // The previews it built in the project: scratch files nothing else uses. Its folders follow its worktree, so they're
     // found before the thread is gone.
     const meta = this.thread(id);
-    const projectDir = meta ? this.mounts(meta.projectId, id)[0]?.path : undefined;
-    if (projectDir) rmSync(threadPreviewRoot(projectDir, id), { recursive: true, force: true });
-    this.data.threads = this.data.threads.filter((t) => t.id !== id);
+    const projectDir = meta
+      ? this.mounts(meta.projectId, id)[0]?.path
+      : undefined;
+
+    if (projectDir)
+      rmSync(threadPreviewRoot(projectDir, id), {recursive: true, force: true});
+    this.data.threads = this.data.threads.filter(t => t.id !== id);
     if (this.data.activeThreadId === id) this.data.activeThreadId = null;
-    rmSync(this.threadFile(id), { force: true });
-    rmSync(this.journalFile(id), { force: true });
-    rmSync(this.attachmentsDir(id), { recursive: true, force: true });
-    rmSync(this.agentsDir(id), { recursive: true, force: true });
+    rmSync(this.threadFile(id), {force: true});
+    rmSync(this.journalFile(id), {force: true});
+    rmSync(this.attachmentsDir(id), {recursive: true, force: true});
+    rmSync(this.agentsDir(id), {recursive: true, force: true});
     this.save();
   }
 
@@ -365,11 +472,20 @@ export class WorkspaceStore {
     const writer = journal.at(-1)?.pid;
     // Another running copy of the app is writing this turn right now; show what's saved without closing it. A recent
     // write is required too, as a process id may have been reused by now.
-    const recent = Date.now() - fileVersion(this.journalFile(id)) < LIVE_JOURNAL_MS;
-    if (writer !== undefined && writer !== process.pid && recent && isAlive(writer)) return saved;
-    const { recovered, ...data } = recoverThread(saved, journal);
+    const recent =
+      Date.now() - fileVersion(this.journalFile(id)) < LIVE_JOURNAL_MS;
+
+    if (
+      writer !== undefined &&
+      writer !== process.pid &&
+      recent &&
+      isAlive(writer)
+    )
+      return saved;
+    const {recovered, ...data} = recoverThread(saved, journal);
     if (recovered) this.saveThread(id, data);
     if (journal.length) this.clearJournal(id);
+
     return data;
   }
 
@@ -378,7 +494,10 @@ export class WorkspaceStore {
    * writing it. Only reads: nothing is recovered or saved.
    */
   peekEvents(id: string): CoreEvent[] {
-    return recoverThread(this.readThreadFile(id), readLines<JournalEntry>(this.journalFile(id))).events;
+    return recoverThread(
+      this.readThreadFile(id),
+      readLines<JournalEntry>(this.journalFile(id)),
+    ).events;
   }
 
   /** The version of the thread's file, to tell whether another copy of the app saved it. */
@@ -395,35 +514,47 @@ export class WorkspaceStore {
   saveThread(id: string, data: ThreadData): void {
     this.refresh();
     if (!this.thread(id)) return;
-    writeFileAtomic(this.threadFile(id), JSON.stringify({ history: data.history, events: compactEvents(data.events) }));
+    writeFileAtomic(
+      this.threadFile(id),
+      JSON.stringify({
+        history: data.history,
+        events: compactEvents(data.events),
+      }),
+    );
   }
 
   /** Saves a running turn's progress, flushed to disk before it returns. */
   appendJournal(id: string, entry: JournalEntry): void {
     if (!this.thread(id)) return;
-    appendLineDurable(this.journalFile(id), JSON.stringify({ ...entry, pid: process.pid }));
+    appendLineDurable(
+      this.journalFile(id),
+      JSON.stringify({...entry, pid: process.pid}),
+    );
   }
 
   clearJournal(id: string): void {
-    rmSync(this.journalFile(id), { force: true });
+    rmSync(this.journalFile(id), {force: true});
   }
 
   /** Where a thread's subagents keep their records, one file each. */
   agentStore(threadId: string): AgentStore {
     const file = (agentId: string) => {
-      if (!/^[\w-]{1,100}$/.test(agentId)) throw new Error(`Invalid subagent id "${agentId}".`);
+      if (!/^[\w-]{1,100}$/.test(agentId))
+        throw new Error(`Invalid subagent id "${agentId}".`);
+
       return join(this.agentsDir(threadId), `${agentId}.json`);
     };
+
     return {
-      load: (agentId) => {
+      load: agentId => {
         try {
-          return JSON.parse(readFileSync(file(agentId), "utf8")) as AgentRecord;
+          return JSON.parse(readFileSync(file(agentId), 'utf8')) as AgentRecord;
         } catch {
           return undefined;
         }
       },
-      save: (record) => {
-        mkdirSync(this.agentsDir(threadId), { recursive: true });
+      save: record => {
+        mkdirSync(this.agentsDir(threadId), {recursive: true});
         writeFileAtomic(file(record.id), JSON.stringify(record));
       },
     };
@@ -432,20 +563,27 @@ export class WorkspaceStore {
   private readThreadFile(id: string): ThreadData {
     const path = this.threadFile(id);
     let text: string;
+
     try {
-      text = readFileSync(path, "utf8");
+      text = readFileSync(path, 'utf8');
     } catch {
-      return { history: [], events: [] };
+      return {history: [], events: []};
     }
+
     try {
       const data = JSON.parse(text) as Partial<ThreadData>;
-      return { history: data.history ?? [], events: data.events ?? [] };
+
+      return {history: data.history ?? [], events: data.events ?? []};
     } catch (err) {
       // Never overwrite what can't be read: move it aside, where it can still be rescued by hand.
       const aside = join(this.threadsDir, `${id}.corrupt-${Date.now()}.json`);
-      console.error(`Thread ${id} couldn't be read (${(err as Error).message}); moved it to ${aside}.`);
+      console.error(
+        `Thread ${id} couldn't be read (${(err as Error).message}); moved it to ${aside}.`,
+      );
+
       renameSync(path, aside);
-      return { history: [], events: [] };
+
+      return {history: [], events: []};
     }
   }
 
@@ -463,50 +601,80 @@ export class WorkspaceStore {
   }
 
   private migrate(): void {
-    this.data.projects = this.data.projects.map((p) => {
+    this.data.projects = this.data.projects.map(p => {
       const legacy = p as StoredProject & {
-        folders?: { name: string; path: string }[];
-        artifacts?: StoredProject["sources"];
+        folders?: {name: string; path: string}[];
+        artifacts?: StoredProject['sources'];
         showing?: unknown;
         folderBranch?: unknown;
       };
-      const { folders: _, artifacts: _a, showing: _s, folderBranch: _f, ...rest } = legacy;
-      const worktrees = rest.worktrees?.map((w) => {
+
+      const {
+        folders: _,
+        artifacts: _a,
+        showing: _s,
+        folderBranch: _f,
+        ...rest
+      } = legacy;
+
+      const worktrees = rest.worktrees?.map(w => {
         // Worktrees used to record how they were made, and a branch to send the project folder back to.
-        const { origin: _o, ...kept } = w as StoredWorktree & { origin?: unknown };
-        const repos = kept.repos.map((r) => {
-          const { returnBranch: _r, ...repo } = r as typeof r & { returnBranch?: unknown };
+        const {origin: _o, ...kept} = w as StoredWorktree & {origin?: unknown};
+        const repos = kept.repos.map(r => {
+          const {returnBranch: _r, ...repo} = r as typeof r & {
+            returnBranch?: unknown;
+          };
+
           return repo;
         });
-        return { ...kept, repos };
+
+        return {...kept, repos};
       });
-      return { ...rest, ...(worktrees && { worktrees }), sources: migrateLegacySources(legacy) ?? rest.sources };
+
+      return {
+        ...rest,
+        ...(worktrees && {worktrees}),
+        sources: migrateLegacySources(legacy) ?? rest.sources,
+      };
     });
+
     // Threads used to be tied to a branch and moved between places after it; now they stay in their place.
-    this.data.threads = this.data.threads.map((t) => {
-      const { branch: _, ...rest } = t as ThreadMeta & { branch?: unknown };
+    this.data.threads = this.data.threads.map(t => {
+      const {branch: _, ...rest} = t as ThreadMeta & {branch?: unknown};
+
       return rest;
     });
+
     this.data.version = VERSION;
     this.save();
   }
 
   private read(): Partial<StoredWorkspace> | undefined {
     this.version = fileVersion(this.file);
+
     try {
-      return JSON.parse(readFileSync(this.file, "utf8"));
+      return JSON.parse(readFileSync(this.file, 'utf8'));
     } catch {
       return undefined;
     }
   }
 
   private checkActive(): void {
-    if (!this.project(this.data.activeProjectId)) this.data.activeProjectId = this.data.projects[0]?.id ?? null;
-    if (this.thread(this.data.activeThreadId)?.projectId !== this.data.activeProjectId) this.data.activeThreadId = null;
+    if (!this.project(this.data.activeProjectId))
+      this.data.activeProjectId = this.data.projects[0]?.id ?? null;
+    if (
+      this.thread(this.data.activeThreadId)?.projectId !==
+      this.data.activeProjectId
+    )
+      this.data.activeThreadId = null;
     const draft = this.data.draftWorktreeId;
+
     if (
       draft &&
-      (this.data.activeThreadId || !this.project(this.data.activeProjectId)?.worktrees?.some((w) => w.id === draft))
+      (this.data.activeThreadId ||
+        !this.project(this.data.activeProjectId)?.worktrees?.some(
+          w => w.id === draft,
+        ))
     ) {
       this.data.draftWorktreeId = null;
     }
@@ -521,18 +689,25 @@ export class WorkspaceStore {
 /** Drops streamed tool output that a later `tool.finished` repeats, and merges consecutive text deltas. */
 function compactEvents(events: CoreEvent[]): CoreEvent[] {
   const finished = new Set(
-    events.flatMap((e) => (e.type === "tool.finished" && e.output !== undefined ? [e.callId] : [])),
+    events.flatMap(e =>
+      e.type === 'tool.finished' && e.output !== undefined ? [e.callId] : [],
+    ),
   );
+
   const out: CoreEvent[] = [];
+
   for (const e of events) {
-    if (e.type === "tool.output" && finished.has(e.callId)) continue;
+    if (e.type === 'tool.output' && finished.has(e.callId)) continue;
     const last = out.at(-1);
-    if (e.type === "assistant.delta" && last?.type === "assistant.delta") {
-      out[out.length - 1] = { ...last, text: last.text + e.text };
+
+    if (e.type === 'assistant.delta' && last?.type === 'assistant.delta') {
+      out[out.length - 1] = {...last, text: last.text + e.text};
       continue;
     }
+
     out.push(e);
   }
+
   return out;
 }
 
@@ -540,9 +715,10 @@ function compactEvents(events: CoreEvent[]): CoreEvent[] {
 function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
+
     return true;
   } catch (err) {
     // EPERM: it exists but belongs to someone else.
-    return (err as NodeJS.ErrnoException).code === "EPERM";
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
