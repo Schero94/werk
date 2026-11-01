@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { BrowserWindow, type IpcMainInvokeEvent, shell } from "electron";
+import { BrowserWindow, type IpcMainInvokeEvent, nativeTheme, shell } from "electron";
 import type { Pushes } from "../shared/ipc";
 import { pushChannels } from "../shared/ipc-channels";
 import { PREVIEW_SCHEME } from "../shared/preview";
@@ -42,13 +42,22 @@ export class MainWindow {
   }
 
   open(): void {
+    // Every theme is light, so the native glass must be too; in system dark mode it would come out smoky grey.
+    if (process.platform === "darwin") nativeTheme.themeSource = "light";
     const win = new BrowserWindow({
       width: 1280,
       height: 820,
       minWidth: 800,
       minHeight: 480,
-      title: "Rokura",
-      backgroundColor: "#ece9e2",
+      title: "Roku",
+      // macOS gets a glass shell: native vibrancy behind a transparent page, with the floor tinted in CSS (base.css).
+      ...(process.platform === "darwin"
+        ? {
+            vibrancy: "under-window" as const,
+            visualEffectState: "followWindow" as const,
+            backgroundColor: "#00000000",
+          }
+        : { backgroundColor: "#ece9e2" }),
       // macOS takes its icon from the dock instead (see index.ts).
       ...(process.platform !== "darwin" && existsSync(APP_ICON) ? { icon: APP_ICON } : {}),
       // The window controls sit centred in the renderer's 40px top bar (see window-bar.tsx).
@@ -78,6 +87,8 @@ export class MainWindow {
     else void win.loadFile(join(__dirname, "../renderer/index.html"));
 
     win.on("focus", () => this.onFocus?.());
+    win.on("enter-full-screen", () => this.push("fullscreenChanged", true));
+    win.on("leave-full-screen", () => this.push("fullscreenChanged", false));
     win.on("closed", () => {
       this.win = null;
     });

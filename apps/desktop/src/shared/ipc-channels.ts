@@ -96,4 +96,5 @@ export const pushChannels = {
   terminalData: "terminal:data",
   terminalExit: "terminal:exit",
   tabsChanged: "tabs:changed",
+  fullscreenChanged: "window:fullscreen-changed",
 } as const;

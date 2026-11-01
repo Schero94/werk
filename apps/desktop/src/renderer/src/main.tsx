@@ -7,6 +7,10 @@ import { App } from "./app/app";
 import "./styles/index.css";
 
 document.body.dataset.platform = window.rokura.platform;
+// macOS hides the traffic lights in full screen, so the bar drops the space it keeps for them.
+window.rokura.onFullscreenChanged((on) => {
+  document.body.toggleAttribute("data-fullscreen", on);
+});
 applyTheme();
 showScrollbarsWhileScrolling();
 

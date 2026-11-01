@@ -265,6 +265,8 @@ export interface Pushes {
   terminalExit: { id: string; exitCode: number };
   /** A checkout's tabs changed: one opened, closed, renamed, restarted or ended. */
   tabsChanged: PlaceTabs;
+  /** The window entered or left full screen; macOS hides the traffic lights there. */
+  fullscreenChanged: boolean;
 }
 
 type PushName = keyof typeof pushChannels;

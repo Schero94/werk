@@ -228,7 +228,7 @@
 }
 
 /* macOS draws its window controls over the top-left corner of the window. */
-@custom-variant darwin (&:where(body[data-platform="darwin"] *));
+@custom-variant darwin (&:where(body[data-platform="darwin"]:not([data-fullscreen]) *));
 
 @theme {
   --animate-spinner: spin 0.9s linear infinite;
