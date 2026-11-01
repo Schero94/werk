@@ -106,7 +106,7 @@ export function CommitRequestCard({
             className="-mx-1 max-h-[280px] overflow-y-auto rounded-[8px] border border-hairline-soft bg-surface-card/60 py-1"
           >
             {groups.map(([dir, names]) => (
-              <Folder key={dir} dir={dir} names={names} open={groups.length === 1} />
+              <Folder key={dir} dir={dir} names={names} />
             ))}
           </div>
         )}
@@ -149,8 +149,8 @@ function byFolder(paths: string[]): [string, string[]][] {
  * A folder and its file count, opening to the file names alone since the folder is said once above them. A long folder
  * is cut from the left, so its last, most telling part stays visible.
  */
-function Folder({ dir, names, open: initial }: { dir: string; names: string[]; open: boolean }) {
-  const [open, setOpen] = useState(initial);
+function Folder({ dir, names }: { dir: string; names: string[] }) {
+  const [open, setOpen] = useState(false);
   return (
     <div>
       <button
