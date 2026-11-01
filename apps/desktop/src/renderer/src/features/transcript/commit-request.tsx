@@ -1,10 +1,14 @@
-import { GitCommitHorizontalIcon } from "lucide-react";
+import { ChevronRightIcon, FolderIcon, GitCommitHorizontalIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { SpinnerIcon } from "@/components/icons";
+import { cn } from "@/lib/utils";
 import type { Item } from "./transcript-reducer";
 
 const linkClass =
   "cursor-pointer rounded-sm type-caption text-muted-ink underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring";
+
+/** Lines of the message body shown before "Show more". */
+const BODY_LINES = 3;
 
 /** What became of a commit request, read from the agent's `git commit` and `git push` calls after it. */
 export interface CommitOutcome {
@@ -17,7 +21,8 @@ export interface CommitOutcome {
 
 /**
  * A commit request in the frame the subagent and error cards use: a header saying where it stands, and an inset panel
- * led by the commit message the agent wrote, with the staged files behind "Show files".
+ * led by the commit message the agent wrote, with the staged files behind "Show files". A large commit stays readable: the
+ * body shows three lines until asked for more, and the files are grouped by folder in a list that scrolls in the card.
  */
 export function CommitRequestCard({
   paths,
@@ -33,11 +38,15 @@ export function CommitRequestCard({
 }) {
   const id = useId();
   const [files, setFiles] = useState(false);
+  const [more, setMore] = useState(false);
   const status = outcome?.status ?? "pending";
   const waiting = status === "pending" && running;
   const [subject, ...rest] = (outcome?.message ?? "").split("\n");
   const body = rest.join("\n").trim();
-  const count = `${paths.length} ${paths.length === 1 ? "file" : "files"}`;
+  const long = body.split("\n").length > BODY_LINES || body.length > 240;
+  const groups = byFolder(paths);
+  const fileCount = `${paths.length} ${paths.length === 1 ? "file" : "files"}`;
+  const count = groups.length > 1 ? `${fileCount} in ${groups.length} folders` : fileCount;
   const title =
     status === "committed"
       ? outcome?.pushed
@@ -69,8 +78,17 @@ export function CommitRequestCard({
       <div className="mx-2 mb-2 flex flex-col gap-2.5 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
         {subject ? (
           <div className="flex flex-col gap-1">
-            <p className="type-small font-medium wrap-break-word text-ink">{subject}</p>
-            {body && <p className="type-small whitespace-pre-wrap text-pretty text-muted-ink">{body}</p>}
+            <p className="type-small font-medium wrap-break-word text-pretty text-ink">{subject}</p>
+            {body && (
+              <p
+                className={cn(
+                  "type-small whitespace-pre-wrap text-pretty text-muted-ink",
+                  more ? "max-h-[240px] overflow-y-auto pr-1" : "line-clamp-3",
+                )}
+              >
+                {body}
+              </p>
+            )}
           </div>
         ) : waiting ? (
           <p className="type-small text-muted-ink">
@@ -82,19 +100,23 @@ export function CommitRequestCard({
           </p>
         )}
 
-        <ul id={`${id}-files`} hidden={!files} className="flex flex-col gap-0.5">
-          {paths.map((path) => {
-            const slash = path.lastIndexOf("/");
-            return (
-              <li key={path} className="min-w-0 truncate font-mono text-[11.5px]" title={path}>
-                <span className="text-muted-ink">{path.slice(0, slash + 1)}</span>
-                <span className="font-semibold text-ink">{path.slice(slash + 1)}</span>
-              </li>
-            );
-          })}
-        </ul>
+        {files && (
+          <div
+            id={`${id}-files`}
+            className="-mx-1 max-h-[280px] overflow-y-auto rounded-[8px] border border-hairline-soft bg-surface-card/60 py-1"
+          >
+            {groups.map(([dir, names]) => (
+              <Folder key={dir} dir={dir} names={names} open={groups.length === 1} />
+            ))}
+          </div>
+        )}
 
         <div className="flex items-center gap-3">
+          {long && (
+            <button type="button" aria-expanded={more} onClick={() => setMore((m) => !m)} className={linkClass}>
+              {more ? "Show less" : "Show more"}
+            </button>
+          )}
           <button
             type="button"
             aria-expanded={files}
@@ -102,10 +124,67 @@ export function CommitRequestCard({
             onClick={() => setFiles((f) => !f)}
             className={linkClass}
           >
-            {files ? "Hide files" : "Show files"}
+            {files ? "Hide files" : `Show ${fileCount}`}
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Files grouped by folder, folders in the order they first appear. */
+function byFolder(paths: string[]): [string, string[]][] {
+  const groups = new Map<string, string[]>();
+  for (const path of paths) {
+    const slash = path.lastIndexOf("/");
+    const dir = path.slice(0, slash + 1) || "./";
+    const names = groups.get(dir) ?? [];
+    names.push(path.slice(slash + 1));
+    groups.set(dir, names);
+  }
+  return [...groups];
+}
+
+/**
+ * A folder and its file count, opening to the file names alone since the folder is said once above them. A long folder
+ * is cut from the left, so its last, most telling part stays visible.
+ */
+function Folder({ dir, names, open: initial }: { dir: string; names: string[]; open: boolean }) {
+  const [open, setOpen] = useState(initial);
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="sticky top-0 flex w-full cursor-pointer items-center gap-1.5 bg-surface-card px-2.5 py-1 text-left"
+      >
+        <ChevronRightIcon
+          size={12}
+          className={cn(
+            "shrink-0 text-muted-soft transition-transform duration-(--duration-fast)",
+            open && "rotate-90",
+          )}
+        />
+        <FolderIcon size={12} className="shrink-0 text-muted-soft" />
+        <span className="min-w-0 truncate text-left font-mono text-[11.5px] text-muted-ink [direction:rtl]" title={dir}>
+          <bdi>{dir}</bdi>
+        </span>
+        <span className="ml-auto shrink-0 type-caption tabular-nums text-muted-soft">{names.length}</span>
+      </button>
+      {open && (
+        <ul className="flex flex-col pb-1">
+          {names.map((name) => (
+            <li
+              key={name}
+              className="truncate py-px pr-2.5 pl-[42px] font-mono text-[11.5px] text-ink"
+              title={dir + name}
+            >
+              {name}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
