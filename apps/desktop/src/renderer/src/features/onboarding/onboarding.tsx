@@ -3,8 +3,8 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   Loader2Icon,
-  LockIcon,
   PlugIcon,
+  ShieldCheckIcon,
 } from 'lucide-react';
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
 import {siAnthropic, siOpenrouter} from 'simple-icons';
@@ -12,6 +12,7 @@ import {siAnthropic, siOpenrouter} from 'simple-icons';
 import {Logo} from '@/components/logo';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 
 import {defaultModel, MAJOR_PROVIDERS} from './default-model';
@@ -267,6 +268,23 @@ export function Onboarding({
   const connected =
     connectedModel !== null || (credentialId !== null && needsModel);
 
+  // Once a major provider connects, onboarding finishes by itself; until then the form stays editable.
+  const locked = busy || connectedModel !== null;
+
+  /** Changing the provider, URL or key after connecting drops the saved credential so Connect starts over. */
+  const resetConnection = () => {
+    setError(null);
+    if (!credentialId) return;
+    const stale = credentialId;
+    setCredentialId(null);
+    setCatalog([]);
+    setModelId('');
+    void window.rokura
+      .removeCredential(stale)
+      .then(onSettings)
+      .catch(() => {});
+  };
+
   return (
     <div className="flex h-full text-body [background:var(--color-surface)]">
       <main className="flex min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
@@ -311,11 +329,12 @@ export function Onboarding({
                   <button
                     key={p.id}
                     type="button"
-                    disabled={busy || connected}
+                    disabled={locked}
                     onClick={() => {
+                      if (p.id === provider) return;
+                      resetConnection();
                       setProvider(p.id);
                       setKey('');
-                      setError(null);
                     }}
                     className={cn(
                       'flex min-w-0 flex-1 items-center justify-center gap-2 rounded-md py-2 type-body transition-all disabled:cursor-default',
@@ -334,7 +353,6 @@ export function Onboarding({
                   </button>
                 ))}
               </div>
-              <p className="mt-2 type-caption text-muted-ink">{info.hint}</p>
               {provider === 'local' && (
                 <>
                   <FieldLabel>Base URL (any OpenAI-compatible API)</FieldLabel>
@@ -342,14 +360,28 @@ export function Onboarding({
                     className="h-10 font-mono"
                     placeholder="http://localhost:11434/v1"
                     value={baseURL}
-                    disabled={busy || connected}
-                    onChange={e => setBaseURL(e.target.value)}
+                    disabled={locked}
+                    onChange={e => {
+                      resetConnection();
+                      setBaseURL(e.target.value);
+                    }}
                   />
                 </>
               )}
               <div className="mt-5 mb-1.5 flex justify-between type-caption text-muted-ink">
-                <span>
+                <span className="flex items-center gap-1">
                   {provider === 'local' ? 'API key (optional)' : 'API key'}
+                  <Tooltip>
+                    <TooltipTrigger
+                      aria-label="How your key is stored"
+                      className="flex size-5 items-center justify-center rounded text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
+                    >
+                      <ShieldCheckIcon className="size-3.5" />
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      Private to this device: encrypted, never shared.
+                    </TooltipContent>
+                  </Tooltip>
                 </span>
                 {info.keyUrl && (
                   <a
@@ -367,7 +399,7 @@ export function Onboarding({
                 className="h-11 font-mono"
                 type="password"
                 value={key}
-                disabled={busy || connected}
+                disabled={locked}
                 placeholder={
                   provider === 'anthropic'
                     ? 'sk-ant-…'
@@ -378,8 +410,8 @@ export function Onboarding({
                         : 'sk-…'
                 }
                 onChange={e => {
+                  resetConnection();
                   setKey(e.target.value);
-                  setError(null);
                 }}
                 onKeyDown={e => {
                   if (
@@ -402,12 +434,7 @@ export function Onboarding({
                     <Loader2Icon className="size-3 animate-spin" />
                     Checking key…
                   </span>
-                ) : (
-                  <span className="flex items-center gap-1.5 text-muted-soft">
-                    <LockIcon className="size-3 shrink-0" />
-                    Stored encrypted on this computer. Never sent to Rokura.
-                  </span>
-                )}
+                ) : null}
               </p>
               <Footer>
                 <BackButton onClick={() => setCurrent('welcome')} />
