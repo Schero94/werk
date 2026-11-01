@@ -70,6 +70,7 @@ export const invokeChannels = {
   openSkill: 'skills:open',
   findFile: 'file:find',
   openFile: 'file:open',
+  readFile: 'file:read',
   getUsage: 'usage:get',
   getTabs: 'tabs:list',
   openTerminalTab: 'tabs:open-terminal',

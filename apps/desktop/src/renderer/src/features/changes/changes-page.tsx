@@ -10,6 +10,7 @@ import {
   CircleIcon,
   CopyIcon,
   FileDiffIcon,
+  FileTextIcon,
   GitCommitHorizontalIcon,
   LoaderIcon,
   SparklesIcon,
@@ -17,6 +18,8 @@ import {
 import {type FormEvent, useEffect, useMemo, useRef, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {useArtifacts} from '@/features/artifacts/context';
 import {cn} from '@/lib/utils';
 
 import {CommitWarning, useCommitFlow} from './commit-flow';
@@ -319,6 +322,7 @@ function FileCard({
             <FilePath path={change.path} />
           </span>
           <CopyButton text={change.path} label="Copy file path" />
+          {!isDeleted && <OpenFileButton path={change.path} />}
           {(isNew || isDeleted) && (
             <span
               className={cn(
@@ -445,6 +449,30 @@ function ViewedToggle({
 }
 
 /** Copies text, showing a tick for a moment after. Shown while the pointer is over the file header (group/header). */
+/** Opens the whole file, as it is now, in its own tab next to the chat. */
+function OpenFileButton({path}: {path: string}) {
+  const {openFile} = useArtifacts();
+  if (!openFile) return null;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label="View whole file"
+            className="shrink-0 cursor-pointer rounded p-1 text-muted-ink opacity-0 transition-opacity group-hover/header:opacity-100 hover:bg-surface-card hover:text-ink focus-visible:opacity-100"
+            onClick={() => openFile(path)}
+          />
+        }
+      >
+        <FileTextIcon size={14} />
+      </TooltipTrigger>
+      <TooltipContent>View whole file</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function CopyButton({text, label}: {text: string; label: string}) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -455,24 +483,32 @@ function CopyButton({text, label}: {text: string; label: string}) {
   }, [copied]);
 
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={copied ? 'Copied' : label}
-      className={cn(
-        'shrink-0 cursor-pointer rounded p-1 text-muted-ink transition-opacity hover:bg-surface-card hover:text-ink focus-visible:opacity-100 group-hover/header:opacity-100',
-        copied ? 'opacity-100' : 'opacity-0',
-      )}
-      onClick={() =>
-        void navigator.clipboard.writeText(text).then(() => setCopied(true))
-      }
-    >
-      {copied ? (
-        <CheckIcon size={14} className="text-success-ink" />
-      ) : (
-        <CopyIcon size={14} />
-      )}
-    </button>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            className={cn(
+              'shrink-0 cursor-pointer rounded p-1 text-muted-ink transition-opacity hover:bg-surface-card hover:text-ink focus-visible:opacity-100 group-hover/header:opacity-100',
+              copied ? 'opacity-100' : 'opacity-0',
+            )}
+            onClick={() =>
+              void navigator.clipboard
+                .writeText(text)
+                .then(() => setCopied(true))
+            }
+          />
+        }
+      >
+        {copied ? (
+          <CheckIcon size={14} className="text-success-ink" />
+        ) : (
+          <CopyIcon size={14} />
+        )}
+      </TooltipTrigger>
+      <TooltipContent>{copied ? 'Copied' : label}</TooltipContent>
+    </Tooltip>
   );
 }
 

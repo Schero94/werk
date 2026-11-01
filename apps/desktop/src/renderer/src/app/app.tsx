@@ -16,8 +16,11 @@ import {
   type ArtifactsContextValue,
   ArtifactView,
   collectArtifacts,
+  FileView,
   isArtifactTabId,
+  isFileTabId,
   useArtifactTabs,
+  useFileTabs,
   versionAt,
 } from '@/features/artifacts';
 import {
@@ -237,6 +240,9 @@ export function App() {
 
   const artifactTabs = useArtifactTabs(threadId, artifacts);
   const openArtifactTab = artifactTabs.open;
+  // Project files the user opened from the transcript as artifacts.
+  const fileTabs = useFileTabs(threadId);
+  const openFileTab = fileTabs.open;
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
       threadId,
@@ -244,8 +250,11 @@ export function App() {
       onDraft: draft,
       fix: artifactFix,
       open: at => setActiveTabId(openArtifactTab(at)),
+      openFile: threadId
+        ? path => setActiveTabId(openFileTab(path))
+        : undefined,
     }),
-    [threadId, artifacts, draft, artifactFix, openArtifactTab],
+    [threadId, artifacts, draft, artifactFix, openArtifactTab, openFileTab],
   );
 
   const allChanges = useMemo(
@@ -405,7 +414,10 @@ export function App() {
   const activeTool = toolTabs.find(t => t.id === activeTabId);
   const showingTool = showingThreadArea && Boolean(activeTool);
   const activeArtifact = artifactTabs.tabs.find(t => t.id === activeTabId);
-  const showingArtifact = showingThreadArea && Boolean(activeArtifact);
+  const activeFile = fileTabs.tabs.find(t => t.id === activeTabId);
+  const showingArtifact =
+    showingThreadArea && Boolean(activeArtifact || activeFile);
+
   // A tab other than the conversation is in front, covering it.
   const showingTab = showingTool || showingArtifact;
   const showingProjectPage =
@@ -587,11 +599,15 @@ export function App() {
   const closeTab = (id: string) => {
     // The neighbour to the left takes its place, or the conversation when it was the first.
     if (id === activeTabId) {
-      const order = [...artifactTabs.tabs, ...toolTabs].map(t => t.id);
+      const order = [...artifactTabs.tabs, ...fileTabs.tabs, ...toolTabs].map(
+        t => t.id,
+      );
+
       selectTab(order[order.indexOf(id) - 1] ?? null);
     }
 
     if (isArtifactTabId(id)) artifactTabs.close(id);
+    else if (isFileTabId(id)) fileTabs.close(id);
     else if (place)
       void window.rokura
         .closeTab(place, id)
@@ -733,13 +749,20 @@ export function App() {
                         }
                       : null
                   }
-                  artifacts={artifactTabs.tabs.flatMap(t => {
-                    const a = artifacts.byGroup.get(t.group);
-                    if (!a) return [];
-                    const v = versionAt(a, t.n);
+                  artifacts={[
+                    ...artifactTabs.tabs.flatMap(t => {
+                      const a = artifacts.byGroup.get(t.group);
+                      if (!a) return [];
+                      const v = versionAt(a, t.n);
 
-                    return [{id: t.id, title: v.title, kind: v.kind}];
-                  })}
+                      return [{id: t.id, title: v.title, kind: v.kind}];
+                    }),
+                    ...fileTabs.tabs.map(t => ({
+                      id: t.id,
+                      title: t.title,
+                      kind: 'file' as const,
+                    })),
+                  ]}
                   tabs={toolTabs}
                   activeId={showingTab ? activeTabId : null}
                   folders={
@@ -1086,7 +1109,7 @@ export function App() {
               )}
 
               {/* Every open artifact stays mounted, like tool tabs, so its page keeps its state between visits. */}
-              {artifactTabs.tabs.length > 0 && (
+              {artifactTabs.tabs.length + fileTabs.tabs.length > 0 && (
                 <div
                   className={cn(
                     'absolute inset-0 overflow-hidden',
@@ -1119,6 +1142,23 @@ export function App() {
                           />
                         </div>
                       )
+                    );
+                  })}
+                  {fileTabs.tabs.map(t => {
+                    const active = showingArtifact && t.id === activeTabId;
+
+                    return (
+                      <div
+                        key={t.id}
+                        className={cn('absolute inset-0', !active && 'hidden')}
+                      >
+                        <FileView
+                          tab={t}
+                          active={active}
+                          onBack={() => selectTab(null)}
+                          onClose={() => closeTab(t.id)}
+                        />
+                      </div>
                     );
                   })}
                 </div>

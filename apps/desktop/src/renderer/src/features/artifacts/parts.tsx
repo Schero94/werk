@@ -1,14 +1,14 @@
 import {ARTIFACT_KIND_LABEL, type ArtifactKind} from '@shared/artifacts';
 import {DESKTOP_HEIGHT, DESKTOP_WIDTH, type PreviewPage} from '@shared/preview';
 import {cn} from 'cn';
-import {AppWindowIcon, PresentationIcon} from 'lucide-react';
+import {AppWindowIcon, FileTextIcon, PresentationIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 
 import type {ArtifactVersion} from './model';
 
-/** A page the agent built, or a canvas it drew. */
+/** A page the agent built, a canvas it drew, or a project file the user opened. */
 export function ArtifactIcon({
   kind,
   size = 14,
@@ -18,7 +18,12 @@ export function ArtifactIcon({
   size?: number;
   className?: string;
 }) {
-  const Icon = kind === 'canvas' ? PresentationIcon : AppWindowIcon;
+  const Icon =
+    kind === 'canvas'
+      ? PresentationIcon
+      : kind === 'file'
+        ? FileTextIcon
+        : AppWindowIcon;
 
   return (
     <Icon

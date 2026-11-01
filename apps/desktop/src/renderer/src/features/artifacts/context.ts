@@ -24,6 +24,8 @@ export interface ArtifactsContextValue {
   fix?: ArtifactFix;
   /** Opens an artifact in its tab and brings the tab to the front. */
   open: (at: ArtifactAt) => void;
+  /** Opens a project file as an artifact in its own tab; absent hides Open as artifact. */
+  openFile?: (path: string) => void;
 }
 
 export const ArtifactsContext = createContext<ArtifactsContextValue>({

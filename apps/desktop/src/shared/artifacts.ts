@@ -7,13 +7,25 @@ import {SHOW_PREVIEW} from './preview';
  * they differ only in how they were made, which `ArtifactKind` records for labels and icons.
  * Users see the kind's own name (Canvas, Preview); "artifacts" is the word for both.
  */
-export type ArtifactKind = 'preview' | 'canvas';
+export type ArtifactKind = 'preview' | 'canvas' | 'file';
 
-/** What users call each kind. */
+/** What users call each kind. A file is one of the project's own files the user opened from the transcript. */
 export const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = {
   preview: 'Preview',
   canvas: 'Canvas',
+  file: 'File',
 };
+
+/**
+ * A project file read to show in a tab: text (Markdown, code, anything readable), an HTML page served sandboxed like a
+ * preview, an image as a data URL, or a file too big or binary to show.
+ */
+export type FileArtifact = {relative: string; absolute: string} & (
+  | {type: 'text'; text: string}
+  | {type: 'html'; url: string}
+  | {type: 'image'; url: string}
+  | {type: 'unsupported'; reason: string}
+);
 
 const KINDS: ReadonlyMap<string, ArtifactKind> = new Map([
   [SHOW_PREVIEW, 'preview'],

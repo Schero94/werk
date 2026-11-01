@@ -16,10 +16,13 @@ export function CodeViewer({
   path,
   code,
   startLine = 1,
+  fill = false,
 }: {
   path: string;
   code: string;
   startLine?: number;
+  /** Fills its box and scrolls inside it, for a whole file in its own tab, instead of growing with its content. */
+  fill?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
 
@@ -48,6 +51,17 @@ export function CodeViewer({
         host.current.style.height = `${Math.min(MAX_HEIGHT, Math.max(editor.getContentHeight(), 20))}px`;
     };
 
+    if (fill) {
+      const observer = new ResizeObserver(() => editor.layout());
+      observer.observe(host.current!);
+
+      return () => {
+        observer.disconnect();
+        editor.dispose();
+        model.dispose();
+      };
+    }
+
     const sub = editor.onDidContentSizeChange(fit);
     fit();
 
@@ -56,7 +70,7 @@ export function CodeViewer({
       editor.dispose();
       model.dispose();
     };
-  }, [path, code, startLine]);
+  }, [path, code, startLine, fill]);
 
-  return <div ref={host} className="w-full" />;
+  return <div ref={host} className={fill ? 'size-full' : 'w-full'} />;
 }

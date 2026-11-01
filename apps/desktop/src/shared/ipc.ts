@@ -13,6 +13,7 @@ import {
 } from '@rokura/protocol';
 import {z} from 'zod';
 
+import type {FileArtifact} from './artifacts';
 import {
   AddModelInput,
   CreateWorktreeInput,
@@ -260,6 +261,8 @@ export const invokes = {
       z.enum(['reveal', 'browser', 'default']),
     ]),
   ),
+  /** Reads a file of the open project to show in a tab, as an artifact. */
+  readFile: returns<FileArtifact>()(z.tuple([z.string().min(1).max(4096)])),
   /** Token use across every thread, by day, with each thread's prices. */
   getUsage: returns<UsageReport>()(none),
   /** The tabs beside the threads of a checkout: the project's main one, or a worktree. */

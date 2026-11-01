@@ -1,4 +1,9 @@
-import {CopyIcon, ExternalLinkIcon, GlobeIcon} from 'lucide-react';
+import {
+  CopyIcon,
+  ExternalLinkIcon,
+  GlobeIcon,
+  PanelTopIcon,
+} from 'lucide-react';
 import {type ReactNode, useEffect, useState} from 'react';
 
 import {FolderIcon} from '@/components/icons';
@@ -11,6 +16,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {useArtifacts} from '@/features/artifacts/context';
 import {cn} from '@/lib/utils';
 
 /** "src/app.ts:42:7" or "src/app.ts#L42" names the file src/app.ts. */
@@ -67,8 +73,8 @@ function revealLabel(): string {
 }
 
 /**
- * A file the agent mentioned. Once it's found in the open project it becomes a button with a menu to open it in the
- * browser, show it in Finder or open it in its default app; until then, or when it isn't there, `fallback` is shown.
+ * A file the agent mentioned. Once it's found in the open project it becomes a button with a menu to open it as an
+ * artifact in its own tab, in the browser, show it in Finder or open it in its default app; until then, or when it isn't there, `fallback` is shown.
  */
 export function FileLink({
   path,
@@ -83,6 +89,7 @@ export function FileLink({
   className?: string;
 }) {
   const file = stripLocation(path.trim());
+  const {openFile} = useArtifacts();
   const [found, setFound] = useState<{
     absolute: string;
     relative: string;
@@ -128,6 +135,12 @@ export function FileLink({
           <DropdownMenuLabel className="max-w-80 truncate font-mono">
             {found.relative}
           </DropdownMenuLabel>
+          {openFile && (
+            <DropdownMenuItem onClick={() => openFile(file)}>
+              <PanelTopIcon />
+              Open as artifact
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onClick={() => open('browser')}>
             <GlobeIcon />
             Open in browser
