@@ -1,6 +1,7 @@
 import { CALL_TOOL, FIND_TOOLS, type StepUsage } from "@rokura/protocol";
 import type { ContextMessage, MemoryCall, ModelPricing, ThreadContext } from "@shared/types";
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
+
 import { CodeBlock, CodePre, languageFor } from "@/components/code-block";
 import { InfoHint } from "@/components/info-hint";
 import { Page, PageBody, PageDescription, PageHeader, PageTitle } from "@/components/page";
@@ -10,6 +11,7 @@ import { CommandTerminal } from "@/features/terminal";
 import { commandInput, EditDiff, editStrings, FileExcerpt, multiEditStrings } from "@/features/transcript";
 import { type Cost, stepCost, usd } from "@/lib/cost";
 import { cn } from "@/lib/utils";
+
 import { type Activity, activityOf, type Block, parseBlock, splitResult } from "./context-model";
 import { type MemoryView, type TurnMemory, turnMemory } from "./memory-model";
 import { MEMORY_COLOR, ObservationsBlock, ObserverCard, ResumeBanner } from "./memory-view";
@@ -75,8 +77,7 @@ export function ContextPage({
         <PageHeader>
           <PageTitle>Context</PageTitle>
           <PageDescription>
-            What the model was sent for this message: each step's conversation, what Roku told it, and the tools it
-            had.
+            What the model was sent for this message: each step's conversation, what Roku told it, and the tools it had.
           </PageDescription>
         </PageHeader>
 
@@ -336,7 +337,7 @@ function Messages({ messages }: { messages: ContextMessage[] }) {
   return (
     <div className="flex flex-col gap-2">
       {messages.map((m, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: messages have no ids and never reorder
+        // oxlint-disable-next-line react/no-array-index-key -- messages have no ids and never reorder
         <MessageView key={i} message={m} />
       ))}
     </div>
@@ -381,7 +382,7 @@ function MessageView({ message }: { message: ContextMessage }) {
   return (
     <div className="flex flex-col gap-1">
       {shown.map((part, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: parts have no ids and never reorder
+        // oxlint-disable-next-line react/no-array-index-key -- parts have no ids and never reorder
         <PartView key={i} role={message.role} part={part} />
       ))}
     </div>

@@ -11,8 +11,10 @@ import {
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { siLinear, siNotion } from "simple-icons";
+
 import { Logo } from "@/components/logo";
 import { cn } from "@/lib/utils";
+
 import { Mark, ServiceRolodex } from "./service-rolodex";
 
 type Slide = { eyebrow: string; title: string; body: string; art: ReactNode };
@@ -323,7 +325,7 @@ export function FeatureSlides() {
   const [i, setI] = useState(0);
   const [auto, setAuto] = useState(() => !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: restarts the timer on every slide, so each gets its full time.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- restarts the timer on every slide, so each gets its full time.
   useEffect(() => {
     if (!auto) return;
     const id = setTimeout(() => setI((n) => (n + 1) % SLIDES.length), SLIDE_MS);

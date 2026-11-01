@@ -1,6 +1,8 @@
 import type { FileDiff } from "@shared/types";
 import { useEffect, useState } from "react";
+
 import { ipcErrorMessage } from "@/lib/ipc-error";
+
 import type { FileChange } from "./file-changes";
 
 export type LoadedDiff = FileDiff | { error: string };
@@ -33,7 +35,7 @@ export function useFileDiffs(
   // Another edit to a file already listed changes its hunks, not its path, and should load it again.
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `edits` and `version` only trigger a reload
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- `edits` and `version` only trigger a reload
   useEffect(() => {
     if (!threadId || !paths) return setEntry({ threadId, diffs: new Map() });
     let live = true;

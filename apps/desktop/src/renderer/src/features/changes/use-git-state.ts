@@ -1,7 +1,9 @@
 import type { SharedChoice } from "@shared/inputs";
 import type { AgentStaging, GitState, SharedFile } from "@shared/types";
 import { useCallback, useEffect, useState } from "react";
+
 import { ipcErrorMessage } from "@/lib/ipc-error";
+
 import type { FileChange } from "./file-changes";
 
 export interface GitActions {
@@ -52,7 +54,6 @@ export function useGitState(
   const paths = changes.map((c) => c.path).join("\n");
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `edits` and `running` only trigger a refresh
   useEffect(() => {
     setError(null);
     if (!threadId || !paths) return setState(null);
@@ -69,6 +70,7 @@ export function useGitState(
       live = false;
       window.removeEventListener("focus", refresh);
     };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `edits` and `running` only trigger a refresh
   }, [threadId, paths, edits, running]);
 
   const commit = useCallback(

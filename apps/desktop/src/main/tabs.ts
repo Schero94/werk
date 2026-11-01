@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+
 import type { PlaceTabs, TerminalTab, ToolTab } from "../shared/types";
 import type { Terminals } from "./terminals";
 
@@ -83,6 +84,7 @@ export class Tabs {
 
   /** Closes every tab of a project's checkouts, e.g. a project that was deleted. */
   closeProject(projectId: string): void {
+    // oxlint-disable-next-line unicorn/no-useless-spread -- closePlace deletes from the map, so iterate a copy
     for (const { place } of [...this.places.values()]) if (place.projectId === projectId) this.closePlace(place);
   }
 

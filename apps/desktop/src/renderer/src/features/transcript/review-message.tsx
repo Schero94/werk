@@ -1,4 +1,5 @@
 import { MessageSquareIcon } from "lucide-react";
+
 import { CodeBlock, languageFor } from "@/components/code-block";
 import type { ReviewMessage } from "@/lib/review-message";
 
@@ -23,7 +24,7 @@ export function ReviewMessageCard({ review }: { review: ReviewMessage }) {
           {review.comments.map((c, i) => {
             const slash = c.path.lastIndexOf("/");
             return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a sent review never changes
+              // oxlint-disable-next-line react/no-array-index-key -- a sent review never changes
               <li key={i} className="overflow-hidden rounded-[12px] border border-hairline-soft bg-surface">
                 <div className="flex min-w-0 items-baseline gap-2 px-3 pt-2.5 pb-2">
                   <span className="min-w-0 truncate font-mono text-[12px]" title={c.path}>

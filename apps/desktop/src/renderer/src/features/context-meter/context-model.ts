@@ -1,5 +1,6 @@
 import { CALL_TOOL, FIND_TOOLS, LOAD_SKILL } from "@rokura/protocol";
 import type { ContextMessage } from "@shared/types";
+
 import type { Turn } from "./use-thread-context";
 
 /** A heading and its text inside a context block or reminder. */
@@ -121,7 +122,7 @@ export function activityOf(messages: readonly ContextMessage[], turns: readonly 
       if (p.type !== "tool-result") continue;
       const out = p.output as { type?: string; value?: unknown } | undefined;
       const text = typeof out?.value === "string" ? out.value : "";
-      const failed = out?.type === "execution-denied" || /^Error: /.test(text);
+      const failed = out?.type === "execution-denied" || text.startsWith("Error: ");
       results.set(String(p.toolCallId), { ok: !failed, text });
     }
   }

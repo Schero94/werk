@@ -1,4 +1,5 @@
 import { useState } from "react";
+
 import { CodePre } from "@/components/code-block";
 import { CheckIcon, ShieldIcon, TerminalIcon, XIcon } from "@/components/icons";
 import { ProposalActions, ProposalBody, ProposalFrame, ProposalHeader } from "@/components/proposal-card";
@@ -6,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { McpLogo } from "@/features/mcp";
 import { cn } from "@/lib/utils";
+
 import type { Answer, Item } from "./transcript-reducer";
 
 export function ApprovalCard({ item, onAnswer }: { item: Extract<Item, { kind: "approval" }>; onAnswer: Answer }) {
@@ -52,7 +54,7 @@ export function ApprovalCard({ item, onAnswer }: { item: Extract<Item, { kind: "
           <CodePre className="max-h-80 overflow-auto px-2.5 py-2">
             {action.preview.split("\n").map((line, i) => (
               <div
-                // biome-ignore lint/suspicious/noArrayIndexKey: diff lines repeat and never reorder
+                // oxlint-disable-next-line react/no-array-index-key -- diff lines repeat and never reorder
                 key={i}
                 className={cn(
                   line.startsWith("+ ") && "bg-success-soft text-success-ink",

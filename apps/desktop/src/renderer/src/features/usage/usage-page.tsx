@@ -1,10 +1,12 @@
 import type { Workspace } from "@shared/types";
 import { type ComponentProps, Fragment, type ReactNode, useMemo, useState } from "react";
+
 import { ChevronLeftIcon, ChevronRightIcon } from "@/components/icons";
 import { Mascot } from "@/components/mascot";
 import { Page, PageBody, PageDescription, PageHeader, PageTitle } from "@/components/page";
 import { usd, usdCents } from "@/lib/cost";
 import { cn } from "@/lib/utils";
+
 import {
   type Breakdown,
   breakdown,
@@ -183,8 +185,7 @@ function BreakdownPanel({
     parts.unpricedCalls > 0 &&
       `${parts.unpricedCalls} ${parts.unpricedCalls === 1 ? "call" : "calls"} ran on models without listed prices and aren't counted.`,
     parts.estimated && "Some models don't list cache prices, so their cached tokens are counted at the input rate.",
-    parts.approximate &&
-      "Some messages were sent before Roku recorded when, so they're dated by their thread instead.",
+    parts.approximate && "Some messages were sent before Roku recorded when, so they're dated by their thread instead.",
   ].filter(Boolean) as string[];
 
   const rise = "animate-[rise-in_240ms_var(--ease-out)_both]";
@@ -459,7 +460,7 @@ function SliceList<S extends Slice>({
           );
         })}
         {Array.from({ length: filler }, (_, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: placeholders have nothing else to key on.
+          // oxlint-disable-next-line react/no-array-index-key -- placeholders have nothing else to key on.
           <div key={i} className={ROW} aria-hidden>
             <span className="type-small">&nbsp;</span>
           </div>

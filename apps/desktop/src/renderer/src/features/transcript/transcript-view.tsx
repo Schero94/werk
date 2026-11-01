@@ -3,6 +3,7 @@ import { attachmentUrl } from "@shared/preview";
 import type { ModelPricing } from "@shared/types";
 import { CircleAlertIcon, CircleCheckIcon, GaugeIcon, SquareIcon } from "lucide-react";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+
 import { AttachmentChip } from "@/components/attachment-chip";
 import { CostTag } from "@/components/cost-tag";
 import { ChevronRightIcon, ForkIcon } from "@/components/icons";
@@ -15,6 +16,7 @@ import { ArtifactCard } from "@/features/artifacts";
 import { totalCost } from "@/lib/cost";
 import { parseReviewMessage } from "@/lib/review-message";
 import { cn } from "@/lib/utils";
+
 import { ActivityGroup } from "./activity-group";
 import { AgentsCard } from "./agent-row";
 import { ApprovalCard } from "./approval-card";
@@ -136,18 +138,18 @@ export function TranscriptView({
   const answer = useLatest(onAnswer) as Answer;
   const [shown, setShown] = useState(TURNS_SHOWN);
   const top = useRef<HTMLDivElement>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: start from the latest turns in each thread
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- start from the latest turns in each thread
   useEffect(() => setShown(TURNS_SHOWN), [threadId]);
   // Sending a message or opening another thread jumps to the end, even from up the transcript.
   const lastUser = items.findLast((item) => item.kind === "user")?.id;
   const awaiting = awaitingUser(items);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-follow on a new thread or a new message
   useEffect(() => {
     following.current = true;
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- re-follow on a new thread or a new message
   }, [threadId, lastUser]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll whenever new items arrive
   useEffect(() => {
     if (following.current) end.current?.scrollIntoView({ block: "end" });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- scroll whenever new items arrive
   }, [items]);
 
   // Each segment is one turn, ending at its fork point, so hovering anywhere in it reveals the fork button.

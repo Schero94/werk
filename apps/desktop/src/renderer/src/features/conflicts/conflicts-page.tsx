@@ -10,11 +10,13 @@ import {
   XIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+
 import { Button } from "@/components/ui/button";
 import { ERROR_BANNER } from "@/features/changes";
 import { codeEditorOptions } from "@/features/changes/code-theme";
 import { languageFor, monaco } from "@/features/changes/monaco";
 import { cn } from "@/lib/utils";
+
 import { type Choice, type ConflictBlock, choose, countConflicts, parseConflicts } from "./markers";
 import type { ConflictsApi } from "./use-conflicts";
 
@@ -330,14 +332,14 @@ function Blocks({
       {segments.map((s, i) => {
         if (s.kind === "text") {
           return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: segments are positional; they re-parse as the draft changes.
+            // oxlint-disable-next-line react/no-array-index-key -- segments are positional; they re-parse as the draft changes.
             <Context key={i} text={s.text} first={i === 0} last={i === segments.length - 1} />
           );
         }
         index++;
         const at = index;
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: as above.
+          // oxlint-disable-next-line react/no-array-index-key -- as above.
           <Block key={i} block={s} names={names} locked={locked} onChoose={(c) => onChoose(at, c)} />
         );
       })}
@@ -440,7 +442,6 @@ function Editor({
   const latest = useRef(onChange);
   latest.current = onChange;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: made once per file; value and readOnly follow below.
   useEffect(() => {
     const model = monaco.editor.createModel(value, languageFor(path));
     const e = monaco.editor.create(host.current!, {
@@ -465,6 +466,7 @@ function Editor({
       model.dispose();
       editor.current = null;
     };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- made once per file; value and readOnly follow below.
   }, [path]);
 
   useEffect(() => {

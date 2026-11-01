@@ -1,5 +1,6 @@
 import { describeAnswer, describeQuestions, type Question, type QuestionAnswer } from "@rokura/protocol";
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -14,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+
 import type { ApprovalItem } from "./group-items";
 import type { Answer } from "./transcript-reducer";
 
@@ -98,7 +100,7 @@ function Pending({ item, questions, onAnswer }: { item: ApprovalItem; questions:
   };
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: catches ⌘↵ from the fields inside
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- catches ⌘↵ from the fields inside
     <div onKeyDown={onKeyDown}>
       <ProposalFrame>
         {/* Where you are, then the question. The progress bar stands in for a number tile. */}
@@ -113,7 +115,7 @@ function Pending({ item, questions, onAnswer }: { item: ApprovalItem; questions:
               <div className="ml-auto flex items-center gap-1" aria-hidden>
                 {questions.map((_, i) => (
                   <button
-                    // biome-ignore lint/suspicious/noArrayIndexKey: the questions never change
+                    // oxlint-disable-next-line react/no-array-index-key -- the questions never change
                     key={i}
                     type="button"
                     tabIndex={-1}
@@ -157,7 +159,7 @@ function Pending({ item, questions, onAnswer }: { item: ApprovalItem; questions:
             {questions.map((other, i) =>
               i === step ? null : (
                 <QuestionRow
-                  // biome-ignore lint/suspicious/noArrayIndexKey: the questions never change
+                  // oxlint-disable-next-line react/no-array-index-key -- the questions never change
                   key={i}
                   number={i + 1}
                   prompt={other.prompt}
@@ -363,9 +365,9 @@ function QuestionField({
   const field = useRef<HTMLFieldSetElement>(null);
   // Focus the question itself when it opens, not its first option: number keys pick straight away and Tab moves into
   // the options, but no option shows the keyboard focus mark before the user has moved to it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: focus once, when the question opens
   useEffect(() => {
     if (rows.length) field.current?.focus({ preventScroll: true });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- focus once, when the question opens
   }, []);
 
   return (
@@ -510,7 +512,7 @@ function Answered({ questions, answers }: { questions: Question[]; answers: (Que
       </div>
       <ol className="flex flex-col px-2 pb-2">
         {questions.map((q, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: the questions never change
+          // oxlint-disable-next-line react/no-array-index-key -- the questions never change
           <AnsweredRow key={i} number={i + 1} prompt={q.prompt} answer={given[i]?.trim() || null} />
         ))}
       </ol>
@@ -530,7 +532,7 @@ function AnsweredRow({ number, prompt, answer }: { number: number; prompt: strin
   const expandable = overflows || !!answer?.includes("\n");
 
   // Measured only while closed: open, nothing is cut off, and the row must stay closable.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the spans remount when the row turns into a button
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- the spans remount when the row turns into a button
   useLayoutEffect(() => {
     if (open) return;
     const els = [promptRef.current, answerRef.current].filter((el): el is HTMLSpanElement => !!el);

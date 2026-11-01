@@ -2,6 +2,7 @@ import { ARTIFACT_KIND_LABEL, type ArtifactKind } from "@shared/artifacts";
 import type { ToolTab } from "@shared/types";
 import { BotIcon, ChevronDownIcon, GitMergeIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
+
 import { ChevronRightIcon, PlusIcon, TerminalIcon, XIcon } from "@/components/icons";
 import {
   DropdownMenu,
@@ -175,7 +176,7 @@ export function TabStrip({
             </DropdownMenuItem>
           ) : (
             folders.map((name, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: folders are addressed by position, and names can repeat.
+              // oxlint-disable-next-line react/no-array-index-key -- folders are addressed by position, and names can repeat.
               <DropdownMenuItem key={i} onClick={() => onNewTerminal(i)}>
                 <TerminalIcon size={14} />
                 Terminal in {name}
@@ -226,7 +227,7 @@ function TabGroup({
 
   const menu = items.length > 1 && (
     // The menu renders in a portal, but React still bubbles its events to the tab: keep them from selecting it.
-    // biome-ignore lint/a11y/noStaticElementInteractions: only stops events from reaching the tab.
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- only stops events from reaching the tab.
     <span className="contents" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -367,7 +368,7 @@ function RenameField({ initial, onDone }: { initial: string; onDone: (title: str
   const [value, setValue] = useState(initial);
   return (
     <input
-      // biome-ignore lint/a11y/noAutofocus: it appears because the user asked to rename the tab.
+      // oxlint-disable-next-line jsx-a11y/no-autofocus -- it appears because the user asked to rename the tab.
       autoFocus
       aria-label="Tab name"
       value={value}

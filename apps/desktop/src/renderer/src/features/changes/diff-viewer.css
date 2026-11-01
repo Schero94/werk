@@ -78,9 +78,7 @@
 .review-diff-numbered .inline-deleted-margin-view-zone .delete-sign {
   left: 0;
   /* 18px is lineDecorationsWidth in EDITOR_OPTIONS. */
-  /* biome-ignore lint/complexity/noImportantStyles: see above */
   right: 18px !important;
-  /* biome-ignore lint/complexity/noImportantStyles: see above */
   width: auto !important;
   padding-right: 0;
 }

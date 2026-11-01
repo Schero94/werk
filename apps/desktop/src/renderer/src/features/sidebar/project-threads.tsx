@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+
 import {
   AlertIcon,
   CheckIcon,
@@ -47,6 +48,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import type { ProjectTabId } from "@/features/projects";
 import { relativeTime } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
+
 import { NewWorktreeDialog } from "./new-worktree-dialog";
 import { SidebarAction, SidebarLabel, SidebarMeta, SidebarRow, SidebarRowActions } from "./sidebar-parts";
 import { ThreadRow } from "./thread-row";
@@ -713,7 +715,7 @@ function useWorktreeStatus(projectId: string, enabled: boolean, signature: strin
       }
     }
   }, [projectId, cacheKey]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` is what says the places changed.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- `signature` is what says the places changed.
   useEffect(() => {
     if (enabled) load();
   }, [enabled, load, signature]);
@@ -786,7 +788,7 @@ function PlaceHeader({
             className="mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border border-hairline-strong bg-surface px-1 type-small text-ink outline-3 outline-focus-ring outline-solid"
             aria-label="Worktree name"
             value={draft}
-            // biome-ignore lint/a11y/noAutofocus: renaming starts from an explicit action, so the field should take focus.
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- renaming starts from an explicit action, so the field should take focus.
             autoFocus
             onFocus={(e) => {
               setDraft(name);
@@ -1217,7 +1219,7 @@ function NoticeCard({
     timer.current = undefined;
     left.current = Math.max(1500, left.current - (Date.now() - since.current));
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new notice restarts the timer
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new notice restarts the timer
   useEffect(() => {
     if (sticky) return;
     left.current = duration;

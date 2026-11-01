@@ -45,7 +45,7 @@ export function useConflicts(place: Place | null, signal: unknown): ConflictsApi
     if (id === latest.current) setState(next);
   }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the place's key and `signal` are what say to read again.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- the place's key and `signal` are what say to read again.
   useEffect(() => {
     setError(null);
     void reload();

@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { accessSync, chmodSync, constants, existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+
 import { type IPty, spawn } from "node-pty";
+
 import type { TerminalSnapshot } from "../shared/types";
 
 /** What a shell printed is kept up to this many characters, so a tab shown again later has recent output. */
@@ -112,6 +114,7 @@ export class Terminals {
   }
 
   shutdown(): void {
+    // oxlint-disable-next-line unicorn/no-useless-spread -- close deletes from the map, so iterate a copy
     for (const id of [...this.shells.keys()]) this.close(id);
   }
 }

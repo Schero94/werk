@@ -11,8 +11,10 @@ import {
   XIcon,
 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
+
 import { TAB_ACTION as ACTION, ComposerTab, TAB_ACTION_PRIMARY } from "@/components/composer-tab";
 import { cn } from "@/lib/utils";
+
 import { CommitWarning, useCommitFlow } from "./commit-flow";
 import type { FileChange } from "./file-changes";
 import { type LoadedDiff, totalStats } from "./use-file-diffs";
@@ -48,13 +50,13 @@ export function ChangesBar({
   // A commit asked for while the agent works waits for its run to finish, since its files may still change.
   const [queued, setQueued] = useState<Queued | null>(null);
   const uncommitted = state?.uncommitted ?? 0;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once when the run ends; `flow` is rebuilt every render
   useEffect(() => {
     if (running || !queued) return;
     setQueued(null);
     // The agent may have committed everything itself by then; nothing's left to do.
     if (uncommitted === 0) return;
     void (queued.kind === "agent" ? flow.agentCommit() : flow.commit(queued.message));
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs once when the run ends; `flow` is rebuilt every render
   }, [running, queued]);
 
   const canPush = state !== null && state.unpushed > 0 && state.canPush;
@@ -150,7 +152,7 @@ export function ChangesBar({
         canCommit && (
           <form onSubmit={submit} className="flex items-center gap-1.5 border-t border-hairline py-1.5 pr-1.5 pl-3">
             <input
-              // biome-ignore lint/a11y/noAutofocus: opened by clicking Commit, so typing the message comes next
+              // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by clicking Commit, so typing the message comes next
               autoFocus
               value={message}
               onChange={(e) => setMessage(e.target.value)}

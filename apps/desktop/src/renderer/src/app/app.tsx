@@ -2,6 +2,7 @@ import { memoryMarks } from "@rokura/protocol";
 import type { Project } from "@shared/types";
 import { CircleAlertIcon, FileDiffIcon, GaugeIcon, GitMergeIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+
 import { PaperclipIcon } from "@/components/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -49,6 +50,7 @@ import { awaitingUser, TranscriptView } from "@/features/transcript";
 import { UsageCard, UsagePage, useUsage } from "@/features/usage";
 import { totalCost } from "@/lib/cost";
 import { cn } from "@/lib/utils";
+
 import { AppRail } from "./app-rail";
 import { Titlebar } from "./titlebar";
 import { useAppState } from "./use-app-state";
@@ -244,9 +246,9 @@ export function App() {
   );
   // Read again when a turn ends and when the workspace changes, as it does after the sidebar's branch actions.
   const conflicts = useConflicts(conflictPlace, `${transcript.running}`);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new workspace is the signal; reload reads git itself.
   useEffect(() => {
     void conflicts.reload();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new workspace is the signal; reload reads git itself.
   }, [workspace, conflicts.reload]);
 
   // Ctrl+` flips between the conversation and a terminal, as in most editors. Capture phase, so it works while a
@@ -678,7 +680,7 @@ export function App() {
                         // The turn that switched the model from the earlier messages to observations.
                         resumed: Boolean(
                           threadContext.context?.messages[t.user] &&
-                            memoryMarks(threadContext.context.messages[t.user]!).resume,
+                          memoryMarks(threadContext.context.messages[t.user]!).resume,
                         ),
                       })),
                       selected: threadContext.selected,

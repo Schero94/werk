@@ -1,8 +1,10 @@
 import { CALL_TOOL, FIND_TOOLS } from "@rokura/protocol";
 import type { ThreadContext } from "@shared/types";
 import { useMemo } from "react";
+
 import { McpLogo } from "@/features/mcp";
 import { cn } from "@/lib/utils";
+
 import { type Activity, type ToolUse, toolUses } from "./context-model";
 import { approx, Collapsible, json, Pill, Section, ToolDetails, where } from "./parts";
 
@@ -140,7 +142,7 @@ export function ToolsPanel({
           <ol className="m-0 flex list-none flex-col p-0">
             {events.map((a, i) => (
               <li
-                // biome-ignore lint/suspicious/noArrayIndexKey: activity never reorders
+                // oxlint-disable-next-line react/no-array-index-key -- activity never reorders
                 key={i}
                 className={cn(
                   "flex items-baseline gap-3 border-hairline-soft border-b py-1.5 last:border-b-0",

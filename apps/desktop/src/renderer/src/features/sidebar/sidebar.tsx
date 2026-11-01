@@ -2,6 +2,7 @@ import type { Project, Workspace } from "@shared/types";
 import { ArchiveIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
+
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -21,6 +22,7 @@ import {
 import { PROJECT_TABS, ProjectGlyph, type ProjectTabId } from "@/features/projects";
 import { SETTINGS_TABS, type SettingsTabId } from "@/features/settings";
 import { cn } from "@/lib/utils";
+
 import { ProjectThreads } from "./project-threads";
 import {
   SidebarAction,
@@ -135,7 +137,7 @@ export function Sidebar({
           <div className="flex flex-col gap-0.5">
             {contextView.turns.map((t, i) => (
               <SidebarNav
-                // biome-ignore lint/suspicious/noArrayIndexKey: turns have no ids and never reorder
+                // oxlint-disable-next-line react/no-array-index-key -- turns have no ids and never reorder
                 key={i}
                 active={contextView.selected === i}
                 onClick={() => contextView.onSelect(i)}

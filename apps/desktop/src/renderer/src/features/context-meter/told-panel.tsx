@@ -1,6 +1,8 @@
 import type { ThreadContext } from "@shared/types";
 import { useMemo } from "react";
+
 import { cn } from "@/lib/utils";
+
 import type { Activity, BlockSection, Position } from "./context-model";
 import { approx, Collapsible, Pill, Section, where } from "./parts";
 
@@ -82,7 +84,7 @@ export function ToldPanel({
         ) : (
           <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
             {reminders.map((r, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: activity never reorders
+              // oxlint-disable-next-line react/no-array-index-key -- activity never reorders
               <li key={i} className={cn("flex items-start gap-3", r.turn > turn && "opacity-45")}>
                 <button
                   type="button"

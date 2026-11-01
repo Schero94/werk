@@ -133,9 +133,7 @@ h3 {
   *,
   *::before,
   *::after {
-    /* biome-ignore lint/complexity/noImportantStyles: see above */
     animation-duration: 0.01ms !important;
-    /* biome-ignore lint/complexity/noImportantStyles: see above */
     transition-duration: 0.01ms !important;
   }
 }

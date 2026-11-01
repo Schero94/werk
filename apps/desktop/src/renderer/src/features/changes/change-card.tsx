@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+
 import { DiffStat, FilePath } from "./diff-stat";
 import { CodeViewer, DiffViewer } from "./lazy-viewers";
 
@@ -64,7 +65,7 @@ export function ChangeCard({ path, edits }: { path: string; edits: SnippetEdit[]
         )}
       </header>
       {edits.map((edit, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: a call's edits are a fixed list
+        // oxlint-disable-next-line react/no-array-index-key -- a call's edits are a fixed list
         <Fragment key={i}>
           {i > 0 && (
             <div className="border-y border-hairline bg-code-hunk px-3 py-1 font-mono text-[length:var(--text-caption-size)] text-muted-ink">
