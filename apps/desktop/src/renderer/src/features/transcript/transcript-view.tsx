@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import { ActivityGroup } from "./activity-group";
 import { AgentsCard } from "./agent-row";
 import { ApprovalCard } from "./approval-card";
-import { CommitRequestCard } from "./commit-request";
+import { type CommitOutcome, CommitRequestCard, commitOutcomes } from "./commit-request";
 import { formatDuration, type Grouped, groupItems } from "./group-items";
 import { KeyErrorCard, type KeyFix, KeyFixContext } from "./key-error-card";
 import { ProposalCard } from "./proposal-card";
@@ -93,6 +93,12 @@ const ResumeContext = createContext<(() => void) | undefined>(undefined);
 /** Condenses a thread whose context window filled up into observations and continues from them; absent where it can't. */
 const CondenseContext = createContext<(() => void) | undefined>(undefined);
 
+/** What became of each commit request, by its message's id, and whether the thread is still working on it. */
+const CommitsContext = createContext<{ outcomes: Map<string, CommitOutcome>; running: boolean }>({
+  outcomes: new Map(),
+  running: false,
+});
+
 export function TranscriptView({
   threadId = null,
   items,
@@ -154,6 +160,7 @@ export function TranscriptView({
   }[] = [];
   let current: (typeof segments)[number] | null = null;
   const grouped = useMemo(() => groupItems(items), [items]);
+  const commits = useMemo(() => ({ outcomes: commitOutcomes(items), running }), [items, running]);
   for (const item of grouped) {
     if (item.kind === "fork-point") {
       if (current) {
@@ -185,35 +192,37 @@ export function TranscriptView({
     <ResumeContext.Provider value={running ? undefined : onResume}>
       <CondenseContext.Provider value={running ? undefined : onCondense}>
         <KeyFixContext.Provider value={running ? undefined : keyFix}>
-          <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
-            {hidden > 0 && <div ref={top} className="h-px" />}
-            {segments.slice(hidden).map((seg) => (
-              <div key={seg.key} className="group/turn flex flex-col gap-3">
-                {seg.items.map((item) => (
-                  <GroupedItem key={item.id} item={item} pricing={pricing} onShowCost={showCost} onAnswer={answer} />
-                ))}
-                {seg.fork && (onFork || seg.at !== undefined) && (
-                  <TurnFooter at={seg.at} onFork={onFork ? () => onFork(seg.fork as number) : undefined} />
-                )}
-              </div>
-            ))}
-            {running && (
-              <div className="-ml-1 inline-flex items-center gap-2.5 type-small text-muted-ink">
-                {awaiting ? (
-                  <>
-                    <Mascot size={36} />
-                    <span>{awaiting === "answers" ? "Waiting for your answers" : "Waiting for your approval"}</span>
-                  </>
-                ) : (
-                  <>
-                    <Mascot size={36} expression="thinking" />
-                    <span className="animate-thinking">Working…</span>
-                  </>
-                )}
-              </div>
-            )}
-            <div ref={end} />
-          </div>
+          <CommitsContext.Provider value={commits}>
+            <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
+              {hidden > 0 && <div ref={top} className="h-px" />}
+              {segments.slice(hidden).map((seg) => (
+                <div key={seg.key} className="group/turn flex flex-col gap-3">
+                  {seg.items.map((item) => (
+                    <GroupedItem key={item.id} item={item} pricing={pricing} onShowCost={showCost} onAnswer={answer} />
+                  ))}
+                  {seg.fork && (onFork || seg.at !== undefined) && (
+                    <TurnFooter at={seg.at} onFork={onFork ? () => onFork(seg.fork as number) : undefined} />
+                  )}
+                </div>
+              ))}
+              {running && (
+                <div className="-ml-1 inline-flex items-center gap-2.5 type-small text-muted-ink">
+                  {awaiting ? (
+                    <>
+                      <Mascot size={36} />
+                      <span>{awaiting === "answers" ? "Waiting for your answers" : "Waiting for your approval"}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mascot size={36} expression="thinking" />
+                      <span className="animate-thinking">Working…</span>
+                    </>
+                  )}
+                </div>
+              )}
+              <div ref={end} />
+            </div>
+          </CommitsContext.Provider>
         </KeyFixContext.Provider>
       </CondenseContext.Provider>
     </ResumeContext.Provider>
@@ -298,6 +307,7 @@ const GroupedItem = memo(
 );
 
 function GroupedItemBody({ item, pricing, onShowCost, onAnswer }: GroupedItemProps) {
+  const commits = useContext(CommitsContext);
   switch (item.kind) {
     case "worked":
       return <WorkedGroup item={item} pricing={pricing} onShowCost={onShowCost} onAnswer={onAnswer} />;
@@ -316,7 +326,7 @@ function GroupedItemBody({ item, pricing, onShowCost, onAnswer }: GroupedItemPro
         );
       }
       const review = parseReviewMessage(item.text);
-      const commitPaths = item.intent?.kind === "commit" ? item.intent.paths : null;
+      const commit = item.intent?.kind === "commit" ? item.intent : null;
       return (
         <div className="my-2 flex max-w-[80%] flex-col items-end gap-2 self-end">
           {item.attachments.length > 0 && (
@@ -326,8 +336,13 @@ function GroupedItemBody({ item, pricing, onShowCost, onAnswer }: GroupedItemPro
               ))}
             </div>
           )}
-          {commitPaths ? (
-            <CommitRequestCard paths={commitPaths} />
+          {commit ? (
+            <CommitRequestCard
+              paths={commit.paths}
+              push={commit.push}
+              outcome={commits.outcomes.get(item.id)}
+              running={commits.running}
+            />
           ) : review ? (
             <ReviewMessageCard review={review} />
           ) : (
