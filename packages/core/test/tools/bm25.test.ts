@@ -30,6 +30,12 @@ test('ranks by match, finds plurals, and leaves out non-matches', () => {
   assert.deepEqual(ids('the'), []);
 });
 
+test('the last word matches as a prefix, and longer words forgive a typo', () => {
+  assert.deepEqual(ids('webh').sort(), ['a', 'd']);
+  assert.deepEqual(ids('webhok').sort(), ['a', 'd']);
+  assert.deepEqual(ids('queu worker'), ['b']);
+});
+
 test('a heavier field outranks the same word elsewhere', () => {
   const items = [
     {name: 'notes', body: 'about memory'},

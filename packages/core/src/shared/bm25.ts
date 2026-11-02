@@ -1,3 +1,5 @@
+import MiniSearch from 'minisearch';
+
 /** A piece of a document's text and how many times it counts, e.g. a name weighted above a description. */
 export interface SearchField {
   text: string;
@@ -31,8 +33,10 @@ const STOP_WORDS = new Set(
 );
 
 /**
- * Items ranked by how well they match `query`, with BM25 over the fields `fields` gives for each. Items matching no
- * word are left out; ties keep their input order, so callers can pre-sort by a fallback such as recency.
+ * Items ranked by how well they match `query`, with MiniSearch's BM25 over the fields `fields` gives for each; a
+ * field's weight boosts its score. The last query word also matches as a prefix ("lin" finds "linear") and longer
+ * words tolerate a typo. Items matching no word are left out; ties keep their input order, so callers can pre-sort by
+ * a fallback such as recency.
  */
 export function rankBM25<T>(
   query: string,
@@ -40,39 +44,42 @@ export function rankBM25<T>(
   fields: (item: T) => readonly SearchField[],
 ): T[] {
   const terms = [...new Set(searchWords(query))];
-  if (terms.length === 0) return [];
-  const docs = items.map(item =>
-    fields(item).flatMap(f => {
-      const w = searchWords(f.text);
+  if (terms.length === 0 || items.length === 0) return [];
 
-      return Array.from({length: f.weight ?? 1}, () => w).flat();
-    }),
+  const perItem = items.map(fields);
+  const names = Array.from(
+    {length: Math.max(...perItem.map(f => f.length))},
+    (_, i) => `f${i}`,
   );
 
-  const avg = docs.reduce((n, d) => n + d.length, 0) / Math.max(1, docs.length);
-  const df = new Map(
-    terms.map(term => [term, docs.filter(d => d.includes(term)).length]),
-  );
+  const boost: Record<string, number> = {};
+  for (const fs of perItem)
+    fs.forEach((f, i) => {
+      boost[`f${i}`] = Math.max(boost[`f${i}`] ?? 1, f.weight ?? 1);
+    });
 
-  const k1 = 1.2;
-  const b = 0.75;
-  const scored = docs.map((doc, i) => {
-    let score = 0;
-
-    for (const term of terms) {
-      const tf = doc.filter(w => w === term).length;
-      if (tf === 0) continue;
-      const n = df.get(term) ?? 0;
-      const idf = Math.log(1 + (docs.length - n + 0.5) / (n + 0.5));
-      score +=
-        (idf * tf * (k1 + 1)) / (tf + k1 * (1 - b + (b * doc.length) / avg));
-    }
-
-    return {item: items[i]!, score, i};
+  const index = new MiniSearch<Record<string, string | number>>({
+    fields: names,
+    tokenize: searchWords,
+    processTerm: term => term,
   });
 
-  return scored
-    .filter(s => s.score > 0)
+  index.addAll(
+    perItem.map((fs, id) => ({
+      id,
+      ...Object.fromEntries(fs.map((f, i) => [`f${i}`, f.text])),
+    })),
+  );
+
+  const last = terms.at(-1);
+  const hits = index.search(query, {
+    boost,
+    prefix: term => term === last && term.length >= 2,
+    fuzzy: term => (term.length >= 5 ? 1 : false),
+  });
+
+  return hits
+    .map(h => ({i: h.id as number, score: h.score}))
     .sort((x, y) => y.score - x.score || x.i - y.i)
-    .map(s => s.item);
+    .map(h => items[h.i]!);
 }
