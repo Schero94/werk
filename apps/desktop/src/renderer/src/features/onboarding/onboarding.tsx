@@ -1,80 +1,57 @@
-import type {AppSettings, CatalogModelSummary} from '@shared/types';
+import type {
+  AppSettings,
+  CatalogModelSummary,
+  ProviderSummary,
+} from '@shared/types';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
   Loader2Icon,
-  PlugIcon,
   ShieldCheckIcon,
 } from 'lucide-react';
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
-import {siAnthropic, siOpenrouter} from 'simple-icons';
 
 import {Logo} from '@/components/logo';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {ProviderCard} from '@/features/settings/provider-card';
 import {cn} from '@/lib/utils';
 
 import {defaultModel, MAJOR_PROVIDERS} from './default-model';
 import {FeatureSlides} from './feature-slides';
 
-type ProviderId = 'anthropic' | 'openai' | 'openrouter' | 'local';
+/** A catalog provider id, or `local` for a custom OpenAI-compatible endpoint. */
+type ProviderId = string;
 
-/** simple-icons dropped OpenAI's mark, so it's inlined here (24×24 viewBox, like simple-icons). */
-const OPENAI_PATH =
-  'M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z';
-
-const brand = (path: string) => (
-  <svg
-    viewBox="0 0 24 24"
-    className="size-[18px]"
-    fill="currentColor"
-    aria-hidden
-  >
-    <path d={path} />
-  </svg>
-);
-
-const PROVIDERS: {
+/** The providers shown as cards, matching the ones pinned on the Models page; the rest sit behind "Other provider". */
+const PINNED: {
   id: ProviderId;
   name: string;
   hint: string;
-  logo: ReactNode;
-  color: string;
   keyUrl?: string;
 }[] = [
   {
     id: 'anthropic',
     name: 'Anthropic',
     hint: 'Claude Opus, Sonnet, Haiku',
-    logo: brand(siAnthropic.path),
-    color: '#d97757',
     keyUrl: 'https://console.anthropic.com/settings/keys',
   },
   {
     id: 'openai',
     name: 'OpenAI',
     hint: 'GPT-6 family',
-    logo: brand(OPENAI_PATH),
-    color: '#000000',
     keyUrl: 'https://platform.openai.com/api-keys',
   },
   {
     id: 'openrouter',
     name: 'OpenRouter',
     hint: 'Hundreds of models, one key',
-    logo: brand(siOpenrouter.path),
-    color: '#6467f2',
     keyUrl: 'https://openrouter.ai/keys',
   },
-  {
-    id: 'local',
-    name: 'Custom',
-    hint: 'OpenAI-compatible API: Ollama, LM Studio, vLLM…',
-    logo: <PlugIcon className="size-[18px]" />,
-    color: '#555555',
-  },
 ];
+
+const LOCAL = 'local';
 
 const isMajor = (id: ProviderId) =>
   (MAJOR_PROVIDERS as readonly string[]).includes(id);
@@ -121,12 +98,17 @@ export function Onboarding({
   const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
   const [modelId, setModelId] = useState('');
   const [connectedModel, setConnectedModel] = useState<string | null>(null);
-  const [hasOpenRouter, setHasOpenRouter] = useState(false);
+  const [catalogProviders, setCatalogProviders] = useState<ProviderSummary[]>(
+    [],
+  );
+
+  const [showOthers, setShowOthers] = useState(false);
+  const [query, setQuery] = useState('');
+  /** The provider picked from the full list, kept as a card beside the pinned ones. */
+  const [extra, setExtra] = useState<ProviderId | null>(null);
 
   useEffect(() => {
-    void window.rokura
-      .getProviders()
-      .then(ps => setHasOpenRouter(ps.some(p => p.id === 'openrouter')));
+    void window.rokura.getProviders().then(setCatalogProviders);
   }, []);
 
   const needsModel = !isMajor(provider);
@@ -136,10 +118,64 @@ export function Onboarding({
 
   const [current, setCurrent] = useState<StepId>(initialStep);
   const index = steps.indexOf(current);
-  const info = PROVIDERS.find(p => p.id === provider)!;
-  const providers = PROVIDERS.filter(
-    p => p.id !== 'openrouter' || hasOpenRouter,
+  const pinned = PINNED.filter(
+    p => p.id !== 'openrouter' || catalogProviders.some(c => c.id === p.id),
   );
+
+  const pinnedInfo = PINNED.find(p => p.id === provider);
+  const info = {
+    name:
+      provider === LOCAL
+        ? 'Custom'
+        : (pinnedInfo?.name ??
+          catalogProviders.find(p => p.id === provider)?.name ??
+          provider),
+    keyUrl: pinnedInfo?.keyUrl,
+  };
+
+  const others = catalogProviders.filter(p => !PINNED.some(x => x.id === p.id));
+
+  const card = (p: ProviderSummary) => ({
+    id: p.id,
+    name: p.name,
+    detail: `${p.modelCount} ${p.modelCount === 1 ? 'model' : 'models'}`,
+  });
+
+  const customCard = {
+    id: LOCAL,
+    name: 'Custom',
+    detail: 'Ollama, LM Studio, vLLM…',
+  };
+
+  const pinnedCards = pinned.map(p => ({
+    id: p.id,
+    name: p.name,
+    detail: p.hint,
+  }));
+
+  // Pinned, plus the last provider chosen from the full list; it stays even after switching back to a pinned one.
+  const extraSummary = catalogProviders.find(p => p.id === extra);
+  const shownCards = [
+    ...pinnedCards,
+    ...(extra === LOCAL
+      ? [customCard]
+      : extraSummary
+        ? [card(extraSummary)]
+        : []),
+  ];
+
+  const q = query.trim().toLowerCase();
+  const allProviders = [...pinnedCards, ...others.map(card), customCard].filter(
+    p => !q || `${p.name} ${p.id}`.toLowerCase().includes(q),
+  );
+
+  const pickProvider = (id: ProviderId) => {
+    if (id === provider) return;
+    resetConnection();
+    setProvider(id);
+    setKey('');
+    if (!PINNED.some(p => p.id === id)) setExtra(id);
+  };
 
   /** Opens the Personal workspace (making it when missing) and hands over to Home. */
   const finish = async () => {
@@ -293,7 +329,11 @@ export function Onboarding({
         </div>
         <div
           key={current}
-          className="mx-auto flex w-full max-w-[560px] flex-1 animate-in flex-col px-10 pt-[12vh] pb-10 duration-200 fade-in"
+          // While browsing every provider the page stops growing, so the grid fills the window and scrolls inside it.
+          className={cn(
+            'mx-auto flex w-full max-w-[560px] flex-1 animate-in flex-col px-10 pt-[12vh] pb-10 duration-200 fade-in',
+            current === 'connect' && showOthers && 'min-h-0',
+          )}
         >
           {current === 'welcome' && (
             <>
@@ -324,144 +364,199 @@ export function Onboarding({
               <p className="mt-2 type-body text-muted-ink">
                 Pick one to start. You can add others later.
               </p>
-              <div className="mt-6 flex rounded-lg border border-hairline p-1">
-                {providers.map(p => (
+              {showOthers ? (
+                <>
+                  <div className="mt-6 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowOthers(false);
+                        setQuery('');
+                      }}
+                      className="flex items-center gap-1 type-caption text-muted-ink transition-colors hover:text-ink"
+                    >
+                      <ArrowLeftIcon className="size-3.5" /> Back
+                    </button>
+                    <Input
+                      autoFocus
+                      className="ml-auto h-8 w-48"
+                      placeholder="Search providers"
+                      aria-label="Search providers"
+                      value={query}
+                      spellCheck={false}
+                      onChange={e => setQuery(e.target.value)}
+                    />
+                  </div>
+                  <div className="mt-3 grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-2 overflow-y-auto">
+                    {allProviders.map(p => (
+                      <ProviderCard
+                        key={p.id}
+                        providerId={p.id}
+                        name={p.name}
+                        detail={p.detail}
+                        selected={p.id === provider}
+                        disabled={locked}
+                        onOpen={() => {
+                          pickProvider(p.id);
+                          setShowOthers(false);
+                          setQuery('');
+                        }}
+                      />
+                    ))}
+                    {allProviders.length === 0 && (
+                      <p className="col-span-3 type-caption text-muted-ink">
+                        No providers match “{query.trim()}”.
+                      </p>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div
+                    className="mt-6 grid gap-2"
+                    style={{
+                      gridTemplateColumns: `repeat(${shownCards.length}, minmax(0, 1fr))`,
+                    }}
+                  >
+                    {shownCards.map(p => (
+                      <ProviderCard
+                        key={p.id}
+                        providerId={p.id}
+                        name={p.name}
+                        detail={p.detail}
+                        selected={p.id === provider}
+                        disabled={locked}
+                        onOpen={() => pickProvider(p.id)}
+                      />
+                    ))}
+                  </div>
                   <button
-                    key={p.id}
                     type="button"
                     disabled={locked}
-                    onClick={() => {
-                      if (p.id === provider) return;
-                      resetConnection();
-                      setProvider(p.id);
-                      setKey('');
-                    }}
-                    className={cn(
-                      'flex min-w-0 flex-1 items-center justify-center gap-2 rounded-md py-2 type-body transition-all disabled:cursor-default',
-                      p.id === provider
-                        ? 'bg-surface text-ink shadow-sm ring-1 ring-hairline'
-                        : 'text-muted-ink hover:text-ink disabled:opacity-50',
-                    )}
+                    onClick={() => setShowOthers(true)}
+                    className="mt-3 self-start type-caption text-muted-ink transition-colors hover:text-ink disabled:opacity-50"
                   >
-                    <span
-                      className="flex size-5 shrink-0 items-center justify-center rounded text-white [&_svg]:size-3"
-                      style={{background: p.color}}
-                    >
-                      {p.logo}
-                    </span>
-                    <span className="truncate">{p.name}</span>
+                    All providers →
                   </button>
-                ))}
-              </div>
-              {provider === 'local' && (
-                <>
-                  <FieldLabel>Base URL (any OpenAI-compatible API)</FieldLabel>
-                  <Input
-                    className="h-10 font-mono"
-                    placeholder="http://localhost:11434/v1"
-                    value={baseURL}
-                    disabled={locked}
-                    onChange={e => {
-                      resetConnection();
-                      setBaseURL(e.target.value);
-                    }}
-                  />
                 </>
               )}
-              <div className="mt-5 mb-1.5 flex justify-between type-caption text-muted-ink">
-                <span className="flex items-center gap-1">
-                  {provider === 'local' ? 'API key (optional)' : 'API key'}
-                  <Tooltip>
-                    <TooltipTrigger
-                      aria-label="How your key is stored"
-                      className="flex size-5 items-center justify-center rounded text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
-                    >
-                      <ShieldCheckIcon className="size-3.5" />
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      Private to this device: encrypted, never shared.
-                    </TooltipContent>
-                  </Tooltip>
-                </span>
-                {info.keyUrl && (
-                  <a
-                    href={info.keyUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="underline underline-offset-2"
-                  >
-                    Open {info.name} console ↗
-                  </a>
-                )}
-              </div>
-              <Input
-                autoFocus
-                className="h-11 font-mono"
-                type="password"
-                value={key}
-                disabled={locked}
-                placeholder={
-                  provider === 'anthropic'
-                    ? 'sk-ant-…'
-                    : provider === 'openrouter'
-                      ? 'sk-or-…'
-                      : provider === 'local'
-                        ? 'optional'
-                        : 'sk-…'
-                }
-                onChange={e => {
-                  resetConnection();
-                  setKey(e.target.value);
-                }}
-                onKeyDown={e => {
-                  if (
-                    e.key === 'Enter' &&
-                    !connected &&
-                    (key.trim() || provider === 'local')
-                  )
-                    void connect();
-                }}
-              />
-              <p className="mt-2 min-h-5 type-caption">
-                {error ? (
-                  <span className="text-error-ink">{error}</span>
-                ) : connectedModel ? (
-                  <span className="text-success-ink">
-                    Connected · new threads use {connectedModel}
-                  </span>
-                ) : busy ? (
-                  <span className="flex items-center gap-1.5 text-muted-ink">
-                    <Loader2Icon className="size-3 animate-spin" />
-                    Checking key…
-                  </span>
-                ) : null}
-              </p>
-              <Footer>
-                <BackButton onClick={() => setCurrent('welcome')} />
-                {connected ? (
-                  <Button
-                    size="lg"
-                    disabled={busy}
-                    onClick={() =>
-                      needsModel ? setCurrent('model') : void run(finish)
+              {/* Browsing the full list is only for choosing; picking a card brings the key form back. */}
+              {!showOthers && (
+                <>
+                  {provider === 'local' && (
+                    <>
+                      <FieldLabel>
+                        Base URL (any OpenAI-compatible API)
+                      </FieldLabel>
+                      <Input
+                        className="h-10 font-mono"
+                        placeholder="http://localhost:11434/v1"
+                        value={baseURL}
+                        disabled={locked}
+                        onChange={e => {
+                          resetConnection();
+                          setBaseURL(e.target.value);
+                        }}
+                      />
+                    </>
+                  )}
+                  <div className="mt-5 mb-1.5 flex justify-between type-caption text-muted-ink">
+                    <span className="flex items-center gap-1">
+                      {provider === 'local' ? 'API key (optional)' : 'API key'}
+                      <Tooltip>
+                        <TooltipTrigger
+                          aria-label="How your key is stored"
+                          className="flex size-5 items-center justify-center rounded text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
+                        >
+                          <ShieldCheckIcon className="size-3.5" />
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          Private to this device: encrypted, never shared.
+                        </TooltipContent>
+                      </Tooltip>
+                    </span>
+                    {info.keyUrl && (
+                      <a
+                        href={info.keyUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="transition-colors hover:text-ink"
+                      >
+                        Open {info.name} console ↗
+                      </a>
+                    )}
+                  </div>
+                  <Input
+                    autoFocus
+                    className="font-mono"
+                    type="password"
+                    value={key}
+                    disabled={locked}
+                    placeholder={
+                      provider === 'anthropic'
+                        ? 'sk-ant-…'
+                        : provider === 'openrouter'
+                          ? 'sk-or-…'
+                          : provider === 'local'
+                            ? 'optional'
+                            : 'sk-…'
                     }
-                  >
-                    Continue <ArrowRightIcon />
-                  </Button>
-                ) : (
-                  <Button
-                    size="lg"
-                    disabled={
-                      busy ||
-                      (!key.trim() && provider !== 'local') ||
-                      (provider === 'local' && !baseURL.trim())
-                    }
-                    onClick={() => void connect()}
-                  >
-                    {busy && <Loader2Icon className="animate-spin" />} Connect
-                  </Button>
-                )}
-              </Footer>
+                    onChange={e => {
+                      resetConnection();
+                      setKey(e.target.value);
+                    }}
+                    onKeyDown={e => {
+                      if (
+                        e.key === 'Enter' &&
+                        !connected &&
+                        (key.trim() || provider === 'local')
+                      )
+                        void connect();
+                    }}
+                  />
+                  <p className="mt-2 min-h-5 type-caption">
+                    {error ? (
+                      <span className="text-error-ink">{error}</span>
+                    ) : connectedModel ? (
+                      <span className="text-success-ink">
+                        Connected · new threads use {connectedModel}
+                      </span>
+                    ) : busy ? (
+                      <span className="flex items-center gap-1.5 text-muted-ink">
+                        <Loader2Icon className="size-3 animate-spin" />
+                        Checking key…
+                      </span>
+                    ) : null}
+                  </p>
+                  <Footer>
+                    <BackButton onClick={() => setCurrent('welcome')} />
+                    {connected ? (
+                      <Button
+                        size="lg"
+                        disabled={busy}
+                        onClick={() =>
+                          needsModel ? setCurrent('model') : void run(finish)
+                        }
+                      >
+                        Continue <ArrowRightIcon />
+                      </Button>
+                    ) : (
+                      <Button
+                        size="lg"
+                        disabled={
+                          busy ||
+                          (!key.trim() && provider !== 'local') ||
+                          (provider === 'local' && !baseURL.trim())
+                        }
+                        onClick={() => void connect()}
+                      >
+                        {busy && <Loader2Icon className="animate-spin" />}{' '}
+                        Connect
+                      </Button>
+                    )}
+                  </Footer>
+                </>
+              )}
             </>
           )}
 

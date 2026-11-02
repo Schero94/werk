@@ -11,12 +11,17 @@ export function ProviderCard({
   detail,
   action,
   onOpen,
+  selected,
+  disabled,
 }: {
   providerId: string;
   name: string;
   detail: ReactNode;
   action?: ReactNode;
   onOpen?: () => void;
+  /** Marks the card as the current choice, for pickers like onboarding. */
+  selected?: boolean;
+  disabled?: boolean;
 }) {
   const body = (
     <>
@@ -36,7 +41,14 @@ export function ProviderCard({
         <button
           type="button"
           onClick={onOpen}
-          className="flex w-full flex-col gap-3 rounded-(--radius-card) border border-hairline p-3.5 text-left transition-colors duration-(--duration-fast) hover:border-hairline-strong hover:bg-surface-soft focus-visible:outline-2 focus-visible:outline-ring"
+          disabled={disabled}
+          aria-pressed={selected}
+          className={cn(
+            'flex w-full flex-col gap-3 rounded-(--radius-card) border p-3.5 text-left transition-colors duration-(--duration-fast) focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default',
+            selected
+              ? 'border-ink bg-surface-soft'
+              : 'border-hairline hover:border-hairline-strong hover:bg-surface-soft disabled:opacity-50',
+          )}
         >
           {body}
         </button>

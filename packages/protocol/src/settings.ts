@@ -87,6 +87,14 @@ export const ModelSummary = z.object({
 });
 export type ModelSummary = z.infer<typeof ModelSummary>;
 
+export const CredentialStatus = z.enum([
+  'untested',
+  'checking',
+  'connected',
+  'error',
+]);
+export type CredentialStatus = z.infer<typeof CredentialStatus>;
+
 /** A saved key and endpoint that any number of models can point to. Never contains the key itself. */
 export const CredentialSummary = z.object({
   id: z.string(),
@@ -97,6 +105,10 @@ export const CredentialSummary = z.object({
   adapter: AdapterId,
   baseURL: z.string().optional(),
   hasKey: z.boolean(),
+  /** The last connection check: "untested" until one has run against the current key and endpoint. */
+  status: CredentialStatus,
+  /** Why the last check failed, safe to show. */
+  statusMessage: z.string().optional(),
   /** How many models use it. */
   modelCount: z.number(),
 });

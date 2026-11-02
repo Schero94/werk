@@ -1,9 +1,17 @@
 import type {ApprovalPolicy} from '@rokura/protocol';
 import type {AppSettings, SessionInfo} from '@shared/types';
-import {CheckIcon, ChevronDownIcon} from 'lucide-react';
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  EyeIcon,
+  HandIcon,
+  type LucideIcon,
+  ShieldCheckIcon,
+  ZapIcon,
+} from 'lucide-react';
 
 import {ChipSelect} from '@/components/chip-select';
-import {EffortIcon, ShieldIcon} from '@/components/icons';
+import {EffortIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -28,6 +36,20 @@ import {
 } from '@/lib/model-format';
 
 type ModelInfo = AppSettings['models'][number];
+
+/** One icon per approval policy, from looking only to running everything unasked. */
+const POLICY_ICONS: Record<ApprovalPolicy, LucideIcon> = {
+  'read-only': EyeIcon,
+  ask: HandIcon,
+  auto: ShieldCheckIcon,
+  yolo: ZapIcon,
+};
+
+const PolicyIcon = ({policy}: {policy: ApprovalPolicy}) => {
+  const Icon = POLICY_ICONS[policy] ?? ShieldCheckIcon;
+
+  return <Icon size={12} />;
+};
 
 const effortLabel = (model: ModelInfo, level: string) =>
   model.reasoning?.via === 'toggle' ? `Reasoning ${level}` : capitalize(level);
@@ -109,7 +131,11 @@ export function ComposerControls({
                 variant="ghost"
                 size="sm"
                 className="max-w-64 px-1.5 text-[0.75rem] font-normal"
-                title={session.modelLabel ?? 'Model'}
+                title={
+                  currentModel?.effort && reasoning
+                    ? `${currentModel.name} · ${effortLabel(currentModel, currentModel.effort)}`
+                    : (session.modelLabel ?? 'Model')
+                }
                 aria-label="Model"
               />
             }
@@ -121,11 +147,7 @@ export function ComposerControls({
               />
             )}
             <span className="min-w-0 truncate">
-              {currentModel
-                ? currentModel.effort && reasoning
-                  ? `${currentModel.name} · ${effortLabel(currentModel, currentModel.effort)}`
-                  : currentModel.name
-                : 'Choose a model'}
+              {currentModel ? currentModel.name : 'Choose a model'}
             </span>
             <ChevronDownIcon className="opacity-60" />
           </DropdownMenuTrigger>
@@ -195,8 +217,9 @@ export function ComposerControls({
         </DropdownMenu>
       )}
       <ChipSelect
-        icon={<ShieldIcon size={12} />}
-        title="Approval policy"
+        icon={<PolicyIcon policy={settings.policy} />}
+        iconOnly
+        title={`Approval policy: ${POLICIES.find(p => p.value === settings.policy)?.label ?? settings.policy}`}
         label={POLICIES.find(p => p.value === settings.policy)?.label}
         value={settings.policy}
         aria-label="Approval policy"
@@ -207,7 +230,11 @@ export function ComposerControls({
             }),
           )
         }
-        options={POLICIES.map(p => ({value: p.value, label: p.label}))}
+        options={POLICIES.map(p => ({
+          value: p.value,
+          label: p.label,
+          icon: <PolicyIcon policy={p.value as ApprovalPolicy} />,
+        }))}
       />
     </>
   );

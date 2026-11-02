@@ -222,6 +222,7 @@ function memoryHost() {
             providerName: catalog[providerId]?.name ?? 'Custom endpoint',
             adapter: catalog[providerId]?.adapter ?? 'openai-compatible',
             hasKey: true,
+            status: 'untested',
             modelCount: connected.length,
           });
 

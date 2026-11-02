@@ -19,6 +19,7 @@ type SettingsHandlers = Pick<
   | 'addCredential'
   | 'updateCredential'
   | 'removeCredential'
+  | 'testCredential'
   | 'testModelKey'
   | 'addModels'
   | 'updateModel'
@@ -33,6 +34,8 @@ type SettingsHandlers = Pick<
  */
 export function applySettings(ctx: AppContext, req: SettingsRequest): void {
   const {settings, store, threads} = ctx;
+  // A new or replaced key is checked straight away, so its card can say whether it works.
+  let checkSoon: string | undefined;
 
   switch (req.type) {
     case 'settings.setPolicy':
@@ -79,10 +82,15 @@ export function applySettings(ctx: AppContext, req: SettingsRequest): void {
       settings.removeModel(req.modelId);
       break;
     case 'settings.addCredential':
-      settings.addCredential(req.credential, listProviders(ctx.catalog));
+      checkSoon = settings.addCredential(
+        req.credential,
+        listProviders(ctx.catalog),
+      );
+
       break;
     case 'settings.updateCredential':
       settings.updateCredential(req.credentialId, req.update);
+      if (req.update.apiKey?.trim()) checkSoon = req.credentialId;
       break;
     case 'settings.removeCredential':
       settings.removeCredential(req.credentialId);
@@ -98,8 +106,40 @@ export function applySettings(ctx: AppContext, req: SettingsRequest): void {
     threads.invalidateAll();
   }
 
+  if (checkSoon) startCredentialCheck(ctx, checkSoon);
+
   ctx.broadcastSession();
   ctx.broadcastSettings();
+}
+
+/**
+ * Sends a tiny test call through a credential and records the outcome as its status, broadcasting
+ * as it starts and ends. Returns at once; a credential with no model to test with stays untested.
+ */
+export function startCredentialCheck(ctx: AppContext, id: string): void {
+  const {settings} = ctx;
+  const probe = settings.credentialProbe(id, ctx.catalog);
+  if (!probe) return;
+  settings.setCredentialCheck(id, 'checking');
+
+  void testModelConnection(
+    resolveModel(minimalReasoning(probe.config), {model: probe.apiKey}, {}),
+  )
+    .then(
+      () => ({ok: true}),
+      (err: unknown) => ({
+        ok: false,
+        message: err instanceof Error ? err.message : 'The check failed.',
+      }),
+    )
+    .then(result => {
+      settings.setCredentialCheck(id, {
+        ...result,
+        fingerprint: probe.fingerprint,
+      });
+
+      ctx.broadcastSettings();
+    });
 }
 
 export function settingsHandlers(ctx: AppContext): SettingsHandlers {
@@ -168,13 +208,14 @@ export function settingsHandlers(ctx: AppContext): SettingsHandlers {
         const p = ctx.catalog[id];
         if (!p) return [];
         const models = p.models.map(
-          ({id, name, contextWindow, reasoning, cost, releaseDate}) => ({
+          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
             id,
             name,
             contextWindow,
             reasoning,
             cost,
             releaseDate,
+            lab,
           }),
         );
 
@@ -199,6 +240,14 @@ export function settingsHandlers(ctx: AppContext): SettingsHandlers {
       apply({type: 'settings.updateCredential', credentialId, update}),
     removeCredential: credentialId =>
       apply({type: 'settings.removeCredential', credentialId}),
+    testCredential(credentialId) {
+      settings.refresh();
+      if (!settings.credentials.some(c => c.id === credentialId))
+        throw new Error('Credential not found.');
+      startCredentialCheck(ctx, credentialId);
+
+      return publicSettings();
+    },
     async testModelKey(modelId, apiKey) {
       settings.refresh();
       const connection = settings.connection(modelId);

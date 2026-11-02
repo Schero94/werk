@@ -52,6 +52,8 @@ interface StoredCredential {
   adapter: AdapterId;
   baseURL?: string;
   apiKey?: string;
+  /** The last connection check of this key and endpoint; dropped when either changes. */
+  check?: {ok: boolean; message?: string};
 }
 
 interface StoredSettings {
@@ -425,15 +427,21 @@ export class SettingsStore {
           "Enter the key again when changing a credential's endpoint.",
         );
       credential.baseURL = url || undefined;
+      delete credential.check;
     }
 
-    if (u.apiKey?.trim()) credential.apiKey = this.encrypt(u.apiKey.trim());
+    if (u.apiKey?.trim()) {
+      credential.apiKey = this.encrypt(u.apiKey.trim());
+      delete credential.check;
+    }
+
     this.save();
   }
 
   /** Deletes a credential; the models that used it stay enabled but have nothing to connect with. */
   removeCredential(id: string): void {
     this.refresh();
+    this.checking.delete(id);
     this.data.credentials = this.data.credentials.filter(c => c.id !== id);
     for (const m of this.data.models)
       if (m.credentialId === id) delete m.credentialId;
@@ -604,6 +612,14 @@ export class SettingsStore {
       adapter: c.adapter,
       baseURL: c.baseURL,
       hasKey: Boolean(this.decrypt(c.apiKey)),
+      status: this.checking.has(c.id)
+        ? 'checking'
+        : !c.check
+          ? 'untested'
+          : c.check.ok
+            ? 'connected'
+            : 'error',
+      statusMessage: c.check?.ok === false ? c.check.message : undefined,
       modelCount: this.data.models.filter(m => m.credentialId === c.id).length,
     }));
 
@@ -656,6 +672,64 @@ export class SettingsStore {
         hasGitToken: Boolean(this.decrypt(this.data.daytona?.gitToken)),
       },
     };
+  }
+
+  /** Credentials with a connection check running; not saved, since a check doesn't outlive the app. */
+  private readonly checking = new Set<string>();
+
+  /**
+   * What to send a test call through for a credential: one of its models, or else its provider's
+   * default catalog model, on the credential's own endpoint and key. Undefined when there's neither.
+   */
+  credentialProbe(
+    id: string,
+    catalog: Catalog,
+  ): {config: ModelConfig; apiKey: string; fingerprint: string} | undefined {
+    const credential = this.data.credentials.find(c => c.id === id);
+    const apiKey = this.decrypt(credential?.apiKey);
+    if (!credential || !apiKey) return undefined;
+    const provider = catalog[credential.providerId];
+
+    const model =
+      this.data.models.find(m => m.credentialId === id) ??
+      [DEFAULT_MODELS[credential.providerId], provider?.models[0]?.id]
+        .filter((m): m is string => Boolean(m))
+        .map(m => configFromCatalog(catalog, credential.providerId, m))
+        .find(m => m?.adapter === credential.adapter);
+
+    if (!model) return undefined;
+
+    return {
+      config: {...model, baseURL: credential.baseURL},
+      apiKey,
+      fingerprint: `${credential.apiKey}\n${credential.baseURL ?? ''}`,
+    };
+  }
+
+  /** Marks a check as running, or records how it ended unless the key or endpoint changed meanwhile. */
+  setCredentialCheck(
+    id: string,
+    result: 'checking' | {ok: boolean; message?: string; fingerprint: string},
+  ): void {
+    if (result === 'checking') {
+      this.checking.add(id);
+
+      return;
+    }
+
+    this.checking.delete(id);
+    this.refresh();
+    const credential = this.data.credentials.find(c => c.id === id);
+    if (
+      !credential ||
+      `${credential.apiKey}\n${credential.baseURL ?? ''}` !== result.fingerprint
+    )
+      return;
+    credential.check = result.ok
+      ? {ok: true}
+      : {ok: false, message: result.message};
+
+    this.save();
   }
 
   /** Brings older settings up to the credential model. */

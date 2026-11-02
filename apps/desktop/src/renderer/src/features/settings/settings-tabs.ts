@@ -1,4 +1,4 @@
-import {BookOpenIcon, PlugIcon} from 'lucide-react';
+import {PlugIcon} from 'lucide-react';
 
 import {ShieldIcon, SparkIcon} from '@/components/icons';
 
@@ -21,13 +21,6 @@ export const SETTINGS_TABS = [
     icon: PlugIcon,
     blurb:
       'Connect MCP servers to give the agent more tools. Projects can add their own or turn these off.',
-  },
-  {
-    id: 'skills',
-    label: 'Skills',
-    icon: BookOpenIcon,
-    blurb:
-      'Instructions for specific tasks, each a folder with a SKILL.md. These are the ones in your home folder.',
   },
 ] as const;
 

@@ -4,7 +4,7 @@ import type {
   CredentialSummary,
   ModelSummary,
 } from '@shared/types';
-import {SearchIcon} from 'lucide-react';
+import {InfoIcon, SearchIcon} from 'lucide-react';
 import {type FormEvent, useEffect, useState} from 'react';
 
 import {PlusIcon} from '@/components/icons';
@@ -20,9 +20,11 @@ import {
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {formatTokens} from '@/lib/model-format';
 
 import {AddModelDialog} from './add-model-dialog';
+import {credentialStatus, CredentialStatusDot} from './credential-status';
 import {ModelControls} from './model-controls';
 import type {CredentialActions, ModelActions, Run} from './models-tab';
 import {ProviderAvatar} from './provider-avatar';
@@ -97,7 +99,6 @@ export function ProviderPage({
   return (
     <>
       <SettingsHeader
-        crumbs={[{label: 'Models', onClick: onBack}, {label: c.name}]}
         title={
           <span className="flex items-center gap-2.5">
             <ProviderAvatar providerId={c.providerId} name={c.name} size={24} />
@@ -121,6 +122,44 @@ export function ProviderPage({
             secret
             onSave={apiKey => run(() => onCredentials.update(c.id, {apiKey}))}
           />
+          {c.hasKey && (
+            <SettingsRow
+              title={
+                <span className="flex items-center gap-2">
+                  <CredentialStatusDot credential={c} />
+                  Status
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={<span aria-label="About testing" />}
+                      className="flex text-muted-ink"
+                    >
+                      <InfoIcon size={13} />
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-64">
+                      Sends a one-word request to the provider. It uses a few
+                      tokens, usually well under a cent.
+                    </TooltipContent>
+                  </Tooltip>
+                </span>
+              }
+              description={
+                c.status === 'untested' &&
+                c.modelCount === 0 &&
+                c.providerId === 'custom'
+                  ? 'Turn on a model to check this key.'
+                  : credentialStatus(c).label
+              }
+            >
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={c.status === 'checking'}
+                onClick={() => run(() => onCredentials.test(c.id))}
+              >
+                Test
+              </Button>
+            </SettingsRow>
+          )}
           {(c.adapter === 'openai-compatible' || c.baseURL) && (
             <EditableRow
               title="Base URL"
@@ -207,6 +246,7 @@ export function ProviderPage({
               <SettingsRow
                 key={m.id}
                 title={m.name}
+                icon={<ProviderAvatar providerId="" name={m.name} />}
                 description={`${m.modelId} · ${formatTokens(m.contextWindow)} context · custom`}
               >
                 {controls(m)}
@@ -224,6 +264,9 @@ export function ProviderPage({
               <SettingsRow
                 key={cm.id}
                 title={cm.name}
+                icon={
+                  <ProviderAvatar providerId={cm.lab ?? ''} name={cm.name} />
+                }
                 description={[
                   cm.id,
                   `${formatTokens(cm.contextWindow)} context`,

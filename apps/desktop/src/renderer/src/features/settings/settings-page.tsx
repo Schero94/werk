@@ -3,7 +3,6 @@ import type {AppSettings} from '@shared/types';
 import {Page, PageBody} from '@/components/page';
 import {SettingsHeader} from '@/components/settings-group';
 import {McpPanel} from '@/features/mcp';
-import {SkillsPanel} from '@/features/skills';
 
 import {AgentTab, type Save} from './agent-tab';
 import {
@@ -16,6 +15,8 @@ import {SETTINGS_TABS, type SettingsTabId} from './settings-tabs';
 export function SettingsPage({
   settings,
   tab,
+  provider,
+  onProvider,
   onClose,
   onSave,
   onModels,
@@ -23,6 +24,9 @@ export function SettingsPage({
 }: {
   settings: AppSettings;
   tab: SettingsTabId;
+  /** The provider page open under Models, by credential id. */
+  provider: string | null;
+  onProvider: (id: string | null) => void;
   onClose: () => void;
   onSave: Save;
   onModels: ModelActions;
@@ -35,7 +39,7 @@ export function SettingsPage({
     <Page wide onKeyDown={e => e.key === 'Escape' && onClose()}>
       <PageBody key={tab}>
         {/* Models and Agent draw their own header: Models swaps it for a provider's page. */}
-        {(tab === 'mcp' || tab === 'skills') && (
+        {tab === 'mcp' && (
           <SettingsHeader title={current.label} description={current.blurb} />
         )}
 
@@ -43,6 +47,8 @@ export function SettingsPage({
           <ModelsTab
             settings={settings}
             blurb={current.blurb}
+            open={provider}
+            onOpen={onProvider}
             onModels={onModels}
             onCredentials={onCredentials}
             onSave={onSave}
@@ -52,7 +58,6 @@ export function SettingsPage({
           <AgentTab settings={settings} blurb={current.blurb} onSave={onSave} />
         )}
         {tab === 'mcp' && <McpPanel projectId={null} />}
-        {tab === 'skills' && <SkillsPanel projectId={null} />}
       </PageBody>
     </Page>
   );

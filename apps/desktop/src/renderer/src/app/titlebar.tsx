@@ -18,6 +18,8 @@ import {DevDataMenu} from './dev-data-menu';
 /** Where you are, and the thread's cost. Sits in the window's top bar, after its navigation buttons. */
 export function Titlebar({
   settingsTab,
+  settingsPage,
+  onSettingsTab,
   projectTab,
   projectSettings,
   project,
@@ -30,6 +32,9 @@ export function Titlebar({
 }: {
   /** The settings tab being shown, or null outside settings. */
   settingsTab: SettingsTabId | null;
+  /** A page under the settings tab, such as a provider; the tab's crumb then leads back to it. */
+  settingsPage?: string;
+  onSettingsTab?: (tab: SettingsTabId) => void;
   /** The project section being shown, or null outside project editing. */
   projectTab: ProjectTabId | null;
   /** The project being edited, if any. */
@@ -73,9 +78,25 @@ export function Titlebar({
             <BreadcrumbText>Settings</BreadcrumbText>
           </span>
           <BreadcrumbSeparator />
-          <BreadcrumbCurrent>
-            {SETTINGS_TABS.find(t => t.id === settingsTab)?.label}
-          </BreadcrumbCurrent>
+          {settingsPage ? (
+            <>
+              <button
+                type="button"
+                className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
+                onClick={() => onSettingsTab?.(settingsTab)}
+              >
+                <BreadcrumbText className="text-inherit">
+                  {SETTINGS_TABS.find(t => t.id === settingsTab)?.label}
+                </BreadcrumbText>
+              </button>
+              <BreadcrumbSeparator />
+              <BreadcrumbCurrent>{settingsPage}</BreadcrumbCurrent>
+            </>
+          ) : (
+            <BreadcrumbCurrent>
+              {SETTINGS_TABS.find(t => t.id === settingsTab)?.label}
+            </BreadcrumbCurrent>
+          )}
         </Breadcrumb>
       ) : projectTab ? (
         <Breadcrumb>
@@ -93,10 +114,7 @@ export function Titlebar({
           <Breadcrumb>
             <button
               type="button"
-              className={cn(
-                BREADCRUMB_ITEM,
-                'cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink',
-              )}
+              className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
               onClick={onNewThread}
               title={project.sources.map(sourceDetail).join('\n')}
             >
@@ -141,15 +159,32 @@ function Breadcrumb({className, ...props}: ComponentProps<'div'>) {
 const BREADCRUMB_ITEM =
   'inline-flex h-7 max-w-[240px] min-w-0 items-center gap-1.5 rounded-(--radius-sm) px-2 text-muted-ink';
 
+const BREADCRUMB_LINK =
+  'cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink [-webkit-app-region:no-drag]';
+
 function BreadcrumbText({className, ...props}: ComponentProps<'span'>) {
   return (
     <span className={cn('truncate text-body-strong', className)} {...props} />
   );
 }
 
-function BreadcrumbCurrent({className, ...props}: ComponentProps<'span'>) {
+/** The page you're on: a white tile on the floor, like the active tab in a thread's tab strip. */
+function BreadcrumbCurrent({
+  className,
+  children,
+  ...props
+}: ComponentProps<'span'>) {
   return (
-    <BreadcrumbText className={cn('px-2 text-ink', className)} {...props} />
+    <span
+      className={cn(
+        BREADCRUMB_ITEM,
+        'bg-surface text-ink shadow-(--shadow-card-edge)',
+        className,
+      )}
+      {...props}
+    >
+      <BreadcrumbText className="text-inherit">{children}</BreadcrumbText>
+    </span>
   );
 }
 

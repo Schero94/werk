@@ -10,6 +10,7 @@ export const invokeChannels = {
   addCredential: 'credential:add',
   updateCredential: 'credential:update',
   removeCredential: 'credential:remove',
+  testCredential: 'credential:test',
   testModelKey: 'credential:test-model-key',
   addModels: 'model:add',
   updateModel: 'model:update',

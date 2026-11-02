@@ -37,13 +37,13 @@ import {
   useGitState,
 } from '@/features/changes';
 import {
-  BranchLabel,
   Composer,
   ComposerControls,
   ComposerDock,
   QueueBar,
   useAttachments,
   useFileDrop,
+  WorkspaceLine,
 } from '@/features/composer';
 import {ConflictsPage, useConflicts} from '@/features/conflicts';
 import {
@@ -63,7 +63,11 @@ import {
 } from '@/features/memory';
 import {Onboarding} from '@/features/onboarding';
 import {ProjectPage, type ProjectTabId} from '@/features/projects';
-import {SettingsPage, type SettingsTabId} from '@/features/settings';
+import {
+  SETTINGS_TABS,
+  SettingsPage,
+  type SettingsTabId,
+} from '@/features/settings';
 import {Sidebar, useSidebarOpen} from '@/features/sidebar';
 import {TabStrip, ToolView, usePlaceTabs} from '@/features/tabs';
 import {awaitingUser, TranscriptView} from '@/features/transcript';
@@ -76,6 +80,12 @@ import {Titlebar} from './titlebar';
 import {useAppState} from './use-app-state';
 import {useProjectEditor} from './use-project-editor';
 import {useScrollFade} from './use-scroll-fade';
+import {
+  isBoolean,
+  isNullableString,
+  oneOf,
+  useStoredState,
+} from './use-stored-state';
 import {useThreadHistory} from './use-thread-history';
 import {WindowBar} from './window-bar';
 
@@ -101,14 +111,50 @@ const placeKey = (projectId: string, worktreeId: string | null) =>
   `${projectId}:${worktreeId ?? ''}`;
 
 export function App() {
-  const [showSettings, setShowSettings] = useState(false);
+  // The rail pages, and where in them, survive a refresh.
+  const [showSettings, setShowSettings] = useStoredState(
+    'rokura.showSettings',
+    false,
+    isBoolean,
+  );
+
   // First-run setup covers the app until it's finished or skipped; shown while no model has a key.
   const [onboarding, setOnboarding] = useState(false);
-  const [showUsage, setShowUsage] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('models');
+  const [showUsage, setShowUsage] = useStoredState(
+    'rokura.showUsage',
+    false,
+    isBoolean,
+  );
+
+  const [settingsTab, setSettingsTab] = useStoredState<SettingsTabId>(
+    'rokura.settingsTab',
+    'models',
+    oneOf(SETTINGS_TABS.map(t => t.id)),
+  );
+
+  // The provider page open under Models, by credential id.
+  const [settingsProvider, setSettingsProvider] = useStoredState<string | null>(
+    'rokura.settingsProvider',
+    null,
+    isNullableString,
+  );
+
   // Memory is a rail page like settings: `showSettings` says one is open, this says which.
-  const [railPage, setRailPage] = useState<'settings' | 'memory'>('settings');
-  const [memoryView, setMemoryView] = useState<MemoryView>('scope:user');
+  const [railPage, setRailPage] = useStoredState<'settings' | 'memory'>(
+    'rokura.railPage',
+    'settings',
+    oneOf(['settings', 'memory'] as const),
+  );
+
+  const [memoryView, setMemoryView] = useStoredState<MemoryView>(
+    'rokura.memoryView',
+    'scope:user',
+    (v): v is MemoryView =>
+      v === 'pending' ||
+      v === 'thread' ||
+      (typeof v === 'string' && v.startsWith('scope:')),
+  );
+
   const [editor, setEditor] = useProjectEditor();
   const [contextOpen, setContextOpen] = useState(false);
   const [pageRef, pageFade] = useScrollFade<HTMLElement>();
@@ -459,7 +505,7 @@ export function App() {
   const showingMemory = showSettings && railPage === 'memory';
   const memoryLabel =
     memoryView === 'pending'
-      ? 'Waiting for you'
+      ? 'Inbox'
       : memoryView === 'thread'
         ? 'This thread'
         : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
@@ -704,11 +750,6 @@ export function App() {
       }
       right={
         <>
-          <BranchLabel
-            project={project}
-            worktreeId={worktreeId}
-            onOpenTerminal={showTerminal}
-          />
           {session.contextWindow ? (
             <ContextToggle
               contextTokens={transcript.contextTokens}
@@ -718,6 +759,15 @@ export function App() {
             />
           ) : null}
         </>
+      }
+      below={
+        project ? (
+          <WorkspaceLine
+            project={project}
+            worktreeId={worktreeId}
+            onOpenTerminal={showTerminal}
+          />
+        ) : null
       }
     />
   );
@@ -740,6 +790,16 @@ export function App() {
         >
           <Titlebar
             settingsTab={showSettings && !showingMemory ? settingsTab : null}
+            settingsPage={
+              settingsTab === 'models'
+                ? settings?.credentials.find(c => c.id === settingsProvider)
+                    ?.name
+                : undefined
+            }
+            onSettingsTab={tab => {
+              setSettingsProvider(null);
+              setSettingsTab(tab);
+            }}
             memory={showingMemory ? memoryLabel : null}
             projectTab={editingProject ? projectTab : null}
             projectSettings={editingProject ?? undefined}
@@ -854,7 +914,10 @@ export function App() {
               onNewProject={() => openProject(null)}
               onEditProject={openProject}
               settingsTab={showSettings && !showingMemory ? settingsTab : null}
-              onSettingsTab={setSettingsTab}
+              onSettingsTab={tab => {
+                setSettingsProvider(null);
+                setSettingsTab(tab);
+              }}
               memoryNav={
                 showingMemory ? (
                   <MemoryNav
@@ -972,6 +1035,7 @@ export function App() {
                       data={memory}
                       view={memoryView}
                       onView={setMemoryView}
+                      threads={workspace.threads}
                       settings={settings}
                       onSave={async update => {
                         setSettings(await window.rokura.updateSettings(update));
@@ -985,6 +1049,8 @@ export function App() {
                     <SettingsPage
                       settings={settings}
                       tab={settingsTab}
+                      provider={settingsProvider}
+                      onProvider={setSettingsProvider}
                       onClose={() => setShowSettings(false)}
                       onSave={async update => {
                         setSettings(await window.rokura.updateSettings(update));
@@ -1001,6 +1067,10 @@ export function App() {
                         remove: async id =>
                           void setSettings(
                             await window.rokura.removeCredential(id),
+                          ),
+                        test: async id =>
+                          void setSettings(
+                            await window.rokura.testCredential(id),
                           ),
                       }}
                       onModels={{
@@ -1093,11 +1163,7 @@ export function App() {
                       onEditProject={editProject}
                     />
                   ) : !hasItems ? (
-                    <NewThread
-                      project={project}
-                      worktreeId={workspace.activeWorktreeId}
-                      composer={composer(false)}
-                    />
+                    <NewThread project={project} composer={composer(false)} />
                   ) : (
                     <McpIconsContext.Provider value={mcpIcons}>
                       <TranscriptView

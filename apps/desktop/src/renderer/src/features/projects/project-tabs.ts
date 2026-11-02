@@ -1,4 +1,4 @@
-import {BookOpenIcon, MessagesSquareIcon, PlugIcon} from 'lucide-react';
+import {MessagesSquareIcon, PlugIcon} from 'lucide-react';
 
 import {SettingsIcon} from '@/components/icons';
 
@@ -21,13 +21,6 @@ export const PROJECT_TABS = [
     icon: PlugIcon,
     blurb:
       "Servers for this project's threads. Ones from Roku's settings can be turned off here.",
-  },
-  {
-    id: 'skills',
-    label: 'Skills',
-    icon: BookOpenIcon,
-    blurb:
-      'Instructions for specific tasks, each a folder with a SKILL.md, found in this project and your home folder.',
   },
 ] as const;
 

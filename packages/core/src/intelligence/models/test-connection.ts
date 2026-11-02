@@ -2,6 +2,48 @@ import {APICallError, generateText, type LanguageModel} from 'ai';
 
 import type {ProviderOptions} from './model-config.ts';
 
+/**
+ * The provider's own reason, from the usual `{error: {message, code|type}}` body, made safe to show:
+ * anything that looks like a key or token is masked and the text is kept short.
+ */
+function providerDetail(err: APICallError): {message?: string; code?: string} {
+  let body: unknown = err.data;
+
+  if (body === undefined && err.responseBody) {
+    try {
+      body = JSON.parse(err.responseBody);
+    } catch {}
+  }
+
+  const e = (body as {error?: unknown} | undefined)?.error;
+  const inner =
+    typeof e === 'object' && e !== null ? (e as Record<string, unknown>) : {};
+
+  const raw =
+    typeof inner.message === 'string'
+      ? inner.message
+      : typeof e === 'string'
+        ? e
+        : undefined;
+
+  const code = [inner.code, inner.type].find(
+    (v): v is string => typeof v === 'string',
+  );
+
+  if (!raw) return {code};
+
+  let message = raw
+    .replace(/\b(sk|pk|rk|key|xai|gsk|AIza)[-_A-Za-z0-9]{8,}/g, '[key]')
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[redacted]')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (message.length > 200) message = `${message.slice(0, 197)}…`;
+  if (!/[.!?…]$/.test(message)) message += '.';
+
+  return {message: message.charAt(0).toUpperCase() + message.slice(1), code};
+}
+
 /** A bounded, standalone call: no conversation history, tools, automatic retries or transcript events. */
 export async function testModelConnection(opts: {
   model: LanguageModel;
@@ -30,24 +72,37 @@ export async function testModelConnection(opts: {
       throw new Error('The connection test timed out. Try again.');
 
     if (APICallError.isInstance(err)) {
+      const detail = providerDetail(err);
+      const quota = /quota|credit|billing|balance|insufficient/i.test(
+        `${detail.code ?? ''} ${detail.message ?? ''}`,
+      );
+
+      const say = (fallback: string) => {
+        throw new Error(
+          detail.message ? `${fallback} ${detail.message}` : fallback,
+        );
+      };
+
+      if (err.statusCode === 429 || err.statusCode === 402)
+        say(
+          quota
+            ? 'Your account is out of credits.'
+            : 'The provider is rate-limiting requests. Try again later.',
+        );
+
       switch (err.statusCode) {
         case 401:
         case 403:
-          throw new Error(
-            "The provider didn't accept this API key. Check it and try again.",
-          );
+          say("The provider didn't accept this API key.");
+          break;
         case 404:
-          throw new Error(
-            "This model isn't available with this key. Check the model in Settings.",
-          );
-        case 429:
-          throw new Error(
-            'The provider is rate-limiting requests or out of credits. Check your account or try later.',
-          );
+          say("This model isn't available with this key.");
+          break;
       }
 
       if (err.statusCode && err.statusCode >= 500)
-        throw new Error('The provider is unavailable right now. Try again.');
+        say('The provider is unavailable right now. Try again.');
+      if (detail.message) say('The provider refused the request.');
     }
 
     throw new Error(

@@ -12,7 +12,6 @@ import {
   TrashIcon,
   XIcon,
 } from '@/components/icons';
-import {InfoHint} from '@/components/info-hint';
 import {
   ItemDetail,
   ItemIcon,
@@ -35,7 +34,10 @@ import {
   SettingsCount,
   SettingsGroup,
   SettingsGroupHead,
+  SettingsGroupHint,
   SettingsGroupTitle,
+  SettingsHeader,
+  SettingsRow,
 } from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
@@ -46,9 +48,10 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
+import {Switch} from '@/components/ui/switch';
 import {McpPanel} from '@/features/mcp';
-import {SkillsPanel} from '@/features/skills';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {cn} from '@/lib/utils';
 
 import {ProjectIconPicker} from './project-icon';
 import {PROJECT_TABS, type ProjectTabId} from './project-tabs';
@@ -103,7 +106,11 @@ export function ProjectPage({
 
       return [
         ...current,
-        ...fresh.map(input => ({input, name: draftName(input), problem: null})),
+        ...fresh.map(input => ({
+          input,
+          name: draftName(input),
+          problem: null,
+        })),
       ];
     });
 
@@ -210,10 +217,7 @@ export function ProjectPage({
   return (
     <Page wide onKeyDown={e => e.key === 'Escape' && onClose()}>
       <PageBody key={tab}>
-        <PageHeader>
-          <PageTitle>{current.label}</PageTitle>
-          <PageDescription>{current.blurb}</PageDescription>
-        </PageHeader>
+        <SettingsHeader title={current.label} description={current.blurb} />
 
         {tab === 'threads' ? (
           <ThreadList
@@ -229,41 +233,45 @@ export function ProjectPage({
           />
         ) : tab === 'mcp' ? (
           <McpPanel projectId={project.id} />
-        ) : tab === 'skills' ? (
-          <SkillsPanel projectId={project.id} />
         ) : (
           <>
             <PageForm onSubmit={onSubmit}>
               <SettingsGroup>
                 <SettingsGroupHead>
-                  <SettingsGroupTitle>Name and icon</SettingsGroupTitle>
-                  <InfoHint>Shown in the sidebar and the title bar.</InfoHint>
+                  <SettingsGroupTitle>Project</SettingsGroupTitle>
                 </SettingsGroupHead>
                 <SettingsCard>
-                  <ItemRow className="hover:bg-transparent">
-                    <ItemMain>
-                      <ProjectIconPicker value={icon} onChange={setIcon} />
-                      <Input
-                        id="project-name"
-                        value={name}
-                        onChange={e => setName(e.target.value)}
-                        placeholder={drafts[0]?.name ?? 'My project'}
-                      />
-                    </ItemMain>
-                  </ItemRow>
+                  <SettingsRow
+                    title="Name and icon"
+                    description="Shown in the sidebar and the title bar."
+                  >
+                    <ProjectIconPicker value={icon} onChange={setIcon} />
+                    <Input
+                      id="project-name"
+                      aria-label="Project name"
+                      className="h-8 w-64"
+                      value={name}
+                      onChange={e => setName(e.target.value)}
+                      placeholder={drafts[0]?.name ?? 'My project'}
+                    />
+                  </SettingsRow>
                 </SettingsCard>
               </SettingsGroup>
 
               <SettingsGroup>
                 <SettingsGroupHead>
-                  <SettingsGroupTitle>Folders</SettingsGroupTitle>
-                  <SettingsCount>{drafts.length}</SettingsCount>
-                  <InfoHint>
-                    Roku reads and changes files only inside these. Commands run
-                    in the first one.
-                  </InfoHint>
-                  <span className="flex-1" />
-                  {drafts.length > 0 && <AddMenu onAdd={add} />}
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <SettingsGroupTitle>
+                      Folders <SettingsCount>{drafts.length}</SettingsCount>
+                    </SettingsGroupTitle>
+                    <SettingsGroupHint>
+                      Roku reads and changes files only inside these. Commands
+                      run in the first one.
+                    </SettingsGroupHint>
+                  </div>
+                  {drafts.length > 0 && (
+                    <AddMenu onAdd={add} variant="outline" />
+                  )}
                 </SettingsGroupHead>
                 <FolderList
                   drafts={drafts}
@@ -278,60 +286,34 @@ export function ProjectPage({
 
               <SettingsGroup>
                 <SettingsGroupHead>
-                  <SettingsGroupTitle>Commits</SettingsGroupTitle>
-                  <InfoHint>
-                    Threads working in the same checkout can change the same
-                    files. A commit takes only its own thread's edits to those
-                    files, whenever they can be told apart.
-                  </InfoHint>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <SettingsGroupTitle>Behaviour</SettingsGroupTitle>
+                    <SettingsGroupHint>
+                      How threads in this project commit and remember.
+                    </SettingsGroupHint>
+                  </div>
                 </SettingsGroupHead>
                 <SettingsCard>
-                  <ItemRow className="hover:bg-transparent">
-                    <label className="flex cursor-pointer items-center gap-3">
-                      <ItemText>
-                        <ItemName>
-                          Warn about files other threads changed
-                        </ItemName>
-                        <span className="text-pretty type-caption text-muted-ink">
-                          Before committing, list them and ask whether to commit
-                          only this thread's edits, include everything, or leave
-                          them out.
-                        </span>
-                      </ItemText>
-                      <input
-                        type="checkbox"
-                        className="size-4 shrink-0 accent-(--color-ink)"
-                        checked={warnShared}
-                        onChange={e => setWarnShared(e.target.checked)}
-                      />
-                    </label>
-                  </ItemRow>
-                </SettingsCard>
-              </SettingsGroup>
-
-              <SettingsGroup>
-                <SettingsGroupHead>
-                  <SettingsGroupTitle>Memory</SettingsGroupTitle>
-                </SettingsGroupHead>
-                <SettingsCard>
-                  <ItemRow className="hover:bg-transparent">
-                    <label className="flex cursor-pointer items-center gap-3">
-                      <ItemText>
-                        <ItemName>Use long-term memory</ItemName>
-                        <span className="text-pretty type-caption text-muted-ink">
-                          Threads see what was remembered in earlier ones, and
-                          suggest new facts to keep. Off keeps this project's
-                          threads out of memory entirely.
-                        </span>
-                      </ItemText>
-                      <input
-                        type="checkbox"
-                        className="size-4 shrink-0 accent-(--color-ink)"
-                        checked={memoryOn}
-                        onChange={e => setMemoryOn(e.target.checked)}
-                      />
-                    </label>
-                  </ItemRow>
+                  <SettingsRow
+                    title="Warn about files other threads changed"
+                    description="Threads in the same checkout can touch the same files. Before committing, list them and ask whether to commit only this thread's edits, include everything, or leave them out."
+                  >
+                    <Switch
+                      aria-label="Warn about files other threads changed"
+                      checked={warnShared}
+                      onCheckedChange={setWarnShared}
+                    />
+                  </SettingsRow>
+                  <SettingsRow
+                    title="Use long-term memory"
+                    description="Threads see what was remembered in earlier ones, and suggest new facts to keep. Off keeps this project's threads out of memory entirely."
+                  >
+                    <Switch
+                      aria-label="Use long-term memory"
+                      checked={memoryOn}
+                      onCheckedChange={setMemoryOn}
+                    />
+                  </SettingsRow>
                 </SettingsCard>
               </SettingsGroup>
 
@@ -343,10 +325,17 @@ export function ProjectPage({
               )}
 
               <PageActions>
-                <Button type="button" variant="outline" onClick={onClose}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={onClose}
+                >
                   Cancel
                 </Button>
-                <Button type="submit">Save</Button>
+                <Button type="submit" size="sm">
+                  Save
+                </Button>
               </PageActions>
             </PageForm>
             <DeleteProjectSection
@@ -439,28 +428,25 @@ function DeleteProjectSection({
   onDelete: () => void;
 }) {
   return (
-    <SettingsGroup className="border-t border-hairline-soft pt-6">
+    <SettingsGroup className="mt-4">
       <SettingsGroupHead>
-        <SettingsGroupTitle>Delete project</SettingsGroupTitle>
+        <SettingsGroupTitle>Danger zone</SettingsGroupTitle>
       </SettingsGroupHead>
-      <SettingsCard className="ring-destructive/25">
-        <ItemRow className="hover:bg-transparent">
-          <ItemMain>
-            <ItemIcon className="bg-destructive/10 text-destructive">
-              <TrashIcon size={16} />
-            </ItemIcon>
-            <ItemText>
-              <ItemName>Delete this project</ItemName>
-              <span className="text-pretty type-caption text-muted-ink">
-                Removes "{name}" and all of its threads. Nothing on disk is
-                touched.
-              </span>
-            </ItemText>
-            <Button type="button" variant="destructive" onClick={onDelete}>
-              Delete project
-            </Button>
-          </ItemMain>
-        </ItemRow>
+      <SettingsCard>
+        <SettingsRow
+          title="Delete this project"
+          description={`Removes "${name}" and all of its threads. Nothing on disk is touched.`}
+        >
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="text-danger hover:bg-error-soft hover:text-danger"
+            onClick={onDelete}
+          >
+            <TrashIcon size={13} /> Delete
+          </Button>
+        </SettingsRow>
       </SettingsCard>
     </SettingsGroup>
   );
@@ -469,9 +455,11 @@ function DeleteProjectSection({
 function AddMenu({
   onAdd,
   className,
+  variant = 'ghost',
 }: {
   onAdd: (inputs: SourceInput[]) => void;
   className?: string;
+  variant?: 'ghost' | 'outline';
 }) {
   if (ADDABLE_KINDS.length === 1) {
     const only = ADDABLE_KINDS[0]!;
@@ -479,9 +467,9 @@ function AddMenu({
     return (
       <Button
         type="button"
-        variant="ghost"
+        variant={variant}
         size="sm"
-        className={className}
+        className={cn(className)}
         onClick={async () => onAdd(await only.pick())}
       >
         <PlusIcon size={13} />

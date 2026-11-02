@@ -25,6 +25,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {AddCredentialDialog} from './add-credential-dialog';
 import type {Save} from './agent-tab';
+import {CredentialStatusDot} from './credential-status';
 import {ModelControls} from './model-controls';
 import {ProviderCard} from './provider-card';
 import {ProviderPage} from './provider-page';
@@ -35,6 +36,8 @@ export interface CredentialActions {
   add: (input: CredentialInput) => Promise<void>;
   update: (id: string, update: CredentialUpdate) => Promise<void>;
   remove: (id: string) => Promise<void>;
+  /** Re-runs the connection check; the result comes back as the credential's status. */
+  test: (id: string) => Promise<void>;
 }
 
 export interface ModelActions {
@@ -51,18 +54,22 @@ const CUSTOM = 'custom';
 export function ModelsTab({
   settings,
   blurb,
+  open,
+  onOpen: setOpen,
   onModels,
   onCredentials,
   onSave,
 }: {
   settings: AppSettings;
   blurb: string;
+  /** The provider page being shown, by credential id; kept by the app so a refresh stays on it. */
+  open: string | null;
+  onOpen: (id: string | null) => void;
   onModels: ModelActions;
   onCredentials: CredentialActions;
   onSave: Save;
 }) {
   const providers = useProviders();
-  const [open, setOpen] = useState<string | null>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -144,7 +151,7 @@ export function ModelsTab({
                 name={c.name}
                 detail={connectedDetail(c, settings)}
                 onOpen={() => setOpen(c.id)}
-                action={<Status ok={c.hasKey} />}
+                action={<CredentialStatusDot credential={c} />}
               />
             ))}
           </div>
@@ -259,19 +266,4 @@ function connectedDetail(c: CredentialSummary, settings: AppSettings) {
   ]
     .filter(Boolean)
     .join(' · ');
-}
-
-function Status({ok}: {ok: boolean}) {
-  return (
-    <span className="flex items-center gap-1.5 type-caption text-muted-ink">
-      <span
-        className={
-          ok
-            ? 'size-1.5 rounded-full bg-success'
-            : 'size-1.5 rounded-full bg-warning'
-        }
-      />
-      {ok ? 'Connected' : 'No key'}
-    </span>
-  );
 }
