@@ -22,12 +22,7 @@ import {
   SpinnerIcon,
   XIcon,
 } from '@/components/icons';
-import {
-  Kbd,
-  ProposalActions,
-  ProposalFrame,
-  ProposalNote,
-} from '@/components/proposal-card';
+import {Kbd, ProposalNote} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
@@ -60,7 +55,7 @@ function toAnswer(q: Question, d: Draft): QuestionAnswer | null {
   };
 }
 
-/** The tint of a picked option, and of an answer once given. */
+/** The tint of a picked option. */
 const PICKED =
   'bg-[color-mix(in_srgb,var(--color-attention)_14%,var(--color-surface))]';
 
@@ -136,12 +131,6 @@ function Pending({
   const multi = questions.length > 1;
   const last = step === questions.length - 1;
   const q = questions[step]!;
-  const pickable =
-    q.type === 'confirm'
-      ? 2
-      : q.type === 'choice'
-        ? (q.options?.length ?? 0)
-        : 0;
 
   const go = (i: number) => {
     clearTimeout(timer.current);
@@ -180,11 +169,13 @@ function Pending({
   return (
     // role="presentation": it only catches ⌘↵ from the fields inside, and isn't a control itself.
     <div role="presentation" onKeyDown={onKeyDown}>
-      <ProposalFrame>
+      {/* One card holds it all, like a settings group: the question as its first row, the answers as rows under it,
+          and the actions on the last row. */}
+      <div className="flex flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface px-5 shadow-(--shadow-sm)">
         {/* Where you are, then the question. The progress bar stands in for a number tile. */}
-        <div className="flex flex-col gap-2.5 px-5 pt-4">
+        <div className="flex flex-col gap-1.5 py-4">
           <div className="flex items-center gap-3">
-            <span className="type-caption font-medium text-muted-ink [--text-caption-size:11px]">
+            <span className="type-small font-medium text-muted-ink">
               {multi
                 ? `Question ${step + 1} of ${questions.length}`
                 : 'A question for you'}
@@ -214,30 +205,92 @@ function Pending({
               </div>
             )}
           </div>
-          <h3 className="type-body-strong text-[15px] leading-snug whitespace-pre-wrap text-ink">
+          <h3 className="type-body text-pretty whitespace-pre-wrap text-ink">
             {q.prompt}
           </h3>
         </div>
 
-        <div className="px-3 pt-2 pb-3">
-          <QuestionField
-            key={step}
-            question={q}
-            draft={drafts[step]!}
-            disabled={busy}
-            onChange={change => update(step, change)}
-            onPicked={() => {
-              if (last) return;
-              clearTimeout(timer.current);
-              const from = step;
-              timer.current = setTimeout(() => go(from + 1), ADVANCE_MS);
-            }}
-            onSubmit={next}
-          />
+        <QuestionField
+          key={step}
+          question={q}
+          draft={drafts[step]!}
+          disabled={busy}
+          onChange={change => update(step, change)}
+          onPicked={() => {
+            if (last) return;
+            clearTimeout(timer.current);
+            const from = step;
+            timer.current = setTimeout(() => go(from + 1), ADVANCE_MS);
+          }}
+          onSubmit={next}
+        />
+
+        {/* The last row: your own answer (for a choice) on the left, the actions on the right. */}
+        <div className="-mx-5 flex min-h-12 items-center gap-3 border-t border-hairline-soft px-5 py-2.5">
+          {multi && step > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="-ml-2"
+              onClick={() => go(step - 1)}
+              disabled={busy}
+            >
+              <ChevronLeftIcon size={13} />
+              Back
+            </Button>
+          )}
+          {q.type === 'choice' ? (
+            <OtherAnswer
+              key={step}
+              question={q}
+              draft={drafts[step]!}
+              disabled={busy}
+              onChange={change => update(step, change)}
+              onSubmit={next}
+            />
+          ) : (
+            <span className="flex-1" />
+          )}
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-muted-ink"
+              onClick={() => void respond(true)}
+              disabled={busy}
+            >
+              {multi ? 'Skip all' : 'Skip'}
+            </Button>
+            {last ? (
+              <Button
+                size="sm"
+                onClick={() => void respond(false)}
+                disabled={busy || answered === 0}
+              >
+                {busy && <SpinnerIcon size={13} />}
+                {!multi
+                  ? 'Answer'
+                  : answered === 0
+                    ? 'Send answers'
+                    : `Send ${answered} ${answered === 1 ? 'answer' : 'answers'}`}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant={answers[step] ? 'default' : 'outline'}
+                onClick={next}
+                disabled={busy}
+              >
+                {answers[step] ? 'Next' : 'Skip'}
+                <ChevronRightIcon size={13} />
+              </Button>
+            )}
+          </div>
         </div>
 
+        {/* The other questions, under the open one's actions. */}
         {multi && (
-          <div className="flex flex-col border-t border-hairline-soft px-3 py-2">
+          <div className="-mx-5 flex flex-col border-t border-hairline-soft px-3 py-2">
             {questions.map((other, i) =>
               i === step ? null : (
                 <QuestionRow
@@ -254,70 +307,7 @@ function Pending({
             )}
           </div>
         )}
-
-        <ProposalActions
-          leading={
-            <div className="flex items-center gap-3">
-              {multi && step > 0 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => go(step - 1)}
-                  disabled={busy}
-                >
-                  <ChevronLeftIcon size={13} />
-                  Back
-                </Button>
-              )}
-              <span className="flex items-center gap-1.5 pl-1 type-caption text-muted-ink [--text-caption-size:11px]">
-                {pickable > 1 && pickable <= 9 && (
-                  <>
-                    <Kbd>1</Kbd>–<Kbd>{pickable}</Kbd>
-                    <span className="mr-1.5">to pick</span>
-                  </>
-                )}
-                <Kbd>⌘</Kbd>
-                <Kbd>↵</Kbd>
-                <span>to send</span>
-              </span>
-            </div>
-          }
-        >
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-muted-ink"
-            onClick={() => void respond(true)}
-            disabled={busy}
-          >
-            {multi ? 'Skip all' : 'Skip'}
-          </Button>
-          {last ? (
-            <Button
-              size="sm"
-              onClick={() => void respond(false)}
-              disabled={busy || answered === 0}
-            >
-              {busy && <SpinnerIcon size={13} />}
-              {!multi
-                ? 'Answer'
-                : answered === 0
-                  ? 'Send answers'
-                  : `Send ${answered} ${answered === 1 ? 'answer' : 'answers'}`}
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant={answers[step] ? 'default' : 'outline'}
-              onClick={next}
-              disabled={busy}
-            >
-              {answers[step] ? 'Next' : 'Skip'}
-              <ChevronRightIcon size={13} />
-            </Button>
-          )}
-        </ProposalActions>
-      </ProposalFrame>
+      </div>
     </div>
   );
 }
@@ -483,8 +473,6 @@ function QuestionField({
     }
   };
 
-  const typed = q.type === 'choice' && draft.text.trim().length > 0;
-  const otherId = useId();
   const field = useRef<HTMLFieldSetElement>(null);
   // Focus the question itself when it opens, not its first option: number keys pick straight away and Tab moves into
   // the options, but no option shows the keyboard focus mark before the user has moved to it.
@@ -505,9 +493,10 @@ function QuestionField({
     >
       <legend className="sr-only">{q.prompt}</legend>
 
-      {q.type === 'confirm' && (
-        // Yes or no reads better as two buttons side by side than as a two-row list.
-        <div className="flex gap-2 px-2">
+      {rows.length > 0 && (
+        // Settings rows: the answer on the left, its number key and marker on the right, hairlines between. Rows bleed
+        // to the card's edge so their hover tint spans it, and pull their text back in line with the card's inset.
+        <div className="-mx-5 flex flex-col">
           {rows.map((row, i) => (
             <button
               key={row.label}
@@ -515,42 +504,13 @@ function QuestionField({
               aria-pressed={row.selected}
               onClick={row.pick}
               className={cn(
-                'group/row flex min-w-0 flex-1 items-center gap-2.5 rounded-(--radius-control) border px-3 py-2.5 text-left type-small font-medium text-ink outline-none transition-colors duration-(--duration-fast) focus-visible:shadow-[inset_2px_0_0_var(--color-ink)]',
+                'group/row flex w-full items-center gap-6 border-t border-hairline-soft px-5 py-3 text-left outline-none transition-colors duration-(--duration-fast) focus-visible:shadow-[inset_2px_0_0_var(--color-ink)]',
                 row.selected
-                  ? cn(
-                      'border-[color-mix(in_srgb,var(--color-attention)_70%,var(--color-hairline))]',
-                      PICKED,
-                    )
-                  : 'border-hairline hover:bg-surface-soft focus-visible:bg-surface-soft',
+                  ? cn(PICKED, PICKED_HOVER)
+                  : 'hover:bg-[color-mix(in_srgb,var(--color-ink)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--color-ink)_4%,transparent)]',
               )}
             >
-              <Mark number={i + 1} selected={row.selected} round />
-              <span className="min-w-0 truncate">{row.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {q.type === 'choice' && (
-        // No box of its own: the card already frames it, and each row's hover and selected tint show its extent.
-        <div className="flex flex-col gap-1">
-          {rows.map((row, i) => (
-            <button
-              key={row.label}
-              type="button"
-              aria-pressed={row.selected}
-              onClick={row.pick}
-              className={cn(
-                'group/row flex w-full items-start gap-3 rounded-(--radius-control) px-2 py-2 text-left outline-none transition-colors duration-(--duration-fast) hover:bg-surface-soft focus-visible:bg-surface-soft focus-visible:shadow-[inset_2px_0_0_var(--color-ink)]',
-                row.selected && cn(PICKED, PICKED_HOVER),
-              )}
-            >
-              <Mark
-                number={numbered ? i + 1 : undefined}
-                selected={row.selected}
-                round={!q.multiple}
-              />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5 pt-px">
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 type-small font-medium text-ink">
                   {row.label}
                   {row.recommended && (
@@ -561,46 +521,25 @@ function QuestionField({
                   )}
                 </span>
                 {row.description && (
-                  <span className="type-caption leading-snug text-muted-ink">
+                  <span className="type-small text-pretty text-muted-ink">
                     {row.description}
                   </span>
                 )}
               </span>
+              <span className="flex shrink-0 items-center gap-2">
+                {numbered && <Kbd className="opacity-60">{i + 1}</Kbd>}
+                <Mark
+                  selected={row.selected}
+                  round={q.type !== 'choice' || !q.multiple}
+                />
+              </span>
             </button>
           ))}
-          <label
-            htmlFor={otherId}
-            className={cn(
-              'flex cursor-text items-center gap-3 rounded-(--radius-control) px-2 py-1.5 transition-colors duration-(--duration-fast) focus-within:bg-surface-soft hover:bg-surface-soft',
-              typed && PICKED,
-            )}
-          >
-            <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] border border-dashed border-[color-mix(in_srgb,var(--color-ink)_25%,transparent)] text-muted-ink">
-              <PencilIcon size={10} />
-            </span>
-            <span className="sr-only">Your own answer</span>
-            <Input
-              id={otherId}
-              value={draft.text}
-              placeholder={
-                q.multiple ? 'Anything else? Type it here…' : 'Something else…'
-              }
-              onChange={e =>
-                onChange(
-                  q.multiple
-                    ? {text: e.target.value}
-                    : {text: e.target.value, choices: []},
-                )
-              }
-              onKeyDown={submitOnEnter}
-              className="h-6 rounded-none border-0 bg-transparent px-0 py-0 type-small shadow-none focus-visible:ring-0 dark:bg-transparent"
-            />
-          </label>
         </div>
       )}
 
       {q.type === 'text' && (
-        <div className="px-2">
+        <div className="border-t border-hairline-soft pt-3 pb-3">
           {q.multiline ? (
             <Textarea
               value={draft.text}
@@ -625,32 +564,70 @@ function QuestionField({
   );
 }
 
-/**
- * An option's marker, which doubles as its shortcut: a key with its number (round for one answer, square for any),
- * filled with a check once picked.
- */
-function Mark({
-  number,
-  selected,
-  round,
-}: {
-  number?: number;
-  selected: boolean;
-  round: boolean;
-}) {
+/** An option's control on the right of its row: a radio for one answer, a checkbox for any, filled once picked. */
+function Mark({selected, round}: {selected: boolean; round: boolean}) {
   return (
     <span
       aria-hidden
       className={cn(
-        'inline-flex size-5 shrink-0 items-center justify-center border text-[10.5px] font-semibold tabular-nums transition-colors duration-(--duration-fast)',
+        'inline-flex size-[18px] shrink-0 items-center justify-center border transition-colors duration-(--duration-fast)',
         round ? 'rounded-full' : 'rounded-[5px]',
         selected
           ? 'border-ink bg-ink text-canvas'
-          : 'border-[color-mix(in_srgb,var(--color-ink)_20%,transparent)] bg-surface text-muted-ink group-hover/row:border-[color-mix(in_srgb,var(--color-ink)_45%,transparent)] group-hover/row:text-ink',
+          : 'border-hairline bg-surface group-hover/row:border-[color-mix(in_srgb,var(--color-ink)_45%,transparent)]',
       )}
     >
-      {selected ? <CheckIcon size={10} /> : number}
+      {selected && <CheckIcon size={10} />}
     </span>
+  );
+}
+
+/** Your own answer to a choice, typed into the card's last row beside the actions. */
+function OtherAnswer({
+  question: q,
+  draft,
+  disabled,
+  onChange,
+  onSubmit,
+}: {
+  question: Question;
+  draft: Draft;
+  disabled: boolean;
+  onChange: (change: Partial<Draft>) => void;
+  onSubmit: () => void;
+}) {
+  const id = useId();
+
+  return (
+    <label
+      htmlFor={id}
+      className="flex min-w-0 flex-1 cursor-text items-center gap-2.5"
+    >
+      <PencilIcon size={12} className="shrink-0 text-muted-soft" />
+      <span className="sr-only">Your own answer</span>
+      <Input
+        id={id}
+        value={draft.text}
+        disabled={disabled}
+        placeholder={
+          q.multiple ? 'Anything else? Type it here…' : 'Something else…'
+        }
+        onChange={e =>
+          onChange(
+            q.multiple
+              ? {text: e.target.value}
+              : {text: e.target.value, choices: []},
+          )
+        }
+        onKeyDown={e => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+            e.preventDefault();
+            onSubmit();
+          }
+        }}
+        className="h-7 rounded-none border-0 bg-transparent px-0 py-0 type-small shadow-none focus-visible:ring-0 dark:bg-transparent"
+      />
+    </label>
   );
 }
 
@@ -669,14 +646,15 @@ function Answered({
   const count = given.filter(Boolean).length;
 
   return (
-    <ProposalFrame settled>
+    // The same card as the form, so the question settles in place.
+    <div className="flex flex-col rounded-(--radius-card) border border-hairline bg-surface">
       {/* Lined up with the row markers below. */}
-      <div className="px-4 pt-3 pb-1 type-caption font-medium text-muted-ink [--text-caption-size:11px]">
+      <div className="px-5 pt-3.5 pb-1 type-small font-medium text-muted-ink">
         {questions.length === 1
           ? 'You answered a question'
           : `You answered ${count} of ${questions.length} questions`}
       </div>
-      <ol className="flex flex-col px-2 pb-2">
+      <ol className="flex flex-col px-3 pb-2.5">
         {questions.map((q, i) => (
           <AnsweredRow
             // The questions never change
@@ -687,7 +665,7 @@ function Answered({
           />
         ))}
       </ol>
-    </ProposalFrame>
+    </div>
   );
 }
 
@@ -786,7 +764,9 @@ function AnsweredRow({
           onClick={() => setOpen(o => !o)}
           className={cn(
             row,
-            'group/answer rounded-(--radius-control) outline-none transition-colors duration-(--duration-fast) hover:bg-surface-soft focus-visible:bg-surface-soft',
+            'group/answer rounded-(--radius-control) outline-none transition-colors duration-(--duration-fast) focus-visible:bg-surface-soft',
+            // Open, the prompt and answer read as one block, so the prompt alone doesn't get a tint.
+            !open && 'hover:bg-surface-soft',
           )}
         >
           {line}
@@ -796,8 +776,8 @@ function AnsweredRow({
       )}
       {open && (
         // Indented to line up with the prompt, past the marker.
-        <div className="pr-2 pb-1.5 pl-[38px]">
-          <div className="rounded-(--radius-control) bg-surface-soft px-2.5 py-1.5 type-small whitespace-pre-wrap wrap-break-word text-ink">
+        <div className="pr-2 pb-2 pl-[38px]">
+          <div className="type-small font-medium whitespace-pre-wrap wrap-break-word text-ink">
             {answer ? (
               <>
                 <span className="sr-only">You answered: </span>
