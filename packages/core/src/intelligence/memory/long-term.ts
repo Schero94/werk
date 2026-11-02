@@ -16,7 +16,7 @@ export interface MemorySection {
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-/** One entry as a line: its text, then where it came from. */
+/** One entry as a line: its summary, its exact details, then where it came from. */
 export function memoryLine(e: MemoryEntry): string {
   const meta = [
     `id: ${e.id}`,
@@ -25,7 +25,11 @@ export function memoryLine(e: MemoryEntry): string {
     ...(e.confidence === 'inferred' ? ['inferred'] : []),
   ].join('; ');
 
-  return `- ${e.text.replace(/\s+/g, ' ')} [${meta}]`;
+  const details = e.details?.length
+    ? ` {${e.details.map(d => `${d.key}: ${d.value.replace(/\s+/g, ' ')}`).join('; ')}}`
+    : '';
+
+  return `- ${e.text.replace(/\s+/g, ' ')}${details} [${meta}]`;
 }
 
 /**

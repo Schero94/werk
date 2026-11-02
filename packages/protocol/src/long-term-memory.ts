@@ -8,6 +8,21 @@ import {z} from 'zod';
 
 export const MAX_MEMORY_TEXT = 500;
 export const MAX_MEMORY_TOPIC = 60;
+/** What the summary should stay under; older entries may be longer, up to `MAX_MEMORY_TEXT`. */
+export const MEMORY_SUMMARY_CHARS = 140;
+export const MAX_MEMORY_DETAILS = 12;
+
+/** One exact detail behind an entry's summary: an id, a version, a date, a name. */
+export const MemoryDetail = z.object({
+  key: z.string().trim().min(1).max(40),
+  value: z.string().trim().min(1).max(200),
+});
+export type MemoryDetail = z.infer<typeof MemoryDetail>;
+
+/** An entry's details as plain text, for search and the secret scan. */
+export const memoryDetailsText = (
+  details: readonly MemoryDetail[] | undefined,
+) => (details ?? []).map(d => `${d.key}: ${d.value}`).join('\n');
 
 /**
  * Whose memory: the user's own, for every project; a repository's, keyed on its canonical remote so clones,
@@ -41,7 +56,10 @@ export type MemoryStatus = z.infer<typeof MemoryStatus>;
 
 /** What an entry says, as written or edited. */
 export const MemoryFields = z.object({
+  /** A plain-language summary a person reads at a glance. */
   text: z.string().trim().min(1).max(MAX_MEMORY_TEXT),
+  /** The exact details behind it, as key/value pairs; absent on older entries. */
+  details: z.array(MemoryDetail).max(MAX_MEMORY_DETAILS).optional(),
   /** Groups entries, e.g. "testing"; "general" when absent. */
   topic: z
     .string()

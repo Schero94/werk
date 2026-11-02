@@ -2,10 +2,13 @@ import {randomUUID} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
+import {rankBM25, searchWords} from '@rokura/core';
 import {findSecrets, type HostEnv} from '@rokura/host';
 import {
   type MemoryActor,
   type MemoryChange,
+  type MemoryDetail,
+  memoryDetailsText,
   type MemoryEntry,
   type MemoryOrigin,
   type MemoryProposal,
@@ -65,26 +68,33 @@ export class JsonMemoryStore implements MemoryStore {
   async find(query: MemoryQuery): Promise<MemoryEntry[]> {
     this.refresh();
     const keys = new Set(query.scopes.map(memoryScopeKey));
-    const words = (query.text ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    const text = query.text ?? '';
     const now = Date.now();
 
-    return this.data.entries
+    // Pinned first, then newest: the order without a search, and the tie-break within one.
+    const entries = this.data.entries
       .filter(e => keys.has(memoryScopeKey(e.scope)))
       .filter(
         e =>
           query.all ||
           (e.status === 'active' && !(e.expires && e.expires <= now)),
       )
-      .filter(e => {
-        const hay = `${e.topic} ${e.text}`.toLowerCase();
-
-        return words.every(w => hay.includes(w));
-      })
       .sort(
         (a, b) =>
           Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt,
-      )
-      .slice(0, query.limit ?? DEFAULT_LIMIT);
+      );
+
+    // A search ranks by BM25 over the text, with the topic counting twice. Text of only stop words lists everything.
+    const found =
+      searchWords(text).length > 0
+        ? rankBM25(text, entries, e => [
+            {text: e.topic, weight: 2},
+            {text: e.text},
+            {text: memoryDetailsText(e.details)},
+          ])
+        : entries;
+
+    return found.slice(0, query.limit ?? DEFAULT_LIMIT);
   }
 
   async get(entryId: string): Promise<MemoryEntry | undefined> {
@@ -182,7 +192,7 @@ export class JsonMemoryStore implements MemoryStore {
     const target = revisions.find(r => r.version === version)?.after;
     if (!target)
       throw new Error('That version of the entry is not in its history.');
-    this.scan(target.text);
+    this.scan(target.text, target.details);
     const before = this.data.entries.find(e => e.id === entryId) ?? null;
     const latest = Math.max(...revisions.map(r => r.version));
     const entry: MemoryEntry = {
@@ -204,10 +214,11 @@ export class JsonMemoryStore implements MemoryStore {
 
   /** Validates a change against the current entries without making it. */
   private check(scope: MemoryScope, change: MemoryChange): void {
-    if (change.kind === 'add') this.scan(change.fields.text);
+    if (change.kind === 'add')
+      this.scan(change.fields.text, change.fields.details);
     else this.entryIn(scope, change.entryId);
-    if (change.kind === 'update' && change.fields.text)
-      this.scan(change.fields.text);
+    if (change.kind === 'update')
+      this.scan(change.fields.text ?? '', change.fields.details);
   }
 
   /** Makes a change in memory and records it in the history; the caller saves. */
@@ -290,8 +301,12 @@ export class JsonMemoryStore implements MemoryStore {
     appendLineDurable(this.historyFile, JSON.stringify(revision));
   }
 
-  private scan(text: string): void {
-    const kinds = findSecrets(text, this.knownSecrets());
+  private scan(text: string, details?: readonly MemoryDetail[]): void {
+    const kinds = findSecrets(
+      [text, memoryDetailsText(details)].filter(Boolean).join('\n'),
+      this.knownSecrets(),
+    );
+
     if (kinds.length) throw new MemorySecretError(kinds);
   }
 

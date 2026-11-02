@@ -1,8 +1,10 @@
-import type {
-  MemoryEntry,
-  MemoryProposalInput,
-  MemoryScope,
-  MemoryStore,
+import {
+  MAX_MEMORY_DETAILS,
+  type MemoryDetail,
+  type MemoryEntry,
+  type MemoryProposalInput,
+  type MemoryScope,
+  type MemoryStore,
 } from '@rokura/protocol';
 import {generateText} from 'ai';
 
@@ -17,13 +19,13 @@ import type {MemoryModel, MemoryUsage} from './types.ts';
 
 export const DREAM_SYSTEM = `You maintain an agent's long-term memory: short facts about a user and their codebases, kept between conversations.
 
-You get the entries of one scope, one per line as "<id> | <topic> | <text>". Propose the fewest changes that make it cleaner and more correct:
+You get the entries of one scope, one per line as "<id> | <topic> | <text>", where the text may end in {key: value; ...} with the entry's exact details. Details are kept for you (a merge combines them), so write only the summary text, never the {...} part. Propose the fewest changes that make it cleaner and more correct:
 - MERGE entries that say the same thing, or that belong together, into one: "MERGE <id>, <id>, ... | <topic> | <merged text>". The first id is kept and rewritten; the others are removed.
 - STALE an entry another one contradicts or supersedes, keeping the newer: "STALE <id> | <why>".
 - REWRITE an entry that is unclear, too long or not self-contained: "REWRITE <id> | <topic> | <text>".
 - RETOPIC an entry filed under the wrong topic: "RETOPIC <id> | <topic>".
 
-Rules: one change per line, nothing else in the output. Never invent facts; merged and rewritten text may only use what the entries say. Topics are lowercase words joined by -. Keep each text under 300 characters. Never include anything that looks like a secret. If nothing needs changing, output NONE.`;
+Rules: one change per line, nothing else in the output. Never invent facts; merged and rewritten text may only use what the entries say. Topics are lowercase words joined by -. Keep each text a short plain-language summary, under 140 characters, and REWRITE texts crowded with ids, timestamps or numbers into one. Never include anything that looks like a secret. If nothing needs changing, output NONE.`;
 
 export interface DreamInput {
   store: MemoryStore;
@@ -60,7 +62,13 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
       {
         role: ROLE.user,
         content: entries
-          .map(e => `${e.id} | ${e.topic} | ${e.text.replace(/\s+/g, ' ')}`)
+          .map(e => {
+            const details = e.details?.length
+              ? ` {${e.details.map(d => `${d.key}: ${d.value}`).join('; ')}}`
+              : '';
+
+            return `${e.id} | ${e.topic} | ${e.text.replace(/\s+/g, ' ')}${details}`;
+          })
           .join('\n'),
       },
     ],
@@ -152,12 +160,22 @@ export function parseDream(
         const [keep, ...drop] = ids;
         const topic = topicOf(parts[1]);
         const reason = `Merges ${ids.length} entries that say the same thing.`;
+        // The kept entry's details win on a shared key; the others' add to them.
+        const byKey = new Map<string, MemoryDetail>();
+        for (const id of ids)
+          for (const d of byId.get(id)?.details ?? [])
+            if (!byKey.has(d.key)) byKey.set(d.key, d);
+        const details = [...byKey.values()].slice(0, MAX_MEMORY_DETAILS);
         out.push({
           ...base,
           change: {
             kind: 'update',
             entryId: keep!,
-            fields: {text: merged, ...(topic && {topic})},
+            fields: {
+              text: merged,
+              ...(details.length && {details}),
+              ...(topic && {topic}),
+            },
           },
           reason,
         });
