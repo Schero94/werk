@@ -104,6 +104,7 @@ export type {
   ModelInputs,
 } from './intelligence/attachments.ts';
 export {MEMORY_EVENT, OUTPUT, PART, ROLE} from './shared/constants.ts';
+export {rankBM25, type SearchField, searchWords} from './shared/bm25.ts';
 export {
   agentIdFor,
   applyCheckpoint,
