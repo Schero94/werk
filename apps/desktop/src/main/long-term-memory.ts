@@ -1,7 +1,6 @@
-import {checkRules, type DurableCandidate, renderMemory} from '@rokura/core';
+import {renderMemory} from '@rokura/core';
 import {
   type MemoryScope,
-  type PermissionRule,
   type MemoryStore,
   memoryScopeKey,
 } from '@rokura/protocol';
@@ -59,80 +58,4 @@ export async function longTermForObserver(
       })),
     ),
   );
-}
-
-/**
- * The Observer's durable facts become proposals, saved at once unless the user asked to approve memory first
- * (then they wait in the Memory view, or a saved rule approves them).
- * Skips facts memory or the pending list already has word for word. Never throws: memory is a side effect.
- */
-export async function proposeDurable(
-  memory: MemoryStore,
-  scopes: ProjectMemoryScopes,
-  threadId: string,
-  candidates: readonly DurableCandidate[],
-  /** Saved permission rules: a memory rule the user chose ("don't ask again") approves the suggestion at once. */
-  rules: readonly PermissionRule[] = [],
-  askFirst = false,
-): Promise<void> {
-  if (!candidates.length) return;
-  const norm = (s: string) => s.toLowerCase().replace(/\W+/g, ' ').trim();
-
-  try {
-    const targets = [{kind: 'user'} as MemoryScope, scopes.project];
-    const [entries, pending] = await Promise.all([
-      memory.find({scopes: targets, all: true, limit: 500}),
-      memory.proposals(targets),
-    ]);
-
-    const seen = new Set([
-      ...entries.map(e => norm(e.text)),
-      ...pending.flatMap(p =>
-        p.change.kind === 'add' ? [norm(p.change.fields.text)] : [],
-      ),
-    ]);
-
-    for (const c of candidates) {
-      if (seen.has(norm(c.text))) continue;
-      seen.add(norm(c.text));
-      const scope: MemoryScope =
-        c.scope === 'user' ? {kind: 'user'} : scopes.project;
-
-      const change = {
-        kind: 'add' as const,
-        fields: {text: c.text, confidence: 'observed' as const},
-      };
-
-      const reason = 'Noticed while condensing the thread.';
-      const proposal = await memory
-        .propose({
-          scope,
-          change,
-          source: `thread:${threadId}`,
-          origin: 'agent',
-          reason,
-        })
-        .catch(() => undefined); // e.g. it looked like a secret
-
-      const allowed =
-        proposal &&
-        (!askFirst ||
-          checkRules(rules, {
-            kind: 'app',
-            proposal: {
-              domain: 'memory',
-              scope,
-              change,
-              origin: 'agent',
-              reason,
-            },
-          }) === 'allow');
-
-      // By the user's setting or saved rule.
-      if (allowed)
-        await memory.approve(proposal.id, 'user').catch(() => undefined);
-    }
-  } catch (error) {
-    console.warn('[memory] could not propose durable facts:', error);
-  }
 }

@@ -74,6 +74,8 @@ interface StoredSettings {
   pushSnapshots?: boolean;
   /** Memory changes wait for the user's approval; saved at once when absent. */
   memoryAskFirst?: boolean;
+  /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
+  memoryWatch?: 'on' | 'shadow' | 'off';
   /** MB of per-turn changes kept per thread; 50 when absent. */
   turnHistoryMB?: number;
   /** Daytona's API key and the git token its sandboxes use, encrypted like API keys. */
@@ -202,6 +204,10 @@ export class SettingsStore {
 
   get memoryAskFirst(): boolean {
     return this.data.memoryAskFirst ?? false;
+  }
+
+  get memoryWatch(): 'on' | 'shadow' | 'off' {
+    return this.data.memoryWatch ?? 'on';
   }
 
   get turnHistoryBytes(): number {

@@ -22,8 +22,17 @@ export function memoryHandlers(ctx: AppContext): MemoryHandlers {
   return {
     memoryFind: query => memory.find(query),
     memoryProposals: scopes => memory.proposals(scopes),
-    memoryApprove: (id, revised) => memory.approve(id, 'user', revised),
-    memoryReject: id => memory.reject(id),
+    memoryApprove: async (id, revised) => {
+      const entry = await memory.approve(id, 'user', revised);
+      ctx.memoryWatch.feedback(id, true);
+
+      return entry;
+    },
+    memoryReject: async id => {
+      await memory.reject(id);
+      // Memory watch learns from it: the text isn't suggested again, and a source rejected often is paused.
+      ctx.memoryWatch.feedback(id, false);
+    },
     memoryApply: (scope, change) => memory.apply(scope, change, 'user'),
     memoryHistory: id => memory.history(id),
     memoryRevert: (id, version) => memory.revert(id, version, 'user'),

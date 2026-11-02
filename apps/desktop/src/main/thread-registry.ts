@@ -55,6 +55,8 @@ export interface ThreadRegistryDeps {
     ): void;
   };
   onEvent(event: CoreEvent): void;
+  /** Every event with the thread it belongs to, for background watchers such as memory watch. */
+  onThreadEvent?(threadId: string, event: CoreEvent): void;
   /** A thread's turn finished, just before the status change is reported. */
   onTurnFinished(threadId: string): void;
   /** A thread's status changed, or it started a turn. */
@@ -334,6 +336,7 @@ export class ThreadRegistry {
     const t = this.live.get(threadId) ?? this.get(threadId);
     t.events.push(event);
     this.deps.onEvent(event);
+    this.deps.onThreadEvent?.(threadId, event);
 
     const status: ThreadStatus =
       event.type === 'turn.finished'

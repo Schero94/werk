@@ -129,6 +129,25 @@ export {
   parseDream,
 } from './intelligence/memory/dreaming.ts';
 export {
+  alignLabels,
+  CLASSIFY_SYSTEM,
+  type ClassifyInput,
+  type ClassifyItem,
+  type ClassifyResult,
+  classifyCandidates,
+  KEEPABLE,
+  MEMORY_KINDS,
+  type MemoryKind,
+  type MemoryLabel,
+} from './intelligence/memory/classify.ts';
+export {
+  REVIEW_MAX,
+  REVIEW_SYSTEM,
+  type ReviewInput,
+  type ReviewResult,
+  reviewThread,
+} from './intelligence/memory/review.ts';
+export {
   latestObservation,
   type MemoryEvent,
   type MemoryModel,

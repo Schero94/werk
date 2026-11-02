@@ -1,0 +1,145 @@
+import type {MemoryLabel, MemoryModel} from '@rokura/core';
+import type {
+  CoreEvent,
+  MemoryEntry,
+  MemoryProposal,
+  MemoryScope,
+  MemoryStore,
+  PermissionRule,
+} from '@rokura/protocol';
+
+import type {ProjectMemoryScopes} from '../long-term-memory';
+
+export type WatchMode = 'on' | 'shadow' | 'off';
+
+/** Where a candidate came from: the Observer, or one of the watch's detectors. */
+export type WatchSource =
+  | 'observer'
+  | 'idle-review'
+  | 'redirection'
+  | 'fail-pass';
+
+export interface WatchCandidate {
+  source: WatchSource;
+  projectId: string;
+  threadId: string;
+  scope: 'user' | 'project';
+  text: string;
+  /** `inferred` when concluded rather than seen or stated. */
+  confidence: 'observed' | 'inferred';
+  /** Why the source suggested it, shown on the user's card. */
+  reason: string;
+}
+
+export type GuardStage =
+  | 'admission'
+  | 'safety'
+  | 'quality'
+  | 'dedup'
+  | 'policy';
+export type WatchAction = 'saved' | 'inbox' | 'dropped';
+
+export interface WatchDecision {
+  at: number;
+  source: WatchSource;
+  threadId: string;
+  text: string;
+  action: WatchAction;
+  stage: GuardStage;
+  /** The guard that decided. */
+  guard: string;
+  why: string;
+  /** The classifier's label, when it ran. */
+  label?: MemoryLabel;
+  shadow?: boolean;
+  proposalId?: string;
+}
+
+/** What one guard concluded: let it through, or drop it and why. */
+export type Verdict = {pass: true} | {pass: false; why: string};
+
+export const PASS: Verdict = {pass: true};
+export const drop = (why: string): Verdict => ({pass: false, why});
+
+/** Everything a guard may look at for one candidate; built once per candidate by the watch. */
+export interface GuardContext {
+  candidate: WatchCandidate;
+  /** The candidate's text, whitespace collapsed. */
+  text: string;
+  mode: WatchMode;
+  memoryOn: boolean;
+  /** Entries in every scope the candidate could land in, active or not. */
+  entries: readonly MemoryEntry[];
+  pending: readonly MemoryProposal[];
+  ledger: LedgerView;
+  secrets: Iterable<string>;
+  /** Absent before classification, and when no model could label it. */
+  label?: MemoryLabel;
+}
+
+/**
+ * One check. `pre` guards are deterministic and run before the classifier, so nothing it would drop costs a model
+ * call; `post` guards act on the classifier's label.
+ */
+export interface Guard {
+  name: string;
+  stage: Exclude<GuardStage, 'policy'>;
+  phase: 'pre' | 'post';
+  check(ctx: GuardContext): Verdict;
+}
+
+/** What the ledger tells guards; they read it but never write it. */
+export interface LedgerView {
+  threadCount(threadId: string): number;
+  dayCount(): number;
+  feedback(source: WatchSource): {approved: number; rejected: number};
+  rejected(text: string): boolean;
+}
+
+/** A reason a detector wants the thread reviewed, and how soon. */
+export interface ReviewRequest {
+  source: Extract<WatchSource, 'idle-review' | 'redirection'>;
+  delayMs: number;
+  /** What happened, for the review prompt. */
+  note?: string;
+}
+
+/** What a detector can do with an event: suggest facts directly, ask for a review, or nothing. */
+export type DetectorOutput =
+  | {
+      kind: 'candidates';
+      candidates: Omit<WatchCandidate, 'projectId' | 'threadId'>[];
+    }
+  | {kind: 'review'; request: ReviewRequest};
+
+/** Per-thread state a detector keeps, created by `init` and owned by the watch. */
+export interface Detector<S = unknown> {
+  name: string;
+  init(): S;
+  onEvent(event: CoreEvent, state: S): DetectorOutput | undefined;
+  /** The thread was just reviewed; reset whatever led up to it. */
+  reviewed?(state: S): void;
+}
+
+export type ReviewFn = typeof import('@rokura/core').reviewThread;
+export type ClassifyFn = typeof import('@rokura/core').classifyCandidates;
+
+export interface MemoryWatchDeps {
+  dataDir: string;
+  memory: MemoryStore;
+  mode(): WatchMode;
+  memoryOn(projectId: string): boolean;
+  scopes(projectId: string): ProjectMemoryScopes;
+  rules(): readonly PermissionRule[];
+  /** Values the host keeps secret, so they're never remembered. */
+  secrets(): Iterable<string>;
+  /** The memory model for reviews and labels, or undefined when none can be called. */
+  model(projectId: string, threadId: string): MemoryModel | undefined;
+  projectOf(threadId: string): string | undefined;
+  /** Replace the model calls in tests. */
+  review?: ReviewFn;
+  classify?: ClassifyFn;
+  now?: () => number;
+}
+
+export type {MemoryScope};

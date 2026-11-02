@@ -31,8 +31,8 @@ import {
   longTermForObserver,
   memoryOn,
   projectMemoryScopes,
-  proposeDurable,
 } from './long-term-memory';
+import {MemoryWatch} from './memory-watch';
 import {MessageQueue, type OutgoingMessage} from './message-queue';
 import {previewTools} from './preview';
 import {ProjectError, resolveRuntime, resolveSubagentModel} from './runtime';
@@ -66,6 +66,8 @@ export class AppContext {
   readonly memory: MemoryStore;
   /** Tidies long-term memory once a day, as proposals the user approves. */
   readonly dreamer: Dreamer;
+  /** The single gate for background memory writes, and the triggers that feed it. */
+  readonly memoryWatch: MemoryWatch;
   /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */
   readonly settingsHost: SettingsHost = {
     view: () => this.settings.toPublic(this.catalog),
@@ -129,6 +131,24 @@ export class AppContext {
 
     this.dreamer.start();
 
+    this.memoryWatch = new MemoryWatch({
+      dataDir: env.dataDir,
+      memory: this.memory,
+      mode: () => settings.memoryWatch,
+      memoryOn: projectId => memoryOn(store, projectId),
+      scopes: projectId => projectMemoryScopes(store, projectId),
+      rules: () => settings.rules,
+      secrets: () => settings.secretValues(),
+      projectOf: threadId => store.thread(threadId)?.projectId,
+      model: (projectId, threadId) => {
+        try {
+          return this.runtime(projectId, threadId).memoryModel;
+        } catch {
+          return undefined;
+        }
+      },
+    });
+
     this.snapshots = new ThreadSnapshots(store, settings, threadId =>
       this.threadRepos(threadId),
     );
@@ -146,15 +166,7 @@ export class AppContext {
                 projectMemoryScopes(store, projectId),
               ),
         durable: (projectId, threadId, candidates) =>
-          memoryOn(store, projectId) &&
-          void proposeDurable(
-            this.memory,
-            projectMemoryScopes(store, projectId),
-            threadId,
-            candidates,
-            settings.rules,
-            settings.memoryAskFirst,
-          ),
+          this.memoryWatch.observed(projectId, threadId, candidates),
       },
       extraTools: async (projectId, threadId) => {
         const project = this.mcpProject(projectId) ?? {id: projectId, dirs: []};
@@ -210,6 +222,8 @@ export class AppContext {
         push('event', event);
         this.queue.onEvent(event);
       },
+      onThreadEvent: (threadId, event) =>
+        this.memoryWatch.onEvent(threadId, event),
       onTurnFinished: threadId => {
         void this.snapshots.request(threadId);
         // Unread unless the user is looking at it right now; the renderer chimes when a thread turns unread.
