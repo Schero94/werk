@@ -255,6 +255,96 @@ export function DiffViewer(props: Props) {
     side.onDidContentSizeChange(fit);
     fit();
 
+    // The editor is as tall as its content, so Monaco's own reveal (find's next/previous match) has nothing to
+    // scroll. When the selection lands outside what the page shows, the page scrolls to it instead.
+    // Where the visible page starts: below the sticky file header, which sits over the code.
+    const visibleTop = (scroller: HTMLElement) =>
+      host.current
+        ?.closest('section')
+        ?.querySelector('header')
+        ?.getBoundingClientRect().bottom ??
+      scroller.getBoundingClientRect().top;
+
+    side.onDidChangeCursorSelection(e => {
+      const sel = e.selection;
+      if (sel.isEmpty() || !host.current) return;
+      const scroller = scrollParent(host.current);
+      if (!scroller) return;
+      const view = scroller.getBoundingClientRect();
+      const top =
+        host.current.getBoundingClientRect().top +
+        side.getTopForLineNumber(sel.startLineNumber);
+
+      const bottom =
+        host.current.getBoundingClientRect().top +
+        side.getBottomForLineNumber(sel.endLineNumber);
+
+      // Room for the find widget under the sticky header.
+      if (top >= visibleTop(scroller) + 48 && bottom <= view.bottom - 16)
+        return;
+      scroller.scrollBy({top: top - view.top - view.height / 3});
+    });
+
+    // Monaco puts its find widget at the editor's top, which scrolls off with the page. It's moved down to stay
+    // just under the sticky header while any of the editor is in view.
+    const pinFind = () => {
+      const widget = side
+        .getDomNode()
+        ?.querySelector<HTMLElement>('.find-widget');
+
+      if (!widget || !host.current) return;
+
+      // Closed, it sits above the editor's top edge, hidden by the clip; left pinned it would show in the code.
+      if (!widget.classList.contains('visible')) {
+        widget.style.marginTop = '';
+
+        return;
+      }
+
+      const scroller = scrollParent(host.current);
+      if (!scroller) return;
+      const box = host.current.getBoundingClientRect();
+      const room = box.height - widget.offsetHeight;
+      const shift = Math.min(
+        Math.max(0, visibleTop(scroller) - box.top),
+        Math.max(0, room),
+      );
+
+      // margin, not transform or top: Monaco uses those to show, hide and place the widget.
+      widget.style.marginTop = shift ? `${shift}px` : '';
+    };
+
+    const pinScroller = scrollParent(host.current!);
+    pinScroller?.addEventListener('scroll', pinFind, {passive: true});
+    side.onDidChangeCursorSelection(() => requestAnimationFrame(pinFind));
+    // Opening and closing only toggle the widget's class (it's created on first open), so pinning follows that:
+    // otherwise it opened at the editor's top, off screen when the page was scrolled down.
+    const watchWidget = new MutationObserver(r => onWidgetChange(r));
+    const editorDom = side.getDomNode();
+    if (editorDom)
+      watchWidget.observe(editorDom, {
+        subtree: true,
+        childList: true,
+        attributeFilter: ['class'],
+      });
+
+    // Filters before pinFind's layout reads: Monaco changes classes often (cursor blink, scrolling).
+    const onWidgetChange = (records: MutationRecord[]) => {
+      if (
+        records.some(
+          r =>
+            (r.target as Element).classList?.contains('find-widget') ||
+            [...r.addedNodes].some(
+              n =>
+                n instanceof Element &&
+                (n.matches('.find-widget') ||
+                  !!n.querySelector('.find-widget')),
+            ),
+        )
+      )
+        pinFind();
+    };
+
     const glyph = side.createDecorationsCollection();
     const hoverable = [
       monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS,
@@ -535,6 +625,8 @@ export function DiffViewer(props: Props) {
 
     return () => {
       document.removeEventListener('copy', onCopy);
+      pinScroller?.removeEventListener('scroll', pinFind);
+      watchWidget.disconnect();
       el.removeEventListener('mousemove', onMove);
       el.removeEventListener('mouseleave', onLeave);
       el.removeEventListener('mousedown', blockMenu, true);
@@ -819,6 +911,16 @@ function noteAnchor(
   }
 
   return note.line + offset;
+}
+
+/** The nearest ancestor that scrolls vertically. */
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const {overflowY} = getComputedStyle(p);
+    if (overflowY === 'auto' || overflowY === 'scroll') return p;
+  }
+
+  return document.scrollingElement as HTMLElement | null;
 }
 
 /** The part of a native selection inside a removed-lines block, as the code it shows. */

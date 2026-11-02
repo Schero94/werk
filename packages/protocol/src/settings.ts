@@ -120,6 +120,8 @@ export const SettingsView = z.object({
   observerModelId: z.string().nullable(),
   /** Push worktree threads' snapshots (`refs/rokura/<thread>`) to the repository's origin after each turn. */
   pushSnapshots: z.boolean(),
+  /** Memory changes wait in Memory for the user's approval; off saves them at once. */
+  memoryAskFirst: z.boolean(),
   /** How much of each thread's per-turn changes is kept to rebuild it elsewhere, in MB; 0 keeps none. */
   turnHistoryMB: z.number(),
   /** Daytona, where threads can be taken over to run in the cloud. Keys are never sent back, only whether one is set. */

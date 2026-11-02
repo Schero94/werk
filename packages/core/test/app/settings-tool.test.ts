@@ -161,6 +161,7 @@ function memoryHost() {
     subagentModelId: null,
     observerModelId: null,
     pushSnapshots: false,
+    memoryAskFirst: false,
     turnHistoryMB: 50,
     daytona: {hasApiKey: false, apiUrl: null, hasGitToken: false},
   };

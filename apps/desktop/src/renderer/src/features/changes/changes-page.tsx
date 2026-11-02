@@ -352,7 +352,9 @@ function FileCard({
         </div>
       </header>
       {open && (
-        <div className="overflow-hidden rounded-b-(--radius-card)">
+        // clip, not hidden: a hidden box can still be scrolled by focus, and Monaco's find scrolled it to keep its
+        // widget in view, shifting the code inside the card where the page couldn't follow.
+        <div className="overflow-clip rounded-b-(--radius-card)">
           {diff === undefined ? (
             <p className="px-4 py-6 text-center type-small text-muted-ink">
               Loading diff…

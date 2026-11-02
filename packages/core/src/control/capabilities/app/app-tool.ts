@@ -23,6 +23,8 @@ export interface AppToolDef<D extends AppDomain, S extends z.ZodType> {
   propose(input: z.infer<S>): ProposalOf<D> | null;
   /** The proposal to apply after the user changed `proposed` on the card; throws if the change isn't allowed. */
   revise?(proposed: ProposalOf<D>, revised: ProposalOf<D>): ProposalOf<D>;
+  /** Whether the change runs without a card; asks when absent. */
+  autoApprove?(proposal: ProposalOf<D>): boolean;
   /** Answers a read (`approved` null), or applies the proposal the user approved. */
   run(
     input: z.infer<S>,
@@ -57,7 +59,7 @@ export function appTool<D extends AppDomain, S extends z.ZodType>(
       if (!proposal) return null;
 
       return {
-        decision: decideApp(),
+        decision: def.autoApprove?.(proposal) ? 'allow' : decideApp(),
         action: {kind: 'app', proposal},
         revise(revised) {
           if (
