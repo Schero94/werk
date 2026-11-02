@@ -3,13 +3,7 @@ import {ArchiveIcon, ArchiveRestoreIcon, MessageSquareIcon} from 'lucide-react';
 import {useState} from 'react';
 
 import {EmptyState} from '@/components/empty-state';
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  ComposeIcon,
-  SpinnerIcon,
-  TrashIcon,
-} from '@/components/icons';
+import {ComposeIcon, SpinnerIcon, TrashIcon} from '@/components/icons';
 import {
   ItemDetail,
   ItemIcon,
@@ -18,6 +12,7 @@ import {
   ItemRow,
   ItemText,
 } from '@/components/item-row';
+import {Pager, usePage} from '@/components/pager';
 import {
   SettingsCard,
   SettingsCount,
@@ -47,12 +42,7 @@ export function ThreadList({
     filter === 'archived' ? t.archivedAt : !t.archivedAt,
   );
 
-  const [page, setPage] = useState(0);
-  const pageCount = Math.max(1, Math.ceil(threads.length / PAGE_SIZE));
-  // Deleting the last thread on the last page would otherwise leave an empty page.
-  const current = Math.min(page, pageCount - 1);
-  const start = current * PAGE_SIZE;
-  const visible = threads.slice(start, start + PAGE_SIZE);
+  const {visible, pager, reset} = usePage(threads, PAGE_SIZE);
 
   return (
     <SettingsGroup>
@@ -64,7 +54,7 @@ export function ThreadList({
           value={filter}
           onValueChange={value => {
             setFilter(value as typeof filter);
-            setPage(0);
+            reset();
           }}
         >
           <TabsList>
@@ -114,37 +104,7 @@ export function ThreadList({
         </SettingsCard>
       )}
 
-      {pageCount > 1 && (
-        <div className="flex items-center justify-end gap-1">
-          <span className="mr-2 type-caption text-muted-ink tabular-nums">
-            {start + 1}–{start + visible.length} of {threads.length}
-          </span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink disabled:cursor-default"
-            title="Previous page"
-            aria-label="Previous page"
-            disabled={current === 0}
-            onClick={() => setPage(current - 1)}
-          >
-            <ChevronLeftIcon size={13} />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink disabled:cursor-default"
-            title="Next page"
-            aria-label="Next page"
-            disabled={current === pageCount - 1}
-            onClick={() => setPage(current + 1)}
-          >
-            <ChevronRightIcon size={13} />
-          </Button>
-        </div>
-      )}
+      <Pager {...pager} />
     </SettingsGroup>
   );
 }

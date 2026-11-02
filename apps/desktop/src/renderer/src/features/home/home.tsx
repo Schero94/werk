@@ -1,6 +1,6 @@
 import type {Project} from '@shared/types';
-import {CircleAlertIcon, GitBranchIcon} from 'lucide-react';
-import {type ReactNode, useEffect, useState} from 'react';
+import {CircleAlertIcon} from 'lucide-react';
+import type {ReactNode} from 'react';
 
 import {
   CheckIcon,
@@ -35,7 +35,6 @@ import {
 } from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
-import {SourceIcon, sourceDetail} from '@/features/projects';
 
 const STEPS: {title: string; detail: string; icon: typeof FolderIcon}[] = [
   {
@@ -143,38 +142,12 @@ export function StartError({
 /** An empty thread: the project it works in, the composer front and centre, and a way back to recent work. */
 export function NewThread({
   project,
-  worktreeId,
   composer,
 }: {
   project: Project;
-  /** The worktree the thread will work in, or null for Local. */
-  worktreeId: string | null;
+  /** The composer, with the line saying where the thread works under it. */
   composer: ReactNode;
 }) {
-  const [currentBranch, setCurrentBranch] = useState<string | null>(null);
-  useEffect(() => {
-    if (worktreeId) return;
-    let stale = false;
-    window.rokura
-      .getWorktreeStatus(project.id)
-      .then(s => !stale && setCurrentBranch(s.git ? s.branch : null))
-      .catch(() => !stale && setCurrentBranch(null));
-
-    return () => {
-      stale = true;
-    };
-  }, [project.id, worktreeId]);
-
-  const worktree = worktreeId
-    ? project.worktrees.find(w => w.id === worktreeId)
-    : undefined;
-
-  const branch = worktree
-    ? [...new Set(worktree.repos.map(r => r.branch))].join(', ')
-    : worktreeId
-      ? null
-      : currentBranch;
-
   return (
     // The empty ::after sits the content a little above centre, where the eye rests.
     <div className="mx-auto flex min-h-full w-full max-w-[720px] animate-[rise-in_300ms_var(--ease-out)] flex-col justify-center px-6 pt-8 pb-6 after:flex-[0_0_12vh]">
@@ -183,38 +156,7 @@ export function NewThread({
         <Mascot size={64} />
       </div>
 
-      <div className="flex flex-col gap-2.5">
-        {composer}
-        {/* The folders this thread works in, quietly under the composer. */}
-        <p className="flex flex-wrap gap-3 px-3 text-[12px] text-muted-soft">
-          {project.sources.map(a => (
-            <span
-              key={a.id}
-              className="inline-flex items-center gap-[5px]"
-              title={a.problem ?? sourceDetail(a)}
-            >
-              <SourceIcon kind={a.kind} size={11} />
-              {a.name}
-            </span>
-          ))}
-          {branch && (
-            <span
-              className="inline-flex items-center gap-[5px]"
-              title={
-                worktree
-                  ? `Worktree ${worktree.name}, on ${branch}`
-                  : `Local, on ${branch}`
-              }
-            >
-              <GitBranchIcon size={11} />
-              {branch}
-              <span className="opacity-70">
-                ({worktree ? worktree.name : 'Local'})
-              </span>
-            </span>
-          )}
-        </p>
-      </div>
+      {composer}
     </div>
   );
 }

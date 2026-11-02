@@ -7,7 +7,7 @@ import {
   type MemoryScope,
 } from '@rokura/protocol';
 import type {SettingsUpdate} from '@shared/inputs';
-import type {AppSettings} from '@shared/types';
+import type {AppSettings, ThreadSummary} from '@shared/types';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -17,9 +17,16 @@ import {
   PinOffIcon,
   SearchIcon,
 } from 'lucide-react';
-import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
-import {ChipSelect} from '@/components/chip-select';
 import {EmptyState} from '@/components/empty-state';
 import {
   CheckIcon,
@@ -29,20 +36,18 @@ import {
   TrashIcon,
   XIcon,
 } from '@/components/icons';
-import {
-  Page,
-  PageBody,
-  PageDescription,
-  PageHeader,
-  PageTitle,
-} from '@/components/page';
+import {Page, PageBody} from '@/components/page';
+import {Pager, usePage} from '@/components/pager';
 import {
   SettingsCard,
   SettingsCount,
   SettingsGroup,
   SettingsGroupHead,
   SettingsGroupTitle,
+  SettingsHeader,
+  SettingsRow,
 } from '@/components/settings-group';
+import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -53,7 +58,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {
@@ -108,19 +115,25 @@ function MemoryText({text}: {text: string}) {
   );
 }
 
-/** A short mono label in capitals, the brand's capsule: dates, kinds, states. */
+/** A small quiet label: kinds and states. */
 function Capsule({
   children,
   tone = 'plain',
+  title,
 }: {
   children: ReactNode;
   tone?: 'plain' | 'accent';
+  /** Shown on hover: what the label means. */
+  title?: string;
 }) {
   return (
     <span
+      title={title}
       className={cn(
-        'inline-flex h-5 items-center gap-1 rounded-(--radius-pill) px-2 type-eyebrow text-[10px]/[14px] text-muted-ink uppercase [&_svg]:size-3',
-        tone === 'plain' ? 'bg-surface-card' : 'bg-primary text-ink',
+        'inline-flex h-5 items-center gap-1 rounded-(--radius-pill) border px-1.5 type-caption text-[11px]/[14px] font-medium [&_svg]:size-3',
+        tone === 'plain'
+          ? 'border-hairline text-muted-ink'
+          : 'border-primary/30 bg-primary/10 text-ink',
       )}
     >
       {children}
@@ -128,17 +141,21 @@ function Capsule({
   );
 }
 
-/** Runs an action and keeps its error to show beside it. */
+/** Runs an action and keeps its error to show beside it; `done`, when given, is toasted once it worked. */
 function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const run = async (f: () => Promise<unknown>): Promise<boolean> => {
+  const run = async (
+    f: () => Promise<unknown>,
+    done?: string,
+  ): Promise<boolean> => {
     setBusy(true);
     setError(null);
 
     try {
       await f();
+      if (done) notify(done);
 
       return true;
     } catch (err) {
@@ -167,6 +184,7 @@ export function MemoryPage({
   settings,
   onSave,
   onOpenThread,
+  threads,
 }: {
   data: MemoryData;
   view: MemoryView;
@@ -174,26 +192,111 @@ export function MemoryPage({
   settings: AppSettings;
   onSave: (update: SettingsUpdate) => Promise<void>;
   onOpenThread: (threadId: string) => void;
+  /** To name the thread a memory came from. */
+  threads: readonly ThreadSummary[];
 }): ReactNode {
   const place = view.startsWith('scope:')
     ? data.places.find(p => placeView(p.key) === view)
     : undefined;
 
+  const lookup = useMemo<ThreadLookup>(() => {
+    const titles = new Map(threads.map(t => [t.id, t.title]));
+
+    return {title: id => titles.get(id), open: onOpenThread};
+  }, [threads, onOpenThread]);
+
   return (
-    <Page wide>
-      <PageBody key={view}>
-        {view === 'pending' ? (
-          <PendingView data={data} settings={settings} onSave={onSave} />
-        ) : view === 'thread' && data.threadId ? (
-          <ThreadView data={data} onView={onView} />
+    <ThreadsContext.Provider value={lookup}>
+      <Page wide>
+        <PageBody key={view}>
+          {view === 'pending' ? (
+            <PendingView data={data} settings={settings} onSave={onSave} />
+          ) : view === 'thread' && data.threadId ? (
+            <ThreadView data={data} onView={onView} />
+          ) : (
+            <PlaceView
+              place={place ?? data.places[0]!}
+              onOpenThread={onOpenThread}
+            />
+          )}
+        </PageBody>
+      </Page>
+    </ThreadsContext.Provider>
+  );
+}
+
+/* ------------------------------------------------------ Where it came from */
+
+interface ThreadLookup {
+  title: (id: string) => string | undefined;
+  open: (id: string) => void;
+}
+
+const ThreadsContext = createContext<ThreadLookup | null>(null);
+
+/** The thread id in a memory source such as `thread:<id>`. */
+const threadIdOf = (source?: string) => /^thread:(.+)$/.exec(source ?? '')?.[1];
+
+/** The thread a source points at, with its title when the thread still exists. */
+function useThreadOf(source?: string) {
+  const lookup = useContext(ThreadsContext);
+  const id = threadIdOf(source);
+  if (!id || !lookup) return undefined;
+
+  return {id, title: lookup.title(id), open: lookup.open};
+}
+
+interface Origin {
+  label: string;
+  detail: string;
+}
+
+/**
+ * Where a memory came from, the same in every list: the thread (a link to it, plain once the thread is gone),
+ * then how it was picked up, explained on hover.
+ */
+function SourceLine({
+  thread,
+  origin,
+}: {
+  thread?: ReturnType<typeof useThreadOf>;
+  origin?: Origin;
+}) {
+  return (
+    <div className="mt-1 mb-1 flex max-w-[68ch] min-w-0 items-center gap-1.5 type-small text-muted-ink">
+      <MessageSquareTextIcon size={13} className="shrink-0" />
+      {thread &&
+        (thread.title ? (
+          <>
+            <span className="shrink-0">From</span>
+            <button
+              type="button"
+              className="min-w-0 cursor-pointer truncate text-ink underline decoration-hairline underline-offset-2 transition-[text-decoration-color] duration-(--duration-fast) hover:decoration-ink"
+              onClick={() => thread.open(thread.id)}
+            >
+              {thread.title}
+            </button>
+          </>
         ) : (
-          <PlaceView
-            place={place ?? data.places[0]!}
-            onOpenThread={onOpenThread}
-          />
-        )}
-      </PageBody>
-    </Page>
+          <span className="shrink-0">From a deleted thread</span>
+        ))}
+      {thread && origin && (
+        <span aria-hidden className="shrink-0">
+          ·
+        </span>
+      )}
+      {origin && (
+        <Tooltip>
+          <TooltipTrigger
+            render={<span />}
+            className="shrink-0 cursor-help underline decoration-dotted decoration-muted-ink/60 underline-offset-2"
+          >
+            {origin.label}
+          </TooltipTrigger>
+          <TooltipContent>{origin.detail}</TooltipContent>
+        </Tooltip>
+      )}
+    </div>
   );
 }
 
@@ -258,34 +361,40 @@ function PlaceView({
 
   return (
     <>
-      <PageHeader>
-        <div className="flex items-center gap-2">
-          <PageTitle className="min-w-0 flex-1 truncate">
-            {isUser ? 'Your memory' : place.name}
-          </PageTitle>
-          <Button onClick={() => setAdding(true)} disabled={adding}>
-            <PlusIcon size={14} /> Add memory
-          </Button>
-        </div>
-      </PageHeader>
+      <SettingsHeader
+        title={isUser ? 'Your memory' : place.name}
+        description={
+          isUser
+            ? 'What the agent remembers about you, in every project.'
+            : 'What the agent remembers about this project.'
+        }
+      >
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setAdding(true)}
+          disabled={adding}
+        >
+          <PlusIcon size={13} /> Add memory
+        </Button>
+      </SettingsHeader>
 
       <div className="flex items-center gap-2">
         <div className="relative flex-1">
           <SearchIcon
-            size={14}
-            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-ink"
+            size={13}
+            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
           />
           <Input
             value={query}
             onChange={e => setQuery(e.target.value)}
             placeholder="Search"
             aria-label="Search memory"
-            className="pl-8"
+            className="h-8 pl-8"
             spellCheck={false}
           />
         </div>
-        <ChipSelect
-          small
+        <SettingsSelect
           title="Show"
           label={archived ? 'Archived' : 'Active'}
           value={archived ? 'archived' : 'active'}
@@ -328,9 +437,8 @@ function PlaceView({
           <SettingsGroup key={topic}>
             <SettingsGroupHead>
               <SettingsGroupTitle className="first-letter:uppercase">
-                {topic}
+                {topic} <SettingsCount>{list.length}</SettingsCount>
               </SettingsGroupTitle>
-              <SettingsCount>{list.length}</SettingsCount>
             </SettingsGroupHead>
             <SettingsCard>
               {list.map(e => (
@@ -349,25 +457,27 @@ const isArchived = (e: MemoryEntry, now: number) =>
   e.status === 'stale' || (e.expires ?? Infinity) < now;
 
 /** Thread ids look like UUIDs; other sources (a dream, a manual add) don't open anything. */
-const isThread = (source: string) => /^[0-9a-f-]{36}$/i.test(source);
+const isThread = (source: string) => threadIdOf(source) !== undefined;
 
 function AddEntry({scope, onDone}: {scope: MemoryScope; onDone: () => void}) {
   const [text, setText] = useState('');
   const {busy, error, run} = useAction();
 
   const add = async () => {
-    const ok = await run(() =>
-      window.rokura.memoryApply(scope, {
-        kind: 'add',
-        fields: {text: text.trim(), confidence: 'observed'},
-      }),
+    const ok = await run(
+      () =>
+        window.rokura.memoryApply(scope, {
+          kind: 'add',
+          fields: {text: text.trim(), confidence: 'observed'},
+        }),
+      'Memory added',
     );
 
     if (ok) onDone();
   };
 
   return (
-    <SettingsCard className="gap-3 p-4">
+    <SettingsCard className="gap-3 py-4">
       <form
         className="flex flex-col gap-3"
         onSubmit={e => {
@@ -412,13 +522,23 @@ function AddEntry({scope, onDone}: {scope: MemoryScope; onDone: () => void}) {
 function ClampedText({
   text,
   details,
+  note,
+  source,
+  origin,
   muted,
 }: {
   text: string;
   details?: readonly MemoryDetail[];
+  /** Plain prose shown when open, such as where a suggestion came from. */
+  note?: string;
+  /** Where it came from, e.g. `thread:<id>`: shown as a link to that thread when open. */
+  source?: string;
+  /** How it was picked up, shown beside the thread with its explanation on hover. */
+  origin?: Origin;
   muted: boolean;
 }) {
   const ref = useRef<HTMLParagraphElement>(null);
+  const from = useThreadOf(source);
   const [open, setOpen] = useState(false);
   const [overflows, setOverflows] = useState(false);
 
@@ -458,7 +578,18 @@ function ClampedText({
           ))}
         </dl>
       )}
-      {(overflows || open || !!details?.length) && (
+      {open && note && (
+        <p className="mt-1 mb-1 max-w-[68ch] type-small text-pretty text-muted-ink">
+          {note}
+        </p>
+      )}
+      {open && (from || origin) && <SourceLine thread={from} origin={origin} />}
+      {(overflows ||
+        open ||
+        !!details?.length ||
+        !!note ||
+        !!from ||
+        !!origin) && (
         <button
           type="button"
           aria-expanded={open}
@@ -487,22 +618,25 @@ function EntryRow({
   const [now] = useState(Date.now);
   const archived = isArchived(entry, now);
 
-  const update = (change: MemoryChange) =>
-    run(() => window.rokura.memoryApply(entry.scope, change));
+  const update = (change: MemoryChange, done: string) =>
+    run(() => window.rokura.memoryApply(entry.scope, change), done);
 
   const save = async () => {
     if (
-      await update({
-        kind: 'update',
-        entryId: entry.id,
-        fields: {text: text.trim()},
-      })
+      await update(
+        {
+          kind: 'update',
+          entryId: entry.id,
+          fields: {text: text.trim()},
+        },
+        'Memory updated',
+      )
     )
       setEditing(false);
   };
 
   return (
-    <div className="group/entry relative flex flex-col gap-2 border-b border-hairline-soft px-4 py-3.5 last:border-b-0">
+    <div className="group/entry relative flex flex-col gap-2 border-b border-hairline-soft py-4 last:border-b-0">
       <div className="flex items-start gap-4">
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           {editing ? (
@@ -524,6 +658,7 @@ function EntryRow({
             <ClampedText
               text={entry.text}
               details={entry.details}
+              source={entry.source}
               muted={archived}
             />
           )}
@@ -580,7 +715,7 @@ function EntryRow({
         ) : (
           // Quiet until the row is hovered or focused, so a long list reads as text.
           // Sits over the date, which fades out as these fade in.
-          <div className="absolute top-2.5 right-3 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100 has-data-popup-open:opacity-100">
+          <div className="absolute top-3 -right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100 has-data-popup-open:opacity-100">
             <Button
               size="icon-sm"
               variant="ghost"
@@ -606,11 +741,14 @@ function EntryRow({
               <DropdownMenuContent align="end" className="min-w-44">
                 <DropdownMenuItem
                   onClick={() =>
-                    void update({
-                      kind: 'update',
-                      entryId: entry.id,
-                      fields: {pinned: !entry.pinned},
-                    })
+                    void update(
+                      {
+                        kind: 'update',
+                        entryId: entry.id,
+                        fields: {pinned: !entry.pinned},
+                      },
+                      entry.pinned ? 'Unpinned' : 'Pinned to top',
+                    )
                   }
                 >
                   {entry.pinned ? (
@@ -622,12 +760,17 @@ function EntryRow({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() =>
-                    void update({
-                      kind: 'update',
-                      entryId: entry.id,
-                      fields: {},
-                      status: entry.status === 'stale' ? 'active' : 'stale',
-                    })
+                    void update(
+                      {
+                        kind: 'update',
+                        entryId: entry.id,
+                        fields: {},
+                        status: entry.status === 'stale' ? 'active' : 'stale',
+                      },
+                      entry.status === 'stale'
+                        ? 'Memory restored'
+                        : 'Memory archived',
+                    )
                   }
                 >
                   {entry.status === 'stale' ? (
@@ -652,7 +795,9 @@ function EntryRow({
                   {history ? 'Hide history' : 'Show history'}
                 </DropdownMenuItem>
                 {isThread(entry.source) && (
-                  <DropdownMenuItem onClick={() => onOpenThread(entry.source)}>
+                  <DropdownMenuItem
+                    onClick={() => onOpenThread(threadIdOf(entry.source)!)}
+                  >
                     <MessageSquareTextIcon size={14} />
                     Open the thread it came from
                   </DropdownMenuItem>
@@ -661,7 +806,10 @@ function EntryRow({
                 <DropdownMenuItem
                   variant="destructive"
                   onClick={() =>
-                    void update({kind: 'remove', entryId: entry.id})
+                    void update(
+                      {kind: 'remove', entryId: entry.id},
+                      'Memory forgotten',
+                    )
                   }
                 >
                   <TrashIcon size={14} />
@@ -714,7 +862,7 @@ function EntryRow({
   );
 }
 
-/* --------------------------------------------------------- Waiting for you */
+/* ------------------------------------------------------------------ Inbox */
 
 function PendingView({
   data,
@@ -745,6 +893,8 @@ function PendingView({
     };
   }, [data.pending]);
 
+  const {visible, pager} = usePage(data.pending, INBOX_PAGE_SIZE);
+
   const placeName = (scope: MemoryScope) =>
     placesOf(data.projects).find(
       p =>
@@ -754,28 +904,21 @@ function PendingView({
 
   return (
     <>
-      <PageHeader>
-        <PageTitle>Waiting for you</PageTitle>
-        <PageDescription>
-          What the agent wants to remember, change or forget. Keep what's right,
-          reword what's close, dismiss the rest.
-        </PageDescription>
-      </PageHeader>
+      <SettingsHeader
+        title="Inbox"
+        description="What the agent wants to remember, change or forget. Keep what's right, reword what's close, dismiss the rest."
+      />
 
       <SettingsCard>
-        <div className="flex items-center gap-3 px-4 py-3">
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="type-small font-medium text-ink">
-              Save new memories
-            </span>
-            <span className="type-caption text-muted-ink">
-              {settings.memoryAskFirst
-                ? 'The agent asks before it remembers anything. Its suggestions wait here.'
-                : 'The agent saves what it learns right away. You can edit, archive or forget anything later.'}
-            </span>
-          </span>
-          <ChipSelect
-            small
+        <SettingsRow
+          title="Save new memories"
+          description={
+            settings.memoryAskFirst
+              ? 'The agent asks before it remembers anything. Its suggestions wait here.'
+              : 'The agent saves what it learns right away. You can edit, archive or forget anything later.'
+          }
+        >
+          <SettingsSelect
             title="Save new memories"
             label={settings.memoryAskFirst ? 'Ask me first' : 'Automatically'}
             value={settings.memoryAskFirst ? 'ask' : 'auto'}
@@ -788,7 +931,7 @@ function PendingView({
               {value: 'ask', label: 'Ask me first'},
             ]}
           />
-        </div>
+        </SettingsRow>
       </SettingsCard>
 
       {data.pending.length === 0 ? (
@@ -801,20 +944,25 @@ function PendingView({
       ) : (
         <SettingsGroup>
           <SettingsGroupHead>
-            <SettingsGroupTitle>Suggestions</SettingsGroupTitle>
-            <SettingsCount>{data.pending.length}</SettingsCount>
+            <SettingsGroupTitle>
+              Suggestions <SettingsCount>{data.pending.length}</SettingsCount>
+            </SettingsGroupTitle>
             <span className="flex-1" />
             <ErrorLine error={error} />
             {data.pending.length > 1 && (
               <Button
                 size="sm"
-                variant="ghost"
+                variant="outline"
                 disabled={busy}
                 onClick={() =>
-                  void run(() =>
-                    Promise.all(
-                      data.pending.map(p => window.rokura.memoryApprove(p.id)),
-                    ),
+                  void run(
+                    () =>
+                      Promise.all(
+                        data.pending.map(p =>
+                          window.rokura.memoryApprove(p.id),
+                        ),
+                      ),
+                    `Kept ${data.pending.length} suggestions`,
                   )
                 }
               >
@@ -823,7 +971,7 @@ function PendingView({
             )}
           </SettingsGroupHead>
           <SettingsCard>
-            {data.pending.map(p => (
+            {visible.map(p => (
               <PendingRow
                 key={p.id}
                 proposal={p}
@@ -836,11 +984,14 @@ function PendingView({
               />
             ))}
           </SettingsCard>
+          <Pager {...pager} />
         </SettingsGroup>
       )}
     </>
   );
 }
+
+const INBOX_PAGE_SIZE = 10;
 
 const KIND_LABEL = {add: 'New', update: 'Change', remove: 'Forget'} as const;
 
@@ -861,85 +1012,175 @@ function PendingRow({
   const {busy, error, run} = useAction();
 
   const keep = () =>
-    run(() =>
-      window.rokura.memoryApprove(
-        proposal.id,
-        change.kind !== 'remove' && text.trim() !== original
-          ? ({
-              ...change,
-              fields: {...change.fields, text: text.trim()},
-            } as MemoryChange)
-          : undefined,
-      ),
+    run(
+      () =>
+        window.rokura.memoryApprove(
+          proposal.id,
+          change.kind !== 'remove' && text.trim() !== original
+            ? ({
+                ...change,
+                fields: {...change.fields, text: text.trim()},
+              } as MemoryChange)
+            : undefined,
+        ),
+      change.kind === 'remove' ? 'Memory forgotten' : 'Kept in memory',
     );
 
+  const from = origin(proposal.reason);
+  const where = proposal.scope.kind === 'user' ? 'You' : place;
+
   return (
-    <div className="flex flex-col gap-2 border-b border-hairline-soft px-4 py-3 last:border-b-0">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Capsule tone={change.kind === 'add' ? 'accent' : 'plain'}>
-          {KIND_LABEL[change.kind]}
-        </Capsule>
-        <Capsule>{proposal.scope.kind === 'user' ? 'You' : place}</Capsule>
-        <Capsule>{day(proposal.createdAt)}</Capsule>
+    <div className="group/entry relative flex items-start gap-4 border-b border-hairline-soft py-4 last:border-b-0">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        {editing ? (
+          <Textarea
+            autoFocus
+            value={text}
+            onChange={e => setText(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Escape') {
+                setText(original);
+                setEditing(false);
+              }
+
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey))
+                setEditing(false);
+            }}
+            rows={2}
+          />
+        ) : change.kind === 'remove' ? (
+          <p className="line-clamp-1 max-w-[68ch] type-body text-muted-ink line-through">
+            {current ?? 'An entry'}
+          </p>
+        ) : (
+          <ClampedText
+            text={text}
+            note={[
+              change.kind === 'update' && current
+                ? `Replaces “${current}”`
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            source={proposal.source}
+            origin={from}
+            muted={false}
+          />
+        )}
+        {!editing && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {change.kind !== 'add' && (
+              <Capsule tone="accent">{KIND_LABEL[change.kind]}</Capsule>
+            )}
+            <ErrorLine error={error} />
+          </div>
+        )}
       </div>
+
       {editing ? (
-        <Textarea
-          autoFocus
-          value={text}
-          onChange={e => setText(e.target.value)}
-          rows={2}
-        />
-      ) : (
-        <p
-          className={cn(
-            'type-body text-pretty text-ink',
-            change.kind === 'remove' && 'text-muted-ink line-through',
-          )}
-        >
-          {change.kind === 'remove' ? (current ?? 'An entry') : text}
-        </p>
-      )}
-      {change.kind === 'update' && current && !editing && (
-        <p className="type-small text-muted-ink line-through decoration-muted-ink/50">
-          {current}
-        </p>
-      )}
-      {proposal.reason && (
-        <p className="type-caption text-muted-ink">{proposal.reason}</p>
-      )}
-      <div className="flex items-center gap-1.5">
-        <ErrorLine error={error} />
-        <span className="flex-1" />
-        {change.kind !== 'remove' && (
+        <div className="flex shrink-0 items-center gap-1.5">
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => setEditing(!editing)}
-            disabled={busy}
+            onClick={() => {
+              setText(original);
+              setEditing(false);
+            }}
           >
-            <PencilIcon size={12} /> {editing ? 'Done' : 'Reword'}
+            Cancel
           </Button>
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() =>
-            void run(() => window.rokura.memoryReject(proposal.id))
-          }
-          disabled={busy}
-        >
-          <XIcon size={12} /> Dismiss
-        </Button>
-        <Button
-          size="sm"
-          onClick={() => void keep()}
-          disabled={busy || (change.kind !== 'remove' && !text.trim())}
-        >
-          <CheckIcon size={12} /> {change.kind === 'remove' ? 'Forget' : 'Keep'}
-        </Button>
-      </div>
+          <Button
+            size="sm"
+            disabled={busy || !text.trim()}
+            onClick={() => void keep()}
+          >
+            Keep
+          </Button>
+        </div>
+      ) : (
+        <>
+          <span
+            className="shrink-0 pt-0.5 type-caption whitespace-nowrap text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-0 group-hover/entry:opacity-0"
+            title={`${where} · ${day(proposal.createdAt)}`}
+          >
+            {where} · {shortDay(proposal.createdAt)}
+          </span>
+          {/* Quiet until the row is hovered or focused, over the label, like the memory lists. */}
+          <div className="absolute top-3 -right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">
+            {change.kind !== 'remove' && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                title="Reword"
+                aria-label="Reword"
+                onClick={() => setEditing(true)}
+                disabled={busy}
+              >
+                <PencilIcon size={14} />
+              </Button>
+            )}
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              title="Dismiss"
+              aria-label="Dismiss"
+              onClick={() =>
+                void run(
+                  () => window.rokura.memoryReject(proposal.id),
+                  'Suggestion dismissed',
+                )
+              }
+              disabled={busy}
+            >
+              <XIcon size={14} />
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => void keep()}
+              disabled={busy || (change.kind !== 'remove' && !text.trim())}
+            >
+              {change.kind === 'remove' ? 'Forget' : 'Keep'}
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   );
+}
+
+/** Where a suggestion came from, as the memory watch tags it in the reason, e.g. "… (memory watch: observer)". */
+const ORIGINS: Record<string, Origin> = {
+  observer: {
+    label: 'Thread notes',
+    detail:
+      'The agent keeps short notes on long threads so it can remember earlier turns. It noticed this while writing them.',
+  },
+  'idle-review': {
+    label: 'Review',
+    detail:
+      'Found when the agent looked back over a thread after it went quiet.',
+  },
+  redirection: {
+    label: 'Correction',
+    detail: 'Learned from you redirecting, stopping or declining the agent.',
+  },
+  'fail-pass': {
+    label: 'Fix',
+    detail: 'A command failed and a variant of it worked.',
+  },
+};
+
+/** The origin badge for a suggestion: a known memory-watch source, else the agent's own reason. */
+function origin(text?: string): Origin | undefined {
+  const raw = text ?? '';
+  const tag = /\(memory watch:\s*([^)]+)\)\s*$/i.exec(raw)?.[1]?.trim();
+  const said = raw.replace(/\s*\(memory watch:[^)]*\)\s*$/i, '').trim();
+  const known = tag ? ORIGINS[tag] : undefined;
+  if (known)
+    return said && tag === 'fail-pass' ? {...known, detail: said} : known;
+
+  return said ? {label: 'Agent asked', detail: said} : undefined;
 }
 
 /* ------------------------------------------------------------ This thread */
@@ -1002,11 +1243,13 @@ function ThreadView({
     .filter(l => l.text);
 
   const keep = async (key: string, text: string, place: MemoryPlace) => {
-    const ok = await run(() =>
-      window.rokura.memoryApply(place.scope, {
-        kind: 'add',
-        fields: {text: text.slice(0, 500), confidence: 'observed'},
-      }),
+    const ok = await run(
+      () =>
+        window.rokura.memoryApply(place.scope, {
+          kind: 'add',
+          fields: {text: text.slice(0, 500), confidence: 'observed'},
+        }),
+      place.scope.kind === 'user' ? 'Kept for you' : `Kept for ${place.name}`,
     );
 
     if (ok) setKept(new Map(kept).set(key, place.key));
@@ -1016,13 +1259,10 @@ function ThreadView({
 
   return (
     <>
-      <PageHeader>
-        <PageTitle>This thread</PageTitle>
-        <PageDescription>
-          What the agent noted in the open thread so far. These notes stay with
-          the thread. Keep a line to remember it in every thread.
-        </PageDescription>
-      </PageHeader>
+      <SettingsHeader
+        title="This thread"
+        description="What the agent noted in the open thread so far. These notes stay with the thread. Keep a line to remember it in every thread."
+      />
 
       <ErrorLine error={error} />
 
@@ -1042,8 +1282,8 @@ function ThreadView({
               <div
                 key={l.key}
                 className={cn(
-                  'group/note flex items-start gap-3 border-b border-hairline-soft px-4 py-2.5 last:border-b-0',
-                  l.sub && 'pl-10',
+                  'group/note flex items-start gap-3 border-b border-hairline-soft py-3 last:border-b-0',
+                  l.sub && 'pl-6',
                 )}
               >
                 <p className="min-w-0 flex-1 type-small text-pretty text-body">

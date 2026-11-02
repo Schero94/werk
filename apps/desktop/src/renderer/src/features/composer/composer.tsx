@@ -82,6 +82,7 @@ export function Composer({
   left,
   above,
   right,
+  below,
   docked = true,
   awaiting = null,
 }: {
@@ -106,6 +107,8 @@ export function Composer({
   above?: React.ReactNode;
   /** Status shown just before the send button, e.g. the context ring. */
   right?: React.ReactNode;
+  /** Shown under the box, e.g. where the thread works. */
+  below?: React.ReactNode;
   /** False when the composer sits in the page instead of the bottom dock. */
   docked?: boolean;
   /** What the agent is stopped on in the transcript, waiting for the user; changes the hint in the box. */
@@ -161,7 +164,7 @@ export function Composer({
   const Stack = docked ? ComposerDock : 'div';
 
   return (
-    <Stack className={docked ? undefined : 'flex flex-col gap-2'}>
+    <Stack className={docked ? undefined : 'flex flex-col gap-2.5'}>
       {above}
       <div
         className={cn(
@@ -270,6 +273,7 @@ export function Composer({
           </div>
         </div>
       </div>
+      {below}
     </Stack>
   );
 }

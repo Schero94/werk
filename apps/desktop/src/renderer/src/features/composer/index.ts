@@ -1,4 +1,3 @@
-export {BranchLabel} from './branch-label';
 export {Composer, ComposerDock} from './composer';
 export {ComposerControls} from './composer-controls';
 export {QueueBar} from './queue-bar';
@@ -8,3 +7,4 @@ export {
   useAttachments,
   useFileDrop,
 } from './use-attachments';
+export {WorkspaceLine} from './workspace-line';
