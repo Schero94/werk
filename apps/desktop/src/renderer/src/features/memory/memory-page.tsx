@@ -1,6 +1,7 @@
 import {
   type MemoryChange,
   type MemoryEntry,
+  type MemoryDetail,
   type MemoryProposal,
   type MemoryRevision,
   type MemoryScope,
@@ -16,7 +17,7 @@ import {
   PinOffIcon,
   SearchIcon,
 } from 'lucide-react';
-import {type ReactNode, useEffect, useMemo, useState} from 'react';
+import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
 
 import {ChipSelect} from '@/components/chip-select';
 import {EmptyState} from '@/components/empty-state';
@@ -70,6 +71,42 @@ const day = (ms: number) =>
     day: 'numeric',
     year: 'numeric',
   });
+
+/** A quiet date for a row: "Today", "Yesterday", "Oct 28", or with the year when it isn't this one. */
+const shortDay = (ms: number) => {
+  const d = new Date(ms);
+  const now = new Date();
+  const days = Math.round(
+    (new Date(now.toDateString()).getTime() -
+      new Date(d.toDateString()).getTime()) /
+      86_400_000,
+  );
+
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+
+  return d.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(d.getFullYear() === now.getFullYear() ? {} : {year: 'numeric'}),
+  });
+};
+
+/** Memory text with `backticked` spans shown as inline code, so ids and names stand apart from the prose. */
+function MemoryText({text}: {text: string}) {
+  return text.split(/(`[^`\n]+`)/).map((part, i) =>
+    part.length > 2 && part.startsWith('`') && part.endsWith('`') ? (
+      <code
+        key={i}
+        className="rounded-sm bg-surface-card px-1 py-px font-mono text-[0.86em] break-all text-ink"
+      >
+        {part.slice(1, -1)}
+      </code>
+    ) : (
+      part
+    ),
+  );
+}
 
 /** A short mono label in capitals, the brand's capsule: dates, kinds, states. */
 function Capsule({
@@ -198,7 +235,9 @@ function PlaceView({
     };
   }, [place.scope, query, archived]);
 
-  // Pinned first, then topics by size; entries keep the host's order (pinned, then most recent).
+  // Entries keep the host's order: best match first when searching, else pinned then most recent. Without a search,
+  // pinned comes first, then topics by size; with one, topics follow their best match (Map keeps first-seen order).
+  const searching = query.trim() !== '';
   const topics = useMemo(() => {
     const groups = new Map<string, MemoryEntry[]>();
 
@@ -207,11 +246,13 @@ function PlaceView({
       groups.set(topic, [...(groups.get(topic) ?? []), e]);
     }
 
+    if (searching) return [...groups];
+
     return [...groups].sort(
       ([a, x], [b, y]) =>
         Number(b === 'Pinned') - Number(a === 'Pinned') || y.length - x.length,
     );
-  }, [entries]);
+  }, [entries, searching]);
 
   const isUser = place.scope.kind === 'user';
 
@@ -226,16 +267,6 @@ function PlaceView({
             <PlusIcon size={14} /> Add memory
           </Button>
         </div>
-        <PageDescription>
-          {isUser
-            ? 'Your preferences and habits. Every thread sees these, in every project.'
-            : 'Facts about this codebase. Every thread in the project sees these.'}
-        </PageDescription>
-        {place.remote && (
-          <div>
-            <Capsule>{place.remote}</Capsule>
-          </div>
-        )}
       </PageHeader>
 
       <div className="flex items-center gap-2">
@@ -377,6 +408,70 @@ function AddEntry({scope, onDone}: {scope: MemoryScope; onDone: () => void}) {
   );
 }
 
+/** Memory text cut to one line, with "Show more" when it doesn't fit or there are details behind it. */
+function ClampedText({
+  text,
+  details,
+  muted,
+}: {
+  text: string;
+  details?: readonly MemoryDetail[];
+  muted: boolean;
+}) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [open, setOpen] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+
+  // Measured while clamped; re-measured when the row's width changes.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const measure = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+
+    return () => ro.disconnect();
+  }, [text, open]);
+
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-0.5">
+      <p
+        ref={ref}
+        className={cn(
+          'max-w-[68ch] type-body leading-relaxed text-pretty text-ink',
+          !open && 'line-clamp-1',
+          muted && 'text-muted-ink',
+        )}
+      >
+        <MemoryText text={text} />
+      </p>
+      {open && !!details?.length && (
+        <dl className="mt-1.5 mb-1 grid max-w-[68ch] grid-cols-[auto_1fr] gap-x-4 gap-y-1 type-small">
+          {details.map((d, i) => (
+            <div key={i} className="contents">
+              <dt className="text-muted-ink">{d.key}</dt>
+              <dd className="min-w-0 font-mono text-[0.9em] break-words text-ink">
+                {d.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {(overflows || open || !!details?.length) && (
+        <button
+          type="button"
+          aria-expanded={open}
+          className="w-fit cursor-pointer type-caption text-muted-soft transition-[color] duration-(--duration-fast) hover:text-ink"
+          onClick={() => setOpen(o => !o)}
+        >
+          {open ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function EntryRow({
   entry,
   onOpenThread,
@@ -407,9 +502,9 @@ function EntryRow({
   };
 
   return (
-    <div className="group/entry flex flex-col gap-2 border-b border-hairline-soft px-4 py-3 last:border-b-0">
-      <div className="flex items-start gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
+    <div className="group/entry relative flex flex-col gap-2 border-b border-hairline-soft px-4 py-3.5 last:border-b-0">
+      <div className="flex items-start gap-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           {editing ? (
             <Textarea
               autoFocus
@@ -426,29 +521,41 @@ function EntryRow({
               rows={2}
             />
           ) : (
-            <p
-              className={cn(
-                'type-body text-pretty text-ink',
-                archived && 'text-muted-ink',
-              )}
-            >
-              {entry.text}
-            </p>
+            <ClampedText
+              text={entry.text}
+              details={entry.details}
+              muted={archived}
+            />
           )}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {entry.pinned && (
-              <Capsule tone="accent">
-                <PinIcon /> Pinned
-              </Capsule>
-            )}
-            <Capsule>{day(entry.updatedAt)}</Capsule>
-            {entry.confidence === 'inferred' && <Capsule>Inferred</Capsule>}
-            {entry.status === 'stale' && <Capsule>Stale</Capsule>}
-            {entry.status !== 'stale' && archived && <Capsule>Expired</Capsule>}
-            {entry.version > 1 && <Capsule>Edited</Capsule>}
-            <ErrorLine error={error} />
-          </div>
+          {(entry.pinned ||
+            entry.confidence === 'inferred' ||
+            archived ||
+            error) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {entry.pinned && (
+                <Capsule tone="accent">
+                  <PinIcon /> Pinned
+                </Capsule>
+              )}
+              {entry.confidence === 'inferred' && <Capsule>Inferred</Capsule>}
+              {entry.status === 'stale' && <Capsule>Stale</Capsule>}
+              {entry.status !== 'stale' && archived && (
+                <Capsule>Expired</Capsule>
+              )}
+              <ErrorLine error={error} />
+            </div>
+          )}
         </div>
+
+        {!editing && (
+          <span
+            className="shrink-0 pt-0.5 type-caption whitespace-nowrap text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-0 group-hover/entry:opacity-0 group-has-data-popup-open/entry:opacity-0"
+            title={`${entry.version > 1 ? 'Edited' : 'Added'} ${day(entry.updatedAt)}`}
+          >
+            {shortDay(entry.updatedAt)}
+            {entry.version > 1 && ' · edited'}
+          </span>
+        )}
 
         {editing ? (
           <div className="flex shrink-0 items-center gap-1.5">
@@ -472,7 +579,8 @@ function EntryRow({
           </div>
         ) : (
           // Quiet until the row is hovered or focused, so a long list reads as text.
-          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100 has-data-popup-open:opacity-100">
+          // Sits over the date, which fades out as these fade in.
+          <div className="absolute top-2.5 right-3 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100 has-data-popup-open:opacity-100">
             <Button
               size="icon-sm"
               variant="ghost"
