@@ -2,6 +2,7 @@ import {Combobox} from '@base-ui/react/combobox';
 import {CheckIcon, ChevronDownIcon, SearchIcon} from 'lucide-react';
 import {useMemo} from 'react';
 
+import {menuCheckClass} from '@/components/ui/menu-styles';
 import {
   selectGroupClass,
   selectIconClass,
@@ -131,7 +132,7 @@ export function SearchSelect({
                         <span className="min-w-0 flex-1 truncate">
                           {option.label}
                         </span>
-                        <Combobox.ItemIndicator className="pointer-events-none absolute right-2 flex size-4 items-center justify-center text-ink">
+                        <Combobox.ItemIndicator className={menuCheckClass}>
                           <CheckIcon />
                         </Combobox.ItemIndicator>
                       </Combobox.Item>

@@ -7,7 +7,6 @@ import type {
 import {CircleAlertIcon} from 'lucide-react';
 import {useState} from 'react';
 
-import {EmptyStateButton} from '@/components/empty-state';
 import {PlusIcon, XIcon} from '@/components/icons';
 import {
   SettingsCard,
@@ -18,12 +17,7 @@ import {
   SettingsGroupTitle,
   SettingsRow,
 } from '@/components/settings-group';
-import {
-  Alert,
-  AlertAction,
-  AlertDescription,
-  AlertTitle,
-} from '@/components/ui/alert';
+import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 
@@ -69,42 +63,41 @@ export function McpPanel({projectId}: {projectId: string | null}) {
   return (
     <>
       {projectId && view.untrustedFiles.length > 0 && (
-        <Alert>
-          <CircleAlertIcon />
-          <AlertTitle>
-            This project's MCP servers are waiting for you
-          </AlertTitle>
-          <AlertDescription>
-            {view.untrustedFiles.join(', ')} starts{' '}
-            {projectServers
-              .filter(s => s.state === 'untrusted')
-              .map(s => s.name)
-              .join(', ')}{' '}
-            on this computer. Review the servers below, then trust the file to
-            start them. Changes to it need trusting again.
-          </AlertDescription>
-          <AlertAction>
-            <Button
-              size="sm"
-              onClick={() => void run({type: 'mcp.trust', projectId})}
+        <SettingsGroup>
+          <SettingsCard className="border-warning-ink/30 bg-warning-soft/40">
+            <SettingsRow
+              icon={
+                <CircleAlertIcon size={16} className="mr-1 text-warning-ink" />
+              }
+              title="Start this project's servers?"
+              description="They run on this computer. Check them below first."
             >
-              Trust and start
-            </Button>
-          </AlertAction>
-        </Alert>
+              <Button
+                size="sm"
+                onClick={() => void run({type: 'mcp.trust', projectId})}
+              >
+                Trust and start
+              </Button>
+            </SettingsRow>
+          </SettingsCard>
+        </SettingsGroup>
       )}
 
       <SettingsGroup>
         <SettingsGroupHead className="items-end">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <SettingsGroupTitle>
-              {projectId ? 'MCP servers' : 'Servers'}{' '}
+              {projectId ? 'This project' : 'Servers'}{' '}
               <SettingsCount>{mine.length}</SettingsCount>
             </SettingsGroupTitle>
-            <SettingsGroupHint>
+            <SettingsGroupHint
+              title={
+                (projectId ? view.projectFile : view.globalFile) ?? undefined
+              }
+            >
               {projectId
-                ? `Only this project's threads can use these. Saved in ${view.projectFile}; commit it to share them, with tokens kept out as \${NAME}.`
-                : `Every project can use these. Saved in ${view.globalFile}.`}
+                ? 'Only threads in this project can use these.'
+                : 'Every project can use these.'}
             </SettingsGroupHint>
           </div>
           <Button size="sm" variant="outline" onClick={addHere}>
@@ -114,16 +107,7 @@ export function McpPanel({projectId}: {projectId: string | null}) {
         </SettingsGroupHead>
         <SettingsCard>
           {mine.length === 0 ? (
-            <EmptyStateButton
-              icon={<PlusIcon size={16} />}
-              title="Add an MCP server"
-              detail={
-                projectId
-                  ? "Give this project's threads tools from GitHub, a database, your docs, and more."
-                  : 'Give every project tools from GitHub, Linear, a browser, and more.'
-              }
-              onClick={addHere}
-            />
+            <p className="py-5 type-small text-muted-ink">No servers yet.</p>
           ) : (
             mine.map(s => (
               <ServerRow key={s.name} server={s} actions={rowActions(s)} />
@@ -141,8 +125,7 @@ export function McpPanel({projectId}: {projectId: string | null}) {
                 <SettingsCount>{globalServers.length}</SettingsCount>
               </SettingsGroupTitle>
               <SettingsGroupHint>
-                Servers every project gets. Turning one off here only affects
-                this project.
+                Shared with every project. Turn one off to skip it here.
               </SettingsGroupHint>
             </div>
           </SettingsGroupHead>
@@ -236,13 +219,15 @@ function Secrets({
             className="flex items-center gap-2"
             onSubmit={e => {
               e.preventDefault();
-              void run({type: 'mcp.setSecret', name: name.trim(), value}).then(
-                saved => {
-                  if (!saved) return;
-                  setName('');
-                  setValue('');
-                },
-              );
+              void run({
+                type: 'mcp.setSecret',
+                name: name.trim(),
+                value,
+              }).then(saved => {
+                if (!saved) return;
+                setName('');
+                setValue('');
+              });
             }}
           >
             <Input

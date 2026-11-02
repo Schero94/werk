@@ -28,7 +28,7 @@ export function CatalogPicker({
   const registry = entries.filter(e => e.source === 'registry');
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-3">
       <div className="relative">
         <SearchIcon
           size={14}
@@ -44,7 +44,7 @@ export function CatalogPicker({
           autoFocus
         />
       </div>
-      <div className="-mx-1 flex max-h-80 flex-col gap-0.5 overflow-y-auto px-1">
+      <div className="-mx-2 flex max-h-96 min-w-0 flex-col overflow-x-hidden overflow-y-auto">
         {curated.map(e => (
           <CatalogItem
             key={e.id}
@@ -54,7 +54,7 @@ export function CatalogPicker({
           />
         ))}
         {registry.length > 0 && (
-          <p className="px-2 pt-3 pb-1 type-caption text-muted-ink">
+          <p className="mt-3 border-t border-hairline-soft px-2 pt-4 pb-2 type-caption text-muted-ink">
             From the public MCP registry. Roku hasn't checked these; review them
             before adding.
           </p>
@@ -85,10 +85,10 @@ export function CatalogPicker({
       </div>
       <button
         type="button"
-        className="self-start px-2 type-caption text-muted-ink underline decoration-dotted underline-offset-2 hover:text-ink"
+        className="self-start type-caption text-muted-ink transition-colors hover:text-ink"
         onClick={onCustom}
       >
-        Not listed? Set up a server yourself
+        Not listed? <span className="text-ink">Set up a server yourself →</span>
       </button>
     </div>
   );
@@ -106,20 +106,22 @@ function CatalogItem({
   return (
     <button
       type="button"
-      className="flex items-center gap-3 rounded-(--radius-control) px-2 py-1.5 text-left transition-[background-color] duration-(--duration-fast) hover:bg-surface-card focus-visible:bg-surface-card focus-visible:outline-none disabled:opacity-60"
+      className="flex min-w-0 items-center gap-3 rounded-(--radius-control) px-2 py-2 text-left transition-[background-color] duration-(--duration-fast) hover:bg-surface-card focus-visible:bg-surface-card focus-visible:outline-none disabled:opacity-60"
       onClick={() => onPick(e)}
       disabled={disabled}
     >
       <ServerTile server={e} />
-      <ItemText>
+      <ItemText className="min-w-0 flex-1">
         <ItemName>{e.name}</ItemName>
         <ItemDetail title={e.description}>
           {e.description || e.config.url || e.config.command}
         </ItemDetail>
       </ItemText>
-      {e.auth === 'oauth' && <Badge variant="secondary">Sign in</Badge>}
-      {e.auth === 'secret' && <Badge variant="secondary">Needs a key</Badge>}
-      {e.config.command && <Badge variant="outline">Runs locally</Badge>}
+      <span className="flex shrink-0 gap-1.5">
+        {e.auth === 'oauth' && <Badge variant="secondary">Sign in</Badge>}
+        {e.auth === 'secret' && <Badge variant="secondary">Needs a key</Badge>}
+        {e.config.command && <Badge variant="outline">Runs locally</Badge>}
+      </span>
     </button>
   );
 }

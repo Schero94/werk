@@ -392,22 +392,22 @@ export function ServerDialog({
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
-            {!server && step !== 'catalog' && (
-              <Button
-                variant="ghost"
-                className="mr-auto"
-                onClick={back('catalog')}
-                disabled={busy}
-              >
-                <ChevronLeftIcon size={14} />
-                All servers
+          {step !== 'catalog' && (
+            <DialogFooter>
+              {!server && (
+                <Button
+                  variant="ghost"
+                  className="mr-auto"
+                  onClick={back('catalog')}
+                  disabled={busy}
+                >
+                  <ChevronLeftIcon size={14} />
+                  All servers
+                </Button>
+              )}
+              <Button variant="outline" onClick={onClose}>
+                Cancel
               </Button>
-            )}
-            <Button variant="outline" onClick={onClose}>
-              Cancel
-            </Button>
-            {step !== 'catalog' && (
               <Button type="submit" disabled={busy || !ready}>
                 {server
                   ? 'Save'
@@ -415,8 +415,8 @@ export function ServerDialog({
                     ? `Add ${fromEntry.name}`
                     : 'Add server'}
               </Button>
-            )}
-          </DialogFooter>
+            </DialogFooter>
+          )}
         </form>
       </DialogContent>
     </Dialog>

@@ -298,6 +298,7 @@ test('the catalog cache keeps only the parsed catalog, and an old raw cache is t
 
   assert.deepEqual(JSON.parse(readFileSync(cacheFile, 'utf8')), {
     'rokura:parsed': fetched,
+    version: 2,
   });
 
   assert.deepEqual(await loadCatalog({cacheFile, offline: true}), fetched);

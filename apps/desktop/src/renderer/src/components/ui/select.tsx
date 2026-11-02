@@ -5,6 +5,15 @@ import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { cn } from "cn"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
+import {
+  menuCheckClass,
+  menuCheckableClass,
+  menuGroupClass,
+  menuItemClass,
+  menuLabelClass,
+  menuPopupClass,
+} from "./menu-styles"
+
 /** Shared with SearchSelect, so both pickers look and behave alike. */
 const selectTriggerClass =
   "flex w-fit items-center justify-between gap-1.5 rounded-xs border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm text-ink whitespace-nowrap transition-colors outline-none select-none hover:border-hairline-strong/40 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:border-ring disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-placeholder:text-muted-ink [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
@@ -12,20 +21,20 @@ const selectTriggerClass =
 const selectIconClass =
   "size-4 text-muted-ink transition-transform duration-150 group-data-popup-open/select-trigger:rotate-180"
 
-const selectPopupClass =
-  "relative isolate z-50 w-(--anchor-width) min-w-36 max-w-(--available-width) origin-(--transform-origin) overflow-hidden rounded-(--radius-card) bg-surface text-sm text-body shadow-(--shadow-lg) ring-1 ring-hairline duration-100 data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-[0.98] data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-[0.98]"
+/** The popup scrolls in its list, so the shared panel's padding and scrolling move there. */
+const selectPopupClass = cn(
+  menuPopupClass,
+  "relative isolate z-50 w-(--anchor-width) max-w-(--available-width) overflow-hidden p-0"
+)
 
 const selectListClass =
   "max-h-[min(18rem,calc(var(--available-height)-0.5rem))] overflow-y-auto overscroll-contain p-1 scroll-py-1"
 
-const selectItemClass =
-  "relative flex w-full cursor-default items-center gap-2 rounded-(--radius-sm) py-1.5 pr-8 pl-2 text-sm text-ink outline-hidden select-none data-highlighted:bg-surface-soft data-selected:font-medium data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+const selectItemClass = cn(menuItemClass, menuCheckableClass)
 
-const selectGroupClass =
-  "not-first:mt-1 not-first:border-t not-first:border-hairline-soft not-first:pt-1"
+const selectGroupClass = menuGroupClass
 
-const selectLabelClass =
-  "px-2 pt-1.5 pb-1 type-caption text-muted-ink select-none"
+const selectLabelClass = menuLabelClass
 
 const Select = SelectPrimitive.Root
 
@@ -151,7 +160,7 @@ function SelectItem({
       </SelectPrimitive.ItemText>
       <SelectPrimitive.ItemIndicator
         render={
-          <span className="pointer-events-none absolute right-2 flex size-4 items-center justify-center text-ink" />
+          <span className={menuCheckClass} />
         }
       >
         <CheckIcon className="pointer-events-none" />

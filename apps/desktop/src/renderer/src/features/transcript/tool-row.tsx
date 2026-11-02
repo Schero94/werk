@@ -1,5 +1,5 @@
 import {parseMcpToolName, toolCallSubject} from '@rokura/protocol';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
 import {FileTree} from '@/components/file-tree';
@@ -74,20 +74,9 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
       onToggle={e => e.currentTarget.open && setOpened(true)}
     >
       <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft [&::-webkit-details-marker]:hidden">
-        {item.status !== 'ok' && (
-          <span
-            className={cn(
-              'inline-flex size-5 shrink-0 items-center justify-center rounded-full',
-              item.status === 'error'
-                ? 'bg-warning-soft text-warning-ink'
-                : 'bg-surface-card text-muted-ink',
-            )}
-          >
-            {item.status === 'running' ? (
-              <SpinnerIcon size={12} />
-            ) : (
-              <XIcon size={12} />
-            )}
+        {item.status === 'error' && (
+          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-warning-soft text-warning-ink">
+            <XIcon size={12} />
           </span>
         )}
         {mcp ? (
@@ -122,6 +111,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
             )}
           </span>
         )}
+        {item.status === 'running' && <RunningIndicator />}
         <ChevronRightIcon
           size={12}
           className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100"
@@ -154,6 +144,26 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
         </CodePre>
       )}
     </details>
+  );
+}
+
+/** A running call's spinner and the seconds since this row mounted, at the row's right end. */
+function RunningIndicator() {
+  const [start] = useState(() => Date.now());
+  const [now, setNow] = useState(start);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 100);
+
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-muted-soft">
+      <SpinnerIcon size={12} />
+      <span className="font-mono text-[11.5px] tabular-nums">
+        {((now - start) / 1000).toFixed(1)}s
+      </span>
+    </span>
   );
 }
 

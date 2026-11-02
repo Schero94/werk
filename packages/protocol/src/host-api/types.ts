@@ -37,6 +37,8 @@ export interface CatalogModelSummary {
   /** USD per million tokens. */
   cost?: {input: number; output: number};
   releaseDate: string;
+  /** models.dev id of the lab that made it, for its logo; absent when unknown. */
+  lab?: string;
 }
 
 export interface CatalogProviderSummary {

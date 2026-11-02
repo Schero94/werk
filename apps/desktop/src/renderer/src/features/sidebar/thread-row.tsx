@@ -116,14 +116,14 @@ function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
   if (thread.status === 'waiting')
     return (
       <span
-        className="size-2 shrink-0 rounded-full bg-attention shadow-[0_0_0_3px_var(--color-attention-ring)]"
+        className="size-1.5 shrink-0 rounded-full bg-attention shadow-[0_0_0_2px_var(--color-attention-ring)]"
         title="Needs approval"
       />
     );
   if (thread.unread)
     return (
       <span
-        className="size-2 shrink-0 rounded-full bg-unread shadow-[0_0_0_3px_var(--color-unread-ring)]"
+        className="size-1.5 shrink-0 rounded-full bg-unread shadow-[0_0_0_2px_var(--color-unread-ring)]"
         title="Done, not read yet"
       />
     );

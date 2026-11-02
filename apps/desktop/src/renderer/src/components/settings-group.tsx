@@ -69,12 +69,15 @@ function SettingsCard({className, ...props}: ComponentProps<'div'>) {
 function SettingsRow({
   title,
   description,
+  icon,
   children,
   className,
   ...props
 }: Omit<ComponentProps<'div'>, 'title'> & {
   title: ReactNode;
   description?: ReactNode;
+  /** Shown before the title, e.g. a logo. */
+  icon?: ReactNode;
 }) {
   return (
     <div
@@ -84,6 +87,7 @@ function SettingsRow({
       )}
       {...props}
     >
+      {icon && <div className="-mr-3 flex shrink-0">{icon}</div>}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="type-small font-medium text-ink">{title}</div>
         {description && (

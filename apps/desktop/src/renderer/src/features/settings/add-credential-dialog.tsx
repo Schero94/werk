@@ -1,10 +1,10 @@
 import type {AdapterId} from '@rokura/protocol';
 import type {CredentialInput} from '@shared/inputs';
 import type {ProviderSummary} from '@shared/types';
-import {CircleAlertIcon} from 'lucide-react';
+import {ChevronRightIcon, CircleAlertIcon, ShieldCheckIcon} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 
-import {Field, FieldDescription, FieldLabel} from '@/components/field';
+import {Field, FieldLabel} from '@/components/field';
 import {SearchSelect, type SearchSelectGroup} from '@/components/search-select';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
@@ -24,10 +24,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {cn} from '@/lib/utils';
+
+import {ProviderAvatar} from './provider-avatar';
 
 const CUSTOM = 'custom';
-const PINNED = ['anthropic', 'openai'];
+const PINNED = ['anthropic', 'openai', 'openrouter'];
 
 const ADAPTERS: {value: AdapterId; label: string}[] = [
   {value: 'openai-compatible', label: 'OpenAI-compatible'},
@@ -55,6 +59,7 @@ export function AddCredentialDialog({
   const [apiKey, setApiKey] = useState('');
   const [baseURL, setBaseURL] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
 
   useEffect(() => {
     void window.rokura.getProviders().then(setProviders);
@@ -64,6 +69,8 @@ export function AddCredentialDialog({
   const custom = providerId === CUSTOM;
   const effectiveAdapter = custom ? adapter : (provider?.adapter ?? 'openai');
   const needsURL = effectiveAdapter === 'openai-compatible';
+  // A known provider only needs its key; name and endpoint are tucked away.
+  const showMore = custom || more;
 
   // Presets first, then a generic endpoint, then everything else alphabetically.
   const groups = useMemo<SearchSelectGroup[]>(() => {
@@ -124,25 +131,46 @@ export function AddCredentialDialog({
             void submit();
           }}
         >
-          <DialogHeader>
-            <DialogTitle>
-              {custom
-                ? 'Add a custom provider'
-                : fixedProvider
-                  ? `Connect ${provider?.name ?? 'provider'}`
-                  : 'Add a credential'}
-            </DialogTitle>
-            <DialogDescription>
-              Your key is encrypted with your OS keychain and never leaves this
-              computer.
-              {!custom && provider?.envKey && (
-                <>
-                  {' '}
-                  Setting <code>{provider.envKey}</code> in your environment
-                  works too.
-                </>
-              )}
-            </DialogDescription>
+          <DialogHeader className="flex-row items-center gap-3 pr-8">
+            {!custom && provider && (
+              <ProviderAvatar
+                providerId={provider.id}
+                name={provider.name}
+                size={28}
+              />
+            )}
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <DialogTitle className="type-body-strong">
+                {custom
+                  ? 'Add a custom provider'
+                  : fixedProvider
+                    ? `Connect ${provider?.name ?? 'provider'}`
+                    : 'Add a credential'}
+              </DialogTitle>
+              <DialogDescription className="type-small text-muted-ink">
+                {custom
+                  ? 'Any endpoint that speaks one of the supported APIs.'
+                  : provider && (
+                      <>
+                        {provider.modelCount}{' '}
+                        {provider.modelCount === 1 ? 'model' : 'models'}
+                        {provider.docUrl && (
+                          <>
+                            {' · '}
+                            <a
+                              href={provider.docUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="transition-colors hover:text-ink"
+                            >
+                              Docs ↗
+                            </a>
+                          </>
+                        )}
+                      </>
+                    )}
+              </DialogDescription>
+            </div>
           </DialogHeader>
           {!fixedProvider && (
             <Field>
@@ -179,43 +207,95 @@ export function AddCredentialDialog({
             </Field>
           )}
           <Field>
-            <FieldLabel htmlFor="credential-name">Name</FieldLabel>
-            <Input
-              id="credential-name"
-              value={name}
-              onChange={e => setName(e.target.value)}
-              placeholder={custom ? 'My endpoint' : (provider?.name ?? '')}
-            />
-            <FieldDescription>
-              How you'll recognize it in the list.
-            </FieldDescription>
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="credential-key">API key</FieldLabel>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel
+                htmlFor="credential-key"
+                className="type-small font-medium text-ink"
+              >
+                API key
+              </FieldLabel>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span
+                      className="text-muted-ink transition-colors hover:text-ink"
+                      aria-label="How your key is stored"
+                    />
+                  }
+                >
+                  <ShieldCheckIcon className="size-3.5" />
+                </TooltipTrigger>
+                <TooltipContent
+                  side="right"
+                  className="max-w-64 leading-relaxed"
+                >
+                  <span>
+                    Encrypted with your OS keychain; never leaves this computer.
+                  </span>
+                </TooltipContent>
+              </Tooltip>
+            </div>
             <Input
               id="credential-key"
               type="password"
+              className="h-8 font-mono type-small"
+              placeholder="Paste your key"
               value={apiKey}
               onChange={e => setApiKey(e.target.value)}
               autoComplete="off"
               spellCheck={false}
+              autoFocus
             />
           </Field>
-          {(custom || needsURL || provider?.baseURL) && (
+          {!custom && (
+            <button
+              type="button"
+              className="-mt-1 flex items-center gap-1 self-start type-caption text-muted-ink transition-colors hover:text-ink"
+              onClick={() => setMore(m => !m)}
+              aria-expanded={more}
+            >
+              <ChevronRightIcon
+                className={cn(
+                  'size-3.5 transition-transform',
+                  more && 'rotate-90',
+                )}
+              />
+              Name and endpoint
+            </button>
+          )}
+          {showMore && (
             <Field>
-              <FieldLabel htmlFor="credential-url">Base URL</FieldLabel>
+              <FieldLabel
+                htmlFor="credential-name"
+                className="type-small font-medium text-ink"
+              >
+                Name
+              </FieldLabel>
+              <Input
+                id="credential-name"
+                value={name}
+                onChange={e => setName(e.target.value)}
+                placeholder={custom ? 'My endpoint' : (provider?.name ?? '')}
+                className="h-8 type-small"
+              />
+            </Field>
+          )}
+          {showMore && (custom || needsURL || provider?.baseURL) && (
+            <Field>
+              <FieldLabel
+                htmlFor="credential-url"
+                className="type-small font-medium text-ink"
+              >
+                Base URL
+              </FieldLabel>
               <Input
                 id="credential-url"
                 value={baseURL}
                 onChange={e => setBaseURL(e.target.value)}
                 placeholder={provider?.baseURL ?? 'https://api.example.com/v1'}
+                className="h-8 font-mono type-small"
                 spellCheck={false}
               />
-              <FieldDescription>
-                {custom || !provider?.baseURL
-                  ? 'Must use https://, except for a server on this computer (http://localhost).'
-                  : 'Filled in for this provider. Change it only for a proxy or regional endpoint you trust: the key is sent there.'}
-              </FieldDescription>
             </Field>
           )}
           {error && (
@@ -224,11 +304,11 @@ export function AddCredentialDialog({
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
-            <Button variant="outline" onClick={onClose}>
+          <DialogFooter className="static mx-0 mb-0 border-0 bg-transparent px-0 py-0">
+            <Button variant="outline" size="sm" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!valid}>
+            <Button type="submit" size="sm" disabled={!valid}>
               {fixedProvider ? 'Connect' : 'Add credential'}
             </Button>
           </DialogFooter>

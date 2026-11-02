@@ -12,6 +12,17 @@ const ADAPTER_BY_NPM: Record<string, AdapterId> = {
   '@ai-sdk/anthropic': 'anthropic',
   '@ai-sdk/openai': 'openai',
   '@ai-sdk/openai-compatible': 'openai-compatible',
+  // OpenRouter's own SDK wraps an OpenAI-compatible API (models.dev lists its endpoint).
+  '@openrouter/ai-sdk-provider': 'openai-compatible',
+};
+
+/** Listed first, in this order; the rest follow alphabetically. */
+const PINNED_PROVIDERS = ['anthropic', 'openai', 'openrouter'];
+
+const pinRank = (id: string) => {
+  const i = PINNED_PROVIDERS.indexOf(id);
+
+  return i === -1 ? PINNED_PROVIDERS.length : i;
 };
 
 /**
@@ -46,6 +57,8 @@ export interface CatalogModel {
   releaseDate: string;
   /** What the model reads besides text, e.g. "image" or "pdf". Empty when unknown. */
   input: string[];
+  /** models.dev id of the lab that made the model (e.g. "anthropic"), when known; may differ from `providerId`. */
+  lab?: string;
 }
 
 export interface CatalogProvider {
@@ -137,6 +150,7 @@ export function validEffort(
 interface RawModel {
   id?: string;
   name?: string;
+  family?: string;
   reasoning?: boolean;
   reasoning_options?: RawOption[];
   tool_call?: boolean;
@@ -194,6 +208,47 @@ const num = (v: unknown): number =>
 const strings = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 
+/**
+ * models.dev providers that are labs serving their own models, most specific first. models.dev has no
+ * "made by" field, so a model's lab is the first of these that lists a model of the same `family`.
+ * The order settles families that several list: labs that also host others' models come last.
+ */
+const LABS = [
+  'anthropic',
+  'openai',
+  'google',
+  'xai',
+  'deepseek',
+  'moonshotai',
+  'zhipuai',
+  'minimax',
+  'xiaomi',
+  'meta',
+  'cohere',
+  'mistral',
+  'alibaba',
+  'nvidia',
+] as const;
+
+/** Model family → the lab that makes it, from the labs' own model lists. */
+function labsByFamily(raw: Record<string, RawProvider>): Map<string, string> {
+  const byFamily = new Map<string, string>();
+
+  for (const lab of LABS) {
+    const models = raw[lab]?.models;
+    if (!models || typeof models !== 'object') continue;
+
+    for (const m of Object.values(models)) {
+      const family = str(m?.family);
+      if (family && !byFamily.has(family)) byFamily.set(family, lab);
+    }
+  }
+
+  return byFamily;
+}
+
+const isLab = (id: string) => (LABS as readonly string[]).includes(id);
+
 /** Dated snapshots like `claude-haiku-4-5-20251001` duplicate their alias; hide them when the alias exists. */
 const DATED_SUFFIX = /-\d{8}$|-\d{4}-\d{2}-\d{2}$/;
 
@@ -204,6 +259,7 @@ const DATED_SUFFIX = /-\d{8}$|-\d{4}-\d{2}-\d{2}$/;
 export function parseCatalog(raw: unknown): Catalog {
   const catalog: Catalog = {};
   if (!raw || typeof raw !== 'object') return catalog;
+  const labs = labsByFamily(raw as Record<string, RawProvider>);
 
   for (const [key, value] of Object.entries(
     raw as Record<string, RawProvider>,
@@ -238,6 +294,10 @@ export function parseCatalog(raw: unknown): Catalog {
       if (DATED_SUFFIX.test(id) && ids.has(id.replace(DATED_SUFFIX, '')))
         continue;
       const maxOutput = num(m.limit?.output);
+      const family = str(m.family);
+      const lab =
+        (family && labs.get(family)) || (isLab(key) ? key : undefined);
+
       const cost =
         m.cost &&
         typeof m.cost.input === 'number' &&
@@ -268,6 +328,7 @@ export function parseCatalog(raw: unknown): Catalog {
         cost,
         releaseDate: str(m.release_date) ?? '',
         input: strings(m.modalities?.input).filter(i => i !== 'text'),
+        ...(lab ? {lab} : {}),
       });
     }
 
@@ -315,6 +376,9 @@ export interface LoadCatalogOptions {
 /** The key a cache file holds an already parsed catalog under, rather than models.dev's raw file. */
 const TRIMMED = 'rokura:parsed';
 
+/** Bump when parseCatalog changes what it keeps, so caches parsed the old way are refreshed. */
+const PARSE_VERSION = 2;
+
 export async function loadCatalog(
   opts: LoadCatalogOptions = {},
 ): Promise<Catalog> {
@@ -331,18 +395,26 @@ export async function loadCatalog(
         stat(cacheFile),
       ]);
 
-      const data = JSON.parse(text) as {[TRIMMED]?: Catalog};
+      const data = JSON.parse(text) as {
+        [TRIMMED]?: Catalog;
+        version?: number;
+      };
+
       cached = data[TRIMMED] ?? parseCatalog(data);
+      const stale = !!data[TRIMMED] && data.version !== PARSE_VERSION;
 
       // A raw file from an older version is trimmed once, so later launches read the small one.
       if (!data[TRIMMED] && Object.keys(cached).length > 0) {
         // Its time is kept, so it's still refreshed when it would have been.
-        await writeFile(cacheFile, JSON.stringify({[TRIMMED]: cached}))
+        await writeFile(
+          cacheFile,
+          JSON.stringify({[TRIMMED]: cached, version: PARSE_VERSION}),
+        )
           .then(() => utimes(cacheFile, info.atime, info.mtime))
           .catch(() => {});
       }
 
-      fresh = Date.now() - info.mtimeMs < MAX_AGE_MS;
+      fresh = !stale && Date.now() - info.mtimeMs < MAX_AGE_MS;
     } catch {}
   }
 
@@ -363,7 +435,10 @@ export async function loadCatalog(
         if (cacheFile) {
           await mkdir(dirname(cacheFile), {recursive: true});
           // Only what was parsed out is kept: a fraction of models.dev's file, which is quicker to read at launch.
-          await writeFile(cacheFile, JSON.stringify({[TRIMMED]: parsed}));
+          await writeFile(
+            cacheFile,
+            JSON.stringify({[TRIMMED]: parsed, version: PARSE_VERSION}),
+          );
         }
 
         return parsed;
@@ -392,5 +467,7 @@ export function listProviders(catalog: Catalog): ProviderInfo[] {
       env,
       baseURL,
     }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort(
+      (a, b) => pinRank(a.id) - pinRank(b.id) || a.name.localeCompare(b.name),
+    );
 }

@@ -53,7 +53,7 @@ export function MemoryNav({
         {item(
           'pending',
           <InboxIcon size={14} />,
-          'Waiting for you',
+          'Inbox',
           data.pending.length,
           true,
         )}
