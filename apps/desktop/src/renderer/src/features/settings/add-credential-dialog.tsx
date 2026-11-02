@@ -35,16 +35,21 @@ const ADAPTERS: {value: AdapterId; label: string}[] = [
   {value: 'anthropic', label: 'Anthropic'},
 ];
 
-/** Saves a key and endpoint that models can then point to. */
+/**
+ * Saves a key and endpoint that models can then point to. With `providerId` it connects that provider (or, for
+ * "custom", any endpoint) and doesn't offer the provider picker.
+ */
 export function AddCredentialDialog({
+  providerId: fixedProvider,
   onClose,
   onAdd,
 }: {
+  providerId?: string;
   onClose: () => void;
   onAdd: (input: CredentialInput) => Promise<void>;
 }) {
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
-  const [providerId, setProviderId] = useState('anthropic');
+  const [providerId, setProviderId] = useState(fixedProvider ?? 'anthropic');
   const [adapter, setAdapter] = useState<AdapterId>('openai-compatible');
   const [name, setName] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -120,23 +125,38 @@ export function AddCredentialDialog({
           }}
         >
           <DialogHeader>
-            <DialogTitle>Add a credential</DialogTitle>
+            <DialogTitle>
+              {custom
+                ? 'Add a custom provider'
+                : fixedProvider
+                  ? `Connect ${provider?.name ?? 'provider'}`
+                  : 'Add a credential'}
+            </DialogTitle>
             <DialogDescription>
-              A key and endpoint that any of your models can use. Encrypted with
-              your OS keychain.
+              Your key is encrypted with your OS keychain and never leaves this
+              computer.
+              {!custom && provider?.envKey && (
+                <>
+                  {' '}
+                  Setting <code>{provider.envKey}</code> in your environment
+                  works too.
+                </>
+              )}
             </DialogDescription>
           </DialogHeader>
-          <Field>
-            <FieldLabel htmlFor="credential-provider">Provider</FieldLabel>
-            <SearchSelect
-              id="credential-provider"
-              className="w-full"
-              value={providerId}
-              onValueChange={choose}
-              groups={groups}
-              searchPlaceholder="Search providers"
-            />
-          </Field>
+          {!fixedProvider && (
+            <Field>
+              <FieldLabel htmlFor="credential-provider">Provider</FieldLabel>
+              <SearchSelect
+                id="credential-provider"
+                className="w-full"
+                value={providerId}
+                onValueChange={choose}
+                groups={groups}
+                searchPlaceholder="Search providers"
+              />
+            </Field>
+          )}
           {custom && (
             <Field>
               <FieldLabel htmlFor="credential-adapter">API type</FieldLabel>
@@ -209,7 +229,7 @@ export function AddCredentialDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={!valid}>
-              Add credential
+              {fixedProvider ? 'Connect' : 'Add credential'}
             </Button>
           </DialogFooter>
         </form>

@@ -4,30 +4,32 @@ import type {
   CredentialUpdate,
   ModelUpdate,
 } from '@shared/inputs';
-import type {AppSettings} from '@shared/types';
-import {CircleAlertIcon} from 'lucide-react';
+import type {AppSettings, CredentialSummary} from '@shared/types';
+import {CircleAlertIcon, SearchIcon} from 'lucide-react';
 import {useState} from 'react';
 
-import {EmptyStateButton} from '@/components/empty-state';
-import {PlusIcon, SparkIcon} from '@/components/icons';
-import {InfoHint} from '@/components/info-hint';
+import {PlusIcon} from '@/components/icons';
 import {
   SettingsCard,
-  SettingsCount,
   SettingsGroup,
   SettingsGroupHead,
+  SettingsGroupHint,
   SettingsGroupTitle,
+  SettingsHeader,
+  SettingsRow,
 } from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {AddCredentialDialog} from './add-credential-dialog';
-import {AddModelDialog} from './add-model-dialog';
 import type {Save} from './agent-tab';
-import {CredentialRow} from './credential-row';
-import {ModelRow} from './model-row';
+import {ModelControls} from './model-controls';
+import {ProviderCard} from './provider-card';
+import {ProviderPage} from './provider-page';
 import {TaskModels} from './task-models';
+import {useProviders} from './use-settings';
 
 export interface CredentialActions {
   add: (input: CredentialInput) => Promise<void>;
@@ -41,22 +43,31 @@ export interface ModelActions {
   remove: (id: string) => Promise<void>;
 }
 
+export type Run = (action: () => Promise<unknown>) => Promise<void>;
+
+const CUSTOM = 'custom';
+
+/** Models settings: connected providers, the providers you can connect, and the models background jobs use. */
 export function ModelsTab({
   settings,
+  blurb,
   onModels,
   onCredentials,
   onSave,
 }: {
   settings: AppSettings;
+  blurb: string;
   onModels: ModelActions;
   onCredentials: CredentialActions;
   onSave: Save;
 }) {
-  const [adding, setAdding] = useState(false);
-  const [addingCredential, setAddingCredential] = useState(false);
+  const providers = useProviders();
+  const [open, setOpen] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const run = async (action: () => Promise<unknown>) => {
+  const run: Run = async action => {
     try {
       await action();
       setError(null);
@@ -65,107 +76,202 @@ export function ModelsTab({
     }
   };
 
+  const alert = error && (
+    <Alert variant="destructive">
+      <CircleAlertIcon />
+      <AlertDescription>{error}</AlertDescription>
+    </Alert>
+  );
+
+  const dialog = connecting && (
+    <AddCredentialDialog
+      providerId={connecting}
+      onClose={() => setConnecting(null)}
+      onAdd={async input => {
+        await onCredentials.add(input);
+        setQuery('');
+      }}
+    />
+  );
+
+  const credential = settings.credentials.find(c => c.id === open);
+
+  if (credential) {
+    return (
+      <>
+        <ProviderPage
+          credential={credential}
+          settings={settings}
+          onBack={() => setOpen(null)}
+          onModels={onModels}
+          onCredentials={onCredentials}
+          run={run}
+        />
+        {alert}
+      </>
+    );
+  }
+
+  const connectedIds = new Set(settings.credentials.map(c => c.providerId));
+  const q = query.trim().toLowerCase();
+  const available = providers.filter(
+    p =>
+      !connectedIds.has(p.id) &&
+      (!q || `${p.name} ${p.id}`.toLowerCase().includes(q)),
+  );
+
+  const unconnected = settings.models.filter(m => !m.credentialId);
+
   return (
     <>
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <SettingsGroupTitle>Credentials</SettingsGroupTitle>
-          <SettingsCount>{settings.credentials.length}</SettingsCount>
-          <InfoHint>
-            Models point to a credential. Keys are encrypted with your OS
-            keychain and never leave this computer.
-          </InfoHint>
-          <span className="flex-1" />
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setAddingCredential(true)}
-          >
-            <PlusIcon size={13} />
-            Add credential
-          </Button>
-        </SettingsGroupHead>
-        <SettingsCard>
-          {settings.credentials.length === 0 ? (
-            <EmptyStateButton
-              icon={<PlusIcon size={16} />}
-              title="Add your first credential"
-              detail="A key for Anthropic, OpenAI, Baseten or any endpoint."
-              onClick={() => setAddingCredential(true)}
-            />
-          ) : (
-            settings.credentials.map(c => (
-              <CredentialRow
-                key={c.id}
-                credential={c}
-                actions={onCredentials}
-                run={run}
-              />
-            ))
-          )}
-        </SettingsCard>
-      </SettingsGroup>
+      <SettingsHeader title="Models" description={blurb} />
 
       <SettingsGroup>
-        <SettingsGroupHead>
-          <SettingsGroupTitle>Models</SettingsGroupTitle>
-          <SettingsCount>{settings.models.length}</SettingsCount>
-          <InfoHint>
-            Enabled models appear in the model picker in the chat window.
-          </InfoHint>
-          <span className="flex-1" />
-          <Button size="sm" variant="ghost" onClick={() => setAdding(true)}>
-            <PlusIcon size={13} />
-            Add model
-          </Button>
-        </SettingsGroupHead>
-        <SettingsCard>
-          {settings.models.length === 0 ? (
-            <EmptyStateButton
-              icon={<SparkIcon size={16} />}
-              title="Add your first model"
-              detail="Pick from Anthropic and OpenAI, or connect any model by hand."
-              onClick={() => setAdding(true)}
+        <SettingsGroupTitle>Connected</SettingsGroupTitle>
+        {settings.credentials.length === 0 ? (
+          <SettingsCard>
+            <SettingsRow
+              title="No providers yet"
+              description="Connect one below to choose which of its models you can chat with."
             />
-          ) : (
-            settings.models.map(m => (
-              <ModelRow
-                key={m.id}
-                model={m}
-                credentials={settings.credentials}
-                actions={onModels}
-                run={run}
+          </SettingsCard>
+        ) : (
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
+            {settings.credentials.map(c => (
+              <ProviderCard
+                key={c.id}
+                providerId={c.providerId}
+                name={c.name}
+                detail={connectedDetail(c, settings)}
+                onOpen={() => setOpen(c.id)}
+                action={<Status ok={c.hasKey} />}
               />
-            ))
-          )}
-        </SettingsCard>
+            ))}
+          </div>
+        )}
       </SettingsGroup>
+
+      {unconnected.length > 0 && (
+        <SettingsGroup>
+          <SettingsGroupTitle>Models without a provider</SettingsGroupTitle>
+          <SettingsGroupHint>
+            These use a key from your environment, or none yet. Pick a
+            credential to connect them.
+          </SettingsGroupHint>
+          <SettingsCard>
+            {unconnected.map(m => (
+              <SettingsRow
+                key={m.id}
+                title={m.name}
+                description={m.providerName}
+              >
+                <ModelControls
+                  model={m}
+                  credentials={settings.credentials}
+                  showCredential
+                  actions={onModels}
+                  run={run}
+                />
+              </SettingsRow>
+            ))}
+          </SettingsCard>
+        </SettingsGroup>
+      )}
 
       <TaskModels
         settings={settings}
         onSave={update => run(() => onSave(update))}
       />
 
-      {error && (
-        <Alert variant="destructive">
-          <CircleAlertIcon />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+      {alert}
 
-      {adding && (
-        <AddModelDialog
-          settings={settings}
-          onClose={() => setAdding(false)}
-          onAdd={onModels.add}
-        />
-      )}
-      {addingCredential && (
-        <AddCredentialDialog
-          onClose={() => setAddingCredential(false)}
-          onAdd={onCredentials.add}
-        />
-      )}
+      <SettingsGroup>
+        <SettingsGroupHead className="items-end">
+          <div className="flex flex-1 flex-col gap-0.5">
+            <SettingsGroupTitle>Connect a provider</SettingsGroupTitle>
+            <SettingsGroupHint>
+              {providers.length} providers from models.dev, or any
+              OpenAI-compatible endpoint.
+            </SettingsGroupHint>
+          </div>
+          <div className="relative w-48">
+            <SearchIcon
+              size={13}
+              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
+            />
+            <Input
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder="Search"
+              aria-label="Search providers"
+              className="h-8 pl-8"
+              spellCheck={false}
+            />
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setConnecting(CUSTOM)}
+          >
+            <PlusIcon size={13} />
+            Custom provider
+          </Button>
+        </SettingsGroupHead>
+        {available.length === 0 ? (
+          <p className="type-small text-muted-ink">
+            No providers match “{query.trim()}”.
+          </p>
+        ) : (
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
+            {available.map(p => (
+              <ProviderCard
+                key={p.id}
+                providerId={p.id}
+                name={p.name}
+                detail={`${p.modelCount} ${p.modelCount === 1 ? 'model' : 'models'}`}
+                action={
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setConnecting(p.id)}
+                  >
+                    Connect
+                  </Button>
+                }
+              />
+            ))}
+          </div>
+        )}
+      </SettingsGroup>
+
+      {dialog}
     </>
+  );
+}
+
+function connectedDetail(c: CredentialSummary, settings: AppSettings) {
+  const host = c.baseURL ? new URL(c.baseURL).host : null;
+  const count = settings.models.filter(m => m.credentialId === c.id).length;
+
+  return [
+    `${count} ${count === 1 ? 'model' : 'models'} enabled`,
+    c.providerId === CUSTOM ? host : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function Status({ok}: {ok: boolean}) {
+  return (
+    <span className="flex items-center gap-1.5 type-caption text-muted-ink">
+      <span
+        className={
+          ok
+            ? 'size-1.5 rounded-full bg-success'
+            : 'size-1.5 rounded-full bg-warning'
+        }
+      />
+      {ok ? 'Connected' : 'No key'}
+    </span>
   );
 }

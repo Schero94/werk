@@ -6,6 +6,7 @@ import {cn} from '@/lib/utils';
 function ItemRow({className, ...props}: ComponentProps<'div'>) {
   return (
     <div
+      data-slot="item-row"
       className={cn(
         'flex flex-col gap-3 px-4 py-3 transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface/60 [&+&]:border-t [&+&]:border-hairline-soft',
         className,

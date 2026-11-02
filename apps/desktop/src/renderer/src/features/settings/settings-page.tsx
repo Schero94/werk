@@ -1,12 +1,7 @@
 import type {AppSettings} from '@shared/types';
 
-import {
-  Page,
-  PageBody,
-  PageDescription,
-  PageHeader,
-  PageTitle,
-} from '@/components/page';
+import {Page, PageBody} from '@/components/page';
+import {SettingsHeader} from '@/components/settings-group';
 import {McpPanel} from '@/features/mcp';
 import {SkillsPanel} from '@/features/skills';
 
@@ -39,20 +34,23 @@ export function SettingsPage({
     // Catches Escape bubbling from any control on the page.
     <Page wide onKeyDown={e => e.key === 'Escape' && onClose()}>
       <PageBody key={tab}>
-        <PageHeader>
-          <PageTitle>{current.label}</PageTitle>
-          <PageDescription>{current.blurb}</PageDescription>
-        </PageHeader>
+        {/* Models and Agent draw their own header: Models swaps it for a provider's page. */}
+        {(tab === 'mcp' || tab === 'skills') && (
+          <SettingsHeader title={current.label} description={current.blurb} />
+        )}
 
         {tab === 'models' && (
           <ModelsTab
             settings={settings}
+            blurb={current.blurb}
             onModels={onModels}
             onCredentials={onCredentials}
             onSave={onSave}
           />
         )}
-        {tab === 'agent' && <AgentTab settings={settings} onSave={onSave} />}
+        {tab === 'agent' && (
+          <AgentTab settings={settings} blurb={current.blurb} onSave={onSave} />
+        )}
         {tab === 'mcp' && <McpPanel projectId={null} />}
         {tab === 'skills' && <SkillsPanel projectId={null} />}
       </PageBody>

@@ -1,0 +1,114 @@
+import type {CredentialSummary, ModelSummary} from '@shared/types';
+
+import {EffortIcon, KeyIcon} from '@/components/icons';
+import {SettingsSelect} from '@/components/settings-select';
+import {
+  capitalize,
+  contextLimitOptions,
+  effortBars,
+  formatTokens,
+} from '@/lib/model-format';
+
+import type {ModelActions} from './models-tab';
+
+const NO_CREDENTIAL = '__none__';
+
+/** The per-model pickers: reasoning effort, context window, and the credential when there's a choice. */
+export function ModelControls({
+  model,
+  credentials,
+  showCredential,
+  actions,
+  run,
+}: {
+  model: ModelSummary;
+  credentials: CredentialSummary[];
+  showCredential: boolean;
+  actions: ModelActions;
+  run: (action: () => Promise<unknown>) => Promise<void>;
+}) {
+  const contextSetting = model.contextLimit ?? model.contextWindow;
+  const contextSizes = contextLimitOptions(model.contextWindow, contextSetting);
+  const usable = credentials.filter(
+    c => c.adapter === model.adapter || c.id === model.credentialId,
+  );
+
+  const credentialName = credentials.find(
+    c => c.id === model.credentialId,
+  )?.name;
+
+  const none =
+    model.keySource === 'env' ? 'Environment variable' : 'No credential';
+
+  return (
+    <>
+      {showCredential && (
+        <SettingsSelect
+          small
+          icon={<KeyIcon size={12} />}
+          title="Credential"
+          label={credentialName ?? none}
+          value={model.credentialId ?? NO_CREDENTIAL}
+          aria-label={`${model.name} credential`}
+          onValueChange={value =>
+            void run(() =>
+              actions.update(model.id, {
+                credentialId: value === NO_CREDENTIAL ? null : value,
+              }),
+            )
+          }
+          options={[
+            {value: NO_CREDENTIAL, label: none},
+            ...usable.map(c => ({value: c.id, label: c.name})),
+          ]}
+        />
+      )}
+      {model.reasoning && model.effort && (
+        <SettingsSelect
+          small
+          icon={
+            <EffortIcon
+              bars={effortBars(model.reasoning, model.effort)}
+              size={12}
+            />
+          }
+          title="Reasoning effort"
+          label={capitalize(model.effort)}
+          value={model.effort}
+          aria-label={`${model.name} reasoning effort`}
+          onValueChange={value =>
+            void run(() => actions.update(model.id, {effort: value}))
+          }
+          options={model.reasoning.levels.map(l => ({
+            value: l,
+            label: capitalize(l),
+            icon: (
+              <EffortIcon bars={effortBars(model.reasoning!, l)} size={12} />
+            ),
+          }))}
+        />
+      )}
+      {contextSizes.length > 1 && (
+        <SettingsSelect
+          small
+          title="Context window threads on this model use; each thread can lower it from the model picker"
+          label={formatTokens(contextSetting)}
+          value={String(contextSetting)}
+          aria-label={`${model.name} context window`}
+          onValueChange={value => {
+            const n = Number(value);
+            void run(() =>
+              actions.update(model.id, {
+                contextLimit: n >= model.contextWindow ? null : n,
+              }),
+            );
+          }}
+          options={contextSizes.map(n => ({
+            value: String(n),
+            label: `${formatTokens(n)} context`,
+          }))}
+        />
+      )}
+    </>
+  );
+}

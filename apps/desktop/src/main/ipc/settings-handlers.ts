@@ -189,6 +189,8 @@ export function settingsHandlers(ctx: AppContext): SettingsHandlers {
         adapter,
         baseURL,
         envKey: env[0],
+        modelCount: ctx.catalog[id]?.models.length ?? 0,
+        docUrl: ctx.catalog[id]?.docUrl,
       })),
 
     addCredential: credential =>

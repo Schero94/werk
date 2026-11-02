@@ -1,51 +1,55 @@
-import {ItemIcon} from '@/components/item-row';
 import {cn} from '@/lib/utils';
 
-const TONES = ['accent-1', 'accent-2', 'accent-3', 'accent-4'] as const;
-type Tone = (typeof TONES)[number] | 'neutral';
-const KNOWN: Record<string, (typeof TONES)[number]> = {
-  anthropic: 'accent-4',
-  openai: 'accent-2',
-};
+// Monochrome SVGs from models.dev (scripts/update-provider-logos.mjs), bundled so they show offline.
+const LOGOS = import.meta.glob<string>('../../assets/provider-logos/*.svg', {
+  eager: true,
+  query: '?url',
+  import: 'default',
+});
 
-const TONE_CLASSES: Record<Tone, string> = {
-  'accent-1': 'bg-accent-1 text-on-accent-1',
-  'accent-2': 'bg-accent-2 text-on-accent-2',
-  'accent-3': 'bg-accent-3 text-on-accent-3',
-  'accent-4': 'bg-accent-4 text-on-accent-4',
-  neutral: 'bg-surface-card text-ink',
-};
+const logoUrl = (providerId: string) =>
+  LOGOS[`../../assets/provider-logos/${providerId}.svg`];
 
-function toneFor(id: string): Tone {
-  if (id === 'custom') return 'neutral';
-  if (KNOWN[id]) return KNOWN[id]!;
-  let h = 0;
-  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-
-  return TONES[h % TONES.length]!;
-}
-
-/** A tinted monogram tile that makes each provider recognizable at a glance. */
+/** A provider's logo in a small tile, tinted with the theme's ink; its initial when there's no logo. */
 export function ProviderAvatar({
   providerId,
   name,
-  size = 36,
+  size = 28,
+  className,
 }: {
   providerId: string;
   name: string;
   size?: number;
+  className?: string;
 }) {
-  const letters = name.trim().slice(0, 1).toUpperCase() || '?';
+  const url = logoUrl(providerId);
+  // Used as a mask, so the SVG only lends its shape and takes the theme's colour.
+  const mask = url && `url("${url}") center / contain no-repeat`;
 
   return (
-    <ItemIcon
+    <span
+      aria-hidden
       className={cn(
-        'text-[14px] font-semibold',
-        TONE_CLASSES[toneFor(providerId)],
+        'inline-flex shrink-0 items-center justify-center rounded-(--radius-control) border border-hairline-soft bg-surface text-ink',
+        className,
       )}
       style={{width: size, height: size}}
     >
-      {letters}
-    </ItemIcon>
+      {mask ? (
+        <span
+          className="bg-current"
+          style={{
+            width: size * 0.6,
+            height: size * 0.6,
+            mask,
+            WebkitMask: mask,
+          }}
+        />
+      ) : (
+        <span className="font-semibold" style={{fontSize: size * 0.45}}>
+          {name.trim().slice(0, 1).toUpperCase() || '?'}
+        </span>
+      )}
+    </span>
   );
 }

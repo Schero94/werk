@@ -4,13 +4,13 @@ import {useState} from 'react';
 
 import {EmptyState} from '@/components/empty-state';
 import {ChevronRightIcon} from '@/components/icons';
-import {InfoHint} from '@/components/info-hint';
 import {ItemDetail, ItemName, ItemRow, ItemText} from '@/components/item-row';
 import {
   SettingsCard,
   SettingsCount,
   SettingsGroup,
   SettingsGroupHead,
+  SettingsGroupHint,
   SettingsGroupTitle,
 } from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
@@ -76,35 +76,35 @@ export function SkillsPanel({projectId}: {projectId: string | null}) {
 
   return (
     <>
-      {view.skills.length > 0 && (
-        <div className="relative">
-          <SearchIcon
-            size={14}
-            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
-          />
-          <Input
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            placeholder="Search skills"
-            aria-label="Search skills"
-            className="pl-8"
-            spellCheck={false}
-          />
-        </div>
-      )}
-
       <SettingsGroup>
-        <SettingsGroupHead>
-          <SettingsGroupTitle>
-            {projectId ? 'Project skills' : 'Skills'}
-          </SettingsGroupTitle>
-          <SettingsCount>{mine.length}</SettingsCount>
-          <InfoHint>
-            {projectId
-              ? `Found in ${list(folders)} inside this project's folders.`
-              : `Found in ${list(folders)}. Every project sees these.`}
-          </InfoHint>
-          <SoleLocation skills={mine} />
+        <SettingsGroupHead className="items-end">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <SettingsGroupTitle>
+              {projectId ? 'Project skills' : 'Skills'}{' '}
+              <SettingsCount>{mine.length}</SettingsCount>
+            </SettingsGroupTitle>
+            <SettingsGroupHint>
+              {projectId
+                ? `Found in ${list(folders)} inside this project's folders.`
+                : `Found in ${list(folders)}. Every project sees these.`}
+            </SettingsGroupHint>
+          </div>
+          {view.skills.length > 0 && (
+            <div className="relative w-56">
+              <SearchIcon
+                size={13}
+                className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
+              />
+              <Input
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="Search skills"
+                aria-label="Search skills"
+                className="h-8 pl-8"
+                spellCheck={false}
+              />
+            </div>
+          )}
         </SettingsGroupHead>
         <SettingsCard>
           {mineTotal === 0 ? (
@@ -119,7 +119,7 @@ export function SkillsPanel({projectId}: {projectId: string | null}) {
               }
             />
           ) : mine.length === 0 ? (
-            <p className="px-4 py-3 type-small text-muted-ink">
+            <p className="py-4 type-small text-muted-ink">
               No skills match “{query.trim()}”.
             </p>
           ) : (
@@ -131,12 +131,15 @@ export function SkillsPanel({projectId}: {projectId: string | null}) {
       {projectId && globalSkills.length > 0 && (
         <SettingsGroup>
           <SettingsGroupHead>
-            <SettingsGroupTitle>From your home folder</SettingsGroupTitle>
-            <SettingsCount>{globalSkills.length}</SettingsCount>
-            <InfoHint>
-              Skills every project sees, found in {list(view.globalFolders)}.
-            </InfoHint>
-            <SoleLocation skills={globalSkills} />
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <SettingsGroupTitle>
+                From your home folder{' '}
+                <SettingsCount>{globalSkills.length}</SettingsCount>
+              </SettingsGroupTitle>
+              <SettingsGroupHint>
+                Skills every project sees, found in {list(view.globalFolders)}.
+              </SettingsGroupHint>
+            </div>
           </SettingsGroupHead>
           <SettingsCard>
             <SkillList skills={globalSkills} />
@@ -159,18 +162,6 @@ export function SkillsPanel({projectId}: {projectId: string | null}) {
   );
 }
 
-/** The folder every skill in a group came from, shown once in its header instead of on each row. */
-function SoleLocation({skills}: {skills: SkillInfo[]}) {
-  const locations = new Set(skills.map(s => s.location));
-  if (locations.size !== 1) return null;
-
-  return (
-    <span className="ml-auto truncate type-caption text-muted-ink">
-      {[...locations][0]}
-    </span>
-  );
-}
-
 function SkillList({skills}: {skills: SkillInfo[]}) {
   return byTopFolder(skills).map(([folder, group]) => {
     const locations = new Set(group.map(s => s.location));
@@ -181,7 +172,7 @@ function SkillList({skills}: {skills: SkillInfo[]}) {
         className="[&+&]:border-t [&+&]:border-hairline-soft"
       >
         {folder && (
-          <div className="flex items-center gap-1.5 px-4 pt-3 pb-1">
+          <div className="flex items-center gap-1.5 pt-4 pb-1">
             <span className="type-caption font-semibold text-ink">
               {folder}
             </span>
@@ -213,10 +204,10 @@ function SkillRow({
   const [open, setOpen] = useState(false);
 
   return (
-    <ItemRow className="gap-0 p-0">
+    <ItemRow className="gap-0 border-hairline-soft p-0 [&+&]:border-t">
       <button
         type="button"
-        className="flex w-full min-w-0 items-center gap-2.5 px-4 py-2 text-left"
+        className="flex w-full min-w-0 items-center gap-2.5 py-3.5 text-left"
         aria-expanded={open}
         onClick={() => setOpen(o => !o)}
       >
@@ -241,12 +232,12 @@ function SkillRow({
       </button>
 
       {open && (
-        <div className="flex flex-col gap-3 pr-4 pb-3 pl-[38px]">
+        <div className="flex flex-col gap-3 pb-4 pl-[22px]">
           <p className="type-caption text-pretty text-body-strong">
             {s.description}
           </p>
           {s.preview && (
-            <pre className="max-h-64 overflow-auto rounded-(--radius-control) bg-surface-card px-3 py-2 whitespace-pre-wrap font-mono text-[11px] text-muted-ink">
+            <pre className="max-h-64 overflow-auto rounded-(--radius-control) bg-surface px-3 py-2 whitespace-pre-wrap font-mono text-[11px] text-muted-ink">
               {s.preview}
             </pre>
           )}

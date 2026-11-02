@@ -24,12 +24,14 @@ export function AddModelDialog({
   settings,
   onClose,
   onAdd,
+  initialMode = 'predefined',
 }: {
+  initialMode?: Mode;
   settings: AppSettings;
   onClose: () => void;
   onAdd: (inputs: AddModelInput[]) => Promise<void>;
 }) {
-  const [mode, setMode] = useState<Mode>('predefined');
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (inputs: AddModelInput[]) => {

@@ -21,6 +21,9 @@ export interface ProviderSummary {
   adapter: AdapterId;
   baseURL?: string;
   envKey?: string;
+  /** How many of its models Rokura can use, from the models.dev catalog. */
+  modelCount: number;
+  docUrl?: string;
 }
 
 export type AppSettings = SettingsView;

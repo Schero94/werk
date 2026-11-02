@@ -8,22 +8,15 @@ import {CircleAlertIcon} from 'lucide-react';
 import {useState} from 'react';
 
 import {EmptyStateButton} from '@/components/empty-state';
-import {KeyIcon, PlusIcon, XIcon} from '@/components/icons';
-import {InfoHint} from '@/components/info-hint';
-import {
-  ItemDetail,
-  ItemIcon,
-  ItemMain,
-  ItemName,
-  ItemRow,
-  ItemText,
-} from '@/components/item-row';
+import {PlusIcon, XIcon} from '@/components/icons';
 import {
   SettingsCard,
   SettingsCount,
   SettingsGroup,
   SettingsGroupHead,
+  SettingsGroupHint,
   SettingsGroupTitle,
+  SettingsRow,
 } from '@/components/settings-group';
 import {
   Alert,
@@ -102,18 +95,19 @@ export function McpPanel({projectId}: {projectId: string | null}) {
       )}
 
       <SettingsGroup>
-        <SettingsGroupHead>
-          <SettingsGroupTitle>
-            {projectId ? 'MCP servers' : 'Servers'}
-          </SettingsGroupTitle>
-          <SettingsCount>{mine.length}</SettingsCount>
-          <InfoHint>
-            {projectId
-              ? `Only this project's threads can use these. Saved in ${view.projectFile}; commit it to share them, with tokens kept out as \${NAME}.`
-              : `Every project can use these. Saved in ${view.globalFile}.`}
-          </InfoHint>
-          <span className="flex-1" />
-          <Button size="sm" variant="ghost" onClick={addHere}>
+        <SettingsGroupHead className="items-end">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <SettingsGroupTitle>
+              {projectId ? 'MCP servers' : 'Servers'}{' '}
+              <SettingsCount>{mine.length}</SettingsCount>
+            </SettingsGroupTitle>
+            <SettingsGroupHint>
+              {projectId
+                ? `Only this project's threads can use these. Saved in ${view.projectFile}; commit it to share them, with tokens kept out as \${NAME}.`
+                : `Every project can use these. Saved in ${view.globalFile}.`}
+            </SettingsGroupHint>
+          </div>
+          <Button size="sm" variant="outline" onClick={addHere}>
             <PlusIcon size={13} />
             Add server
           </Button>
@@ -141,12 +135,16 @@ export function McpPanel({projectId}: {projectId: string | null}) {
       {projectId && globalServers.length > 0 && (
         <SettingsGroup>
           <SettingsGroupHead>
-            <SettingsGroupTitle>From settings</SettingsGroupTitle>
-            <SettingsCount>{globalServers.length}</SettingsCount>
-            <InfoHint>
-              Servers every project gets. Turning one off here only affects this
-              project.
-            </InfoHint>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <SettingsGroupTitle>
+                From settings{' '}
+                <SettingsCount>{globalServers.length}</SettingsCount>
+              </SettingsGroupTitle>
+              <SettingsGroupHint>
+                Servers every project gets. Turning one off here only affects
+                this project.
+              </SettingsGroupHint>
+            </div>
           </SettingsGroupHead>
           <SettingsCard>
             {globalServers.map(s => (
@@ -202,40 +200,38 @@ function Secrets({
   return (
     <SettingsGroup>
       <SettingsGroupHead>
-        <SettingsGroupTitle>Secrets</SettingsGroupTitle>
-        <SettingsCount>{view.secrets.length}</SettingsCount>
-        <InfoHint>
-          Tokens for server configs: write {'${NAME}'} in a command, environment
-          value or header. Encrypted with your OS keychain; environment
-          variables of the same name work too.
-        </InfoHint>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <SettingsGroupTitle>
+            Secrets <SettingsCount>{view.secrets.length}</SettingsCount>
+          </SettingsGroupTitle>
+          <SettingsGroupHint>
+            Tokens for server configs: write {'${NAME}'} in a command,
+            environment value or header. Encrypted with your OS keychain;
+            environment variables of the same name work too.
+          </SettingsGroupHint>
+        </div>
       </SettingsGroupHead>
       <SettingsCard>
         {view.secrets.map(secret => (
-          <ItemRow key={secret}>
-            <ItemMain>
-              <ItemIcon>
-                <KeyIcon size={16} />
-              </ItemIcon>
-              <ItemText>
-                <ItemName className="font-mono">{secret}</ItemName>
-                <ItemDetail>Saved</ItemDetail>
-              </ItemText>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                title={`Delete ${secret}`}
-                onClick={() =>
-                  confirm(`Delete the secret ${secret}?`) &&
-                  void run({type: 'mcp.setSecret', name: secret, value: null})
-                }
-              >
-                <XIcon size={13} />
-              </Button>
-            </ItemMain>
-          </ItemRow>
+          <SettingsRow
+            key={secret}
+            title={<span className="font-mono">{secret}</span>}
+            description="Saved"
+          >
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              title={`Delete ${secret}`}
+              onClick={() =>
+                confirm(`Delete the secret ${secret}?`) &&
+                void run({type: 'mcp.setSecret', name: secret, value: null})
+              }
+            >
+              <XIcon size={13} />
+            </Button>
+          </SettingsRow>
         ))}
-        <ItemRow>
+        <SettingsRow title="Add a secret" description="A name and its value.">
           <form
             className="flex items-center gap-2"
             onSubmit={e => {
@@ -269,7 +265,7 @@ function Secrets({
               Save
             </Button>
           </form>
-        </ItemRow>
+        </SettingsRow>
       </SettingsCard>
     </SettingsGroup>
   );

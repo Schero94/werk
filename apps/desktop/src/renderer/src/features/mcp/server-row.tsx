@@ -3,13 +3,7 @@ import type {
   McpServerConfig,
   McpServerStatus,
 } from '@rokura/protocol';
-import {
-  EllipsisIcon,
-  GlobeIcon,
-  LogOutIcon,
-  PowerIcon,
-  RotateCwIcon,
-} from 'lucide-react';
+import {EllipsisIcon, GlobeIcon, LogOutIcon, RotateCwIcon} from 'lucide-react';
 import {useState} from 'react';
 
 import {PencilIcon, TerminalIcon, XIcon} from '@/components/icons';
@@ -28,6 +22,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {Switch} from '@/components/ui/switch';
 import {cn} from '@/lib/utils';
 
 import {ToolList} from './tool-list';
@@ -202,9 +197,7 @@ export function ServerRow({
       ? {label: 'Sign in', run: actions.signIn}
       : s.state === 'error'
         ? {label: 'Try again', run: actions.restart}
-        : off && actions.toggle
-          ? {label: 'Turn on', run: actions.toggle}
-          : null;
+        : null;
 
   return (
     <ItemRow className={className}>
@@ -268,13 +261,16 @@ export function ServerRow({
           </span>
         </ItemText>
         {primary && (
-          <Button
-            size="sm"
-            variant={off ? 'outline' : 'default'}
-            onClick={primary.run}
-          >
+          <Button size="sm" variant="outline" onClick={primary.run}>
             {primary.label}
           </Button>
+        )}
+        {actions.toggle && (
+          <Switch
+            checked={!off}
+            aria-label={`${s.name} on`}
+            onCheckedChange={actions.toggle}
+          />
         )}
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -300,12 +296,6 @@ export function ServerRow({
               <DropdownMenuItem onClick={actions.signOut}>
                 <LogOutIcon />
                 Sign out
-              </DropdownMenuItem>
-            )}
-            {actions.toggle && !off && (
-              <DropdownMenuItem onClick={actions.toggle}>
-                <PowerIcon />
-                Turn off
               </DropdownMenuItem>
             )}
             {actions.edit && (

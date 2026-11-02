@@ -360,7 +360,10 @@ export class SettingsStore {
   }
 
   /** Saves a credential and connects the models of its provider that have none yet. */
-  addCredential(input: CredentialInput, providers: ProviderSummary[]): string {
+  addCredential(
+    input: CredentialInput,
+    providers: Pick<ProviderSummary, 'id' | 'name' | 'adapter' | 'baseURL'>[],
+  ): string {
     this.refresh();
     const apiKey = input.apiKey?.trim();
     if (!apiKey) throw new Error('Enter an API key.');

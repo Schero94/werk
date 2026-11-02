@@ -1,0 +1,371 @@
+import type {
+  AppSettings,
+  CatalogModelSummary,
+  CredentialSummary,
+  ModelSummary,
+} from '@shared/types';
+import {SearchIcon} from 'lucide-react';
+import {type FormEvent, useEffect, useState} from 'react';
+
+import {PlusIcon} from '@/components/icons';
+import {
+  SettingsCard,
+  SettingsGroup,
+  SettingsGroupHead,
+  SettingsGroupHint,
+  SettingsGroupTitle,
+  SettingsHeader,
+  SettingsRow,
+} from '@/components/settings-group';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {Switch} from '@/components/ui/switch';
+import {formatTokens} from '@/lib/model-format';
+
+import {AddModelDialog} from './add-model-dialog';
+import {ModelControls} from './model-controls';
+import type {CredentialActions, ModelActions, Run} from './models-tab';
+import {ProviderAvatar} from './provider-avatar';
+
+/** One connected provider: its key and endpoint, and which of its models show in the model picker. */
+export function ProviderPage({
+  credential: c,
+  settings,
+  onBack,
+  onModels,
+  onCredentials,
+  run,
+}: {
+  credential: CredentialSummary;
+  settings: AppSettings;
+  onBack: () => void;
+  onModels: ModelActions;
+  onCredentials: CredentialActions;
+  run: Run;
+}) {
+  const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
+  const [query, setQuery] = useState('');
+  const [adding, setAdding] = useState(false);
+
+  useEffect(() => {
+    void window.rokura
+      .getCatalog()
+      .then(all =>
+        setCatalog(all.find(p => p.id === c.providerId)?.models ?? []),
+      );
+  }, [c.providerId]);
+
+  // Several keys for one provider share its catalog models; each model picks its key.
+  const siblings = settings.credentials.filter(
+    o => o.providerId === c.providerId,
+  );
+
+  const enabled = (id: string) =>
+    settings.models.find(
+      m =>
+        m.source === 'catalog' &&
+        m.providerId === c.providerId &&
+        m.modelId === id,
+    );
+
+  const custom = settings.models.filter(
+    m => m.source === 'custom' && m.credentialId === c.id,
+  );
+
+  const q = query.trim().toLowerCase();
+  const match = (name: string, id: string) =>
+    !q || name.toLowerCase().includes(q) || id.toLowerCase().includes(q);
+
+  // Enabled models first, then the catalog's newest-first order.
+  const rows = [...catalog]
+    .filter(m => match(m.name, m.id))
+    .sort((a, b) => Number(!!enabled(b.id)) - Number(!!enabled(a.id)));
+
+  const total = catalog.length + custom.length;
+  const on = catalog.filter(m => enabled(m.id)).length + custom.length;
+
+  const controls = (m: ModelSummary) => (
+    <ModelControls
+      model={m}
+      credentials={settings.credentials}
+      showCredential={siblings.length > 1}
+      actions={onModels}
+      run={run}
+    />
+  );
+
+  return (
+    <>
+      <SettingsHeader
+        crumbs={[{label: 'Models', onClick: onBack}, {label: c.name}]}
+        title={
+          <span className="flex items-center gap-2.5">
+            <ProviderAvatar providerId={c.providerId} name={c.name} size={24} />
+            {c.name}
+          </span>
+        }
+        description={`${on} of ${total} models in the model picker.`}
+      />
+
+      <SettingsGroup>
+        <SettingsGroupTitle>Connection</SettingsGroupTitle>
+        <SettingsCard>
+          <EditableRow
+            title="API key"
+            description={
+              c.hasKey
+                ? 'Encrypted with your OS keychain. It never leaves this computer.'
+                : 'No key saved yet.'
+            }
+            action={c.hasKey ? 'Replace' : 'Add key'}
+            secret
+            onSave={apiKey => run(() => onCredentials.update(c.id, {apiKey}))}
+          />
+          {(c.adapter === 'openai-compatible' || c.baseURL) && (
+            <EditableRow
+              title="Base URL"
+              description={c.baseURL ?? 'The provider’s default endpoint.'}
+              action="Edit"
+              initial={c.baseURL ?? ''}
+              onSave={baseURL =>
+                run(() => onCredentials.update(c.id, {baseURL}))
+              }
+            />
+          )}
+          {/* A name only matters to tell several keys for one provider apart, or to label a custom endpoint. */}
+          {(siblings.length > 1 || c.providerId === 'custom') && (
+            <EditableRow
+              title="Name"
+              description={`${c.name} · shown in each model’s key picker`}
+              action="Rename"
+              initial={c.name}
+              onSave={name => run(() => onCredentials.update(c.id, {name}))}
+            />
+          )}
+          <SettingsRow
+            title="Disconnect"
+            description="Removes the key. Its models stay, without a provider, until you connect again."
+          >
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-danger"
+              onClick={() => {
+                if (
+                  c.modelCount === 0 ||
+                  confirm(
+                    `Disconnect "${c.name}"? ${c.modelCount} model(s) will have no credential until you pick another.`,
+                  )
+                ) {
+                  onBack();
+                  void run(() => onCredentials.remove(c.id));
+                }
+              }}
+            >
+              Disconnect
+            </Button>
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsGroup>
+
+      <SettingsGroup>
+        <SettingsGroupHead className="items-end">
+          <div className="flex flex-1 flex-col gap-0.5">
+            <SettingsGroupTitle>Models</SettingsGroupTitle>
+            <SettingsGroupHint>
+              Turned-on models appear in the model picker in the chat window.
+            </SettingsGroupHint>
+          </div>
+          {catalog.length > 0 && (
+            <div className="relative w-48">
+              <SearchIcon
+                size={13}
+                className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
+              />
+              <Input
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="Search"
+                aria-label="Search models"
+                className="h-8 pl-8"
+                spellCheck={false}
+              />
+            </div>
+          )}
+          {/* Only endpoints without a catalog need it up front; elsewhere it's offered when a search finds nothing. */}
+          {catalog.length === 0 && (
+            <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+              <PlusIcon size={13} />
+              Custom model
+            </Button>
+          )}
+        </SettingsGroupHead>
+        <SettingsCard>
+          {custom
+            .filter(m => match(m.name, m.modelId))
+            .map(m => (
+              <SettingsRow
+                key={m.id}
+                title={m.name}
+                description={`${m.modelId} · ${formatTokens(m.contextWindow)} context · custom`}
+              >
+                {controls(m)}
+                <Switch
+                  checked
+                  aria-label={`Remove ${m.name}`}
+                  onCheckedChange={() => void run(() => onModels.remove(m.id))}
+                />
+              </SettingsRow>
+            ))}
+          {rows.map(cm => {
+            const m = enabled(cm.id);
+
+            return (
+              <SettingsRow
+                key={cm.id}
+                title={cm.name}
+                description={[
+                  cm.id,
+                  `${formatTokens(cm.contextWindow)} context`,
+                  cm.reasoning && 'reasoning',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              >
+                {m && controls(m)}
+                <Switch
+                  checked={!!m}
+                  aria-label={`${cm.name} in the model picker`}
+                  onCheckedChange={next =>
+                    void run(() =>
+                      next
+                        ? onModels.add([
+                            {
+                              kind: 'catalog',
+                              providerId: c.providerId,
+                              modelId: cm.id,
+                              credentialId: c.id,
+                            },
+                          ])
+                        : onModels.remove(m!.id),
+                    )
+                  }
+                />
+              </SettingsRow>
+            );
+          })}
+          {total === 0 && (
+            <SettingsRow
+              title="No models yet"
+              description="Add a custom model with the ID your endpoint expects."
+            />
+          )}
+          {total > 0 && rows.length === 0 && custom.length === 0 && (
+            <SettingsRow
+              title={`No models match “${query.trim()}”`}
+              description="If it’s too new for the catalog, add it by its ID."
+            >
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setAdding(true)}
+              >
+                <PlusIcon size={13} />
+                Add as custom model
+              </Button>
+            </SettingsRow>
+          )}
+        </SettingsCard>
+      </SettingsGroup>
+
+      {adding && (
+        <AddModelDialog
+          settings={settings}
+          onClose={() => setAdding(false)}
+          onAdd={onModels.add}
+          initialMode="custom"
+        />
+      )}
+    </>
+  );
+}
+
+/** A setting with an inline field that opens when you click its button. */
+function EditableRow({
+  title,
+  description,
+  action,
+  initial = '',
+  secret,
+  onSave,
+}: {
+  title: string;
+  description: string;
+  action: string;
+  initial?: string;
+  secret?: boolean;
+  onSave: (value: string) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(initial);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!value.trim()) return;
+    void onSave(value.trim()).then(() => {
+      setEditing(false);
+      if (secret) setValue('');
+    });
+  };
+
+  if (!editing) {
+    return (
+      <SettingsRow title={title} description={description}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setValue(initial);
+            setEditing(true);
+          }}
+        >
+          {action}
+        </Button>
+      </SettingsRow>
+    );
+  }
+
+  return (
+    <SettingsRow title={title} description={description}>
+      <form className="flex items-center gap-2" onSubmit={submit}>
+        <Input
+          autoFocus
+          type={secret ? 'password' : 'text'}
+          value={value}
+          onChange={e => setValue(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              setEditing(false);
+            }
+          }}
+          aria-label={title}
+          autoComplete="off"
+          spellCheck={false}
+          className="h-8 w-60"
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => setEditing(false)}
+        >
+          Cancel
+        </Button>
+        <Button type="submit" size="sm" disabled={!value.trim()}>
+          Save
+        </Button>
+      </form>
+    </SettingsRow>
+  );
+}

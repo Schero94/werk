@@ -8,24 +8,19 @@ import {
 import type {SettingsUpdate} from '@shared/inputs';
 import type {AppSettings} from '@shared/types';
 
-import {ChipSelect} from '@/components/chip-select';
-import {ShieldIcon, XIcon} from '@/components/icons';
-import {InfoHint} from '@/components/info-hint';
-import {
-  ItemDetail,
-  ItemIcon,
-  ItemMain,
-  ItemName,
-  ItemRow,
-  ItemText,
-} from '@/components/item-row';
+import {XIcon} from '@/components/icons';
 import {
   SettingsCard,
   SettingsGroup,
   SettingsGroupHead,
+  SettingsGroupHint,
   SettingsGroupTitle,
+  SettingsHeader,
+  SettingsRow,
 } from '@/components/settings-group';
+import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
+import {Switch} from '@/components/ui/switch';
 
 import {POLICIES} from './policies';
 
@@ -36,36 +31,36 @@ export type Save = (update: SettingsUpdate) => Promise<void>;
 
 export function AgentTab({
   settings,
+  blurb,
   onSave,
 }: {
   settings: AppSettings;
+  blurb: string;
   onSave: Save;
 }) {
   const current = POLICIES.find(p => p.value === settings.policy);
 
   return (
-    <SettingsGroup>
-      <SettingsGroupHead>
-        <SettingsGroupTitle>Permissions</SettingsGroupTitle>
-        <InfoHint>
-          Applies to every project and takes effect immediately.
-        </InfoHint>
-      </SettingsGroupHead>
-      <SettingsCard>
-        <ItemRow>
-          <ItemMain>
-            <ItemIcon>
-              <ShieldIcon size={16} />
-            </ItemIcon>
-            <ItemText>
-              <ItemName>Approval policy</ItemName>
-              <ItemDetail title={current?.detail}>
-                {current?.detail ??
-                  'Decide how much Roku can do without asking.'}
-              </ItemDetail>
-            </ItemText>
-            <ChipSelect
-              small
+    <>
+      <SettingsHeader title="Agent" description={blurb} />
+
+      <SettingsGroup>
+        <SettingsGroupHead>
+          <div className="flex flex-col gap-0.5">
+            <SettingsGroupTitle>Permissions</SettingsGroupTitle>
+            <SettingsGroupHint>
+              Applies to every project and takes effect immediately.
+            </SettingsGroupHint>
+          </div>
+        </SettingsGroupHead>
+        <SettingsCard>
+          <SettingsRow
+            title="Approval policy"
+            description={
+              current?.detail ?? 'Decide how much Roku can do without asking.'
+            }
+          >
+            <SettingsSelect
               title="Approval policy"
               label={current?.label ?? settings.policy}
               value={settings.policy}
@@ -78,21 +73,12 @@ export function AgentTab({
                 label: p.label,
               }))}
             />
-          </ItemMain>
-        </ItemRow>
-        <ItemRow>
-          <ItemMain>
-            <ItemIcon>
-              <ShieldIcon size={16} />
-            </ItemIcon>
-            <ItemText>
-              <ItemName>Network for commands</ItemName>
-              <ItemDetail title={NETWORK_ACCESS[settings.network].detail}>
-                {NETWORK_ACCESS[settings.network].detail}
-              </ItemDetail>
-            </ItemText>
-            <ChipSelect
-              small
+          </SettingsRow>
+          <SettingsRow
+            title="Network for commands"
+            description={NETWORK_ACCESS[settings.network].detail}
+          >
+            <SettingsSelect
               title="Network for commands"
               label={NETWORK_ACCESS[settings.network].label}
               value={settings.network}
@@ -105,64 +91,45 @@ export function AgentTab({
                 label: NETWORK_ACCESS[value].label,
               }))}
             />
-          </ItemMain>
-        </ItemRow>
-        <ItemRow>
-          <ItemMain>
-            <ItemIcon>
-              <ShieldIcon size={16} />
-            </ItemIcon>
-            <ItemText>
-              <ItemName>Push thread snapshots</ItemName>
-              <ItemDetail>
-                After each turn, worktree threads save their files to
-                refs/rokura/… in the repository. When on, those refs are also
-                pushed to origin.
-              </ItemDetail>
-            </ItemText>
-            <ChipSelect
-              small
-              title="Push thread snapshots"
-              label={settings.pushSnapshots ? 'On' : 'Off'}
-              value={settings.pushSnapshots ? 'on' : 'off'}
+          </SettingsRow>
+          <SettingsRow
+            title="Push thread snapshots"
+            description="After each turn, worktree threads save their files to refs/rokura/… in the repository. When on, those refs are also pushed to origin."
+          >
+            <Switch
+              checked={settings.pushSnapshots}
               aria-label="Push thread snapshots"
-              onValueChange={value =>
-                void onSave({pushSnapshots: value === 'on'})
-              }
-              options={[
-                {value: 'off', label: 'Off'},
-                {value: 'on', label: 'On'},
-              ]}
+              onCheckedChange={on => void onSave({pushSnapshots: on})}
             />
-          </ItemMain>
-        </ItemRow>
-      </SettingsCard>
-      <SettingsGroupHead>
-        <SettingsGroupTitle>Saved answers</SettingsGroupTitle>
-        <InfoHint>
-          Actions you chose "Don't ask again" for. Deny wins over allow, and
-          allow never lifts the read-only policy.
-        </InfoHint>
-      </SettingsGroupHead>
-      <SettingsCard>
-        {settings.rules.length === 0 ? (
-          <ItemRow>
-            <ItemDetail>
-              None yet. Tick "Don't ask again" on an approval to add one.
-            </ItemDetail>
-          </ItemRow>
-        ) : (
-          settings.rules.map(rule => (
-            <ItemRow key={JSON.stringify(rule)}>
-              <ItemMain>
-                <ItemText>
-                  <ItemName>{describeRule(rule)}</ItemName>
-                  <ItemDetail>
-                    {rule.decision === 'allow'
-                      ? 'Always allowed'
-                      : 'Always denied'}
-                  </ItemDetail>
-                </ItemText>
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsGroup>
+
+      <SettingsGroup>
+        <SettingsGroupHead>
+          <div className="flex flex-col gap-0.5">
+            <SettingsGroupTitle>Saved answers</SettingsGroupTitle>
+            <SettingsGroupHint>
+              Actions you chose “Don’t ask again” for. Deny wins over allow, and
+              allow never lifts the read-only policy.
+            </SettingsGroupHint>
+          </div>
+        </SettingsGroupHead>
+        <SettingsCard>
+          {settings.rules.length === 0 ? (
+            <SettingsRow
+              title="None yet"
+              description="Tick “Don’t ask again” on an approval to add one."
+            />
+          ) : (
+            settings.rules.map(rule => (
+              <SettingsRow
+                key={JSON.stringify(rule)}
+                title={describeRule(rule)}
+                description={
+                  rule.decision === 'allow' ? 'Always allowed' : 'Always denied'
+                }
+              >
                 <Button
                   variant="ghost"
                   size="sm"
@@ -171,11 +138,11 @@ export function AgentTab({
                 >
                   <XIcon size={12} />
                 </Button>
-              </ItemMain>
-            </ItemRow>
-          ))
-        )}
-      </SettingsCard>
-    </SettingsGroup>
+              </SettingsRow>
+            ))
+          )}
+        </SettingsCard>
+      </SettingsGroup>
+    </>
   );
 }
