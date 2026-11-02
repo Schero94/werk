@@ -1,6 +1,6 @@
 import type {MessageIntent} from '@rokura/protocol';
-import type {SharedChoice} from '@shared/inputs';
-import type {SharedFile} from '@shared/types';
+import type {SharedChoice} from '@rokura/protocol/host-api/inputs';
+import type {SharedFile} from '@rokura/protocol/host-api/types';
 import {GitMergeIcon, LayersIcon, SparklesIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 

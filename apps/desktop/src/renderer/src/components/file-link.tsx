@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {useArtifacts} from '@/features/artifacts/context';
+import {host, local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 /** "src/app.ts:42:7" or "src/app.ts#L42" names the file src/app.ts. */
@@ -61,9 +62,8 @@ export function hrefPath(href: string | undefined): string | null {
   }
 }
 
-// Read when rendered, not at import: window.rokura must not be touched while modules load.
 function revealLabel(): string {
-  const platform = window.rokura.platform;
+  const platform = host.platform;
 
   return platform === 'darwin'
     ? 'Reveal in Finder'
@@ -90,14 +90,16 @@ export function FileLink({
 }) {
   const file = stripLocation(path.trim());
   const {openFile} = useArtifacts();
+  // Opening, revealing and the browser all hand the file to an app on the host's machine.
+  const local = localApi();
   const [found, setFound] = useState<{
-    absolute: string;
+    folder: string;
     relative: string;
   } | null>(null);
 
   useEffect(() => {
     let live = true;
-    window.rokura.findFile(file).then(
+    host.findFile(file).then(
       f => live && setFound(f),
       () => live && setFound(null),
     );
@@ -110,8 +112,8 @@ export function FileLink({
   if (!found) return <>{fallback}</>;
 
   const open = (action: 'reveal' | 'browser' | 'default') =>
-    void window.rokura
-      .openFile(file, action)
+    void local
+      ?.openFile(file, action)
       .catch((err: Error) => console.error(err.message));
 
   return (
@@ -120,7 +122,7 @@ export function FileLink({
         render={
           <button
             type="button"
-            title={found.absolute}
+            title={`${found.folder}/${found.relative}`}
             className={cn(
               'cursor-pointer underline decoration-link-underline/40 decoration-dotted underline-offset-3 hover:decoration-current hover:decoration-solid data-popup-open:decoration-current',
               className,
@@ -141,22 +143,26 @@ export function FileLink({
               Open as artifact
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem onClick={() => open('browser')}>
-            <GlobeIcon />
-            Open in browser
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => open('reveal')}>
-            <FolderIcon />
-            {revealLabel()}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => open('default')}>
-            <ExternalLinkIcon />
-            Open in default app
-          </DropdownMenuItem>
+          {local && (
+            <>
+              <DropdownMenuItem onClick={() => open('browser')}>
+                <GlobeIcon />
+                Open in browser
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => open('reveal')}>
+                <FolderIcon />
+                {revealLabel()}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => open('default')}>
+                <ExternalLinkIcon />
+                Open in default app
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          onClick={() => void navigator.clipboard.writeText(found.absolute)}
+          onClick={() => void navigator.clipboard.writeText(found.relative)}
         >
           <CopyIcon />
           Copy path

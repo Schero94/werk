@@ -3,8 +3,7 @@
   "compilerOptions": {
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/renderer/src/*"],
-      "@shared/*": ["../../packages/protocol/src/host-api/*"]
+      "@/*": ["./src/renderer/src/*"]
     }
   },
   "include": ["src/renderer"]

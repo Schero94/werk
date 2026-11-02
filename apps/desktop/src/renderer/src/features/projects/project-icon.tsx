@@ -3,7 +3,7 @@ import {
   PROJECT_COLORS,
   type ProjectColor,
   type ProjectIcon,
-} from '@shared/types';
+} from '@rokura/protocol/host-api/types';
 import {
   Anchor,
   BookOpen,

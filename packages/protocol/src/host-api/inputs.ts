@@ -204,8 +204,8 @@ export const SyncInput = z.strictObject({
 export type SyncInput = z.infer<typeof SyncInput>;
 
 export const ResolveConflictInput = z.strictObject({
-  /** The checkout's folder, as `ConflictCheckout.path` gives it. */
-  checkout: z.string().min(1).max(4096),
+  /** The checkout, as `ConflictCheckout.id` gives it. */
+  checkout: z.string().regex(/^[0-9a-f]{16}$/),
   /** The conflicted file, relative to the checkout. */
   path: z.string().min(1).max(4096),
   /** The merged text to save, or one side's whole version of the file (which may be its deletion). */

@@ -3,8 +3,11 @@ import type {
   CredentialInput,
   CredentialUpdate,
   ModelUpdate,
-} from '@shared/inputs';
-import type {AppSettings, CredentialSummary} from '@shared/types';
+} from '@rokura/protocol/host-api/inputs';
+import type {
+  AppSettings,
+  CredentialSummary,
+} from '@rokura/protocol/host-api/types';
 import {CircleAlertIcon, SearchIcon} from 'lucide-react';
 import {useState} from 'react';
 

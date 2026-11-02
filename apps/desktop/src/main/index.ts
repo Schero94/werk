@@ -1,29 +1,24 @@
 import {existsSync} from 'node:fs';
-import {join} from 'node:path';
 
-import {loadCatalog} from '@rokura/core';
-import {adoptLoginShellPath, HostEvents} from '@rokura/host';
+import {
+  adoptLoginShellPath,
+  type AppHandlers,
+  createHost,
+  Dispatcher,
+  type Handlers,
+  type Host,
+  HostEvents,
+} from '@rokura/host';
 import {app, BrowserWindow} from 'electron';
 
-import {AppContext} from './app-context';
 import {DevData} from './dev-data';
 import {electronEnv} from './electron-env';
 import {devDataHandlers} from './ipc/dev-data-handlers';
-import {fileHandlers} from './ipc/file-handlers';
-import {mcpHandlers} from './ipc/mcp-handlers';
-import {memoryHandlers} from './ipc/memory-handlers';
-import {projectHandlers} from './ipc/project-handlers';
-import {type Handlers, registerHandlers} from './ipc/register';
-import {settingsHandlers} from './ipc/settings-handlers';
-import {skillHandlers} from './ipc/skill-handlers';
+import {ipcAdapter} from './ipc/register';
 import {terminalHandlers} from './ipc/terminal-handlers';
-import {threadHandlers} from './ipc/thread-handlers';
-import {usageHandlers} from './ipc/usage-handlers';
-import {worktreeHandlers} from './ipc/worktree-handlers';
 import {handlePreviews, registerPreviewScheme} from './preview-scheme';
-import {refreshRepoIdentities} from './repo-identity';
-import {SettingsStore} from './stores/settings-store';
-import {WorkspaceStore} from './stores/workspace-store';
+import {Tabs} from './tabs';
+import {Terminals} from './terminals';
 import {APP_ICON, MainWindow} from './window';
 
 // Dev and stable builds share data by default; ROKURA_SEPARATE_DATA=1 gives the dev server instance its own.
@@ -46,62 +41,43 @@ const window = new MainWindow();
 // The window is one subscriber to what the host pushes; a remote client would be another.
 const events = new HostEvents();
 events.subscribe((name, payload) => window.push(name, payload));
-let ctx: AppContext | undefined;
-let handlers: Handlers | undefined;
+let host: Host | undefined;
+let terminals: Terminals | undefined;
+let appHandlers: AppHandlers | undefined;
 
-/** Builds the stores, context and handlers on the current userData folder. */
-function boot(): AppContext {
+/**
+ * Builds the host on the current userData folder, then what only the desktop has: terminal tabs and their shells, and
+ * the dev build's data-folder switch.
+ */
+function boot(): Host {
   // Built on every boot: the dev build can switch the data folder between boots.
-  const env = electronEnv(window);
-  const settings = new SettingsStore(env);
-  const store = new WorkspaceStore(settings.takeLegacyWorkspace(), env.dataDir);
-  const context = new AppContext(settings, store, env, events);
-  ctx = context;
-  handlers = {
-    ...settingsHandlers(context),
-    ...projectHandlers(context),
-    ...threadHandlers(context),
-    ...mcpHandlers(context),
-    ...skillHandlers(context),
-    ...memoryHandlers(context),
-    ...fileHandlers(context),
-    ...usageHandlers(context),
-    ...worktreeHandlers(context),
-    ...terminalHandlers(context),
+  const built = createHost({env: electronEnv(window), events});
+  const shells = new Terminals({
+    onData: (id, data, end) => events.push('terminalData', {id, data, end}),
+    onExit: (id, exitCode) => {
+      events.push('terminalExit', {id, exitCode});
+      tabs.terminalExited(id);
+    },
+  });
+
+  const tabs = new Tabs(shells, t => events.push('tabsChanged', t));
+  built.context.places = tabs;
+  host = built;
+  terminals = shells;
+  appHandlers = {
+    ...terminalHandlers(built.context, tabs, shells),
     ...devDataHandlers(devData, restart),
   };
 
-  // Fresh model data arrives in the background; the bundled catalog covers the first launch and offline use.
-  void loadCatalog({
-    cacheFile: join(env.dataDir, 'models-catalog.json'),
-  }).then(c => {
-    context.catalog = c;
-  });
-
-  // Projects made before repo identity was recorded, or whose folders' remotes changed since.
-  void refreshRepoIdentities(store);
-
-  return context;
+  return built;
 }
 
 /** Longest the app waits on quit for the last snapshots. */
 const QUIT_SNAPSHOT_MS = 5000;
 
 async function shutdown(): Promise<void> {
-  // Threads in the middle of a turn haven't been snapshotted since their files last changed.
-  const busy =
-    ctx?.store.threads
-      .filter(t => ctx?.threads.status(t.id) !== 'idle')
-      .map(t => t.id) ?? [];
-
-  ctx?.threads.shutdown();
-  if (ctx)
-    await Promise.race([
-      ctx.snapshots.flush(busy),
-      new Promise(resolve => setTimeout(resolve, QUIT_SNAPSHOT_MS)),
-    ]);
-  ctx?.terminals.shutdown();
-  await ctx?.mcp.close();
+  terminals?.shutdown();
+  await host?.dispose(QUIT_SNAPSHOT_MS);
 }
 
 /** Dev build: stops everything, rebuilds it on the newly chosen data folder and reloads the page. */
@@ -118,11 +94,16 @@ app.whenReady().then(() => {
     app.dock?.setIcon(APP_ICON);
   boot();
   handlePreviews(threadId =>
-    (ctx as AppContext).store.attachmentsDir(threadId),
+    (host as Host).context.store.attachmentsDir(threadId),
   );
 
-  window.onFocus = () => ctx?.windowFocused();
-  registerHandlers(() => handlers as Handlers, window.isTrustedSender);
+  window.onFocus = () => host?.context.windowFocused();
+  // Read on every call: the dev build rebuilds the host when it switches data folder.
+  const dispatcher = new Dispatcher(
+    () => ({...host?.handlers, ...appHandlers}) as Handlers,
+  );
+
+  ipcAdapter(dispatcher, window.isTrustedSender);
   window.open();
 
   app.on('activate', () => {

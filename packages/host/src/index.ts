@@ -1,3 +1,32 @@
+export {
+  type AppHandlers,
+  createHost,
+  type Host,
+  type HostHandlers,
+  type HostOptions,
+} from './create-host.ts';
+export {AppContext, type LocalPlaces, type Place} from './app-context.ts';
+export {
+  abortConflicts,
+  checkoutId,
+  conflictState,
+  finishConflicts,
+  resolveConflict,
+} from './conflicts.ts';
+export {
+  type PageThumbnailer,
+  previewHandler,
+  previewTools,
+  stagePendingPage,
+} from './preview.ts';
+export {
+  injectScript,
+  isInside,
+  snapshotFolder,
+  threadPreviewRoot,
+} from './preview-files.ts';
+export {sandboxMounts} from './sources.ts';
+export {threadUsage} from './usage.ts';
 export {Dispatcher, type DispatchOptions, type Handlers} from './dispatcher.ts';
 export {
   type DesktopShell,

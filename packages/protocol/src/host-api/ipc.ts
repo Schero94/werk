@@ -20,6 +20,11 @@ import {
   type SkillsView,
 } from '../index.ts';
 import type {FileArtifact} from './artifacts.ts';
+import type {
+  HostCapabilities,
+  LocalInvokeName,
+  LocalPushName,
+} from './capabilities.ts';
 import {
   AddModelInput,
   CreateWorktreeInput,
@@ -57,6 +62,7 @@ import type {
   QueuedMessage,
   SessionInfo,
   SharedFile,
+  ThreadEventsSince,
   TerminalSnapshot,
   TerminalTab,
   ThreadContext,
@@ -133,6 +139,13 @@ export const invokes = {
   /** Archives the threads, stopping any that are running, or brings them back with `false`. */
   archiveThreads: returns()(z.tuple([z.array(Id).max(10_000), z.boolean()])),
   getSession: returns<SessionInfo>()(none),
+  /**
+   * A thread's events after `seq` (-1 for all), as the host holds them: a client that missed pushes (a reload, a dropped
+   * connection) catches up from the last `seq` it saw instead of reloading the thread.
+   */
+  threadEventsSince: returns<ThreadEventsSince>()(
+    z.tuple([Id, z.number().int().min(-1)]),
+  ),
   /** Approvals and cancels. Messages go through `sendMessage`, which stores their attachments first. */
   send: returns()(z.tuple([ClientMsg])),
   /** Starts a turn with the message. Resolves false when the user stopped it before the turn began, so nothing ran. */
@@ -282,7 +295,7 @@ export const invokes = {
   /** A thread's observation log (its short-term memory), or null before the Observer first ran. Read-only. */
   memoryThreadNotes: returns<string | null>()(z.tuple([Id])),
   /** Where a path the agent mentioned is in the open project, or null when it isn't an existing file there. */
-  findFile: returns<{absolute: string; relative: string} | null>()(
+  findFile: returns<{folder: string; relative: string} | null>()(
     z.tuple([z.string().min(1).max(4096)]),
   ),
   /** Opens a file of the open project: shown in Finder, in the default browser, or in its default app. */
@@ -366,6 +379,8 @@ export type InvokeResult<K extends InvokeName> =
 /** The API the preload script exposes to the renderer as `window.rokura`. */
 export type RokuraApi = {
   platform: string;
+  /** What this host can do; a client hides features the host can't serve. */
+  capabilities: HostCapabilities;
   /** The path of a dropped or picked file, or "" for one with no path, such as a pasted image. */
   pathForFile(file: File): string;
 } & {
@@ -377,3 +392,15 @@ export type RokuraApi = {
     listener: (payload: Pushes[K]) => void,
   ) => () => void;
 };
+
+/** The members of `RokuraApi` that need the user's own machine: native dialogs, terminals, dropped-file paths, dev tools. */
+export type LocalApiKey =
+  | LocalInvokeName
+  | `on${Capitalize<LocalPushName>}`
+  | 'pathForFile';
+
+/** What any host serves, local or remote. */
+export type PortableApi = Omit<RokuraApi, LocalApiKey>;
+
+/** What only a host on the user's machine serves. */
+export type LocalApi = Pick<RokuraApi, LocalApiKey>;

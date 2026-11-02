@@ -1,13 +1,18 @@
-import type {AppSettings, ProviderSummary} from '@shared/types';
+import type {
+  AppSettings,
+  ProviderSummary,
+} from '@rokura/protocol/host-api/types';
 import {useEffect, useState} from 'react';
+
+import {host} from '@/lib/host';
 
 /** The app's settings, kept current as any client or the agent changes them. */
 export function useSettings(): AppSettings | null {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   useEffect(() => {
-    void window.rokura.getSettings().then(setSettings);
+    void host.getSettings().then(setSettings);
 
-    return window.rokura.onSettingsChanged(setSettings);
+    return host.onSettingsChanged(setSettings);
   }, []);
 
   return settings;
@@ -17,7 +22,7 @@ export function useSettings(): AppSettings | null {
 export function useProviders(): ProviderSummary[] {
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
   useEffect(() => {
-    void window.rokura.getProviders().then(setProviders);
+    void host.getProviders().then(setProviders);
   }, []);
 
   return providers;

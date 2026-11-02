@@ -5,7 +5,10 @@ import {
   type ModelSummary,
   type SettingsRequest,
 } from '@rokura/protocol';
-import type {AppSettings, ProviderSummary} from '@shared/types';
+import type {
+  AppSettings,
+  ProviderSummary,
+} from '@rokura/protocol/host-api/types';
 import {CircleAlertIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
@@ -36,6 +39,7 @@ import {SettingsCard} from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
+import {host as rokura} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {capitalize, formatTokens} from '@/lib/model-format';
 
@@ -408,7 +412,7 @@ function PendingKey({
     setError(null);
 
     try {
-      await window.rokura.settings(
+      await rokura.settings(
         request.type === 'settings.addCredential'
           ? {...request, credential: {...request.credential, apiKey}}
           : {

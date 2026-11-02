@@ -1,4 +1,4 @@
-import type {DevDataState} from '@shared/types';
+import type {DevDataState} from '@rokura/protocol/host-api/types';
 import {
   CheckIcon,
   DatabaseIcon,
@@ -6,6 +6,8 @@ import {
   SparklesIcon,
   Trash2Icon,
 } from 'lucide-react';
+
+import {local as localApi} from '@/lib/host';
 
 type Appearance = 'light' | 'dark' | 'system';
 const APPEARANCES: {id: Appearance; label: string}[] = [
@@ -38,6 +40,7 @@ function threads(n: number): string {
  * one saved earlier, or the folder shared with the stable app. Switching reloads the window.
  */
 export function DevDataMenu() {
+  const local = localApi();
   const [state, setState] = useState<DevDataState | null>(null);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<Appearance>(appearance);
@@ -45,23 +48,26 @@ export function DevDataMenu() {
   const pickAppearance = (next: Appearance) => {
     appearance = next;
     setMode(next);
-    void window.rokura.devAppearance(next);
+    void local?.devAppearance(next);
   };
 
   const use = async (id: string | null) => {
     setBusy(true);
 
     try {
-      await window.rokura.devDataUse(id);
+      await local?.devDataUse(id);
     } catch (e) {
       setBusy(false);
       alert(e instanceof Error ? e.message : String(e));
     }
   };
 
+  // The dev tools run on the host's machine, so a remote host has none.
+  if (!local) return null;
+
   return (
     <DropdownMenu
-      onOpenChange={open => open && void window.rokura.devData().then(setState)}
+      onOpenChange={open => open && void local.devData().then(setState)}
     >
       <DropdownMenuTrigger
         render={
@@ -126,7 +132,7 @@ export function DevDataMenu() {
                             `Delete "${p.name}" (${threads(p.threads)})? This can't be undone.`,
                           )
                         ) {
-                          void window.rokura.devDataDelete(p.id).then(setState);
+                          void local.devDataDelete(p.id).then(setState);
                         }
                       }}
                     >
@@ -159,7 +165,7 @@ export function DevDataMenu() {
           <SparklesIcon size={13} />
           Start fresh (factory settings)
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => void window.rokura.devDataReveal()}>
+        <DropdownMenuItem onClick={() => void local.devDataReveal()}>
           <FolderOpenIcon size={13} />
           Reveal data folder
         </DropdownMenuItem>

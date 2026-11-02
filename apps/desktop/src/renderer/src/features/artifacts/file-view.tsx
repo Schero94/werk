@@ -1,10 +1,11 @@
-import type {FileArtifact} from '@shared/artifacts';
+import type {FileArtifact} from '@rokura/protocol/host-api/artifacts';
 import {cn} from 'cn';
 import {ExternalLinkIcon, RotateCwIcon, XIcon} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {Markdown} from '@/components/markdown';
 import {CodeViewer} from '@/features/changes/lazy-viewers';
+import {host, local as localApi} from '@/lib/host';
 
 import {ArtifactIcon, IconButton, KindTag} from './parts';
 import type {FileTab} from './use-file-tabs';
@@ -34,9 +35,10 @@ export function FileView({
   const [view, setView] = useState<Rendered>('rendered');
   const root = useRef<HTMLDivElement>(null);
 
+  const local = localApi();
   const load = useCallback(() => {
     let live = true;
-    window.rokura.readFile(tab.path).then(
+    host.readFile(tab.path).then(
       f => {
         if (!live) return;
         setFile(f);
@@ -120,7 +122,7 @@ export function FileView({
         <ArtifactIcon kind="file" className="text-muted-ink" />
         <span
           className="min-w-0 truncate type-small font-medium text-ink"
-          title={file?.absolute}
+          title={file ? `${file.folder}/${file.relative}` : undefined}
         >
           {file?.relative ?? tab.path}
         </span>
@@ -149,17 +151,19 @@ export function FileView({
         <IconButton label="Reload" onClick={load} className="size-7">
           <RotateCwIcon size={14} />
         </IconButton>
-        <IconButton
-          label="Open in default app"
-          onClick={() =>
-            void window.rokura
-              .openFile(tab.path, 'default')
-              .catch((err: Error) => console.error(err.message))
-          }
-          className="size-7"
-        >
-          <ExternalLinkIcon size={14} />
-        </IconButton>
+        {local && (
+          <IconButton
+            label="Open in default app"
+            onClick={() =>
+              void local
+                .openFile(tab.path, 'default')
+                .catch((err: Error) => console.error(err.message))
+            }
+            className="size-7"
+          >
+            <ExternalLinkIcon size={14} />
+          </IconButton>
+        )}
         <IconButton label="Close tab" onClick={onClose} className="size-7">
           <XIcon size={15} />
         </IconButton>

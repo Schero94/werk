@@ -7,6 +7,7 @@ import {
 import type {Project} from '@rokura/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 
+import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 /** A place memory is kept: yours, or one project's (its repository when it has a remote, so clones share it). */
@@ -86,13 +87,11 @@ export function useMemory() {
   }>({projectId: null, threadId: null});
 
   useEffect(() => {
-    void window.rokura.getWorkspace().then(w => setProjects(w.projects));
-    void window.rokura.getSession().then(setSession);
-    const offWorkspace = window.rokura.onWorkspaceChanged(w =>
-      setProjects(w.projects),
-    );
+    void host.getWorkspace().then(w => setProjects(w.projects));
+    void host.getSession().then(setSession);
+    const offWorkspace = host.onWorkspaceChanged(w => setProjects(w.projects));
 
-    const offSession = window.rokura.onSessionChanged(setSession);
+    const offSession = host.onSessionChanged(setSession);
 
     return () => {
       offWorkspace();
@@ -113,7 +112,7 @@ export function useMemory() {
       }
 
       setCounts(next);
-      setPending(await window.rokura.memoryProposals());
+      setPending(await host.memoryProposals());
       setError(null);
     } catch (err) {
       setError(ipcErrorMessage(err));
@@ -123,7 +122,7 @@ export function useMemory() {
   useEffect(() => {
     void refresh();
 
-    return window.rokura.onMemoryChanged(() => void refresh());
+    return host.onMemoryChanged(() => void refresh());
   }, [refresh]);
 
   const threadProject = projects.find(p => p.id === session.projectId);
@@ -152,7 +151,7 @@ export async function findAll(
 
   const found = await Promise.all(
     batches.map(b =>
-      window.rokura.memoryFind({
+      host.memoryFind({
         scopes: b,
         ...(options.text?.trim() && {text: options.text.trim()}),
         all: options.all ?? false,

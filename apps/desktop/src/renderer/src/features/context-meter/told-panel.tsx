@@ -1,4 +1,4 @@
-import type {ThreadContext} from '@shared/types';
+import type {ThreadContext} from '@rokura/protocol/host-api/types';
 import {useMemo} from 'react';
 
 import {cn} from '@/lib/utils';

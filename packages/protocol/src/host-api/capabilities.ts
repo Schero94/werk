@@ -40,6 +40,15 @@ const LOCAL_ONLY_PUSHES = [
   'fullscreenChanged',
 ] as const satisfies readonly PushName[];
 
+export type LocalInvokeName = (typeof LOCAL_ONLY_INVOKES)[number];
+export type LocalPushName = (typeof LOCAL_ONLY_PUSHES)[number];
+
+/** What the host a client is connected to can do beyond the portable calls every host serves. */
+export interface HostCapabilities {
+  /** The host runs on the machine the user sits at, so `local-only` calls work. */
+  local: boolean;
+}
+
 const localInvokes: ReadonlySet<string> = new Set(LOCAL_ONLY_INVOKES);
 const localPushes: ReadonlySet<string> = new Set(LOCAL_ONLY_PUSHES);
 

@@ -2,7 +2,7 @@ import type {
   AppSettings,
   CatalogModelSummary,
   ProviderSummary,
-} from '@shared/types';
+} from '@rokura/protocol/host-api/types';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -16,6 +16,7 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ProviderCard} from '@/features/settings/provider-card';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {defaultModel, MAJOR_PROVIDERS} from './default-model';
@@ -108,7 +109,7 @@ export function Onboarding({
   const [extra, setExtra] = useState<ProviderId | null>(null);
 
   useEffect(() => {
-    void window.rokura.getProviders().then(setCatalogProviders);
+    void host.getProviders().then(setCatalogProviders);
   }, []);
 
   const needsModel = !isMajor(provider);
@@ -179,7 +180,7 @@ export function Onboarding({
 
   /** Opens the Personal workspace (making it when missing) and hands over to Home. */
   const finish = async () => {
-    await window.rokura.createPersonalProject();
+    await host.createPersonalProject();
     onDone();
   };
 
@@ -198,16 +199,15 @@ export function Onboarding({
 
   /** Adds a model on the new credential and makes it the default. */
   const enableModel = async (
-    input: Parameters<typeof window.rokura.addModels>[0][number],
+    input: Parameters<typeof host.addModels>[0][number],
     credential: string,
   ) => {
-    let s = await window.rokura.addModels([input]);
+    let s = await host.addModels([input]);
     const added = s.models.find(
       m => m.credentialId === credential && m.modelId === input.modelId,
     );
 
-    if (added)
-      s = await window.rokura.updateSettings({defaultModelId: added.id});
+    if (added) s = await host.updateSettings({defaultModelId: added.id});
     onSettings(s);
 
     return added?.name ?? input.modelId;
@@ -218,7 +218,7 @@ export function Onboarding({
       const before = new Set(settings.credentials.map(c => c.id));
       const s =
         provider === 'local'
-          ? await window.rokura.addCredential({
+          ? await host.addCredential({
               name: 'Custom',
               providerId: 'custom',
               adapter: 'openai-compatible',
@@ -226,7 +226,7 @@ export function Onboarding({
               // Local servers rarely check the key, but a credential needs one.
               apiKey: key.trim() || 'local',
             })
-          : await window.rokura.addCredential({
+          : await host.addCredential({
               name: info.name,
               providerId: provider,
               apiKey: key.trim(),
@@ -247,8 +247,7 @@ export function Onboarding({
       }
 
       const models =
-        (await window.rokura.getCatalog()).find(p => p.id === provider)
-          ?.models ?? [];
+        (await host.getCatalog()).find(p => p.id === provider)?.models ?? [];
 
       const pick = defaultModel(provider, models);
 
@@ -315,7 +314,7 @@ export function Onboarding({
     setCredentialId(null);
     setCatalog([]);
     setModelId('');
-    void window.rokura
+    void host
       .removeCredential(stale)
       .then(onSettings)
       .catch(() => {});

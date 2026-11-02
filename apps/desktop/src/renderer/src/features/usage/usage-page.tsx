@@ -1,4 +1,4 @@
-import type {Workspace} from '@shared/types';
+import type {Workspace} from '@rokura/protocol/host-api/types';
 import {
   type ComponentProps,
   Fragment,

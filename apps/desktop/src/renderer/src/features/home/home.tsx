@@ -1,4 +1,4 @@
-import type {Project} from '@shared/types';
+import type {Project} from '@rokura/protocol/host-api/types';
 import {CircleAlertIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 

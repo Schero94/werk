@@ -20,7 +20,8 @@ export const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = {
  * A project file read to show in a tab: text (Markdown, code, anything readable), an HTML page served sandboxed like a
  * preview, an image as a data URL, or a file too big or binary to show.
  */
-export type FileArtifact = {relative: string; absolute: string} & (
+/** `folder` is the name of the project folder the file is in, `relative` its path there; never a host path. */
+export type FileArtifact = {relative: string; folder: string} & (
   | {type: 'text'; text: string}
   | {type: 'html'; url: string}
   | {type: 'image'; url: string}

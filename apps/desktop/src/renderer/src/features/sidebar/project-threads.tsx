@@ -8,7 +8,7 @@ import type {
   Worktree,
   WorktreeResult,
   WorktreeStatus,
-} from '@shared/types';
+} from '@rokura/protocol/host-api/types';
 import {
   ArrowDownToLineIcon,
   ChevronDownIcon,
@@ -46,6 +46,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import type {ProjectTabId} from '@/features/projects';
+import {host, local as localApi} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
@@ -230,16 +231,16 @@ export function ProjectThreads({
       null,
     );
 
-    if (latest) await window.rokura.openThread(latest.id);
-    else await window.rokura.newThread(project.id, worktreeId);
+    if (latest) await host.openThread(latest.id);
+    else await host.newThread(project.id, worktreeId);
   };
 
   /** Opens a thread where the conflicts are (a worktree, or Local with null) and asks the agent to fix them. */
   const askAgent = async (worktreeId: string | null) => {
     const latest = threads.find(t => t.worktreeId === worktreeId);
-    if (latest) await window.rokura.openThread(latest.id);
-    else await window.rokura.newThread(project.id, worktreeId ?? undefined);
-    await window.rokura.sendMessage({
+    if (latest) await host.openThread(latest.id);
+    else await host.newThread(project.id, worktreeId ?? undefined);
+    await host.sendMessage({
       text: "A merge here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.",
       attachments: [],
     });
@@ -247,7 +248,7 @@ export function ProjectThreads({
     setNotice(null);
   };
 
-  const localNewThread = () => void window.rokura.newThread(project.id);
+  const localNewThread = () => void host.newThread(project.id);
   const localGroup = (
     <div key="local">
       <PlaceHeader
@@ -267,11 +268,11 @@ export function ProjectThreads({
             dirty={status?.current.dirty ?? 0}
             disabled={busy}
             onSwitch={branch =>
-              void run(() => window.rokura.checkoutLocal(project.id, branch))
+              void run(() => host.checkoutLocal(project.id, branch))
             }
             onWorktree={branch =>
               void run(() =>
-                window.rokura.createWorktree(project.id, {existing: branch}),
+                host.createWorktree(project.id, {existing: branch}),
               )
             }
             onGoTo={name => {
@@ -300,11 +301,7 @@ export function ProjectThreads({
               <DropdownMenuItem
                 disabled={busy}
                 onClick={() =>
-                  void run(
-                    () => window.rokura.pullCurrent(project.id),
-                    null,
-                    true,
-                  )
+                  void run(() => host.pullCurrent(project.id), null, true)
                 }
               >
                 <ArrowDownToLineIcon size={13} />
@@ -329,7 +326,7 @@ export function ProjectThreads({
                   onClick={() => {
                     // Conflicts land in Local, which is where the agent is sent to resolve them.
                     const sync = (commit: boolean) =>
-                      window.rokura.syncCurrent(project.id, {
+                      host.syncCurrent(project.id, {
                         strategy: 'merge',
                         commit,
                       });
@@ -360,7 +357,7 @@ export function ProjectThreads({
                     )
                       return;
                     const merge = (commit: boolean) =>
-                      window.rokura.mergeCurrent(project.id, {commit});
+                      host.mergeCurrent(project.id, {commit});
 
                     void run(() => merge(false), null, true, {
                       verb: 'merge',
@@ -454,7 +451,7 @@ export function ProjectThreads({
             onRename={name => {
               setRenaming(null);
               if (name === null || name === w.name) return;
-              void window.rokura
+              void host
                 .renameWorktree(project.id, w.id, name)
                 .catch(err => setNotice({error: cleanError(err)}));
             }}
@@ -469,7 +466,7 @@ export function ProjectThreads({
                 : null)
             }
             onConflicts={openConflicts && (() => openConflicts(w.id))}
-            onNewThread={() => void window.rokura.newThread(project.id, w.id)}
+            onNewThread={() => void host.newThread(project.id, w.id)}
             menu={worktreeMenu({
               project,
               worktree: w,
@@ -492,9 +489,7 @@ export function ProjectThreads({
               text={`${defaultBranch} is checked out in this worktree, so Local can't switch to it or merge into it. Swap them: Local takes ${defaultBranch} and this worktree takes ${localBranch}, each with its threads.`}
               action="Swap with Local"
               disabled={busy}
-              onRun={() =>
-                void run(() => window.rokura.swapWithLocal(project.id, w.id))
-              }
+              onRun={() => void run(() => host.swapWithLocal(project.id, w.id))}
             />
           )}
           <ul>
@@ -541,7 +536,7 @@ export function ProjectThreads({
 
             try {
               setNotice({
-                result: await window.rokura.createWorktree(project.id, input),
+                result: await host.createWorktree(project.id, input),
               });
             } finally {
               await reload();
@@ -658,7 +653,7 @@ function worktreeMenu({
         )
           return;
         void run(() =>
-          window.rokura.removeWorktree(project.id, worktree.id, {
+          host.removeWorktree(project.id, worktree.id, {
             threads: 'local',
             force,
           }),
@@ -673,7 +668,7 @@ function worktreeMenu({
   return (
     <>
       <DropdownMenuItem
-        onClick={() => void window.rokura.newThread(project.id, worktree.id)}
+        onClick={() => void host.newThread(project.id, worktree.id)}
         disabled={!!worktree.problem}
       >
         <ComposeIcon size={13} />
@@ -707,7 +702,7 @@ function worktreeMenu({
           disabled={!usable || ws?.behind === 0}
           onClick={() => {
             const sync = (commit: boolean) =>
-              window.rokura.syncWorktree(project.id, worktree.id, {
+              host.syncWorktree(project.id, worktree.id, {
                 strategy: 'merge',
                 commit,
               });
@@ -735,7 +730,7 @@ function worktreeMenu({
             )
               return;
             const merge = (b: MergeBlocked) =>
-              window.rokura.mergeWorktree(project.id, worktree.id, {
+              host.mergeWorktree(project.id, worktree.id, {
                 commit: b.commit,
                 switchMain: b.switchTo !== null,
               });
@@ -772,12 +767,13 @@ function placeItems(
   path: string | null,
   openTerminal?: () => void,
 ) {
+  const local = localApi();
   const reveal = () =>
-    void window.rokura
-      .openPlace({projectId, worktreeId}, 'reveal')
+    void local
+      ?.openPlace({projectId, worktreeId}, 'reveal')
       .catch(err => alert(cleanError(err)));
 
-  const files = window.rokura.platform === 'darwin' ? 'Finder' : 'file manager';
+  const files = host.platform === 'darwin' ? 'Finder' : 'file manager';
 
   return (
     <>
@@ -788,10 +784,12 @@ function placeItems(
           Open terminal
         </DropdownMenuItem>
       )}
-      <DropdownMenuItem onClick={reveal}>
-        <FolderOpenIcon size={13} />
-        Reveal in {files}
-      </DropdownMenuItem>
+      {local && (
+        <DropdownMenuItem onClick={reveal}>
+          <FolderOpenIcon size={13} />
+          Reveal in {files}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem
         disabled={!path}
         onClick={() => path && void navigator.clipboard.writeText(path)}
@@ -873,9 +871,7 @@ function useWorktreeStatus(
   const load = useCallback(async () => {
     // Several loads can be in flight at once; only the newest may land, or an old answer overwrites a new one.
     const id = ++latest.current;
-    const next = await window.rokura
-      .getWorktreeStatus(projectId)
-      .catch(() => undefined);
+    const next = await host.getWorktreeStatus(projectId).catch(() => undefined);
 
     if (next && id === latest.current) {
       setStatus(next);
@@ -1100,7 +1096,7 @@ function BranchPicker({
         setOpen(next);
         if (!next) return;
         setBranches(null);
-        void window.rokura
+        void host
           .listLocalBranches(projectId)
           .then(setBranches)
           .catch(() => setBranches([]));
@@ -1406,7 +1402,7 @@ function ThreadList({
               pad,
             )}
             onClick={() =>
-              void window.rokura.newThread(project.id, worktreeId ?? undefined)
+              void host.newThread(project.id, worktreeId ?? undefined)
             }
           >
             Start a thread

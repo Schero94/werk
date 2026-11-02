@@ -1,4 +1,4 @@
-import type {ToolTab} from '@shared/types';
+import type {ToolTab} from '@rokura/protocol/host-api/types';
 import {RotateCcwIcon} from 'lucide-react';
 
 import {Button} from '@/components/ui/button';

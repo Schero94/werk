@@ -1,5 +1,7 @@
-import type {UsageReport, Workspace} from '@shared/types';
+import type {UsageReport, Workspace} from '@rokura/protocol/host-api/types';
 import {useEffect, useMemo, useState} from 'react';
+
+import {host} from '@/lib/host';
 
 import {type PricedEntry, priceEntries} from './aggregate';
 
@@ -16,7 +18,7 @@ export function useUsage(workspace: Workspace | null) {
     let live = true;
     // Turns start and finish in bursts; one reload covers the burst.
     const timer = setTimeout(() => {
-      window.rokura.getUsage().then(
+      host.getUsage().then(
         r => {
           if (!live) return;
           setReport(r);

@@ -1,6 +1,11 @@
-import {ARTIFACT_KIND_LABEL, type ArtifactKind} from '@shared/artifacts';
-import type {ToolTab} from '@shared/types';
-import {BotIcon, ChevronDownIcon, GitMergeIcon} from 'lucide-react';
+import {ContextMenu} from '@base-ui/react/context-menu';
+import {Menu} from '@base-ui/react/menu';
+import {
+  ARTIFACT_KIND_LABEL,
+  type ArtifactKind,
+} from '@rokura/protocol/host-api/artifacts';
+import type {ToolTab} from '@rokura/protocol/host-api/types';
+import {BotIcon, ChevronDownIcon, CopyIcon, GitMergeIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
 import {
@@ -17,6 +22,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {menuItemClass, menuPopupClass} from '@/components/ui/menu-styles';
 import {ArtifactIcon} from '@/features/artifacts';
 import {cn} from '@/lib/utils';
 
@@ -45,6 +51,7 @@ const ACTIVE =
  * inside its tab. Double-click a tool tab to rename it.
  */
 export function TabStrip({
+  threadId,
   threadTitle,
   subpage,
   conflicts,
@@ -57,6 +64,8 @@ export function TabStrip({
   onRename,
   onClose,
 }: {
+  /** The thread's id; right-clicking the conversation's tab offers to copy it. Absent for a new thread. */
+  threadId?: string;
   threadTitle: string;
   /** A page of the conversation that's open, e.g. Context; clicking the conversation's tab leaves it. */
   subpage: {label: string; icon: ReactNode; close: () => void} | null;
@@ -70,7 +79,8 @@ export function TabStrip({
   /** The project's folder names, in order; a terminal can start in any of them. */
   folders: string[];
   onSelect: (id: string | null) => void;
-  onNewTerminal: (folderIndex: number) => void;
+  /** Absent when the host can't run terminals; the new-tab menu is hidden then. */
+  onNewTerminal?: (folderIndex: number) => void;
   onRename: (id: string, title: string) => void;
   onClose: (id: string) => void;
 }) {
@@ -83,20 +93,41 @@ export function TabStrip({
       role="tablist"
       className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
     >
-      <button
-        type="button"
-        role="tab"
-        aria-selected={conversationActive}
-        title={threadTitle}
-        className={cn(TAB, conversationActive && ACTIVE)}
-        onClick={() => {
-          subpage?.close();
-          onSelect(null);
-        }}
-      >
-        <BotIcon size={14} className="shrink-0" />
-        <span className="truncate">{threadTitle}</span>
-      </button>
+      <ContextMenu.Root disabled={!threadId}>
+        <ContextMenu.Trigger
+          render={
+            <button
+              type="button"
+              role="tab"
+              aria-selected={conversationActive}
+              title={threadTitle}
+              className={cn(TAB, conversationActive && ACTIVE)}
+              onClick={() => {
+                subpage?.close();
+                onSelect(null);
+              }}
+            />
+          }
+        >
+          <BotIcon size={14} className="shrink-0" />
+          <span className="truncate">{threadTitle}</span>
+        </ContextMenu.Trigger>
+        <Menu.Portal>
+          <Menu.Positioner className="isolate z-50 outline-none">
+            <Menu.Popup className={cn('z-50 min-w-40', menuPopupClass)}>
+              <Menu.Item
+                className={menuItemClass}
+                onClick={() =>
+                  threadId && void navigator.clipboard.writeText(threadId)
+                }
+              >
+                <CopyIcon size={14} />
+                Copy thread ID
+              </Menu.Item>
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </ContextMenu.Root>
       {subpage && (
         <>
           <ChevronRightIcon
@@ -192,37 +223,43 @@ export function TabStrip({
           onClose={onClose}
         />
       )}
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <button
-              type="button"
-              title="New tab"
-              aria-label="New tab"
-              className={cn(TAB, 'ml-1 px-1.5')}
-            />
-          }
-        >
-          <PlusIcon size={14} />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" sideOffset={4} className="min-w-48">
-          {/* One entry per kind of tab; a browser would be listed here too. */}
-          {folders.length <= 1 ? (
-            <DropdownMenuItem onClick={() => onNewTerminal(0)}>
-              <TerminalIcon size={14} />
-              Terminal
-            </DropdownMenuItem>
-          ) : (
-            folders.map((name, i) => (
-              // Folders are addressed by position, and names can repeat.
-              <DropdownMenuItem key={i} onClick={() => onNewTerminal(i)}>
+      {onNewTerminal && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <button
+                type="button"
+                title="New tab"
+                aria-label="New tab"
+                className={cn(TAB, 'ml-1 px-1.5')}
+              />
+            }
+          >
+            <PlusIcon size={14} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="start"
+            sideOffset={4}
+            className="min-w-48"
+          >
+            {/* One entry per kind of tab; a browser would be listed here too. */}
+            {folders.length <= 1 ? (
+              <DropdownMenuItem onClick={() => onNewTerminal(0)}>
                 <TerminalIcon size={14} />
-                Terminal in {name}
+                Terminal
               </DropdownMenuItem>
-            ))
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+            ) : (
+              folders.map((name, i) => (
+                // Folders are addressed by position, and names can repeat.
+                <DropdownMenuItem key={i} onClick={() => onNewTerminal(i)}>
+                  <TerminalIcon size={14} />
+                  Terminal in {name}
+                </DropdownMenuItem>
+              ))
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </div>
   );
 }

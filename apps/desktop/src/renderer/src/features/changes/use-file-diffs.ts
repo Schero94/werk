@@ -1,6 +1,7 @@
-import type {FileDiff} from '@shared/types';
+import type {FileDiff} from '@rokura/protocol/host-api/types';
 import {useEffect, useState} from 'react';
 
+import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import type {FileChange} from './file-changes';
@@ -52,7 +53,7 @@ export function useFileDiffs(
     let live = true;
 
     for (const path of paths.split('\n')) {
-      window.rokura
+      host
         .getFileDiff(threadId, path)
         .then((d): LoadedDiff => d)
         .catch((err): LoadedDiff => ({error: ipcErrorMessage(err)}))

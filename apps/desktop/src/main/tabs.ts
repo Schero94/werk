@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
+import type {Place} from '@rokura/host';
 import type {
   PlaceTabs,
   TerminalTab,
@@ -7,12 +8,6 @@ import type {
 } from '@rokura/protocol/host-api/types';
 
 import type {Terminals} from './terminals';
-
-/** A checkout: a project's main one (`worktreeId` null) or one of its worktrees. */
-export interface Place {
-  projectId: string;
-  worktreeId: string | null;
-}
 
 interface Folder {
   name: string;

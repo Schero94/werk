@@ -1,6 +1,11 @@
 import {isSteered} from '@rokura/protocol';
-import type {ContextMessage, ThreadContext} from '@shared/types';
+import type {
+  ContextMessage,
+  ThreadContext,
+} from '@rokura/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+
+import {host} from '@/lib/host';
 
 import {typedText} from './context-model';
 
@@ -47,7 +52,7 @@ export function useThreadContext(threadId: string | null) {
     setError(null);
     if (!threadId) return;
     let live = true;
-    window.rokura.getThreadContext(threadId).then(
+    host.getThreadContext(threadId).then(
       c => {
         if (!live) return;
         setContext(c);

@@ -1,0 +1,471 @@
+import {
+  agentTools,
+  appTools,
+  askUserTools,
+  type Catalog,
+  memoryTools,
+  mergeProviders,
+  type SettingsHost,
+  skillsForSession,
+  snapshotCatalog,
+} from '@rokura/core';
+import {
+  type McpProject,
+  McpRegistry,
+  McpService,
+  mcpAppTool,
+} from '@rokura/mcp';
+import type {McpRequest, MemoryStore} from '@rokura/protocol';
+import type {
+  ModelPricing,
+  SessionInfo,
+  Workspace,
+} from '@rokura/protocol/host-api/types';
+
+import {canvasTools} from './canvas';
+import {Dreamer} from './dreaming';
+import type {HostEnv} from './env';
+import type {HostEvents} from './events';
+import {invalidateSessions} from './handlers/mcp-handlers';
+import {applySettings} from './handlers/settings-handlers';
+import {
+  longTermForObserver,
+  memoryOn,
+  projectMemoryScopes,
+} from './long-term-memory';
+import {MemoryWatch} from './memory-watch';
+import {MessageQueue, type OutgoingMessage} from './message-queue';
+import {previewTools} from './preview';
+import {ProjectError, resolveRuntime, resolveSubagentModel} from './runtime';
+import {sandboxMounts} from './sources';
+import {JsonMemoryStore} from './stores/memory-store';
+import type {SettingsStore} from './stores/settings-store';
+import type {WorkspaceStore} from './stores/workspace-store';
+import {ThreadRegistry} from './thread-registry';
+import {localThreadRepos} from './thread-repos';
+import {ThreadSnapshots} from './thread-snapshots';
+import type {LiveRepo} from './turn-history';
+
+/** A checkout: a project's main one (`worktreeId` null) or one of its worktrees. */
+export interface Place {
+  projectId: string;
+  worktreeId: string | null;
+}
+
+/**
+ * What lives beside a checkout only on the computer running the host (terminal tabs and their shells on desktop). The
+ * host tells it when a checkout goes away; a headless host has none.
+ */
+export interface LocalPlaces {
+  closePlace(place: Place): void;
+  closeProject(projectId: string): void;
+}
+
+/** Everything host handlers work with: the stores, live threads, and the views pushed to clients. */
+export class AppContext {
+  /** The bundled catalog until models.dev has been fetched or read from cache. */
+  catalog: Catalog = snapshotCatalog();
+  readonly threads: ThreadRegistry;
+  /** Messages sent while a thread's agent was working. */
+  readonly queue: MessageQueue;
+  /** One for the app, so a global server runs once for every project. */
+  readonly mcp: McpService;
+  /** Local-only things kept per checkout, e.g. desktop's terminal tabs; set by the app that runs the host. */
+  places: LocalPlaces | undefined;
+  /** Each thread's files, saved to a git ref after its turns, and each turn's changes. */
+  readonly snapshots: ThreadSnapshots;
+  /** Long-term memory: facts every thread of every project can use, kept by the host. */
+  readonly memory: MemoryStore;
+  /** Tidies long-term memory once a day, as proposals the user approves. */
+  readonly dreamer: Dreamer;
+  /** The single gate for background memory writes, and the triggers that feed it. */
+  readonly memoryWatch: MemoryWatch;
+  /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */
+  readonly settingsHost: SettingsHost = {
+    view: () => this.settings.toPublic(this.catalog),
+    modelFor: threadId =>
+      this.settings.modelFor(
+        threadId ? this.store.thread(threadId)?.modelId : undefined,
+      )?.id ?? null,
+    catalog: () => this.catalog,
+    handle: req => applySettings(this, req),
+  };
+
+  constructor(
+    readonly settings: SettingsStore,
+    readonly store: WorkspaceStore,
+    /** Where the host runs: its data folder, secrets, and the desktop when there is one. */
+    readonly env: HostEnv,
+    /** Pushes to every connected client: the window, and later remote ones. */
+    readonly events: HostEvents,
+  ) {
+    const push = events.push.bind(events);
+    this.mcp = new McpService({
+      secrets: settings.mcpSecrets,
+      auth: settings.mcpAuth,
+      openUrl: url => {
+        if (env.desktop) void env.desktop.openExternal(url);
+        else console.log(`Open this link to sign in: ${url}`);
+      },
+      autoStart: true,
+      findIcons: true,
+      registry: new McpRegistry(),
+      onChange: () => push('mcpChanged', null),
+    });
+
+    this.memory = new JsonMemoryStore(env, () => settings.secretValues());
+    this.memory.watch(() => push('memoryChanged', null));
+    this.dreamer = new Dreamer({
+      env,
+      memory: this.memory,
+      scopes: () => [
+        {kind: 'user'},
+        ...store.projects.flatMap(p => {
+          if (!memoryOn(store, p.id)) return [];
+          const s = projectMemoryScopes(store, p.id);
+
+          return [s.project, ...s.alsoRead];
+        }),
+      ],
+      model: () => {
+        for (const p of store.projects) {
+          try {
+            const m = this.runtime(p.id, null).memoryModel;
+            if (m) return m;
+          } catch {
+            // No model for this project yet; try the next.
+          }
+        }
+
+        return undefined;
+      },
+    });
+
+    this.dreamer.start();
+
+    this.memoryWatch = new MemoryWatch({
+      dataDir: env.dataDir,
+      memory: this.memory,
+      mode: () => settings.memoryWatch,
+      memoryOn: projectId => memoryOn(store, projectId),
+      scopes: projectId => projectMemoryScopes(store, projectId),
+      rules: () => settings.rules,
+      secrets: () => settings.secretValues(),
+      projectOf: threadId => store.thread(threadId)?.projectId,
+      model: (projectId, threadId) => {
+        try {
+          return this.runtime(projectId, threadId).memoryModel;
+        } catch {
+          return undefined;
+        }
+      },
+    });
+
+    this.snapshots = new ThreadSnapshots(store, settings, threadId =>
+      this.threadRepos(threadId),
+    );
+
+    this.threads = new ThreadRegistry({
+      settings,
+      store,
+      runtime: (projectId, threadId) => this.runtime(projectId, threadId),
+      longTerm: {
+        render: async projectId =>
+          !memoryOn(store, projectId)
+            ? ''
+            : longTermForObserver(
+                this.memory,
+                projectMemoryScopes(store, projectId),
+              ),
+        durable: (projectId, threadId, candidates) =>
+          this.memoryWatch.observed(projectId, threadId, candidates),
+      },
+      extraTools: async (projectId, threadId) => {
+        const project = this.mcpProject(projectId) ?? {id: projectId, dirs: []};
+        const onChanged = (req: McpRequest) =>
+          invalidateSessions(this, req, project);
+
+        const [skills, mcp, memory] = await Promise.all([
+          skillsForSession(project.dirs),
+          this.mcp.forSession(project),
+          memoryOn(store, projectId)
+            ? memoryTools({
+                store: this.memory,
+                threadId,
+                askFirst: () => settings.memoryAskFirst,
+                ...projectMemoryScopes(store, projectId),
+              })
+            : undefined,
+        ]);
+
+        // Subagents run on the model picked for them, else the thread's, and save their progress with the thread
+        // so they can be resumed.
+        const runtime = this.runtime(projectId, threadId);
+        const {model, modelName, providerOptions, modelHarness} =
+          resolveSubagentModel(settings) ?? runtime;
+
+        return mergeProviders(
+          agentTools({
+            model,
+            modelName,
+            providerOptions,
+            modelHarness,
+            sandbox: runtime.sandbox,
+            store: store.agentStore(threadId),
+            parentId: threadId,
+          }),
+          skills,
+          mcp,
+          askUserTools(),
+          canvasTools({threadDir: store.attachmentsDir(threadId)}),
+          previewTools({
+            threadId,
+            threadDir: store.attachmentsDir(threadId),
+            mounts: runtime.sandbox.mounts,
+          }),
+          appTools({
+            mcp: mcpAppTool({service: this.mcp, project, onChanged}),
+            settings: {host: this.settingsHost, threadId},
+          }),
+          ...(memory ? [memory] : []),
+        );
+      },
+      onEvent: event => {
+        push('event', event);
+        this.queue.onEvent(event);
+      },
+      onThreadEvent: (threadId, event) =>
+        this.memoryWatch.onEvent(threadId, event),
+      onTurnFinished: threadId => {
+        void this.snapshots.request(threadId);
+        // Unread unless the user is looking at it right now; the renderer chimes when a thread turns unread.
+        if (!this.isWatching(threadId))
+          store.updateThread(threadId, {unread: true});
+      },
+      onStatusChanged: () => this.broadcastWorkspace(),
+      onThreadChanged: threadId => {
+        if (store.activeThreadId === threadId) this.broadcastSession();
+      },
+      onTurnWithdrawn: (threadId, empty) => {
+        if (!empty) return;
+        // A thread whose only message was taken back was never really started: go back to a blank one. After the
+        // session has finished winding down the turn.
+        setImmediate(() => {
+          const meta = store.thread(threadId);
+          if (!meta || this.threads.running(threadId)) return;
+          const wasActive = store.activeThreadId === threadId;
+          this.threads.discard(threadId);
+          this.queue.clear(threadId);
+          store.deleteThread(threadId);
+          if (wasActive)
+            this.activate(meta.projectId, null, meta.worktreeId ?? null);
+          else this.broadcastWorkspace();
+        });
+      },
+    });
+
+    this.queue = new MessageQueue({
+      running: threadId => this.threads.running(threadId),
+      start: (threadId, message) => this.startTurn(threadId, message),
+      steer: (threadId, {text, attachments}) =>
+        this.threads.session(threadId).steer(text, attachments),
+      cancel: threadId => this.threads.session(threadId).cancel(),
+      onChanged: (threadId, queued) => push('queueChanged', {threadId, queued}),
+    });
+  }
+
+  /** The repositories a thread works in, wherever it runs. */
+  threadRepos(threadId: string): Promise<LiveRepo[]> {
+    return localThreadRepos(this.store, threadId);
+  }
+
+  /** Starts a turn in the thread with a message whose attachments are already saved with it. */
+  startTurn(
+    threadId: string,
+    {text, attachments, intent}: OutgoingMessage,
+  ): void {
+    const session = this.threads.session(threadId);
+    if (session.running) throw new Error('The agent is still working.');
+
+    // Picking an archived thread back up brings it back.
+    if (this.store.thread(threadId)?.archivedAt) {
+      this.store.updateThread(threadId, {archivedAt: undefined});
+      this.broadcastWorkspace();
+    }
+
+    session
+      .handle({
+        type: 'session.message',
+        text,
+        attachments,
+        ...(intent ? {intent} : {}),
+      })
+      // Turns can run for minutes, so callers don't wait for them; progress arrives as events.
+      .catch((err: Error) => console.error('Session error:', err));
+  }
+
+  runtime(projectId: string, threadId: string | null) {
+    return resolveRuntime(
+      this.settings,
+      this.store,
+      this.catalog,
+      this.env.sandboxes,
+      projectId,
+      threadId,
+    );
+  }
+
+  /** The project's folders, where its `.rokura/mcp.json` files and skills folders live. */
+  mcpProject(projectId: string): McpProject | undefined {
+    const project = this.store.project(projectId);
+
+    return (
+      project && {
+        id: project.id,
+        dirs: sandboxMounts(project.sources).map(m => m.path),
+      }
+    );
+  }
+
+  /** Picks up what another running copy of the app saved, e.g. a stable build beside the dev server. */
+  syncFromDisk(): void {
+    this.store.refresh();
+    if (this.settings.refresh()) this.threads.invalidateAll();
+  }
+
+  workspace(): Workspace {
+    const {store} = this;
+
+    return {
+      projects: store.projects.map(p => store.toPublicProject(p)),
+      threads: store.threads
+        .map(t => ({
+          ...t,
+          worktreeId: t.worktreeId ?? null,
+          status: this.threads.status(t.id),
+          archivedAt: t.archivedAt ?? null,
+          unread: t.unread ?? false,
+        }))
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+      activeProjectId: store.activeProjectId,
+      activeThreadId: store.activeThreadId,
+      activeWorktreeId: store.draftWorktreeId,
+    };
+  }
+
+  sessionInfo(): SessionInfo {
+    const {settings, store} = this;
+    const projectId = store.activeProjectId;
+    const threadId = store.activeThreadId;
+    const info: SessionInfo = {
+      projectId,
+      threadId,
+      modelLabel: null,
+      modelId: threadId
+        ? (settings.modelFor(store.thread(threadId)?.modelId)?.id ?? null)
+        : (settings.modelFor(null)?.id ?? null),
+      contextWindow: null,
+      threadContextLimit: null,
+      pricing: this.pricing(threadId),
+      sandbox: null,
+      error: null,
+      errorSource: null,
+      events: threadId ? this.threads.events(threadId) : [],
+      queued: threadId ? this.queue.list(threadId) : [],
+    };
+
+    if (!projectId) return info;
+
+    try {
+      const {label, contextWindow, threadContextLimit, sandbox} = this.runtime(
+        projectId,
+        threadId,
+      );
+
+      return {
+        ...info,
+        modelLabel: label,
+        contextWindow,
+        threadContextLimit,
+        sandbox: sandbox.description,
+      };
+    } catch (err) {
+      return {
+        ...info,
+        error: (err as Error).message,
+        errorSource: err instanceof ProjectError ? 'project' : 'settings',
+      };
+    }
+  }
+
+  /** The prices of the model a thread runs on, or of the default model when there's no thread yet. */
+  pricing(threadId: string | null): ModelPricing | null {
+    const model = this.settings.modelFor(
+      threadId ? this.store.thread(threadId)?.modelId : null,
+    );
+
+    const cost =
+      model &&
+      this.catalog[model.providerId]?.models.find(m => m.id === model.modelId)
+        ?.cost;
+
+    return model && cost ? {modelName: model.name, ...cost} : null;
+  }
+
+  /**
+   * The prices of a model by its id, e.g. "anthropic/claude-haiku-4-5": one the user added, or else straight from the
+   * catalog, as the provider's small models that observational memory can run on needn't be added.
+   */
+  modelPricing(id: string): ModelPricing | null {
+    const added = this.settings.model(id);
+    const slash = id.indexOf('/');
+    const providerId = added?.providerId ?? id.slice(0, slash);
+    const modelId = added?.modelId ?? id.slice(slash + 1);
+    const listed = this.catalog[providerId]?.models.find(m => m.id === modelId);
+
+    return listed?.cost
+      ? {modelName: added?.name ?? listed.name, ...listed.cost}
+      : null;
+  }
+
+  broadcastWorkspace(): void {
+    this.events.push('workspaceChanged', this.workspace());
+  }
+
+  broadcastSession(): void {
+    this.events.push('sessionChanged', this.sessionInfo());
+  }
+
+  broadcastSettings(): void {
+    this.events.push('settingsChanged', this.settings.toPublic(this.catalog));
+  }
+
+  /** Opens a project, and a thread in it or a blank one, which will work in `worktreeId` (default: Local). */
+  activate(
+    projectId: string | null,
+    threadId: string | null,
+    worktreeId: string | null = null,
+  ): void {
+    this.store.setActive(projectId, threadId, worktreeId);
+    if (threadId && this.store.thread(threadId)?.unread)
+      this.store.updateThread(threadId, {unread: false});
+    this.broadcastWorkspace();
+    this.broadcastSession();
+  }
+
+  /** Whether the thread is open in the focused window, so the user sees its turn finish. */
+  isWatching(threadId: string): boolean {
+    return (
+      this.store.activeThreadId === threadId &&
+      (this.env.desktop?.isFocused() ?? false)
+    );
+  }
+
+  /** The window came to the front: the open thread's finished turn is now seen. */
+  windowFocused(): void {
+    const threadId = this.store.activeThreadId;
+    if (!threadId || !this.store.thread(threadId)?.unread) return;
+    this.store.updateThread(threadId, {unread: false});
+    this.broadcastWorkspace();
+  }
+}

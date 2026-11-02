@@ -1,5 +1,7 @@
-import type {ConflictState} from '@shared/types';
+import type {ConflictState} from '@rokura/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState} from 'react';
+
+import {host} from '@/lib/host';
 
 interface Place {
   projectId: string;
@@ -52,7 +54,7 @@ export function useConflicts(
       return;
     }
 
-    const next = await window.rokura.getConflicts(p).catch(() => null);
+    const next = await host.getConflicts(p).catch(() => null);
     // Only the newest read lands, or an old answer overwrites a new one.
     if (id === latest.current) setState(next);
   }, []);

@@ -1,7 +1,12 @@
-import type {SharedChoice} from '@shared/inputs';
-import type {AgentStaging, GitState, SharedFile} from '@shared/types';
+import type {SharedChoice} from '@rokura/protocol/host-api/inputs';
+import type {
+  AgentStaging,
+  GitState,
+  SharedFile,
+} from '@rokura/protocol/host-api/types';
 import {useCallback, useEffect, useState} from 'react';
 
+import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import type {FileChange} from './file-changes';
@@ -71,7 +76,7 @@ export function useGitState(
     if (!threadId || !paths) return setState(null);
     let live = true;
     const refresh = () =>
-      window.rokura
+      host
         .getGitState(threadId, paths.split('\n'))
         .then(s => live && setState(s))
         .catch(() => live && setState(null));
@@ -95,7 +100,7 @@ export function useGitState(
 
       try {
         setState(
-          await window.rokura.commitChanges(
+          await host.commitChanges(
             threadId,
             paths.split('\n'),
             message,
@@ -121,7 +126,7 @@ export function useGitState(
     if (!threadId || !paths) return [];
 
     try {
-      return await window.rokura.getSharedChanges(threadId, paths.split('\n'));
+      return await host.getSharedChanges(threadId, paths.split('\n'));
     } catch {
       return [];
     }
@@ -134,7 +139,7 @@ export function useGitState(
       setError(null);
 
       try {
-        return await window.rokura.stageForAgent(
+        return await host.stageForAgent(
           threadId,
           paths.split('\n'),
           shared,
@@ -158,10 +163,7 @@ export function useGitState(
 
     try {
       setState(
-        await window.rokura.pushChanges(
-          threadId,
-          paths ? paths.split('\n') : [],
-        ),
+        await host.pushChanges(threadId, paths ? paths.split('\n') : []),
       );
     } catch (err) {
       setError(ipcErrorMessage(err));

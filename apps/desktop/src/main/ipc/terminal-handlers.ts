@@ -1,7 +1,12 @@
-import type {AppContext} from '../app-context';
-import {sandboxMounts} from '../sources';
-import type {Place} from '../tabs';
-import type {Handlers} from './register';
+import {
+  type AppContext,
+  type Handlers,
+  type Place,
+  sandboxMounts,
+} from '@rokura/host';
+
+import type {Tabs} from '../tabs';
+import type {Terminals} from '../terminals';
 
 type TabHandlers = Pick<
   Handlers,
@@ -16,8 +21,12 @@ type TabHandlers = Pick<
   | 'terminalClear'
 >;
 
-/** The tabs beside threads, and the shells of their terminal tabs. */
-export function terminalHandlers(ctx: AppContext): TabHandlers {
+/** The tabs beside threads, and the shells of their terminal tabs: only on the computer running the host. */
+export function terminalHandlers(
+  ctx: AppContext,
+  tabs: Tabs,
+  terminals: Terminals,
+): TabHandlers {
   const {store} = ctx;
 
   /** The checkout's folders: the worktree's copies of git folders, if it is one. */
@@ -35,7 +44,7 @@ export function terminalHandlers(ctx: AppContext): TabHandlers {
 
   return {
     getTabs(place) {
-      return ctx.tabs.list(place);
+      return tabs.list(place);
     },
 
     openTerminalTab(place, index = 0) {
@@ -43,35 +52,35 @@ export function terminalHandlers(ctx: AppContext): TabHandlers {
       if (!folder)
         throw new Error("That folder isn't in this project anymore.");
 
-      return ctx.tabs.openTerminal(place, folder);
+      return tabs.openTerminal(place, folder);
     },
 
     restartTab(place, id) {
-      return ctx.tabs.restart(place, id);
+      return tabs.restart(place, id);
     },
 
     renameTab(place, id, title) {
-      ctx.tabs.rename(place, id, title);
+      tabs.rename(place, id, title);
     },
 
     closeTab(place, id) {
-      ctx.tabs.close(place, id);
+      tabs.close(place, id);
     },
 
     terminalSnapshot(id) {
-      return ctx.terminals.snapshot(id);
+      return terminals.snapshot(id);
     },
 
     terminalWrite(id, data) {
-      ctx.terminals.write(id, data);
+      terminals.write(id, data);
     },
 
     terminalResize(id, cols, rows) {
-      ctx.terminals.resize(id, cols, rows);
+      terminals.resize(id, cols, rows);
     },
 
     terminalClear(id) {
-      ctx.terminals.clear(id);
+      terminals.clear(id);
     },
   };
 }

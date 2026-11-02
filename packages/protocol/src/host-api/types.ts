@@ -209,8 +209,8 @@ export interface ConflictFile {
 
 /** A checkout (main or worktree folder) that has conflicts, or a merge or rebase waiting to be finished. */
 export interface ConflictCheckout {
-  /** The checkout's folder; what a resolution addresses it by. */
-  path: string;
+  /** What a resolution addresses the checkout by; opaque, so no host path reaches the client. */
+  id: string;
   /** The repository's folder name, to tell checkouts apart in a multi-folder project. */
   name: string;
   /** What is in progress; null when files conflict with nothing to finish, e.g. after a stash was put back. */
@@ -433,6 +433,15 @@ export interface UsageReport {
   pricing: Record<string, ModelPricing | null>;
   /** Prices of the other models entries ran on, by model id (see `UsageEntry.model`). */
   modelPricing: Record<string, ModelPricing | null>;
+}
+
+/**
+ * What a client missed of a thread's events. `resumed` false means the host couldn't pick up exactly at the asked seq
+ * (it was merged away when the thread was saved), so `events` is the whole log and replaces what the client holds.
+ */
+export interface ThreadEventsSince {
+  resumed: boolean;
+  events: CoreEvent[];
 }
 
 /** The agent context for the active project and thread. */

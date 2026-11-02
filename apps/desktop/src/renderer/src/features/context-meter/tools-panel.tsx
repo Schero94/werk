@@ -1,5 +1,5 @@
 import {CALL_TOOL, FIND_TOOLS} from '@rokura/protocol';
-import type {ThreadContext} from '@shared/types';
+import type {ThreadContext} from '@rokura/protocol/host-api/types';
 import {useMemo} from 'react';
 
 import {McpLogo} from '@/features/mcp';

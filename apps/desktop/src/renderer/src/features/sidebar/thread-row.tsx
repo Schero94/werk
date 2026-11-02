@@ -1,9 +1,10 @@
-import type {ThreadSummary} from '@shared/types';
+import type {ThreadSummary} from '@rokura/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
 import {useState} from 'react';
 
 import {PencilIcon, SpinnerIcon} from '@/components/icons';
 import {Input} from '@/components/ui/input';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {
@@ -37,7 +38,7 @@ export function ThreadRow({
   const commit = () => {
     setEditing(false);
     if (title.trim() && title !== thread.title)
-      void window.rokura.renameThread(thread.id, title);
+      void host.renameThread(thread.id, title);
     else setTitle(thread.title);
   };
 
@@ -71,7 +72,7 @@ export function ThreadRow({
               className={depth ? 'pl-[30px]' : 'pl-[11px]'}
               onClick={() => {
                 onOpen?.();
-                void window.rokura.openThread(thread.id);
+                void host.openThread(thread.id);
               }}
               onDoubleClick={startEditing}
               title={thread.title}
@@ -94,9 +95,7 @@ export function ThreadRow({
                 <PencilIcon size={12} />
               </SidebarAction>
               <SidebarAction
-                onClick={() =>
-                  void window.rokura.archiveThreads([thread.id], true)
-                }
+                onClick={() => void host.archiveThreads([thread.id], true)}
                 title="Archive"
                 aria-label="Archive thread"
               >

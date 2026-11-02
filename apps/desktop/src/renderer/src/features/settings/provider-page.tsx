@@ -3,7 +3,7 @@ import type {
   CatalogModelSummary,
   CredentialSummary,
   ModelSummary,
-} from '@shared/types';
+} from '@rokura/protocol/host-api/types';
 import {InfoIcon, SearchIcon} from 'lucide-react';
 import {type FormEvent, useEffect, useState} from 'react';
 
@@ -21,6 +21,7 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {host} from '@/lib/host';
 import {formatTokens} from '@/lib/model-format';
 
 import {AddModelDialog} from './add-model-dialog';
@@ -50,7 +51,7 @@ export function ProviderPage({
   const [adding, setAdding] = useState(false);
 
   useEffect(() => {
-    void window.rokura
+    void host
       .getCatalog()
       .then(all =>
         setCatalog(all.find(p => p.id === c.providerId)?.models ?? []),

@@ -4,12 +4,13 @@ import type {
   QueuedMessage,
   SessionInfo,
   Workspace,
-} from '@shared/types';
+} from '@rokura/protocol/host-api/types';
 import {useCallback, useEffect, useReducer, useRef, useState} from 'react';
 
 import {type PendingAttachment, toAttachmentInputs} from '@/features/composer';
 import {type Answer, emptyTranscript, reduce} from '@/features/transcript';
 import {playChime} from '@/lib/chime';
+import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 /** A message the user sent and then stopped before the agent did anything, to put back in the composer. */
@@ -56,6 +57,10 @@ export function useAppState(callbacks: Callbacks) {
     // Streamed events are applied once per frame rather than one at a time: a reply arrives token by token.
     let pending: CoreEvent[] = [];
     let frame = 0;
+    // The open thread's last applied event. A push past the next one means some were missed (the renderer reloaded
+    // mid-turn, or a getSession raced the stream): the gap is fetched from the host before anything newer is applied.
+    let lastSeq = -1;
+    let catchingUp: CoreEvent[] | null = null;
 
     const flush = () => {
       frame = 0;
@@ -77,6 +82,8 @@ export function useAppState(callbacks: Callbacks) {
       setSession(info);
       setQueued(info.queued);
       dispatch({type: 'load', events: info.events});
+      lastSeq = info.events.at(-1)?.seq ?? -1;
+      catchingUp = null;
       turns.current = info.events.filter(e => e.type === 'turn.started').length;
       latest.current.onSessionShown(info, !first && navigated);
 
@@ -86,19 +93,63 @@ export function useAppState(callbacks: Callbacks) {
       }
     };
 
-    void window.rokura.getSettings().then(s => {
+    void host.getSettings().then(s => {
       setSettings(s);
       latest.current.onSettingsLoaded(s);
     });
 
-    void window.rokura.getWorkspace().then(w => {
+    void host.getWorkspace().then(w => {
       lastWorkspace.current ??= w;
       setWorkspace(lastWorkspace.current);
     });
 
-    void window.rokura.getSession().then(info => showSession(info, false));
-    const offEvent = window.rokura.onEvent(event => {
+    void host.getSession().then(info => showSession(info, false));
+
+    const catchUp = (threadId: string) => {
+      void host
+        .threadEventsSince(threadId, lastSeq)
+        .catch(() => ({resumed: true, events: [] as CoreEvent[]}))
+        .then(({resumed, events}) => {
+          if (openThread.current !== threadId || !catchingUp) return;
+          const buffered = catchingUp;
+          catchingUp = null;
+
+          if (!resumed) {
+            // The host couldn't pick up where this left off: start again from its whole log.
+            cancelAnimationFrame(frame);
+            frame = 0;
+            pending = [];
+            dispatch({type: 'load', events});
+            lastSeq = events.at(-1)?.seq ?? -1;
+          } else for (const e of events) apply(e);
+
+          for (const e of buffered) apply(e);
+        });
+    };
+
+    const offEvent = host.onEvent(event => {
       if (event.sessionId !== openThread.current) return;
+
+      if (catchingUp) {
+        catchingUp.push(event);
+
+        return;
+      }
+
+      if (event.seq > lastSeq + 1 && lastSeq >= 0) {
+        catchingUp = [event];
+        catchUp(event.sessionId);
+
+        return;
+      }
+
+      apply(event);
+    });
+
+    function apply(event: CoreEvent) {
+      // Already applied: in the loaded events, or both pushed and fetched while catching up.
+      if (event.seq <= lastSeq) return;
+      lastSeq = event.seq;
       pending.push(event);
       // Turn boundaries apply at once, so status changes aren't a frame late; deltas wait for the frame.
       if (event.type === 'turn.started' || event.type === 'turn.finished') {
@@ -124,9 +175,9 @@ export function useAppState(callbacks: Callbacks) {
         if (turns.current === 0) restoreOnShow.current = message;
         else setRestored(message);
       }
-    });
+    }
 
-    const offSession = window.rokura.onSessionChanged(info =>
+    const offSession = host.onSessionChanged(info =>
       showSession(
         info,
         info.threadId !== openThread.current ||
@@ -134,11 +185,11 @@ export function useAppState(callbacks: Callbacks) {
       ),
     );
 
-    const offQueue = window.rokura.onQueueChanged(({threadId, queued}) => {
+    const offQueue = host.onQueueChanged(({threadId, queued}) => {
       if (threadId === openThread.current) setQueued(queued);
     });
 
-    const offWorkspace = window.rokura.onWorkspaceChanged(next => {
+    const offWorkspace = host.onWorkspaceChanged(next => {
       // Main marks a finished turn unread only when the user wasn't watching it; that's when to chime.
       const before = new Map(
         lastWorkspace.current?.threads.map(t => [t.id, t]),
@@ -161,7 +212,7 @@ export function useAppState(callbacks: Callbacks) {
       setWorkspace(next);
     });
 
-    const offSettings = window.rokura.onSettingsChanged(setSettings);
+    const offSettings = host.onSettingsChanged(setSettings);
 
     return () => {
       cancelAnimationFrame(frame);
@@ -196,7 +247,7 @@ export function useAppState(callbacks: Callbacks) {
       try {
         const inputs = await toAttachmentInputs(attachments);
         if (attempt.stopped) return giveBack();
-        const started = await window.rokura.sendMessage({
+        const started = await host.sendMessage({
           text,
           attachments: inputs,
           ...(intent ? {intent} : {}),
@@ -228,7 +279,7 @@ export function useAppState(callbacks: Callbacks) {
   const queue = useCallback(
     async (text: string, attachments: PendingAttachment[]) => {
       try {
-        await window.rokura.queueMessage({
+        await host.queueMessage({
           text,
           attachments: await toAttachmentInputs(attachments),
         });
@@ -246,7 +297,7 @@ export function useAppState(callbacks: Callbacks) {
       if (!threadId) return;
 
       try {
-        await window.rokura.queuedMessage(threadId, id, action);
+        await host.queuedMessage(threadId, id, action);
       } catch (err) {
         dispatch({type: 'error', text: ipcErrorMessage(err)});
       }
@@ -256,7 +307,7 @@ export function useAppState(callbacks: Callbacks) {
 
   const answer = useCallback<Answer>(
     async (requestId, approved, note, revised, remember) => {
-      await window.rokura.send({
+      await host.send({
         type: 'approval.respond',
         requestId,
         decision: approved ? 'approve' : 'reject',
@@ -270,7 +321,7 @@ export function useAppState(callbacks: Callbacks) {
 
   const stop = useCallback(() => {
     if (attemptRef.current) attemptRef.current.stopped = true;
-    void window.rokura.send({type: 'session.cancel'});
+    void host.send({type: 'session.cancel'});
   }, []);
 
   /** Branches the open thread after its first `turns` turns; main opens the new thread. */
@@ -279,7 +330,7 @@ export function useAppState(callbacks: Callbacks) {
     if (!threadId) return;
 
     try {
-      await window.rokura.forkThread(threadId, turns);
+      await host.forkThread(threadId, turns);
     } catch (err) {
       dispatch({type: 'error', text: ipcErrorMessage(err)});
     }

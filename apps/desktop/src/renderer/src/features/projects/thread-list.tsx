@@ -1,4 +1,4 @@
-import type {ThreadSummary} from '@shared/types';
+import type {ThreadSummary} from '@rokura/protocol/host-api/types';
 import {ArchiveIcon, ArchiveRestoreIcon, MessageSquareIcon} from 'lucide-react';
 import {useState} from 'react';
 
@@ -22,6 +22,7 @@ import {
 } from '@/components/settings-group';
 import {Button} from '@/components/ui/button';
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 
 const PAGE_SIZE = 10;
@@ -160,7 +161,7 @@ function ThreadItem({
           aria-label={thread.archivedAt ? 'Unarchive thread' : 'Archive thread'}
           onClick={e => {
             e.stopPropagation();
-            void window.rokura.archiveThreads([thread.id], !thread.archivedAt);
+            void host.archiveThreads([thread.id], !thread.archivedAt);
           }}
         >
           {thread.archivedAt ? (
@@ -178,7 +179,7 @@ function ThreadItem({
           onClick={e => {
             e.stopPropagation();
             if (confirm(`Delete "${thread.title}"? This can't be undone.`))
-              void window.rokura.deleteThread(thread.id);
+              void host.deleteThread(thread.id);
           }}
         >
           <TrashIcon size={13} />

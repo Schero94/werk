@@ -11,6 +11,8 @@
     "test": "node --import tsx --test test/**/*.test.ts"
   },
   "dependencies": {
+    "@rokura/core": "workspace:*",
+    "@rokura/mcp": "workspace:*",
     "@rokura/protocol": "workspace:*",
     "@rokura/sandbox": "workspace:*",
     "zod": "^4.6.5"

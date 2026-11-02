@@ -1,6 +1,7 @@
 import {PlugIcon} from 'lucide-react';
 import {createContext, useContext, useEffect, useState} from 'react';
 
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 /** Server logos by name, for the servers the current project can use. */
@@ -13,7 +14,7 @@ export function useMcpIcons(
   useEffect(() => {
     if (!projectId) return;
     const refresh = () =>
-      void window.rokura
+      void host
         .mcp({type: 'mcp.list', projectId})
         .then(view =>
           setIcons(
@@ -26,7 +27,7 @@ export function useMcpIcons(
 
     refresh();
 
-    return window.rokura.onMcpChanged(refresh);
+    return host.onMcpChanged(refresh);
   }, [projectId]);
 
   return icons;

@@ -21,6 +21,7 @@ import {
 import {SettingsCard} from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
+import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
@@ -185,7 +186,7 @@ function Applied({
           onSave={async ([entry]) => {
             if (!entry) return;
             const ref = {scope: server.scope, ...target};
-            await window.rokura.mcp({
+            await host.mcp({
               type: 'mcp.save',
               ...ref,
               name: entry.name,
@@ -193,7 +194,7 @@ function Applied({
             });
 
             if (entry.name !== server.name)
-              await window.rokura.mcp({
+              await host.mcp({
                 type: 'mcp.remove',
                 ...ref,
                 name: server.name,

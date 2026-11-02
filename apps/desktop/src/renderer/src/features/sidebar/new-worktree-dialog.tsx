@@ -1,5 +1,5 @@
-import type {CreateWorktreeInput} from '@shared/inputs';
-import type {BranchChoice} from '@shared/types';
+import type {CreateWorktreeInput} from '@rokura/protocol/host-api/inputs';
+import type {BranchChoice} from '@rokura/protocol/host-api/types';
 import {
   CircleAlertIcon,
   CloudIcon,
@@ -22,6 +22,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {Input} from '@/components/ui/input';
+import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
@@ -34,7 +35,7 @@ function useBranches(projectId: string, query: string): BranchChoice[] | null {
   useEffect(() => {
     let live = true;
     const timer = setTimeout(() => {
-      window.rokura
+      host
         .listBranches(projectId, query)
         .then(list => live && setBranches(list))
         .catch(() => live && setBranches([]));

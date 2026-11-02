@@ -1,5 +1,5 @@
 import type {StepUsage} from '@rokura/protocol';
-import type {ModelPricing} from '@shared/types';
+import type {ModelPricing} from '@rokura/protocol/host-api/types';
 
 function cacheParts(u: StepUsage) {
   return {

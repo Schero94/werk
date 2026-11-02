@@ -12,6 +12,8 @@ import {
 
 const api: Record<string, unknown> = {
   platform: process.platform,
+  // The desktop app's host runs in its own main process, on the user's machine.
+  capabilities: {local: true},
   pathForFile: (file: File) => webUtils.getPathForFile(file),
 };
 

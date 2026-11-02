@@ -4,6 +4,7 @@ import {AttachmentChip} from '@/components/attachment-chip';
 import {ArrowUpIcon, PaperclipIcon, StopIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {Textarea} from '@/components/ui/textarea';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import type {Attachments, PendingAttachment} from './use-attachments';
@@ -46,7 +47,7 @@ function PendingChip({
     let live = true;
     file
       .text()
-      .then(html => window.rokura.stagePendingPage(html))
+      .then(html => host.stagePendingPage(html))
       .then(url => live && setPage(url))
       .catch(() => {});
 

@@ -5,8 +5,8 @@ import {
   NetworkAccess,
   type PermissionRule,
 } from '@rokura/protocol';
-import type {SettingsUpdate} from '@shared/inputs';
-import type {AppSettings} from '@shared/types';
+import type {SettingsUpdate} from '@rokura/protocol/host-api/inputs';
+import type {AppSettings} from '@rokura/protocol/host-api/types';
 
 import {XIcon} from '@/components/icons';
 import {
@@ -21,11 +21,12 @@ import {
 import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
+import {host} from '@/lib/host';
 
 import {POLICIES} from './policies';
 
 const removeRule = (rule: PermissionRule) =>
-  window.rokura.settings({type: 'settings.removeRule', rule});
+  host.settings({type: 'settings.removeRule', rule});
 
 export type Save = (update: SettingsUpdate) => Promise<void>;
 

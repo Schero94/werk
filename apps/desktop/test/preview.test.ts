@@ -36,9 +36,8 @@ mock.module('electron', {
 
 // Loaded after the mock, so they get it.
 const load = async () => ({
-  ...(await import('../src/main/preview.ts')),
+  ...(await import('@rokura/host')),
   ...(await import('../src/main/preview-scheme.ts')),
-  ...(await import('../src/main/preview-files.ts')),
   ...(await import('../src/renderer/src/features/transcript/group-items.ts')),
   ...(await import('../src/renderer/src/features/transcript/transcript-reducer.ts')),
 });

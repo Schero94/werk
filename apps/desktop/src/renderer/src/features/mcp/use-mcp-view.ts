@@ -1,6 +1,7 @@
 import type {McpRequest, McpView} from '@rokura/protocol';
 import {useCallback, useEffect, useState} from 'react';
 
+import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 /** The MCP view for a project (or the global settings when null), kept current as servers change. */
@@ -9,7 +10,7 @@ export function useMcpView(projectId: string | null) {
   const [error, setError] = useState<string | null>(null);
 
   const send = useCallback(
-    async (req: McpRequest) => setView(await window.rokura.mcp(req)),
+    async (req: McpRequest) => setView(await host.mcp(req)),
     [],
   );
 
@@ -38,7 +39,7 @@ export function useMcpView(projectId: string | null) {
 
     refresh();
 
-    return window.rokura.onMcpChanged(refresh);
+    return host.onMcpChanged(refresh);
   }, [send, projectId]);
 
   return {view, error, send, run};

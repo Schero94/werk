@@ -1,4 +1,7 @@
-import type {CredentialSummary, ModelSummary} from '@shared/types';
+import type {
+  CredentialSummary,
+  ModelSummary,
+} from '@rokura/protocol/host-api/types';
 
 import {EffortIcon, KeyIcon} from '@/components/icons';
 import {SettingsSelect} from '@/components/settings-select';

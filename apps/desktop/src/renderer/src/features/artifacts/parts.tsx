@@ -1,5 +1,12 @@
-import {ARTIFACT_KIND_LABEL, type ArtifactKind} from '@shared/artifacts';
-import {DESKTOP_HEIGHT, DESKTOP_WIDTH, type PreviewPage} from '@shared/preview';
+import {
+  ARTIFACT_KIND_LABEL,
+  type ArtifactKind,
+} from '@rokura/protocol/host-api/artifacts';
+import {
+  DESKTOP_HEIGHT,
+  DESKTOP_WIDTH,
+  type PreviewPage,
+} from '@rokura/protocol/host-api/preview';
 import {cn} from 'cn';
 import {AppWindowIcon, FileTextIcon, PresentationIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';

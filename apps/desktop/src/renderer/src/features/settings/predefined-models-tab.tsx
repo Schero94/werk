@@ -1,5 +1,8 @@
-import type {AddModelInput} from '@shared/inputs';
-import type {CatalogProviderSummary, CredentialSummary} from '@shared/types';
+import type {AddModelInput} from '@rokura/protocol/host-api/inputs';
+import type {
+  CatalogProviderSummary,
+  CredentialSummary,
+} from '@rokura/protocol/host-api/types';
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
 import {Field, FieldLabel} from '@/components/field';
@@ -16,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {host} from '@/lib/host';
 import {formatTokens, reasoningSummary} from '@/lib/model-format';
 import {cn} from '@/lib/utils';
 
@@ -41,7 +45,7 @@ export function PredefinedTab({
   const [credentialId, setCredentialId] = useState(credentials[0]?.id ?? '');
 
   useEffect(() => {
-    void window.rokura.getCatalog().then(c => {
+    void host.getCatalog().then(c => {
       setCatalog(c);
       setProviderId(current => current || c[0]?.id || '');
     });

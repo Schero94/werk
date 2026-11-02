@@ -1,10 +1,11 @@
-import type {Project} from '@shared/types';
+import type {Project} from '@rokura/protocol/host-api/types';
 import {GitBranchIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {TerminalIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {SourceIcon, sourceDetail} from '@/features/projects';
+import {host} from '@/lib/host';
 
 /**
  * The quiet line under the composer: the folders the thread works in and the branch, on the left, and a button that
@@ -27,7 +28,7 @@ export function WorkspaceLine({
     if (worktreeId) return;
     let live = true;
     const load = () =>
-      window.rokura
+      host
         .getWorktreeStatus(project.id)
         .then(s => live && setCurrentBranch(s.git ? s.branch : null))
         .catch(() => live && setCurrentBranch(null));

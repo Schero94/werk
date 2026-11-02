@@ -1,4 +1,4 @@
-import type {AppSettings} from '@shared/types';
+import type {AppSettings} from '@rokura/protocol/host-api/types';
 
 import {Page, PageBody} from '@/components/page';
 import {SettingsHeader} from '@/components/settings-group';

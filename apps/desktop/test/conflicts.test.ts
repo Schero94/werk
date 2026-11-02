@@ -13,10 +13,12 @@ import {test} from 'node:test';
 
 import {
   abortConflicts,
+  checkoutId,
   conflictState,
   finishConflicts,
   resolveConflict,
-} from '../src/main/conflicts.ts';
+} from '@rokura/host';
+
 import {
   choose,
   countConflicts,
@@ -113,7 +115,7 @@ test('conflicts are listed, resolved file by file, and the merge is committed on
   await assert.rejects(finishConflicts([root]), /2 files still have conflicts/);
   await assert.rejects(
     resolveConflict(['/elsewhere'], {
-      checkout: root,
+      checkout: checkoutId(root),
       path: 'a.txt',
       resolution: {kind: 'mine'},
     }),
@@ -122,7 +124,7 @@ test('conflicts are listed, resolved file by file, and the merge is committed on
 
   await assert.rejects(
     resolveConflict([root], {
-      checkout: root,
+      checkout: checkoutId(root),
       path: '../x.txt',
       resolution: {kind: 'text', text: ''},
     }),
@@ -132,14 +134,14 @@ test('conflicts are listed, resolved file by file, and the merge is committed on
 
   const merged = choose(files.get('a.txt')!.text!, 0, 'both');
   await resolveConflict([root], {
-    checkout: root,
+    checkout: checkoutId(root),
     path: 'a.txt',
     resolution: {kind: 'text', text: merged},
   });
 
   // Main deleted it; taking theirs deletes it here too.
   await resolveConflict([root], {
-    checkout: root,
+    checkout: checkoutId(root),
     path: 'gone.txt',
     resolution: {kind: 'theirs'},
   });
@@ -186,7 +188,7 @@ test('in a rebase, mine is the branch being rebased', async () => {
   const [c] = (await conflictState([root])).checkouts;
   assert.equal(c?.operation, 'rebase');
   await resolveConflict([root], {
-    checkout: root,
+    checkout: checkoutId(root),
     path: 'a.txt',
     resolution: {kind: 'mine'},
   });

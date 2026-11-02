@@ -1,7 +1,7 @@
+import type {Handlers} from '@rokura/host';
 import {app, nativeTheme, shell} from 'electron';
 
 import {DevData} from '../dev-data';
-import type {Handlers} from './register';
 
 type DevHandlers = Pick<
   Handlers,

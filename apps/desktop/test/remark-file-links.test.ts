@@ -1,4 +1,5 @@
-import {describe, expect, it} from 'vitest';
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
 
 import {remarkFileLinks} from '../src/renderer/src/components/remark-file-links';
 
@@ -11,7 +12,7 @@ describe('remarkFileLinks', () => {
   it('links a bare file URL and leaves trailing punctuation out', () => {
     const tree = para('Open file:///Users/me/a/index.html. Done');
     remarkFileLinks()(tree);
-    expect(tree.children[0].children).toEqual([
+    assert.deepEqual(tree.children[0]!.children, [
       {type: 'text', value: 'Open '},
       {
         type: 'link',
@@ -37,7 +38,7 @@ describe('remarkFileLinks', () => {
     };
 
     remarkFileLinks()(tree);
-    expect(tree.children[0].children).toEqual([
+    assert.deepEqual(tree.children[0]!.children, [
       link,
       {type: 'text', value: 'no url'},
     ]);

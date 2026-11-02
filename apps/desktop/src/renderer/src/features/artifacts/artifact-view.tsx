@@ -5,7 +5,7 @@ import {
   type PreviewPage,
   previewThumbUrl,
   previewUrl,
-} from '@shared/preview';
+} from '@rokura/protocol/host-api/preview';
 import {cn} from 'cn';
 import {
   CheckIcon,

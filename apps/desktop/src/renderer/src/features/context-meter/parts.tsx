@@ -1,4 +1,4 @@
-import type {ContextTool} from '@shared/types';
+import type {ContextTool} from '@rokura/protocol/host-api/types';
 import {type ReactNode, type SyntheticEvent, useState} from 'react';
 
 import {CodePre} from '@/components/code-block';

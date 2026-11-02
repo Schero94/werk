@@ -1,5 +1,7 @@
 import {useEffect, useState} from 'react';
 
+import {host} from '@/lib/host';
+
 const LIMIT = 50;
 
 /** The threads opened so far, so the top bar's back and forward buttons can step between them like a browser. */
@@ -39,7 +41,7 @@ export function useThreadHistory(
   const go = (i: number) => {
     if (i < 0) return;
     setState(s => ({...s, index: i}));
-    void window.rokura.openThread(stack[i]!);
+    void host.openThread(stack[i]!);
   };
 
   return {

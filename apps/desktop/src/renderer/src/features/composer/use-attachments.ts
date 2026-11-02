@@ -1,6 +1,8 @@
 import {MAX_ATTACHMENTS} from '@rokura/protocol';
-import type {AttachmentInput} from '@shared/inputs';
+import type {AttachmentInput} from '@rokura/protocol/host-api/inputs';
 import {useCallback, useState} from 'react';
+
+import {local} from '@/lib/host';
 
 export interface PendingAttachment {
   key: string;
@@ -72,7 +74,8 @@ export async function toAttachmentInputs(
 ): Promise<AttachmentInput[]> {
   return Promise.all(
     items.map(async ({file}) => {
-      const path = window.rokura.pathForFile(file);
+      // A path only means something to a host on this machine; any other host gets the file's contents.
+      const path = local()?.pathForFile(file);
       if (path) return {path};
 
       return {

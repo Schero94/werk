@@ -6,8 +6,8 @@ import {
   type MemoryRevision,
   type MemoryScope,
 } from '@rokura/protocol';
-import type {SettingsUpdate} from '@shared/inputs';
-import type {AppSettings, ThreadSummary} from '@shared/types';
+import type {SettingsUpdate} from '@rokura/protocol/host-api/inputs';
+import type {AppSettings, ThreadSummary} from '@rokura/protocol/host-api/types';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -59,6 +59,7 @@ import {
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
@@ -330,7 +331,7 @@ function PlaceView({
         .catch(err => live && setError(ipcErrorMessage(err)));
 
     load();
-    const off = window.rokura.onMemoryChanged(load);
+    const off = host.onMemoryChanged(load);
 
     return () => {
       live = false;
@@ -466,7 +467,7 @@ function AddEntry({scope, onDone}: {scope: MemoryScope; onDone: () => void}) {
   const add = async () => {
     const ok = await run(
       () =>
-        window.rokura.memoryApply(scope, {
+        host.memoryApply(scope, {
           kind: 'add',
           fields: {text: text.trim(), confidence: 'observed'},
         }),
@@ -619,7 +620,7 @@ function EntryRow({
   const archived = isArchived(entry, now);
 
   const update = (change: MemoryChange, done: string) =>
-    run(() => window.rokura.memoryApply(entry.scope, change), done);
+    run(() => host.memoryApply(entry.scope, change), done);
 
   const save = async () => {
     if (
@@ -785,9 +786,7 @@ function EntryRow({
                     history
                       ? setHistory(null)
                       : void run(async () =>
-                          setHistory(
-                            await window.rokura.memoryHistory(entry.id),
-                          ),
+                          setHistory(await host.memoryHistory(entry.id)),
                         )
                   }
                 >
@@ -846,9 +845,7 @@ function EntryRow({
                   variant="ghost"
                   disabled={busy}
                   onClick={() =>
-                    void run(() =>
-                      window.rokura.memoryRevert(entry.id, r.version),
-                    )
+                    void run(() => host.memoryRevert(entry.id, r.version))
                   }
                 >
                   Restore this
@@ -958,9 +955,7 @@ function PendingView({
                   void run(
                     () =>
                       Promise.all(
-                        data.pending.map(p =>
-                          window.rokura.memoryApprove(p.id),
-                        ),
+                        data.pending.map(p => host.memoryApprove(p.id)),
                       ),
                     `Kept ${data.pending.length} suggestions`,
                   )
@@ -1014,7 +1009,7 @@ function PendingRow({
   const keep = () =>
     run(
       () =>
-        window.rokura.memoryApprove(
+        host.memoryApprove(
           proposal.id,
           change.kind !== 'remove' && text.trim() !== original
             ? ({
@@ -1126,7 +1121,7 @@ function PendingRow({
               aria-label="Dismiss"
               onClick={() =>
                 void run(
-                  () => window.rokura.memoryReject(proposal.id),
+                  () => host.memoryReject(proposal.id),
                   'Suggestion dismissed',
                 )
               }
@@ -1217,14 +1212,14 @@ function ThreadView({
   useEffect(() => {
     let live = true;
     const load = () =>
-      void window.rokura
+      void host
         .memoryThreadNotes(threadId)
         .then(text => live && setNotes({id: threadId, text}))
         .catch(() => live && setNotes({id: threadId, text: null}));
 
     load();
     // Observations land after turns; the workspace changes then too.
-    const off = window.rokura.onWorkspaceChanged(load);
+    const off = host.onWorkspaceChanged(load);
 
     return () => {
       live = false;
@@ -1245,7 +1240,7 @@ function ThreadView({
   const keep = async (key: string, text: string, place: MemoryPlace) => {
     const ok = await run(
       () =>
-        window.rokura.memoryApply(place.scope, {
+        host.memoryApply(place.scope, {
           kind: 'add',
           fields: {text: text.slice(0, 500), confidence: 'observed'},
         }),

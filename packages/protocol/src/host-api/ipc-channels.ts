@@ -31,6 +31,7 @@ export const invokeChannels = {
   forkThread: 'thread:fork',
   archiveThreads: 'thread:archive',
   getSession: 'session:get',
+  threadEventsSince: 'thread:events-since',
   send: 'session:send',
   sendMessage: 'session:send-message',
   queueMessage: 'session:queue-message',

@@ -1,6 +1,6 @@
 import type {Attachment} from '@rokura/protocol';
-import {attachmentUrl} from '@shared/preview';
-import type {ModelPricing} from '@shared/types';
+import {attachmentUrl} from '@rokura/protocol/host-api/preview';
+import type {ModelPricing} from '@rokura/protocol/host-api/types';
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -28,6 +28,7 @@ import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactCard} from '@/features/artifacts';
 import {totalCost} from '@/lib/cost';
+import {host, local} from '@/lib/host';
 import {parseReviewMessage} from '@/lib/review-message';
 import {cn} from '@/lib/utils';
 
@@ -755,7 +756,7 @@ function SentAttachment({
     }
 
     let live = true;
-    window.rokura
+    host
       .attachmentPreview(threadId, attachment.id)
       .then(url => {
         previewCache.set(key, url);
@@ -769,7 +770,7 @@ function SentAttachment({
   }, [key, isImage, threadId, attachment.id]);
 
   const full = useCallback(
-    () => window.rokura.attachmentImage(threadId, attachment.id),
+    () => host.attachmentImage(threadId, attachment.id),
     [threadId, attachment.id],
   );
 
@@ -778,8 +779,8 @@ function SentAttachment({
 
   const openExternal = useCallback(
     () =>
-      void window.rokura
-        .openAttachment(threadId, attachment.id)
+      void local()
+        ?.openAttachment(threadId, attachment.id)
         .catch(() => {}),
     [threadId, attachment.id],
   );
@@ -798,7 +799,9 @@ function SentAttachment({
       full={full}
       page={isPage ? attachmentUrl(threadId, attachment.id) : undefined}
       onOpenExternal={
-        attachment.mediaType.startsWith('image/') ? undefined : openExternal
+        attachment.mediaType.startsWith('image/') || !local()
+          ? undefined
+          : openExternal
       }
     />
   );

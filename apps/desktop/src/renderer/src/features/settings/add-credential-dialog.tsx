@@ -1,6 +1,6 @@
 import type {AdapterId} from '@rokura/protocol';
-import type {CredentialInput} from '@shared/inputs';
-import type {ProviderSummary} from '@shared/types';
+import type {CredentialInput} from '@rokura/protocol/host-api/inputs';
+import type {ProviderSummary} from '@rokura/protocol/host-api/types';
 import {ChevronRightIcon, CircleAlertIcon, ShieldCheckIcon} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 
@@ -25,6 +25,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
@@ -62,7 +63,7 @@ export function AddCredentialDialog({
   const [more, setMore] = useState(false);
 
   useEffect(() => {
-    void window.rokura.getProviders().then(setProviders);
+    void host.getProviders().then(setProviders);
   }, []);
 
   const provider = providers.find(p => p.id === providerId);

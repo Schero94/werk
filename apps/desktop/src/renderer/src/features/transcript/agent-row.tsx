@@ -1,4 +1,7 @@
-import type {AgentTranscript, ModelPricing} from '@shared/types';
+import type {
+  AgentTranscript,
+  ModelPricing,
+} from '@rokura/protocol/host-api/types';
 import {BotIcon, ChevronRightIcon} from 'lucide-react';
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
@@ -14,6 +17,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {totalCost} from '@/lib/cost';
+import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
@@ -449,7 +453,7 @@ function AgentTranscriptDialog({
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    window.rokura
+    host
       .getAgentTranscript(agent.threadId, agent.agentId)
       .then(t => live && setSaved(t))
       .catch(err => live && setError(ipcErrorMessage(err)));

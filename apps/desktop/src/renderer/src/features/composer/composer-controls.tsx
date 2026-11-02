@@ -1,5 +1,5 @@
 import type {ApprovalPolicy} from '@rokura/protocol';
-import type {AppSettings, SessionInfo} from '@shared/types';
+import type {AppSettings, SessionInfo} from '@rokura/protocol/host-api/types';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -28,6 +28,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {POLICIES} from '@/features/settings';
+import {host} from '@/lib/host';
 import {
   capitalize,
   contextLimitOptions,
@@ -70,9 +71,9 @@ export function ComposerControls({
   const reasoning = currentModel?.reasoning;
 
   const selectModel = async (model: ModelInfo, effort?: string) => {
-    let next = await window.rokura.selectModel(model.id);
+    let next = await host.selectModel(model.id);
     if (effort && effort !== model.effort)
-      next = await window.rokura.updateModel(model.id, {effort});
+      next = await host.updateModel(model.id, {effort});
     onSettings(next);
   };
 
@@ -83,12 +84,12 @@ export function ComposerControls({
     const n = Number(value);
     // Picking the model's own setting drops the thread's override, so later changes in Settings still apply.
     const next = threadId
-      ? await window.rokura.settings({
+      ? await host.settings({
           type: 'settings.setThreadContext',
           threadId,
           contextLimit: n === (m.contextLimit ?? m.contextWindow) ? null : n,
         })
-      : await window.rokura.updateModel(m.id, {
+      : await host.updateModel(m.id, {
           contextLimit: n >= m.contextWindow ? null : n,
         });
 
@@ -225,7 +226,7 @@ export function ComposerControls({
         aria-label="Approval policy"
         onValueChange={async value =>
           onSettings(
-            await window.rokura.updateSettings({
+            await host.updateSettings({
               policy: value as ApprovalPolicy,
             }),
           )

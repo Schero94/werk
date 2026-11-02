@@ -30,8 +30,6 @@ export default defineConfig({
     resolve: {
       alias: {
         '@': path.resolve(root, 'src/renderer/src'),
-        // The host API contract lives in @rokura/protocol so a headless host and other clients share it.
-        '@shared': path.resolve(root, '../../packages/protocol/src/host-api'),
       },
     },
     plugins: [react(), tailwindcss()],

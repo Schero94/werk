@@ -1,5 +1,5 @@
 import {memoryMarks, type Observation, type Resume} from '@rokura/protocol';
-import type {ContextMessage} from '@shared/types';
+import type {ContextMessage} from '@rokura/protocol/host-api/types';
 
 import type {Turn} from './use-thread-context';
 

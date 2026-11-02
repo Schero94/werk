@@ -1,5 +1,5 @@
-import type {AddModelInput} from '@shared/inputs';
-import type {CredentialSummary} from '@shared/types';
+import type {AddModelInput} from '@rokura/protocol/host-api/inputs';
+import type {CredentialSummary} from '@rokura/protocol/host-api/types';
 import {type ReactNode, useState} from 'react';
 
 import {Field, FieldDescription, FieldLabel} from '@/components/field';

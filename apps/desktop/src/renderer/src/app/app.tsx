@@ -1,5 +1,5 @@
 import {memoryMarks} from '@rokura/protocol';
-import type {Project} from '@shared/types';
+import type {Project} from '@rokura/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FileDiffIcon,
@@ -73,6 +73,7 @@ import {TabStrip, ToolView, usePlaceTabs} from '@/features/tabs';
 import {awaitingUser, TranscriptView} from '@/features/transcript';
 import {UsageCard, UsagePage, useUsage} from '@/features/usage';
 import {totalCost} from '@/lib/cost';
+import {host, local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {AppRail} from './app-rail';
@@ -111,6 +112,8 @@ const placeKey = (projectId: string, worktreeId: string | null) =>
   `${projectId}:${worktreeId ?? ''}`;
 
 export function App() {
+  // Terminals and tabs need a host on this machine; without one their buttons are hidden.
+  const local = localApi();
   // The rail pages, and where in them, survive a refresh.
   const [showSettings, setShowSettings] = useStoredState(
     'rokura.showSettings',
@@ -521,7 +524,7 @@ export function App() {
           openSettings();
         },
         save: async (apiKey: string) => {
-          setSettings(await window.rokura.testModelKey(threadModel.id, apiKey));
+          setSettings(await host.testModelKey(threadModel.id, apiKey));
           const last = transcript.items.findLast(item => item.kind === 'user');
           if (last?.kind === 'user') void send(last.text, []);
         },
@@ -531,8 +534,7 @@ export function App() {
   const newThread = () => {
     setShowUsage(false);
     // On the branch or worktree the user is on now: the open thread's checkout, or the draft's.
-    if (project)
-      void window.rokura.newThread(project.id, placeWorktreeId ?? undefined);
+    if (project) void host.newThread(project.id, placeWorktreeId ?? undefined);
   };
 
   const openProject = (next: Project | null, tab: ProjectTabId = 'general') => {
@@ -571,12 +573,8 @@ export function App() {
         !t.archivedAt,
     );
 
-    if (latest) void window.rokura.openThread(latest.id);
-    else
-      void window.rokura.newThread(
-        target.projectId,
-        target.worktreeId ?? undefined,
-      );
+    if (latest) void host.openThread(latest.id);
+    else void host.newThread(target.projectId, target.worktreeId ?? undefined);
   };
 
   const selectProjectTab = (tab: ProjectTabId) => {
@@ -594,10 +592,10 @@ export function App() {
   };
 
   const openTerminalTab = async (folderIndex?: number) => {
-    if (!place) return;
+    if (!place || !local) return;
 
     try {
-      selectTab((await window.rokura.openTerminalTab(place, folderIndex)).id);
+      selectTab((await local.openTerminalTab(place, folderIndex)).id);
     } catch (err) {
       console.error(err);
     }
@@ -614,7 +612,7 @@ export function App() {
   };
 
   toggleTerminal.current = () => {
-    if (!showingThreadArea) return;
+    if (!showingThreadArea || !local) return;
     if (showingTool) selectTab(null);
     else showTerminal();
   };
@@ -627,6 +625,7 @@ export function App() {
     projectId: string;
     worktreeId: string | null;
   }) => {
+    if (!local) return;
     setShowSettings(false);
     setShowUsage(false);
     setEditor(undefined);
@@ -634,14 +633,14 @@ export function App() {
     setShowContext(false);
 
     try {
-      const terminals = (await window.rokura.getTabs(target)).filter(
+      const terminals = (await local.getTabs(target)).filter(
         t => t.kind === 'terminal',
       );
 
       const tab =
         terminals.find(t => t.id === lastToolTab.current) ??
         terminals.at(-1) ??
-        (await window.rokura.openTerminalTab(target));
+        (await local.openTerminalTab(target));
 
       const here =
         project?.id === target.projectId &&
@@ -660,12 +659,9 @@ export function App() {
           !t.archivedAt,
       );
 
-      if (latest) await window.rokura.openThread(latest.id);
+      if (latest) await host.openThread(latest.id);
       else
-        await window.rokura.newThread(
-          target.projectId,
-          target.worktreeId ?? undefined,
-        );
+        await host.newThread(target.projectId, target.worktreeId ?? undefined);
     } catch (err) {
       console.error(err);
     }
@@ -683,8 +679,8 @@ export function App() {
 
     if (isArtifactTabId(id)) artifactTabs.close(id);
     else if (isFileTabId(id)) fileTabs.close(id);
-    else if (place)
-      void window.rokura
+    else if (place && local)
+      void local
         .closeTab(place, id)
         .catch((err: unknown) => console.error(err));
   };
@@ -765,7 +761,7 @@ export function App() {
           <WorkspaceLine
             project={project}
             worktreeId={worktreeId}
-            onOpenTerminal={showTerminal}
+            onOpenTerminal={local ? showTerminal : undefined}
           />
         ) : null
       }
@@ -807,6 +803,7 @@ export function App() {
             tabs={
               place && (
                 <TabStrip
+                  threadId={thread?.id}
                   threadTitle={thread?.title ?? 'New thread'}
                   subpage={
                     showingConflicts
@@ -861,10 +858,12 @@ export function App() {
                       .map(a => a.name) ?? []
                   }
                   onSelect={selectTab}
-                  onNewTerminal={i => void openTerminalTab(i)}
+                  onNewTerminal={
+                    local ? i => void openTerminalTab(i) : undefined
+                  }
                   onRename={(id, title) =>
-                    void window.rokura
-                      .renameTab(place, id, title)
+                    void local
+                      ?.renameTab(place, id, title)
                       .catch((err: unknown) => console.error(err))
                   }
                   onClose={closeTab}
@@ -949,7 +948,9 @@ export function App() {
               }
               onOpenThread={() => setShowUsage(false)}
               onOpenConflicts={openConflicts}
-              onOpenTerminal={target => void openTerminalAt(target)}
+              onOpenTerminal={
+                local ? target => void openTerminalAt(target) : undefined
+              }
               changesView={
                 showingChanges
                   ? {
@@ -1038,11 +1039,11 @@ export function App() {
                       threads={workspace.threads}
                       settings={settings}
                       onSave={async update => {
-                        setSettings(await window.rokura.updateSettings(update));
+                        setSettings(await host.updateSettings(update));
                       }}
                       onOpenThread={id => {
                         setShowSettings(false);
-                        void window.rokura.openThread(id);
+                        void host.openThread(id);
                       }}
                     />
                   ) : showSettings ? (
@@ -1053,37 +1054,27 @@ export function App() {
                       onProvider={setSettingsProvider}
                       onClose={() => setShowSettings(false)}
                       onSave={async update => {
-                        setSettings(await window.rokura.updateSettings(update));
+                        setSettings(await host.updateSettings(update));
                       }}
                       onCredentials={{
                         add: async input =>
-                          void setSettings(
-                            await window.rokura.addCredential(input),
-                          ),
+                          void setSettings(await host.addCredential(input)),
                         update: async (id, update) =>
                           void setSettings(
-                            await window.rokura.updateCredential(id, update),
+                            await host.updateCredential(id, update),
                           ),
                         remove: async id =>
-                          void setSettings(
-                            await window.rokura.removeCredential(id),
-                          ),
+                          void setSettings(await host.removeCredential(id)),
                         test: async id =>
-                          void setSettings(
-                            await window.rokura.testCredential(id),
-                          ),
+                          void setSettings(await host.testCredential(id)),
                       }}
                       onModels={{
                         add: async inputs =>
-                          void setSettings(
-                            await window.rokura.addModels(inputs),
-                          ),
+                          void setSettings(await host.addModels(inputs)),
                         update: async (id, update) =>
-                          void setSettings(
-                            await window.rokura.updateModel(id, update),
-                          ),
+                          void setSettings(await host.updateModel(id, update)),
                         remove: async id =>
-                          void setSettings(await window.rokura.removeModel(id)),
+                          void setSettings(await host.removeModel(id)),
                       }}
                     />
                   ) : showingUsage ? (
@@ -1093,7 +1084,7 @@ export function App() {
                       workspace={workspace}
                       onOpenThread={id => {
                         setShowUsage(false);
-                        void window.rokura.openThread(id);
+                        void host.openThread(id);
                       }}
                     />
                   ) : showingConflicts ? (
@@ -1221,8 +1212,8 @@ export function App() {
                   activeId={activeTool?.id ?? null}
                   className={cn('absolute inset-0', !showingTool && 'hidden')}
                   onRestart={id =>
-                    void window.rokura
-                      .restartTab(place, id)
+                    void local
+                      ?.restartTab(place, id)
                       .catch((err: unknown) => console.error(err))
                   }
                 />

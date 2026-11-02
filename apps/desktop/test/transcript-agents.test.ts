@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import {threadUsage} from '@rokura/host';
 import type {CoreEvent} from '@rokura/protocol';
 
-import {threadUsage} from '../src/main/usage.ts';
 import {
   activityLabel,
   groupItems,

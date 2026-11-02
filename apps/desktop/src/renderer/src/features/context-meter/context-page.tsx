@@ -4,7 +4,7 @@ import type {
   MemoryCall,
   ModelPricing,
   ThreadContext,
-} from '@shared/types';
+} from '@rokura/protocol/host-api/types';
 import {
   createContext,
   type ReactNode,

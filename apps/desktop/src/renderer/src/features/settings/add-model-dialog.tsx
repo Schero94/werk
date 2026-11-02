@@ -1,5 +1,5 @@
-import type {AddModelInput} from '@shared/inputs';
-import type {AppSettings} from '@shared/types';
+import type {AddModelInput} from '@rokura/protocol/host-api/inputs';
+import type {AppSettings} from '@rokura/protocol/host-api/types';
 import {CircleAlertIcon} from 'lucide-react';
 import {useState} from 'react';
 

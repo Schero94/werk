@@ -1,4 +1,4 @@
-import type {CredentialSummary} from '@shared/types';
+import type {CredentialSummary} from '@rokura/protocol/host-api/types';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 

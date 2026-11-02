@@ -1,4 +1,4 @@
-import type {AppSettings} from '@shared/types';
+import type {AppSettings} from '@rokura/protocol/host-api/types';
 
 import {
   SettingsCard,

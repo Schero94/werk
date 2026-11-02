@@ -1,4 +1,4 @@
-import type {QueuedMessage} from '@shared/types';
+import type {QueuedMessage} from '@rokura/protocol/host-api/types';
 import {
   ArrowUpIcon,
   ClockIcon,

@@ -1,5 +1,5 @@
 import type {Observation} from '@rokura/protocol';
-import type {ModelPricing} from '@shared/types';
+import type {ModelPricing} from '@rokura/protocol/host-api/types';
 
 import {stepCost, usd} from '@/lib/cost';
 

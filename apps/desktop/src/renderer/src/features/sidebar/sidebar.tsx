@@ -1,4 +1,4 @@
-import type {Project, Workspace} from '@shared/types';
+import type {Project, Workspace} from '@rokura/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {useState} from 'react';
@@ -25,6 +25,7 @@ import {
   type ProjectTabId,
 } from '@/features/projects';
 import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {ProjectThreads} from './project-threads';
@@ -44,7 +45,7 @@ import {
 import {useProjectSort} from './use-project-sort';
 
 const moveProject = (id: string, index: number) =>
-  void window.rokura.moveProject(id, index);
+  void host.moveProject(id, index);
 
 const COLLAPSED_KEY = 'rokura.collapsedProjects';
 
@@ -362,13 +363,13 @@ export function Sidebar({
                       onEdit={() => onEditProject(project)}
                       onNewThread={() => {
                         if (!open) toggle(project.id);
-                        void window.rokura.newThread(project.id);
+                        void host.newThread(project.id);
                       }}
                     />
                     <SidebarAction
                       onClick={() => {
                         if (!open) toggle(project.id);
-                        void window.rokura.newThread(project.id);
+                        void host.newThread(project.id);
                       }}
                       title="New thread"
                       aria-label="New thread"
@@ -452,7 +453,7 @@ function ProjectMenu({
                 `Archive ${what} in "${project.name}"? Running threads are stopped.`,
               )
             ) {
-              void window.rokura.archiveThreads(threadIds, true);
+              void host.archiveThreads(threadIds, true);
             }
           }}
         >
@@ -468,7 +469,7 @@ function ProjectMenu({
                 `Delete "${project.name}" and all of its threads? Nothing on disk is touched.`,
               )
             ) {
-              void window.rokura.deleteProject(project.id);
+              void host.deleteProject(project.id);
             }
           }}
         >

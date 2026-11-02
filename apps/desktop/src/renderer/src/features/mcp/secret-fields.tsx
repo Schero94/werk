@@ -2,6 +2,7 @@ import type {McpCatalogSecret} from '@rokura/protocol';
 
 import {KeyIcon} from '@/components/icons';
 import {Input} from '@/components/ui/input';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 /** A secret to ask for: its `${NAME}`, and what it is and where to get it when the catalog knows. */
@@ -84,7 +85,7 @@ export async function saveSecrets(
   values: Record<string, string>,
 ): Promise<void> {
   for (const {name} of asks) {
-    await window.rokura.mcp({
+    await host.mcp({
       type: 'mcp.setSecret',
       name,
       value: values[name]!.trim(),

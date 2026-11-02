@@ -1,4 +1,7 @@
-import type {ConflictCheckout, ConflictFile} from '@shared/types';
+import type {
+  ConflictCheckout,
+  ConflictFile,
+} from '@rokura/protocol/host-api/types';
 import {
   CheckIcon,
   GitMergeIcon,
@@ -15,6 +18,7 @@ import {Button} from '@/components/ui/button';
 import {ERROR_BANNER} from '@/features/changes';
 import {codeEditorOptions} from '@/features/changes/code-theme';
 import {languageFor, monaco} from '@/features/changes/monaco';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {
@@ -87,7 +91,7 @@ export function ConflictsPage({
   const locked = busy || running;
 
   const finish = async () => {
-    if (await act(place => window.rokura.finishConflicts(place))) onClose();
+    if (await act(place => host.finishConflicts(place))) onClose();
   };
 
   const abort = () => {
@@ -98,9 +102,7 @@ export function ConflictsPage({
       )
     )
       return;
-    void act(place => window.rokura.abortConflicts(place)).then(
-      ok => ok && onClose(),
-    );
+    void act(place => host.abortConflicts(place)).then(ok => ok && onClose());
   };
 
   return (
@@ -193,15 +195,15 @@ export function ConflictsPage({
           c.files.map(file => (
             <FileConflict
               // A new version on disk (saved here or elsewhere) starts the file over.
-              key={`${c.path}\0${file.path}\0${file.text ?? ''}`}
+              key={`${c.id}\0${file.path}\0${file.text ?? ''}`}
               checkout={c}
               file={file}
               label={many ? `${c.name}/${file.path}` : file.path}
               locked={locked}
               onResolve={resolution =>
                 void act(place =>
-                  window.rokura.resolveConflict(place, {
-                    checkout: c.path,
+                  host.resolveConflict(place, {
+                    checkout: c.id,
                     path: file.path,
                     resolution,
                   }),

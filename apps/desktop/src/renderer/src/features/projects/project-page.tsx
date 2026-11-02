@@ -1,5 +1,9 @@
-import type {SourceInput} from '@shared/inputs';
-import type {Project, ProjectIcon, ThreadSummary} from '@shared/types';
+import type {SourceInput} from '@rokura/protocol/host-api/inputs';
+import type {
+  Project,
+  ProjectIcon,
+  ThreadSummary,
+} from '@rokura/protocol/host-api/types';
 import {CircleAlertIcon} from 'lucide-react';
 import {type FormEvent, useState} from 'react';
 
@@ -50,12 +54,13 @@ import {
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {McpPanel} from '@/features/mcp';
+import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
 import {ProjectIconPicker} from './project-icon';
 import {PROJECT_TABS, type ProjectTabId} from './project-tabs';
-import {ADDABLE_KINDS, draftName, SourceIcon, sourceDetail} from './sources';
+import {addableKinds, draftName, SourceIcon, sourceDetail} from './sources';
 import {ThreadList} from './thread-list';
 
 interface Draft {
@@ -126,8 +131,8 @@ export function ProjectPage({
         memoryOff: !memoryOn,
       };
 
-      if (project) await window.rokura.updateProject(project.id, input);
-      else await window.rokura.createProject(input);
+      if (project) await host.updateProject(project.id, input);
+      else await host.createProject(input);
       onClose();
     } catch (err) {
       setError(ipcErrorMessage(err));
@@ -142,7 +147,7 @@ export function ProjectPage({
       )
     )
       return;
-    await window.rokura.deleteProject(project.id);
+    await host.deleteProject(project.id);
     onClose();
   };
 
@@ -223,11 +228,11 @@ export function ProjectPage({
           <ThreadList
             threads={threads}
             onOpen={id => {
-              void window.rokura.openThread(id);
+              void host.openThread(id);
               onClose();
             }}
             onNew={() => {
-              void window.rokura.newThread(project.id);
+              void host.newThread(project.id);
               onClose();
             }}
           />
@@ -363,13 +368,19 @@ function FolderList({
   onRemove: (draft: Draft) => void;
 }) {
   if (drafts.length === 0) {
+    const first = addableKinds()[0];
+
     return (
       <SettingsCard>
         <EmptyStateButton
           icon={<FolderIcon size={16} />}
           title="Choose a folder"
-          detail="You can add more than one."
-          onClick={async () => onAdd(await ADDABLE_KINDS[0]!.pick())}
+          detail={
+            first
+              ? 'You can add more than one.'
+              : 'Folders can only be added on the computer the host runs on.'
+          }
+          onClick={async () => first && onAdd(await first.pick())}
         />
       </SettingsCard>
     );
@@ -461,8 +472,11 @@ function AddMenu({
   className?: string;
   variant?: 'ghost' | 'outline';
 }) {
-  if (ADDABLE_KINDS.length === 1) {
-    const only = ADDABLE_KINDS[0]!;
+  const kinds = addableKinds();
+  if (kinds.length === 0) return null;
+
+  if (kinds.length === 1) {
+    const only = kinds[0]!;
 
     return (
       <Button
@@ -495,7 +509,7 @@ function AddMenu({
         <ChevronDownIcon size={12} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        {ADDABLE_KINDS.map(k => (
+        {kinds.map(k => (
           <DropdownMenuItem
             key={k.kind}
             onClick={async () => onAdd(await k.pick())}

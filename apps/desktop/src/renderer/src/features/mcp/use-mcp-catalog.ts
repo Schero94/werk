@@ -1,6 +1,8 @@
 import type {McpCatalog} from '@rokura/protocol';
 import {useEffect, useState} from 'react';
 
+import {host} from '@/lib/host';
+
 /** Catalog matches for `query`, or the entry with `id`; refreshed as registry results and logos arrive. */
 export function useMcpCatalog(
   {query, id}: {query?: string; id?: string},
@@ -12,14 +14,14 @@ export function useMcpCatalog(
     if (!enabled) return;
     let current = true;
     const refresh = () =>
-      void window.rokura
+      void host
         .mcpCatalog({...(query ? {query} : {}), ...(id ? {id} : {})})
         .then(c => current && setCatalog(c))
         .catch(() => {});
 
     // Typing shouldn't send a registry search per keystroke.
     const timer = setTimeout(refresh, query ? 250 : 0);
-    const off = window.rokura.onMcpChanged(refresh);
+    const off = host.onMcpChanged(refresh);
 
     return () => {
       current = false;

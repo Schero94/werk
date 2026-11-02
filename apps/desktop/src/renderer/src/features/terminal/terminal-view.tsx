@@ -1,10 +1,11 @@
-import type {TerminalSnapshot} from '@shared/types';
+import type {TerminalSnapshot} from '@rokura/protocol/host-api/types';
 import {FitAddon} from '@xterm/addon-fit';
 
 import '@xterm/xterm/css/xterm.css';
 import {Terminal} from '@xterm/xterm';
 import {useEffect, useRef} from 'react';
 
+import {host as rokura, local} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {terminalLook} from './xterm-style';
@@ -19,7 +20,9 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
 
   useEffect(() => {
     const el = host.current;
-    if (!el) return;
+    // Terminals run on the host's machine; there are no terminal tabs to show without one.
+    const api = local();
+    if (!el || !api) return;
     const t = new Terminal({
       ...terminalLook(),
       cursorBlink: true,
@@ -69,27 +72,25 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
       fit.fit();
       fitted = true;
       // The first size starts the shell, so it draws its first prompt at the width it's shown at.
-      void window.rokura
-        .terminalResize(id, t.cols, t.rows)
-        .catch(() => undefined);
+      void api.terminalResize(id, t.cols, t.rows).catch(() => undefined);
 
       flush();
     };
 
-    const offData = window.rokura.onTerminalData(e => {
+    const offData = api.onTerminalData(e => {
       if (e.id !== id) return;
       if (live) t.write(e.data);
       else early.push(e);
     });
 
-    const offExit = window.rokura.onTerminalExit(e => {
+    const offExit = api.onTerminalExit(e => {
       if (e.id === id)
         t.write(
           `\r\n\x1b[2m[Process exited with code ${e.exitCode}]\x1b[0m\r\n`,
         );
     });
 
-    void window.rokura.terminalSnapshot(id).then(s => {
+    void api.terminalSnapshot(id).then(s => {
       if (disposed) return;
       snapshot = s;
       resize();
@@ -99,7 +100,7 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
     // ⌘K (Ctrl+Shift+K elsewhere) clears the screen and scrollback, as in iTerm and Terminal. It's the terminal's own
     // action, so the shell sees nothing and keeps its prompt; Ctrl+L still goes to the shell as usual.
     t.attachCustomKeyEventHandler(e => {
-      const mac = window.rokura.platform === 'darwin';
+      const mac = rokura.platform === 'darwin';
       const clear =
         e.key.toLowerCase() === 'k' &&
         !e.altKey &&
@@ -110,14 +111,14 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
       if (e.type === 'keydown') {
         e.preventDefault();
         t.clear();
-        void window.rokura.terminalClear(id).catch(() => undefined);
+        void api.terminalClear(id).catch(() => undefined);
       }
 
       return false;
     });
 
     const input = t.onData(
-      data => void window.rokura.terminalWrite(id, data).catch(() => undefined),
+      data => void api.terminalWrite(id, data).catch(() => undefined),
     );
 
     const observer = new ResizeObserver(resize);

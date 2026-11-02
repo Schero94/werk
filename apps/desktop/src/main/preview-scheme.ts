@@ -1,7 +1,7 @@
+import {previewHandler} from '@rokura/host';
 import {PREVIEW_SCHEME} from '@rokura/protocol/host-api/preview';
 import {protocol} from 'electron';
 
-import {previewHandler} from './preview';
 import {pageThumbnail} from './preview-thumbs';
 
 /** Before the app is ready: lets previews load as their own origins, apart from the app's page. */
