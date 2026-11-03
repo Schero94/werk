@@ -387,6 +387,28 @@ function useFollowEnd(
   }, [end]);
 }
 
+/**
+ * Reads commit outcomes itself, so only commit cards re-render when they change. Reading the context in every
+ * transcript item would re-render them all on each streamed token, defeating their memo.
+ */
+function CommitRequest({
+  id,
+  ...rest
+}: {id: string} & Pick<
+  React.ComponentProps<typeof CommitRequestCard>,
+  'paths' | 'push'
+>) {
+  const commits = useContext(CommitsContext);
+
+  return (
+    <CommitRequestCard
+      {...rest}
+      outcome={commits.outcomes.get(id)}
+      running={commits.running}
+    />
+  );
+}
+
 interface GroupedItemProps {
   item: Grouped;
   pricing: ModelPricing | null;
@@ -409,8 +431,6 @@ function GroupedItemBody({
   onShowCost,
   onAnswer,
 }: GroupedItemProps) {
-  const commits = useContext(CommitsContext);
-
   switch (item.kind) {
     case 'worked':
       return (
@@ -455,11 +475,10 @@ function GroupedItemBody({
             </div>
           )}
           {commit ? (
-            <CommitRequestCard
+            <CommitRequest
+              id={item.id}
               paths={commit.paths}
               push={commit.push}
-              outcome={commits.outcomes.get(item.id)}
-              running={commits.running}
             />
           ) : review ? (
             <ReviewMessageCard review={review} />
@@ -536,12 +555,31 @@ function GroupedItemBody({
       return (
         <Alert variant={item.tone === 'error' ? 'destructive' : 'default'}>
           {item.tone === 'error' && <CircleAlertIcon />}
-          <AlertDescription>{item.text}</AlertDescription>
+          <AlertDescription>
+            {item.text}
+            {item.sandboxFailed && <CloudSettingsLink />}
+          </AlertDescription>
         </Alert>
       );
     default:
       return null;
   }
+}
+
+/** Under a cloud sandbox failure: where its keys are fixed. Absent where settings can't be opened, e.g. in a subagent. */
+function CloudSettingsLink() {
+  const fix = useContext(KeyFixContext);
+  if (!fix) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={fix.openCloudSettings}
+      className="mt-1 block cursor-pointer underline underline-offset-4 hover:text-ink"
+    >
+      Open cloud settings
+    </button>
+  );
 }
 
 function WorkedGroup({
