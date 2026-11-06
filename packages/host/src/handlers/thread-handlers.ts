@@ -20,6 +20,7 @@ import {
   openAttachment,
   saveAttachment,
 } from '../attachments';
+import {CloudGit} from '../cloud-git';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {forkThreadData} from '../fork';
@@ -71,12 +72,23 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
   const {settings, store} = ctx;
 
   return {
-    newThread(projectId, worktreeId) {
+    newThread(projectId, worktreeId, placement) {
       const project = store.project(projectId);
       if (!project) throw new Error('Project not found.');
+      const where = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
+      if (!ctx.placements().includes(where))
+        throw new Error(
+          where === 'cloud'
+            ? 'Cloud threads need a cloud sandbox. Set one up in Settings.'
+            : 'Threads on this host run in the cloud.',
+        );
+      if (where === 'cloud' && worktreeId)
+        throw new Error(
+          'Cloud threads work on their own branch, not a worktree.',
+        );
       if (worktreeId && !project.worktrees?.some(w => w.id === worktreeId))
         throw new Error('Worktree not found.');
-      ctx.activate(projectId, null, worktreeId ?? null);
+      ctx.activate(projectId, null, worktreeId ?? null, where);
     },
 
     openThread(id) {
@@ -98,8 +110,15 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       ctx.threads.discard(id);
       ctx.queue.clear(id);
       store.deleteThread(id);
+      if (meta.placement === 'cloud')
+        run(ctx.cloud.destroy(id, meta.cloudBoxId));
       if (wasActive)
-        ctx.activate(meta.projectId, null, meta.worktreeId ?? null);
+        ctx.activate(
+          meta.projectId,
+          null,
+          meta.worktreeId ?? null,
+          meta.placement ?? 'local',
+        );
       else ctx.broadcastWorkspace();
     },
 
@@ -178,6 +197,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
           title,
           settings.modelFor(null)?.id,
           store.draftWorktreeId ?? undefined,
+          store.draftPlacement,
         ).id;
       }
 
@@ -258,10 +278,15 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     async getGitState(threadId, paths) {
+      const cloud = cloudGit(threadId);
+      if (cloud) return cloud.state(paths);
+
       return threadGitState(threadId, threadFolders(threadId), paths);
     },
 
     async commitChanges(threadId, paths, message, choice = 'own') {
+      const cloud = cloudGit(threadId);
+      if (cloud) return cloud.commit(paths, message);
       const folders = threadFolders(threadId);
       const byRoot = plan(
         folders,
@@ -284,6 +309,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     async getSharedChanges(threadId, paths) {
+      if (cloudGit(threadId)) return [];
       const folders = threadFolders(threadId);
 
       return (await shared(threadId, folders, paths)).map(
@@ -296,6 +322,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     async stageForAgent(threadId, paths, choice, others) {
+      const cloud = cloudGit(threadId);
+      if (cloud) return cloud.stage(paths);
       const folders = threadFolders(threadId);
       const byRoot = plan(
         folders,
@@ -333,6 +361,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     async pushChanges(threadId, paths) {
+      const cloud = cloudGit(threadId);
+      if (cloud) return cloud.push(paths);
       const folders = threadFolders(threadId);
 
       for (const f of folders) {
@@ -350,6 +380,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     async getFileDiff(threadId, path) {
+      const cloud = cloudGit(threadId);
+      if (cloud) return cloud.diff(path);
       const folders = threadFolders(threadId);
       const file = locateFile(folders, path);
       if (!file) throw new Error(`${path} is outside the project's folders.`);
@@ -522,6 +554,14 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       uncommitted: state.uncommitted - theirs.size,
       uncommittedPaths: state.uncommittedPaths.filter(p => !theirs.has(p)),
     };
+  }
+
+  /** Git in the thread's box when it's a cloud thread, else undefined. */
+  function cloudGit(threadId: string): CloudGit | undefined {
+    const meta = store.thread(threadId);
+    if (meta?.placement !== 'cloud') return undefined;
+
+    return new CloudGit(ctx.cloud.sandbox(meta.projectId, threadId));
   }
 
   function threadFolders(threadId: string): Folder[] {

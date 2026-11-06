@@ -270,6 +270,11 @@ export const CoreEvent = z.discriminatedUnion('type', [
     type: z.literal('turn.finished'),
     status: TurnStatus,
     error: z.string().optional(),
+    /**
+     * Where a failed turn's error came from, when it wasn't the model: `sandbox` means the place the thread runs (e.g. a
+     * cloud sandbox's provider refused its key), so clients don't mistake it for a model key problem.
+     */
+    errorSource: z.enum(['sandbox']).optional(),
     /** The turn's tokens, including those its subagents used. */
     usage: Usage,
     /** How long the turn ran, in milliseconds. Absent in threads saved before it was recorded. */

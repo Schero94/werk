@@ -1,4 +1,4 @@
-import {PlugIcon} from 'lucide-react';
+import {CloudIcon, PlugIcon} from 'lucide-react';
 
 import {ShieldIcon, SparkIcon} from '@/components/icons';
 
@@ -21,6 +21,13 @@ export const SETTINGS_TABS = [
     icon: PlugIcon,
     blurb:
       'Connect MCP servers to give the agent more tools. Projects can add their own or turn these off.',
+  },
+  {
+    id: 'cloud',
+    label: 'Cloud',
+    icon: CloudIcon,
+    blurb:
+      'Run threads in cloud sandboxes, each with its own copy of the code.',
   },
 ] as const;
 

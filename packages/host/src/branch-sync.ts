@@ -12,6 +12,7 @@ export async function gitRoots(p: StoredProject): Promise<string[]> {
   const roots = new Set<string>();
 
   for (const a of p.sources) {
+    if (a.kind !== 'folder') continue;
     const root = existsSync(a.path) ? await repoRoot(a.path) : null;
     if (root) roots.add(root);
   }

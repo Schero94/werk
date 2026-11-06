@@ -89,6 +89,8 @@ export type Item =
       /** The provider rejected the model's API key. `offer` while a new key can still retry it: only on the latest turn. */
       /** `resolved` once a later reply came through, so the key works now; it's derived from events, so it survives reloads. */
       authFailed?: {offer: boolean; resolved?: boolean};
+      /** The turn failed in the place the thread runs (its cloud sandbox), not in the model. */
+      sandboxFailed?: boolean;
     }
   /** Observational memory changed the agent's context: shown as a divider. */
   | {
@@ -516,7 +518,10 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           id: localId(),
           tone: 'error',
           text,
-          ...(isAuthError(text) && {authFailed: {offer: true}}),
+          // A sandbox's provider refusing its key is no reason to ask for a new model key.
+          ...(e.errorSource === 'sandbox'
+            ? {sandboxFailed: true}
+            : isAuthError(text) && {authFailed: {offer: true}}),
         });
       }
 

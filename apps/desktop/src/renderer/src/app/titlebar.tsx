@@ -116,7 +116,7 @@ export function Titlebar({
               type="button"
               className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
               onClick={onNewThread}
-              title={project.sources.map(sourceDetail).join('\n')}
+              title={project.sources.map(s => sourceDetail(s)).join('\n')}
             >
               <ProjectGlyph icon={project.icon} size={14} />
               {/* Muted like the inactive tabs beside it, darkening on hover with them. */}

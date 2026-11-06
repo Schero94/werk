@@ -161,26 +161,11 @@ export function settingsHandlers(ctx: AppContext): SettingsHandlers {
 
     settings: apply,
 
-    updateSettings({
-      policy,
-      network,
-      defaultModelId,
-      smallModelId,
-      subagentModelId,
-      observerModelId,
-    }) {
-      if (
-        network !== undefined ||
-        smallModelId !== undefined ||
-        subagentModelId !== undefined ||
-        observerModelId !== undefined
-      ) {
-        settings.update({
-          network,
-          smallModelId,
-          subagentModelId,
-          observerModelId,
-        });
+    updateSettings({policy, defaultModelId, ...rest}) {
+      // Policy and the default model have their own paths below; everything else goes straight to the store, so a
+      // new field in SettingsUpdate is saved without being listed here.
+      if (Object.values(rest).some(v => v !== undefined)) {
+        settings.update(rest);
 
         // Sessions build their subagent tool and memory, and their models, when they're created.
         ctx.threads.invalidateAll();

@@ -5,6 +5,7 @@ import {SettingsHeader} from '@/components/settings-group';
 import {McpPanel} from '@/features/mcp';
 
 import {AgentTab, type Save} from './agent-tab';
+import {CloudTab} from './cloud-tab';
 import {
   type CredentialActions,
   type ModelActions,
@@ -58,6 +59,9 @@ export function SettingsPage({
           <AgentTab settings={settings} blurb={current.blurb} onSave={onSave} />
         )}
         {tab === 'mcp' && <McpPanel projectId={null} />}
+        {tab === 'cloud' && (
+          <CloudTab settings={settings} blurb={current.blurb} onSave={onSave} />
+        )}
       </PageBody>
     </Page>
   );

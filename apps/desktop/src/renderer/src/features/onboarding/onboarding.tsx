@@ -16,7 +16,7 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ProviderCard} from '@/features/settings/provider-card';
-import {host} from '@/lib/host';
+import {host, local} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {defaultModel, MAJOR_PROVIDERS} from './default-model';
@@ -178,9 +178,12 @@ export function Onboarding({
     if (!PINNED.some(p => p.id === id)) setExtra(id);
   };
 
-  /** Opens the Personal workspace (making it when missing) and hands over to Home. */
+  /**
+   * Opens the Personal workspace (making it when missing) and hands over to Home. A remote host has no folder of its own
+   * for one (its projects are git repositories), so there Home starts with no project.
+   */
   const finish = async () => {
-    await host.createPersonalProject();
+    if (local()) await host.createPersonalProject();
     onDone();
   };
 

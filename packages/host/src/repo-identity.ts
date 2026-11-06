@@ -66,7 +66,9 @@ export async function refreshRepoIdentities(
     for (const source of project.sources) {
       found.set(
         source.id,
-        await repoIdentity(source.path).catch(() => undefined),
+        source.kind === 'folder'
+          ? await repoIdentity(source.path).catch(() => undefined)
+          : source.repo,
       );
     }
 

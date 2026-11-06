@@ -12,6 +12,8 @@ export interface KeyFix {
   /** Tests the key, then saves it for the thread's model. Never sends a chat message. */
   save: (apiKey: string) => Promise<void>;
   openSettings: () => void;
+  /** Opens the settings where cloud sandbox keys live, for turns the sandbox failed rather than the model. */
+  openCloudSettings: () => void;
 }
 
 export const KeyFixContext = createContext<KeyFix | undefined>(undefined);

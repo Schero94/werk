@@ -1,0 +1,9 @@
+**/node_modules
+**/out
+**/dist
+**/.turbo
+.pnpm-store
+.rokura
+.git
+apps/server/.env
+apps/server/.data

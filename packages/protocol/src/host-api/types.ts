@@ -74,8 +74,21 @@ interface FolderSource extends SourceBase {
   repo?: RepoIdentity;
 }
 
+/**
+ * A git repository known by its URL, with no folder on this host. Only cloud threads can work in it: each clones it into
+ * its cloud sandbox.
+ */
+interface RepoSource extends SourceBase {
+  kind: 'repo';
+  /** Where it's cloned from, as the user gave it. */
+  url: string;
+  /** The branch threads start from; the repository's default when null. */
+  branch: string | null;
+  repo?: RepoIdentity;
+}
+
 /** Something a project gives the agent to work with. Each kind decides how it reaches the agent. */
-export type Source = FolderSource;
+export type Source = FolderSource | RepoSource;
 export type SourceKind = Source['kind'];
 
 export const PROJECT_COLORS = [
@@ -158,6 +171,8 @@ export interface ThreadSummary {
   projectId: string;
   /** The worktree the thread works in, or null for Local, the project's own folders. */
   worktreeId: string | null;
+  /** Where its files and commands are: this computer, or its own cloud sandbox. Fixed when it's created. */
+  placement: Placement;
   title: string;
   createdAt: number;
   updatedAt: number;
@@ -176,7 +191,14 @@ export interface Workspace {
   activeThreadId: string | null;
   /** Where the blank thread will work: a worktree, or null for Local. Meaningless once a thread is open. */
   activeWorktreeId: string | null;
+  /** Where the blank thread will run. Meaningless once a thread is open. */
+  activePlacement: Placement;
+  /** Where new threads can run on this host right now: cloud needs a cloud sandbox set up in settings. */
+  placements: Placement[];
 }
+
+/** Where a thread's files are and its commands run. */
+export type Placement = 'local' | 'cloud';
 
 /** How a place (Local or a worktree) stands: its changes, and how far its branch is from its base branch. */
 export interface BranchStatus {
@@ -461,7 +483,7 @@ export interface SessionInfo {
   /** Why the agent can't run, e.g. a missing API key or source. */
   error: string | null;
   /** Where the fix for `error` lives. */
-  errorSource: 'project' | 'settings' | null;
+  errorSource: 'project' | 'settings' | 'cloud' | null;
   /** The thread's events so far, for rebuilding its transcript. */
   events: CoreEvent[];
   /** Messages waiting for the thread's running turn to finish. */

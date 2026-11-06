@@ -15,6 +15,7 @@ import {
   CopyIcon,
   FileDiffIcon,
   FolderOpenIcon,
+  CloudIcon,
   GitBranchIcon,
   GitForkIcon,
   GitMergeIcon,
@@ -151,6 +152,7 @@ export function ProjectThreads({
 
   const drafting = active && workspace.activeThreadId === null;
   const draftWorktree = workspace.activeWorktreeId;
+  const draftingCloud = workspace.activePlacement === 'cloud';
 
   // Anything that changes a place's state: a turn finishing, a worktree added or removed.
   const signature = [
@@ -376,9 +378,11 @@ export function ProjectThreads({
       <ul>
         <ThreadList
           project={project}
-          threads={threads.filter(t => t.worktreeId === null)}
+          threads={threads.filter(
+            t => t.worktreeId === null && t.placement !== 'cloud',
+          )}
           worktreeId={null}
-          drafting={drafting && !draftWorktree}
+          drafting={drafting && !draftWorktree && !draftingCloud}
           depth={1}
           activeThreadId={workspace.activeThreadId}
           onOpenThread={onOpenThread}
@@ -508,7 +512,31 @@ export function ProjectThreads({
       );
     });
 
-  const nodes = [localGroup, ...worktreeGroups];
+  // Cloud threads work in their own sandboxes, not in Local or a worktree, so they get a group with no place actions.
+  const cloudThreads = threads.filter(t => t.placement === 'cloud');
+  const cloudGroup =
+    cloudThreads.length > 0 || (drafting && draftingCloud) ? (
+      <div key="cloud">
+        <div className="flex h-7 items-center gap-1.5 pl-[11px] type-small text-muted-ink">
+          <CloudIcon size={12} />
+          Cloud
+        </div>
+        <ul>
+          <ThreadList
+            project={project}
+            threads={cloudThreads}
+            worktreeId={null}
+            drafting={drafting && draftingCloud}
+            depth={1}
+            activeThreadId={workspace.activeThreadId}
+            onOpenThread={onOpenThread}
+            onMore={() => onEditProject(project, 'threads')}
+          />
+        </ul>
+      </div>
+    ) : null;
+
+  const nodes = [localGroup, ...worktreeGroups, cloudGroup];
 
   return (
     <div className="mt-0.5 space-y-1">

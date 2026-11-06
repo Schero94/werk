@@ -1,0 +1,29 @@
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+import tailwindcss from '@tailwindcss/vite';
+import react from '@vitejs/plugin-react';
+import {defineConfig} from 'vite';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * The web client: the desktop renderer built for a browser, talking to a cloud host over HTTP (`src/web.tsx`). The
+ * cloud host serves `out/web` when started with `ROKURA_WEB_DIR` pointing at it.
+ */
+export default defineConfig({
+  root: path.resolve(root, 'src/renderer'),
+  base: '/',
+  resolve: {
+    alias: {'@': path.resolve(root, 'src/renderer/src')},
+  },
+  plugins: [react(), tailwindcss()],
+  build: {
+    outDir: path.resolve(root, 'out/web'),
+    emptyOutDir: true,
+    minify: true,
+    rollupOptions: {
+      input: path.resolve(root, 'src/renderer/web.html'),
+    },
+  },
+});

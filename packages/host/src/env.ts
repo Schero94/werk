@@ -1,4 +1,4 @@
-import type {SandboxFactory} from '@rokura/sandbox';
+import type {CloudProvider, SandboxFactory} from '@rokura/sandbox';
 
 /**
  * Encrypts secrets (API keys, MCP secrets and tokens) before they're saved in settings. The desktop app uses the OS
@@ -55,6 +55,13 @@ export interface HostEnv {
   images: ImageCodec;
   /** Where threads run: seatbelt on the desktop, unisolated in tests, a container on a cloud host. */
   sandboxes: SandboxFactory;
+  /** Where cloud threads' boxes come from; absent to use Daytona with the key saved in settings. */
+  cloudProvider?: CloudProvider;
+  /**
+   * Every thread runs in the cloud and projects are repositories known by URL: a cloud host has no folders of its own to
+   * offer threads.
+   */
+  cloudOnly?: boolean;
   /** Absent on a headless host. */
   desktop?: DesktopShell;
 }

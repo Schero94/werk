@@ -1,0 +1,179 @@
+import {posix} from 'node:path';
+
+import type {
+  AgentStaging,
+  FileDiff,
+  GitState,
+} from '@rokura/protocol/host-api/types';
+import type {CloudSandbox} from '@rokura/sandbox';
+
+import {textNumstat} from './thread-commit';
+
+/**
+ * The changes bar's git work for a cloud thread, run in its box. A cloud thread is the only one working in its box, so
+ * none of a shared checkout's care (other threads' edits, their staged files) applies: its changed files are its own.
+ */
+export class CloudGit {
+  constructor(private readonly box: CloudSandbox) {}
+
+  /** Where a path the agent wrote is: its repository's folder in the box and the path inside it. */
+  private locate(path: string): {root: string; rel: string} | null {
+    let abs: string;
+
+    try {
+      abs = posix.isAbsolute(path) ? path : this.box.resolve(path);
+    } catch {
+      return null;
+    }
+
+    const mount = this.box.mounts.find(
+      m => abs === m.path || abs.startsWith(`${m.path}/`),
+    );
+
+    return mount
+      ? {root: mount.path, rel: posix.relative(mount.path, abs)}
+      : null;
+  }
+
+  /** The paths grouped by repository. */
+  private byRoot(
+    paths: readonly string[],
+  ): Map<string, {path: string; rel: string}[]> {
+    const groups = new Map<string, {path: string; rel: string}[]>();
+
+    for (const path of paths) {
+      const at = this.locate(path);
+      if (!at) continue;
+      const list = groups.get(at.root) ?? [];
+      list.push({path, rel: at.rel});
+      groups.set(at.root, list);
+    }
+
+    return groups;
+  }
+
+  private git(root: string, args: readonly string[]): Promise<string> {
+    return this.box.git.git(root, args);
+  }
+
+  async state(paths: readonly string[]): Promise<GitState> {
+    const uncommittedPaths: string[] = [];
+
+    for (const [root, files] of this.byRoot(paths)) {
+      const out = await this.git(root, [
+        'status',
+        '--porcelain',
+        '--untracked-files=all',
+        '--',
+        ...files.map(f => f.rel),
+      ]).catch(() => '');
+
+      const changed = new Set(
+        out
+          .split('\n')
+          .filter(Boolean)
+          .map(line =>
+            line
+              .slice(3)
+              .replace(/^.* -> /, '')
+              .replace(/^"|"$/g, ''),
+          ),
+      );
+
+      for (const f of files)
+        if (changed.has(f.rel)) uncommittedPaths.push(f.path);
+    }
+
+    let unpushed = 0;
+    let hasRemote = false;
+
+    for (const m of this.box.mounts) {
+      const remote = await this.git(m.path, ['remote']).catch(() => '');
+      if (remote.trim()) hasRemote = true;
+      unpushed += await this.unpushed(m.path);
+    }
+
+    return {
+      uncommitted: uncommittedPaths.length,
+      uncommittedPaths,
+      unpushed,
+      canPush: unpushed > 0 && hasRemote,
+      hasRemote,
+    };
+  }
+
+  /** Commits on the thread's branch the remote doesn't have. */
+  private async unpushed(root: string): Promise<number> {
+    const range = (await this.git(root, ['rev-parse', '@{u}']).catch(() => ''))
+      ? ['@{u}..HEAD']
+      : ['HEAD', '--not', '--remotes'];
+
+    return (
+      Number(
+        await this.git(root, ['rev-list', '--count', ...range]).catch(
+          () => '0',
+        ),
+      ) || 0
+    );
+  }
+
+  async commit(paths: readonly string[], message: string): Promise<GitState> {
+    let committed = false;
+
+    for (const [root, files] of this.byRoot(paths)) {
+      const rels = files.map(f => f.rel);
+      await this.git(root, ['add', '-A', '--', ...rels]);
+      const staged = await this.git(root, ['diff', '--cached', '--name-only']);
+      if (!staged.trim()) continue;
+      await this.git(root, ['commit', '-m', message, '--', ...rels]);
+      committed = true;
+    }
+
+    if (!committed) throw new Error('There is nothing to commit.');
+
+    return this.state(paths);
+  }
+
+  /** Stages the thread's files so the agent can write the commit itself. */
+  async stage(paths: readonly string[]): Promise<AgentStaging> {
+    const staged: string[] = [];
+
+    for (const [root, files] of this.byRoot(paths)) {
+      await this.git(root, ['add', '-A', '--', ...files.map(f => f.rel)]);
+      const names = new Set(
+        (await this.git(root, ['diff', '--cached', '--name-only'])).split('\n'),
+      );
+
+      for (const f of files) if (names.has(f.rel)) staged.push(f.path);
+    }
+
+    if (staged.length === 0) throw new Error('There is nothing to commit.');
+
+    return {staged, otherStaged: []};
+  }
+
+  /** Pushes the thread's branch in every repository that has commits to push. */
+  async push(paths: readonly string[]): Promise<GitState> {
+    for (const m of this.box.mounts) {
+      if ((await this.unpushed(m.path)) === 0) continue;
+      await this.git(m.path, ['push', '-u', 'origin', 'HEAD']);
+    }
+
+    return this.state(paths);
+  }
+
+  async diff(path: string): Promise<FileDiff> {
+    const at = this.locate(path);
+    if (!at) throw new Error(`${path} is outside the thread's repositories.`);
+    const abs = posix.join(at.root, at.rel);
+    const modified = (await this.box.stat(abs))
+      ? await this.box.readAbsolute(abs)
+      : '';
+
+    const original = await this.git(at.root, ['show', `HEAD:${at.rel}`]).catch(
+      () => '',
+    );
+
+    return {original, modified, ...(await textNumstat(original, modified))};
+  }
+}

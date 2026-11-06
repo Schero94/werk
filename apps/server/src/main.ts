@@ -1,0 +1,29 @@
+import {readConfig} from './env';
+import {createCloudServer} from './server';
+
+const config = readConfig();
+const server = createCloudServer(config);
+
+server.http.listen(config.port, config.host, () => {
+  console.log(`Rokura cloud host on http://${config.host}:${config.port}`);
+  console.log(`Data in ${config.dataDir}`);
+
+  // Pairing needs a code from somewhere a device can't reach on its own: the server's log.
+  const {code, expiresAt} = server.devices.newPairingCode();
+  const minutes = Math.round((expiresAt - Date.now()) / 60_000);
+  const paired = server.devices.list().length;
+  console.log(
+    `Pairing code: ${code} (works once, for ${minutes} minutes; ${paired} device${paired === 1 ? '' : 's'} paired)`,
+  );
+});
+
+let closing = false;
+
+const shutdown = () => {
+  if (closing) return;
+  closing = true;
+  void server.close().finally(() => process.exit(0));
+};
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

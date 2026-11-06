@@ -5,7 +5,7 @@ import type {
   ThreadSummary,
 } from '@rokura/protocol/host-api/types';
 import {CircleAlertIcon} from 'lucide-react';
-import {type FormEvent, useState} from 'react';
+import {type FormEvent, useEffect, useState} from 'react';
 
 import {EmptyStateButton} from '@/components/empty-state';
 import {Field, FieldLabel} from '@/components/field';
@@ -54,13 +54,21 @@ import {
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {McpPanel} from '@/features/mcp';
-import {host} from '@/lib/host';
+import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
 import {ProjectIconPicker} from './project-icon';
 import {PROJECT_TABS, type ProjectTabId} from './project-tabs';
-import {addableKinds, draftName, SourceIcon, sourceDetail} from './sources';
+import {
+  addableKinds,
+  draftName,
+  repoInput,
+  SourceIcon,
+  sourceDetail,
+  sourceInput,
+  sourceKey,
+} from './sources';
 import {ThreadList} from './thread-list';
 
 interface Draft {
@@ -69,7 +77,7 @@ interface Draft {
   problem: string | null;
 }
 
-const keyOf = (a: SourceInput) => `${a.kind}:${a.path}`;
+const keyOf = (a: SourceInput) => sourceKey(a);
 
 /** Creates a project, or edits one when `project` is given. Editing uses the settings layout and `tab`. */
 export function ProjectPage({
@@ -94,13 +102,16 @@ export function ProjectPage({
 
   const [drafts, setDrafts] = useState<Draft[]>(
     project?.sources.map(a => ({
-      input: {id: a.id, kind: a.kind, path: a.path},
+      input: sourceInput(a),
       name: a.name,
       problem: a.problem,
     })) ?? [],
   );
 
   const [error, setError] = useState<string | null>(null);
+  /** A repository URL typed into the empty state but not yet added; Create project takes it too. */
+  const [pending, setPending] = useState<SourceInput | null>(null);
+  const onLaptop = !!local();
   const firstFolder = drafts.find(d => d.input.kind === 'folder');
   const folderCount = drafts.filter(d => d.input.kind === 'folder').length;
 
@@ -120,12 +131,20 @@ export function ProjectPage({
     });
 
   const save = async () => {
-    if (!firstFolder) return setError('Add at least one folder.');
+    const sources = drafts.map(d => d.input);
+    if (pending && !sources.some(s => keyOf(s) === keyOf(pending)))
+      sources.push(pending);
+    if (sources.length === 0)
+      return setError(
+        onLaptop
+          ? 'Add at least one folder or repository.'
+          : 'Add at least one repository.',
+      );
 
     try {
       const input = {
         name: name.trim(),
-        sources: drafts.map(d => d.input),
+        sources,
         icon,
         warnSharedCommits: warnShared,
         memoryOff: !memoryOn,
@@ -161,19 +180,22 @@ export function ProjectPage({
             id="project-name"
             value={name}
             onChange={e => setName(e.target.value)}
-            placeholder={drafts[0]?.name ?? 'My project'}
+            placeholder={
+              drafts[0]?.name ?? (pending ? draftName(pending) : 'My project')
+            }
             autoFocus={!project}
           />
         </div>
       </Field>
 
       <Field>
-        <FieldLabel>Folders</FieldLabel>
+        <FieldLabel>{onLaptop ? 'Folders' : 'Repositories'}</FieldLabel>
         <FolderList
           drafts={drafts}
           firstFolder={firstFolder}
           folderCount={folderCount}
           onAdd={add}
+          onPending={setPending}
           onRemove={draft =>
             setDrafts(current => current.filter(x => x !== draft))
           }
@@ -202,7 +224,9 @@ export function ProjectPage({
           <PageHeader>
             <PageTitle>New project</PageTitle>
             <PageDescription>
-              Roku reads and changes files only inside the folders you add.
+              {onLaptop
+                ? 'Roku reads and changes files only inside the folders you add.'
+                : 'Each thread clones these repositories into its own cloud sandbox.'}
             </PageDescription>
           </PageHeader>
           {fields}
@@ -267,11 +291,13 @@ export function ProjectPage({
                 <SettingsGroupHead>
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <SettingsGroupTitle>
-                      Folders <SettingsCount>{drafts.length}</SettingsCount>
+                      {onLaptop ? 'Folders' : 'Repositories'}{' '}
+                      <SettingsCount>{drafts.length}</SettingsCount>
                     </SettingsGroupTitle>
                     <SettingsGroupHint>
-                      Roku reads and changes files only inside these. Commands
-                      run in the first one.
+                      {onLaptop
+                        ? 'Roku reads and changes files only inside these. Commands run in the first one.'
+                        : 'Each thread clones these into its own cloud sandbox.'}
                     </SettingsGroupHint>
                   </div>
                   {drafts.length > 0 && (
@@ -359,29 +385,43 @@ function FolderList({
   firstFolder,
   folderCount,
   onAdd,
+  onPending,
   onRemove,
 }: {
   drafts: Draft[];
   firstFolder: Draft | undefined;
   folderCount: number;
   onAdd: (inputs: SourceInput[]) => void;
+  onPending?: (input: SourceInput | null) => void;
   onRemove: (draft: Draft) => void;
 }) {
   if (drafts.length === 0) {
-    const first = addableKinds()[0];
+    const folders = addableKinds().find(k => k.kind === 'folder')?.pick;
 
     return (
       <SettingsCard>
-        <EmptyStateButton
-          icon={<FolderIcon size={16} />}
-          title="Choose a folder"
-          detail={
-            first
-              ? 'You can add more than one.'
-              : 'Folders can only be added on the computer the host runs on.'
-          }
-          onClick={async () => first && onAdd(await first.pick())}
-        />
+        {folders ? (
+          <EmptyStateButton
+            icon={<FolderIcon size={16} />}
+            title="Choose a folder"
+            detail="You can add more than one, or a git repository for cloud threads."
+            onClick={async () => onAdd(await folders())}
+          />
+        ) : (
+          <div className="flex flex-col gap-2 p-4">
+            <p className="type-small text-muted-ink">
+              Paste a git repository's URL. Threads clone it into their own
+              cloud sandbox.
+            </p>
+            <RepoUrlForm
+              onAdd={input => {
+                onPending?.(null);
+                onAdd([input]);
+              }}
+              onPending={onPending}
+            />
+          </div>
+        )}
       </SettingsCard>
     );
   }
@@ -473,7 +513,25 @@ function AddMenu({
   variant?: 'ghost' | 'outline';
 }) {
   const kinds = addableKinds();
+  const [typingUrl, setTypingUrl] = useState(false);
   if (kinds.length === 0) return null;
+
+  const choose = async (k: (typeof kinds)[number]) => {
+    if (k.pick) onAdd(await k.pick());
+    else setTypingUrl(true);
+  };
+
+  if (typingUrl)
+    return (
+      <RepoUrlForm
+        className={className}
+        onAdd={input => {
+          onAdd([input]);
+          setTypingUrl(false);
+        }}
+        onCancel={() => setTypingUrl(false)}
+      />
+    );
 
   if (kinds.length === 1) {
     const only = kinds[0]!;
@@ -484,7 +542,7 @@ function AddMenu({
         variant={variant}
         size="sm"
         className={cn(className)}
-        onClick={async () => onAdd(await only.pick())}
+        onClick={() => void choose(only)}
       >
         <PlusIcon size={13} />
         Add {only.label.replace('…', '').toLowerCase()}
@@ -510,15 +568,73 @@ function AddMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         {kinds.map(k => (
-          <DropdownMenuItem
-            key={k.kind}
-            onClick={async () => onAdd(await k.pick())}
-          >
+          <DropdownMenuItem key={k.kind} onClick={() => void choose(k)}>
             <SourceIcon kind={k.kind} size={13} />
             {k.label}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** A one-line field for a git repository's URL; repos are cloned into cloud sandboxes, never onto this computer. */
+function RepoUrlForm({
+  onAdd,
+  onCancel,
+  onPending,
+  className,
+}: {
+  onAdd: (input: SourceInput) => void;
+  onCancel?: () => void;
+  /** Told about every valid URL as it's typed, so the page can take it without Add being pressed. */
+  onPending?: (input: SourceInput | null) => void;
+  className?: string;
+}) {
+  const [url, setUrl] = useState('');
+  const input = repoInput(url);
+  useEffect(() => onPending?.(input), [url]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Not a <form>: this sits inside the project page's own form.
+  const submit = () => {
+    if (!input) return;
+    onAdd(input);
+    setUrl('');
+  };
+
+  return (
+    <div className={cn('flex items-center gap-2', className)}>
+      <Input
+        autoFocus
+        value={url}
+        placeholder="https://github.com/owner/repo"
+        aria-label="Repository URL"
+        className="h-8 min-w-64"
+        onChange={e => setUrl(e.target.value)}
+        onKeyDown={e => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            submit();
+          } else if (e.key === 'Escape' && onCancel) {
+            e.preventDefault();
+            onCancel();
+          }
+        }}
+      />
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={!input}
+        onClick={submit}
+      >
+        Add
+      </Button>
+      {onCancel && (
+        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+      )}
+    </div>
   );
 }

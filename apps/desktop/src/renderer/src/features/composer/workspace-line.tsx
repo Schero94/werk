@@ -1,5 +1,5 @@
-import type {Project} from '@rokura/protocol/host-api/types';
-import {GitBranchIcon} from 'lucide-react';
+import type {Placement, Project} from '@rokura/protocol/host-api/types';
+import {CloudIcon, GitBranchIcon, LaptopIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {TerminalIcon} from '@/components/icons';
@@ -14,18 +14,26 @@ import {host} from '@/lib/host';
 export function WorkspaceLine({
   project,
   worktreeId,
+  placement = 'local',
+  placements,
+  onPlacement,
   onOpenTerminal,
 }: {
   project: Project;
   /** The worktree the thread works in, or null for Local. */
   worktreeId: string | null;
+  placement?: Placement;
+  /** Where the thread could run instead; given only while it can still change, i.e. before it starts. */
+  placements?: Placement[];
+  onPlacement?: (placement: Placement) => void;
   onOpenTerminal?: () => void;
 }) {
   const [currentBranch, setCurrentBranch] = useState<string | null>(null);
+  const cloud = placement === 'cloud';
 
   // Local's branch can change outside the app, so it's read again when the window comes back into focus.
   useEffect(() => {
-    if (worktreeId) return;
+    if (worktreeId || cloud) return;
     let live = true;
     const load = () =>
       host
@@ -40,17 +48,21 @@ export function WorkspaceLine({
       live = false;
       window.removeEventListener('focus', load);
     };
-  }, [project.id, worktreeId]);
+  }, [project.id, worktreeId, cloud]);
 
   const worktree = worktreeId
     ? project.worktrees.find(w => w.id === worktreeId)
     : undefined;
 
-  const branch = worktree
-    ? [...new Set(worktree.repos.map(r => r.branch))].join(', ')
-    : worktreeId
-      ? null
-      : currentBranch;
+  const branch = cloud
+    ? null
+    : worktree
+      ? [...new Set(worktree.repos.map(r => r.branch))].join(', ')
+      : worktreeId
+        ? null
+        : currentBranch;
+
+  const canSwitch = !!onPlacement && (placements?.length ?? 0) > 1;
 
   const where = worktree
     ? `${worktree.name}, on ${branch}`
@@ -81,6 +93,12 @@ export function WorkspaceLine({
             </span>
           </span>
         )}
+        {(cloud || canSwitch) && (
+          <PlacementSwitch
+            placement={placement}
+            onChange={canSwitch ? onPlacement : undefined}
+          />
+        )}
       </p>
       {onOpenTerminal && (
         <Button
@@ -99,5 +117,49 @@ export function WorkspaceLine({
         </Button>
       )}
     </div>
+  );
+}
+
+/** Shows where the thread runs; clicking flips a blank thread between this computer and a cloud sandbox. */
+function PlacementSwitch({
+  placement,
+  onChange,
+}: {
+  placement: Placement;
+  onChange?: (placement: Placement) => void;
+}) {
+  const cloud = placement === 'cloud';
+  const Icon = cloud ? CloudIcon : LaptopIcon;
+  const label = cloud ? 'Cloud sandbox' : 'This computer';
+  const content = (
+    <>
+      <Icon size={11} />
+      {label}
+    </>
+  );
+
+  if (!onChange)
+    return (
+      <span
+        className="inline-flex items-center gap-[5px]"
+        title="Runs in its own cloud sandbox"
+      >
+        {content}
+      </span>
+    );
+
+  return (
+    <button
+      type="button"
+      className="inline-flex items-center gap-[5px] hover:text-ink"
+      title={
+        cloud
+          ? 'Runs in its own cloud sandbox. Click to run on this computer instead.'
+          : 'Runs on this computer. Click to run in a cloud sandbox instead.'
+      }
+      onClick={() => onChange(cloud ? 'local' : 'cloud')}
+    >
+      {content}
+    </button>
   );
 }

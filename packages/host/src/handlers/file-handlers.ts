@@ -1,6 +1,6 @@
 import {existsSync} from 'node:fs';
 import {readFile, stat} from 'node:fs/promises';
-import {extname, relative} from 'node:path';
+import {extname, posix, relative} from 'node:path';
 
 import type {FileArtifact} from '@rokura/protocol/host-api/artifacts';
 
@@ -51,8 +51,41 @@ export function fileHandlers(
     };
   }
 
+  /** The file in the open cloud thread's box, or null; undefined when the open thread isn't a cloud one. */
+  async function findInCloud(path: string) {
+    const projectId = store.activeProjectId;
+    const threadId = store.activeThreadId;
+    if (!projectId || store.placement(threadId) !== 'cloud') return undefined;
+    const box = ctx.cloud.sandbox(projectId, threadId);
+
+    let abs: string;
+
+    try {
+      abs = posix.isAbsolute(path) ? path : box.resolve(path);
+    } catch {
+      return null;
+    }
+
+    const mount = box.mounts.find(
+      m => abs === m.path || abs.startsWith(`${m.path}/`),
+    );
+
+    if (!mount || !threadId || !store.thread(threadId)?.cloudBoxId) return null;
+    const info = await box.stat(abs).catch(() => undefined);
+    if (!info) return null;
+
+    return {
+      box,
+      abs,
+      info,
+      where: {folder: mount.name, relative: posix.relative(mount.path, abs)},
+    };
+  }
+
   return {
-    findFile(path) {
+    async findFile(path) {
+      const cloud = await findInCloud(path);
+      if (cloud !== undefined) return cloud?.where ?? null;
       const file = find(path);
       if (!file) return null;
 
@@ -64,6 +97,37 @@ export function fileHandlers(
     },
 
     async readFile(path): Promise<FileArtifact> {
+      const cloud = await findInCloud(path);
+
+      if (cloud === null) throw new Error(`${path} isn't in this thread.`);
+
+      if (cloud) {
+        const {where, info, box, abs} = cloud;
+        if (IMAGE_TYPES[extname(abs).toLowerCase()])
+          return {
+            ...where,
+            type: 'unsupported',
+            reason: "Images in a cloud sandbox can't be shown yet.",
+          };
+        if (info.size > MAX_TEXT_BYTES)
+          return {
+            ...where,
+            type: 'unsupported',
+            reason: 'This file is too big to show here.',
+          };
+        const text = await box.readAbsolute(abs).catch(() => null);
+        if (text === null)
+          return {...where, type: 'unsupported', reason: "It's a folder."};
+        if (text.slice(0, 8192).includes('\0'))
+          return {
+            ...where,
+            type: 'unsupported',
+            reason: "This file isn't text.",
+          };
+
+        return {...where, type: 'text', text};
+      }
+
       const file = find(path);
       if (!file) throw new Error(`${path} isn't in this project.`);
       const where = {

@@ -45,6 +45,10 @@ export interface ThreadMeta {
   projectId: string;
   /** The worktree the thread works in; absent for Local, the project's own folders. */
   worktreeId?: string;
+  /** Absent for threads on this computer, which is every thread from before cloud sandboxes. */
+  placement?: 'cloud';
+  /** The cloud thread's box, once it has one. */
+  cloudBoxId?: string;
   title: string;
   createdAt: number;
   updatedAt: number;
@@ -85,6 +89,8 @@ interface StoredWorkspace {
   activeThreadId: string | null;
   /** Where the blank thread will work, when it isn't Local. */
   draftWorktreeId?: string | null;
+  /** Where the blank thread will run, when it isn't this computer. */
+  draftPlacement?: 'cloud' | null;
 }
 
 const MAX_TITLE = 60;
@@ -141,7 +147,9 @@ export class WorkspaceStore {
     if (fileVersion(this.file) === this.version) return;
     const parsed = this.read();
     if (!parsed) return;
-    const {activeProjectId, activeThreadId, draftWorktreeId} = this.data;
+    const {activeProjectId, activeThreadId, draftWorktreeId, draftPlacement} =
+      this.data;
+
     this.data = {
       ...this.data,
       version: 1,
@@ -149,6 +157,7 @@ export class WorkspaceStore {
       activeProjectId,
       activeThreadId,
       draftWorktreeId,
+      draftPlacement,
     };
 
     if (this.data.version < VERSION) this.migrate();
@@ -174,6 +183,18 @@ export class WorkspaceStore {
   /** The worktree a blank thread will be created in, or null for Local. */
   get draftWorktreeId(): string | null {
     return this.data.draftWorktreeId ?? null;
+  }
+
+  /** Where a blank thread will run. */
+  get draftPlacement(): 'local' | 'cloud' {
+    return this.data.draftPlacement ?? 'local';
+  }
+
+  /** Where a thread, or the blank one (null), runs. */
+  placement(threadId: string | null): 'local' | 'cloud' {
+    return threadId
+      ? (this.thread(threadId)?.placement ?? 'local')
+      : this.draftPlacement;
   }
 
   project(id: string | null): StoredProject | undefined {
@@ -203,6 +224,8 @@ export class WorkspaceStore {
   ): {name: string; path: string}[] {
     const project = this.project(projectId);
     if (!project) return [];
+    // A cloud thread's folders are in its box, not on this computer.
+    if (this.placement(threadId) === 'cloud') return [];
     const worktreeId = threadId
       ? this.thread(threadId)?.worktreeId
       : this.draftWorktreeId;
@@ -219,11 +242,17 @@ export class WorkspaceStore {
     projectId: string | null,
     threadId: string | null,
     worktreeId: string | null = null,
+    placement: 'local' | 'cloud' = 'local',
   ): void {
     this.refresh();
     this.data.activeProjectId = projectId;
     this.data.activeThreadId = threadId;
-    this.data.draftWorktreeId = threadId ? null : worktreeId;
+    this.data.draftWorktreeId =
+      threadId || placement === 'cloud' ? null : worktreeId;
+
+    this.data.draftPlacement =
+      !threadId && placement === 'cloud' ? 'cloud' : null;
+
     this.checkActive();
     this.save();
   }
@@ -393,6 +422,7 @@ export class WorkspaceStore {
     firstMessage: string,
     modelId?: string,
     worktreeId?: string,
+    placement: 'local' | 'cloud' = 'local',
   ): ThreadMeta {
     this.refresh();
     const now = Date.now();
@@ -409,7 +439,9 @@ export class WorkspaceStore {
       createdAt: now,
       updatedAt: now,
       modelId,
-      ...(worktreeId && {worktreeId}),
+      ...(placement === 'cloud'
+        ? {placement: 'cloud' as const}
+        : worktreeId && {worktreeId}),
       owner: {hostId: hostId(this.dataDir), since: now},
     };
 
@@ -430,6 +462,7 @@ export class WorkspaceStore {
         | 'contextLimit'
         | 'archivedAt'
         | 'unread'
+        | 'cloudBoxId'
       >
     >,
   ): void {
@@ -459,6 +492,8 @@ export class WorkspaceStore {
       id,
       projectId: source.projectId,
       ...(source.worktreeId && {worktreeId: source.worktreeId}),
+      // A fork in the cloud gets its own box, cloned afresh.
+      ...(source.placement && {placement: source.placement}),
       title: source.title,
       createdAt: now,
       updatedAt: now,
@@ -500,7 +535,8 @@ export class WorkspaceStore {
 
     const repoDirs = meta?.worktreeId
       ? (worktree?.repos.map(r => r.path) ?? [])
-      : (project?.sources.map(s => s.path) ?? []);
+      : (project?.sources.flatMap(s => (s.kind === 'folder' ? [s.path] : [])) ??
+        []);
 
     for (const dir of repoDirs)
       if (existsSync(dir)) void dropSnapshot(dir, id).catch(() => {});
@@ -744,6 +780,8 @@ export class WorkspaceStore {
     ) {
       this.data.draftWorktreeId = null;
     }
+
+    if (this.data.activeThreadId) this.data.draftPlacement = null;
   }
 
   private save(): void {

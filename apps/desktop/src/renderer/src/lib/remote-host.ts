@@ -1,0 +1,145 @@
+import type {RokuraApi} from '@rokura/protocol/host-api/ipc';
+import {
+  invokeChannels,
+  pushChannels,
+} from '@rokura/protocol/host-api/ipc-channels';
+
+type Listener = (payload: unknown) => void;
+
+export interface RemoteHostOptions {
+  /** The host's address, e.g. `http://rokura.tailnet:4317`; empty for the page's own origin. */
+  base: string;
+  /** This device's token from pairing. */
+  token: string;
+  /** The host no longer knows the token (revoked, or its data was reset). */
+  onUnauthorized: () => void;
+}
+
+/** Longest wait between attempts to reopen the event stream. */
+const MAX_RETRY_MS = 15_000;
+
+/**
+ * The host API over HTTP to a cloud host: each call is a `POST /api/call`, and pushes arrive on one server-sent event
+ * stream that reopens itself when it drops. Missed thread events are fetched by the transcript with
+ * `threadEventsSince` once it sees a gap; the workspace is fetched again on reconnect, since its pushes are whole views.
+ */
+export function remoteHost({
+  base,
+  token,
+  onUnauthorized,
+}: RemoteHostOptions): RokuraApi {
+  const auth = {authorization: `Bearer ${token}`};
+  const listeners = new Map<string, Set<Listener>>();
+
+  const emit = (name: string, payload: unknown) => {
+    for (const listener of listeners.get(name) ?? []) {
+      try {
+        listener(payload);
+      } catch (err) {
+        console.error(`A ${name} listener failed:`, err);
+      }
+    }
+  };
+
+  const call = async (name: string, args: unknown[]): Promise<unknown> => {
+    const res = await fetch(`${base}/api/call`, {
+      method: 'POST',
+      headers: {...auth, 'content-type': 'application/json'},
+      body: JSON.stringify({name, args}),
+    });
+
+    if (res.status === 401) onUnauthorized();
+    if (!res.ok) throw new Error(`The host answered ${res.status}.`);
+    const body = (await res.json()) as {
+      ok: boolean;
+      value?: unknown;
+      error?: string;
+    };
+
+    if (!body.ok) throw new Error(body.error ?? 'The call failed.');
+
+    return body.value ?? undefined;
+  };
+
+  // One stream for every push, opened on load and reopened with backoff.
+  const listen = async () => {
+    let retry = 500;
+    let first = true;
+
+    for (;;) {
+      try {
+        const res = await fetch(`${base}/api/events`, {headers: auth});
+        if (res.status === 401) return onUnauthorized();
+        if (!res.ok || !res.body) throw new Error(`events: ${res.status}`);
+        retry = 500;
+        if (!first)
+          void call('getWorkspace', []).then(ws =>
+            emit('workspaceChanged', ws),
+          );
+        first = false;
+
+        const reader = res.body
+          .pipeThrough(new TextDecoderStream())
+          .getReader();
+
+        let buffer = '';
+
+        for (;;) {
+          const {value, done} = await reader.read();
+          if (done) break;
+          buffer += value;
+          let end: number;
+
+          while ((end = buffer.indexOf('\n\n')) >= 0) {
+            const frame = buffer.slice(0, end);
+            buffer = buffer.slice(end + 2);
+            const data = frame
+              .split('\n')
+              .filter(line => line.startsWith('data: '))
+              .map(line => line.slice(6))
+              .join('\n');
+
+            if (!data) continue;
+            const {name, payload} = JSON.parse(data) as {
+              name: string;
+              payload: unknown;
+            };
+
+            emit(name, payload);
+          }
+        }
+      } catch (err) {
+        console.warn('Lost the connection to the host; retrying.', err);
+      }
+
+      await new Promise(resolve => setTimeout(resolve, retry));
+      retry = Math.min(retry * 2, MAX_RETRY_MS);
+    }
+  };
+
+  void listen();
+
+  const api: Record<string, unknown> = {
+    platform: 'web',
+    // A cloud host isn't on this machine: no dialogs, terminals or file paths.
+    capabilities: {local: false},
+    pathForFile: () => '',
+  };
+
+  for (const name of Object.keys(invokeChannels))
+    api[name] = (...args: unknown[]) => call(name, args);
+
+  for (const name of Object.keys(pushChannels)) {
+    api[`on${name[0]!.toUpperCase()}${name.slice(1)}`] = (
+      listener: Listener,
+    ) => {
+      const set = listeners.get(name) ?? new Set();
+      set.add(listener);
+      listeners.set(name, set);
+
+      return () => set.delete(listener);
+    };
+  }
+
+  return api as unknown as RokuraApi;
+}

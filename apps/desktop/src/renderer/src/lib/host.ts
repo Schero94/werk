@@ -1,4 +1,13 @@
-import type {LocalApi, PortableApi} from '@rokura/protocol/host-api/ipc';
+import type {
+  LocalApi,
+  PortableApi,
+  RokuraApi,
+} from '@rokura/protocol/host-api/ipc';
+
+/** Puts a host in place of the desktop preload's, e.g. the web client's connection to a remote host. */
+export function installHost(api: RokuraApi): void {
+  window.rokura = api;
+}
 
 /**
  * The renderer's only way to reach the host. `host` has the calls every host serves, local or remote. `local()` has

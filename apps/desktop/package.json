@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "electron-vite build",
+    "build:web": "vite build -c vite.web.config.ts",
     "start": "electron-vite preview",
     "bench:memory": "electron --js-flags=--expose-gc scripts/bench-memory.cjs",
     "stable": "node scripts/stable.mjs",

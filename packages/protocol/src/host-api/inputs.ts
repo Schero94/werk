@@ -55,7 +55,18 @@ export const SourceInput = z.discriminatedUnion('kind', [
     kind: z.literal('folder'),
     path: text(4096).refine(isAbsolutePath, 'A folder needs an absolute path.'),
   }),
+  z.strictObject({
+    id: Id.optional(),
+    kind: z.literal('repo'),
+    url: text(2048).refine(
+      u => /^(https?:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:)\S+$/.test(u.trim()),
+      'A repository needs an https or ssh URL.',
+    ),
+    branch: text(255).nullable().optional(),
+  }),
 ]);
+
+export const Placement = z.enum(['local', 'cloud']);
 export type SourceInput = z.infer<typeof SourceInput>;
 
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;

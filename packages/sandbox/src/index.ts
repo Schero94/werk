@@ -1,3 +1,4 @@
+export * from './cloud/index.ts';
 export {commandEnv} from './env.ts';
 export {
   localSandboxes,

@@ -34,7 +34,7 @@ test('new folders get unique names and duplicates are dropped', () => {
   );
 
   assert.deepEqual(
-    sources.map(x => [x.name, x.path]),
+    sources.map(x => [x.name, x.kind === 'folder' ? x.path : x.url]),
     [
       ['app', a],
       ['app-2', b],

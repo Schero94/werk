@@ -365,6 +365,12 @@ export function App() {
       null)
     : (workspace?.activeWorktreeId ?? null);
 
+  // Cloud threads keep their files in a sandbox, so nothing on this computer (terminals, worktrees) applies to them.
+  const placement = session?.threadId
+    ? (workspace?.threads.find(t => t.id === session.threadId)?.placement ??
+      'local')
+    : (workspace?.activePlacement ?? 'local');
+
   const toolTabs = usePlaceTabs(session?.projectId ?? null, placeWorktreeId);
   const projectId = session?.projectId ?? null;
   const conflictPlace = useMemo(
@@ -490,7 +496,8 @@ export function App() {
   const canAttach = ready && !showingProjectPage && !showingTab;
 
   // Settings overlays the current view, so closing it returns to where the user was.
-  const openSettings = () => {
+  const openSettings = (tab?: SettingsTabId) => {
+    if (tab) setSettingsTab(tab);
     setShowUsage(false);
     setRailPage('settings');
     setShowSettings(true);
@@ -523,6 +530,7 @@ export function App() {
           setSettingsTab('models');
           openSettings();
         },
+        openCloudSettings: () => openSettings('cloud'),
         save: async (apiKey: string) => {
           setSettings(await host.testModelKey(threadModel.id, apiKey));
           const last = transcript.items.findLast(item => item.kind === 'user');
@@ -761,7 +769,13 @@ export function App() {
           <WorkspaceLine
             project={project}
             worktreeId={worktreeId}
-            onOpenTerminal={local ? showTerminal : undefined}
+            placement={placement}
+            // Only a blank thread can still change where it runs.
+            placements={session.threadId ? undefined : workspace.placements}
+            onPlacement={p => void host.newThread(project.id, undefined, p)}
+            onOpenTerminal={
+              local && placement === 'local' ? showTerminal : undefined
+            }
           />
         ) : null
       }
@@ -1150,7 +1164,11 @@ export function App() {
                     <StartError
                       error={session.error}
                       source={session.errorSource}
-                      onOpenSettings={openSettings}
+                      onOpenSettings={() =>
+                        openSettings(
+                          session.errorSource === 'cloud' ? 'cloud' : undefined,
+                        )
+                      }
                       onEditProject={editProject}
                     />
                   ) : !hasItems ? (

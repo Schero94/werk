@@ -1,23 +1,32 @@
 import type {SourceInput} from '@rokura/protocol/host-api/inputs';
 import type {Source, SourceKind} from '@rokura/protocol/host-api/types';
 
-import {FolderIcon} from '@/components/icons';
+import {BranchIcon, FolderIcon} from '@/components/icons';
 import {local} from '@/lib/host';
 
 interface AddableKind {
   kind: SourceKind;
   label: string;
-  /** Returns nothing when the user cancels. */
-  pick: () => Promise<SourceInput[]>;
+  /** Returns nothing when the user cancels. Absent for repos, which are typed in as a URL instead. */
+  pick?: () => Promise<SourceInput[]>;
+}
+
+/** A repo source from a typed URL (https or ssh), or null when it doesn't look like one. */
+export function repoInput(text: string): SourceInput | null {
+  const url = text.trim();
+  if (!/^(https?:\/\/|ssh:\/\/|git@)[^\s]+$/.test(url)) return null;
+
+  return {kind: 'repo', url};
 }
 
 /**
  * What the "Add" menu offers, one entry per kind. Folders are picked with the host machine's own dialog, so a remote
- * host offers none until it has a folder browser of its own.
+ * host offers only repos, which are cloned into cloud sandboxes.
  */
 export function addableKinds(): AddableKind[] {
+  const repo: AddableKind = {kind: 'repo', label: 'Git repository…'};
   const api = local();
-  if (!api) return [];
+  if (!api) return [repo];
 
   return [
     {
@@ -26,6 +35,7 @@ export function addableKinds(): AddableKind[] {
       pick: async () =>
         (await api.pickFolders()).map(path => ({kind: 'folder', path})),
     },
+    repo,
   ];
 }
 
@@ -39,15 +49,35 @@ export function SourceIcon({
   switch (kind) {
     case 'folder':
       return <FolderIcon size={size} />;
+    case 'repo':
+      return <BranchIcon size={size} />;
   }
 }
 
-/** A secondary line identifying the source, e.g. a folder's path. */
-export function sourceDetail(a: Pick<Source, 'kind' | 'path'>): string {
+type SourceRef =
+  | {kind: 'folder'; path: string}
+  | {kind: 'repo'; url: string; branch?: string | null};
+
+/** A secondary line identifying the source: a folder's path or a repo's URL. */
+export function sourceDetail(a: SourceRef): string {
   switch (a.kind) {
     case 'folder':
       return a.path;
+    case 'repo':
+      return a.branch ? `${a.url} (${a.branch})` : a.url;
   }
+}
+
+/** Identifies a source for de-duplication. */
+export function sourceKey(a: SourceRef): string {
+  return a.kind === 'folder' ? `folder:${a.path}` : `repo:${a.url}`;
+}
+
+/** The input that would recreate a saved source. */
+export function sourceInput(a: Source): SourceInput {
+  return a.kind === 'folder'
+    ? {id: a.id, kind: 'folder', path: a.path}
+    : {id: a.id, kind: 'repo', url: a.url, branch: a.branch ?? null};
 }
 
 /** The name an source will likely get before the project is saved. */
@@ -55,5 +85,13 @@ export function draftName(a: SourceInput): string {
   switch (a.kind) {
     case 'folder':
       return a.path.split(/[\\/]/).filter(Boolean).at(-1) ?? a.path;
+    case 'repo':
+      return (
+        a.url
+          .replace(/\.git$/, '')
+          .split(/[/:]/)
+          .filter(Boolean)
+          .at(-1) ?? a.url
+      );
   }
 }

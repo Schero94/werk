@@ -21,7 +21,9 @@ export function normalizeSources(
   existing: readonly StoredSource[],
 ): StoredSource[] {
   const keyOf = (a: SourceInput | StoredSource) =>
-    `${a.kind}:${resolve(a.path)}`;
+    a.kind === 'folder'
+      ? `folder:${resolve(a.path)}`
+      : `repo:${normalizeRepoUrl(a.url)}`;
 
   const byId = new Map(existing.map(a => [a.id, a]));
   const byKey = new Map(existing.map(a => [keyOf(a), a]));
@@ -40,7 +42,7 @@ export function normalizeSources(
         : undefined) ?? byKey.get(key);
 
     if (match) {
-      kept.push({...match, path: resolve(input.path)});
+      kept.push(refresh(match, input));
     } else {
       fresh.push({index: kept.length, input});
       kept.push(null);
@@ -54,21 +56,58 @@ export function normalizeSources(
     let name = base;
     for (let i = 2; used.has(name); i++) name = `${base}-${i}`;
     used.add(name);
-    kept[index] = {
-      id: randomUUID(),
-      kind: input.kind,
-      name,
-      path: resolve(input.path),
-    };
+    kept[index] =
+      input.kind === 'folder'
+        ? {id: randomUUID(), kind: 'folder', name, path: resolve(input.path)}
+        : {
+            id: randomUUID(),
+            kind: 'repo',
+            name,
+            url: input.url.trim(),
+            branch: input.branch?.trim() || null,
+          };
   }
 
   return kept as StoredSource[];
+}
+
+/** An existing source with what the input changes about it. */
+function refresh(match: StoredSource, input: SourceInput): StoredSource {
+  if (match.kind === 'folder' && input.kind === 'folder')
+    return {...match, path: resolve(input.path)};
+  if (match.kind === 'repo' && input.kind === 'repo')
+    return {
+      ...match,
+      url: input.url.trim(),
+      branch:
+        input.branch === undefined
+          ? match.branch
+          : input.branch?.trim() || null,
+    };
+
+  return match;
+}
+
+/** A repository URL compared loosely: no trailing `.git` or slash, any case. */
+export function normalizeRepoUrl(url: string): string {
+  return url
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\.git$/, '')
+    .toLowerCase();
 }
 
 function defaultName(input: SourceInput): string {
   switch (input.kind) {
     case 'folder':
       return basename(resolve(input.path)).replace(/[\\/]/g, '') || 'folder';
+    case 'repo':
+      return (
+        normalizeRepoUrl(input.url)
+          .split(/[/:]/)
+          .pop()
+          ?.replace(/[^\w.-]/g, '') || 'repo'
+      );
   }
 }
 
@@ -76,7 +115,14 @@ export function sourceProblem(a: StoredSource): string | null {
   switch (a.kind) {
     case 'folder':
       return existsSync(a.path) ? null : `Folder not found: ${a.path}`;
+    case 'repo':
+      return null;
   }
+}
+
+/** The folder a source has on this host, or null for a repository known only by URL. */
+export function sourcePath(a: StoredSource): string | null {
+  return a.kind === 'folder' ? a.path : null;
 }
 
 export function toPublicSource(a: StoredSource): Source {
@@ -139,6 +185,7 @@ export function worktreeProblem(
   }
 
   for (const a of sources) {
+    if (a.kind !== 'folder') continue;
     const mounted = worktreePath(a.path, worktree);
     if (mounted && !existsSync(mounted))
       return `"${a.name}" doesn't exist on branch ${worktree.repos[0]?.branch}`;

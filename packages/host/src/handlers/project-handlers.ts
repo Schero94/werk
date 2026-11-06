@@ -22,10 +22,21 @@ type ProjectHandlers = Pick<
 const personalFolder = (homeDir: string) =>
   path.join(homeDir, 'Rokura', 'Personal');
 
-/** Projects need a folder: it is where shell commands run. */
-function requireFolder(input: ProjectInput): ProjectInput {
-  if (!input.sources.some(a => a.kind === 'folder'))
-    throw new Error('Add at least one folder.');
+/**
+ * Projects need a folder or a repository: it is where shell commands run. A cloud-only host has no folders of its own
+ * to offer, so its projects are repositories.
+ */
+function requireFolder(input: ProjectInput, cloudOnly = false): ProjectInput {
+  if (input.sources.length === 0)
+    throw new Error(
+      cloudOnly
+        ? 'Add at least one repository.'
+        : 'Add at least one folder or repository.',
+    );
+  if (cloudOnly && input.sources.some(s => s.kind === 'folder'))
+    throw new Error(
+      'This host runs every thread in the cloud, so projects are git repositories, not folders.',
+    );
 
   return input;
 }
@@ -45,13 +56,20 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     },
 
     createProject(input) {
-      const project = store.createProject(requireFolder(input));
+      const project = store.createProject(
+        requireFolder(input, ctx.env.cloudOnly),
+      );
+
       ctx.activate(project.id, null);
       void refreshRepoIdentities(store, project.id);
     },
 
     // Opens the project on the Personal folder, making both when they don't exist yet.
     createPersonalProject() {
+      if (ctx.env.cloudOnly)
+        throw new Error(
+          'This host runs every thread in the cloud; add a project from a git repository instead.',
+        );
       const folder = personalFolder(ctx.env.homeDir);
       mkdirSync(folder, {recursive: true});
       const existing = store.projects.find(p =>
@@ -73,7 +91,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         store.projects.find(p => p.id === id)?.memoryOff,
       );
 
-      if (store.updateProject(id, requireFolder(input))) {
+      if (store.updateProject(id, requireFolder(input, ctx.env.cloudOnly))) {
         ctx.threads.invalidateAll(id);
         void refreshRepoIdentities(store, id);
       } else if (

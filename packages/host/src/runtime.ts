@@ -9,14 +9,17 @@ import {
   resolveModel,
   titleModelConfig,
 } from '@rokura/core';
-import type {SandboxFactory} from '@rokura/sandbox';
+import type {Sandbox, SandboxFactory} from '@rokura/sandbox';
 
+import type {CloudThreads} from './cloud';
 import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
-import type {WorkspaceStore} from './stores/workspace-store';
+import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
 
 /** The agent can't run because of the project, so the fix lives on the project page rather than in settings. */
 export class ProjectError extends Error {}
+/** Cloud sandboxes aren't set up: fixed in Settings → Cloud. */
+export class CloudSetupError extends Error {}
 
 export type Runtime = ReturnType<typeof resolveRuntime>;
 
@@ -28,9 +31,61 @@ export function resolveRuntime(
   sandboxes: SandboxFactory,
   projectId: string,
   threadId: string | null,
+  cloud?: CloudThreads,
 ) {
   const project = store.project(projectId);
   if (!project) throw new ProjectError('Project not found.');
+  const placement = store.placement(threadId);
+  let sandbox: Sandbox;
+
+  if (placement === 'cloud') {
+    if (!cloud) throw new Error('This host has no cloud sandboxes.');
+    // A missing key is a settings problem, not the project's: thrown plainly so the page offers Settings.
+    if (!cloud.available)
+      throw new CloudSetupError(
+        'Cloud sandboxes need a Daytona API key. Add one in Settings → Cloud.',
+      );
+
+    try {
+      sandbox = cloud.sandbox(projectId, threadId);
+    } catch (err) {
+      throw new ProjectError((err as Error).message);
+    }
+  } else sandbox = localSandbox(settings, store, sandboxes, project, threadId);
+
+  const thread = threadId ? store.thread(threadId) : undefined;
+  const config = settings.modelFor(thread?.modelId);
+  if (!config) throw new Error('No models are enabled. Add one in Settings.');
+  const {config: connected, keys, env} = settings.connection(config.id)!;
+  const resolved = resolveModel(connected, keys, env);
+
+  return {
+    ...resolved,
+    contextWindow: effectiveContextWindow(config, thread?.contextLimit),
+    /** The thread's own cap, if it has one, which the composer's picker shows as chosen. */
+    threadContextLimit: thread?.contextLimit ?? null,
+    modelId: config.id,
+    /** The model's name on its own, e.g. "Claude Sonnet 4.5", where `label` also names the provider. */
+    modelName: config.name,
+    inputs: modelInputs(catalog, config),
+    placement,
+    sandbox,
+    memoryModel: resolveMemoryModel(settings, catalog, {
+      config: connected,
+      keys,
+      env,
+    }),
+  };
+}
+
+/** The thread's sandbox on this computer, in its worktree or the project's own folders, or why it can't have one. */
+function localSandbox(
+  settings: SettingsStore,
+  store: WorkspaceStore,
+  sandboxes: SandboxFactory,
+  project: StoredProject,
+  threadId: string | null,
+): Sandbox {
   const problem = project.sources.map(sourceProblem).find(Boolean);
   if (problem)
     throw new ProjectError(
@@ -51,31 +106,15 @@ export function resolveRuntime(
       );
   }
 
-  const mounts = store.mounts(projectId, threadId);
+  const mounts = store.mounts(project.id, threadId);
   if (mounts.length === 0)
-    throw new ProjectError('This project has no folders. Edit it to add one.');
-  const thread = threadId ? store.thread(threadId) : undefined;
-  const config = settings.modelFor(thread?.modelId);
-  if (!config) throw new Error('No models are enabled. Add one in Settings.');
-  const {config: connected, keys, env} = settings.connection(config.id)!;
-  const resolved = resolveModel(connected, keys, env);
+    throw new ProjectError(
+      project.sources.length
+        ? "This project's repositories can only be worked on in cloud threads."
+        : 'This project has no folders. Edit it to add one.',
+    );
 
-  return {
-    ...resolved,
-    contextWindow: effectiveContextWindow(config, thread?.contextLimit),
-    /** The thread's own cap, if it has one, which the composer's picker shows as chosen. */
-    threadContextLimit: thread?.contextLimit ?? null,
-    modelId: config.id,
-    /** The model's name on its own, e.g. "Claude Sonnet 4.5", where `label` also names the provider. */
-    modelName: config.name,
-    inputs: modelInputs(catalog, config),
-    sandbox: sandboxes({mounts, allowNetwork: settings.network}),
-    memoryModel: resolveMemoryModel(settings, catalog, {
-      config: connected,
-      keys,
-      env,
-    }),
-  };
+  return sandboxes({mounts, allowNetwork: settings.network});
 }
 
 /**

@@ -1,0 +1,4 @@
+{
+  "extends": "@rokura/config/tsconfig.bundler.json",
+  "include": ["src", "test"]
+}

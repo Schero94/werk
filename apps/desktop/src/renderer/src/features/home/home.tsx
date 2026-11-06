@@ -3,6 +3,7 @@ import {CircleAlertIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
 import {
+  BranchIcon,
   CheckIcon,
   ComposeIcon,
   FolderIcon,
@@ -35,35 +36,70 @@ import {
 } from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
+import {local} from '@/lib/host';
 
-const STEPS: {title: string; detail: string; icon: typeof FolderIcon}[] = [
-  {
-    title: 'Add folders',
-    detail: 'Choose the folders Roku can read and edit.',
-    icon: FolderIcon,
-  },
-  {
-    title: 'Describe a task',
-    detail: 'Say what you want done, in plain language.',
-    icon: ComposeIcon,
-  },
-  {
-    title: 'Review the changes',
-    detail: 'Look over what Roku changed before you keep it.',
-    icon: CheckIcon,
-  },
-];
+interface Step {
+  title: string;
+  detail: string;
+  icon: typeof FolderIcon;
+}
+
+const DESCRIBE: Step = {
+  title: 'Describe a task',
+  detail: 'Say what you want done, in plain language.',
+  icon: ComposeIcon,
+};
+
+/** On this computer: Roku works in folders you pick. */
+const LOCAL_INTRO = {
+  title: 'Start with a folder.',
+  description: 'Roku reads and edits code only inside the folders you give it.',
+  steps: [
+    {
+      title: 'Add folders',
+      detail: 'Choose the folders Roku can read and edit.',
+      icon: FolderIcon,
+    },
+    DESCRIBE,
+    {
+      title: 'Review the changes',
+      detail: 'Look over what Roku changed before you keep it.',
+      icon: CheckIcon,
+    },
+  ] satisfies Step[],
+};
+
+/** On a cloud host: each thread clones a repository into its own sandbox, and nothing runs on this device. */
+const CLOUD_INTRO = {
+  title: 'Start with a repository.',
+  description:
+    'Each thread works on its own copy of your repository in a cloud sandbox, so nothing runs on this device.',
+  steps: [
+    {
+      title: 'Add a repository',
+      detail: 'Paste its git URL. Private ones need a git token in settings.',
+      icon: BranchIcon,
+    },
+    DESCRIBE,
+    {
+      title: 'Review, then push',
+      detail:
+        'Roku commits on a branch of its own. Look it over before you push it.',
+      icon: CheckIcon,
+    },
+  ] satisfies Step[],
+};
 
 export function Welcome({onCreateProject}: {onCreateProject: () => void}) {
+  const intro = local() ? LOCAL_INTRO : CLOUD_INTRO;
+
   return (
     <Page>
       <PageBody>
         <PageHeader>
           <Logo size={80} animated className="mb-2" />
-          <PageTitle>Start with a folder.</PageTitle>
-          <PageDescription>
-            Roku reads and edits code only inside the folders you give it.
-          </PageDescription>
+          <PageTitle>{intro.title}</PageTitle>
+          <PageDescription>{intro.description}</PageDescription>
         </PageHeader>
 
         <SettingsGroup>
@@ -71,7 +107,7 @@ export function Welcome({onCreateProject}: {onCreateProject: () => void}) {
             <SettingsGroupTitle>How it works</SettingsGroupTitle>
           </SettingsGroupHead>
           <SettingsCard>
-            {STEPS.map(({title, detail, icon: Icon}) => (
+            {intro.steps.map(({title, detail, icon: Icon}) => (
               <ItemRow key={title}>
                 <ItemMain>
                   <ItemIcon>
@@ -105,7 +141,7 @@ export function StartError({
   onEditProject,
 }: {
   error: string;
-  source: 'project' | 'settings' | null;
+  source: 'project' | 'settings' | 'cloud' | null;
   onOpenSettings: () => void;
   onEditProject: () => void;
 }) {

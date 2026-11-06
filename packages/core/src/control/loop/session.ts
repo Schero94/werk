@@ -477,6 +477,7 @@ export class Session {
       status: TurnStatus,
       error?: string,
       withdrawn?: boolean,
+      errorSource?: 'sandbox',
     ): Promise<TurnResult> => {
       // Before the turn reports finishing, which can start the next one right away.
       await this.watch?.snapshot();
@@ -492,6 +493,7 @@ export class Session {
         type: 'turn.finished',
         status,
         ...(error ? {error} : {}),
+        ...(errorSource ? {errorSource} : {}),
         usage,
         durationMs: result.durationMs,
         ...(withdrawn ? {withdrawn} : {}),
@@ -644,7 +646,7 @@ export class Session {
 
       return abort.signal.aborted
         ? finish('cancelled')
-        : finish('failed', errorMessage(err));
+        : finish('failed', errorMessage(err), false, errorSource(err));
     } finally {
       this.abort = undefined;
       this.steers.length = 0;
@@ -1575,6 +1577,13 @@ function tokens(chars: number): number {
 
 function failure(message: string): ToolResult {
   return {ok: false, output: `Error: ${message}`, summary: message};
+}
+
+/** Errors a sandbox raises about itself carry `source: 'sandbox'` (see `SandboxError` in @rokura/sandbox). */
+function errorSource(err: unknown): 'sandbox' | undefined {
+  return (err as {source?: unknown} | null)?.source === 'sandbox'
+    ? 'sandbox'
+    : undefined;
 }
 
 function errorMessage(err: unknown): string {
