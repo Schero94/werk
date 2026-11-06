@@ -913,7 +913,7 @@ export function App() {
               setEditor(undefined);
             }}
             onMemory={openMemory}
-            onSettings={openSettings}
+            onSettings={() => openSettings()}
           />
           {/* Stays mounted so it can slide; inert keeps the hidden sidebar out of tab order. The shell animates its
           width while the sidebar keeps its own, so content slides out instead of reflowing. */}
