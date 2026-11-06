@@ -153,9 +153,11 @@ function ServerIcon({
 export function ServerTile({
   server: s,
   off,
+  className,
 }: {
   server: {icon?: string; config: McpServerConfig};
   off?: boolean;
+  className?: string;
 }) {
   const [broken, setBroken] = useState(false);
   const photo = Boolean(s.icon) && !broken;
@@ -165,6 +167,7 @@ export function ServerTile({
       className={cn(
         photo && 'relative overflow-hidden bg-transparent',
         off && 'opacity-60 grayscale',
+        className,
       )}
     >
       <ServerIcon server={s} onBroken={() => setBroken(true)} />

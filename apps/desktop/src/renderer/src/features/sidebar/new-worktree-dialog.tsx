@@ -150,8 +150,8 @@ export function NewWorktreeDialog({
           <DialogHeader>
             <DialogTitle>New worktree</DialogTitle>
             <DialogDescription>
-              A separate folder Roku keeps for threads to work in, beside Local.
-              Your terminal and editor stay on Local.
+              A separate folder for threads to work in. Your terminal and editor
+              stay on Local.
             </DialogDescription>
           </DialogHeader>
           <div className="flex gap-1 rounded-(--radius-sm) bg-surface-card p-1">
@@ -229,7 +229,7 @@ export function NewWorktreeDialog({
             </Alert>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={onClose}>
+            <Button variant="ghost" onClick={onClose}>
               Cancel
             </Button>
             <Button type="submit" disabled={!valid || pending}>

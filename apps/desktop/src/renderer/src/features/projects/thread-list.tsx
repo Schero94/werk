@@ -1,33 +1,33 @@
 import type {ThreadSummary} from '@rokura/protocol/host-api/types';
-import {ArchiveIcon, ArchiveRestoreIcon, MessageSquareIcon} from 'lucide-react';
+import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  PlusIcon,
+  SearchIcon,
+} from 'lucide-react';
 import {useState} from 'react';
 
 import {EmptyState} from '@/components/empty-state';
-import {ComposeIcon, SpinnerIcon, TrashIcon} from '@/components/icons';
-import {
-  ItemDetail,
-  ItemIcon,
-  ItemMain,
-  ItemName,
-  ItemRow,
-  ItemText,
-} from '@/components/item-row';
+import {SpinnerIcon, TrashIcon} from '@/components/icons';
 import {Pager, usePage} from '@/components/pager';
-import {
-  SettingsCard,
-  SettingsCount,
-  SettingsGroup,
-  SettingsGroupHead,
-  SettingsGroupTitle,
-} from '@/components/settings-group';
 import {Button} from '@/components/ui/button';
-import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
+import {cn} from '@/lib/utils';
 
 const PAGE_SIZE = 10;
 
-/** The project's threads, most recently updated first, a page at a time. */
+type Filter = 'active' | 'archived' | 'all';
+const FILTERS: {value: Filter; label: string}[] = [
+  {value: 'active', label: 'Active'},
+  {value: 'archived', label: 'Archived'},
+  {value: 'all', label: 'All'},
+];
+
+const matchesFilter = (t: ThreadSummary, filter: Filter) =>
+  filter === 'all' || (filter === 'archived' ? !!t.archivedAt : !t.archivedAt);
+
+/** The project's threads, most recently updated first: filter pills and search over a flat list, a page at a time. */
 export function ThreadList({
   threads: all,
   onOpen,
@@ -37,76 +37,96 @@ export function ThreadList({
   onOpen: (id: string) => void;
   onNew: () => void;
 }) {
-  const [filter, setFilter] = useState<'active' | 'archived'>('active');
-  const archivedCount = all.filter(t => t.archivedAt).length;
-  const threads = all.filter(t =>
-    filter === 'archived' ? t.archivedAt : !t.archivedAt,
+  const [filter, setFilter] = useState<Filter>('active');
+  const [query, setQuery] = useState('');
+
+  const counts: Record<Filter, number> = {
+    active: all.filter(t => !t.archivedAt).length,
+    archived: all.filter(t => t.archivedAt).length,
+    all: all.length,
+  };
+
+  const needle = query.trim().toLowerCase();
+  const threads = all.filter(
+    t =>
+      matchesFilter(t, filter) &&
+      (!needle || t.title.toLowerCase().includes(needle)),
   );
 
   const {visible, pager, reset} = usePage(threads, PAGE_SIZE);
 
   return (
-    <SettingsGroup>
-      <SettingsGroupHead>
-        <SettingsGroupTitle>Threads</SettingsGroupTitle>
-        <SettingsCount>{threads.length}</SettingsCount>
-        <span className="flex-1" />
-        <Tabs
-          value={filter}
-          onValueChange={value => {
-            setFilter(value as typeof filter);
-            reset();
-          }}
-        >
-          <TabsList>
-            <TabsTrigger value="active">Active</TabsTrigger>
-            <TabsTrigger value="archived">
-              Archived
-              {archivedCount > 0 && (
-                <span className="text-muted-ink tabular-nums">
-                  {archivedCount}
-                </span>
+    <section className="flex flex-col gap-4">
+      <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1" role="tablist">
+          {FILTERS.map(f => (
+            <button
+              key={f.value}
+              type="button"
+              role="tab"
+              aria-selected={filter === f.value}
+              onClick={() => {
+                setFilter(f.value);
+                reset();
+              }}
+              className={cn(
+                'flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 type-small transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out)',
+                filter === f.value
+                  ? 'bg-ink text-surface'
+                  : 'text-muted-ink hover:bg-surface-card hover:text-ink',
               )}
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          title="New thread"
-          aria-label="New thread"
-          onClick={onNew}
-          className="cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink"
-        >
-          <ComposeIcon size={13} />
+            >
+              {f.label}
+              <span className="tabular-nums opacity-60">{counts[f.value]}</span>
+            </button>
+          ))}
+        </div>
+        <span className="flex-1" />
+        <label className="flex h-8 w-64 items-center gap-2 rounded-(--radius-control) bg-surface-card px-2.5 text-muted-ink focus-within:text-ink">
+          <SearchIcon size={13} />
+          <input
+            value={query}
+            onChange={e => {
+              setQuery(e.target.value);
+              reset();
+            }}
+            placeholder="Search threads"
+            aria-label="Search threads"
+            className="min-w-0 flex-1 bg-transparent type-small text-ink outline-none placeholder:text-muted-ink"
+          />
+        </label>
+        <Button type="button" size="sm" onClick={onNew}>
+          <PlusIcon size={13} /> New thread
         </Button>
-      </SettingsGroupHead>
+      </div>
 
       {threads.length === 0 ? (
-        <SettingsCard>
-          {filter === 'archived' ? (
-            <EmptyState
-              title="No archived threads"
-              detail="Threads you archive appear here, and can be brought back."
-            />
-          ) : (
-            <EmptyState
-              title="No threads yet"
-              detail="Threads appear here once you send a first message."
-            />
-          )}
-        </SettingsCard>
+        needle ? (
+          <EmptyState
+            title="No matching threads"
+            detail={`Nothing here matches "${query.trim()}".`}
+          />
+        ) : filter === 'archived' ? (
+          <EmptyState
+            title="No archived threads"
+            detail="Threads you archive appear here, and can be brought back."
+          />
+        ) : (
+          <EmptyState
+            title="No threads yet"
+            detail="Threads appear here once you send a first message."
+          />
+        )
       ) : (
-        <SettingsCard>
+        <div className="flex flex-col">
           {visible.map(t => (
             <ThreadItem key={t.id} thread={t} onOpen={() => onOpen(t.id)} />
           ))}
-        </SettingsCard>
+        </div>
       )}
 
       <Pager {...pager} />
-    </SettingsGroup>
+    </section>
   );
 }
 
@@ -117,54 +137,55 @@ function ThreadItem({
   thread: ThreadSummary;
   onOpen: () => void;
 }) {
-  const status =
-    thread.status === 'running'
-      ? 'Running'
-      : thread.status === 'waiting'
-        ? 'Needs approval'
-        : null;
+  const archived = !!thread.archivedAt;
+  const started = new Date(thread.createdAt).toLocaleDateString(undefined, {
+    dateStyle: 'medium',
+  });
 
   return (
-    <ItemRow className="cursor-pointer" onClick={onOpen}>
-      <ItemMain>
-        <ItemIcon>
-          {thread.status === 'running' ? (
-            <SpinnerIcon size={16} />
-          ) : (
-            <MessageSquareIcon size={16} />
-          )}
-        </ItemIcon>
-        <ItemText>
-          <span className="flex min-w-0 items-center gap-2">
-            <ItemName title={thread.title}>{thread.title}</ItemName>
-            {status && (
-              <span className="shrink-0 type-caption font-normal text-muted-ink">
-                {status}
-              </span>
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={e => {
+        if (e.key === 'Enter') onOpen();
+      }}
+      title={`Started ${started}`}
+      className="group -mx-3 flex cursor-pointer items-center gap-3 rounded-(--radius-control) px-3 py-2.5 transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card focus-visible:bg-surface-card focus-visible:outline-none"
+    >
+      <span className="flex w-4 shrink-0 justify-center text-muted-ink">
+        {thread.status === 'running' ? (
+          <SpinnerIcon size={13} />
+        ) : (
+          <span
+            className={cn(
+              'size-2 rounded-full',
+              thread.status === 'waiting' ? 'bg-attention' : 'bg-hairline',
             )}
-          </span>
-          <ItemDetail>
-            {thread.archivedAt
-              ? `Archived ${relativeTime(thread.archivedAt)} · `
-              : ''}
-            Updated {relativeTime(thread.updatedAt)} · Started{' '}
-            {new Date(thread.createdAt).toLocaleDateString(undefined, {
-              dateStyle: 'medium',
-            })}
-          </ItemDetail>
-        </ItemText>
+          />
+        )}
+      </span>
+      <span className="min-w-0 flex-1 truncate type-small font-medium text-ink">
+        {thread.title}
+      </span>
+      {thread.status === 'waiting' && (
+        <span className="shrink-0 type-caption text-muted-ink">
+          Needs approval
+        </span>
+      )}
+      <span className="flex shrink-0 gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within:opacity-100 group-hover:opacity-100">
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
-          title={thread.archivedAt ? 'Unarchive' : 'Archive'}
-          aria-label={thread.archivedAt ? 'Unarchive thread' : 'Archive thread'}
+          title={archived ? 'Unarchive' : 'Archive'}
+          aria-label={archived ? 'Unarchive thread' : 'Archive thread'}
           onClick={e => {
             e.stopPropagation();
-            void host.archiveThreads([thread.id], !thread.archivedAt);
+            void host.archiveThreads([thread.id], !archived);
           }}
         >
-          {thread.archivedAt ? (
+          {archived ? (
             <ArchiveRestoreIcon size={13} />
           ) : (
             <ArchiveIcon size={13} />
@@ -184,7 +205,12 @@ function ThreadItem({
         >
           <TrashIcon size={13} />
         </Button>
-      </ItemMain>
-    </ItemRow>
+      </span>
+      <span className="w-24 shrink-0 text-right type-caption text-muted-ink tabular-nums">
+        {thread.archivedAt
+          ? `Archived ${relativeTime(thread.archivedAt)}`
+          : relativeTime(thread.updatedAt)}
+      </span>
+    </div>
   );
 }

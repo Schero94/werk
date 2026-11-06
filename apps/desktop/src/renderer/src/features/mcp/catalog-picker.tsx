@@ -4,8 +4,8 @@ import {useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
 import {ItemDetail, ItemName, ItemText} from '@/components/item-row';
-import {Badge} from '@/components/ui/badge';
-import {Input} from '@/components/ui/input';
+import {buttonVariants} from '@/components/ui/button';
+import {cn} from '@/lib/utils';
 
 import {ServerTile} from './server-row';
 import {useMcpCatalog} from './use-mcp-catalog';
@@ -29,66 +29,66 @@ export function CatalogPicker({
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="relative">
-        <SearchIcon
-          size={14}
-          className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
-        />
-        <Input
+      <label className="flex h-9 items-center gap-2 rounded-(--radius-control) bg-surface-card px-3 text-muted-ink focus-within:text-ink">
+        <SearchIcon size={14} className="shrink-0" />
+        <input
           value={query}
           onChange={e => setQuery(e.target.value)}
           placeholder="Search GitHub, Linear, Notion…"
           aria-label="Search servers"
-          className="pl-8"
+          className="min-w-0 flex-1 bg-transparent type-small text-ink outline-none placeholder:text-muted-ink"
           spellCheck={false}
           autoFocus
         />
-      </div>
-      <div className="-mx-2 flex max-h-96 min-w-0 flex-col overflow-x-hidden overflow-y-auto">
-        {curated.map(e => (
-          <CatalogItem
-            key={e.id}
-            entry={e}
-            onPick={onPick}
-            disabled={disabled}
-          />
-        ))}
-        {registry.length > 0 && (
-          <p className="mt-3 border-t border-hairline-soft px-2 pt-4 pb-2 type-caption text-muted-ink">
-            From the public MCP registry. Roku hasn't checked these; review them
-            before adding.
-          </p>
-        )}
-        {registry.map(e => (
-          <CatalogItem
-            key={e.id}
-            entry={e}
-            onPick={onPick}
-            disabled={disabled}
-          />
-        ))}
-        {catalog?.registry === 'searching' && (
-          <p className="flex items-center gap-1.5 px-2 py-2 type-caption text-muted-ink">
-            <SpinnerIcon size={12} />
-            Searching the MCP registry…
-          </p>
-        )}
-        {catalog &&
-          entries.length === 0 &&
-          catalog.registry !== 'searching' && (
-            <p className="px-2 py-3 type-small text-muted-ink">
-              No known server matches “{query.trim()}”.
-              {catalog.registry === 'unavailable' &&
-                " The MCP registry couldn't be reached."}
+      </label>
+      <div className="relative -mx-2">
+        <div className="flex max-h-[340px] min-w-0 flex-col overflow-x-hidden overflow-y-auto pb-6">
+          {curated.map(e => (
+            <CatalogItem
+              key={e.id}
+              entry={e}
+              onPick={onPick}
+              disabled={disabled}
+            />
+          ))}
+          {registry.length > 0 && (
+            <p className="mt-3 border-t border-hairline-soft px-2 pt-4 pb-2 type-caption text-muted-ink">
+              From the public MCP registry. Roku hasn't checked these; review
+              them before adding.
             </p>
           )}
+          {registry.map(e => (
+            <CatalogItem
+              key={e.id}
+              entry={e}
+              onPick={onPick}
+              disabled={disabled}
+            />
+          ))}
+          {catalog?.registry === 'searching' && (
+            <p className="flex items-center gap-1.5 px-2 py-2 type-caption text-muted-ink">
+              <SpinnerIcon size={12} />
+              Searching the MCP registry…
+            </p>
+          )}
+          {catalog &&
+            entries.length === 0 &&
+            catalog.registry !== 'searching' && (
+              <p className="px-2 py-3 type-small text-muted-ink">
+                No known server matches “{query.trim()}”.
+                {catalog.registry === 'unavailable' &&
+                  " The MCP registry couldn't be reached."}
+              </p>
+            )}
+        </div>
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-linear-to-t from-surface" />
       </div>
       <button
         type="button"
         className="self-start type-caption text-muted-ink transition-colors hover:text-ink"
         onClick={onCustom}
       >
-        Not listed? <span className="text-ink">Set up a server yourself →</span>
+        Not listed? <span className="text-ink">Set up one yourself</span>
       </button>
     </div>
   );
@@ -106,21 +106,33 @@ function CatalogItem({
   return (
     <button
       type="button"
-      className="flex min-w-0 items-center gap-3 rounded-(--radius-control) px-2 py-2 text-left transition-[background-color] duration-(--duration-fast) hover:bg-surface-card focus-visible:bg-surface-card focus-visible:outline-none disabled:opacity-60"
+      className="group flex min-w-0 items-center gap-3 rounded-(--radius-control) px-2 py-2 text-left transition-[background-color] duration-(--duration-fast) hover:bg-surface-card focus-visible:bg-surface-card focus-visible:outline-none disabled:opacity-60"
       onClick={() => onPick(e)}
       disabled={disabled}
     >
-      <ServerTile server={e} />
+      <ServerTile server={e} className="size-7" />
       <ItemText className="min-w-0 flex-1">
         <ItemName>{e.name}</ItemName>
         <ItemDetail title={e.description}>
           {e.description || e.config.url || e.config.command}
         </ItemDetail>
       </ItemText>
-      <span className="flex shrink-0 gap-1.5">
-        {e.auth === 'oauth' && <Badge variant="secondary">Sign in</Badge>}
-        {e.auth === 'secret' && <Badge variant="secondary">Needs a key</Badge>}
-        {e.config.command && <Badge variant="outline">Runs locally</Badge>}
+      <span className="flex shrink-0 items-center gap-1.5 type-caption text-muted-ink group-hover:hidden group-focus-visible:hidden">
+        {e.config.command
+          ? 'Runs locally'
+          : e.auth === 'secret'
+            ? 'Key'
+            : e.auth === 'oauth'
+              ? 'Sign in'
+              : null}
+      </span>
+      <span
+        className={cn(
+          buttonVariants({size: 'xs'}),
+          'hidden group-hover:inline-flex group-focus-visible:inline-flex',
+        )}
+      >
+        {e.auth === 'secret' ? 'Add key' : 'Connect'}
       </span>
     </button>
   );
