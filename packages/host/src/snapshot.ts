@@ -88,6 +88,7 @@ export async function snapshotThread({
     '--verify',
     'HEAD^{commit}',
   ]);
+
   if (!base)
     return {status: 'skipped', reason: 'The repository has no commits yet.'};
 
@@ -267,6 +268,7 @@ export async function restoreSnapshot(
     '--verify',
     `${ref}^{commit}`,
   ]);
+
   const base = await host.git(dir, ['rev-parse', `${commit}^1`]);
   await host.git(dir, [
     'worktree',
@@ -276,6 +278,7 @@ export async function restoreSnapshot(
     target,
     commit,
   ]);
+
   await host.git(target, ['reset', '--quiet', '--mixed', base]);
 
   return {base};

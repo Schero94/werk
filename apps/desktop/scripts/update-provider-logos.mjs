@@ -7,6 +7,7 @@ const out = new URL(
   '../src/renderer/src/assets/provider-logos/',
   import.meta.url,
 );
+
 mkdirSync(out, {recursive: true});
 
 const res = await fetch('https://models.dev/api.json');
