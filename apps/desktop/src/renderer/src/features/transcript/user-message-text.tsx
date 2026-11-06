@@ -1,6 +1,7 @@
-import {ChevronDownIcon, LinkIcon} from 'lucide-react';
+import {ChevronDownIcon} from 'lucide-react';
 import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 
+import {LinkChip} from '@/components/link-chip';
 import {cn} from '@/lib/utils';
 
 /** Height a user message is cut to before it fades out behind "Show more" (about 10 lines). */
@@ -18,23 +19,7 @@ function linkify(text: string): ReactNode[] {
     const url = match[0].replace(/[.,;:!?)\]}]+$/, '');
     const start = match.index ?? 0;
     if (start > last) out.push(text.slice(last, start));
-    out.push(
-      <a
-        key={start}
-        href={url}
-        target="_blank"
-        rel="noreferrer"
-        title={url}
-        className="rounded-[4px] text-ink underline decoration-hairline decoration-1 underline-offset-[3px] transition-[color,text-decoration-color] duration-(--duration-fast) hover:text-primary hover:decoration-primary"
-      >
-        <LinkIcon
-          size={12}
-          className="mr-1 inline-block -translate-y-px align-middle opacity-60"
-          aria-hidden
-        />
-        {url}
-      </a>,
-    );
+    out.push(<LinkChip key={start} url={url} />);
 
     last = start + url.length;
   }

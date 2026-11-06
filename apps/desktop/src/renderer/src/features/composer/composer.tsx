@@ -3,10 +3,15 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {AttachmentChip} from '@/components/attachment-chip';
 import {ArrowUpIcon, PaperclipIcon, StopIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
-import {Textarea} from '@/components/ui/textarea';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
+import {
+  ComposerInput,
+  type ComposerInputHandle,
+  type Segment,
+  segmentsToText,
+} from './composer-input';
 import type {Attachments, PendingAttachment} from './use-attachments';
 
 /** The strip under the transcript that holds the composer, or an error in its place. */
@@ -66,8 +71,8 @@ function PendingChip({
   );
 }
 
-/** Unsent text per thread, so switching threads and back keeps what was typed. */
-const textDrafts = new Map<string, string>();
+/** Unsent text per thread (with its link chips), so switching threads and back keeps what was typed. */
+const textDrafts = new Map<string, Segment[]>();
 
 export function Composer({
   draftKey,
@@ -117,27 +122,30 @@ export function Composer({
 }) {
   const [draft, setDraft] = useState(() => ({
     key: draftKey,
-    text: textDrafts.get(draftKey) ?? '',
+    segments: textDrafts.get(draftKey) ?? [],
   }));
 
-  // Another thread opened: show its draft instead.
+  // Another thread opened: show its draft instead (the input remounts on the key).
   if (draft.key !== draftKey)
-    setDraft({key: draftKey, text: textDrafts.get(draftKey) ?? ''});
-  const text =
-    draft.key === draftKey ? draft.text : (textDrafts.get(draftKey) ?? '');
+    setDraft({key: draftKey, segments: textDrafts.get(draftKey) ?? []});
+  const segments =
+    draft.key === draftKey ? draft.segments : (textDrafts.get(draftKey) ?? []);
 
-  const setText = useCallback(
-    (next: string | ((current: string) => string)) =>
+  // Chips are only how links are shown: the full URL is what's sent.
+  const text = segmentsToText(segments);
+
+  const onInputChange = useCallback(
+    (next: Segment[]) =>
       setDraft(d => {
-        const value = typeof next === 'function' ? next(d.text) : next;
-        if (value) textDrafts.set(d.key, value);
+        if (next.length) textDrafts.set(d.key, next);
         else textDrafts.delete(d.key);
 
-        return {key: d.key, text: value};
+        return {key: d.key, segments: next};
       }),
     [],
   );
 
+  const input = useRef<ComposerInputHandle>(null);
   const picker = useRef<HTMLInputElement>(null);
   const canSend = Boolean(text.trim() || attachments.items.length);
   const queueing = running && onQueue !== undefined;
@@ -146,7 +154,7 @@ export function Composer({
     if (!canSend || disabled || (running && !onQueue)) return;
     if (running) onQueue?.(text.trim(), attachments.items);
     else onSend(text.trim(), attachments.items);
-    setText('');
+    input.current?.set([]);
     attachments.clear();
   };
 
@@ -154,13 +162,16 @@ export function Composer({
   const {add} = attachments;
   useEffect(() => {
     if (!restored) return;
-    setText(current =>
-      current.trim() ? `${restored.text}\n${current}` : restored.text,
+    const current = input.current?.get() ?? [];
+    input.current?.set(
+      segmentsToText(current).trim()
+        ? [`${restored.text}\n`, ...current]
+        : [restored.text],
     );
 
     if (restored.files.length) add(restored.files.map(a => a.file));
     onRestored?.();
-  }, [restored, onRestored, add, setText]);
+  }, [restored, onRestored, add]);
 
   const Stack = docked ? ComposerDock : 'div';
 
@@ -170,7 +181,7 @@ export function Composer({
       <div
         className={cn(
           // Relative so it sits over anything above that tucks under its top edge, like the changes bar.
-          'relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) has-[textarea:focus]:border-hairline-strong/30',
+          'relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) has-[[data-composer-input]:focus]:border-hairline-strong/30',
           disabled && 'bg-surface-soft shadow-none',
         )}
       >
@@ -185,10 +196,10 @@ export function Composer({
             ))}
           </div>
         )}
-        <Textarea
-          // Grows with what's typed, from two lines up to about twelve (or 40% of the window), then scrolls.
-          className="field-sizing-content max-h-[min(40vh,calc(12lh+0.5rem))] min-h-[calc(2lh+0.5rem)] resize-none border-0 px-0 py-1 text-[14.5px]/[1.5] text-ink placeholder:text-muted-soft focus-visible:ring-0 disabled:bg-transparent md:text-[14.5px]/[calc(1.25/0.875)]"
-          value={text}
+        <ComposerInput
+          key={draftKey}
+          ref={input}
+          initial={segments}
           autoFocus={!docked}
           disabled={disabled}
           placeholder={
@@ -202,22 +213,12 @@ export function Composer({
                     ? 'Describe a task…'
                     : 'What should we work on?'
           }
-          rows={2}
-          onChange={e => setText(e.target.value)}
-          onPaste={e => {
-            if (e.clipboardData.files.length === 0) return;
-            e.preventDefault();
-            attachments.add(e.clipboardData.files);
-          }}
-          onKeyDown={e => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              submit();
-            }
-          }}
+          onChange={onInputChange}
+          onSubmit={submit}
+          onPasteFiles={files => attachments.add(files)}
         />
         <div className="flex items-center justify-between gap-2">
-          {/* Pulled left so the chips' text lines up with the textarea. */}
+          {/* Pulled left so the chips' text lines up with the text box. */}
           <div className="-ml-2 flex shrink-0 items-center gap-0">
             <Button
               variant="ghost"
