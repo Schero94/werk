@@ -1,14 +1,9 @@
 import type {ThreadSummary} from '@rokura/protocol/host-api/types';
-import {
-  ArchiveIcon,
-  ArchiveRestoreIcon,
-  PlusIcon,
-  SearchIcon,
-} from 'lucide-react';
+import {ArchiveIcon, ArchiveRestoreIcon, SearchIcon} from 'lucide-react';
 import {useState} from 'react';
 
 import {EmptyState} from '@/components/empty-state';
-import {SpinnerIcon, TrashIcon} from '@/components/icons';
+import {ComposeIcon, SpinnerIcon, TrashIcon} from '@/components/icons';
 import {Pager, usePage} from '@/components/pager';
 import {Button} from '@/components/ui/button';
 import {host} from '@/lib/host';
@@ -72,7 +67,7 @@ export function ThreadList({
               className={cn(
                 'flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 type-small transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out)',
                 filter === f.value
-                  ? 'bg-ink text-surface'
+                  ? 'bg-surface-card text-ink'
                   : 'text-muted-ink hover:bg-surface-card hover:text-ink',
               )}
             >
@@ -95,8 +90,15 @@ export function ThreadList({
             className="min-w-0 flex-1 bg-transparent type-small text-ink outline-none placeholder:text-muted-ink"
           />
         </label>
-        <Button type="button" size="sm" onClick={onNew}>
-          <PlusIcon size={13} /> New thread
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          title="New thread"
+          aria-label="New thread"
+          onClick={onNew}
+        >
+          <ComposeIcon size={14} />
         </Button>
       </div>
 
@@ -173,43 +175,45 @@ function ThreadItem({
           Needs approval
         </span>
       )}
-      <span className="flex shrink-0 gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within:opacity-100 group-hover:opacity-100">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          title={archived ? 'Unarchive' : 'Archive'}
-          aria-label={archived ? 'Unarchive thread' : 'Archive thread'}
-          onClick={e => {
-            e.stopPropagation();
-            void host.archiveThreads([thread.id], !archived);
-          }}
-        >
-          {archived ? (
-            <ArchiveRestoreIcon size={13} />
-          ) : (
-            <ArchiveIcon size={13} />
-          )}
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          title="Delete"
-          aria-label="Delete thread"
-          onClick={e => {
-            e.stopPropagation();
-            if (confirm(`Delete "${thread.title}"? This can't be undone.`))
-              void host.deleteThread(thread.id);
-          }}
-        >
-          <TrashIcon size={13} />
-        </Button>
-      </span>
-      <span className="w-24 shrink-0 text-right type-caption text-muted-ink tabular-nums">
-        {thread.archivedAt
-          ? `Archived ${relativeTime(thread.archivedAt)}`
-          : relativeTime(thread.updatedAt)}
+      <span className="grid w-24 shrink-0 *:col-start-1 *:row-start-1">
+        <span className="flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within:opacity-100 group-hover:opacity-100">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            title={archived ? 'Unarchive' : 'Archive'}
+            aria-label={archived ? 'Unarchive thread' : 'Archive thread'}
+            onClick={e => {
+              e.stopPropagation();
+              void host.archiveThreads([thread.id], !archived);
+            }}
+          >
+            {archived ? (
+              <ArchiveRestoreIcon size={13} />
+            ) : (
+              <ArchiveIcon size={13} />
+            )}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            title="Delete"
+            aria-label="Delete thread"
+            onClick={e => {
+              e.stopPropagation();
+              if (confirm(`Delete "${thread.title}"? This can't be undone.`))
+                void host.deleteThread(thread.id);
+            }}
+          >
+            <TrashIcon size={13} />
+          </Button>
+        </span>
+        <span className="self-center text-right type-caption text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within:opacity-0 group-hover:opacity-0">
+          {thread.archivedAt
+            ? `Archived ${relativeTime(thread.archivedAt)}`
+            : relativeTime(thread.updatedAt)}
+        </span>
       </span>
     </div>
   );
