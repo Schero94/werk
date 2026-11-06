@@ -108,20 +108,30 @@ function SecretRow({
       {isSet && !editing ? (
         <>
           <span className="type-small text-muted-ink">Saved</span>
-          <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 px-3"
+            onClick={() => setEditing(true)}
+          >
             Replace
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => void onSave(null)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-8 px-3"
+            onClick={() => void onSave(null)}
+          >
             Remove
           </Button>
         </>
       ) : (
-        <>
+        <div className="flex w-80 items-center gap-2">
           <Input
             type="password"
             autoComplete="off"
             aria-label={title}
-            className="h-8 w-64"
+            className="h-8 flex-1"
             value={value}
             onChange={e => setValue(e.target.value)}
             onKeyDown={e => {
@@ -135,12 +145,13 @@ function SecretRow({
           />
           <Button
             size="sm"
+            className="h-8 px-3"
             disabled={!value.trim()}
             onClick={() => void save()}
           >
             Save
           </Button>
-        </>
+        </div>
       )}
     </SettingsRow>
   );
@@ -170,7 +181,7 @@ function TextRow({
     <SettingsRow title={title} description={description}>
       <Input
         aria-label={title}
-        className="h-8 w-64"
+        className="h-8 w-80"
         value={draft}
         placeholder={placeholder}
         onChange={e => setDraft(e.target.value)}

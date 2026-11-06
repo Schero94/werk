@@ -7,8 +7,6 @@ import type {
 import {CircleAlertIcon} from 'lucide-react';
 import {type FormEvent, useEffect, useState} from 'react';
 
-import {EmptyStateButton} from '@/components/empty-state';
-import {Field, FieldLabel} from '@/components/field';
 import {
   ChevronDownIcon,
   FolderIcon,
@@ -24,15 +22,7 @@ import {
   ItemRow,
   ItemText,
 } from '@/components/item-row';
-import {
-  Page,
-  PageActions,
-  PageBody,
-  PageDescription,
-  PageForm,
-  PageHeader,
-  PageTitle,
-} from '@/components/page';
+import {Page, PageActions, PageBody, PageForm} from '@/components/page';
 import {
   SettingsCard,
   SettingsCount,
@@ -170,48 +160,6 @@ export function ProjectPage({
     onClose();
   };
 
-  const fields = (
-    <>
-      <Field>
-        <FieldLabel htmlFor="project-name">Name</FieldLabel>
-        <div className="flex items-center gap-2">
-          <ProjectIconPicker value={icon} onChange={setIcon} />
-          <Input
-            id="project-name"
-            value={name}
-            onChange={e => setName(e.target.value)}
-            placeholder={
-              drafts[0]?.name ?? (pending ? draftName(pending) : 'My project')
-            }
-            autoFocus={!project}
-          />
-        </div>
-      </Field>
-
-      <Field>
-        <FieldLabel>{onLaptop ? 'Folders' : 'Repositories'}</FieldLabel>
-        <FolderList
-          drafts={drafts}
-          firstFolder={firstFolder}
-          folderCount={folderCount}
-          onAdd={add}
-          onPending={setPending}
-          onRemove={draft =>
-            setDrafts(current => current.filter(x => x !== draft))
-          }
-        />
-        {drafts.length > 0 && <AddMenu className="self-start" onAdd={add} />}
-      </Field>
-
-      {error && (
-        <Alert variant="destructive">
-          <CircleAlertIcon />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-    </>
-  );
-
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     void save();
@@ -219,24 +167,94 @@ export function ProjectPage({
 
   if (!project) {
     return (
-      <Page onKeyDown={e => e.key === 'Escape' && onClose()}>
-        <PageForm onSubmit={onSubmit}>
-          <PageHeader>
-            <PageTitle>New project</PageTitle>
-            <PageDescription>
-              {onLaptop
+      <Page wide onKeyDown={e => e.key === 'Escape' && onClose()}>
+        <PageBody>
+          <SettingsHeader
+            title="New project"
+            description={
+              onLaptop
                 ? 'Roku reads and changes files only inside the folders you add.'
-                : 'Each thread clones these repositories into its own cloud sandbox.'}
-            </PageDescription>
-          </PageHeader>
-          {fields}
-          <PageActions>
-            <Button type="button" variant="outline" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit">Create project</Button>
-          </PageActions>
-        </PageForm>
+                : 'Each thread clones these repositories into its own cloud sandbox.'
+            }
+          />
+          <PageForm onSubmit={onSubmit}>
+            <SettingsGroup>
+              <SettingsGroupHead>
+                <SettingsGroupTitle>Project</SettingsGroupTitle>
+              </SettingsGroupHead>
+              <SettingsCard>
+                <SettingsRow
+                  title="Name and icon"
+                  description="Shown in the sidebar and the title bar."
+                >
+                  <ProjectIconPicker value={icon} onChange={setIcon} />
+                  <Input
+                    id="project-name"
+                    aria-label="Project name"
+                    className="h-8 w-64"
+                    value={name}
+                    onChange={e => setName(e.target.value)}
+                    placeholder={
+                      drafts[0]?.name ??
+                      (pending ? draftName(pending) : 'My project')
+                    }
+                    autoFocus
+                  />
+                </SettingsRow>
+              </SettingsCard>
+            </SettingsGroup>
+
+            <SettingsGroup>
+              <SettingsGroupHead>
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <SettingsGroupTitle>
+                    {onLaptop ? 'Folders' : 'Repositories'}{' '}
+                    <SettingsCount>{drafts.length}</SettingsCount>
+                  </SettingsGroupTitle>
+                  <SettingsGroupHint>
+                    {onLaptop
+                      ? 'Add one or more. Commands run in the first one.'
+                      : 'Paste a git repository URL to clone into each sandbox.'}
+                  </SettingsGroupHint>
+                </div>
+                {(drafts.length > 0 || onLaptop) && (
+                  <AddMenu onAdd={add} variant="outline" />
+                )}
+              </SettingsGroupHead>
+              <FolderList
+                drafts={drafts}
+                firstFolder={firstFolder}
+                folderCount={folderCount}
+                onAdd={add}
+                onPending={setPending}
+                onRemove={draft =>
+                  setDrafts(current => current.filter(x => x !== draft))
+                }
+              />
+            </SettingsGroup>
+
+            {error && (
+              <Alert variant="destructive">
+                <CircleAlertIcon />
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+
+            <PageActions>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={onClose}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" size="sm">
+                Create project
+              </Button>
+            </PageActions>
+          </PageForm>
+        </PageBody>
       </Page>
     );
   }
@@ -300,7 +318,7 @@ export function ProjectPage({
                         : 'Each thread clones these into its own cloud sandbox.'}
                     </SettingsGroupHint>
                   </div>
-                  {drafts.length > 0 && (
+                  {(drafts.length > 0 || onLaptop) && (
                     <AddMenu onAdd={add} variant="outline" />
                   )}
                 </SettingsGroupHead>
@@ -401,12 +419,14 @@ function FolderList({
     return (
       <SettingsCard>
         {folders ? (
-          <EmptyStateButton
-            icon={<FolderIcon size={16} />}
-            title="Choose a folder"
-            detail="You can add more than one, or a git repository for cloud threads."
+          <button
+            type="button"
+            className="flex w-full items-center gap-3 px-4 py-3 text-left type-small text-muted-ink hover:text-ink"
             onClick={async () => onAdd(await folders())}
-          />
+          >
+            <FolderIcon size={14} />
+            No folders yet. Choose one to get started.
+          </button>
         ) : (
           <div className="flex flex-col gap-2 p-4">
             <p className="type-small text-muted-ink">
