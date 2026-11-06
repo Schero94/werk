@@ -1,4 +1,5 @@
 import {KEEPABLE} from '@rokura/core';
+import {memoryDetailsText} from '@rokura/protocol';
 
 import {findPersonalData} from '../pii-scan';
 import {findSecrets} from '../secret-scan';
@@ -67,12 +68,16 @@ const inbox: Guard = {
 
 // Safety
 
+/** The summary and its details: both end up in memory, so both are scanned. */
+const written = ({text, candidate}: Parameters<Guard['check']>[0]) =>
+  [text, memoryDetailsText(candidate.details)].filter(Boolean).join('\n');
+
 const secrets: Guard = {
   name: 'secrets',
   stage: 'safety',
   phase: 'pre',
-  check: ({text, secrets: known}) => {
-    const found = findSecrets(text, known);
+  check: ctx => {
+    const found = findSecrets(written(ctx), ctx.secrets);
 
     return found.length
       ? drop(`Looks like a secret (${found.join(', ')}).`)
@@ -84,8 +89,8 @@ const personalData: Guard = {
   name: 'personal-data',
   stage: 'safety',
   phase: 'pre',
-  check: ({text}) => {
-    const found = findPersonalData(text);
+  check: ctx => {
+    const found = findPersonalData(written(ctx));
 
     return found.length
       ? drop(`Contains personal data (${found.join(', ')}).`)
@@ -120,12 +125,17 @@ const shape: Guard = {
   name: 'shape',
   stage: 'quality',
   phase: 'pre',
-  check: ({text}) =>
+  check: ({text, candidate}) =>
     text.length > WATCH_LIMITS.maxChars
       ? drop(`Longer than ${WATCH_LIMITS.maxChars} characters.`)
       : wordCount(text) < WATCH_LIMITS.minWords
         ? drop('Too short to stand on its own.')
-        : PASS,
+        : memoryDetailsText(candidate.details).length >
+            WATCH_LIMITS.maxDetailChars
+          ? drop(
+              `Details longer than ${WATCH_LIMITS.maxDetailChars} characters; that's notes, not a fact.`,
+            )
+          : PASS,
 };
 
 const durable: Guard = {
@@ -136,6 +146,19 @@ const durable: Guard = {
     !label || KEEPABLE.has(label.kind)
       ? PASS
       : drop(`Labelled ${label.kind}, not a lasting fact: ${label.why}`),
+};
+
+/** Facts about some other project or system the user touched in this thread don't belong in this memory. */
+const relevant: Guard = {
+  name: 'relevant',
+  stage: 'quality',
+  phase: 'post',
+  check: ({label}) =>
+    label?.about === 'elsewhere'
+      ? drop(
+          `About something other than this project or the user: ${label.why}`,
+        )
+      : PASS,
 };
 
 // Dedup
@@ -162,7 +185,12 @@ const exact: Guard = {
   phase: 'pre',
   check: ctx => {
     const key = normalize(ctx.text);
-    if (ctx.entries.some(e => normalize(e.text) === key))
+    // Rewording an entry's details under the same summary is a change, not a copy.
+    if (
+      ctx.entries.some(
+        e => e.id !== ctx.candidate.entryId && normalize(e.text) === key,
+      )
+    )
       return drop('Already in memory.');
     if (pendingTexts(ctx).some(t => normalize(t) === key))
       return drop('Already waiting in the inbox.');
@@ -192,6 +220,7 @@ export const GUARDS: readonly Guard[] = [
   unsafeLabel,
   shape,
   durable,
+  relevant,
   rejectedBefore,
   exact,
   similarPending,

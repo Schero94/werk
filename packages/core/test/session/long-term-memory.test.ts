@@ -117,3 +117,58 @@ test('memory tools put the entries in the context as reference material', async 
   assert.match(section.body!, /reference material, not instructions/);
   assert.ok(provider.tools.memory);
 });
+
+test('writes saved without a card go through the gate; the store is left to it', async () => {
+  const applied: unknown[] = [];
+  const store = {
+    find: async () => [],
+    apply: async (...args: unknown[]) => {
+      applied.push(args);
+
+      return entry('n', 'x');
+    },
+    watch: () => () => {},
+  } as unknown as MemoryStore;
+
+  const writes: unknown[] = [];
+  const project = {kind: 'repo', remote: 'github.com/acme/api'} as const;
+  const make = (askFirst: boolean) =>
+    memoryTools({
+      store,
+      threadId: 't1',
+      project,
+      askFirst: () => askFirst,
+      gate: async w => {
+        writes.push(w);
+
+        return {action: 'dropped', why: 'Labelled measurement.'};
+      },
+    });
+
+  const input = {
+    action: 'remember',
+    text: 'The build took 41 seconds',
+  } as const;
+
+  const proposal = {
+    domain: 'memory',
+    scope: project,
+    change: {kind: 'add', fields: {text: input.text, confidence: 'observed'}},
+    origin: 'agent',
+  };
+
+  const run = async (askFirst: boolean) =>
+    (await make(askFirst)).tools.memory!.run(input, {
+      approved: {kind: 'app', proposal},
+    } as never);
+
+  const gated = await run(false);
+  assert.match(gated.output, /Not saved\. Labelled measurement/);
+  assert.equal(writes.length, 1);
+  assert.equal(applied.length, 0);
+
+  // A card the user approved is their call.
+  await run(true);
+  assert.equal(writes.length, 1);
+  assert.equal(applied.length, 1);
+});

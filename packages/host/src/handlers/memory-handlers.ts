@@ -13,6 +13,7 @@ type MemoryHandlers = Pick<
   | 'memoryHistory'
   | 'memoryRevert'
   | 'memoryThreadNotes'
+  | 'memoryCleanup'
 >;
 
 /** Long-term memory as the Memory view sees it. Every change made here is the user's own. */
@@ -36,6 +37,7 @@ export function memoryHandlers(ctx: AppContext): MemoryHandlers {
     memoryApply: (scope, change) => memory.apply(scope, change, 'user'),
     memoryHistory: id => memory.history(id),
     memoryRevert: (id, version) => memory.revert(id, version, 'user'),
+    memoryCleanup: projectId => ctx.memoryWatch.cleanup(projectId),
     memoryThreadNotes: threadId => {
       // Saved after each observation, so the file is current enough for a view.
       if (!ctx.store.threads.some(t => t.id === threadId)) return null;

@@ -18,7 +18,9 @@ export {
   appTools,
 } from './control/capabilities/app/app-tools.ts';
 export {
+  type MemoryGateOutcome,
   type MemoryToolsOptions,
+  type MemoryWrite,
   memoryTools,
 } from './control/capabilities/app/memory-tool.ts';
 export type {
@@ -136,7 +138,9 @@ export {
   type ClassifyResult,
   classifyCandidates,
   KEEPABLE,
+  MEMORY_ABOUT,
   MEMORY_KINDS,
+  type MemoryAbout,
   type MemoryKind,
   type MemoryLabel,
 } from './intelligence/memory/classify.ts';

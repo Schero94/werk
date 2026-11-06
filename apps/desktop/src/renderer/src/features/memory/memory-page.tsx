@@ -891,6 +891,8 @@ function PendingView({
   }, [data.pending]);
 
   const {visible, pager} = usePage(data.pending, INBOX_PAGE_SIZE);
+  const cleanupProject =
+    data.threadProject ?? data.projects.find(p => !p.memoryOff);
 
   const placeName = (scope: MemoryScope) =>
     placesOf(data.projects).find(
@@ -929,6 +931,32 @@ function PendingView({
             ]}
           />
         </SettingsRow>
+        {cleanupProject && (
+          <SettingsRow
+            title="Tidy up"
+            description={`Check what's saved for ${cleanupProject.name} and your own memory against today's rules. Duplicates, one-off details and facts about other work show up here to dismiss or keep.`}
+          >
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  const r = await host.memoryCleanup(cleanupProject.id);
+                  notify(
+                    r.proposed
+                      ? `Checked ${r.checked} memories; ${r.proposed} suggestions to review.`
+                      : `Checked ${r.checked} memories; nothing to change.`,
+                  );
+                })
+              }
+            >
+              {busy ? 'Checking…' : 'Check memory'}
+            </Button>
+          </SettingsRow>
+        )}
+        <ErrorLine error={error} />
       </SettingsCard>
 
       {data.pending.length === 0 ? (

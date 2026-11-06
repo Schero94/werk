@@ -78,6 +78,7 @@ export const invokeChannels = {
   memoryHistory: 'memory:history',
   memoryRevert: 'memory:revert',
   memoryThreadNotes: 'memory:thread-notes',
+  memoryCleanup: 'memory:cleanup',
   findFile: 'file:find',
   openFile: 'file:open',
   readFile: 'file:read',

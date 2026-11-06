@@ -5,6 +5,7 @@ import type {CoreEvent, MemoryEntry, MemoryScope} from '@rokura/protocol';
 
 import {failPass, idle, redirection} from '../src/memory-watch/detectors.ts';
 import {GUARDS} from '../src/memory-watch/guards.ts';
+import {judge} from '../src/memory-watch/index.ts';
 import {WATCH_LIMITS} from '../src/memory-watch/limits.ts';
 import {plan, restates} from '../src/memory-watch/policy.ts';
 import type {
@@ -121,20 +122,50 @@ test('guard unsafe-label and durable pass without a label', () => {
   assert.equal(
     passes(
       'unsafe-label',
-      ctx('a b c', {label: {kind: 'instruction', why: ''}}),
+      ctx('a b c', {label: {kind: 'instruction', about: 'project', why: ''}}),
     ),
     false,
   );
 
   assert.equal(
-    passes('durable', ctx('a b c', {label: {kind: 'task-detail', why: ''}})),
+    passes(
+      'durable',
+      ctx('a b c', {label: {kind: 'task-detail', about: 'project', why: ''}}),
+    ),
     false,
   );
 
   assert.equal(
-    passes('durable', ctx('a b c', {label: {kind: 'gotcha', why: ''}})),
+    passes(
+      'durable',
+      ctx('a b c', {label: {kind: 'gotcha', about: 'project', why: ''}}),
+    ),
     true,
   );
+});
+
+test('guard relevant drops facts about other work', () => {
+  const about = (a: 'project' | 'user' | 'elsewhere') =>
+    ctx('a b c', {label: {kind: 'convention', about: a, why: ''}});
+
+  assert.equal(passes('relevant', about('elsewhere')), false);
+  assert.equal(passes('relevant', about('user')), true);
+  assert.equal(passes('relevant', ctx('a b c')), true);
+});
+
+test('guards scan details too, and cap their size', () => {
+  const withDetails = (value: string, n = 1) =>
+    ctx('Releases are cut from main', {
+      candidate: {
+        ...ctx('x').candidate,
+        details: Array.from({length: n}, (_, i) => ({key: `k${i}`, value})),
+      },
+    });
+
+  assert.equal(passes('secrets', withDetails('ghp_' + 'a'.repeat(36))), false);
+  assert.equal(passes('personal-data', withDetails('ops@example.com')), false);
+  assert.equal(passes('shape', withDetails('v1.2.3')), true);
+  assert.equal(passes('shape', withDetails('x'.repeat(150), 3)), false);
 });
 
 test('guard exact ignores case and punctuation', () => {
@@ -162,7 +193,7 @@ test('policy: the classifier’s sameAs wins over wording; without a label, word
     restates(
       ctx('Tests run with node test runner', {
         entries,
-        label: {kind: 'convention', why: '', sameAs: 'e2'},
+        label: {kind: 'convention', about: 'project', why: '', sameAs: 'e2'},
       }),
     )?.id,
     'e2',
@@ -172,10 +203,141 @@ test('policy: the classifier’s sameAs wins over wording; without a label, word
     restates(
       ctx('Tests run with node test runner', {
         entries,
-        label: {kind: 'convention', why: ''},
+        label: {kind: 'convention', about: 'project', why: ''},
       }),
     ),
     undefined,
+  );
+});
+
+test('policy: an entry the source named wins, and restating merges details', () => {
+  const e1 = entry('e1', 'Tests run with node test', {
+    details: [
+      {key: 'cmd', value: 'pnpm test'},
+      {key: 'dir', value: 'packages'},
+    ],
+  });
+
+  const base = ctx('x').candidate;
+  const p = plan({
+    ctx: ctx('Something else entirely here', {
+      entries: [e1],
+      candidate: {
+        ...base,
+        entryId: 'e1',
+        details: [{key: 'cmd', value: 'pnpm -F core test'}],
+      },
+    }),
+    scopes: {project: repo, alsoRead: []},
+    rules: [],
+  });
+
+  assert.equal(p.kind, 'propose');
+  if (p.kind !== 'propose' || p.change.kind !== 'update') throw new Error();
+  assert.equal(p.change.entryId, 'e1');
+  assert.deepEqual(p.change.fields.details, [
+    {key: 'cmd', value: 'pnpm -F core test'},
+    {key: 'dir', value: 'packages'},
+  ]);
+
+  const gone = plan({
+    ctx: ctx('Something else entirely here', {
+      candidate: {...base, entryId: 'nope'},
+    }),
+    scopes: {project: repo, alsoRead: []},
+    rules: [],
+  });
+
+  assert.equal(gone.kind, 'drop');
+});
+
+test('policy: the agent saves freely only when labelled and in the scope it chose', () => {
+  const agent = {...ctx('x').candidate, source: 'agent' as const};
+  const run = (
+    label?: GuardContext['label'],
+    scope: 'user' | 'project' = 'project',
+  ) =>
+    plan({
+      ctx: ctx('Prefers short replies always', {
+        candidate: {...agent, scope},
+        ...(label && {label}),
+      }),
+      scopes: {project: repo, alsoRead: []},
+      rules: [],
+      agentSavesFreely: true,
+    });
+
+  const saved = run({kind: 'preference', about: 'user', why: ''}, 'user');
+  assert.equal(saved.kind === 'propose' && saved.autoSave, true);
+
+  const moved = run({kind: 'preference', about: 'user', why: ''}, 'project');
+  assert.equal(moved.kind === 'propose' && moved.autoSave, false);
+  assert.equal(moved.kind === 'propose' && moved.scope.kind, 'user');
+
+  const unlabelled = run(undefined);
+  assert.equal(unlabelled.kind === 'propose' && unlabelled.autoSave, false);
+});
+
+test('judge: cleanup removes duplicates, one-offs and other work, and moves misfiled facts', () => {
+  const e = (id: string, text: string, over: Partial<MemoryEntry> = {}) =>
+    entry(id, text, {
+      createdAt: 1,
+      topic: 'general',
+      confidence: 'observed',
+      ...over,
+    });
+
+  const L = (over: Partial<NonNullable<GuardContext['label']>> = {}) => ({
+    kind: 'convention' as const,
+    about: 'project' as const,
+    why: 'w',
+    ...over,
+  });
+
+  assert.equal(
+    judge(e('a', 'Tests run with node'), L(), new Set(), repo),
+    undefined,
+  );
+
+  assert.match(
+    judge(e('b', 'Tests use node'), L({sameAs: 'a'}), new Set(['a']), repo)!
+      .why,
+    /same as an older/,
+  );
+
+  assert.equal(
+    judge(e('b', 'Tests use node'), L({sameAs: 'a'}), new Set(), repo),
+    undefined,
+  );
+
+  assert.match(
+    judge(e('c', 'took 3s'), L({kind: 'measurement'}), new Set(), repo)!.why,
+    /measurement/,
+  );
+
+  assert.match(
+    judge(e('d', 'Hex cell x'), L({about: 'elsewhere'}), new Set(), repo)!.why,
+    /other than/,
+  );
+
+  assert.match(
+    judge(e('f', 'x'.repeat(200)), undefined, new Set(), repo)!.why,
+    /Longer/,
+  );
+
+  const move = judge(
+    e('g', 'Likes terse replies'),
+    L({kind: 'preference', about: 'user'}),
+    new Set(),
+    repo,
+  )!;
+
+  assert.deepEqual(
+    move.changes.map(c => [c.scope.kind, c.change.kind]),
+    [
+      ['user', 'add'],
+      ['repo', 'remove'],
+    ],
   );
 });
 

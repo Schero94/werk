@@ -1,6 +1,7 @@
 import type {MemoryLabel, MemoryModel} from '@rokura/core';
 import type {
   CoreEvent,
+  MemoryDetail,
   MemoryEntry,
   MemoryProposal,
   MemoryScope,
@@ -12,8 +13,9 @@ import type {ProjectMemoryScopes} from '../long-term-memory';
 
 export type WatchMode = 'on' | 'shadow' | 'off';
 
-/** Where a candidate came from: the Observer, or one of the watch's detectors. */
+/** Where a candidate came from: the agent's memory tool, the Observer, or one of the watch's detectors. */
 export type WatchSource =
+  | 'agent'
   | 'observer'
   | 'idle-review'
   | 'redirection'
@@ -29,6 +31,11 @@ export interface WatchCandidate {
   confidence: 'observed' | 'inferred';
   /** Why the source suggested it, shown on the user's card. */
   reason: string;
+  /** Exact ids, versions and dates behind the summary; checked like the text. */
+  details?: readonly MemoryDetail[];
+  topic?: string;
+  /** The entry the source means to change, when it named one (the agent's `update`). */
+  entryId?: string;
 }
 
 export type GuardStage =
@@ -134,8 +141,10 @@ export interface MemoryWatchDeps {
   /** Values the host keeps secret, so they're never remembered. */
   secrets(): Iterable<string>;
   /** The memory model for reviews and labels, or undefined when none can be called. */
-  model(projectId: string, threadId: string): MemoryModel | undefined;
+  model(projectId: string, threadId: string | null): MemoryModel | undefined;
   projectOf(threadId: string): string | undefined;
+  /** The user lets the agent's memory writes save without asking (the memory tool's setting). */
+  agentSavesFreely?(): boolean;
   /** Replace the model calls in tests. */
   review?: ReviewFn;
   classify?: ClassifyFn;

@@ -6,6 +6,8 @@ export const WATCH_LIMITS = {
   /** Past this many pending proposals, background sources wait for the user to catch up. */
   inboxCap: 15,
   maxChars: 140,
+  /** All of a candidate's details together, as `key: value` lines. */
+  maxDetailChars: 400,
   minWords: 3,
   /** Word overlap at which, without a classifier, a candidate counts as restating an entry. */
   similar: 0.7,

@@ -37,6 +37,7 @@ import {
   MessageInput,
   ModelUpdate,
   Place,
+  Placement,
   ProjectInput,
   RemoveWorktreeInput,
   ResolveConflictInput,
@@ -128,9 +129,11 @@ export const invokes = {
   moveProject: returns()(z.tuple([Id, z.number().int().min(0)])),
   /**
    * Selects the project with a blank thread; the thread is created when its first message is sent. With a worktree id
-   * the thread will work there, else in Local.
+   * the thread will work there, else in Local. With `cloud` placement it runs in its own cloud sandbox instead.
    */
-  newThread: returns()(z.tuple([Id, Id.optional()])),
+  newThread: returns()(
+    z.tuple([Id, Id.nullable().optional(), Placement.optional()]),
+  ),
   openThread: returns()(z.tuple([Id])),
   renameThread: returns()(z.tuple([Id, z.string().max(200)])),
   deleteThread: returns()(z.tuple([Id])),
@@ -294,6 +297,12 @@ export const invokes = {
   ),
   /** A thread's observation log (its short-term memory), or null before the Observer first ran. Read-only. */
   memoryThreadNotes: returns<string | null>()(z.tuple([Id])),
+  /** Checks a project's and the user's memory against today's rules; what fails waits in the inbox as proposals. */
+  memoryCleanup: returns<{
+    checked: number;
+    proposed: number;
+    skipped: number;
+  }>()(z.tuple([Id])),
   /** Where a path the agent mentioned is in the open project, or null when it isn't an existing file there. */
   findFile: returns<{folder: string; relative: string} | null>()(
     z.tuple([z.string().min(1).max(4096)]),

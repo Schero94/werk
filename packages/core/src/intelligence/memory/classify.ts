@@ -43,7 +43,16 @@ For each statement, pick one kind:
 - personal-data: identifies or can contact a person (names tied to private details, phone numbers, addresses, account ids).
 - secret: a credential, key, token or password, or part of one.
 
+Say what it is about:
+- project: the codebase named in <project>, its tools, process or the user's work on it.
+- user: the user in general, true in any project (how they like to work, be answered, or design).
+- elsewhere: some other project, product, dataset or system the user happened to work on in this thread.
+
 Also say whether it states the same thing as one of the numbered memory entries (its number, or 0 when none), and give a one-sentence reason.`;
+
+/** Who or what a statement is about, so it lands in the right memory or none. */
+export const MEMORY_ABOUT = ['project', 'user', 'elsewhere'] as const;
+export type MemoryAbout = (typeof MEMORY_ABOUT)[number];
 
 export interface ClassifyItem {
   text: string;
@@ -55,11 +64,14 @@ export interface ClassifyInput {
   items: readonly ClassifyItem[];
   /** Entries already in memory; a label's `sameAs` points into this list. */
   memory: readonly {id: string; text: string}[];
+  /** The project the thread works on, e.g. its repository remote, so `about` can tell it from other work. */
+  project?: string;
   signal?: AbortSignal;
 }
 
 export interface MemoryLabel {
   kind: MemoryKind;
+  about: MemoryAbout;
   /** The id of the memory entry it restates, if any. */
   sameAs?: string;
   why: string;
@@ -74,6 +86,7 @@ export interface ClassifyResult {
 const LabelSchema = z.object({
   index: z.number().int().describe('The statement number.'),
   kind: z.enum(MEMORY_KINDS),
+  about: z.enum(MEMORY_ABOUT),
   sameAs: z
     .number()
     .int()
@@ -101,6 +114,7 @@ export async function classifyCandidates(
     providerOptions: input.model.providerOptions,
     system: CLASSIFY_SYSTEM,
     prompt: [
+      `<project>${input.project ?? '(unknown)'}</project>`,
       `<memory>\n${numbered(input.memory.map(m => m.text)) || '(empty)'}\n</memory>`,
       `<statements>\n${numbered(input.items.map(i => `[${i.scope}] ${i.text}`))}\n</statements>`,
     ].join('\n\n'),
@@ -135,6 +149,7 @@ export function alignLabels(
     const entry = l.sameAs > 0 ? memory[l.sameAs - 1] : undefined;
     out[i] = {
       kind: l.kind,
+      about: l.about,
       why: l.why.trim(),
       ...(entry && {sameAs: entry.id}),
     };

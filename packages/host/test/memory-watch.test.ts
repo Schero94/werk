@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {MemoryKind, MemoryModel} from '@rokura/core';
+import type {MemoryAbout, MemoryKind, MemoryModel} from '@rokura/core';
 import type {CoreEvent, MemoryScope, PermissionRule} from '@rokura/protocol';
 
 import {
@@ -24,6 +24,7 @@ const model = {model: {}} as unknown as MemoryModel;
 function classifier(
   kinds: Record<string, MemoryKind> = {},
   sameAs: Record<string, string> = {},
+  about: Record<string, MemoryAbout> = {},
 ) {
   const calls: string[][] = [];
 
@@ -33,6 +34,7 @@ function classifier(
     return {
       labels: items.map(i => ({
         kind: kinds[i.text] ?? 'convention',
+        about: about[i.text] ?? i.scope,
         why: 'test',
         ...(sameAs[i.text] && {sameAs: sameAs[i.text]}),
       })),
@@ -50,6 +52,7 @@ function fresh(
     review?: ReviewFn;
     classify?: ClassifyFn | null;
     dir?: string;
+    agentSavesFreely?: boolean;
   } = {},
 ) {
   const dir = opts.dir ?? mkdtempSync(path.join(tmpdir(), 'rokura-watch-'));
@@ -63,6 +66,7 @@ function fresh(
     rules: () => opts.rules ?? [],
     secrets: () => ['hunter2-saved-key'],
     projectOf: () => 'p1',
+    agentSavesFreely: () => opts.agentSavesFreely ?? false,
     model: () => model,
     classify:
       opts.classify === null ? failing : (opts.classify ?? classifier().fn),
@@ -446,6 +450,96 @@ test('no review is asked for without a reason', async () => {
   // One turn, no redirection: wording alone ("No, …") is not a signal.
   assert.equal(called, false);
   watch.stop();
+});
+
+// The agent's memory tool
+
+const agentWrite = (text: string, extra: Partial<WatchCandidate> = {}) => ({
+  projectId: 'p1',
+  threadId: 't1',
+  scope: 'project' as const,
+  text,
+  confidence: 'observed' as const,
+  reason: 'test',
+  ...extra,
+});
+
+test('the agent’s writes go through the same checks, and save when the user lets them', async () => {
+  const c = classifier(
+    {'The build took 41 seconds on CI today': 'measurement'},
+    {},
+    {'Hex input cells cannot be edited via the API': 'elsewhere'},
+  );
+
+  const {memory, watch} = fresh({classify: c.fn, agentSavesFreely: true});
+
+  assert.equal(
+    (await watch.fromAgent(agentWrite('Tests run with pnpm -F core test')))!
+      .action,
+    'saved',
+  );
+
+  const dup = await watch.fromAgent(
+    agentWrite('Tests run with pnpm -F core test.'),
+  );
+
+  assert.equal(dup!.action, 'dropped');
+  assert.match(dup!.why, /Already in memory/);
+
+  const once = await watch.fromAgent(
+    agentWrite('The build took 41 seconds on CI today'),
+  );
+
+  assert.equal(once!.action, 'dropped');
+
+  const other = await watch.fromAgent(
+    agentWrite('Hex input cells cannot be edited via the API'),
+  );
+
+  assert.equal(other!.action, 'dropped');
+  assert.match(other!.why, /other than/);
+
+  assert.equal((await memory.find({scopes: [repo]})).length, 1);
+});
+
+test('the agent’s writes wait for the user when it asks first, and are left alone when the watch is off', async () => {
+  const {watch} = fresh();
+  assert.equal(
+    (await watch.fromAgent(agentWrite('Tests run with pnpm -F core test')))!
+      .action,
+    'inbox',
+  );
+
+  const off = fresh({mode: 'off'});
+  assert.equal(
+    await off.watch.fromAgent(agentWrite('Tests run with pnpm')),
+    undefined,
+  );
+});
+
+test('cleanup proposes removing duplicates and one-offs, and never saves on its own', async () => {
+  const {memory, watch} = fresh();
+  const add = (text: string) =>
+    memory.apply(
+      repo,
+      {kind: 'add', fields: {text, confidence: 'observed'}},
+      'user',
+    );
+
+  const keep = await add('Tests run with pnpm -F core test');
+  await add('The core tests run with pnpm -F core test');
+  await add('The build took 41 seconds on CI today');
+
+  const c = classifier(
+    {'The build took 41 seconds on CI today': 'measurement'},
+    {'The core tests run with pnpm -F core test': keep!.id},
+  );
+
+  const report = await freshOn(memory, c.fn).cleanup('p1');
+  assert.deepEqual(report, {checked: 3, proposed: 2, skipped: 0});
+  assert.equal((await memory.find({scopes: [repo]})).length, 3);
+  assert.ok((await memory.proposals()).every(p => p.change.kind === 'remove'));
+  void watch;
 });
 
 /** A watch on an existing store, optionally on an existing data dir to see its ledger. */

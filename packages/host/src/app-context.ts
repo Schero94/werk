@@ -23,6 +23,7 @@ import type {
 } from '@rokura/protocol/host-api/types';
 
 import {canvasTools} from './canvas';
+import {CloudThreads} from './cloud';
 import {Dreamer} from './dreaming';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
@@ -36,7 +37,12 @@ import {
 import {MemoryWatch} from './memory-watch';
 import {MessageQueue, type OutgoingMessage} from './message-queue';
 import {previewTools} from './preview';
-import {ProjectError, resolveRuntime, resolveSubagentModel} from './runtime';
+import {
+  CloudSetupError,
+  ProjectError,
+  resolveRuntime,
+  resolveSubagentModel,
+} from './runtime';
 import {sandboxMounts} from './sources';
 import {JsonMemoryStore} from './stores/memory-store';
 import type {SettingsStore} from './stores/settings-store';
@@ -80,6 +86,8 @@ export class AppContext {
   readonly dreamer: Dreamer;
   /** The single gate for background memory writes, and the triggers that feed it. */
   readonly memoryWatch: MemoryWatch;
+  /** Cloud threads' sandboxes, one box each. */
+  readonly cloud: CloudThreads;
   /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */
   readonly settingsHost: SettingsHost = {
     view: () => this.settings.toPublic(this.catalog),
@@ -100,6 +108,10 @@ export class AppContext {
     readonly events: HostEvents,
   ) {
     const push = events.push.bind(events);
+    this.cloud = new CloudThreads(settings, store, env, (threadId, message) =>
+      console.log(`[cloud ${threadId.slice(0, 8)}] ${message}`),
+    );
+
     this.mcp = new McpService({
       secrets: settings.mcpSecrets,
       auth: settings.mcpAuth,
@@ -152,6 +164,7 @@ export class AppContext {
       rules: () => settings.rules,
       secrets: () => settings.secretValues(),
       projectOf: threadId => store.thread(threadId)?.projectId,
+      agentSavesFreely: () => !settings.memoryAskFirst,
       model: (projectId, threadId) => {
         try {
           return this.runtime(projectId, threadId).memoryModel;
@@ -193,6 +206,8 @@ export class AppContext {
                 store: this.memory,
                 threadId,
                 askFirst: () => settings.memoryAskFirst,
+                gate: write =>
+                  this.memoryWatch.fromAgent({...write, projectId, threadId}),
                 ...projectMemoryScopes(store, projectId),
               })
             : undefined,
@@ -276,6 +291,10 @@ export class AppContext {
 
   /** The repositories a thread works in, wherever it runs. */
   threadRepos(threadId: string): Promise<LiveRepo[]> {
+    const meta = this.store.thread(threadId);
+    if (meta?.placement === 'cloud')
+      return this.cloud.repos(meta.projectId, threadId).catch(() => []);
+
     return localThreadRepos(this.store, threadId);
   }
 
@@ -312,6 +331,7 @@ export class AppContext {
       this.env.sandboxes,
       projectId,
       threadId,
+      this.cloud,
     );
   }
 
@@ -342,6 +362,7 @@ export class AppContext {
         .map(t => ({
           ...t,
           worktreeId: t.worktreeId ?? null,
+          placement: t.placement ?? ('local' as const),
           status: this.threads.status(t.id),
           archivedAt: t.archivedAt ?? null,
           unread: t.unread ?? false,
@@ -350,7 +371,17 @@ export class AppContext {
       activeProjectId: store.activeProjectId,
       activeThreadId: store.activeThreadId,
       activeWorktreeId: store.draftWorktreeId,
+      // A cloud-only host has nowhere else to run threads, whatever was saved.
+      activePlacement: this.env.cloudOnly ? 'cloud' : store.draftPlacement,
+      placements: this.placements(),
     };
+  }
+
+  /** Where new threads can run on this host now. */
+  placements(): ('local' | 'cloud')[] {
+    const cloud = this.cloud.available ? (['cloud'] as const) : [];
+
+    return this.env.cloudOnly ? [...cloud] : ['local', ...cloud];
   }
 
   sessionInfo(): SessionInfo {
@@ -393,7 +424,12 @@ export class AppContext {
       return {
         ...info,
         error: (err as Error).message,
-        errorSource: err instanceof ProjectError ? 'project' : 'settings',
+        errorSource:
+          err instanceof ProjectError
+            ? 'project'
+            : err instanceof CloudSetupError
+              ? 'cloud'
+              : 'settings',
       };
     }
   }
@@ -445,8 +481,9 @@ export class AppContext {
     projectId: string | null,
     threadId: string | null,
     worktreeId: string | null = null,
+    placement: 'local' | 'cloud' = this.env.cloudOnly ? 'cloud' : 'local',
   ): void {
-    this.store.setActive(projectId, threadId, worktreeId);
+    this.store.setActive(projectId, threadId, worktreeId, placement);
     if (threadId && this.store.thread(threadId)?.unread)
       this.store.updateThread(threadId, {unread: false});
     this.broadcastWorkspace();

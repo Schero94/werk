@@ -83,6 +83,28 @@ export interface MemoryToolsOptions {
   maxChars?: number;
   /** Whether changes wait for the user's approval; saved at once when false or absent. */
   askFirst?: () => boolean;
+  /**
+   * Checks a write the user didn't approve on a card, and saves it, queues it for the user or drops it. Returns
+   * undefined to let the tool save it itself, as it does without a gate.
+   */
+  gate?: (write: MemoryWrite) => Promise<MemoryGateOutcome | undefined>;
+}
+
+/** One of the agent's adds or updates, as the gate sees it. */
+export interface MemoryWrite {
+  scope: 'user' | 'project';
+  text: string;
+  details?: MemoryDetail[];
+  topic?: string;
+  confidence: 'observed' | 'inferred';
+  reason: string;
+  /** The entry an update changes. */
+  entryId?: string;
+}
+
+export interface MemoryGateOutcome {
+  action: 'saved' | 'inbox' | 'dropped';
+  why: string;
 }
 
 const BODY = [
@@ -197,6 +219,41 @@ export async function memoryTools(
     }
   }
 
+  /** Writes saved without a card go through the gate first; a card the user approved is their call. */
+  async function gateWrite(proposal: Proposal) {
+    const {change} = proposal;
+    if (!opts.gate || opts.askFirst?.() || change.kind === 'remove')
+      return undefined;
+    const entry =
+      change.kind === 'update' ? known.get(change.entryId) : undefined;
+
+    const text = change.fields.text ?? entry?.text;
+    if (!text) return undefined;
+
+    const outcome = await opts.gate({
+      scope: proposal.scope.kind === 'user' ? 'user' : 'project',
+      text,
+      ...(change.fields.details && {details: change.fields.details}),
+      ...(change.fields.topic && {topic: change.fields.topic}),
+      confidence:
+        change.kind === 'add'
+          ? change.fields.confidence
+          : (entry?.confidence ?? 'observed'),
+      reason: proposal.reason ?? 'The agent asked to remember it.',
+      ...(change.kind === 'update' && {entryId: change.entryId}),
+    });
+
+    if (!outcome) return undefined;
+    const output =
+      outcome.action === 'saved'
+        ? `Saved. ${outcome.why}`
+        : outcome.action === 'inbox'
+          ? `Not saved yet: it waits in the user's memory inbox. ${outcome.why}`
+          : `Not saved. ${outcome.why} Don't retry it reworded.`;
+
+    return {ok: true, output, summary: output.slice(0, 80)};
+  }
+
   const tool = appTool({
     domain: 'memory',
     description:
@@ -241,6 +298,9 @@ export async function memoryTools(
       }
 
       const {proposal} = approved;
+      const gated = await gateWrite(proposal);
+      if (gated) return gated;
+
       const entry = await store.apply(
         proposal.scope,
         proposal.change as MemoryChange,

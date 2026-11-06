@@ -18,7 +18,9 @@ import type {LedgerView, WatchDecision, WatchSource} from './types';
  * on every change, so guards read a consistent view. The audit log of decisions is a separate append-only file.
  */
 
+// Adding a source keeps old state files valid; removing one would need a new version.
 const SOURCES = [
+  'agent',
   'observer',
   'idle-review',
   'redirection',

@@ -1,10 +1,17 @@
 import {
   classifyCandidates,
   type DurableCandidate,
+  KEEPABLE,
   type MemoryLabel,
   reviewThread,
 } from '@rokura/core';
-import type {CoreEvent, MemoryScope} from '@rokura/protocol';
+import {
+  type CoreEvent,
+  type MemoryEntry,
+  type MemoryProposalInput,
+  type MemoryScope,
+  memoryDetailsText,
+} from '@rokura/protocol';
 
 import {DETECTORS} from './detectors';
 import {POST_GUARDS, PRE_GUARDS} from './guards';
@@ -29,6 +36,7 @@ export type * from './types';
 /**
  * Memory watch: the one gate background memory writes go through.
  *
+ *   agent's memory tool ──▶ ┐
  *   detectors ──candidates──▶ ┐
  *   detectors ──review──▶ review model ──▶ ├─▶ pre guards ─▶ classifier ─▶ pre + post guards ─▶ policy ─▶ store
  *   Observer ──candidates──▶ ┘                                                                   │
@@ -38,8 +46,22 @@ export type * from './types';
  * checks run in order; the first that fails drops the candidate. The classifier labels survivors in one model call
  * per thread; without it, nothing is saved without the user. The policy (./policy) holds the invariants no rule can
  * lift. The ledger (./ledger) owns all persisted state. In `shadow` mode every step runs but nothing is written to
- * memory. The in-chat memory tool, where the user watches the agent act, and dreaming keep their own paths.
+ * memory. The agent's memory tool goes through it too (see `fromAgent`); dreaming keeps its own path.
  */
+
+/** What the watch did with one of the agent's writes, told back to the agent. */
+export interface AgentWriteOutcome {
+  action: WatchDecision['action'];
+  why: string;
+}
+
+/** What a cleanup pass found and proposed. */
+export interface CleanupReport {
+  checked: number;
+  proposed: number;
+  /** Entries it couldn't judge, e.g. when no model could be called. */
+  skipped: number;
+}
 
 interface ThreadState {
   transcript: string[];
@@ -90,6 +112,22 @@ export class MemoryWatch {
   }
 
   // Sources
+
+  /**
+   * The agent asked to remember or change an entry: the same checks as any other source, decided now so the agent
+   * hears what happened. Undefined when the watch is off or in shadow mode, and the tool should write as it always did.
+   */
+  async fromAgent(
+    c: Omit<WatchCandidate, 'source'>,
+  ): Promise<AgentWriteOutcome | undefined> {
+    const mode = this.deps.mode();
+    if (mode === 'off' || this.stopped) return undefined;
+    const [d] = await this.submit([{...c, source: 'agent'}]);
+    if (mode === 'shadow') return undefined;
+    if (!d) return {action: 'dropped', why: 'Memory watch could not check it.'};
+
+    return {action: d.action, why: d.why};
+  }
 
   /** The Observer's durable facts, found while it condensed a thread. */
   observed(
@@ -252,6 +290,12 @@ export class MemoryWatch {
     return [{kind: 'user'}, s.project, ...s.alsoRead];
   }
 
+  private projectName(projectId: string): string {
+    const s = this.deps.scopes(projectId).project;
+
+    return s.kind === 'repo' ? s.remote : `project ${projectId}`;
+  }
+
   private memoryFor(projectId: string) {
     return this.deps.memory.find({
       scopes: this.scopesFor(projectId),
@@ -359,6 +403,7 @@ export class MemoryWatch {
             scope: cs[i]!.scope,
           })),
           memory: memory.map(e => ({id: e.id, text: e.text})),
+          project: this.projectName(projectId),
         });
 
         this.ledger.used(result.usage);
@@ -383,6 +428,7 @@ export class MemoryWatch {
       ctx,
       scopes: this.deps.scopes(c.projectId),
       rules: this.deps.rules(),
+      agentSavesFreely: this.deps.agentSavesFreely?.() ?? false,
     });
 
     if (p.kind === 'drop')
@@ -433,6 +479,82 @@ export class MemoryWatch {
     return this.decide(ctx, action, policy, p.why, proposal.id);
   }
 
+  // Cleanup
+
+  /**
+   * Looks over what's already in the project's and the user's memory with today's checks, and proposes removing or
+   * moving what fails them. Only proposes: every change waits in the inbox for the user. Pinned entries, and ones
+   * with a change waiting, are left alone.
+   */
+  async cleanup(projectId: string): Promise<CleanupReport> {
+    const report: CleanupReport = {checked: 0, proposed: 0, skipped: 0};
+    const s = this.deps.scopes(projectId);
+    const scopes = [{kind: 'user'} as MemoryScope, s.project];
+    const pending = await this.deps.memory.proposals();
+    const busy = new Set(
+      pending.flatMap(p => ('entryId' in p.change ? [p.change.entryId] : [])),
+    );
+
+    const entries = (
+      await this.deps.memory.find({scopes, limit: WATCH_LIMITS.memoryForModel})
+    ).filter(e => !e.pinned && !busy.has(e.id));
+
+    report.checked = entries.length;
+    if (!entries.length) return report;
+
+    const model = this.deps.model(projectId, null);
+    let labels: (MemoryLabel | undefined)[] = [];
+
+    if (model)
+      try {
+        const result = await (this.deps.classify ?? classifyCandidates)({
+          model,
+          items: entries.map(e => ({
+            text: e.text,
+            scope: e.scope.kind === 'user' ? 'user' : 'project',
+          })),
+          memory: entries.map(e => ({id: e.id, text: e.text})),
+          project: this.projectName(projectId),
+        });
+
+        this.ledger.used(result.usage);
+        labels = result.labels;
+      } catch (error) {
+        console.warn('[memory-watch] cleanup could not label entries:', error);
+      }
+
+    // Oldest first, so of two that say the same thing the newer one goes.
+    const order = entries
+      .map((e, i) => ({e, label: labels[i]}))
+      .sort((a, b) => a.e.createdAt - b.e.createdAt);
+
+    const kept = new Set<string>();
+    const source = 'memory-watch:cleanup';
+
+    for (const {e, label} of order) {
+      const verdict = judge(e, label, kept, s.project);
+      if (!label && !verdict) report.skipped++;
+
+      if (!verdict) {
+        kept.add(e.id);
+        continue;
+      }
+
+      for (const change of verdict.changes) {
+        await this.deps.memory.propose({
+          ...change,
+          source,
+          origin: 'agent',
+          reason: `${verdict.why} (memory watch: cleanup)`,
+        });
+
+        report.proposed++;
+      }
+    }
+
+    return report;
+  }
+
   private decide(
     ctx: GuardContext,
     action: WatchDecision['action'],
@@ -459,6 +581,70 @@ export class MemoryWatch {
 
     return d;
   }
+}
+
+/** Why an existing entry should go or move, and the changes that would do it; undefined to keep it. */
+export function judge(
+  e: MemoryEntry,
+  label: MemoryLabel | undefined,
+  kept: ReadonlySet<string>,
+  project: MemoryScope,
+):
+  | {why: string; changes: Pick<MemoryProposalInput, 'scope' | 'change'>[]}
+  | undefined {
+  const remove = [
+    {scope: e.scope, change: {kind: 'remove', entryId: e.id} as const},
+  ];
+
+  if (e.text.length > WATCH_LIMITS.maxChars)
+    return {
+      why: `Longer than ${WATCH_LIMITS.maxChars} characters; worth rewriting or removing.`,
+      changes: remove,
+    };
+  if (memoryDetailsText(e.details).length > WATCH_LIMITS.maxDetailChars)
+    return {
+      why: 'Its details read like notes, not a fact.',
+      changes: remove,
+    };
+  if (!label) return undefined;
+  if (label.sameAs && label.sameAs !== e.id && kept.has(label.sameAs))
+    return {why: 'Says the same as an older entry.', changes: remove};
+  if (!KEEPABLE.has(label.kind))
+    return {
+      why: `Labelled ${label.kind}, not a lasting fact: ${label.why}`,
+      changes: remove,
+    };
+  if (label.about === 'elsewhere')
+    return {
+      why: `About something other than this project or the user: ${label.why}`,
+      changes: remove,
+    };
+
+  const belongs: MemoryScope =
+    label.about === 'user' ? {kind: 'user'} : project;
+
+  // Only between the user's own memory and the project's: a fact in another of the project's repositories stays.
+  if ((label.about === 'user') !== (e.scope.kind === 'user'))
+    return {
+      why: `Belongs in ${label.about === 'user' ? "the user's own" : "the project's"} memory.`,
+      changes: [
+        {
+          scope: belongs,
+          change: {
+            kind: 'add',
+            fields: {
+              text: e.text,
+              topic: e.topic,
+              confidence: e.confidence,
+              ...(e.details && {details: e.details}),
+            },
+          },
+        },
+        ...remove,
+      ],
+    };
+
+  return undefined;
 }
 
 /** The first guard that fails, with its reason, or undefined when all pass. */
