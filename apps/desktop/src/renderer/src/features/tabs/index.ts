@@ -1,3 +1,3 @@
-export {TabStrip} from './tab-strip';
+export {TabPath} from './tab-path';
 export {ToolView} from './tool-view';
 export {usePlaceTabs} from './use-place-tabs';

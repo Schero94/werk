@@ -69,7 +69,7 @@ import {
   type SettingsTabId,
 } from '@/features/settings';
 import {Sidebar, useSidebarOpen} from '@/features/sidebar';
-import {TabStrip, ToolView, usePlaceTabs} from '@/features/tabs';
+import {TabPath, ToolView, usePlaceTabs} from '@/features/tabs';
 import {awaitingUser, TranscriptView} from '@/features/transcript';
 import {UsageCard, UsagePage, useUsage} from '@/features/usage';
 import {totalCost} from '@/lib/cost';
@@ -816,7 +816,7 @@ export function App() {
             project={project}
             tabs={
               place && (
-                <TabStrip
+                <TabPath
                   threadId={thread?.id}
                   threadTitle={thread?.title ?? 'New thread'}
                   subpage={

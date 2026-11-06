@@ -3,7 +3,7 @@ import {ChartColumnIcon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
 import {CostTag} from '@/components/cost-tag';
-import {BrainIcon, ChevronRightIcon, SettingsIcon} from '@/components/icons';
+import {BrainIcon, SettingsIcon} from '@/components/icons';
 import {
   PROJECT_TABS,
   ProjectGlyph,
@@ -168,26 +168,23 @@ function BreadcrumbText({className, ...props}: ComponentProps<'span'>) {
   );
 }
 
-/** The page you're on: a white tile on the floor, like the active tab in a thread's tab strip. */
+/** The page you're on: plain ink text, the last step of the path. */
 function BreadcrumbCurrent({
   className,
   children,
   ...props
 }: ComponentProps<'span'>) {
   return (
-    <span
-      className={cn(
-        BREADCRUMB_ITEM,
-        'bg-surface text-ink shadow-(--shadow-card-edge)',
-        className,
-      )}
-      {...props}
-    >
+    <span className={cn(BREADCRUMB_ITEM, 'text-ink', className)} {...props}>
       <BreadcrumbText className="text-inherit">{children}</BreadcrumbText>
     </span>
   );
 }
 
 function BreadcrumbSeparator() {
-  return <ChevronRightIcon size={12} className="mx-1 text-muted-soft" />;
+  return (
+    <span aria-hidden className="mx-0.5 shrink-0 text-muted-soft select-none">
+      /
+    </span>
+  );
 }
