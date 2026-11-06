@@ -13,7 +13,7 @@ export interface TurnMemory {
   previousTokens: number;
 }
 
-export interface MemoryView {
+interface MemoryView {
   resume: Resume;
   observation: Observation;
   /** Whether this turn is the one that switched to the observations, rather than continuing on them. */

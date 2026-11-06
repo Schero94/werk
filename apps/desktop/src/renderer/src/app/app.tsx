@@ -1136,7 +1136,6 @@ export function App() {
                       context={threadContext.context}
                       error={threadContext.error}
                       turn={threadContext.turns[threadContext.selected]}
-                      onSelectTurn={threadContext.setSelected}
                       usageIndex={
                         // Usage is recorded per started turn; align from the end in case early turns predate it.
                         threadContext.selected +

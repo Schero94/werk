@@ -9,7 +9,7 @@ import {host} from '@/lib/host';
 
 import {typedText} from './context-model';
 
-export interface Step {
+interface Step {
   /** Index in `messages` of the assistant message this model call produced. */
   reply: number;
 }

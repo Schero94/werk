@@ -1,0 +1,193 @@
+import {memoryMarks, type StepUsage} from '@rokura/protocol';
+import type {
+  ContextMessage,
+  ThreadContext,
+} from '@rokura/protocol/host-api/types';
+
+import {type Cost, stepCost} from '@/lib/cost';
+
+import {callsOf, json, tokens, typedText} from './context-model';
+import {turnMemory} from './memory-model';
+import type {Turn} from './use-thread-context';
+
+/** What a prompt is made of. */
+export const SEGMENTS = [
+  {key: 'system', label: 'System prompt', color: 'bg-[#8d8d8d]'},
+  {key: 'tools', label: 'Tools', color: 'bg-[#7a4ea3]'},
+  {key: 'memory', label: 'Observations', color: 'bg-[#3c8f55]'},
+  {key: 'history', label: 'Earlier messages', color: 'bg-[#cbb6ff]'},
+  {key: 'fresh', label: 'This message', color: 'bg-[#3d86d9]'},
+] as const;
+
+export type SegmentKey = (typeof SEGMENTS)[number]['key'];
+
+/** How the provider's cache handled a prompt. */
+export const CACHE = [
+  {key: 'read', label: 'Read from cache', color: 'bg-[#5aa872]'},
+  {key: 'written', label: 'Written to cache', color: 'bg-[#d98a3d]'},
+  {key: 'uncached', label: 'Not cached', color: 'bg-[#c9c4bb]'},
+] as const;
+
+type CacheKey = (typeof CACHE)[number]['key'];
+
+export interface StepInfo {
+  n: number;
+  calls: string[];
+  cost: Cost | null;
+  /** Prompt tokens: the provider's count, or an estimate from characters when it reported none. */
+  input: number;
+  /** The prompt by part, estimated from characters and scaled to `input`. */
+  parts: Record<SegmentKey, number>;
+  cache: Record<CacheKey, number>;
+  /** Where this call's prompt ends: the reply it produced isn't part of it. */
+  end: number;
+  /** Messages before this the observations stood in for, so this call never saw them; 0 without observations. */
+  replaced: number;
+  /** The observation log this call got in their place. */
+  observations?: string;
+  /** Provider tokens per estimated token: items' sizes times this add up to `input`. */
+  scale: number;
+  /** The messages this call produced: its reply and the tool results that answer it, `[from, to)`. */
+  from: number;
+  to: number;
+}
+
+export interface TurnInfo {
+  text: string;
+  steps: StepInfo[];
+  /** The last call's prompt by part, and how the cache handled it. */
+  sizes: Record<SegmentKey, number>;
+  cache: Record<CacheKey, number>;
+  total: number;
+  /** Across the turn's calls. */
+  cost: number;
+  read: number;
+  written: number;
+  outTokens: number;
+  /** Where the turn's user message is; messages before it are the earlier conversation. */
+  user: number;
+  /** Messages the observations stand in for, so the model never saw them; 0 without observations. */
+  replaced: number;
+  /** The observation log the model got in place of those messages. */
+  observations?: string;
+  /** Provider tokens per estimated token, for the call `sizes` describe. */
+  scale: number;
+  /** Where the last call's prompt ends. */
+  end: number;
+}
+
+/** Where the last call's output stops: at the next message you sent, or the end of the thread. */
+function replyEnd(messages: readonly ContextMessage[], from: number): number {
+  for (let i = from + 1; i < messages.length; i++)
+    if (messages[i]!.role === 'user') return i;
+
+  return messages.length;
+}
+
+/** The newest switch to observations that applies to a call whose reply is at `reply`, with the observation. */
+function resumeBefore(messages: readonly ContextMessage[], reply: number) {
+  for (let i = reply - 1; i >= 0; i--) {
+    const {resume} = memoryMarks(messages[i]);
+    if (!resume) continue;
+    const {observation} = memoryMarks(messages[resume.observation]);
+
+    return observation ? {from: resume.from, observation} : undefined;
+  }
+
+  return undefined;
+}
+
+const sumOf = (r: Record<string, number>) =>
+  Object.values(r).reduce((a, b) => a + b, 0);
+
+const sizeOf = (m: ContextMessage) =>
+  typeof m.content === 'string' ? m.content.length : json(m.content).length;
+
+/**
+ * What each of a turn's model calls was sent, by part and by cache. `usage` is the turn's recorded usage, one entry per
+ * call; `end` is where the turn's messages end.
+ */
+export function analyseTurn(
+  context: ThreadContext,
+  turn: Turn,
+  usage: readonly (StepUsage | null)[],
+  end: number,
+): TurnInfo {
+  const {messages} = context;
+  const before = [0];
+  for (const m of messages) before.push(before.at(-1)! + sizeOf(m));
+
+  const memory = turnMemory(messages, turn, end).view;
+  const replaced = memory?.resume.from ?? 0;
+  const fixed = {
+    system: tokens(context.system.length),
+    tools: tokens(json(context.tools).length),
+  };
+
+  const steps = turn.steps.map((s, i): StepInfo => {
+    const u = usage[i] ?? null;
+    // A long turn can switch to observations mid-way, so each call has its own resume point.
+    const resume = resumeBefore(messages, s.reply);
+    const from = resume?.from ?? 0;
+    const freshFrom = Math.max(from, turn.user);
+    const estimate = {
+      ...fixed,
+      memory: resume?.observation.tokens ?? 0,
+      // Earlier turns' messages still sent verbatim; none once the switch came after this message.
+      history: tokens(Math.max(before[turn.user]! - before[from]!, 0)),
+      fresh: tokens(before[s.reply]! - before[freshFrom]!),
+    };
+
+    const input = u?.inputTokens ?? sumOf(estimate);
+    const scale = input / Math.max(sumOf(estimate), 1);
+    const read = u?.cacheReadTokens ?? 0;
+    const written = u?.cacheWriteTokens ?? 0;
+
+    return {
+      n: i + 1,
+      calls: callsOf(messages[s.reply]!),
+      cost: u && context.pricing ? stepCost(u, context.pricing) : null,
+      input,
+      parts: Object.fromEntries(
+        Object.entries(estimate).map(([k, v]) => [k, Math.round(v * scale)]),
+      ) as StepInfo['parts'],
+      cache: {read, written, uncached: Math.max(input - read - written, 0)},
+      end: s.reply,
+      replaced: from,
+      observations: resume?.observation.observations,
+      scale,
+      from: s.reply,
+      to: turn.steps[i + 1]?.reply ?? replyEnd(messages, s.reply),
+    };
+  });
+
+  const last = steps.at(-1);
+  const sizes = last?.parts ?? {
+    ...fixed,
+    memory: memory?.observation.tokens ?? 0,
+    history: tokens(before[turn.user]! - before[replaced]!),
+    fresh: 0,
+  };
+
+  const sum = (f: (s: StepInfo) => number) =>
+    steps.reduce((a, s) => a + f(s), 0);
+
+  return {
+    text: typedText(messages[turn.user]!),
+    steps,
+    sizes,
+    cache: last?.cache ?? {read: 0, written: 0, uncached: 0},
+    total: Math.max(sumOf(sizes), 1),
+    cost: sum(s => s.cost?.total ?? 0),
+    read: sum(s => s.cache.read),
+    written: sum(s => s.cache.written),
+    outTokens: usage
+      .slice(0, steps.length)
+      .reduce((a, u) => a + (u?.outputTokens ?? 0), 0),
+    user: turn.user,
+    replaced,
+    observations: memory?.observation.observations,
+    scale: last?.scale ?? 1,
+    end: turn.steps.at(-1)?.reply ?? turn.user + 1,
+  };
+}
