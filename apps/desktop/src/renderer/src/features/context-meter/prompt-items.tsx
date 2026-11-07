@@ -1,4 +1,7 @@
-import type {ThreadContext} from '@rokura/protocol/host-api/types';
+import type {
+  ContextMessage,
+  ThreadContext,
+} from '@rokura/protocol/host-api/types';
 import {useMemo, useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
@@ -12,6 +15,7 @@ import {
   percent,
   replyText,
   tokens,
+  typedText,
 } from './context-model';
 import {
   SEGMENTS,
@@ -35,25 +39,61 @@ interface Item {
 
 const firstLine = (s: string) => s.trim().split('\n')[0] ?? '';
 
-/** The messages in `[from, to)`, in order. */
+/** A user message as text: what you typed, with the blocks Rokura put around it, in the order they were sent. */
+const userBody = (m: ContextMessage) =>
+  typeof m.content === 'string'
+    ? m.content
+    : m.content
+        .map(p => (p.type === 'text' ? String(p.text ?? '') : `[${p.type}]`))
+        .join('\n\n');
+
+/**
+ * The message the model's view started with when observations stood in for the earlier ones: the observations, and
+ * mid-turn the context and the request, sent as one user message ahead of `info.replaced`. Null without observations.
+ */
+function leadOf(
+  info: TurnInfo,
+  context: ThreadContext,
+): {index: number; message: ContextMessage} | null {
+  if (!info.observations) return null;
+  const lead = context.leads?.find(l => l.from === info.replaced);
+  if (!lead) return null;
+  // Mid-turn, its wording changes once a later turn has started.
+  const finished = context.messages
+    .slice(info.replaced, info.end)
+    .some(m => m.role === 'user');
+
+  return {
+    index: Math.min(info.replaced, info.user),
+    message: finished ? lead.after : lead.during,
+  };
+}
+
+/** The messages in `[from, to)`, in order; `lead` stands in for the message at its index, as it was sent. */
 function messageItems(
   context: ThreadContext,
   from: number,
   to: number,
   user: number,
   scale = 1,
+  lead: {index: number; message: ContextMessage} | null = null,
 ): Item[] {
   const items: Item[] = [];
 
   for (let i = from; i < to; i++) {
     const m = context.messages[i]!;
-    const body = typeof m.content === 'string' ? m.content : json(m.content);
+    let body = typeof m.content === 'string' ? m.content : json(m.content);
     let label = 'Result';
     let subject = '';
 
     if (m.role === 'user') {
       label = 'You';
-      subject = firstLine(replyText(m));
+      subject = firstLine(typedText(m));
+      if (lead?.index === i) {
+        body = userBody(lead.message);
+        subject = `${subject} · with observations`;
+      } else body = userBody(m);
+      // Sized as stored; what Rokura added for observations is counted under Observations.
     } else if (m.role === 'assistant') {
       const calls = callsOf(m);
       label = calls.length ? 'Called' : 'Replied';
@@ -112,7 +152,25 @@ function itemsOf(info: TurnInfo, context: ThreadContext): Item[] {
         ]
       : []),
     // Messages the observations stand in for weren't sent, so they start after those.
-    ...messageItems(context, info.replaced, info.end, info.user, info.scale),
+    // Mid-turn, the turn's request still leads, ahead of the steps the observations didn't cover.
+    ...(info.replaced > info.user
+      ? messageItems(
+          context,
+          info.user,
+          info.user + 1,
+          info.user,
+          info.scale,
+          leadOf(info, context),
+        )
+      : []),
+    ...messageItems(
+      context,
+      info.replaced,
+      info.end,
+      info.user,
+      info.scale,
+      leadOf(info, context),
+    ),
   ];
 }
 
@@ -145,7 +203,12 @@ export function PromptItems({
   const groups = SEGMENTS.map(s => ({
     ...s,
     items: items.filter(i => i.segment === s.key),
-  })).filter(g => g.items.length > 0 && (!focus || g.key === focus));
+  })).filter(
+    // Earlier messages keep their row when there are none, so it's clear they weren't sent.
+    g =>
+      (g.items.length > 0 || g.key === 'history') &&
+      (!focus || g.key === focus),
+  );
 
   return (
     <div className="flex flex-col">
@@ -178,6 +241,22 @@ function Group({
       : group.key === 'system' || group.key === 'memory'
         ? ''
         : 'messages';
+
+  if (count === 0)
+    return (
+      <div className="flex items-center gap-2 py-1.5 pr-2.5 pl-1.5 type-small">
+        <span className={cn('size-1.5 shrink-0 rounded-full', group.color)} />
+        <span className="font-medium text-ink">{group.label}</span>
+        <span className="text-muted-soft">none</span>
+        <span className="ml-auto w-9 shrink-0 text-right font-mono text-[11.5px] text-muted-soft tabular-nums">
+          0%
+        </span>
+        <span className="w-12 shrink-0 text-right font-mono text-[11.5px] text-muted-ink tabular-nums">
+          0
+        </span>
+        <span className="w-3 shrink-0" />
+      </div>
+    );
 
   return (
     <details className="group/part type-small" open={open}>

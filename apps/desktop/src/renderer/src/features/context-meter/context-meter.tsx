@@ -1,7 +1,7 @@
 import type {ContextBreakdown} from '@rokura/protocol';
 
 import {ComposerTab} from '@/components/composer-tab';
-import {ComposeIcon} from '@/components/icons';
+import {ChevronRightIcon, ComposeIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {McpLogo} from '@/features/mcp';
 import {cn} from '@/lib/utils';
@@ -108,25 +108,29 @@ export function ContextPanel({
     <ComposerTab
       role="region"
       aria-label="Context usage"
-      className="animate-context-open gap-3 px-4 pt-3.5 pb-[32px]"
+      className="animate-context-open gap-2.5 px-4 pt-3.5 pb-[32px]"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex flex-col gap-0.5">
-          <span className="type-body-strong text-ink">Context usage</span>
-          <span className="type-caption text-muted-ink tabular-nums">
-            ~{compact(contextTokens)} of {compact(contextWindow)} tokens ·{' '}
-            {compact(free)} free
-          </span>
-        </div>
+      <div className="flex items-baseline gap-2">
+        <span className="type-small font-medium text-ink">Context</span>
         <span
-          className={cn('type-body-strong tabular-nums', LEVEL_COLOR[level])}
+          className="type-small text-muted-ink tabular-nums"
+          title={`${compact(free)} free`}
         >
-          {percent}%
+          <span className={LEVEL_COLOR[level]}>{percent}%</span> · ~
+          {compact(contextTokens)} of {compact(contextWindow)}
         </span>
+        <button
+          type="button"
+          className="ml-auto inline-flex cursor-pointer items-center gap-0.5 border-0 bg-transparent p-0 type-small text-muted-ink hover:text-ink"
+          onClick={onShowDetails}
+        >
+          Details
+          <ChevronRightIcon size={12} />
+        </button>
       </div>
 
       <div
-        className="flex h-2 gap-px overflow-hidden rounded-(--radius-pill) bg-surface-card"
+        className="flex h-1.5 gap-px overflow-hidden rounded-(--radius-pill) bg-surface-card"
         aria-hidden
       >
         {rows.map(row => (
@@ -139,55 +143,35 @@ export function ContextPanel({
       </div>
 
       {rows.length > 0 && (
-        <ul className="flex list-none flex-col gap-0.5 p-0 type-small text-body">
+        // One wrapping line: colour, name and size. What each part is, and its share, show on hover.
+        <ul className="flex list-none flex-wrap gap-x-4 gap-y-1 p-0 type-caption text-muted-ink">
           {rows.map(row => (
-            <li key={row.key} className="flex flex-col">
-              <div className="grid grid-cols-[10px_1fr_auto_34px] items-center gap-2.5 rounded-(--radius-xs) px-1 py-1">
-                <span
-                  className={cn('size-2.5 rounded-[3px]', SLICE_COLOR[row.key])}
-                />
-                <span className="flex min-w-0 items-baseline gap-2">
-                  <span className="shrink-0 text-ink">{row.label}</span>
-                  <span className="truncate type-caption text-muted-soft">
-                    {row.hint}
-                  </span>
-                </span>
-                <span className="text-ink tabular-nums">
-                  {compact(row.tokens)}
-                </span>
-                <span className="text-right type-caption text-muted-ink tabular-nums">
-                  {share(row.tokens, contextTokens)}
-                </span>
-              </div>
+            <li
+              key={row.key}
+              title={`${row.hint} · ${share(row.tokens, contextTokens)}`}
+              className="inline-flex items-center gap-1.5 tabular-nums"
+            >
+              <span
+                className={cn('size-2 rounded-[2px]', SLICE_COLOR[row.key])}
+              />
+              {row.label}
+              <span className="text-ink">{compact(row.tokens)}</span>
               {row.key === 'mcp' &&
-                (breakdown?.mcpServers?.length ?? 0) > 1 && (
-                  <ul className="mb-1 ml-[5px] flex list-none flex-col gap-0.5 border-hairline border-l p-0 pl-3.5">
-                    {breakdown?.mcpServers?.map(server => (
-                      <li
-                        key={server.server}
-                        className="grid grid-cols-[1fr_auto] items-center gap-2.5 px-1 type-caption text-muted-ink"
-                      >
-                        <span className="inline-flex min-w-0 items-center gap-1.5">
-                          <McpLogo server={server.server} />
-                          <span className="truncate">{server.server}</span>
-                        </span>
-                        <span className="tabular-nums">
-                          {compact(server.tokens)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                (breakdown?.mcpServers?.length ?? 0) > 1 &&
+                breakdown?.mcpServers?.map(server => (
+                  <span
+                    key={server.server}
+                    title={server.server}
+                    className="inline-flex items-center gap-1 text-muted-soft"
+                  >
+                    <McpLogo server={server.server} />
+                    {compact(server.tokens)}
+                  </span>
+                ))}
             </li>
           ))}
         </ul>
       )}
-
-      <div>
-        <Button size="sm" variant="outline" onClick={onShowDetails}>
-          View details
-        </Button>
-      </div>
 
       {level !== 'ok' && (
         <div className="flex flex-col items-start gap-2 border-hairline-soft border-t pt-3 type-caption text-body">

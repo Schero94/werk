@@ -94,8 +94,19 @@ export function Sidebar({
   onCloseProject: () => void;
   /** Non-null while the context details page is open; the sidebar then lists the thread's user messages. */
   contextView: {
-    /** `resumed`: the turn where the model got observations in place of the earlier messages. */
-    turns: {text: string; steps: number; resumed?: boolean}[];
+    /**
+     * `observations`: set on a turn where the model got a fresh observation log in place of the earlier messages.
+     * `window`: how full the context window was at the turn's last call, already formatted (e.g. "45K").
+     */
+    turns: {
+      text: string;
+      window: string | null;
+      observations?: {
+        tokens: string | null;
+        first: boolean;
+        midTurn: boolean;
+      } | null;
+    }[];
     selected: number;
     onSelect: (index: number) => void;
     onClose: () => void;
@@ -162,34 +173,52 @@ export function Sidebar({
           </SidebarNav>
         </div>
         <SidebarScroll>
-          <SidebarSection>Messages</SidebarSection>
-          <div className="flex flex-col gap-0.5">
+          <SidebarSection className="flex justify-between pr-2">
+            <span>Messages</span>
+            <span>In window</span>
+          </SidebarSection>
+          <div className="flex flex-col gap-px">
             {contextView.turns.map((t, i) => (
-              <SidebarNav
-                // Turns have no ids and never reorder
-                key={i}
-                active={contextView.selected === i}
-                onClick={() => contextView.onSelect(i)}
-                aria-current={contextView.selected === i ? 'page' : undefined}
-                className="h-auto flex-col items-start gap-0 py-1.5"
-              >
-                <span className="line-clamp-2 w-full whitespace-normal">
-                  {t.text || '(empty message)'}
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <SidebarMeta className="text-left">
-                    {t.steps} {t.steps === 1 ? 'step' : 'steps'}
-                  </SidebarMeta>
-                  {t.resumed && (
-                    <span
-                      className="inline-flex shrink-0 items-center rounded-(--radius-pill) bg-success-soft px-1.5 py-px type-caption font-medium whitespace-nowrap text-success-ink"
-                      title="From here the model got observations in place of the earlier messages"
-                    >
-                      observations
-                    </span>
-                  )}
-                </span>
-              </SidebarNav>
+              // Turns have no ids and never reorder
+              <div key={i}>
+                {t.observations && (
+                  // Where a fresh observation log took over: a break between messages, since it holds from here on.
+                  <div
+                    className="flex items-center gap-2 px-2 py-1.5 type-caption whitespace-nowrap text-success-ink tabular-nums"
+                    title={
+                      (t.observations.first
+                        ? 'From here the model got observations in place of the earlier messages'
+                        : 'The observation log was brought up to date and swapped in for the messages since the last one') +
+                      (t.observations.midTurn
+                        ? '. It happened partway through this message, after some calls had run on the full history.'
+                        : '.')
+                    }
+                  >
+                    <span className="flex-1 border-t border-dotted border-success-ink/40" />
+                    {t.observations.first
+                      ? 'observations from here'
+                      : 'observations updated'}
+                    {t.observations.tokens && (
+                      <span className="text-success-ink/70">
+                        {t.observations.tokens}
+                      </span>
+                    )}
+                    <span className="flex-1 border-t border-dotted border-success-ink/40" />
+                  </div>
+                )}
+                <SidebarRow active={contextView.selected === i}>
+                  <SidebarRowMain
+                    onClick={() => contextView.onSelect(i)}
+                    aria-current={
+                      contextView.selected === i ? 'page' : undefined
+                    }
+                    title={t.text}
+                  >
+                    <SidebarLabel>{t.text || '(empty message)'}</SidebarLabel>
+                    <SidebarMeta>{t.window ?? '—'}</SidebarMeta>
+                  </SidebarRowMain>
+                </SidebarRow>
+              </div>
             ))}
           </div>
         </SidebarScroll>

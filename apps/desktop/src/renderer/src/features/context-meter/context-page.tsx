@@ -16,7 +16,7 @@ import {
 } from './turn-model';
 import {type Turn, turnsOf} from './use-thread-context';
 
-/** What fills the model's context window for the selected message: its parts, the cache, each call, the largest pieces. */
+/** What filled the model's context window for the selected message: one chart of its calls, then the picked call's prompt and output. */
 export function ContextPage({
   context,
   error,
@@ -43,7 +43,7 @@ export function ContextPage({
   }, [context, turn, usageIndex]);
 
   return (
-    <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-10">
+    <div className="mx-auto flex max-w-(--content-width) flex-col gap-5 px-6 pt-6 pb-10">
       {error ? (
         <p className="type-small text-error-ink">{error}</p>
       ) : !context ? (
@@ -51,47 +51,38 @@ export function ContextPage({
       ) : !info ? (
         <p className="type-small text-muted-ink">No messages yet.</p>
       ) : (
-        // Keyed by message, so switching messages starts with nothing filtered or hovered.
+        // Keyed by message, so switching messages starts on its last call with nothing filtered.
         <TurnView key={info.user} info={info} context={context} />
       )}
     </div>
   );
 }
 
+const sumOf = (r: Record<string, number>) =>
+  Object.values(r).reduce((a, b) => a + b, 0);
+
+const callName = (s: StepInfo) => s.calls.join(', ') || 'reply';
+
+/** The turn as one of its calls saw it: that call's parts, cache and prompt. */
+function scopeTo(info: TurnInfo, s: StepInfo): TurnInfo {
+  return {
+    ...info,
+    sizes: s.parts,
+    cache: s.cache,
+    total: Math.max(sumOf(s.parts), 1),
+    end: s.end,
+    replaced: s.replaced,
+    observations: s.observations,
+    scale: s.scale,
+  };
+}
+
 function TurnView({info, context}: {info: TurnInfo; context: ThreadContext}) {
+  const [picked, setPicked] = useState(info.steps.length - 1);
+  const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<SegmentKey | null>(null);
-  // The call everything below is about; the last one until another is clicked.
-  const [picked, setPicked] = useState<number | null>(null);
-  const index = picked ?? info.steps.length - 1;
-  const step = info.steps[index];
-  // The turn as seen from the picked call: its parts, its cache and its prompt.
-  const scoped = useMemo<TurnInfo>(
-    () =>
-      step
-        ? {
-            ...info,
-            sizes: step.parts,
-            cache: step.cache,
-            total: Math.max(
-              Object.values(step.parts).reduce((a, b) => a + b, 0),
-              1,
-            ),
-            end: step.end,
-            replaced: step.replaced,
-            observations: step.observations,
-            scale: step.scale,
-          }
-        : info,
-    [info, step],
-  );
-
-  // Observations only get a place when the turn ran on them.
-  const segments = SEGMENTS.filter(
-    s => s.key !== 'memory' || info.sizes.memory > 0,
-  );
-
-  const calls = info.steps.length;
-  const focused = SEGMENTS.find(s => s.key === focus);
+  const step = info.steps[picked];
+  const scoped = useMemo(() => step && scopeTo(info, step), [info, step]);
 
   return (
     <>
@@ -100,278 +91,251 @@ function TurnView({info, context}: {info: TurnInfo; context: ThreadContext}) {
         <span className="line-clamp-3">{info.text || '(empty message)'}</span>
       </div>
 
-      {calls === 0 ? (
+      {!step || !scoped ? (
         <p className="px-1.5 type-small text-muted-soft">
           The agent hasn't answered this message yet.
         </p>
       ) : (
         <>
-          <div className="flex items-baseline gap-2 pt-1">
-            <span className="text-[28px] leading-none font-semibold text-ink tabular-nums">
-              {compact(info.steps.at(-1)!.input)}
-            </span>
-            <span className="type-small text-muted-ink">
-              tokens in the window
-            </span>
-            <span className="ml-auto type-small text-muted-soft tabular-nums">
-              {calls} {calls === 1 ? 'call' : 'calls'} ·{' '}
-              {compact(info.outTokens)} out
-              {context.pricing ? ` · ${usdCents(info.cost)}` : ''}
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-4 pt-1">
-            <Breakdown
-              title="What's in it"
-              parts={segments.map(s => ({...s, value: scoped.sizes[s.key]}))}
-              total={scoped.total}
-              active={focus}
-              onPick={k => setFocus(focus === k ? null : (k as SegmentKey))}
-            />
-          </div>
-
-          {calls > 1 && (
-            <PerCall
-              steps={info.steps}
-              segments={segments}
-              selected={index}
-              onSelect={i => setPicked(i === info.steps.length - 1 ? null : i)}
-            />
-          )}
-
-          <Divider>Call {index + 1} · what it did</Divider>
-          <PromptItems
-            key={`did:${index}`}
-            info={scoped}
-            context={context}
-            focus={null}
-            step={step}
-          />
-
-          <Divider>
-            Call {index + 1} · what it was sent
-            {focused ? ` · ${focused.label.toLowerCase()}` : ''}
-          </Divider>
-          <PromptItems
-            key={`sent:${index}`}
-            info={scoped}
-            context={context}
+          <CallChart
+            info={info}
+            picked={picked}
+            hover={hover}
             focus={focus}
+            onHover={setHover}
+            onPick={setPicked}
+            onFocus={k => setFocus(focus === k ? null : k)}
           />
+
+          <Section
+            title={`Sent to call ${step.n}`}
+            aside={`${compact(step.input)} tokens`}
+          >
+            <PromptItems
+              key={`sent:${picked}`}
+              info={scoped}
+              context={context}
+              focus={focus}
+            />
+          </Section>
+          <Section title={`Call ${step.n} returned`}>
+            <PromptItems
+              key={`did:${picked}`}
+              info={scoped}
+              context={context}
+              focus={null}
+              step={step}
+            />
+          </Section>
+
+          <p className="border-hairline border-t pt-3 type-caption text-muted-soft tabular-nums">
+            Whole message: {info.steps.length}{' '}
+            {info.steps.length === 1 ? 'call' : 'calls'} · {compact(info.read)}{' '}
+            read from cache · {compact(info.written)} written ·{' '}
+            {compact(info.outTokens)} out
+            {context.pricing ? ` · ${usdCents(info.cost)}` : ''}
+          </p>
         </>
       )}
     </>
   );
 }
 
-/** The transcript's dotted divider with a caption in the middle. */
-function Divider({children}: {children: ReactNode}) {
-  return (
-    <div className="flex items-center gap-3 py-1 type-caption text-muted-soft">
-      <span className="h-px flex-1 border-hairline border-t border-dotted" />
-      {children}
-      <span className="h-px flex-1 border-hairline border-t border-dotted" />
-    </div>
-  );
-}
-
-interface Part {
-  key: string;
-  label: string;
-  color: string;
-  value: number;
-}
-
-/** A coloured dot, a label and its tokens, as a legend entry. */
-function Legend({parts, total}: {parts: Part[]; total?: number}) {
-  return (
-    <>
-      {parts.map(p => (
-        <span
-          key={p.key}
-          className="inline-flex items-center gap-1.5 px-1.5 py-[3px] text-muted-soft"
-        >
-          <LegendBody part={p} total={total} />
-        </span>
-      ))}
-    </>
-  );
-}
-
-function LegendBody({part, total}: {part: Part; total?: number}) {
-  return (
-    <>
-      <span className={cn('size-1.5 rounded-full opacity-75', part.color)} />
-      {part.label}
-      <span className="font-mono text-[11.5px] text-muted-ink">
-        {compact(part.value)}
-      </span>
-      {total !== undefined && (
-        <span className="font-mono text-[11.5px] text-muted-soft">
-          {percent(part.value, total)}
-        </span>
-      )}
-    </>
-  );
-}
-
-/** A labelled bar split into parts, each part's tokens and share beneath it; pickable when `onPick` is given. */
-function Breakdown({
+function Section({
   title,
-  parts,
-  total,
-  active,
-  onPick,
-  note,
+  aside,
+  children,
 }: {
   title: string;
-  parts: Part[];
-  total: number;
-  active?: string | null;
-  onPick?: (key: string) => void;
-  note?: string;
+  aside?: ReactNode;
+  children: ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-baseline justify-between gap-3 type-small">
-        <span className="text-muted-ink">{title}</span>
-        {note && (
-          <span className="font-mono text-[11.5px] text-muted-soft tabular-nums">
-            {note}
+    <section className="flex flex-col gap-1">
+      <div className="flex items-baseline justify-between px-1.5 pb-1">
+        <h3 className="type-caption font-medium text-muted-ink">{title}</h3>
+        {aside && (
+          <span className="type-caption text-muted-soft tabular-nums">
+            {aside}
           </span>
         )}
       </div>
-      <div className="flex h-2 gap-px overflow-hidden rounded-(--radius-pill) bg-surface-card">
-        {parts.map(p =>
-          p.value > 0 ? (
-            <div
-              key={p.key}
-              className={cn(
-                'h-full min-w-0.5 opacity-75 transition-opacity duration-(--duration-fast) ease-(--ease-out)',
-                p.color,
-                active && active !== p.key && 'opacity-20',
-              )}
-              style={{width: `${(p.value / Math.max(total, 1)) * 100}%`}}
-            />
-          ) : null,
-        )}
-      </div>
-      <div className="-ml-1.5 flex flex-wrap gap-0.5 type-small tabular-nums">
-        {onPick ? (
-          parts.map(p => (
-            <button
-              type="button"
-              key={p.key}
-              aria-pressed={active === p.key}
-              onClick={() => onPick(p.key)}
-              className={cn(
-                'inline-flex cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-1.5 py-[3px] text-muted-soft transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:text-ink',
-                active === p.key && 'bg-surface-soft text-ink',
-              )}
-            >
-              <LegendBody part={p} total={total} />
-            </button>
-          ))
-        ) : (
-          <Legend parts={parts} total={total} />
-        )}
-      </div>
-    </div>
+      {children}
+    </section>
   );
 }
 
-type View = 'contents' | 'cache';
+function Dot({color}: {color: string}) {
+  return (
+    <span
+      className={cn('inline-block size-1.5 shrink-0 rounded-full', color)}
+    />
+  );
+}
 
-/** Each call's prompt as a stacked bar, by part or by cache; hovering one previews its numbers, clicking selects it. */
-function PerCall({
-  steps,
-  segments,
-  selected,
-  onSelect,
+const [READ, WRITTEN] = CACHE;
+
+/**
+ * Each call's prompt as a stacked bar, which is also how a call is picked; the shown call's numbers sit above it and its
+ * parts below, each a filter for the lists. Hovering previews a call without picking it.
+ */
+function CallChart({
+  info,
+  picked,
+  hover,
+  focus,
+  onHover,
+  onPick,
+  onFocus,
 }: {
-  steps: StepInfo[];
-  segments: readonly (typeof SEGMENTS)[number][];
-  selected: number;
-  onSelect: (index: number) => void;
+  info: TurnInfo;
+  picked: number;
+  hover: number | null;
+  focus: SegmentKey | null;
+  onHover: (index: number | null) => void;
+  onPick: (index: number) => void;
+  onFocus: (key: SegmentKey) => void;
 }) {
-  const [view, setView] = useState<View>('contents');
-  const [hover, setHover] = useState<number | null>(null);
+  const {steps} = info;
+  const shownIndex = hover ?? picked;
+  const shown = steps[shownIndex]!;
+  const shownTotal = Math.max(sumOf(shown.parts), 1);
   const peak = Math.max(...steps.map(s => s.input), 1);
-  const shown = steps[hover ?? selected]!;
-  const lit = hover ?? selected;
-  const stack = (s: StepInfo): Part[] =>
-    view === 'contents'
-      ? segments.map(x => ({...x, value: s.parts[x.key]}))
-      : CACHE.map(x => ({...x, value: s.cache[x.key]}));
+  // Observations only get a place when the turn ran on them.
+  const segments = SEGMENTS.filter(
+    s => s.key !== 'memory' || steps.some(x => x.parts.memory > 0),
+  );
+
+  const dim = (i: number) => shownIndex !== i && 'opacity-35';
 
   return (
     <>
-      <Divider>Per call</Divider>
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex rounded-(--radius-control) bg-surface-soft p-0.5 ring-1 ring-hairline-soft">
-          {(['contents', 'cache'] as const).map(v => (
+      <div className="flex items-end justify-between gap-4 pt-2">
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="type-caption text-muted-soft">
+            Call {shown.n} of {steps.length}
+          </span>
+          <span className="flex min-w-0 items-baseline gap-2">
+            <span className="text-[28px] leading-none font-semibold text-ink tabular-nums">
+              {compact(shown.input)}
+            </span>
+            <span className="truncate font-mono text-[12px] text-muted-ink">
+              {callName(shown)}
+            </span>
+          </span>
+        </div>
+        <span className="shrink-0 type-small text-muted-ink tabular-nums">
+          {percent(shown.cache.read, Math.max(shown.input, 1))} cached
+          {shown.cost ? ` · ${usdCents(shown.cost.total)}` : ''}
+        </span>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <div
+          className="flex h-32 items-end gap-1"
+          onMouseLeave={() => onHover(null)}
+        >
+          {steps.map((s, i) => (
             <button
-              key={v}
               type="button"
-              aria-pressed={view === v}
-              onClick={() => setView(v)}
+              key={s.n}
+              aria-label={`Call ${s.n}: ${callName(s)}`}
+              aria-pressed={picked === i}
+              onMouseEnter={() => onHover(i)}
+              onFocus={() => onHover(i)}
+              onBlur={() => onHover(null)}
+              onClick={() => onPick(i)}
               className={cn(
-                'h-6 cursor-pointer rounded-[calc(var(--radius-control)-2px)] px-2.5 type-caption font-medium text-muted-ink',
-                'transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) hover:text-ink',
-                view === v &&
-                  'bg-surface text-ink shadow-[0_1px_2px_rgb(0_0_0/0.08)] ring-1 ring-hairline-soft',
+                'flex h-full min-w-0 flex-1 cursor-pointer flex-col justify-end border-0 bg-transparent p-0 transition-opacity duration-(--duration-fast) ease-(--ease-out)',
+                dim(i),
               )}
             >
-              {v === 'contents' ? 'Contents' : 'Cache'}
+              <span
+                className="flex w-full origin-bottom animate-[bar-grow_520ms_var(--ease-out)_both] flex-col-reverse gap-px overflow-hidden rounded-t-[3px]"
+                style={{
+                  height: `${(s.input / peak) * 100}%`,
+                  animationDelay: `${Math.min(i, 30) * 12}ms`,
+                }}
+              >
+                {segments.map(x => (
+                  <span
+                    key={x.key}
+                    className={cn(
+                      'w-full shrink-0 transition-opacity duration-(--duration-fast) ease-(--ease-out)',
+                      x.color,
+                      focus && focus !== x.key && 'opacity-20',
+                    )}
+                    style={{
+                      height: `${(s.parts[x.key] / Math.max(s.input, 1)) * 100}%`,
+                    }}
+                  />
+                ))}
+              </span>
             </button>
           ))}
         </div>
-        <span className="flex min-w-0 items-baseline gap-2 type-small">
-          <span className="shrink-0 text-muted-soft">Call {shown.n}</span>
-          <span className="min-w-0 truncate font-mono text-[12px] font-medium text-ink">
-            {shown.calls.join(', ') || 'reply'}
-          </span>
-          <span className="shrink-0 font-mono text-[11.5px] text-muted-ink tabular-nums">
-            {compact(shown.input)}
-            {shown.cost ? ` · ${usdCents(shown.cost.total)}` : ''}
-          </span>
-        </span>
-      </div>
-      <div
-        className="flex h-24 items-end gap-[3px] px-1.5"
-        onMouseLeave={() => setHover(null)}
-      >
-        {steps.map((s, i) => (
-          <button
-            type="button"
-            key={s.n}
-            aria-label={`Call ${s.n}`}
-            aria-pressed={selected === i}
-            onMouseEnter={() => setHover(i)}
-            onFocus={() => setHover(i)}
-            onBlur={() => setHover(null)}
-            onClick={() => onSelect(i)}
-            className={cn(
-              'flex min-w-0 flex-1 origin-bottom animate-[bar-grow_520ms_var(--ease-out)_both] cursor-pointer flex-col-reverse gap-px overflow-hidden rounded-t-[3px] border-0 bg-transparent p-0 transition-opacity duration-(--duration-fast) ease-(--ease-out)',
-              lit !== i && 'opacity-40',
-            )}
-            style={{
-              height: `${(s.input / peak) * 100}%`,
-              animationDelay: `${Math.min(i, 30) * 12}ms`,
-            }}
-          >
-            {stack(s).map(x => (
-              <div
-                key={x.key}
-                className={cn('w-full shrink-0 opacity-75', x.color)}
-                style={{height: `${(x.value / Math.max(s.input, 1)) * 100}%`}}
+        {/* Under each bar, how much of that call came from the cache and how much it wrote to it. */}
+        <div className="flex gap-1">
+          {steps.map((s, i) => (
+            <span
+              key={s.n}
+              className={cn(
+                'flex h-[3px] flex-1 overflow-hidden rounded-full bg-hairline transition-opacity duration-(--duration-fast) ease-(--ease-out)',
+                dim(i),
+              )}
+            >
+              <span
+                className={READ.color}
+                style={{
+                  width: `${(s.cache.read / Math.max(s.input, 1)) * 100}%`,
+                }}
               />
-            ))}
+              <span
+                className={WRITTEN.color}
+                style={{
+                  width: `${(s.cache.written / Math.max(s.input, 1)) * 100}%`,
+                }}
+              />
+            </span>
+          ))}
+        </div>
+        <div className="flex justify-between type-caption text-muted-soft">
+          <span>Call 1</span>
+          <span className="inline-flex items-center gap-1.5">
+            <Dot color={READ.color} /> {READ.label.toLowerCase()}
+            <span className="w-1.5" />
+            <Dot color={WRITTEN.color} /> {WRITTEN.label.toLowerCase()}
+          </span>
+          <span>Call {steps.length}</span>
+        </div>
+      </div>
+
+      <div
+        className="-mx-1.5 grid gap-1"
+        style={{gridTemplateColumns: `repeat(${segments.length}, 1fr)`}}
+      >
+        {segments.map(s => (
+          <button
+            key={s.key}
+            type="button"
+            aria-pressed={focus === s.key}
+            onClick={() => onFocus(s.key)}
+            className={cn(
+              'flex cursor-pointer flex-col items-start gap-0.5 rounded-(--radius-sm) px-1.5 py-1.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft',
+              focus === s.key && 'bg-surface-soft',
+            )}
+          >
+            <span className="inline-flex items-center gap-1.5 type-caption text-muted-ink">
+              <Dot color={s.color} /> {s.label}
+            </span>
+            <span className="font-mono text-[13px] text-ink tabular-nums">
+              {compact(shown.parts[s.key])}
+              <span className="ml-1.5 text-[11.5px] text-muted-soft">
+                {percent(shown.parts[s.key], shownTotal)}
+              </span>
+            </span>
           </button>
         ))}
-      </div>
-      <div className="-ml-1.5 flex flex-wrap gap-0.5 type-small tabular-nums">
-        <Legend parts={stack(shown)} />
       </div>
     </>
   );

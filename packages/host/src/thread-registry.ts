@@ -4,10 +4,11 @@ import {
   type ExtraTools,
   estimateContextBreakdown,
   MEMORY_EVENT,
+  modelView,
   requestPreamble,
   Session,
 } from '@rokura/core';
-import type {CoreEvent} from '@rokura/protocol';
+import {type CoreEvent, memoryMarks} from '@rokura/protocol';
 import type {
   ThreadContext,
   ThreadStatus,
@@ -252,6 +253,7 @@ export class ThreadRegistry {
       messages: structuredClone([...messages]) as ThreadContext['messages'],
       usage,
       memory,
+      leads: leadsOf(messages),
     };
   }
 
@@ -482,4 +484,33 @@ export class ThreadRegistry {
     last.breakdown = estimateContextBreakdown(t.history, last.contextTokens);
     this.deps.onThreadChanged(threadId);
   }
+}
+
+/**
+ * For each switch to observations, the message the model's view starts with from there: the observations, and mid-turn
+ * the context and the turn's request, merged into one user message. Built by the session's own `modelView`, so the
+ * context page shows exactly what was sent. Mid-turn, its wording changes once the next turn starts, so both are kept.
+ */
+function leadsOf(
+  messages: Parameters<typeof modelView>[0],
+): NonNullable<ThreadContext['leads']> {
+  const leads: NonNullable<ThreadContext['leads']> = [];
+
+  messages.forEach((m, i) => {
+    const {resume} = memoryMarks(m);
+    if (!resume) return;
+    const next = messages.findIndex((n, j) => j > i && n.role === 'user');
+    const during = modelView(messages.slice(0, i + 1))[0];
+    const after =
+      next === -1 ? during : modelView(messages.slice(0, next + 1))[0];
+
+    if (!during || !after) return;
+    leads.push(
+      structuredClone({from: resume.from, during, after}) as NonNullable<
+        ThreadContext['leads']
+      >[number],
+    );
+  });
+
+  return leads;
 }

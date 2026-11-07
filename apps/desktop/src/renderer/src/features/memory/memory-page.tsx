@@ -16,6 +16,7 @@ import {
   PinIcon,
   PinOffIcon,
   SearchIcon,
+  UserRoundIcon,
 } from 'lucide-react';
 import {
   createContext,
@@ -59,6 +60,7 @@ import {
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {ProjectGlyph} from '@/features/projects';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -259,13 +261,34 @@ interface Origin {
 function SourceLine({
   thread,
   origin,
+  place,
 }: {
   thread?: ReturnType<typeof useThreadOf>;
   origin?: Origin;
+  /** Which memory it goes into, with the same name and icon as the sidebar. */
+  place?: MemoryPlace;
 }) {
   return (
-    <div className="mt-1 mb-1 flex max-w-[68ch] min-w-0 items-center gap-1.5 type-small text-muted-ink">
-      <MessageSquareTextIcon size={13} className="shrink-0" />
+    <div className="flex max-w-[68ch] min-w-0 items-center gap-1.5 type-small text-muted-ink">
+      {place ? (
+        <>
+          <span className="flex shrink-0 items-center gap-1 text-body">
+            {place.project ? (
+              <ProjectGlyph icon={place.project.icon} size={13} />
+            ) : (
+              <UserRoundIcon size={13} />
+            )}
+            {place.name}
+          </span>
+          {(thread || origin) && (
+            <span aria-hidden className="shrink-0">
+              ·
+            </span>
+          )}
+        </>
+      ) : (
+        <MessageSquareTextIcon size={13} className="shrink-0" />
+      )}
       {thread &&
         (thread.title ? (
           <>
@@ -526,8 +549,11 @@ function ClampedText({
   note,
   source,
   origin,
+  meta,
   muted,
 }: {
+  /** A line shown under the text at all times, with the toggle at its end. */
+  meta?: ReactNode;
   text: string;
   details?: readonly MemoryDetail[];
   /** Plain prose shown when open, such as where a suggestion came from. */
@@ -547,7 +573,7 @@ function ClampedText({
   useEffect(() => {
     const el = ref.current;
     if (!el || open) return;
-    const measure = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
+    const measure = () => setOverflows(el.scrollWidth > el.clientWidth + 1);
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -557,16 +583,35 @@ function ClampedText({
 
   return (
     <div className="flex min-w-0 flex-col items-start gap-0.5">
-      <p
-        ref={ref}
-        className={cn(
-          'max-w-[68ch] type-body leading-relaxed text-pretty text-ink',
-          !open && 'line-clamp-1',
-          muted && 'text-muted-ink',
+      <div className="flex max-w-full min-w-0 items-baseline gap-2">
+        <p
+          ref={ref}
+          className={cn(
+            'max-w-[68ch] min-w-0 type-body leading-relaxed text-ink',
+            // Cut mid-word rather than at a word break, so "Show more" sits right after the ellipsis.
+            // text-pretty only when open: `text-wrap` would override truncate's nowrap and let it wrap.
+            open ? 'text-pretty' : 'truncate',
+            muted && 'text-muted-ink',
+          )}
+        >
+          <MemoryText text={text} />
+        </p>
+        {(overflows ||
+          open ||
+          !!details?.length ||
+          !!note ||
+          !!from ||
+          !!origin) && (
+          <button
+            type="button"
+            aria-expanded={open}
+            className="shrink-0 cursor-pointer type-caption whitespace-nowrap text-muted-soft transition-[color] duration-(--duration-fast) hover:text-ink"
+            onClick={() => setOpen(o => !o)}
+          >
+            {open ? 'Show less' : 'Show more'}
+          </button>
         )}
-      >
-        <MemoryText text={text} />
-      </p>
+      </div>
       {open && !!details?.length && (
         <dl className="mt-1.5 mb-1 grid max-w-[68ch] grid-cols-[auto_1fr] gap-x-4 gap-y-1 type-small">
           {details.map((d, i) => (
@@ -584,22 +629,12 @@ function ClampedText({
           {note}
         </p>
       )}
-      {open && (from || origin) && <SourceLine thread={from} origin={origin} />}
-      {(overflows ||
-        open ||
-        !!details?.length ||
-        !!note ||
-        !!from ||
-        !!origin) && (
-        <button
-          type="button"
-          aria-expanded={open}
-          className="w-fit cursor-pointer type-caption text-muted-soft transition-[color] duration-(--duration-fast) hover:text-ink"
-          onClick={() => setOpen(o => !o)}
-        >
-          {open ? 'Show less' : 'Show more'}
-        </button>
+      {open && (from || origin) && (
+        <div className="mt-1 mb-1">
+          <SourceLine thread={from} origin={origin} />
+        </div>
       )}
+      {meta && <div className="mt-1.5">{meta}</div>}
     </div>
   );
 }
@@ -894,12 +929,12 @@ function PendingView({
   const cleanupProject =
     data.threadProject ?? data.projects.find(p => !p.memoryOff);
 
-  const placeName = (scope: MemoryScope) =>
+  const placeOf = (scope: MemoryScope) =>
     placesOf(data.projects).find(
       p =>
         p.scope.kind === scope.kind &&
         JSON.stringify(p.scope) === JSON.stringify(scope),
-    )?.name ?? 'A project';
+    );
 
   return (
     <>
@@ -998,7 +1033,7 @@ function PendingView({
               <PendingRow
                 key={p.id}
                 proposal={p}
-                place={placeName(p.scope)}
+                place={placeOf(p.scope)}
                 current={
                   p.change.kind === 'add'
                     ? undefined
@@ -1024,7 +1059,7 @@ function PendingRow({
   current,
 }: {
   proposal: MemoryProposal;
-  place: string;
+  place?: MemoryPlace;
   /** The text of the entry it changes or forgets. */
   current?: string;
 }) {
@@ -1050,7 +1085,8 @@ function PendingRow({
     );
 
   const from = origin(proposal.reason);
-  const where = proposal.scope.kind === 'user' ? 'You' : place;
+  const thread = useThreadOf(proposal.source);
+  const meta = <SourceLine place={place} thread={thread} origin={from} />;
 
   return (
     <div className="group/entry relative flex items-start gap-4 border-b border-hairline-soft py-4 last:border-b-0">
@@ -1075,7 +1111,9 @@ function PendingRow({
           <p className="line-clamp-1 max-w-[68ch] type-body text-muted-ink line-through">
             {current ?? 'An entry'}
           </p>
-        ) : (
+        ) : null}
+        {!editing && change.kind === 'remove' && meta}
+        {editing || change.kind === 'remove' ? null : (
           <ClampedText
             text={text}
             note={[
@@ -1085,8 +1123,7 @@ function PendingRow({
             ]
               .filter(Boolean)
               .join(' ')}
-            source={proposal.source}
-            origin={from}
+            meta={meta}
             muted={false}
           />
         )}
@@ -1124,9 +1161,9 @@ function PendingRow({
         <>
           <span
             className="shrink-0 pt-0.5 type-caption whitespace-nowrap text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-0 group-hover/entry:opacity-0"
-            title={`${where} · ${day(proposal.createdAt)}`}
+            title={day(proposal.createdAt)}
           >
-            {where} · {shortDay(proposal.createdAt)}
+            {shortDay(proposal.createdAt)}
           </span>
           {/* Quiet until the row is hovered or focused, over the label, like the memory lists. */}
           <div className="absolute top-3 -right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">

@@ -1,4 +1,3 @@
-import {memoryMarks} from '@rokura/protocol';
 import type {Project} from '@rokura/protocol/host-api/types';
 import {
   CircleAlertIcon,
@@ -52,6 +51,8 @@ import {
   ContextToggle,
   textOf,
   useThreadContext,
+  observationsAt,
+  windowAt,
 } from '@/features/context-meter';
 import {NewThread, StartError, Welcome} from '@/features/home';
 import {McpIconsContext, useMcpIcons} from '@/features/mcp';
@@ -534,6 +535,7 @@ export function App() {
         save: async (apiKey: string) => {
           setSettings(await host.testModelKey(threadModel.id, apiKey));
           const last = transcript.items.findLast(item => item.kind === 'user');
+
           if (last?.kind === 'user') void send(last.text, []);
         },
       }
@@ -989,16 +991,22 @@ export function App() {
               contextView={
                 showingContextPage
                   ? {
-                      turns: threadContext.turns.map(t => ({
+                      turns: threadContext.turns.map((t, i, all) => ({
                         text: threadContext.context?.messages[t.user]
                           ? textOf(threadContext.context.messages[t.user]!)
                           : '',
-                        steps: t.steps.length,
-                        // The turn that switched the model from the earlier messages to observations.
-                        resumed: Boolean(
-                          threadContext.context?.messages[t.user] &&
-                          memoryMarks(threadContext.context.messages[t.user]!)
-                            .resume,
+                        window: windowAt(
+                          threadContext.context,
+                          i +
+                            (threadContext.context?.usage.length ?? 0) -
+                            all.length,
+                        ),
+                        observations: observationsAt(
+                          threadContext.context,
+                          t.user,
+                          all[i + 1]?.user ??
+                            threadContext.context?.messages.length ??
+                            0,
                         ),
                       })),
                       selected: threadContext.selected,

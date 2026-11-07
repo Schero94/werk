@@ -85,6 +85,8 @@ function replyEnd(messages: readonly ContextMessage[], from: number): number {
 }
 
 /** The newest switch to observations that applies to a call whose reply is at `reply`, with the observation. */
+type Resumed = ReturnType<typeof resumeBefore>;
+
 function resumeBefore(messages: readonly ContextMessage[], reply: number) {
   for (let i = reply - 1; i >= 0; i--) {
     const {resume} = memoryMarks(messages[i]);
@@ -126,17 +128,43 @@ export function analyseTurn(
 
   const steps = turn.steps.map((s, i): StepInfo => {
     const u = usage[i] ?? null;
-    // A long turn can switch to observations mid-way, so each call has its own resume point.
-    const resume = resumeBefore(messages, s.reply);
-    const from = resume?.from ?? 0;
-    const freshFrom = Math.max(from, turn.user);
-    const estimate = {
-      ...fixed,
-      memory: resume?.observation.tokens ?? 0,
-      // Earlier turns' messages still sent verbatim; none once the switch came after this message.
-      history: tokens(Math.max(before[turn.user]! - before[from]!, 0)),
-      fresh: tokens(before[s.reply]! - before[freshFrom]!),
+
+    const estimateFor = (r: Resumed | undefined) => {
+      const from = r?.from ?? 0;
+      // Mid-turn, the model gets the turn's request, then the steps from where the observations end.
+      const midTurn = from > turn.user;
+
+      return {
+        ...fixed,
+        memory: r?.observation.tokens ?? 0,
+        // Earlier turns' messages still sent verbatim; none once the switch came after this message.
+        history: tokens(Math.max(before[turn.user]! - before[from]!, 0)),
+        fresh: tokens(
+          before[s.reply]! -
+            before[Math.max(from, turn.user)]! +
+            (midTurn ? before[turn.user + 1]! - before[turn.user]! : 0),
+        ),
+      };
     };
+
+    // A long turn can switch to observations mid-way, so each call may have its own resume point. The mark sits where
+    // the observations end, but the Observer writes them in the background, so calls made before they were ready still
+    // sent the whole history. Of the views the call could have had, take the one its reported size fits.
+    const options = [
+      resumeBefore(messages, s.reply),
+      ...(memory
+        ? [{from: memory.resume.from, observation: memory.observation}]
+        : [undefined]),
+    ];
+
+    const fit = (r: Resumed | undefined) =>
+      u?.inputTokens
+        ? Math.abs(Math.log(u.inputTokens / Math.max(sumOf(estimateFor(r)), 1)))
+        : 0;
+
+    const resume = options.reduce((a, b) => (fit(b) < fit(a) ? b : a));
+    const from = resume?.from ?? 0;
+    const estimate = estimateFor(resume);
 
     const input = u?.inputTokens ?? sumOf(estimate);
     const scale = input / Math.max(sumOf(estimate), 1);

@@ -399,6 +399,12 @@ export interface ThreadContext {
   usage: (StepUsage | null)[][];
   /** Per turn, in order, what observational memory's Observer (and Reflector) used after or during it. */
   memory: MemoryCall[][];
+  /**
+   * Per switch to observations (`from` as in its resume mark), the message the model's view started with from there,
+   * as sent: the observations, and mid-turn the context and the turn's request, merged with that message. Mid-turn,
+   * `during` is how it read while the turn ran and `after` once the next turn started; otherwise they're the same.
+   */
+  leads?: {from: number; during: ContextMessage; after: ContextMessage}[];
   /** Prices of the model the thread runs on now, or null when they aren't known (e.g. a custom model). */
   pricing: ModelPricing | null;
   /** Prices of the models memory calls ran on, by model id; calls without one ran on the thread's model. */

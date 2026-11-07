@@ -1,4 +1,46 @@
-import type {ContextMessage} from '@rokura/protocol/host-api/types';
+import {memoryMarks} from '@rokura/protocol';
+import type {
+  ContextMessage,
+  ThreadContext,
+} from '@rokura/protocol/host-api/types';
+
+/** How full the window was at a turn's last call, formatted, or null when the provider didn't report it. */
+export function windowAt(
+  context: ThreadContext | null,
+  usageIndex: number,
+): string | null {
+  const tokens = context?.usage[usageIndex]?.at(-1)?.inputTokens;
+
+  return tokens ? compact(tokens) : null;
+}
+
+/**
+ * Where the model got a fresh observation log in place of the earlier messages, within messages [from, to): the log's
+ * size, formatted; whether it's the first time in the thread (later ones swap in an updated, longer log); and whether it
+ * happened mid-turn, after some of the turn's calls had already run on the full history. Null when it didn't.
+ */
+export function observationsAt(
+  context: ThreadContext | null,
+  from: number,
+  to: number,
+): {tokens: string | null; first: boolean; midTurn: boolean} | null {
+  const messages = context?.messages ?? [];
+  let found: {at: number; observation: number} | null = null;
+
+  for (let i = from; i < to && i < messages.length; i++) {
+    const resume = memoryMarks(messages[i]).resume;
+    if (resume) found = {at: i, observation: resume.observation};
+  }
+
+  if (!found) return null;
+  const tokens = memoryMarks(messages[found.observation]).observation?.tokens;
+
+  return {
+    tokens: tokens ? compact(tokens) : null,
+    first: !messages.slice(0, from).some(m => memoryMarks(m).resume),
+    midTurn: found.at !== from,
+  };
+}
 
 const OPEN = /^<(context|system_reminder)>\n/;
 
