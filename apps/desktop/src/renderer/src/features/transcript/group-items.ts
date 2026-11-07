@@ -221,7 +221,39 @@ export const TOOL_VERBS: Record<string, [string, string]> = {
   [SPAWN_AGENT]: ['ran', 'subagent'],
   [SHOW_PREVIEW]: ['showed', 'preview'],
   [SHOW_CANVAS]: ['showed', 'canvas'],
+  ask_user: ['asked', 'question'],
+  memory: ['checked memory', 'time'],
+  read_history: ['read history', 'time'],
 };
+
+/** What a call is doing, in the -ing form, for a call that hasn't finished yet. */
+const TOOL_PROGRESS: Record<string, string> = {
+  read_file: 'reading file',
+  list_files: 'listing folder',
+  run_command: 'running command',
+  search: 'searching',
+  grep: 'searching',
+  write_file: 'writing file',
+  edit_file: 'editing file',
+  multi_edit: 'editing file',
+  [SPAWN_AGENT]: 'running subagent',
+  [SHOW_PREVIEW]: 'building preview',
+  [SHOW_CANVAS]: 'drawing canvas',
+  [LOAD_SKILL]: 'loading skill',
+  [FIND_TOOLS]: 'looking up tools',
+  ask_user: 'asking',
+  memory: 'checking memory',
+  read_history: 'reading history',
+};
+
+export function progressLabel(tool: string): string {
+  const known = TOOL_PROGRESS[tool];
+  if (known) return `${known}…`;
+  const mcp = parseMcpToolName(tool);
+  if (mcp) return `${mcp.tool.replace(/_/g, ' ')}…`;
+
+  return `${tool.replace(/_/g, ' ')}…`;
+}
 
 /**
  * How reads by the tools that manage Rokura are summed up; their changes show as cards instead. Lookups in the tool
@@ -256,12 +288,9 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
   for (const i of items) {
     if (i.kind !== 'tool') continue;
 
-    // A call the model is still writing hasn't done anything yet, so it reads as what's coming.
-    if (i.writing) {
-      const noun = TOOL_VERBS[i.tool]?.[1];
-      writing.push(
-        `writing ${noun && noun !== 'time' ? noun : i.tool.replace(/_/g, ' ')}…`,
-      );
+    // A call still being written or still running hasn't finished, so it reads as what it's doing.
+    if (i.writing || i.status === 'running') {
+      writing.push(progressLabel(i.tool));
 
       continue;
     }

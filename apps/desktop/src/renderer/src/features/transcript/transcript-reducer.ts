@@ -371,6 +371,9 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
               status: e.ok ? 'ok' : 'error',
               summary: e.summary,
               output: e.output ?? item.output,
+              // A call stopped or rejected while still being written never gets a tool.started with input, so it
+              // stops reading as "Writing…" once it's finished.
+              writing: undefined,
             }
           : item,
       );

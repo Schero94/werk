@@ -11,7 +11,7 @@ import {CommandTerminal} from '@/features/terminal';
 import {cn} from '@/lib/utils';
 
 import {type EditStrings, multiEditStrings} from './edit-input';
-import {APP_TOOL_LABELS} from './group-items';
+import {APP_TOOL_LABELS, progressLabel} from './group-items';
 import type {Item} from './transcript-reducer';
 
 // Results line up with the status icon's left edge, i.e. the summary's left padding.
@@ -42,6 +42,11 @@ const TOOL_LABELS: Record<string, string> = {
   multi_edit: 'Edit',
   show_canvas: 'Canvas',
   show_preview: 'Preview',
+  spawn_agent: 'Agent',
+  load_skill: 'Skill',
+  ask_user: 'Ask',
+  memory: 'Memory',
+  read_history: 'History',
 };
 
 /** A tool's label: its short name when it has one, else its ID with words split and capitalized. */
@@ -86,7 +91,9 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
           </span>
         ) : appLabel ? (
           <span className="min-w-0 truncate text-[12.5px] font-semibold text-ink">
-            {item.summary ?? capitalize(appLabel)}
+            {item.writing || item.status === 'running'
+              ? capitalize(progressLabel(item.tool))
+              : (item.summary ?? capitalize(appLabel))}
           </span>
         ) : (
           <span className="min-w-14 shrink-0 text-[12px] whitespace-nowrap text-muted-soft">
@@ -95,7 +102,15 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
         )}
         {mcp || appLabel ? (
           <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-soft">
-            {mcp ? inputPreview(item.input) : ''}
+            {mcp && item.writing ? (
+              <span className="animate-thinking">
+                {capitalize(progressLabel(item.tool))}
+              </span>
+            ) : mcp ? (
+              inputPreview(item.input)
+            ) : (
+              ''
+            )}
           </span>
         ) : (
           <span
@@ -104,7 +119,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
           >
             {item.writing ? (
               <span className="animate-thinking font-sans font-normal text-muted-soft">
-                Writing…
+                {capitalize(progressLabel(item.tool))}
               </span>
             ) : (
               toolSubject(item.input) || item.summary
