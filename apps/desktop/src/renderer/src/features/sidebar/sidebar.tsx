@@ -173,18 +173,19 @@ export function Sidebar({
           </SidebarNav>
         </div>
         <SidebarScroll>
-          <SidebarSection className="flex justify-between pr-2">
-            <span>Messages</span>
-            <span>In window</span>
-          </SidebarSection>
-          <div className="flex flex-col gap-px">
+          <SidebarSection>Messages</SidebarSection>
+          {/* A rail down the left: a dot per message, a hollow green node where an observation log took over. */}
+          <div className="relative flex flex-col gap-px">
+            <span
+              aria-hidden
+              className="pointer-events-none absolute top-3.5 bottom-3.5 left-3.5 border-l border-hairline"
+            />
             {contextView.turns.map((t, i) => (
               // Turns have no ids and never reorder
               <div key={i}>
                 {t.observations && (
-                  // Where a fresh observation log took over: a break between messages, since it holds from here on.
                   <div
-                    className="flex items-center gap-2 px-2 py-1.5 type-caption whitespace-nowrap text-success-ink tabular-nums"
+                    className="flex h-6 items-center gap-1.5 px-2 type-caption whitespace-nowrap text-success-ink tabular-nums"
                     title={
                       (t.observations.first
                         ? 'From here the model got observations in place of the earlier messages'
@@ -194,16 +195,19 @@ export function Sidebar({
                         : '.')
                     }
                   >
-                    <span className="flex-1 border-t border-dotted border-success-ink/40" />
-                    {t.observations.first
-                      ? 'observations from here'
-                      : 'observations updated'}
+                    <span className="relative flex w-3 shrink-0 justify-center">
+                      <i className="size-2.25 rounded-full border-[1.5px] border-success-ink bg-surface-soft" />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {t.observations.first
+                        ? 'Observations'
+                        : 'Observations updated'}
+                    </span>
                     {t.observations.tokens && (
                       <span className="text-success-ink/70">
                         {t.observations.tokens}
                       </span>
                     )}
-                    <span className="flex-1 border-t border-dotted border-success-ink/40" />
                   </div>
                 )}
                 <SidebarRow active={contextView.selected === i}>
@@ -212,8 +216,13 @@ export function Sidebar({
                     aria-current={
                       contextView.selected === i ? 'page' : undefined
                     }
-                    title={t.text}
+                    title={
+                      t.window ? `${t.text}\n${t.window} in the window` : t.text
+                    }
                   >
+                    <span className="relative flex w-3 shrink-0 justify-center">
+                      <i className="size-1.25 rounded-full bg-muted-soft" />
+                    </span>
                     <SidebarLabel>{t.text || '(empty message)'}</SidebarLabel>
                     <SidebarMeta>{t.window ?? '—'}</SidebarMeta>
                   </SidebarRowMain>
