@@ -123,6 +123,11 @@ function MemoryDivider({item}: {item: Extract<Item, {kind: 'memory'}>}) {
 /** Continues the open thread's interrupted turn; absent where that isn't possible, e.g. in a subagent's transcript. */
 const ResumeContext = createContext<(() => void) | undefined>(undefined);
 
+/** Continues after the user stopped a turn, offered only on the transcript's last item (by its id); absent where it can't. */
+const ContinueStoppedContext = createContext<
+  {lastId: string | undefined; onContinue: () => void} | undefined
+>(undefined);
+
 /** Condenses a thread whose context window filled up into observations and continues from them; absent where it can't. */
 const CondenseContext = createContext<(() => void) | undefined>(undefined);
 
@@ -143,6 +148,7 @@ export function TranscriptView({
   onShowCost,
   onFork,
   onResume,
+  onContinue,
   onCondense,
   keyFix,
   onAnswer,
@@ -159,6 +165,8 @@ export function TranscriptView({
   onFork?: (turns: number) => void;
   /** Continues a turn that was interrupted; absent hides the button. */
   onResume?: () => void;
+  /** Continues a turn the user stopped; absent hides the button. */
+  onContinue?: () => void;
   /** Continues a turn that filled the context window from observations; absent hides the button. */
   onCondense?: () => void;
   /** Fixes a rejected API key from its error; absent shows the error without a fix. */
@@ -232,56 +240,64 @@ export function TranscriptView({
 
   return (
     <ResumeContext.Provider value={running ? undefined : onResume}>
-      <CondenseContext.Provider value={running ? undefined : onCondense}>
-        <KeyFixContext.Provider value={running ? undefined : keyFix}>
-          <CommitsContext.Provider value={commits}>
-            <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
-              {hidden > 0 && <div ref={top} className="h-px" />}
-              {segments.slice(hidden).map(seg => (
-                <div key={seg.key} className="group/turn flex flex-col gap-3">
-                  {seg.items.map(item => (
-                    <GroupedItem
-                      key={item.id}
-                      item={item}
-                      pricing={pricing}
-                      onShowCost={showCost}
-                      onAnswer={answer}
-                    />
-                  ))}
-                  {seg.fork && (onFork || seg.at !== undefined) && (
-                    <TurnFooter
-                      at={seg.at}
-                      onFork={
-                        onFork ? () => onFork(seg.fork as number) : undefined
-                      }
-                    />
-                  )}
-                </div>
-              ))}
-              {running && (
-                <div className="-ml-1 inline-flex items-center gap-2.5 type-small text-muted-ink">
-                  {awaiting ? (
-                    <>
-                      <Mascot size={36} />
-                      <span>
-                        {awaiting === 'answers'
-                          ? 'Waiting for your answers'
-                          : 'Waiting for your approval'}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Mascot size={36} expression="thinking" />
-                      <span className="animate-thinking">Working…</span>
-                    </>
-                  )}
-                </div>
-              )}
-              <div ref={end} />
-            </div>
-          </CommitsContext.Provider>
-        </KeyFixContext.Provider>
-      </CondenseContext.Provider>
+      <ContinueStoppedContext.Provider
+        value={
+          running || !onContinue
+            ? undefined
+            : {lastId: lastStopId(items), onContinue}
+        }
+      >
+        <CondenseContext.Provider value={running ? undefined : onCondense}>
+          <KeyFixContext.Provider value={running ? undefined : keyFix}>
+            <CommitsContext.Provider value={commits}>
+              <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
+                {hidden > 0 && <div ref={top} className="h-px" />}
+                {segments.slice(hidden).map(seg => (
+                  <div key={seg.key} className="group/turn flex flex-col gap-3">
+                    {seg.items.map(item => (
+                      <GroupedItem
+                        key={item.id}
+                        item={item}
+                        pricing={pricing}
+                        onShowCost={showCost}
+                        onAnswer={answer}
+                      />
+                    ))}
+                    {seg.fork && (onFork || seg.at !== undefined) && (
+                      <TurnFooter
+                        at={seg.at}
+                        onFork={
+                          onFork ? () => onFork(seg.fork as number) : undefined
+                        }
+                      />
+                    )}
+                  </div>
+                ))}
+                {running && (
+                  <div className="-ml-1 inline-flex items-center gap-2.5 type-small text-muted-ink">
+                    {awaiting ? (
+                      <>
+                        <Mascot size={36} />
+                        <span>
+                          {awaiting === 'answers'
+                            ? 'Waiting for your answers'
+                            : 'Waiting for your approval'}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Mascot size={36} expression="thinking" />
+                        <span className="animate-thinking">Working…</span>
+                      </>
+                    )}
+                  </div>
+                )}
+                <div ref={end} />
+              </div>
+            </CommitsContext.Provider>
+          </KeyFixContext.Provider>
+        </CondenseContext.Provider>
+      </ContinueStoppedContext.Provider>
     </ResumeContext.Provider>
   );
 }
@@ -448,6 +464,15 @@ function GroupedItemBody({
 
     case 'user': {
       if (item.intent?.kind === 'resume') {
+        // Continuing a stopped turn reads as one reply, with only a faint divider where it resumed.
+        if (item.intent.after === 'stopped')
+          return (
+            <div className="flex items-center gap-2 type-caption text-muted-soft">
+              <span className="h-px flex-1 border-t border-dashed border-hairline" />
+              Resumed
+              <span className="h-px flex-1 border-t border-dashed border-hairline" />
+            </div>
+          );
         // After an interruption the card above already says it continued.
         if (item.intent.after !== 'context-full') return null;
 
@@ -544,12 +569,7 @@ function GroupedItemBody({
 
         if (item.text !== 'Stopped.') return row;
 
-        return (
-          <Tooltip>
-            <TooltipTrigger render={row} />
-            <TooltipContent>You stopped this response.</TooltipContent>
-          </Tooltip>
-        );
+        return <StoppedNotice id={item.id} row={row} />;
       }
 
       return (
@@ -564,6 +584,38 @@ function GroupedItemBody({
     default:
       return null;
   }
+}
+
+/** The id of the latest "Stopped." marker, unless the user has sent anything since; other trailing items don't count. */
+function lastStopId(items: Item[]): string | undefined {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (!item) continue;
+    if (item.kind === 'user' || item.kind === 'assistant') return undefined;
+    if (item.kind === 'notice' && item.text === 'Stopped.') return item.id;
+  }
+
+  return undefined;
+}
+
+/** The muted "Stopped." marker, with a Continue button while it's the last thing in the thread. */
+function StoppedNotice({id, row}: {id: string; row: React.ReactElement}) {
+  const stopped = useContext(ContinueStoppedContext);
+  const canContinue = stopped && stopped.lastId === id;
+
+  return (
+    <div className="flex items-center gap-2">
+      <Tooltip>
+        <TooltipTrigger render={row} />
+        <TooltipContent>You stopped this response.</TooltipContent>
+      </Tooltip>
+      {canContinue && (
+        <Button size="sm" variant="outline" onClick={stopped.onContinue}>
+          Continue
+        </Button>
+      )}
+    </div>
+  );
 }
 
 /** Under a cloud sandbox failure: where its keys are fixed. Absent where settings can't be opened, e.g. in a subagent. */

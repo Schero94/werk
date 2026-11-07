@@ -105,6 +105,12 @@ const CONDENSE_MESSAGE =
 const RESUME_MESSAGE =
   'Your previous turn was interrupted because Rokura closed while you were working. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
 
+/**
+ * What the model is told when the user continues a turn they stopped; the transcript shows a divider instead.
+ */
+const CONTINUE_MESSAGE =
+  'I stopped your previous turn and now want you to carry on with it. Pick up exactly where you stopped, without repeating or summarizing what you already did: if you were mid-sentence, continue from the next word. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
+
 /** What the agent is asked from the conflicts page. */
 const RESOLVE_MESSAGE =
   "A merge here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.";
@@ -1198,6 +1204,12 @@ export function App() {
                         }
                         onResume={() =>
                           void send(RESUME_MESSAGE, [], {kind: 'resume'})
+                        }
+                        onContinue={() =>
+                          void send(CONTINUE_MESSAGE, [], {
+                            kind: 'resume',
+                            after: 'stopped',
+                          })
                         }
                         onCondense={() =>
                           void send(CONDENSE_MESSAGE, [], {
