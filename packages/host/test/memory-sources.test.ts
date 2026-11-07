@@ -45,12 +45,14 @@ test('tool calls say where they read from', () => {
     toolSource('call_tool', {namespace: 'hex', tool: 'get_cell'}),
     'mcp:hex/get_cell',
   );
+
   assert.equal(toolSource('linear__list_issues', {}), 'mcp:linear/list_issues');
   assert.equal(toolSource('read_file', {path: 'src/a.ts'}), 'file:src/a.ts');
   assert.equal(
     toolSource('web_fetch', {url: 'https://x.dev'}),
     'web:https://x.dev',
   );
+
   assert.equal(toolSource('search', {pattern: 'x'}), undefined);
 });
 
@@ -136,6 +138,35 @@ test('cleanup moves an entry about a system into its shared memory', () => {
   assert.ok(v);
   assert.deepEqual(v.changes[0]!.scope, {kind: 'system', name: 'hex'});
   assert.equal(v.changes[1]!.change.kind, 'remove');
+  // A shared entry checked from one project isn't pulled into it or dropped as "elsewhere".
+  const shared = {...e, scope: {kind: 'system', name: 'hex'}} as MemoryEntry;
+  assert.equal(
+    judge(
+      shared,
+      {kind: 'gotcha', about: 'project', why: 'x'},
+      new Set(),
+      repo,
+    ),
+    undefined,
+  );
+  assert.equal(
+    judge(
+      shared,
+      {kind: 'gotcha', about: 'elsewhere', why: 'x'},
+      new Set(),
+      repo,
+    ),
+    undefined,
+  );
+  assert.equal(
+    judge(
+      shared,
+      {kind: 'secret', about: 'system', system: 'hex', why: 'x'},
+      new Set(),
+      repo,
+    )?.changes[0]!.change.kind,
+    'remove',
+  );
   // Already there: left alone.
   assert.equal(
     judge(

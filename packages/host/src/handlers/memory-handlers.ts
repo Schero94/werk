@@ -36,7 +36,8 @@ export function memoryHandlers(ctx: AppContext): MemoryHandlers {
       // Memory watch learns from it: the text isn't suggested again, and a source rejected often is paused.
       ctx.memoryWatch.feedback(id, false);
     },
-    memoryApply: (scope, change) => memory.apply(scope, change, 'user'),
+    memoryApply: (scope, change, source) =>
+      memory.apply(scope, change, 'user', undefined, source),
     memoryHistory: id => memory.history(id),
     memoryRevert: (id, version) => memory.revert(id, version, 'user'),
     memoryCleanup: projectId => ctx.memoryWatch.cleanup(projectId),

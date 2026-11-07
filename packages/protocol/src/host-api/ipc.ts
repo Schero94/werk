@@ -287,9 +287,19 @@ export const invokes = {
     z.tuple([Id, MemoryChange.optional()]),
   ),
   memoryReject: returns()(z.tuple([Id])),
-  /** A change the user makes directly in the Memory view. */
+  /**
+   * A change the user makes directly in the Memory view. `source` names where a new entry came from, e.g. the thread a
+   * note was kept from (`thread:<id>`), so it can be checked against it later; the user by default.
+   */
   memoryApply: returns<MemoryEntry | null>()(
-    z.tuple([MemoryScope, MemoryChange]),
+    z.tuple([
+      MemoryScope,
+      MemoryChange,
+      z
+        .string()
+        .regex(/^thread:[\w-]{1,100}$/)
+        .optional(),
+    ]),
   ),
   /** Every change to an entry, oldest first. */
   memoryHistory: returns<MemoryRevision[]>()(z.tuple([Id])),

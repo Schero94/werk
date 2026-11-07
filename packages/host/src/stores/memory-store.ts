@@ -215,9 +215,18 @@ export class JsonMemoryStore implements MemoryStore {
     change: MemoryChange,
     actor: MemoryActor,
     reason?: string,
+    source?: string,
   ): Promise<MemoryEntry | null> {
     this.refresh();
-    const entry = this.write(scope, change, actor, 'user', actor, reason);
+    const entry = this.write(
+      scope,
+      change,
+      source ?? actor,
+      'user',
+      actor,
+      reason,
+    );
+
     this.save();
 
     return entry;

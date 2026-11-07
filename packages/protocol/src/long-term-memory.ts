@@ -268,12 +268,13 @@ export interface MemoryStore {
     revised?: MemoryChange,
   ): Promise<MemoryEntry | null>;
   reject(proposalId: string): Promise<void>;
-  /** A change made directly, e.g. by the user in the Memory view. */
+  /** A change made directly, e.g. by the user in the Memory view. `source` defaults to the actor. */
   apply(
     scope: MemoryScope,
     change: MemoryChange,
     actor: MemoryActor,
     reason?: string,
+    source?: string,
   ): Promise<MemoryEntry | null>;
   /** Every scope that has active entries, with how many. */
   scopes(): Promise<{scope: MemoryScope; count: number}[]>;

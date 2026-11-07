@@ -45,6 +45,22 @@ test('a proposal becomes an entry only once approved', async () => {
   await assert.rejects(store.approve(proposal.id, 'user'));
 });
 
+test('a note kept from a thread remembers the thread, still as the user', async () => {
+  const {store} = fresh();
+  const kept = await store.apply(
+    user,
+    add('Uses pnpm'),
+    'user',
+    undefined,
+    'thread:t9',
+  );
+  const plain = await store.apply(user, add('Prefers tabs'), 'user');
+
+  assert.equal(kept?.source, 'thread:t9');
+  assert.equal(kept?.origin, 'user');
+  assert.equal(plain?.source, 'user');
+});
+
 test('rejected proposals change nothing', async () => {
   const {store} = fresh();
   const p = await store.propose({

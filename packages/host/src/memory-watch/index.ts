@@ -207,6 +207,7 @@ export class MemoryWatch {
           t,
           `[turn ${t.turn ?? 1}] User (redirected): ${event.text.trim()}`,
         );
+
         break;
       case 'assistant.delta':
         t.assistant = (t.assistant + event.text).slice(-2000);
@@ -216,6 +217,7 @@ export class MemoryWatch {
           event.callId,
           toolSource(event.tool, event.input) ?? event.tool,
         );
+
         break;
 
       case 'tool.finished': {
@@ -520,7 +522,13 @@ export class MemoryWatch {
   async cleanup(projectId: string): Promise<CleanupReport> {
     const report: CleanupReport = {checked: 0, proposed: 0, skipped: 0};
     const s = this.deps.scopes(projectId);
-    const scopes = [{kind: 'user'} as MemoryScope, s.project];
+    // And every outside system's shared memory: nothing else looks over those but dreaming.
+    const systems = await Promise.resolve()
+      .then(() => this.deps.memory.scopes())
+      .then(all => all.map(a => a.scope).filter(sc => sc.kind === 'system'))
+      .catch(() => [] as MemoryScope[]);
+
+    const scopes = [{kind: 'user'} as MemoryScope, s.project, ...systems];
     const pending = await this.deps.memory.proposals();
     const busy = new Set(
       pending.flatMap(p => ('entryId' in p.change ? [p.change.entryId] : [])),
@@ -655,6 +663,9 @@ export function judge(
       why: `Labelled ${label.kind}: ${label.why}`,
       changes: remove,
     };
+  // A shared entry is looked at from one project, so "not about this project" says nothing about it.
+  if (e.scope.kind === 'system' && !(label.about === 'system' && label.system))
+    return undefined;
   if (label.about === 'elsewhere')
     return {
       why: `About something other than this project or the user: ${label.why}`,

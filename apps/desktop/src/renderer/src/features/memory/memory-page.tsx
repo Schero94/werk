@@ -11,6 +11,7 @@ import type {AppSettings, ThreadSummary} from '@rokura/protocol/host-api/types';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
+  BlocksIcon,
   HistoryIcon,
   MessageSquareTextIcon,
   PinIcon,
@@ -275,6 +276,8 @@ function SourceLine({
           <span className="flex shrink-0 items-center gap-1 text-body">
             {place.project ? (
               <ProjectGlyph icon={place.project.icon} size={13} />
+            ) : place.scope.kind === 'system' ? (
+              <BlocksIcon size={13} />
             ) : (
               <UserRoundIcon size={13} />
             )}
@@ -551,9 +554,12 @@ function ClampedText({
   origin,
   meta,
   muted,
+  struck,
 }: {
   /** A line shown under the text at all times, with the toggle at its end. */
   meta?: ReactNode;
+  /** Crossed out, for an entry a suggestion would forget. */
+  struck?: boolean;
   text: string;
   details?: readonly MemoryDetail[];
   /** Plain prose shown when open, such as where a suggestion came from. */
@@ -592,6 +598,7 @@ function ClampedText({
             // text-pretty only when open: `text-wrap` would override truncate's nowrap and let it wrap.
             open ? 'text-pretty' : 'truncate',
             muted && 'text-muted-ink',
+            struck && 'text-muted-ink line-through',
           )}
         >
           <MemoryText text={text} />
@@ -1020,11 +1027,12 @@ function PendingView({
                       Promise.all(
                         data.pending.map(p => host.memoryApprove(p.id)),
                       ),
-                    `Kept ${data.pending.length} suggestions`,
+                    `Accepted ${data.pending.length} suggestions`,
                   )
                 }
               >
-                Keep all
+                {/* Accepting a removal forgets: "keep" would say the opposite. */}
+                Accept all
               </Button>
             )}
           </SettingsGroupHead>
@@ -1108,11 +1116,14 @@ function PendingRow({
             rows={2}
           />
         ) : change.kind === 'remove' ? (
-          <p className="line-clamp-1 max-w-[68ch] type-body text-muted-ink line-through">
-            {current ?? 'An entry'}
-          </p>
+          <ClampedText
+            text={current ?? 'An entry'}
+            note={from?.detail ? `Why: ${from.detail}` : undefined}
+            meta={meta}
+            muted
+            struck
+          />
         ) : null}
-        {!editing && change.kind === 'remove' && meta}
         {editing || change.kind === 'remove' ? null : (
           <ClampedText
             text={text}
@@ -1129,7 +1140,8 @@ function PendingRow({
         )}
         {!editing && (
           <div className="flex flex-wrap items-center gap-1.5">
-            {change.kind !== 'add' && (
+            {/* Removals show as crossed out; only a change needs saying. */}
+            {change.kind === 'update' && (
               <Capsule tone="accent">{KIND_LABEL[change.kind]}</Capsule>
             )}
             <ErrorLine error={error} />
@@ -1229,6 +1241,10 @@ const ORIGINS: Record<string, Origin> = {
     label: 'Fix',
     detail: 'A command failed and a variant of it worked.',
   },
+  cleanup: {
+    label: 'Cleanup',
+    detail: 'Found when memory was checked against today\u2019s rules.',
+  },
 };
 
 /** The origin badge for a suggestion: a known memory-watch source, else the agent's own reason. */
@@ -1238,7 +1254,9 @@ function origin(text?: string): Origin | undefined {
   const said = raw.replace(/\s*\(memory watch:[^)]*\)\s*$/i, '').trim();
   const known = tag ? ORIGINS[tag] : undefined;
   if (known)
-    return said && tag === 'fail-pass' ? {...known, detail: said} : known;
+    return said && (tag === 'fail-pass' || tag === 'cleanup')
+      ? {...known, detail: said}
+      : known;
 
   return said ? {label: 'Agent asked', detail: said} : undefined;
 }
