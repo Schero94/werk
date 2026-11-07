@@ -178,14 +178,14 @@ export function Sidebar({
           <div className="relative flex flex-col gap-px">
             <span
               aria-hidden
-              className="pointer-events-none absolute top-3.5 bottom-3.5 left-3.5 border-l border-hairline"
+              className="pointer-events-none absolute top-3.5 bottom-3.5 left-3.5 w-px -translate-x-1/2 bg-hairline/70"
             />
             {contextView.turns.map((t, i) => (
               // Turns have no ids and never reorder
               <div key={i}>
                 {t.observations && (
                   <div
-                    className="flex h-6 items-center gap-1.5 px-2 type-caption whitespace-nowrap text-success-ink tabular-nums"
+                    className="flex h-6 items-center gap-1.5 px-2 type-caption whitespace-nowrap text-[#3c8f55] tabular-nums"
                     title={
                       (t.observations.first
                         ? 'From here the model got observations in place of the earlier messages'
@@ -196,7 +196,7 @@ export function Sidebar({
                     }
                   >
                     <span className="relative flex w-3 shrink-0 justify-center">
-                      <i className="size-2.25 rounded-full border-[1.5px] border-success-ink bg-surface-soft" />
+                      <i className="size-1.5 rounded-full border border-[#3c8f55]/80 bg-surface-soft" />
                     </span>
                     <span className="min-w-0 flex-1 truncate">
                       {t.observations.first
@@ -204,7 +204,7 @@ export function Sidebar({
                         : 'Observations updated'}
                     </span>
                     {t.observations.tokens && (
-                      <span className="text-success-ink/70">
+                      <span className="text-[#3c8f55]/70">
                         {t.observations.tokens}
                       </span>
                     )}
@@ -221,7 +221,7 @@ export function Sidebar({
                     }
                   >
                     <span className="relative flex w-3 shrink-0 justify-center">
-                      <i className="size-1.25 rounded-full bg-muted-soft" />
+                      <i className="size-1.5 rounded-full bg-muted-soft/60" />
                     </span>
                     <SidebarLabel>{t.text || '(empty message)'}</SidebarLabel>
                     <SidebarMeta>{t.window ?? '—'}</SidebarMeta>
