@@ -126,8 +126,10 @@ export function analyseTurn(
     tools: tokens(json(context.tools).length),
   };
 
-  const steps = turn.steps.map((s, i): StepInfo => {
+  const steps: StepInfo[] = [];
+  turn.steps.forEach((s, i) => {
     const u = usage[i] ?? null;
+    const prev = steps.at(-1);
 
     const estimateFor = (r: Resumed | undefined) => {
       const from = r?.from ?? 0;
@@ -167,18 +169,41 @@ export function analyseTurn(
     const estimate = estimateFor(resume);
 
     const input = u?.inputTokens ?? sumOf(estimate);
-    const scale = input / Math.max(sumOf(estimate), 1);
+    let scale = input / Math.max(sumOf(estimate), 1);
+    let parts = Object.fromEntries(
+      Object.entries(estimate).map(([k, v]) => [k, Math.round(v * scale)]),
+    ) as StepInfo['parts'];
+
+    // Within a turn the prompt only grows, so the provider's count went up by exactly what was added since the last
+    // call. When both calls were reported and saw the same view, keep the earlier call's split of the fixed parts and
+    // give the real difference to this message, rather than rescaling the whole estimate each call.
+    const prevFresh = prev?.parts.fresh ?? 0;
+    const grown =
+      prev && u?.inputTokens && usage[i - 1]?.inputTokens
+        ? input - prev.input
+        : undefined;
+
+    if (
+      prev &&
+      grown !== undefined &&
+      grown >= 0 &&
+      prev.replaced === from &&
+      prev.observations === resume?.observation.observations
+    ) {
+      parts = {...prev.parts, fresh: prevFresh + grown};
+      // Item rows share one scale across parts; keep the earlier call's so the fixed rows don't move either.
+      scale = prev.scale;
+    }
+
     const read = u?.cacheReadTokens ?? 0;
     const written = u?.cacheWriteTokens ?? 0;
 
-    return {
+    steps.push({
       n: i + 1,
       calls: callsOf(messages[s.reply]!),
       cost: u && context.pricing ? stepCost(u, context.pricing) : null,
       input,
-      parts: Object.fromEntries(
-        Object.entries(estimate).map(([k, v]) => [k, Math.round(v * scale)]),
-      ) as StepInfo['parts'],
+      parts,
       cache: {read, written, uncached: Math.max(input - read - written, 0)},
       end: s.reply,
       replaced: from,
@@ -186,7 +211,7 @@ export function analyseTurn(
       scale,
       from: s.reply,
       to: turn.steps[i + 1]?.reply ?? replyEnd(messages, s.reply),
-    };
+    });
   });
 
   const last = steps.at(-1);
