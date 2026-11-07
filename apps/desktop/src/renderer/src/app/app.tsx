@@ -80,6 +80,7 @@ import {cn} from '@/lib/utils';
 import {AppRail} from './app-rail';
 import {Titlebar} from './titlebar';
 import {useAppState} from './use-app-state';
+import {type NavLocation, useNavHistory} from './use-nav-history';
 import {useProjectEditor} from './use-project-editor';
 import {useScrollFade} from './use-scroll-fade';
 import {
@@ -88,7 +89,6 @@ import {
   oneOf,
   useStoredState,
 } from './use-stored-state';
-import {useThreadHistory} from './use-thread-history';
 import {WindowBar} from './window-bar';
 
 const CONTEXT_KEY = 'rokura.contextPage';
@@ -266,10 +266,6 @@ export function App() {
       : null;
 
   const threadContext = useThreadContext(contextThread);
-  const history = useThreadHistory(
-    session?.threadId ?? null,
-    id => workspace?.threads.some(t => t.id === id) ?? false,
-  );
 
   // An artifact's Fix it: sends straight away, or queues behind the running turn, replacing a queued fix for the same
   // version instead of piling up another.
@@ -320,7 +316,15 @@ export function App() {
         ? path => setActiveTabId(openFileTab(path))
         : undefined,
     }),
-    [threadId, artifacts, draft, artifactFix, openArtifactTab, openFileTab],
+    [
+      threadId,
+      artifacts,
+      draft,
+      artifactFix,
+      openArtifactTab,
+      openFileTab,
+      setActiveTabId,
+    ],
   );
 
   const allChanges = useMemo(
@@ -379,6 +383,50 @@ export function App() {
     : (workspace?.activePlacement ?? 'local');
 
   const toolTabs = usePlaceTabs(session?.projectId ?? null, placeWorktreeId);
+  // Whether a tab of the current thread is still open; another thread's tabs are checked once it's shown.
+  const tabOpen = (tab: string) =>
+    artifactTabs.tabs.some(t => t.id === tab) ||
+    fileTabs.tabs.some(t => t.id === tab) ||
+    toolTabs.some(t => t.id === tab);
+
+  const history = useNavHistory(
+    {
+      thread: session?.threadId ?? null,
+      tab: activeTabId,
+      settings: showSettings,
+      railPage,
+      settingsTab,
+      settingsProvider,
+      memoryView,
+      usage: showUsage,
+      editor,
+      changes: showChanges,
+      context: showContext,
+    },
+    (l: NavLocation) =>
+      // No thread (startup, a new unsaved thread) can't be reopened, so it's only reachable while still on none.
+      (l.thread === null
+        ? !session?.threadId
+        : (workspace?.threads.some(t => t.id === l.thread) ?? false)) &&
+      (l.tab === null || l.thread !== session?.threadId || tabOpen(l.tab)) &&
+      (!l.editor?.projectId ||
+        (workspace?.projects.some(p => p.id === l.editor!.projectId) ?? false)),
+    (l: NavLocation) => {
+      // The page setters clear the tab, so they go first and the tab last.
+      setShowChanges(l.changes);
+      setShowContext(l.context);
+      setConflictsFor(null);
+      setShowSettings(l.settings);
+      setRailPage(l.railPage);
+      setSettingsTab(l.settingsTab as SettingsTabId);
+      setSettingsProvider(l.settingsProvider);
+      setMemoryView(l.memoryView as MemoryView);
+      setShowUsage(l.usage);
+      setEditor(l.editor);
+      setActiveTabId(l.tab && tabOpen(l.tab) ? l.tab : null);
+    },
+  );
+
   const projectId = session?.projectId ?? null;
   const conflictPlace = useMemo(
     () => (projectId ? {projectId, worktreeId: placeWorktreeId} : null),

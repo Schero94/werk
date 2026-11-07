@@ -6,6 +6,7 @@ import {
 import {useId, useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
+import {useArtifacts} from '@/features/artifacts/context';
 import {cn} from '@/lib/utils';
 
 import type {Item} from './transcript-reducer';
@@ -48,7 +49,7 @@ export function CommitRequestCard({
   const status = outcome?.status ?? 'pending';
   const waiting = status === 'pending' && running;
   const [subject, ...rest] = (outcome?.message ?? '').split('\n');
-  const body = rest.join('\n').trim();
+  const body = unwrap(rest.join('\n').trim());
   const long = body.split('\n').length > BODY_LINES || body.length > 240;
   const groups = byFolder(paths);
   const fileCount = `${paths.length} ${paths.length === 1 ? 'file' : 'files'}`;
@@ -154,6 +155,17 @@ export function CommitRequestCard({
   );
 }
 
+/**
+ * Joins the lines git messages are hard-wrapped at (~72 columns) so the text reflows to the card's width instead of
+ * breaking mid-sentence. Blank lines (paragraphs) and list items keep their breaks.
+ */
+function unwrap(text: string): string {
+  return text
+    .split(/\n\s*\n/)
+    .map(para => para.replace(/\n(?!\s*(?:[-*+•]|\d+[.)])\s)\s*/g, ' '))
+    .join('\n\n');
+}
+
 /** Files grouped by folder, folders in the order they first appear. */
 function byFolder(paths: string[]): [string, string[]][] {
   const groups = new Map<string, string[]>();
@@ -175,6 +187,7 @@ function byFolder(paths: string[]): [string, string[]][] {
  */
 function Folder({dir, names}: {dir: string; names: string[]}) {
   const [open, setOpen] = useState(false);
+  const {openFile} = useArtifacts();
 
   return (
     <div>
@@ -205,12 +218,24 @@ function Folder({dir, names}: {dir: string; names: string[]}) {
       {open && (
         <ul className="flex flex-col pb-1">
           {names.map(name => (
-            <li
-              key={name}
-              className="truncate py-px pr-2.5 pl-[42px] font-mono text-[11.5px] text-ink"
-              title={dir + name}
-            >
-              {name}
+            <li key={name} className="flex min-w-0 pr-2.5 pl-[42px]">
+              {openFile ? (
+                <button
+                  type="button"
+                  onClick={() => openFile(dir === './' ? name : dir + name)}
+                  className="min-w-0 cursor-pointer truncate rounded-sm py-px text-left font-mono text-[11.5px] text-ink underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring"
+                  title={`Open ${dir + name}`}
+                >
+                  {name}
+                </button>
+              ) : (
+                <span
+                  className="truncate py-px font-mono text-[11.5px] text-ink"
+                  title={dir + name}
+                >
+                  {name}
+                </span>
+              )}
             </li>
           ))}
         </ul>
