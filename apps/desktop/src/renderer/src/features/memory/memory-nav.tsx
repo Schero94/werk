@@ -1,4 +1,9 @@
-import {InboxIcon, MessageSquareTextIcon, UserRoundIcon} from 'lucide-react';
+import {
+  BlocksIcon,
+  InboxIcon,
+  MessageSquareTextIcon,
+  UserRoundIcon,
+} from 'lucide-react';
 import type {ReactNode} from 'react';
 
 import {ProjectGlyph} from '@/features/projects';
@@ -68,6 +73,8 @@ export function MemoryNav({
             placeView(p.key),
             p.project ? (
               <ProjectGlyph icon={p.project.icon} size={14} />
+            ) : p.scope.kind === 'system' ? (
+              <BlocksIcon size={14} />
             ) : (
               <UserRoundIcon size={14} />
             ),

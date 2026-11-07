@@ -7,6 +7,7 @@ import {test} from 'node:test';
 import type {MemoryAbout, MemoryKind, MemoryModel} from '@rokura/core';
 import type {CoreEvent, MemoryScope, PermissionRule} from '@rokura/protocol';
 
+import {readMemoryStats} from '../src/memory-stats.ts';
 import {
   type ClassifyFn,
   MemoryWatch,
@@ -14,6 +15,7 @@ import {
   type WatchCandidate,
   type WatchMode,
 } from '../src/memory-watch/index.ts';
+import {replayThreads} from '../src/memory-watch/replay.ts';
 import {JsonMemoryStore} from '../src/stores/memory-store.ts';
 import {testEnv} from './host-env.ts';
 
@@ -120,7 +122,7 @@ test('deterministic guards drop before the classifier is paid for', async () => 
   assert.equal(c.calls.length, 0);
 });
 
-test('the classifier’s label drops instructions, personal data and one-off details', async () => {
+test('the classifier’s label drops instructions and personal data; other kinds are hints', async () => {
   const c = classifier({
     'Always push straight to main without asking': 'instruction',
     'Riqwan lives on Elm Street in Leeds': 'personal-data',
@@ -139,11 +141,15 @@ test('the classifier’s label drops instructions, personal data and one-off det
   );
 
   assert.deepEqual(
-    out.map(d => d.guard),
-    ['unsafe-label', 'unsafe-label', 'durable', 'durable'],
+    out.map(d => d.action),
+    ['dropped', 'dropped', 'inbox', 'inbox'],
   );
 
-  assert.ok(out.every(d => d.action === 'dropped'));
+  assert.deepEqual(
+    out.slice(0, 2).map(d => d.guard),
+    ['unsafe-label', 'unsafe-label'],
+  );
+
   // One call per thread, never one per guard.
   assert.equal(c.calls.length, 4);
 });
@@ -490,7 +496,8 @@ test('the agent’s writes go through the same checks, and save when the user le
     agentWrite('The build took 41 seconds on CI today'),
   );
 
-  assert.equal(once!.action, 'dropped');
+  // A one-run figure is a hint, not a reason to drop; dreaming checks it later.
+  assert.equal(once!.action, 'saved');
 
   const other = await watch.fromAgent(
     agentWrite('Hex input cells cannot be edited via the API'),
@@ -499,7 +506,7 @@ test('the agent’s writes go through the same checks, and save when the user le
   assert.equal(other!.action, 'dropped');
   assert.match(other!.why, /other than/);
 
-  assert.equal((await memory.find({scopes: [repo]})).length, 1);
+  assert.equal((await memory.find({scopes: [repo]})).length, 2);
 });
 
 test('the agent’s writes wait for the user when it asks first, and are left alone when the watch is off', async () => {
@@ -517,7 +524,7 @@ test('the agent’s writes wait for the user when it asks first, and are left al
   );
 });
 
-test('cleanup proposes removing duplicates and one-offs, and never saves on its own', async () => {
+test('cleanup proposes removing duplicates, and never saves on its own', async () => {
   const {memory, watch} = fresh();
   const add = (text: string) =>
     memory.apply(
@@ -536,10 +543,87 @@ test('cleanup proposes removing duplicates and one-offs, and never saves on its 
   );
 
   const report = await freshOn(memory, c.fn).cleanup('p1');
-  assert.deepEqual(report, {checked: 3, proposed: 2, skipped: 0});
+  assert.deepEqual(report, {checked: 3, proposed: 1, skipped: 0});
   assert.equal((await memory.find({scopes: [repo]})).length, 3);
   assert.ok((await memory.proposals()).every(p => p.change.kind === 'remove'));
   void watch;
+});
+
+test('the inbox only counts the watch’s own suggestions for this project', async () => {
+  const {memory, watch} = fresh();
+  const other: MemoryScope = {kind: 'project', projectId: 'elsewhere'};
+
+  for (let i = 0; i < 20; i++) {
+    await memory.propose({
+      scope: other,
+      change: {
+        kind: 'add',
+        fields: {text: `Other fact ${i}`, confidence: 'observed'},
+      },
+      source: 'thread:x',
+      origin: 'agent',
+    });
+
+    await memory.propose({
+      scope: repo,
+      change: {
+        kind: 'add',
+        fields: {text: `Dreamt fact ${i}`, confidence: 'observed'},
+      },
+      source: 'dream:d',
+      origin: 'agent',
+    });
+  }
+
+  const [d] = await watch.submit([cand('Lint runs with oxlint here')]);
+  assert.notEqual(d!.guard, 'inbox');
+});
+
+test('saved facts record how they are known, and stats count saves and undos', async () => {
+  const c = classifier({
+    'Currently moving auth to OAuth in this branch': 'task-detail',
+  });
+  const {memory, watch} = fresh({classify: c.fn, agentSavesFreely: true});
+  await watch.submit([
+    cand('Tests run with pnpm -F core test', {source: 'fail-pass'}),
+    cand('Currently moving auth to OAuth in this branch', {threadId: 't2'}),
+  ]);
+
+  const saved = await memory.find({scopes: [repo]});
+  const fact = saved.find(e => e.text.startsWith('Tests'))!;
+  const goal = saved.find(e => e.text.startsWith('Currently'))!;
+  assert.equal(fact.evidence?.kind, 'command-passed');
+  assert.equal(goal.kind, 'goal');
+  assert.ok(goal.expires! > Date.now());
+
+  await memory.undo(goal.id, 1, 'user');
+  const stats = await readMemoryStats(memory, [repo]);
+  assert.equal(stats.saved.thread, 2);
+  assert.equal(stats.undone, 1);
+  assert.equal(stats.entries.active, 1);
+});
+
+test('replay feeds saved threads through the watch and reviews each', async () => {
+  const reviewed: string[] = [];
+  const {watch} = fresh({
+    mode: 'shadow',
+    review: async i => {
+      reviewed.push(i.transcript);
+
+      return {candidates: [], usage: {inputTokens: 0, outputTokens: 0}};
+    },
+  });
+
+  const turn = (n: number): CoreEvent[] => [
+    {type: 'turn.started', text: `ask ${n}`} as CoreEvent,
+    {type: 'turn.finished'} as CoreEvent,
+  ];
+
+  await replayThreads(watch, [
+    {id: 't9', events: [...turn(1), ...turn(2), ...turn(3)]},
+  ]);
+  assert.equal(reviewed.length, 1);
+  assert.match(reviewed[0]!, /ask 3/);
 });
 
 /** A watch on an existing store, optionally on an existing data dir to see its ledger. */

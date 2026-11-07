@@ -22,7 +22,7 @@ export const RuleMatch = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('app'),
     domain: z.string().min(1).max(100),
-    scope: z.enum(['user', 'repo', 'project']).optional(),
+    scope: z.enum(['user', 'repo', 'project', 'system']).optional(),
   }),
 ]);
 export type RuleMatch = z.infer<typeof RuleMatch>;

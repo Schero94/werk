@@ -30,7 +30,9 @@ export const scopeLabel = (scope: MemoryScope) =>
     ? 'Your memory'
     : scope.kind === 'repo'
       ? scope.remote
-      : 'This project';
+      : scope.kind === 'system'
+        ? `${scope.name} (shared)`
+        : 'This project';
 
 /**
  * Something the agent wants to remember, change or forget. The user can reword a new or changed entry, and move a

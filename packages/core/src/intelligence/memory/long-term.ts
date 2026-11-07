@@ -5,8 +5,8 @@ import type {MemoryEntry} from '@rokura/protocol';
  * the records; this is only their view in the prompt.
  */
 
-/** About 2k tokens: what memory may take of every request. */
-export const MEMORY_CONTEXT_CHARS = 8000;
+/** About 1k tokens: what memory may take of every request. The rest is a search away. */
+export const MEMORY_CONTEXT_CHARS = 4000;
 
 export interface MemorySection {
   /** Heading for the entries, e.g. "Yours" or "github.com/acme/api". */
@@ -32,36 +32,63 @@ export function memoryLine(e: MemoryEntry): string {
   return `- ${e.text.replace(/\s+/g, ' ')}${details} [${meta}]`;
 }
 
+/** An entry in the index: its summary and id only; the memory tool's search gives the rest. */
+export function memoryIndexLine(e: MemoryEntry): string {
+  return `- ${e.text.replace(/\s+/g, ' ')} [id: ${e.id}]`;
+}
+
+const isGoal = (e: MemoryEntry, now: number) =>
+  e.kind === 'goal' && (!e.expires || e.expires > now);
+
 /**
- * The entries of each section, grouped by topic, until `maxChars` is used; what doesn't fit is left for the memory
- * tool's search, and the text says so. Entries come in the store's order, pinned and newest first.
+ * Memory as every session starts with it, shortest first: current goals, then the core entries (pinned, or picked by
+ * dreaming) in full, then an index of the rest, one short line each, grouped by topic. Whatever doesn't fit in
+ * `maxChars` is left for the memory tool's search, and the text says so. Entries come in the store's order.
  */
 export function renderMemory(
   sections: readonly MemorySection[],
   maxChars = MEMORY_CONTEXT_CHARS,
+  now = Date.now(),
 ): string {
   let used = 0;
   let left = 0;
   const out: string[] = [];
 
-  for (const s of sections) {
-    if (!s.entries.length) continue;
-    const byTopic = new Map<string, string[]>();
+  const fits = (line: string) => {
+    if (used + line.length > maxChars) {
+      left++;
 
-    for (const e of s.entries) {
-      const line = memoryLine(e);
-
-      if (used + line.length > maxChars) {
-        left++;
-        continue;
-      }
-
-      used += line.length + 1;
-      byTopic.set(e.topic, [...(byTopic.get(e.topic) ?? []), line]);
+      return false;
     }
 
-    if (!byTopic.size) continue;
-    out.push(`## ${s.title}`);
+    used += line.length + 1;
+
+    return true;
+  };
+
+  const goals = sections.flatMap(s => s.entries.filter(e => isGoal(e, now)));
+  const goalLines = goals.map(memoryIndexLine).filter(fits);
+  if (goalLines.length) out.push('## Current goals', ...goalLines);
+
+  for (const s of sections) {
+    const rest = s.entries.filter(e => e.kind !== 'goal');
+    if (!rest.length) continue;
+    const core = rest
+      .filter(e => e.pinned || e.core)
+      .map(memoryLine)
+      .filter(fits);
+
+    const byTopic = new Map<string, string[]>();
+
+    for (const e of rest) {
+      if (e.pinned || e.core) continue;
+      const line = memoryIndexLine(e);
+      if (fits(line))
+        byTopic.set(e.topic, [...(byTopic.get(e.topic) ?? []), line]);
+    }
+
+    if (!core.length && !byTopic.size) continue;
+    out.push(`## ${s.title}`, ...core);
     for (const [topic, lines] of byTopic) out.push(`### ${topic}`, ...lines);
   }
 

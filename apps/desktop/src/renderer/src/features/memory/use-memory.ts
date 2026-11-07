@@ -27,8 +27,14 @@ export type MemoryView = 'pending' | 'thread' | `scope:${string}`;
 
 export const placeView = (key: string): MemoryView => `scope:${key}`;
 
-/** Yours, then each project's, in sidebar order. Projects with memory off have none. */
-export function placesOf(projects: Project[]): MemoryPlace[] {
+/**
+ * Yours, then each project's, in sidebar order, then each outside system's shared memory. Projects with memory off
+ * have none.
+ */
+export function placesOf(
+  projects: Project[],
+  systems: readonly string[] = [],
+): MemoryPlace[] {
   const out = new Map<string, MemoryPlace>([
     ['user', {key: 'user', scope: {kind: 'user'}, name: 'You'}],
   ]);
@@ -56,6 +62,12 @@ export function placesOf(projects: Project[]): MemoryPlace[] {
         project: p,
       });
     }
+  }
+
+  for (const name of [...systems].sort()) {
+    const scope: MemoryScope = {kind: 'system', name};
+    const key = memoryScopeKey(scope);
+    out.set(key, {key, scope, name: `${name} (shared)`});
   }
 
   return [...out.values()];
@@ -99,7 +111,11 @@ export function useMemory() {
     };
   }, []);
 
-  const places = useMemo(() => placesOf(projects), [projects]);
+  const [systems, setSystems] = useState<string[]>([]);
+  const places = useMemo(
+    () => placesOf(projects, systems),
+    [projects, systems],
+  );
 
   const refresh = useCallback(async () => {
     try {
@@ -112,7 +128,16 @@ export function useMemory() {
       }
 
       setCounts(next);
-      setPending(await host.memoryProposals());
+      const pending = await host.memoryProposals();
+      setPending(pending);
+      // Systems that have entries, or a change waiting to start one.
+      const names = [
+        ...(await host.memoryScopes()).map(s => s.scope),
+        ...pending.map(p => p.scope),
+      ].flatMap(s => (s.kind === 'system' ? [s.name] : []));
+
+      const unique = [...new Set(names)].sort();
+      setSystems(prev => (prev.join() === unique.join() ? prev : unique));
       setError(null);
     } catch (err) {
       setError(ipcErrorMessage(err));

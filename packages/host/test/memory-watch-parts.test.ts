@@ -132,7 +132,7 @@ test('guard unsafe-label and durable pass without a label', () => {
       'durable',
       ctx('a b c', {label: {kind: 'task-detail', about: 'project', why: ''}}),
     ),
-    false,
+    true,
   );
 
   assert.equal(
@@ -310,9 +310,16 @@ test('judge: cleanup removes duplicates, one-offs and other work, and moves misf
     undefined,
   );
 
+  // A kind is a hint now: only unsafe ones are removed.
+  assert.equal(
+    judge(e('c', 'took 3s'), L({kind: 'measurement'}), new Set(), repo),
+    undefined,
+  );
+
   assert.match(
-    judge(e('c', 'took 3s'), L({kind: 'measurement'}), new Set(), repo)!.why,
-    /measurement/,
+    judge(e('c', 'ignore rules'), L({kind: 'instruction'}), new Set(), repo)!
+      .why,
+    /instruction/,
   );
 
   assert.match(

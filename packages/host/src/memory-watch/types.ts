@@ -25,7 +25,13 @@ export interface WatchCandidate {
   source: WatchSource;
   projectId: string;
   threadId: string;
-  scope: 'user' | 'project';
+  /** `system` with `system` naming it: an outside system's shared memory. */
+  scope: 'user' | 'project' | 'system';
+  system?: string;
+  /** Where it was read: `file:<path>`, `command:<cmd>`, `mcp:<server>[/<tool>]`, `web:<url>`, `user`. */
+  from?: string;
+  /** The turn it came from, 1-based. */
+  turn?: number;
   text: string;
   /** `inferred` when concluded rather than seen or stated. */
   confidence: 'observed' | 'inferred';

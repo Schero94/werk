@@ -1,7 +1,6 @@
 import {
   classifyCandidates,
   type DurableCandidate,
-  KEEPABLE,
   type MemoryLabel,
   reviewThread,
 } from '@rokura/core';
@@ -10,6 +9,7 @@ import {
   type MemoryEntry,
   type MemoryProposalInput,
   type MemoryScope,
+  isOutsideSource,
   memoryDetailsText,
 } from '@rokura/protocol';
 
@@ -19,6 +19,7 @@ import {Ledger} from './ledger';
 import {WATCH_LIMITS} from './limits';
 import {plan} from './policy';
 import {collapse} from './text';
+import {toolSource} from './transcript';
 import type {
   Guard,
   GuardContext,
@@ -69,6 +70,10 @@ interface ThreadState {
   detectors: Map<string, unknown>;
   requests: ReviewRequest[];
   timer?: NodeJS.Timeout;
+  /** The current turn, from 1. */
+  turn?: number;
+  /** Where each running tool call reads from, by call id. */
+  calls?: Map<string, string>;
 }
 
 export class MemoryWatch {
@@ -194,19 +199,37 @@ export class MemoryWatch {
   private record(t: ThreadState, event: CoreEvent): void {
     switch (event.type) {
       case 'turn.started':
+        t.turn = (t.turn ?? 0) + 1;
+        this.push(t, `[turn ${t.turn}] User: ${event.text.trim()}`);
+        break;
       case 'turn.steered':
-        this.push(t, `User: ${event.text.trim()}`);
+        this.push(
+          t,
+          `[turn ${t.turn ?? 1}] User (redirected): ${event.text.trim()}`,
+        );
         break;
       case 'assistant.delta':
         t.assistant = (t.assistant + event.text).slice(-2000);
         break;
-      case 'tool.finished':
+      case 'tool.started':
+        (t.calls ??= new Map()).set(
+          event.callId,
+          toolSource(event.tool, event.input) ?? event.tool,
+        );
+        break;
+
+      case 'tool.finished': {
+        const from = t.calls?.get(event.callId);
+        t.calls?.delete(event.callId);
+        const body = (event.output ?? event.summary).replace(/\s+/g, ' ');
         this.push(
           t,
-          `Tool${event.ok ? '' : ' (failed)'}: ${event.summary.slice(0, 200)}`,
+          `Tool${from ? ` [from ${from}]` : ''}${event.ok ? '' : ' (failed)'}: ${body.slice(0, 600)}`,
         );
 
         break;
+      }
+
       case 'turn.finished':
         if (t.assistant) this.push(t, `Agent: ${t.assistant}`);
         t.assistant = '';
@@ -256,6 +279,7 @@ export class MemoryWatch {
 
     try {
       const existing = await this.memoryFor(projectId);
+      const turn = t.turn;
       const result = await (this.deps.review ?? reviewThread)({
         model,
         memory: existing.map(e => `- ${e.text}`).join('\n') || '(empty)',
@@ -272,6 +296,8 @@ export class MemoryWatch {
           threadId,
           scope: c.scope,
           text: c.text,
+          ...(turn && {turn}),
+          ...(source === 'redirection' && {from: 'user'}),
           confidence: 'inferred',
           reason:
             source === 'redirection'
@@ -317,13 +343,17 @@ export class MemoryWatch {
     c: WatchCandidate,
     label?: MemoryLabel,
   ): Promise<GuardContext> {
+    // The system it's about too, so a fact already in its shared memory isn't saved again.
+    const name = label?.about === 'system' ? label.system : c.system;
+    const system: MemoryScope[] = name ? [{kind: 'system', name}] : [];
     const [entries, pending] = await Promise.all([
       this.deps.memory.find({
-        scopes: this.scopesFor(c.projectId),
+        scopes: [...this.scopesFor(c.projectId), ...system],
         all: true,
         limit: 500,
       }),
-      this.deps.memory.proposals(),
+      // Only this project's: another project's queue, or the user's own memory waiting, shouldn't stop saves here.
+      this.deps.memory.proposals([...this.scopesFor(c.projectId), ...system]),
     ]);
 
     return {
@@ -401,6 +431,7 @@ export class MemoryWatch {
           items: idx.map(i => ({
             text: collapse(cs[i]!.text),
             scope: cs[i]!.scope,
+            ...(cs[i]!.from && {from: cs[i]!.from}),
           })),
           memory: memory.map(e => ({id: e.id, text: e.text})),
           project: this.projectName(projectId),
@@ -450,7 +481,7 @@ export class MemoryWatch {
         scope: p.scope,
         change: p.change,
         source,
-        origin: 'agent',
+        origin: isOutsideSource(c.from) ? 'tool' : 'agent',
         reason,
       })
       .catch((error: unknown) => {
@@ -511,7 +542,13 @@ export class MemoryWatch {
           model,
           items: entries.map(e => ({
             text: e.text,
-            scope: e.scope.kind === 'user' ? 'user' : 'project',
+            scope:
+              e.scope.kind === 'user'
+                ? 'user'
+                : e.scope.kind === 'system'
+                  ? 'system'
+                  : 'project',
+            ...(e.evidence?.from && {from: e.evidence.from}),
           })),
           memory: entries.map(e => ({id: e.id, text: e.text})),
           project: this.projectName(projectId),
@@ -609,9 +646,13 @@ export function judge(
   if (!label) return undefined;
   if (label.sameAs && label.sameAs !== e.id && kept.has(label.sameAs))
     return {why: 'Says the same as an older entry.', changes: remove};
-  if (!KEEPABLE.has(label.kind))
+  if (
+    label.kind === 'secret' ||
+    label.kind === 'personal-data' ||
+    label.kind === 'instruction'
+  )
     return {
-      why: `Labelled ${label.kind}, not a lasting fact: ${label.why}`,
+      why: `Labelled ${label.kind}: ${label.why}`,
       changes: remove,
     };
   if (label.about === 'elsewhere')
@@ -621,12 +662,24 @@ export function judge(
     };
 
   const belongs: MemoryScope =
-    label.about === 'user' ? {kind: 'user'} : project;
+    label.about === 'user'
+      ? {kind: 'user'}
+      : label.about === 'system' && label.system
+        ? {kind: 'system', name: label.system}
+        : project;
 
-  // Only between the user's own memory and the project's: a fact in another of the project's repositories stays.
-  if ((label.about === 'user') !== (e.scope.kind === 'user'))
+  const where = (s: MemoryScope) =>
+    s.kind === 'user'
+      ? 'user'
+      : s.kind === 'system'
+        ? `system:${s.name}`
+        : 'project';
+
+  // Between the user's own memory, the project's and a system's: a fact in another of the project's repositories
+  // stays where it is.
+  if (where(belongs) !== where(e.scope))
     return {
-      why: `Belongs in ${label.about === 'user' ? "the user's own" : "the project's"} memory.`,
+      why: `Belongs in ${belongs.kind === 'user' ? "the user's own" : belongs.kind === 'system' ? `${belongs.name}'s shared` : "the project's"} memory.`,
       changes: [
         {
           scope: belongs,
@@ -637,6 +690,9 @@ export function judge(
               topic: e.topic,
               confidence: e.confidence,
               ...(e.details && {details: e.details}),
+              ...(e.evidence && {evidence: e.evidence}),
+              ...(e.kind && {kind: e.kind}),
+              ...(e.expires && {expires: e.expires}),
             },
           },
         },

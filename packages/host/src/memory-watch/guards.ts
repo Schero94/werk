@@ -1,4 +1,3 @@
-import {KEEPABLE} from '@rokura/core';
 import {memoryDetailsText} from '@rokura/protocol';
 
 import {findPersonalData} from '../pii-scan';
@@ -60,8 +59,10 @@ const inbox: Guard = {
   name: 'inbox',
   stage: 'admission',
   phase: 'pre',
+  // Counts only the watch's own suggestions; dreaming's and the user's don't use its share.
   check: ({pending}) =>
-    pending.length >= WATCH_LIMITS.inboxCap
+    pending.filter(p => p.origin === 'agent' && p.source.startsWith('thread:'))
+      .length >= WATCH_LIMITS.inboxCap
       ? drop('The inbox is full; waiting for the user.')
       : PASS,
 };
@@ -142,10 +143,9 @@ const durable: Guard = {
   name: 'durable',
   stage: 'quality',
   phase: 'post',
-  check: ({label}) =>
-    !label || KEEPABLE.has(label.kind)
-      ? PASS
-      : drop(`Labelled ${label.kind}, not a lasting fact: ${label.why}`),
+  // The kind is a hint, not a reason to drop: a task detail is kept as a short-lived goal (see policy), and dreaming
+  // checks the rest against where it came from. Unsafe kinds are the unsafe-label guard's job.
+  check: () => PASS,
 };
 
 /** Facts about some other project or system the user touched in this thread don't belong in this memory. */

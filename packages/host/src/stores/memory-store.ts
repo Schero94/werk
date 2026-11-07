@@ -6,6 +6,7 @@ import {rankBM25, searchWords} from '@rokura/core';
 import {
   type MemoryActor,
   type MemoryChange,
+  type MemoryChangesQuery,
   type MemoryDetail,
   memoryDetailsText,
   type MemoryEntry,
@@ -18,6 +19,7 @@ import {
   memoryScopeKey,
   MemorySecretError,
   type MemoryStore,
+  PROPOSAL_TTL_MS,
 } from '@rokura/protocol';
 
 import type {HostEnv} from '../env';
@@ -31,7 +33,11 @@ interface StoredMemory {
   proposals: MemoryProposal[];
 }
 
-const VERSION = 1;
+/**
+ * 1: proposals were the only way in, so the agent's suggestions piled up. 2: the agent's changes save directly and
+ * can be undone; its suggestions still pending from version 1 are expired on load.
+ */
+const VERSION = 2;
 /** Decided proposals kept, newest first, so the Memory view can show what was recently approved or turned down. */
 const KEEP_DECIDED = 200;
 const DEFAULT_LIMIT = 100;
@@ -50,6 +56,7 @@ const empty = (): StoredMemory => ({
 export class JsonMemoryStore implements MemoryStore {
   private readonly file: string;
   private readonly historyFile: string;
+  private readonly readsFile: string;
   private data: StoredMemory = empty();
   private version = 0;
   private readonly listeners = new Set<() => void>();
@@ -63,6 +70,7 @@ export class JsonMemoryStore implements MemoryStore {
     mkdirSync(dir, {recursive: true, mode: 0o700});
     this.file = join(dir, 'memory.json');
     this.historyFile = join(dir, 'history.jsonl');
+    this.readsFile = join(dir, 'reads.json');
     if (existsSync(this.file)) this.load();
   }
 
@@ -98,6 +106,43 @@ export class JsonMemoryStore implements MemoryStore {
     return found.slice(0, query.limit ?? DEFAULT_LIMIT);
   }
 
+  async scopes(): Promise<{scope: MemoryScope; count: number}[]> {
+    this.refresh();
+    const now = Date.now();
+    const counts = new Map<string, {scope: MemoryScope; count: number}>();
+
+    for (const e of this.data.entries) {
+      if (e.status !== 'active' || (e.expires && e.expires <= now)) continue;
+      const key = memoryScopeKey(e.scope);
+      const seen = counts.get(key) ?? {scope: e.scope, count: 0};
+      seen.count++;
+      counts.set(key, seen);
+    }
+
+    return [...counts.values()];
+  }
+
+  async reads(): Promise<Record<string, {count: number; lastAt: number}>> {
+    try {
+      return JSON.parse(readFileSync(this.readsFile, 'utf8'));
+    } catch {
+      return {};
+    }
+  }
+
+  async noteReads(entryIds: readonly string[]): Promise<void> {
+    if (entryIds.length === 0) return;
+    const reads = await this.reads();
+    const now = Date.now();
+
+    for (const id of entryIds) {
+      const r = reads[id] ?? {count: 0, lastAt: 0};
+      reads[id] = {count: r.count + 1, lastAt: now};
+    }
+
+    writeFileAtomic(this.readsFile, JSON.stringify(reads));
+  }
+
   async get(entryId: string): Promise<MemoryEntry | undefined> {
     this.refresh();
 
@@ -123,6 +168,7 @@ export class JsonMemoryStore implements MemoryStore {
 
   async proposals(scopes?: MemoryScope[]): Promise<MemoryProposal[]> {
     this.refresh();
+    if (this.expire()) this.save();
     const keys = scopes && new Set(scopes.map(memoryScopeKey));
 
     return this.data.proposals.filter(
@@ -181,6 +227,54 @@ export class JsonMemoryStore implements MemoryStore {
     return readLines<MemoryRevision>(this.historyFile).filter(
       r => r.entryId === entryId,
     );
+  }
+
+  async changes(query: MemoryChangesQuery = {}): Promise<MemoryRevision[]> {
+    const keys = query.scopes && new Set(query.scopes.map(memoryScopeKey));
+    const since = query.since ?? 0;
+
+    return readLines<MemoryRevision>(this.historyFile)
+      .filter(r => r.at >= since)
+      .filter(r => {
+        const e = r.after ?? r.before;
+
+        return !keys || (e !== null && keys.has(memoryScopeKey(e.scope)));
+      })
+      .reverse()
+      .slice(0, query.limit ?? DEFAULT_LIMIT);
+  }
+
+  async undo(
+    entryId: string,
+    version: number,
+    actor: MemoryActor,
+  ): Promise<MemoryEntry | null> {
+    this.refresh();
+    const revision = (await this.history(entryId)).find(
+      r => r.version === version,
+    );
+
+    if (!revision) throw new Error('That change is not in the history.');
+
+    // Undoing an add removes the entry; undoing a change or removal puts back the version before it.
+    if (!revision.before) {
+      const current = this.data.entries.find(e => e.id === entryId);
+      if (!current) return null;
+      this.write(
+        current.scope,
+        {kind: 'remove', entryId},
+        current.source,
+        current.origin,
+        actor,
+        'Undone.',
+      );
+
+      this.save();
+
+      return null;
+    }
+
+    return this.revert(entryId, revision.before.version, actor);
   }
 
   async revert(
@@ -339,9 +433,37 @@ export class JsonMemoryStore implements MemoryStore {
     } catch {
       this.data = empty();
     }
+
+    if (this.data.version < VERSION) {
+      const now = Date.now();
+
+      for (const p of this.data.proposals)
+        if (p.status === 'pending' && p.origin !== 'user') {
+          p.status = 'expired';
+          p.decidedAt = now;
+        }
+
+      this.data.version = VERSION;
+      this.save();
+    }
+  }
+
+  /** Drops pending proposals nobody answered within `PROPOSAL_TTL_MS`; true when any went. */
+  private expire(now = Date.now()): boolean {
+    let changed = false;
+
+    for (const p of this.data.proposals)
+      if (p.status === 'pending' && now - p.createdAt > PROPOSAL_TTL_MS) {
+        p.status = 'expired';
+        p.decidedAt = now;
+        changed = true;
+      }
+
+    return changed;
   }
 
   private save(): void {
+    this.expire();
     const pending = this.data.proposals.filter(p => p.status === 'pending');
     const decided = this.data.proposals
       .filter(p => p.status !== 'pending')

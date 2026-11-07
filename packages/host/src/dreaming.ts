@@ -35,10 +35,16 @@ interface DreamState {
 export interface DreamerDeps {
   env: Pick<HostEnv, 'dataDir'>;
   memory: MemoryStore;
-  /** Every scope worth tidying: the user's and each project's. */
-  scopes(): MemoryScope[];
+  /** Every scope worth tidying: the user's, each project's and each outside system's. */
+  scopes(): MemoryScope[] | Promise<MemoryScope[]>;
   /** The model to dream on, or undefined when none can be called yet. */
   model(): MemoryModel | undefined;
+  /** A thread's transcript, for checking entries against where they came from; undefined when it's gone. */
+  transcript?(threadId: string): Promise<string | undefined>;
+  /** A file's current text, for checking code facts; undefined when it can't be found. */
+  readSource?(scope: MemoryScope, from: string): Promise<string | undefined>;
+  /** Threads worked in since the last run in a scope's projects, newest first. */
+  recentThreads?(scope: MemoryScope, since: number): Promise<string[]>;
 }
 
 /**
@@ -89,7 +95,7 @@ export class Dreamer {
     await this.runOnce(now);
   }
 
-  /** Dreams over every scope now, unless another copy holds the lease. Returns how many changes it proposed. */
+  /** Dreams over every scope now, unless another copy holds the lease. Returns how many changes it made or proposed. */
   async runOnce(now = Date.now()): Promise<number> {
     if (this.running) return 0;
     const state = this.read();
@@ -112,6 +118,8 @@ export class Dreamer {
     );
 
     let proposed = 0;
+    let applied = 0;
+    let checked = 0;
     const runId = new Date(now).toISOString().slice(0, 10);
     const seen = new Set<string>();
     let inputTokens = 0;
@@ -119,7 +127,9 @@ export class Dreamer {
     let calls = 0;
 
     try {
-      for (const scope of this.deps.scopes()) {
+      const since = state.lastRun ?? now - EVERY_MS;
+
+      for (const scope of await this.deps.scopes()) {
         const key = memoryScopeKey(scope);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -130,9 +140,16 @@ export class Dreamer {
             scope,
             model,
             runId,
+            ...(this.deps.transcript && {transcript: this.deps.transcript}),
+            ...(this.deps.readSource && {readSource: this.deps.readSource}),
+            ...(this.deps.recentThreads && {
+              recentThreads: () => this.deps.recentThreads!(scope, since),
+            }),
           });
 
           proposed += result.proposed;
+          applied += result.applied;
+          checked += result.checked;
           if (result.usage.inputTokens || result.usage.outputTokens) calls++;
           inputTokens += result.usage.inputTokens;
           outputTokens += result.usage.outputTokens;
@@ -183,9 +200,11 @@ export class Dreamer {
       );
     }
 
-    if (proposed)
-      console.info(`[memory] dreaming proposed ${proposed} changes`);
+    if (proposed || applied || checked)
+      console.info(
+        `[memory] dreaming checked ${checked} entries, made ${applied} changes, proposed ${proposed}`,
+      );
 
-    return proposed;
+    return proposed + applied;
   }
 }

@@ -1,10 +1,13 @@
 import {checkRules} from '@rokura/core';
-import type {
-  MemoryChange,
-  MemoryDetail,
-  MemoryEntry,
-  MemoryScope,
-  PermissionRule,
+import {
+  GOAL_DAYS,
+  isOutsideSource,
+  type MemoryChange,
+  type MemoryDetail,
+  type MemoryEntry,
+  type MemoryEvidence,
+  type MemoryScope,
+  type PermissionRule,
 } from '@rokura/protocol';
 
 import type {ProjectMemoryScopes} from '../long-term-memory';
@@ -18,8 +21,21 @@ import type {GuardContext} from './types';
  *   - it never touches a pinned entry, or one that already has a change waiting;
  *   - it never saves to the user's own memory without the user, except when the agent writes it in a thread the user
  *     watches and the user chose to let the agent save without asking;
- *   - it never saves without the user unless the classifier labelled it, and a saved rule or that choice allows it.
+ *   - it never saves without the user unless the classifier labelled it. A project's memory saves directly (every
+ *     change can be undone from its history) unless the user asked to see changes first and no rule allows it.
  */
+
+/** How each source knows what it suggests, recorded on the entry so dreaming can check it later. */
+const EVIDENCE: Record<
+  GuardContext['candidate']['source'],
+  MemoryEvidence['kind']
+> = {
+  agent: 'other',
+  observer: 'transcript',
+  'idle-review': 'transcript',
+  redirection: 'user-said',
+  'fail-pass': 'command-passed',
+};
 
 export type Plan =
   | {kind: 'drop'; why: string}
@@ -91,16 +107,49 @@ export function plan({
   );
 
   // The classifier's view of who it's about wins over the source's guess.
-  const about =
-    label?.about === 'user' || label?.about === 'project'
+  const labelled =
+    label?.about === 'user' ||
+    label?.about === 'project' ||
+    (label?.about === 'system' && label.system)
       ? label.about
-      : candidate.scope;
+      : undefined;
 
-  let scope: MemoryScope = about === 'user' ? {kind: 'user'} : scopes.project;
-  const moved = about !== candidate.scope;
+  const about = labelled ?? candidate.scope;
+  const system =
+    about === 'system'
+      ? labelled === 'system'
+        ? label!.system
+        : candidate.system
+      : undefined;
 
+  if (about === 'system' && !system)
+    return {
+      kind: 'drop',
+      why: 'About an outside system, but which one is unclear.',
+    };
+
+  let scope: MemoryScope =
+    about === 'user'
+      ? {kind: 'user'}
+      : about === 'system'
+        ? {kind: 'system', name: system!}
+        : scopes.project;
+
+  const moved =
+    about !== candidate.scope ||
+    (about === 'system' && !!candidate.system && candidate.system !== system);
+
+  // Text from an MCP server or a web page could be anyone's.
+  const outside = isOutsideSource(candidate.from);
+
+  // A task detail is worth keeping while the work lasts: as a goal, which expires on its own.
+  const goal = label?.kind === 'task-detail';
   const extra = {
     ...(candidate.topic && {topic: candidate.topic}),
+    ...(goal && {
+      kind: 'goal' as const,
+      expires: Date.now() + GOAL_DAYS * 24 * 60 * 60_000,
+    }),
   };
 
   let change: MemoryChange;
@@ -127,6 +176,14 @@ export function plan({
       fields: {
         text,
         confidence: candidate.confidence,
+        evidence: {
+          kind: candidate.from?.startsWith('file:')
+            ? 'file-read'
+            : EVIDENCE[candidate.source],
+          note: candidate.reason.slice(0, 200),
+          ...(candidate.from && {from: candidate.from.slice(0, 300)}),
+          ...(candidate.turn && {turn: candidate.turn}),
+        },
         ...extra,
         ...(candidate.details?.length && {details: [...candidate.details]}),
       },
@@ -139,26 +196,34 @@ export function plan({
         domain: 'memory',
         scope,
         change,
-        origin: 'agent',
+        origin: outside ? 'tool' : 'agent',
         reason: candidate.reason,
       },
     }) === 'allow';
 
   const byAgent = candidate.source === 'agent' && agentSavesFreely === true;
-  // Moving a fact to another memory than the source chose is a judgement the user should see.
+  // Moving a fact to another memory than the source chose is a judgement the user should see. Text from outside
+  // never reaches the user's own memory without them.
+  const projectSaves =
+    scope.kind !== 'user' && (agentSavesFreely === true || ruleAllows);
+
   const autoSave =
     label !== undefined &&
-    !moved &&
-    (byAgent || (ruleAllows && scope.kind !== 'user'));
+    (projectSaves ||
+      (byAgent && !moved && !(outside && scope.kind === 'user')));
 
   const why = autoSave
-    ? byAgent
-      ? 'The user lets the agent save memory without asking.'
-      : 'A saved rule allows it.'
+    ? projectSaves
+      ? ruleAllows
+        ? 'A saved rule allows it.'
+        : scope.kind === 'system'
+          ? `Saved to ${scope.name}'s shared memory; it can be undone.`
+          : "Saved to the project's memory; it can be undone."
+      : 'The user lets the agent save memory without asking.'
     : !label
       ? 'Not labelled by the classifier; needs the user.'
       : moved
-        ? `Belongs in ${about === 'user' ? "the user's own" : "the project's"} memory; needs the user.`
+        ? `Belongs in ${about === 'user' ? "the user's own" : about === 'system' ? `${system}'s shared` : "the project's"} memory; needs the user.`
         : scope.kind === 'user'
           ? "The user's own memory always needs the user."
           : near

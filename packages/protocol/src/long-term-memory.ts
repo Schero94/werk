@@ -24,14 +24,22 @@ export const memoryDetailsText = (
   details: readonly MemoryDetail[] | undefined,
 ) => (details ?? []).map(d => `${d.key}: ${d.value}`).join('\n');
 
+/** A system's name as a scope: lowercase words joined by -, e.g. "hex", "n8n-cloud", "linear". */
+export const SYSTEM_NAME = /^[a-z0-9][a-z0-9-]*$/;
+
 /**
  * Whose memory: the user's own, for every project; a repository's, keyed on its canonical remote so clones,
- * worktrees and machines share it; or a project's, for folders without a remote.
+ * worktrees and machines share it; a project's, for folders without a remote; or an outside system's (a data
+ * tool, a service, a product the user works with), shared by every project that touches it.
  */
 export const MemoryScope = z.discriminatedUnion('kind', [
   z.object({kind: z.literal('user')}),
   z.object({kind: z.literal('repo'), remote: z.string().min(1).max(500)}),
   z.object({kind: z.literal('project'), projectId: z.string().min(1).max(100)}),
+  z.object({
+    kind: z.literal('system'),
+    name: z.string().min(1).max(60).regex(SYSTEM_NAME),
+  }),
 ]);
 export type MemoryScope = z.infer<typeof MemoryScope>;
 
@@ -39,8 +47,20 @@ export type MemoryScope = z.infer<typeof MemoryScope>;
 export function memoryScopeKey(scope: MemoryScope): string {
   if (scope.kind === 'user') return 'user';
   if (scope.kind === 'repo') return `repo:${scope.remote}`;
+  if (scope.kind === 'system') return `system:${scope.name}`;
 
   return `project:${scope.projectId}`;
+}
+
+/** A system name from free text ("Hex", "n8n Cloud"), or undefined when nothing usable is left. */
+export function systemName(raw: string | undefined): string | undefined {
+  const name = raw
+    ?.toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+
+  return name && SYSTEM_NAME.test(name) ? name : undefined;
 }
 
 /** Who said it: the user, the agent concluding it, or text from a tool result (which could be anyone's). */
@@ -53,6 +73,68 @@ export type MemoryConfidence = z.infer<typeof MemoryConfidence>;
 
 export const MemoryStatus = z.enum(['active', 'stale']);
 export type MemoryStatus = z.infer<typeof MemoryStatus>;
+
+/** `fact`: something true until it isn't. `goal`: a current goal or plan, short-lived, shown at the top while it lasts. */
+export const MemoryKindField = z.enum(['fact', 'goal']);
+export type MemoryKindField = z.infer<typeof MemoryKindField>;
+
+/** How an entry is known, so a later reader (or dreaming) can tell a checked fact from a guess. */
+export const MemoryEvidenceKind = z.enum([
+  'user-said',
+  'command-passed',
+  'file-read',
+  'transcript',
+  'other',
+]);
+export type MemoryEvidenceKind = z.infer<typeof MemoryEvidenceKind>;
+
+export const MemoryEvidence = z.object({
+  kind: MemoryEvidenceKind,
+  /** What showed it, in a few words, e.g. "pnpm test passed after adding --run". */
+  note: z.string().trim().max(200).optional(),
+  /** The turn of the source thread it came from, 1-based, to find it in the transcript. */
+  turn: z.number().int().positive().optional(),
+  /**
+   * Where it was read, so it can be read again: `file:<path>`, `command:<cmd>`, `mcp:<server>[/<tool>]`,
+   * `web:<url>` or `user`.
+   */
+  from: z.string().trim().max(300).optional(),
+});
+export type MemoryEvidence = z.infer<typeof MemoryEvidence>;
+
+export type MemorySourceKind =
+  | 'user'
+  | 'file'
+  | 'command'
+  | 'mcp'
+  | 'web'
+  | 'other';
+
+/** What kind of place `evidence.from` names. */
+export function memorySourceKind(from: string | undefined): MemorySourceKind {
+  const k = from?.split(':')[0];
+
+  return k === 'user' ||
+    k === 'file' ||
+    k === 'command' ||
+    k === 'mcp' ||
+    k === 'web'
+    ? k
+    : 'other';
+}
+
+/**
+ * Text from an MCP server or a web page is anyone's: it gets `origin: 'tool'`, is checked again sooner, and never
+ * reaches the user's own memory without them.
+ */
+export const isOutsideSource = (from: string | undefined) => {
+  const k = memorySourceKind(from);
+
+  return k === 'mcp' || k === 'web';
+};
+
+/** How long a goal lasts unless it says otherwise. */
+export const GOAL_DAYS = 7;
 
 /** What an entry says, as written or edited. */
 export const MemoryFields = z.object({
@@ -74,6 +156,14 @@ export const MemoryFields = z.object({
   expires: z.number().int().positive().optional(),
   /** Ids of related entries. */
   links: z.array(z.string().max(100)).max(20).optional(),
+  /** `fact` when absent. */
+  kind: MemoryKindField.optional(),
+  /** How it's known. */
+  evidence: MemoryEvidence.optional(),
+  /** When dreaming last checked it against its source thread, in ms since the epoch. */
+  checkedAt: z.number().int().positive().optional(),
+  /** Promoted to the top of the memory every session starts with; dreaming keeps that set small. */
+  core: z.boolean().optional(),
 });
 export type MemoryFields = z.infer<typeof MemoryFields>;
 
@@ -117,7 +207,10 @@ export const MemoryChange = z.discriminatedUnion('kind', [
 ]);
 export type MemoryChange = z.infer<typeof MemoryChange>;
 
-/** A change waiting for the user's approval. Nothing reaches memory without one, except by an explicit rule. */
+/**
+ * A change waiting for the user's approval. Most changes are made directly and can be undone; only the user's own
+ * memory, and what the user asked to see first, waits here.
+ */
 export const MemoryProposalInput = z.object({
   scope: MemoryScope,
   change: MemoryChange,
@@ -131,7 +224,8 @@ export type MemoryProposalInput = z.infer<typeof MemoryProposalInput>;
 export interface MemoryProposal extends MemoryProposalInput {
   id: string;
   createdAt: number;
-  status: 'pending' | 'approved' | 'rejected';
+  /** `expired`: nobody answered in time, so it was dropped. */
+  status: 'pending' | 'approved' | 'rejected' | 'expired';
   decidedAt?: number;
 }
 
@@ -181,6 +275,12 @@ export interface MemoryStore {
     actor: MemoryActor,
     reason?: string,
   ): Promise<MemoryEntry | null>;
+  /** Every scope that has active entries, with how many. */
+  scopes(): Promise<{scope: MemoryScope; count: number}[]>;
+  /** Notes that entries were read (searched or shown in full), so what gets used is checked and kept up front. */
+  noteReads(entryIds: readonly string[]): Promise<void>;
+  /** How often each entry was read, and when last. */
+  reads(): Promise<Record<string, {count: number; lastAt: number}>>;
   /** Calls `listener` after every change to entries or proposals; returns a function that stops it. */
   watch(listener: () => void): () => void;
   /** Every change to an entry, oldest first. */
@@ -191,4 +291,24 @@ export interface MemoryStore {
     version: number,
     actor: MemoryActor,
   ): Promise<MemoryEntry | null>;
+  /** Recent changes to any entry, newest first, for a "what changed" feed with undo. */
+  changes(query?: MemoryChangesQuery): Promise<MemoryRevision[]>;
+  /** Undoes one change: removes what it added, or puts back what it changed or removed. */
+  undo(
+    entryId: string,
+    version: number,
+    actor: MemoryActor,
+  ): Promise<MemoryEntry | null>;
 }
+
+export const MemoryChangesQuery = z.object({
+  /** Only changes at or after this time, in ms since the epoch. */
+  since: z.number().int().nonnegative().optional(),
+  /** Only these scopes; every scope when absent. */
+  scopes: z.array(MemoryScope).max(50).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+});
+export type MemoryChangesQuery = z.infer<typeof MemoryChangesQuery>;
+
+/** A pending proposal older than this is dropped, so a queue nobody reads never blocks anything. */
+export const PROPOSAL_TTL_MS = 7 * 24 * 60 * 60_000;

@@ -119,6 +119,7 @@ export {
   type DurableCandidate,
   MEMORY_CONTEXT_CHARS,
   type MemorySection,
+  memoryIndexLine,
   memoryLine,
   parseDurable,
   renderMemory,
@@ -128,7 +129,12 @@ export {
   type DreamInput,
   type DreamResult,
   dream,
+  aroundTurn,
+  checkPriority,
+  MAX_CORE,
   parseDream,
+  recheckAfter,
+  sourceThread,
 } from './intelligence/memory/dreaming.ts';
 export {
   alignLabels,

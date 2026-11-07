@@ -60,12 +60,69 @@ test('rendering groups by topic and says what did not fit', () => {
     100,
   );
 
-  assert.match(
-    text,
-    /## acme\/api\n### tooling\n- Uses pnpm \[id: a; source: thread:t1; added: 2026-10-01\]/,
-  );
+  assert.match(text, /## acme\/api\n### tooling\n- Uses pnpm \[id: a\]/);
 
   assert.match(text, /1 more entry/);
+});
+
+test('rendering puts current goals first, core entries in full, and the rest as an index', () => {
+  const now = Date.parse('2026-11-07');
+  const text = renderMemory(
+    [
+      {
+        title: 'acme/api',
+        entries: [
+          {
+            ...entry('g', 'Migrating auth to OAuth', 'auth'),
+            kind: 'goal',
+            expires: now + 1000,
+          },
+          {
+            ...entry('old', 'Finished goal', 'auth'),
+            kind: 'goal',
+            expires: now - 1000,
+          },
+          {...entry('c', 'Uses pnpm', 'tooling'), core: true},
+          entry('i', 'Tests live in test/', 'testing'),
+        ],
+      },
+    ],
+    4000,
+    now,
+  );
+
+  assert.match(
+    text,
+    /^## Current goals\n- Migrating auth to OAuth \[id: g\]\n## acme\/api\n- Uses pnpm \[id: c; source:/,
+  );
+  assert.match(text, /### testing\n- Tests live in test\/ \[id: i\]/);
+  assert.doesNotMatch(text, /Finished goal/);
+});
+
+test('dreaming only accepts checks for entries whose source it was shown, and sets the core set', () => {
+  const entries = [entry('a', 'Uses pnpm'), entry('b', 'Runs on Node 22')];
+  const out = parseDream(
+    'CONFIRM a | pnpm install ran in turn 2\nWRONG b | never said\nCORE a',
+    entries,
+    {kind: 'project', projectId: 'p'},
+    'dream:x',
+    {checking: new Set(['a']), now: 5},
+  );
+
+  assert.deepEqual(
+    out.map(p => p.change),
+    [
+      {
+        kind: 'update',
+        entryId: 'a',
+        fields: {
+          checkedAt: 5,
+          evidence: {kind: 'transcript', note: 'pnpm install ran in turn 2'},
+        },
+      },
+      {kind: 'update', entryId: 'a', fields: {core: true}},
+    ],
+  );
 });
 
 test('dreaming lines become proposals, dropping unknown ids and double claims', () => {

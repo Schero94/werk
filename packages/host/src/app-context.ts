@@ -15,7 +15,11 @@ import {
   McpService,
   mcpAppTool,
 } from '@rokura/mcp';
-import type {McpRequest, MemoryStore} from '@rokura/protocol';
+import {
+  type McpRequest,
+  memoryScopeKey,
+  type MemoryStore,
+} from '@rokura/protocol';
 import type {
   ModelPricing,
   SessionInfo,
@@ -34,7 +38,9 @@ import {
   memoryOn,
   projectMemoryScopes,
 } from './long-term-memory';
+import {readMemorySource} from './memory-source';
 import {MemoryWatch} from './memory-watch';
+import {eventsTranscript} from './memory-watch/transcript';
 import {MessageQueue, type OutgoingMessage} from './message-queue';
 import {previewTools} from './preview';
 import {
@@ -130,7 +136,7 @@ export class AppContext {
     this.dreamer = new Dreamer({
       env,
       memory: this.memory,
-      scopes: () => [
+      scopes: async () => [
         {kind: 'user'},
         ...store.projects.flatMap(p => {
           if (!memoryOn(store, p.id)) return [];
@@ -138,7 +144,25 @@ export class AppContext {
 
           return [s.project, ...s.alsoRead];
         }),
+        ...(await this.memory.scopes())
+          .map(s => s.scope)
+          .filter(s => s.kind === 'system'),
       ],
+      readSource: async (scope, from) => readMemorySource(store, scope, from),
+      recentThreads: async (scope, since) =>
+        store.threads
+          .filter(t => t.updatedAt >= since && !t.archivedAt)
+          .filter(t => {
+            if (scope.kind === 'user') return true;
+            if (scope.kind === 'system') return false;
+            const s = projectMemoryScopes(store, t.projectId);
+
+            return [s.project, ...s.alsoRead].some(
+              x => memoryScopeKey(x) === memoryScopeKey(scope),
+            );
+          })
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .map(t => t.id),
       model: () => {
         for (const p of store.projects) {
           try {
@@ -150,6 +174,13 @@ export class AppContext {
         }
 
         return undefined;
+      },
+      transcript: async threadId => {
+        try {
+          return eventsTranscript(store.loadThread(threadId).events);
+        } catch {
+          return undefined;
+        }
       },
     });
 

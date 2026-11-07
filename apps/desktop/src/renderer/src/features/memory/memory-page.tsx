@@ -930,7 +930,7 @@ function PendingView({
     data.threadProject ?? data.projects.find(p => !p.memoryOff);
 
   const placeOf = (scope: MemoryScope) =>
-    placesOf(data.projects).find(
+    data.places.find(
       p =>
         p.scope.kind === scope.kind &&
         JSON.stringify(p.scope) === JSON.stringify(scope),

@@ -6,6 +6,7 @@ import type {Handlers} from '../dispatcher';
 type MemoryHandlers = Pick<
   Handlers,
   | 'memoryFind'
+  | 'memoryScopes'
   | 'memoryProposals'
   | 'memoryApprove'
   | 'memoryReject'
@@ -22,6 +23,7 @@ export function memoryHandlers(ctx: AppContext): MemoryHandlers {
 
   return {
     memoryFind: query => memory.find(query),
+    memoryScopes: () => memory.scopes(),
     memoryProposals: scopes => memory.proposals(scopes),
     memoryApprove: async (id, revised) => {
       const entry = await memory.approve(id, 'user', revised);

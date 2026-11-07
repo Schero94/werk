@@ -71,6 +71,7 @@ export const invokeChannels = {
   skills: 'skills:list',
   openSkill: 'skills:open',
   memoryFind: 'memory:find',
+  memoryScopes: 'memory:scopes',
   memoryProposals: 'memory:proposals',
   memoryApprove: 'memory:approve',
   memoryReject: 'memory:reject',

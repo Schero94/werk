@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync} from 'node:fs';
+import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -147,6 +147,46 @@ test('secrets are refused, in proposals and direct writes', async () => {
   );
 
   assert.equal((await store.proposals()).length, 0);
+});
+
+test('undo removes what a change added and puts back what it changed', async () => {
+  const {store} = fresh();
+  const e = await store.apply(repo, add('Uses npm'), 'dream:d1');
+  await store.apply(
+    repo,
+    {kind: 'update', entryId: e!.id, fields: {text: 'Uses pnpm'}},
+    'dream:d1',
+  );
+
+  assert.equal((await store.undo(e!.id, 2, 'user'))?.text, 'Uses npm');
+  assert.equal(await store.undo(e!.id, 1, 'user'), null);
+  assert.deepEqual(await store.find({scopes: [repo]}), []);
+
+  const feed = await store.changes({scopes: [repo]});
+  assert.equal(feed.length, 4);
+  assert.equal(feed[0]!.after, null);
+});
+
+test('unanswered proposals expire after a week, and old agent ones on upgrade', async () => {
+  const {dir, store} = fresh();
+  const p = await store.propose({
+    scope: repo,
+    change: add('Old suggestion'),
+    source: 'thread:t1',
+    origin: 'agent',
+  });
+
+  const file = path.join(dir, 'memory', 'memory.json');
+  const data = JSON.parse(readFileSync(file, 'utf8'));
+  data.proposals[0].createdAt = Date.now() - 8 * 24 * 60 * 60_000;
+  writeFileSync(file, JSON.stringify(data));
+  assert.deepEqual(await new JsonMemoryStore(testEnv(dir)).proposals(), []);
+
+  data.version = 1;
+  data.proposals[0].createdAt = Date.now();
+  writeFileSync(file, JSON.stringify(data));
+  assert.deepEqual(await new JsonMemoryStore(testEnv(dir)).proposals(), []);
+  void p;
 });
 
 test('another copy of the app sees the same memory', async () => {

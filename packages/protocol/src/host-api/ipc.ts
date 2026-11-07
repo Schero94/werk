@@ -276,6 +276,8 @@ export const invokes = {
   openSkill: returns()(z.tuple([SkillOpen])),
   /** Long-term memory entries matching a query. */
   memoryFind: returns<MemoryEntry[]>()(z.tuple([MemoryQuery])),
+  /** Every scope with active entries, and how many: how the Memory view finds outside systems' shared memory. */
+  memoryScopes: returns<{scope: MemoryScope; count: number}[]>()(z.tuple([])),
   /** Changes waiting for approval, oldest first; for some scopes only when given. */
   memoryProposals: returns<MemoryProposal[]>()(
     z.tuple([z.array(MemoryScope).max(10).optional()]),
