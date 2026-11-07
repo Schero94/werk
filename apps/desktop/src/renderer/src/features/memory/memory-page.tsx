@@ -969,7 +969,7 @@ function PendingView({
         {cleanupProject && (
           <SettingsRow
             title="Tidy up"
-            description={`Check what's saved for ${cleanupProject.name} and your own memory against today's rules. Duplicates, one-off details and facts about other work show up here to dismiss or keep.`}
+            description={`Check what's saved for ${cleanupProject.name}, your own memory and shared memories against today's rules. Duplicates, one-off details and facts about other work show up here to dismiss or keep.`}
           >
             <Button
               type="button"
@@ -1305,10 +1305,22 @@ function ThreadView({
   const keep = async (key: string, text: string, place: MemoryPlace) => {
     const ok = await run(
       () =>
-        host.memoryApply(place.scope, {
-          kind: 'add',
-          fields: {text: text.slice(0, 500), confidence: 'observed'},
-        }),
+        host.memoryApply(
+          place.scope,
+          {
+            kind: 'add',
+            fields: {
+              text: text.slice(0, 500),
+              confidence: 'observed',
+              // Where it came from, so dreaming can check it against the thread later.
+              evidence: {
+                kind: 'transcript',
+                note: 'Kept from the thread notes',
+              },
+            },
+          },
+          `thread:${threadId}`,
+        ),
       place.scope.kind === 'user' ? 'Kept for you' : `Kept for ${place.name}`,
     );
 
@@ -1316,6 +1328,16 @@ function ThreadView({
   };
 
   const you = data.places[0]!;
+  // Outside systems a note names, e.g. "Hex input cells…": it can go to that system's shared memory.
+  const systems = data.places.filter(p => p.scope.kind === 'system');
+  const named = (text: string) =>
+    systems.filter(
+      p =>
+        p.scope.kind === 'system' &&
+        new RegExp(`\\b${p.scope.name.replace(/-/g, '[- ]?')}\\b`, 'i').test(
+          text,
+        ),
+    );
 
   return (
     <>
@@ -1334,53 +1356,72 @@ function ThreadView({
           />
         </SettingsCard>
       ) : (
-        <SettingsCard>
-          {lines.map(l => {
-            const keptIn = kept.get(l.key);
+        <SettingsGroup>
+          <SettingsGroupHead>
+            <SettingsGroupTitle>
+              Notes <SettingsCount>{lines.length}</SettingsCount>
+            </SettingsGroupTitle>
+          </SettingsGroupHead>
+          <SettingsCard>
+            {lines.map(l => {
+              const keptIn = kept.get(l.key);
 
-            return (
-              <div
-                key={l.key}
-                className={cn(
-                  'group/note flex items-start gap-3 border-b border-hairline-soft py-3 last:border-b-0',
-                  l.sub && 'pl-6',
-                )}
-              >
-                <p className="min-w-0 flex-1 type-small text-pretty text-body">
-                  {l.text}
-                </p>
-                {keptIn ? (
-                  <button
-                    type="button"
-                    className="flex shrink-0 cursor-pointer items-center gap-1 type-caption text-muted-ink hover:text-ink"
-                    onClick={() => onView(placeView(keptIn))}
-                  >
-                    <CheckIcon size={12} /> Kept
-                  </button>
-                ) : (
-                  <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/note:opacity-100 group-hover/note:opacity-100">
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      onClick={() => void keep(l.key, l.text, you)}
+              return (
+                <div
+                  key={l.key}
+                  className={cn(
+                    'group/entry relative flex items-start gap-4 border-b border-hairline-soft py-4 last:border-b-0',
+                    l.sub && 'pl-6',
+                  )}
+                >
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <ClampedText text={l.text} muted={l.sub} />
+                  </div>
+                  {keptIn ? (
+                    <button
+                      type="button"
+                      className="flex shrink-0 cursor-pointer items-center gap-1 pt-0.5 type-caption whitespace-nowrap text-muted-ink hover:text-ink"
+                      onClick={() => onView(placeView(keptIn))}
                     >
-                      Keep for me
-                    </Button>
-                    {projectPlace && (
+                      <CheckIcon size={12} /> Kept
+                    </button>
+                  ) : (
+                    // Quiet until the row is hovered or focused, over its right edge, like the inbox rows.
+                    <div className="absolute top-3 -right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">
                       <Button
                         size="xs"
                         variant="outline"
-                        onClick={() => void keep(l.key, l.text, projectPlace)}
+                        onClick={() => void keep(l.key, l.text, you)}
                       >
-                        Keep for project
+                        Keep for me
                       </Button>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </SettingsCard>
+                      {projectPlace && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => void keep(l.key, l.text, projectPlace)}
+                        >
+                          Keep for {projectPlace.name}
+                        </Button>
+                      )}
+                      {named(l.text).map(p => (
+                        <Button
+                          key={p.key}
+                          size="xs"
+                          variant="outline"
+                          onClick={() => void keep(l.key, l.text, p)}
+                        >
+                          Keep for{' '}
+                          {p.scope.kind === 'system' ? p.scope.name : p.name}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </SettingsCard>
+        </SettingsGroup>
       )}
     </>
   );
