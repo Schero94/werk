@@ -10,7 +10,7 @@ import {
   SparklesIcon,
   XIcon,
 } from 'lucide-react';
-import {type FormEvent, useEffect, useState} from 'react';
+import {type FormEvent, useEffect, useRef, useState} from 'react';
 
 import {
   TAB_ACTION as ACTION,
@@ -49,7 +49,19 @@ export function ChangesBar({
   onAskAgent: (message: {text: string; intent: MessageIntent}) => void;
 }) {
   const [message, setMessage] = useState<string | null>(null);
-  const flow = useCommitFlow(git, onAskAgent, () => setMessage(null));
+  // Set once the agent's been asked to commit, until the run doing it ends; the bar then only shows that it's committing.
+  const [agentCommitting, setAgentCommitting] = useState(false);
+  const sawRun = useRef(false);
+  const flow = useCommitFlow(
+    git,
+    request => {
+      sawRun.current = false;
+      setAgentCommitting(true);
+      onAskAgent(request);
+    },
+    () => setMessage(null),
+  );
+
   const {state, busy} = git;
   // A commit asked for while the agent works waits for its run to finish, since its files may still change.
   const [queued, setQueued] = useState<Queued | null>(null);
@@ -65,10 +77,46 @@ export function ChangesBar({
     // `flow` is rebuilt every render, but clearing `queued` above means the commit still runs once.
   }, [running, queued, uncommitted, flow]);
 
+  useEffect(() => {
+    if (!agentCommitting) return;
+    // The run may start a moment after the request is sent, so wait to see it before taking its end as done.
+    if (running) sawRun.current = true;
+    else if (sawRun.current || uncommitted === 0) setAgentCommitting(false);
+  }, [agentCommitting, running, uncommitted]);
+
   const canPush = state !== null && state.unpushed > 0 && state.canPush;
   if (changes.length === 0 && !canPush) return null;
   const {additions, deletions} = totalStats(changes, diffs);
   const canCommit = state !== null && state.uncommitted > 0 && !queued;
+  const files = `${uncommitted} ${uncommitted === 1 ? 'file' : 'files'}`;
+
+  // While a commit is under way, the bar only says so: its counts and actions would be stale or unusable.
+  const committing =
+    busy === 'commit' ||
+    busy === 'agent' ||
+    (agentCommitting && uncommitted > 0);
+
+  if (committing) {
+    const text = message?.trim();
+
+    return (
+      <ComposerTab>
+        <div className="flex min-h-8 items-center gap-1.5 py-1 pr-2 pl-4 text-muted-ink">
+          <LoaderIcon size={12} className="shrink-0 animate-spin" />
+          <span className="min-w-0 flex-1 truncate" title={text}>
+            {busy === 'commit' ? (
+              <>
+                Committing {files}
+                {text && <span className="text-ink"> “{text}”</span>}
+              </>
+            ) : (
+              `Agent is committing ${files}…`
+            )}
+          </span>
+        </div>
+      </ComposerTab>
+    );
+  }
 
   const queue = (q: Queued) => {
     setQueued(q);
@@ -82,8 +130,6 @@ export function ChangesBar({
     if (running) queue({kind: 'commit', message: text});
     else await flow.commit(text);
   };
-
-  const files = `${uncommitted} ${uncommitted === 1 ? 'file' : 'files'}`;
 
   return (
     <ComposerTab>
@@ -220,11 +266,7 @@ export function ChangesBar({
                 running ? queue({kind: 'agent'}) : void flow.agentCommit()
               }
             >
-              {busy === 'agent' ? (
-                <LoaderIcon size={12} className="animate-spin" />
-              ) : (
-                <SparklesIcon size={12} />
-              )}
+              <SparklesIcon size={12} />
               Agent commit {files}
             </button>
             <button
@@ -235,13 +277,7 @@ export function ChangesBar({
                 'bg-ink text-surface hover:bg-ink/85 hover:text-surface',
               )}
             >
-              {busy === 'commit' ? (
-                <LoaderIcon size={12} className="animate-spin" />
-              ) : running ? (
-                <ClockIcon size={12} />
-              ) : (
-                <CheckIcon size={12} />
-              )}
+              {running ? <ClockIcon size={12} /> : <CheckIcon size={12} />}
               {running ? `Commit ${files} when done` : `Commit ${files}`}
             </button>
           </form>
