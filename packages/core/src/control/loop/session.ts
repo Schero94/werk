@@ -1191,73 +1191,86 @@ export class Session {
 
     const calls: PendingCall[] = [];
     let streamError: unknown;
+    // What the model has written so far, kept if the user stops it mid-reply.
+    let written = '';
 
-    for await (const part of result.fullStream) {
-      switch (part.type) {
-        case 'text-delta':
-          this.emit({type: 'assistant.delta', text: part.text});
-          break;
-        // The model started writing a call. Its input can take a while (a whole canvas, say), so the client learns of
-        // the call now, without input, and gets it again with its input when it runs.
-        case 'tool-input-start':
-          this.emit({
-            type: 'tool.started',
-            callId: part.id,
-            tool: names[part.toolName] ?? part.toolName,
-          });
-
-          break;
-        case PART.toolCall:
-          calls.push({
-            toolCallId: part.toolCallId,
-            toolName: names[part.toolName] ?? part.toolName,
-            ...(names[part.toolName] ? {modelToolName: part.toolName} : {}),
-            input: part.input,
-            error: part.invalid ? errorMessage(part.error) : undefined,
-          });
-
-          break;
-
-        case 'finish': {
-          const input = part.totalUsage.inputTokens ?? 0;
-          const output = part.totalUsage.outputTokens ?? 0;
-          usage.inputTokens += input;
-          usage.outputTokens += output;
-          this.lastCallAt = Date.now();
-
-          // Each call resends the whole conversation, so this call's input plus its reply is the context size.
-          if (input > 0) {
-            this.contextTokens = input + output;
+    try {
+      for await (const part of result.fullStream) {
+        switch (part.type) {
+          case 'text-delta':
+            written += part.text;
+            this.emit({type: 'assistant.delta', text: part.text});
+            break;
+          // The model started writing a call. Its input can take a while (a whole canvas, say), so the client learns of
+          // the call now, without input, and gets it again with its input when it runs.
+          case 'tool-input-start':
             this.emit({
-              type: 'context.updated',
-              contextTokens: input + output,
-              breakdown: contextBreakdown(
-                this.promptSizes ?? {system: 0, rules: 0},
-                this.messages,
-                input,
-                output,
-              ),
-              step: {
-                inputTokens: input,
-                outputTokens: output,
-                cacheReadTokens:
-                  part.totalUsage.inputTokenDetails?.cacheReadTokens ?? 0,
-                cacheWriteTokens:
-                  part.totalUsage.inputTokenDetails?.cacheWriteTokens ?? 0,
-              },
+              type: 'tool.started',
+              callId: part.id,
+              tool: names[part.toolName] ?? part.toolName,
             });
+
+            break;
+          case PART.toolCall:
+            calls.push({
+              toolCallId: part.toolCallId,
+              toolName: names[part.toolName] ?? part.toolName,
+              ...(names[part.toolName] ? {modelToolName: part.toolName} : {}),
+              input: part.input,
+              error: part.invalid ? errorMessage(part.error) : undefined,
+            });
+
+            break;
+
+          case 'finish': {
+            const input = part.totalUsage.inputTokens ?? 0;
+            const output = part.totalUsage.outputTokens ?? 0;
+            usage.inputTokens += input;
+            usage.outputTokens += output;
+            this.lastCallAt = Date.now();
+
+            // Each call resends the whole conversation, so this call's input plus its reply is the context size.
+            if (input > 0) {
+              this.contextTokens = input + output;
+              this.emit({
+                type: 'context.updated',
+                contextTokens: input + output,
+                breakdown: contextBreakdown(
+                  this.promptSizes ?? {system: 0, rules: 0},
+                  this.messages,
+                  input,
+                  output,
+                ),
+                step: {
+                  inputTokens: input,
+                  outputTokens: output,
+                  cacheReadTokens:
+                    part.totalUsage.inputTokenDetails?.cacheReadTokens ?? 0,
+                  cacheWriteTokens:
+                    part.totalUsage.inputTokenDetails?.cacheWriteTokens ?? 0,
+                },
+              });
+            }
+
+            break;
           }
 
-          break;
+          case 'error':
+            streamError ??= part.error;
+            break;
         }
-
-        case 'error':
-          streamError ??= part.error;
-          break;
       }
+    } catch (err) {
+      if (!signal.aborted) throw err;
     }
 
-    if (signal.aborted) throw new Error('aborted');
+    if (signal.aborted) {
+      // The user saw this text, so the model should too: continuing the turn then picks up mid-sentence.
+      if (written.trim())
+        this.messages.push({role: ROLE.assistant, content: written});
+      throw new Error('aborted');
+    }
+
     if (streamError) throw streamError;
 
     const responseMessages = await result.responseMessages;

@@ -76,6 +76,7 @@ export function Sidebar({
   onOpenThread,
   onOpenConflicts,
   onOpenTerminal,
+  onOpenCloudSettings,
 }: {
   workspace: Workspace;
   creatingProject: boolean;
@@ -127,6 +128,8 @@ export function Sidebar({
     projectId: string;
     worktreeId: string | null;
   }) => void;
+  /** Opens Settings → Cloud, from a project's Cloud place. */
+  onOpenCloudSettings?: () => void;
 }) {
   const [collapsed, setCollapsed] = useState(loadCollapsed);
 
@@ -426,6 +429,7 @@ export function Sidebar({
                   onOpenThread={onOpenThread}
                   onOpenConflicts={onOpenConflicts}
                   onOpenTerminal={onOpenTerminal}
+                  onOpenCloudSettings={onOpenCloudSettings}
                 />
                 {/* A guide under the project's chevron, down past its last thread, so a long project reads as one
                     section. The branch icons sit under the project's icon, so it runs to their left, and the rows

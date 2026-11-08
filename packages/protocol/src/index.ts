@@ -104,11 +104,12 @@ export const MessageIntent = z.discriminatedUnion('kind', [
   }),
   /**
    * Picking up a turn that was interrupted, e.g. because the app quit or crashed while it ran; `after: "context-full"`
-   * when it stopped because the conversation outgrew the context window, and continues from observations.
+   * when it stopped because the conversation outgrew the context window, and continues from observations; `after: "stopped"`
+   * when the user stopped it and chose to continue.
    */
   z.object({
     kind: z.literal('resume'),
-    after: z.literal('context-full').optional(),
+    after: z.enum(['context-full', 'stopped']).optional(),
   }),
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;

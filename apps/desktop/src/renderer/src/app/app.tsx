@@ -982,6 +982,7 @@ export function App() {
               creatingProject={editingProject === null}
               onNewProject={() => openProject(null)}
               onEditProject={openProject}
+              onOpenCloudSettings={() => openSettings('cloud')}
               settingsTab={showSettings && !showingMemory ? settingsTab : null}
               onSettingsTab={tab => {
                 setSettingsProvider(null);

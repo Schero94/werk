@@ -117,6 +117,7 @@ export function ProjectThreads({
   onOpenThread,
   onOpenConflicts,
   onOpenTerminal,
+  onOpenCloudSettings,
 }: {
   project: Project;
   workspace: Workspace;
@@ -132,6 +133,8 @@ export function ProjectThreads({
     projectId: string;
     worktreeId: string | null;
   }) => void;
+  /** Opens Settings → Cloud, where the cloud sandbox is set up. */
+  onOpenCloudSettings?: () => void;
 }) {
   /** Opens the conflicts page for Local (null) or a worktree, when the app offers one. */
   const openConflicts = onOpenConflicts
@@ -250,6 +253,38 @@ export function ProjectThreads({
     setNotice(null);
   };
 
+  /** Pulls Local's branch; if git fails, hands the error to the agent in a new Local thread instead of a notice. */
+  const pullLocal = async (branch: string) => {
+    setBusy(true);
+    let problem: string | null = null;
+
+    try {
+      const result = await host.pullCurrent(project.id);
+      const warnings = result.warnings ?? [];
+      if (warnings.length) problem = warnings.join('\n\n');
+      else setNotice({result, worktreeId: null, inLocal: true});
+    } catch (err) {
+      problem = cleanError(err);
+    } finally {
+      await reload();
+      setBusy(false);
+    }
+
+    if (problem === null) return;
+    setNotice(null);
+    await host.newThread(project.id);
+    await host.sendMessage({
+      text: [
+        `Pulling \`${branch}\` in Local (\`git pull --ff-only\`) failed:`,
+        '```',
+        problem,
+        '```',
+        'Work out why and get the branch up to date with its remote. If it needs a merge or rebase, or anything that could drop local or remote commits, explain the options and ask before doing it.',
+      ].join('\n'),
+      attachments: [],
+    });
+  };
+
   const localNewThread = () => void host.newThread(project.id);
   const localGroup = (
     <div key="local">
@@ -302,9 +337,7 @@ export function ProjectThreads({
             {localBranch && (
               <DropdownMenuItem
                 disabled={busy}
-                onClick={() =>
-                  void run(() => host.pullCurrent(project.id), null, true)
-                }
+                onClick={() => void pullLocal(localBranch)}
               >
                 <ArrowDownToLineIcon size={13} />
                 Pull {localBranch}
@@ -512,15 +545,55 @@ export function ProjectThreads({
       );
     });
 
-  // Cloud threads work in their own sandboxes, not in Local or a worktree, so they get a group with no place actions.
+  // Cloud is a place like Local: the same header, branch line, actions and thread list. Its threads run in their own
+  // sandboxes, on a branch cut from the default one.
   const cloudThreads = threads.filter(t => t.placement === 'cloud');
+  const cloudReady = workspace.placements.includes('cloud');
+  const cloudNewThread = () =>
+    cloudReady
+      ? void host.newThread(project.id, null, 'cloud')
+      : onOpenCloudSettings?.();
+
+  // Cloud works on a clone of the project's git repository, so a project without one has no Cloud.
   const cloudGroup =
-    cloudThreads.length > 0 || (drafting && draftingCloud) ? (
+    status?.git !== true ? null : (
       <div key="cloud">
-        <div className="flex h-7 items-center gap-1.5 pl-[11px] type-small text-muted-ink">
-          <CloudIcon size={12} />
-          Cloud
-        </div>
+        <PlaceHeader
+          kind="cloud"
+          name="Cloud"
+          tooltip={[
+            'Cloud · a sandbox machine per thread',
+            cloudReady
+              ? `Threads start from ${defaultBranch ?? 'the default branch'} on their own branch.`
+              : 'Not set up yet: add a sandbox in Settings → Cloud.',
+          ].join('\n')}
+          branch={
+            <span className={cn(BRANCH_LINE, 'text-muted-soft')}>
+              {cloudReady ? (
+                <>
+                  <GitBranchIcon size={10} className="shrink-0" />
+                  <span className="min-w-0 truncate">
+                    {defaultBranch ?? 'default branch'}
+                  </span>
+                </>
+              ) : (
+                <span className="min-w-0 truncate">Not set up</span>
+              )}
+            </span>
+          }
+          base={null}
+          merged={false}
+          onNewThread={cloudNewThread}
+          menu={
+            <DropdownMenuItem
+              disabled={!onOpenCloudSettings}
+              onClick={() => onOpenCloudSettings?.()}
+            >
+              <CloudIcon size={13} />
+              {cloudReady ? 'Cloud settings' : 'Set up cloud'}
+            </DropdownMenuItem>
+          }
+        />
         <ul>
           <ThreadList
             project={project}
@@ -534,7 +607,7 @@ export function ProjectThreads({
           />
         </ul>
       </div>
-    ) : null;
+    );
 
   const nodes = [localGroup, ...worktreeGroups, cloudGroup];
 
@@ -948,7 +1021,7 @@ function PlaceHeader({
   onNewThread,
   onConflicts,
 }: {
-  kind: 'local' | 'worktree';
+  kind: 'local' | 'worktree' | 'cloud';
   name: string;
   tooltip: string;
   /** The branch, on a line under the name: Local's picker, or a worktree's label. */
@@ -968,7 +1041,9 @@ function PlaceHeader({
   onConflicts?: () => void;
 }) {
   const [draft, setDraft] = useState(name);
-  const Icon = kind === 'local' ? LaptopIcon : GitForkIcon;
+  const Icon =
+    kind === 'local' ? LaptopIcon : kind === 'cloud' ? CloudIcon : GitForkIcon;
+
   const trouble = problem ?? (status?.missing ? 'Folder missing' : null);
   // The branch gets its own line, so neither it nor the name squeezes the other. Renaming keeps the row one line.
   const twoLines = !!branch && !renaming;
