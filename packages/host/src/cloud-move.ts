@@ -89,7 +89,7 @@ export async function sendCheckout(
     await machine.git.writeFile(`${tmp}.b64`, bundle.toString('base64'));
     await machineRun(
       machine,
-      `base64 -d ${shq(`${tmp}.b64`)} > ${shq(`${tmp}.bundle`)} && cd ${shq(remote)} && git fetch -q ${shq(`${tmp}.bundle`)} HEAD && git reset -q --hard FETCH_HEAD; rm -f ${shq(`${tmp}.b64`)} ${shq(`${tmp}.bundle`)}`,
+      `base64 -d < ${shq(`${tmp}.b64`)} > ${shq(`${tmp}.bundle`)} && cd ${shq(remote)} && git fetch -q ${shq(`${tmp}.bundle`)} HEAD && git reset -q --hard FETCH_HEAD; s=$?; rm -f ${shq(`${tmp}.b64`)} ${shq(`${tmp}.bundle`)}; exit $s`,
     );
   }
 
@@ -156,7 +156,7 @@ export async function fetchCheckout(
   const tmp = machine.git.tempPath();
   await machineRun(
     machine,
-    `cd ${shq(remote)} && git bundle create -q ${shq(`${tmp}.bundle`)} ${shq(`${since}..HEAD`)} && base64 -w0 ${shq(`${tmp}.bundle`)} > ${shq(`${tmp}.b64`)}; rm -f ${shq(`${tmp}.bundle`)}`,
+    `cd ${shq(remote)} && git bundle create -q ${shq(`${tmp}.bundle`)} ${shq(`${since}..HEAD`)} && base64 < ${shq(`${tmp}.bundle`)} | tr -d '\n' > ${shq(`${tmp}.b64`)}; s=$?; rm -f ${shq(`${tmp}.bundle`)}; exit $s`,
   );
 
   const b64 = await machine.git.readFile(`${tmp}.b64`);
@@ -167,12 +167,56 @@ export async function fetchCheckout(
     const file = join(dir, 'work.bundle');
     await writeFile(file, Buffer.from(b64.trim(), 'base64'));
     await localRepos.git(local, ['fetch', '-q', file, 'HEAD']);
+    await clearCarriedChanges(local);
     await localRepos.git(local, ['merge', '--ff-only', '-q', 'FETCH_HEAD']);
   } finally {
     await rm(dir, {recursive: true, force: true});
   }
 
   return count;
+}
+
+/**
+ * Uncommitted local changes the incoming commits also touch would stop the merge. Those that match the incoming
+ * version (typically ones sent to the cloud and committed there) are dropped; any that differ stop it with a clear
+ * message rather than being lost.
+ */
+async function clearCarriedChanges(local: string): Promise<void> {
+  const incoming = new Set(
+    (await lgit(local, ['diff', '--name-only', 'HEAD', 'FETCH_HEAD']))
+      .split('\n')
+      .filter(Boolean),
+  );
+
+  const entries = (await localRepos.git(local, ['status', '--porcelain', '-z']))
+    .split('\0')
+    .filter(Boolean)
+    .map(e => ({untracked: e.startsWith('??'), path: e.slice(3)}))
+    .filter(e => incoming.has(e.path));
+
+  const differ: string[] = [];
+
+  for (const e of entries) {
+    const mine = await lgit(local, ['hash-object', '--', e.path]).catch(
+      () => '',
+    );
+
+    const theirs = await lgit(local, [
+      'rev-parse',
+      `FETCH_HEAD:${e.path}`,
+    ]).catch(() => '');
+
+    if (!mine || mine !== theirs) differ.push(e.path);
+  }
+
+  if (differ.length)
+    throw new Error(
+      `Local edits to ${differ.slice(0, 3).join(', ')}${differ.length > 3 ? '…' : ''} differ from the cloud's. Commit or discard them, then bring the commits over again.`,
+    );
+
+  for (const e of entries)
+    if (e.untracked) await rm(join(local, e.path), {force: true});
+    else await localRepos.git(local, ['checkout', 'HEAD', '--', e.path]);
 }
 
 /** The newest commit of `ref` (local, or `origin/…`) the machine's repository has too, to bundle from. */

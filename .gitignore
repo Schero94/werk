@@ -7,6 +7,7 @@ out/
 .rokura/
 .env
 .env.local
+.env.cloud-test
 apps/server/.data/
 *.log
 .DS_Store
