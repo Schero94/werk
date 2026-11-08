@@ -1,9 +1,11 @@
 import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
-import {basename, join} from 'node:path';
+import {basename, join, posix} from 'node:path';
 
 import type {
   BranchChoice,
+  BranchStatus,
+  Placement,
   WorktreeRepo,
   WorktreeResult,
   WorktreeStatus,
@@ -14,20 +16,8 @@ import {gitRoots, moving, refreshWorktreeBranches} from '../branch-sync';
 import * as conflicts from '../conflicts';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
-import {
-  allBranches,
-  branchExists,
-  changedFiles,
-  currentBranch,
-  defaultBranch,
-  git,
-  hasUpstream,
-  listWorktrees,
-  localBranches,
-  remoteNames,
-  splitRemoteRef,
-} from '../git';
-import {sandboxMounts} from '../sources';
+import {type Git, localRepos, splitRemoteRef} from '../git';
+import {sandboxMounts, type StoredWorktree} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
 import * as wt from '../worktrees';
 
@@ -53,10 +43,31 @@ type WorktreeHandlers = Pick<
   | 'abortConflicts'
 >;
 
+/** The machine a place's checkouts are on: git there, its main checkouts, and where its worktrees go. */
+export interface PlaceMachine {
+  placement: Placement;
+  g: Git;
+  /** The repositories' main checkouts: Local's, or Cloud's on the project's machine. */
+  roots: () => Promise<string[]>;
+  dirFor: (worktreeId: string) => string;
+  /** What the main checkout is called: Local or Cloud. */
+  label: string;
+}
+
+const EMPTY: BranchStatus = {
+  dirty: 0,
+  ahead: 0,
+  behind: 0,
+  missing: false,
+  conflicts: 0,
+  unfinished: false,
+};
+
 /**
- * A project's threads work in places: Local (the project's own folders, `worktreeId` null) or one of its worktrees.
- * A thread stays in its place whatever branch the place has checked out; only removing a worktree, or the swap that
- * repairs an old layout, moves threads.
+ * A project's threads work in places: a main checkout (Local on this computer, Cloud on the project's cloud machine,
+ * `worktreeId` null) or one of its worktrees, each of which is on one of those two machines. Cloud mirrors Local: the
+ * same calls with `cloud` placement run the same git on the machine. A thread stays in its place whatever branch the
+ * place has checked out; only removing a worktree, or the swap that repairs an old layout, moves threads.
  */
 export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
   const {store} = ctx;
@@ -75,28 +86,71 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     return w;
   }
 
+  const placementOf = (w: StoredWorktree): Placement => w.placement ?? 'local';
+
   const nameOf = (w: {name?: string; repos: WorktreeRepo[]}) =>
     w.name ?? w.repos[0]?.branch ?? 'the worktree';
 
-  async function requireRoots(p: StoredProject): Promise<string[]> {
-    const roots = await gitRoots(p);
+  /** The machine for a placement in a project. Cloud's needs the project's Cloud set up. */
+  function machineFor(
+    projectId: string,
+    placement: Placement = 'local',
+  ): PlaceMachine {
+    if (placement === 'local') {
+      const p = project(projectId);
+
+      return {
+        placement,
+        g: localRepos,
+        roots: () => gitRoots(p),
+        dirFor: id => join(ctx.env.dataDir, 'worktrees', projectId, id),
+        label: 'Local',
+      };
+    }
+
+    if (!project(projectId).cloud)
+      throw new Error("This project's Cloud isn't set up yet.");
+    const c = ctx.cloud.git(projectId);
+
+    return {
+      placement,
+      g: c.g,
+      roots: async () => c.roots,
+      dirFor: id => posix.join(c.worktreesDir, id),
+      label: 'Cloud',
+    };
+  }
+
+  async function requireRoots(m: PlaceMachine): Promise<string[]> {
+    const roots = await m.roots();
     if (roots.length === 0)
       throw new Error("None of this project's folders is a git repository.");
 
     return roots;
   }
 
-  /** The project's threads working in a worktree, or in Local with null. */
-  function threadsIn(projectId: string, worktreeId: string | null) {
+  /** The project's threads working in a worktree, or in a main checkout (Local or Cloud) with null. */
+  function threadsIn(
+    projectId: string,
+    worktreeId: string | null,
+    placement: Placement = 'local',
+  ) {
     return store.threads.filter(
-      t => t.projectId === projectId && (t.worktreeId ?? null) === worktreeId,
+      t =>
+        t.projectId === projectId &&
+        (t.worktreeId ?? null) === worktreeId &&
+        (worktreeId !== null || (t.placement ?? 'local') === placement),
     );
   }
 
   /** Files change under a thread that is mid-turn, so nothing moves while one runs. */
-  function assertIdle(projectId: string, worktreeIds: (string | null)[]): void {
+  function assertIdle(
+    projectId: string,
+    worktreeIds: (string | null)[],
+    placement: Placement = 'local',
+  ): void {
     for (const id of worktreeIds) {
-      const running = threadsIn(projectId, id).find(
+      const running = threadsIn(projectId, id, placement).find(
         t => ctx.threads.status(t.id) !== 'idle',
       );
 
@@ -107,56 +161,78 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     }
   }
 
+  /** One git change at a time per machine of a project: Local's and Cloud's run independently. */
   async function exclusive<T>(
     projectId: string,
+    placement: Placement,
     fn: () => Promise<T>,
   ): Promise<T> {
-    if (moving.has(projectId))
+    const key = placement === 'local' ? projectId : `${projectId}:cloud`;
+    if (moving.has(key))
       throw new Error(
         'Another worktree operation on this project is still running.',
       );
-    moving.add(projectId);
+    moving.add(key);
 
     try {
       return await fn();
     } finally {
-      moving.delete(projectId);
+      moving.delete(key);
     }
   }
 
-  /** The git checkouts a place works in: the project's repositories, or the worktree's copies of them. */
-  async function checkoutsOf(place: {
+  /** The placement of a place: its worktree's, or the given one for a main checkout. */
+  function placeOf(place: {
     projectId: string;
     worktreeId: string | null;
-  }): Promise<string[]> {
+    placement?: Placement;
+  }): Placement {
+    return place.worktreeId
+      ? placementOf(worktree(project(place.projectId), place.worktreeId))
+      : (place.placement ?? 'local');
+  }
+
+  /** The git checkouts a place works in: the machine's main checkouts, or the worktree's copies of them. */
+  async function checkoutsOf(
+    place: {projectId: string; worktreeId: string | null},
+    m: PlaceMachine,
+  ): Promise<string[]> {
     const p = project(place.projectId);
 
     return place.worktreeId
       ? worktree(p, place.worktreeId).repos.map(r => r.path)
-      : gitRoots(p);
+      : m.roots();
   }
 
   /** Runs a change to a place's conflicts, then says where they stand and refreshes what shows git state. */
   function onConflicts(
-    place: {projectId: string; worktreeId: string | null},
-    fn: (checkouts: string[]) => Promise<void>,
+    place: {
+      projectId: string;
+      worktreeId: string | null;
+      placement?: Placement;
+    },
+    fn: (checkouts: string[], g: Git) => Promise<void>,
   ) {
-    return exclusive(place.projectId, async () => {
-      assertIdle(place.projectId, [place.worktreeId]);
-      const checkouts = await checkoutsOf(place);
+    const placement = placeOf(place);
+
+    return exclusive(place.projectId, placement, async () => {
+      assertIdle(place.projectId, [place.worktreeId], placement);
+      const m = machineFor(place.projectId, placement);
+      const checkouts = await checkoutsOf(place, m);
 
       try {
-        await fn(checkouts);
+        await fn(checkouts, m.g);
       } finally {
-        changed(threadsIn(place.projectId, place.worktreeId).map(t => t.id));
+        changed(
+          threadsIn(place.projectId, place.worktreeId, placement).map(
+            t => t.id,
+          ),
+        );
       }
 
-      return conflicts.conflictState(checkouts);
+      return conflicts.conflictState(checkouts, m.g);
     });
   }
-
-  const dirFor = (projectId: string, worktreeId: string) =>
-    join(ctx.env.dataDir, 'worktrees', projectId, worktreeId);
 
   /** Sessions rebuild so their sandbox points at the right folders; the sidebar and open thread follow. */
   function changed(threadIds: readonly string[]): void {
@@ -165,14 +241,17 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     ctx.broadcastSession();
   }
 
-  /** Local's checkouts as repos on their current branch, based on the default branch unless they are on it. */
-  async function currentRepos(roots: string[]): Promise<WorktreeRepo[]> {
+  /** A main checkout's repos on their current branch, based on the default branch unless they are on it. */
+  async function currentRepos(
+    roots: string[],
+    g: Git,
+  ): Promise<WorktreeRepo[]> {
     const repos: WorktreeRepo[] = [];
 
     for (const root of roots) {
-      const branch = await currentBranch(root);
+      const branch = await g.currentBranch(root);
       if (!branch) continue;
-      const base = await defaultBranch(root);
+      const base = await g.defaultBranch(root);
       repos.push({
         repoRoot: root,
         path: root,
@@ -234,7 +313,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     );
   }
 
-  /** Removes a worktree and its branch (if merged), then settles its threads. Callers hold the project's lock. */
+  /** Removes a worktree and its branch (if merged), then settles its threads. Callers hold the machine's lock. */
   async function closeWorktree(
     projectId: string,
     worktreeId: string,
@@ -242,14 +321,17 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
   ): Promise<{warnings: string[]; conflicts: string[]}> {
     const p = project(projectId);
     const w = worktree(p, worktreeId);
+    const m = machineFor(projectId, placementOf(w));
     assertIdle(projectId, [worktreeId]);
-    const removed = await wt.removeWorktrees(w.repos, {
-      deleteBranch: true,
-      force: input.force,
-    });
+    const removed = await wt.removeWorktrees(
+      w.repos,
+      {deleteBranch: true, force: input.force},
+      m.g,
+    );
 
     // Its folders are gone, so its tabs, and the shells working there, go too.
-    ctx.places?.closePlace({projectId, worktreeId});
+    if (m.placement === 'local')
+      ctx.places?.closePlace({projectId, worktreeId});
     const threads = threadsIn(projectId, worktreeId);
     const activeThread = store.activeThreadId;
 
@@ -264,7 +346,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       input.threads === 'archive' &&
       threads.some(t => t.id === activeThread)
     ) {
-      ctx.activate(projectId, null);
+      ctx.activate(projectId, null, null, m.placement);
     }
 
     changed(threads.map(t => t.id));
@@ -272,18 +354,19 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     return removed;
   }
 
-  /** Merges a worktree's branch into the default branch, then closes the worktree. Callers hold the project's lock. */
+  /** Merges a worktree's branch into the default branch, then closes the worktree. Callers hold the machine's lock. */
   async function land(
     projectId: string,
     worktreeId: string,
     input: {commit: boolean; switchMain: boolean},
   ): Promise<WorktreeResult> {
     const w = worktree(project(projectId), worktreeId);
-    assertIdle(projectId, [null, worktreeId]);
+    const m = machineFor(projectId, placementOf(w));
+    assertIdle(projectId, [null, worktreeId], m.placement);
     let report: Awaited<ReturnType<typeof wt.mergeWorktrees>>;
 
     try {
-      report = await wt.mergeWorktrees(w.repos, input);
+      report = await wt.mergeWorktrees(w.repos, input, m.g);
     } catch (err) {
       // Not a failure: the user is asked, and agrees by running it again.
       if (err instanceof wt.MergeBlockedError) {
@@ -295,11 +378,11 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       throw err;
     }
 
-    changed(threadsIn(projectId, null).map(t => t.id));
+    changed(threadsIn(projectId, null, m.placement).map(t => t.id));
 
     if (report.conflicts.length) {
       return result(
-        'The merge hit conflicts. Resolve them in Local, or ask the agent to.',
+        `The merge hit conflicts. Resolve them in ${m.label}, or ask the agent to.`,
         report,
       );
     }
@@ -309,7 +392,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       ? `Merged into ${target}.`
       : `${target} already has everything.`;
 
-    // Everything is in the target now, so the worktree is done: close it, and its threads carry on in Local.
+    // Everything is in the target now, so the worktree is done: close it, and its threads carry on in the main checkout.
     try {
       const removed = await closeWorktree(projectId, worktreeId, {
         threads: 'local',
@@ -317,7 +400,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       });
 
       return result(
-        `${message} Removed the worktree; its threads moved to Local.`,
+        `${message} Removed the worktree; its threads moved to ${m.label}.`,
         {
           warnings: [...report.warnings, ...removed.warnings],
           conflicts: [],
@@ -334,39 +417,76 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
   }
 
   return {
-    async getWorktreeStatus(projectId): Promise<WorktreeStatus> {
-      await refreshWorktreeBranches(ctx, projectId);
+    async getWorktreeStatus(projectId, placement = 'local') {
       const p = project(projectId);
-      const roots = await gitRoots(p);
-      const repos = await currentRepos(roots);
+
+      if (placement === 'cloud') {
+        // Nothing to read until the machine exists; reading it would start one.
+        const own = (p.worktrees ?? []).filter(w => w.placement === 'cloud');
+        if (!p.cloud?.boxId)
+          return {
+            git: (await gitRoots(p)).length > 0,
+            branch: null,
+            defaultBranch: null,
+            current: EMPTY,
+            worktrees: Object.fromEntries(own.map(w => [w.id, EMPTY])),
+          };
+      } else await refreshWorktreeBranches(ctx, projectId);
+
+      const m = machineFor(projectId, placement);
+      const roots = await m.roots();
+      const repos = await currentRepos(roots, m.g);
       const worktrees: WorktreeStatus['worktrees'] = {};
-      for (const w of p.worktrees ?? [])
-        worktrees[w.id] = await wt.branchStatus(w.repos);
-      const current = await wt.branchStatus(repos);
+
+      for (const w of p.worktrees ?? []) {
+        if (placementOf(w) !== placement) continue;
+        worktrees[w.id] = await wt.branchStatus(w.repos, m.g);
+      }
+
+      const current = await wt.branchStatus(repos, m.g);
+      // Every repository gets a line, detached ones too (branchStatus only sees those on a branch).
+      const each =
+        roots.length > 1
+          ? await Promise.all(
+              roots.map(
+                async root =>
+                  current.repos?.find(r => r.name === basename(root)) ?? {
+                    name: basename(root),
+                    branch: null,
+                    baseBranch: null,
+                    dirty: await uncommitted([root], m.g),
+                    ahead: 0,
+                  },
+              ),
+            )
+          : undefined;
 
       return {
         git: roots.length > 0,
-        branch: roots[0] ? await currentBranch(roots[0]) : null,
-        defaultBranch: roots[0] ? await defaultBranch(roots[0]) : null,
+        branch: roots[0] ? await m.g.currentBranch(roots[0]) : null,
+        defaultBranch: roots[0] ? await m.g.defaultBranch(roots[0]) : null,
         // Mid-rebase a checkout is on no branch, so it isn't in `repos`; its conflicts are counted all the same.
         // Uncommitted changes count while detached too.
         current: {
           ...current,
-          dirty: repos.length ? current.dirty : await uncommitted(roots),
-          ...(await wt.conflictSummary(roots)),
+          dirty: repos.length ? current.dirty : await uncommitted(roots, m.g),
+          ...(await wt.conflictSummary(roots, m.g)),
+          repos: each,
         },
         worktrees,
       };
     },
 
-    async listLocalBranches(projectId) {
+    async listLocalBranches(projectId, placement = 'local', repo) {
       const p = project(projectId);
-      const root = (await gitRoots(p))[0];
+      const m = machineFor(projectId, placement);
+      const roots = await m.roots();
+      const root = repo ? roots.find(r => basename(r) === repo) : roots[0];
       if (!root) return [];
-      // git lists the main checkout first; a branch another checkout has can't be checked out in Local too.
+      // git lists the main checkout first; a branch another checkout has can't be checked out in the main one too.
       const held = new Map<string, string>();
 
-      for (const c of (await listWorktrees(root)).slice(1)) {
+      for (const c of (await m.g.listWorktrees(root)).slice(1)) {
         if (!c.branch) continue;
         const ours = p.worktrees?.find(w =>
           w.repos.some(r => r.path === c.path),
@@ -375,8 +495,11 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         held.set(c.branch, ours ? nameOf(ours) : basename(c.path));
       }
 
-      const fallback = await defaultBranch(root);
-      const names = (await localBranches(root, 60)).filter(b => b !== fallback);
+      const fallback = await m.g.defaultBranch(root);
+      const names = (await m.g.localBranches(root, 60)).filter(
+        b => b !== fallback,
+      );
+
       const all = fallback ? [fallback, ...names] : names;
 
       return all.slice(0, 30).map(name => ({
@@ -386,32 +509,47 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       }));
     },
 
-    async checkoutLocal(projectId, branch) {
-      return exclusive(projectId, async () => {
-        const p = project(projectId);
-        const roots = await requireRoots(p);
-        assertIdle(projectId, [null]);
-        if (!(await branchExists(roots[0]!, branch)))
-          throw new Error(`There's no branch called ${branch}.`);
+    async checkoutLocal(projectId, branch, placement = 'local', repo) {
+      return exclusive(projectId, placement, async () => {
+        const m = machineFor(projectId, placement);
+        const all = await requireRoots(m);
+        const roots = repo ? all.filter(r => basename(r) === repo) : all;
+        if (!roots.length)
+          throw new Error(`This project has no repository called ${repo}.`);
+        assertIdle(projectId, [null], placement);
         const warnings: string[] = [];
         const switching: string[] = [];
 
         for (const root of roots) {
-          if (await branchExists(root, branch)) switching.push(root);
+          // On the machine a branch may only be on origin yet: `checkout` makes the tracking branch from it.
+          if (
+            (await m.g.branchExists(root, branch)) ||
+            (await m.g.remoteBranchExists(root, `origin/${branch}`))
+          )
+            switching.push(root);
           else
             warnings.push(
               `${basename(root)} has no ${branch} branch, so it stayed where it was.`,
             );
         }
 
+        // Any repository having it is enough; the others stay where they are.
+        if (!switching.length)
+          throw new Error(`There's no branch called ${branch}.`);
+
         try {
-          await wt.checkoutLocal(switching, branch);
+          await wt.checkoutLocal(switching, branch, m.g);
         } finally {
-          // Local's threads stay; their sessions pick up the files as they are now.
-          changed(threadsIn(projectId, null).map(t => t.id));
+          // The main checkout's threads stay; their sessions pick up the files as they are now.
+          changed(threadsIn(projectId, null, placement).map(t => t.id));
         }
 
-        return result(`Local is on ${branch} now.`, {warnings});
+        return result(
+          repo
+            ? `${repo} is on ${branch} now.`
+            : `${m.label} is on ${branch} now.`,
+          {warnings},
+        );
       });
     },
 
@@ -427,23 +565,25 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     },
 
     swapWithLocal(projectId, worktreeId) {
-      return exclusive(projectId, async () => {
-        const p = project(projectId);
-        const w = worktree(p, worktreeId);
-        assertIdle(projectId, [null, worktreeId]);
-        const toLocal = w.repos.map(r => r.branch).join(', ');
-        const swapped = await wt.swapWorktrees(w.repos);
+      const w = worktree(project(projectId), worktreeId);
+      const placement = placementOf(w);
+
+      return exclusive(projectId, placement, async () => {
+        const m = machineFor(projectId, placement);
+        assertIdle(projectId, [null, worktreeId], placement);
+        const toMain = w.repos.map(r => r.branch).join(', ');
+        const swapped = await wt.swapWorktrees(w.repos, m.g);
         store.updateWorktreeRepos(projectId, worktreeId, swapped.repos);
         // Each branch's threads go with it, so their work stays where they left it.
-        const fromLocal = threadsIn(projectId, null).map(t => t.id);
+        const fromMain = threadsIn(projectId, null, placement).map(t => t.id);
         const fromWorktree = threadsIn(projectId, worktreeId).map(t => t.id);
-        store.setThreadsWorktree(fromLocal, worktreeId);
+        store.setThreadsWorktree(fromMain, worktreeId);
         store.setThreadsWorktree(fromWorktree, null);
-        changed([...fromLocal, ...fromWorktree]);
+        changed([...fromMain, ...fromWorktree]);
         const toWorktree = swapped.repos.map(r => r.branch).join(', ');
 
         return result(
-          `Local is on ${toLocal} now, and ${nameOf(w)} is on ${toWorktree}. Their threads moved with them.`,
+          `${m.label} is on ${toMain} now, and ${nameOf(w)} is on ${toWorktree}. Their threads moved with them.`,
           {warnings: swapped.warnings},
         );
       });
@@ -452,6 +592,8 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     async openPlace(place) {
       const p = project(place.projectId);
       const w = place.worktreeId ? worktree(p, place.worktreeId) : undefined;
+      if (placeOf(place) === 'cloud')
+        throw new Error("A cloud place's folders are on its machine.");
       const dir = sandboxMounts(p.sources, w)[0]?.path;
       if (!dir || !existsSync(dir))
         throw new Error("That folder doesn't exist any more.");
@@ -460,22 +602,26 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     },
 
     createWorktree(projectId, input) {
-      return exclusive(projectId, async () => {
-        const p = project(projectId);
-        const roots = await requireRoots(p);
+      const placement = input.placement ?? 'local';
+
+      return exclusive(projectId, placement, async () => {
+        const m = machineFor(projectId, placement);
+        const roots = await requireRoots(m);
         const id = randomUUID();
         const branch = input.branch ?? `rokura/${id.slice(0, 8)}`;
         const repos = input.existing
           ? await wt.existingBranchWorktrees(
               roots,
-              dirFor(projectId, id),
+              m.dirFor(id),
               input.existing,
+              m.g,
             )
           : await wt.createWorktrees(
               roots,
-              dirFor(projectId, id),
+              m.dirFor(id),
               branch,
               input.from,
+              m.g,
             );
 
         const on = repos[0]?.branch ?? branch;
@@ -485,9 +631,10 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
           ...(name && {name}),
           createdAt: Date.now(),
           repos,
+          ...(placement === 'cloud' && {placement: 'cloud' as const}),
         });
 
-        ctx.activate(projectId, null, id);
+        ctx.activate(projectId, null, id, placement);
         const tracking =
           input.existing && on !== input.existing
             ? `, tracking ${input.existing}`
@@ -499,26 +646,26 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       });
     },
 
-    async listBranches(projectId, query) {
-      const p = project(projectId);
-      const root = (await gitRoots(p))[0];
+    async listBranches(projectId, query, placement = 'local') {
+      const m = machineFor(projectId, placement);
+      const root = (await m.roots())[0];
       if (!root) return [];
-      const checkouts = await listWorktrees(root);
-      // git lists the main checkout first: its branch is Local's, the others are in worktrees.
+      const checkouts = await m.g.listWorktrees(root);
+      // git lists the main checkout first: its branch is the main checkout's, the others are in worktrees.
       const where = new Map(
         checkouts.map((w, i) => [
           w.branch,
-          i === 0 ? 'in Local' : 'has a worktree',
+          i === 0 ? `in ${m.label}` : 'has a worktree',
         ]),
       );
 
-      const main = await defaultBranch(root);
-      const all = await allBranches(root);
+      const main = await m.g.defaultBranch(root);
+      const all = await m.g.allBranches(root);
       const locals = new Set(
         all.filter(b => b.kind === 'local').map(b => b.name),
       );
 
-      const remotes = await remoteNames(root);
+      const remotes = await m.g.remoteNames(root);
       const q = query.trim().toLowerCase();
       const out: BranchChoice[] = [];
       const counts = {local: 0, remote: 0};
@@ -532,7 +679,11 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         if (b.kind === 'local') taken = where.get(b.name) ?? null;
         else {
           const local = splitRemoteRef(remotes, b.name)?.branch;
-          if (local && locals.has(local)) taken = 'you have it locally';
+          if (local && locals.has(local))
+            taken =
+              placement === 'cloud'
+                ? 'the machine has it'
+                : 'you have it locally';
         }
 
         out.push({
@@ -547,36 +698,44 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     },
 
     syncWorktree(projectId, worktreeId, input) {
-      return exclusive(projectId, async () => {
-        const w = worktree(project(projectId), worktreeId);
+      const w = worktree(project(projectId), worktreeId);
+      const placement = placementOf(w);
+
+      return exclusive(projectId, placement, async () => {
+        const m = machineFor(projectId, placement);
         assertIdle(projectId, [worktreeId]);
-        const report = await wt.syncWorktrees(w.repos, input.strategy, {
-          commit: input.commit,
-        });
+        const report = await wt.syncWorktrees(
+          w.repos,
+          input.strategy,
+          {commit: input.commit},
+          m.g,
+        );
 
         return synced(report, nameOf(w), 'Brought the base branch in.');
       });
     },
 
-    syncCurrent(projectId, input) {
-      return exclusive(projectId, async () => {
-        const repos = await currentRepos(
-          await requireRoots(project(projectId)),
+    syncCurrent(projectId, input, placement = 'local') {
+      return exclusive(projectId, placement, async () => {
+        const m = machineFor(projectId, placement);
+        const repos = await currentRepos(await requireRoots(m), m.g);
+        assertIdle(projectId, [null], placement);
+        const report = await wt.syncWorktrees(
+          repos,
+          input.strategy,
+          {commit: input.commit},
+          m.g,
         );
 
-        assertIdle(projectId, [null]);
-        const report = await wt.syncWorktrees(repos, input.strategy, {
-          commit: input.commit,
-        });
-
-        return synced(report, 'Local', 'Brought the default branch in.');
+        return synced(report, m.label, 'Brought the default branch in.');
       });
     },
 
-    pullCurrent(projectId) {
-      return exclusive(projectId, async () => {
-        const roots = await requireRoots(project(projectId));
-        assertIdle(projectId, [null]);
+    pullCurrent(projectId, placement = 'local') {
+      return exclusive(projectId, placement, async () => {
+        const m = machineFor(projectId, placement);
+        const roots = await requireRoots(m);
+        assertIdle(projectId, [null], placement);
         const warnings: string[] = [];
         let pulled = 0;
         let tried = 0;
@@ -585,7 +744,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
           for (const root of roots) {
             const name = basename(root);
 
-            if (!(await currentBranch(root))) {
+            if (!(await m.g.currentBranch(root))) {
               if (roots.length > 1)
                 warnings.push(
                   `${name} isn't on a branch, so it wasn't pulled.`,
@@ -593,7 +752,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
               continue;
             }
 
-            if (!(await hasUpstream(root))) {
+            if (!(await m.g.hasUpstream(root))) {
               warnings.push(
                 `${name}'s branch doesn't track a remote branch, so there's nothing to pull.`,
               );
@@ -602,11 +761,11 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
             }
 
             tried++;
-            const before = (await git(root, ['rev-parse', 'HEAD'])).trim();
+            const before = await m.g.headCommit(root);
 
             try {
               // Fast-forward only: a pull never makes a merge commit or leaves conflicts behind.
-              await git(root, ['pull', '--ff-only']);
+              await m.g.git(root, ['pull', '--ff-only']);
             } catch (err) {
               warnings.push(
                 `${name}: ${err instanceof Error ? err.message : String(err)}`,
@@ -615,11 +774,10 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
               continue;
             }
 
-            if ((await git(root, ['rev-parse', 'HEAD'])).trim() !== before)
-              pulled++;
+            if ((await m.g.headCommit(root)) !== before) pulled++;
           }
         } finally {
-          changed(threadsIn(projectId, null).map(t => t.id));
+          changed(threadsIn(projectId, null, placement).map(t => t.id));
         }
 
         if (tried === 0) throw new Error(warnings[0] ?? 'Nothing to pull.');
@@ -634,17 +792,22 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     },
 
     mergeWorktree(projectId, worktreeId, input) {
-      return exclusive(projectId, () => land(projectId, worktreeId, input));
+      const placement = placementOf(worktree(project(projectId), worktreeId));
+
+      return exclusive(projectId, placement, () =>
+        land(projectId, worktreeId, input),
+      );
     },
 
-    mergeCurrent(projectId, input) {
-      return exclusive(projectId, async () => {
-        const roots = await requireRoots(project(projectId));
-        assertIdle(projectId, [null]);
+    mergeCurrent(projectId, input, placement = 'local') {
+      return exclusive(projectId, placement, async () => {
+        const m = machineFor(projectId, placement);
+        const roots = await requireRoots(m);
+        assertIdle(projectId, [null], placement);
         let report: Awaited<ReturnType<typeof wt.mergeCurrent>>;
 
         try {
-          report = await wt.mergeCurrent(roots, input);
+          report = await wt.mergeCurrent(roots, input, m.g);
         } catch (err) {
           if (err instanceof wt.MergeBlockedError) {
             return result(err.message, {
@@ -655,18 +818,18 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
           throw err;
         }
 
-        changed(threadsIn(projectId, null).map(t => t.id));
+        changed(threadsIn(projectId, null, placement).map(t => t.id));
 
         if (report.conflicts.length) {
           return result(
-            'The merge hit conflicts. Resolve them in Local, or ask the agent to.',
+            `The merge hit conflicts. Resolve them in ${m.label}, or ask the agent to.`,
             report,
           );
         }
 
         const target = report.target ?? 'the default branch';
         const message = report.merged
-          ? `Merged ${report.branch} into ${target}. Local is on ${target} now.`
+          ? `Merged ${report.branch} into ${target}. ${m.label} is on ${target} now.`
           : `${target} already has everything.`;
 
         return result(message, report);
@@ -674,12 +837,14 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     },
 
     async getConflicts(place) {
-      return conflicts.conflictState(await checkoutsOf(place));
+      const m = machineFor(place.projectId, placeOf(place));
+
+      return conflicts.conflictState(await checkoutsOf(place, m), m.g);
     },
 
     resolveConflict(place, input) {
-      return onConflicts(place, checkouts =>
-        conflicts.resolveConflict(checkouts, input),
+      return onConflicts(place, (checkouts, g) =>
+        conflicts.resolveConflict(checkouts, input, g),
       );
     },
 
@@ -692,12 +857,16 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
     },
 
     removeWorktree(projectId, worktreeId, input) {
-      return exclusive(projectId, async () => {
+      const w = worktree(project(projectId), worktreeId);
+      const placement = placementOf(w);
+
+      return exclusive(projectId, placement, async () => {
         const removed = await closeWorktree(projectId, worktreeId, input);
+        const main = placement === 'cloud' ? 'Cloud' : 'Local';
 
         return result(
           input.threads === 'local'
-            ? 'Removed the worktree; its threads moved to Local.'
+            ? `Removed the worktree; its threads moved to ${main}.`
             : 'Removed the worktree.',
           removed,
         );
@@ -707,10 +876,10 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
 }
 
 /** Uncommitted files across the repositories, for a checkout that isn't on a branch (`branchStatus` skips those). */
-async function uncommitted(roots: string[]): Promise<number> {
+async function uncommitted(roots: string[], g: Git): Promise<number> {
   let n = 0;
   for (const root of roots)
-    n += (await changedFiles(root).catch(() => [])).length;
+    n += (await g.changedFiles(root).catch(() => [])).length;
 
   return n;
 }

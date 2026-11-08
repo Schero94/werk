@@ -32,6 +32,7 @@ import {
   CredentialUpdate,
   Id,
   LocalBranchName,
+  RepoName,
   MergeCurrentInput,
   MergeWorktreeInput,
   MessageInput,
@@ -41,6 +42,7 @@ import {
   ProjectInput,
   RemoveWorktreeInput,
   ResolveConflictInput,
+  SecretFiles,
   SettingsUpdate,
   SharedChoice,
   SyncInput,
@@ -61,6 +63,7 @@ import type {
   PlaceTabs,
   ProviderSummary,
   QueuedMessage,
+  SecretFileChoice,
   SessionInfo,
   SharedFile,
   ThreadEventsSince,
@@ -215,21 +218,29 @@ export const invokes = {
     z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)]),
   ),
   /** How Local and each worktree of a project stand: changes, and commits ahead of or behind the base. */
-  getWorktreeStatus: returns<WorktreeStatus>()(z.tuple([Id])),
+  getWorktreeStatus: returns<WorktreeStatus>()(
+    z.tuple([Id, Placement.optional()]),
+  ),
   /**
    * A worktree on a new branch, or on an existing local or remote one, with a blank thread open in it. Uncommitted work
    * stays where it is.
    */
   createWorktree: returns<WorktreeResult>()(z.tuple([Id, CreateWorktreeInput])),
   /** Local and remote branches whose name has the query in it, the most recently committed to first; a few dozen each. */
-  listBranches: returns<BranchChoice[]>()(z.tuple([Id, z.string().max(200)])),
-  /** Local branches for Local to check out: the default first, then the most recently committed to. */
-  listLocalBranches: returns<LocalBranch[]>()(z.tuple([Id])),
+  listBranches: returns<BranchChoice[]>()(
+    z.tuple([Id, z.string().max(200), Placement.optional()]),
+  ),
+  /** Local branches for Local (or Cloud) to check out: the default first, then the most recently committed to. */
+  listLocalBranches: returns<LocalBranch[]>()(
+    z.tuple([Id, Placement.optional(), RepoName.optional()]),
+  ),
   /**
    * Checks out a branch in Local, as `git checkout` would: uncommitted changes come along unless they clash, and Local's
-   * threads stay in Local.
+   * threads stay in Local. With a repository's name, only that repository switches; otherwise every one that has it.
    */
-  checkoutLocal: returns<WorktreeResult>()(z.tuple([Id, LocalBranchName])),
+  checkoutLocal: returns<WorktreeResult>()(
+    z.tuple([Id, LocalBranchName, Placement.optional(), RepoName.optional()]),
+  ),
   renameWorktree: returns()(z.tuple([Id, Id, WorktreeName])),
   /**
    * Trades branches between Local and a worktree, threads included: a repair for a worktree that holds the default
@@ -244,15 +255,44 @@ export const invokes = {
    */
   syncWorktree: returns<WorktreeResult>()(z.tuple([Id, Id, SyncInput])),
   /** Brings the default branch into the branch Local has checked out; blocked like `syncWorktree`. */
-  syncCurrent: returns<WorktreeResult>()(z.tuple([Id, SyncInput])),
+  syncCurrent: returns<WorktreeResult>()(
+    z.tuple([Id, SyncInput, Placement.optional()]),
+  ),
   /** Pulls the branch Local has checked out from its upstream (fast-forward only), in each repository that has one. */
-  pullCurrent: returns<WorktreeResult>()(z.tuple([Id])),
+  pullCurrent: returns<WorktreeResult>()(z.tuple([Id, Placement.optional()])),
   /** Merges a worktree's branch into the default branch, which must be the one Local has checked out. */
   mergeWorktree: returns<WorktreeResult>()(
     z.tuple([Id, Id, MergeWorktreeInput]),
   ),
   /** Merges the branch Local has checked out into the default branch, leaving Local on the default branch. */
-  mergeCurrent: returns<WorktreeResult>()(z.tuple([Id, MergeCurrentInput])),
+  mergeCurrent: returns<WorktreeResult>()(
+    z.tuple([Id, MergeCurrentInput, Placement.optional()]),
+  ),
+  /** Local files that look like they hold the project's secrets, for the cloud machine to take them from. */
+  cloudSecretCandidates: returns<SecretFileChoice[]>()(z.tuple([Id])),
+  /**
+   * Sets up the project's Cloud: saves which local files its secrets come from, then opens a cloud thread that gets the
+   * machine ready (clone, install, check). The machine is kept, so later cloud threads start from it.
+   */
+  setupCloud: returns()(z.tuple([Id, SecretFiles])),
+  /** Changes which local files the cloud machine takes its secrets from; they're copied on its next start. */
+  setCloudSecretFiles: returns()(z.tuple([Id, SecretFiles])),
+  /** Forgets the project's Cloud and deletes its machine, cloud worktrees included. */
+  resetCloud: returns()(z.tuple([Id])),
+  /**
+   * Runs a local worktree in the cloud: a cloud worktree on the same branch, with its unpushed commits and uncommitted
+   * changes carried over. Nothing is pushed to origin and the local worktree is left as it is.
+   */
+  sendWorktreeToCloud: returns<WorktreeResult>()(z.tuple([Id, Id])),
+  /**
+   * Brings a cloud worktree's commits to this computer, into a local worktree on the same branch (made when there's
+   * none). Uncommitted changes in the cloud stay there.
+   */
+  openCloudWorktreeLocally: returns<WorktreeResult>()(z.tuple([Id, Id])),
+  /** A URL that reaches a port on the project's cloud machine, e.g. a dev server a cloud thread started. */
+  cloudPreviewUrl: returns<string>()(
+    z.tuple([Id, z.number().int().min(1).max(65535)]),
+  ),
   /** The conflicts in a place's checkouts (Local, or a worktree), and any merge or rebase in progress. */
   getConflicts: returns<ConflictState>()(z.tuple([Place])),
   /** Saves one conflicted file's resolution and marks it resolved (git add). */

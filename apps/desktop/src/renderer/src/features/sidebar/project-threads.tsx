@@ -1,7 +1,9 @@
 import type {
   BranchStatus,
+  RepoBranchStatus,
   LocalBranch,
   MergeBlocked,
+  Placement,
   Project,
   ThreadSummary,
   Workspace,
@@ -19,6 +21,7 @@ import {
   GitBranchIcon,
   GitForkIcon,
   GitMergeIcon,
+  KeyRoundIcon,
   LaptopIcon,
   RefreshCwIcon,
   SquareTerminalIcon,
@@ -46,6 +49,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
+import {CloudSecretsDialog} from '@/features/home';
 import type {ProjectTabId} from '@/features/projects';
 import {host, local as localApi} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
@@ -63,6 +67,10 @@ import {ThreadRow} from './thread-row';
 
 const THREAD_LIMIT = 5;
 /** A branch, as a caption on its own line under a place's name. */
+/** A repository's folder name, from its path. */
+const repoName = (r: {path: string}) =>
+  r.path.split(/[\\/]/).filter(Boolean).pop() ?? r.path;
+
 const BRANCH_LINE =
   'flex max-w-full min-w-0 items-center gap-1 self-start type-caption leading-4';
 
@@ -78,6 +86,16 @@ const cleanError = (err: unknown) =>
   );
 
 /** A worktree's branches, each once: one per repository, usually all the same. */
+/** A repository's state as a tooltip line, e.g. "rokura: feat/x, 3 ahead, 2 uncommitted". */
+const repoLine = (r: RepoBranchStatus) =>
+  [
+    `${r.name}: ${r.branch ?? 'detached HEAD'}`,
+    r.ahead ? `${r.ahead} ahead` : '',
+    r.dirty ? `${r.dirty} uncommitted` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
 const branchesOf = (w: Worktree) =>
   [...new Set(w.repos.map(r => r.branch))].join(', ');
 
@@ -86,8 +104,10 @@ interface Notice {
   error?: string;
   /** The place the action was on (null for Local); where the agent is sent to resolve conflicts. */
   worktreeId?: string | null;
-  /** The conflicts are in Local, as after a merge into the default branch. */
+  /** The conflicts are in the main checkout (Local's, or Cloud's), as after a merge into the default branch. */
   inLocal?: boolean;
+  /** The machine the action was on, so the agent is sent to the right one. */
+  placement?: Placement;
   /** How to run the action again once the user agrees to what blocked it. */
   again?: Again;
 }
@@ -103,6 +123,7 @@ type Run = (
   worktreeId?: string | null,
   inLocal?: boolean,
   again?: Again,
+  placement?: Placement,
 ) => Promise<void>;
 
 /**
@@ -127,6 +148,7 @@ export function ProjectThreads({
   onOpenConflicts?: (place: {
     projectId: string;
     worktreeId: string | null;
+    placement?: Placement;
   }) => void;
   /** Goes to a place and brings a terminal tab there to the front. */
   onOpenTerminal?: (place: {
@@ -138,8 +160,12 @@ export function ProjectThreads({
 }) {
   /** Opens the conflicts page for Local (null) or a worktree, when the app offers one. */
   const openConflicts = onOpenConflicts
-    ? (worktreeId: string | null) =>
-        onOpenConflicts({projectId: project.id, worktreeId})
+    ? (worktreeId: string | null, placement?: Placement) =>
+        onOpenConflicts({
+          projectId: project.id,
+          worktreeId,
+          ...(placement === 'cloud' && {placement}),
+        })
     : undefined;
 
   /** Opens a terminal tab in Local (null) or a worktree, when the app offers them. */
@@ -165,20 +191,43 @@ export function ProjectThreads({
       .map(t => `${t.id}${t.status}${t.updatedAt}`),
   ].join('|');
 
-  const [status, reload] = useWorktreeStatus(project.id, open, signature);
+  const [localStatus, reloadLocal] = useWorktreeStatus(
+    project.id,
+    open,
+    signature,
+    'local',
+  );
+
+  // Cloud's state is read from the project's machine, so only once Cloud is set up.
+  const [cloudStatus, reloadCloud] = useWorktreeStatus(
+    project.id,
+    open && project.cloud?.state === 'ready',
+    signature,
+    'cloud',
+  );
+
+  const reload = () => Promise.all([reloadLocal(), reloadCloud()]);
   /** A git change (worktree create/remove, switch, merge…) is running. Only the actions that would race it are
    * disabled; threads and the rest of the sidebar stay usable. */
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [naming, setNaming] = useState(false);
+  /** The machine a new worktree is being named for, or null. */
+  const [naming, setNaming] = useState<Placement | null>(null);
+  const [editingSecrets, setEditingSecrets] = useState(false);
   /** The worktree whose name is being edited in place. */
   const [renaming, setRenaming] = useState<string | null>(null);
 
-  const run: Run = async (fn, worktreeId = null, inLocal = false, again) => {
+  const run: Run = async (
+    fn,
+    worktreeId = null,
+    inLocal = false,
+    again,
+    placement = 'local',
+  ) => {
     setBusy(true);
 
     try {
-      setNotice({result: await fn(), worktreeId, inLocal, again});
+      setNotice({result: await fn(), worktreeId, inLocal, again, placement});
     } catch (err) {
       setNotice({error: cleanError(err)});
     } finally {
@@ -187,7 +236,7 @@ export function ProjectThreads({
     }
   };
 
-  const grouped = status?.git === true || project.worktrees.length > 0;
+  const grouped = localStatus?.git === true || project.worktrees.length > 0;
   if (!open) return null;
 
   if (!grouped) {
@@ -209,24 +258,6 @@ export function ProjectThreads({
 
   /** The project's first folder: Local's path, where its terminal opens. */
   const folder = project.sources.find(a => a.kind === 'folder')?.path ?? null;
-  const defaultBranch = status?.defaultBranch ?? null;
-  const localBranch = status?.branch ?? null;
-  /** What Local updates from and merges into: the default branch, unless Local is on it. */
-  const localBase =
-    localBranch && defaultBranch && localBranch !== defaultBranch
-      ? defaultBranch
-      : null;
-
-  /**
-   * A worktree holding the default branch while Local is on another one. Older versions of the app left projects like
-   * this; git won't check a branch out twice, so Local can't switch to the default branch or merge into it until the
-   * two trade branches.
-   */
-  const stuck = (w: Worktree) =>
-    !!defaultBranch &&
-    localBranch !== defaultBranch &&
-    !w.problem &&
-    w.repos.some(r => r.branch === defaultBranch);
 
   /** Goes to a worktree: its latest thread, or a new one there when it has none. */
   const goTo = async (worktreeId: string) => {
@@ -240,11 +271,16 @@ export function ProjectThreads({
     else await host.newThread(project.id, worktreeId);
   };
 
-  /** Opens a thread where the conflicts are (a worktree, or Local with null) and asks the agent to fix them. */
-  const askAgent = async (worktreeId: string | null) => {
-    const latest = threads.find(t => t.worktreeId === worktreeId);
+  /** Opens a thread where the conflicts are (a worktree, or a main checkout with null) and asks the agent to fix them. */
+  const askAgent = async (worktreeId: string | null, pl: Placement) => {
+    const latest = threads.find(
+      t =>
+        t.worktreeId === worktreeId &&
+        (worktreeId !== null || t.placement === pl),
+    );
+
     if (latest) await host.openThread(latest.id);
-    else await host.newThread(project.id, worktreeId ?? undefined);
+    else await host.newThread(project.id, worktreeId ?? undefined, pl);
     await host.sendMessage({
       text: "A merge here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.",
       attachments: [],
@@ -253,16 +289,17 @@ export function ProjectThreads({
     setNotice(null);
   };
 
-  /** Pulls Local's branch; if git fails, hands the error to the agent in a new Local thread instead of a notice. */
-  const pullLocal = async (branch: string) => {
+  /** Pulls a main checkout's branch; if git fails, hands the error to the agent in a new thread there instead of a notice. */
+  const pullLocal = async (branch: string, pl: Placement) => {
+    const main = pl === 'cloud' ? 'Cloud' : 'Local';
     setBusy(true);
     let problem: string | null = null;
 
     try {
-      const result = await host.pullCurrent(project.id);
+      const result = await host.pullCurrent(project.id, pl);
       const warnings = result.warnings ?? [];
       if (warnings.length) problem = warnings.join('\n\n');
-      else setNotice({result, worktreeId: null, inLocal: true});
+      else setNotice({result, worktreeId: null, inLocal: true, placement: pl});
     } catch (err) {
       problem = cleanError(err);
     } finally {
@@ -272,10 +309,10 @@ export function ProjectThreads({
 
     if (problem === null) return;
     setNotice(null);
-    await host.newThread(project.id);
+    await host.newThread(project.id, undefined, pl);
     await host.sendMessage({
       text: [
-        `Pulling \`${branch}\` in Local (\`git pull --ff-only\`) failed:`,
+        `Pulling \`${branch}\` in ${main} (\`git pull --ff-only\`) failed:`,
         '```',
         problem,
         '```',
@@ -285,321 +322,227 @@ export function ProjectThreads({
     });
   };
 
-  const localNewThread = () => void host.newThread(project.id);
-  const localGroup = (
-    <div key="local">
-      <PlaceHeader
-        kind="local"
-        name="Local"
-        tooltip={[
-          `Local · ${folder ? displayPath(folder) : "the project's folders"}`,
-          'Your own checkout: what your terminal and editor see.',
-          localBranch
-            ? `On ${localBranch}.`
-            : 'Not on a branch (detached HEAD).',
-        ].join('\n')}
-        branch={
-          <BranchPicker
-            projectId={project.id}
-            current={localBranch}
-            dirty={status?.current.dirty ?? 0}
-            disabled={busy}
-            onSwitch={branch =>
-              void run(() => host.checkoutLocal(project.id, branch))
-            }
-            onWorktree={branch =>
-              void run(() =>
-                host.createWorktree(project.id, {existing: branch}),
-              )
-            }
-            onGoTo={name => {
-              const w = project.worktrees.find(x => x.name === name);
-              if (w) void goTo(w.id);
-            }}
-            onNewWorktree={() => setNaming(true)}
-          />
-        }
-        status={status?.current}
-        base={localBase}
-        merged={false}
-        onConflicts={openConflicts && (() => openConflicts(null))}
-        onNewThread={localNewThread}
-        menu={
-          <>
-            <DropdownMenuItem onClick={localNewThread}>
-              <ComposeIcon size={13} />
-              New thread
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={busy} onClick={() => setNaming(true)}>
-              <PlusIcon size={13} />
-              New worktree…
-            </DropdownMenuItem>
-            {localBranch && (
-              <DropdownMenuItem
-                disabled={busy}
-                onClick={() => void pullLocal(localBranch)}
-              >
-                <ArrowDownToLineIcon size={13} />
-                Pull {localBranch}
-              </DropdownMenuItem>
-            )}
-            {placeItems(project.id, null, folder, openTerminal?.(null))}
-            {openConflicts && status && hasConflicts(status.current) && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => openConflicts(null)}>
-                  <GitMergeIcon size={13} />
-                  Resolve conflicts…
-                </DropdownMenuItem>
-              </>
-            )}
-            {localBranch && localBase && status && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  disabled={busy || status.current.behind === 0}
-                  onClick={() => {
-                    // Conflicts land in Local, which is where the agent is sent to resolve them.
-                    const sync = (commit: boolean) =>
-                      host.syncCurrent(project.id, {
-                        strategy: 'merge',
-                        commit,
-                      });
+  /**
+   * A main checkout and its worktrees: Local's on this computer, or Cloud's on the project's machine. Cloud mirrors
+   * Local, so both are drawn by the same code; only the machine (and what only a folder here can do) differs.
+   */
+  const tree = (pl: Placement) => {
+    const status = pl === 'local' ? localStatus : cloudStatus;
+    const main = pl === 'cloud' ? 'Cloud' : 'Local';
+    const defaultBranch = status?.defaultBranch ?? null;
+    const localBranch = status?.branch ?? null;
+    /** What Local updates from and merges into: the default branch, unless Local is on it. */
+    const localBase =
+      localBranch && defaultBranch && localBranch !== defaultBranch
+        ? defaultBranch
+        : null;
 
-                    void run(() => sync(false), null, true, {
-                      verb: 'update',
-                      run: b => sync(b.commit),
-                    });
-                  }}
-                >
-                  <RefreshCwIcon size={13} />
-                  Update from {localBase}
-                  {status.current.behind
-                    ? ` (${status.current.behind} new)`
-                    : ''}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={
-                    busy ||
-                    status.current.ahead === 0 ||
-                    project.worktrees.some(stuck)
-                  }
-                  onClick={() => {
-                    if (
-                      !confirm(
-                        `Merge ${localBranch} into ${localBase}?\nLocal switches to ${localBase} for the merge and stays on it.`,
-                      )
-                    )
-                      return;
-                    const merge = (commit: boolean) =>
-                      host.mergeCurrent(project.id, {commit});
+    /**
+     * A worktree holding the default branch while Local is on another one. Older versions of the app left projects like
+     * this; git won't check a branch out twice, so Local can't switch to the default branch or merge into it until the
+     * two trade branches.
+     */
+    const worktrees = project.worktrees.filter(
+      w => (w.placement ?? 'local') === pl,
+    );
 
-                    void run(() => merge(false), null, true, {
-                      verb: 'merge',
-                      run: b => merge(b.commit),
-                    });
-                  }}
-                >
-                  <GitMergeIcon size={13} />
-                  Merge into {localBase}
-                </DropdownMenuItem>
-              </>
-            )}
-          </>
+    const stuck = (w: Worktree) =>
+      !!defaultBranch &&
+      localBranch !== defaultBranch &&
+      !w.problem &&
+      w.repos.some(r => r.branch === defaultBranch);
+
+    const localNewThread = () => void host.newThread(project.id, undefined, pl);
+    const repos = status?.current.repos ?? [];
+    const split = new Set(repos.map(r => r.branch)).size > 1;
+    /** Local's branch picker: for one repository when they're on different branches, else for all of them. */
+    const picker = (repo?: RepoBranchStatus) => (
+      <BranchPicker
+        key={repo?.name ?? ''}
+        projectId={project.id}
+        placement={pl}
+        repo={repo?.name}
+        current={repo ? repo.branch : localBranch}
+        repoCount={repo ? 1 : Math.max(repos.length, 1)}
+        dirty={repo ? repo.dirty : (status?.current.dirty ?? 0)}
+        disabled={busy}
+        onSwitch={branch =>
+          void run(
+            () => host.checkoutLocal(project.id, branch, pl, repo?.name),
+            null,
+            false,
+            undefined,
+            pl,
+          )
         }
+        onWorktree={branch =>
+          void run(
+            () =>
+              host.createWorktree(project.id, {
+                existing: branch,
+                placement: pl,
+              }),
+            null,
+            false,
+            undefined,
+            pl,
+          )
+        }
+        onGoTo={name => {
+          const w = worktrees.find(x => x.name === name);
+          if (w) void goTo(w.id);
+        }}
+        onNewWorktree={() => setNaming(pl)}
       />
-      <ul>
-        <ThreadList
-          project={project}
-          threads={threads.filter(
-            t => t.worktreeId === null && t.placement !== 'cloud',
-          )}
-          worktreeId={null}
-          drafting={drafting && !draftWorktree && !draftingCloud}
-          depth={1}
-          activeThreadId={workspace.activeThreadId}
-          onOpenThread={onOpenThread}
-          onMore={() => onEditProject(project, 'threads')}
-        />
-      </ul>
-    </div>
-  );
+    );
 
-  // Worktrees follow Local in the order they were made, so a new one doesn't reshuffle the others.
-  const worktreeGroups = [...project.worktrees]
-    .sort((a, b) => a.createdAt - b.createdAt)
-    .map(w => {
-      const ws = status?.worktrees[w.id];
-      const branch = branchesOf(w);
-      const base = w.repos[0]?.baseBranch ?? null;
-      const own = threads.filter(t => t.worktreeId === w.id);
-      // Nothing left that its base lacks, after threads worked in it: a fresh worktree with no threads isn't "merged".
-      const merged =
-        !!base &&
-        !!ws &&
-        !ws.missing &&
-        ws.ahead === 0 &&
-        ws.dirty === 0 &&
-        !hasConflicts(ws) &&
-        own.length > 0;
-
-      const blocked = stuck(w);
-      const last = Math.max(0, ...own.map(t => t.updatedAt));
-
-      return (
-        <div key={w.id}>
-          <PlaceHeader
-            kind="worktree"
-            name={w.name}
-            tooltip={[
-              `${w.name} · worktree`,
-              'A separate folder Roku keeps for its threads.',
-              `On ${branch}${base && base !== defaultBranch ? `, made from ${base}` : ''}.`,
-              own.length
-                ? `${own.length} ${own.length === 1 ? 'thread' : 'threads'}, last active ${relativeTime(last)}`
-                : 'No threads yet',
-            ].join('\n')}
-            branch={
-              // Its branch and the branch it was made from, which it's measured and merged against. A worktree named
-              // after its branch doesn't need the branch twice, so it shows only where it came from.
-              (w.name !== branch || base) && (
-                <span
-                  className={cn(BRANCH_LINE, 'text-muted-soft')}
-                  title={`On ${branch}${base ? `, made from ${base}` : ''}`}
-                >
-                  <GitBranchIcon size={10} className="shrink-0" />
-                  {/* The branch gives way first, and faster; where it came from is the short, stable part. A max
-                      width in % would resolve against this content-sized line and truncate it for no reason. */}
-                  {w.name !== branch && (
-                    <span className="min-w-0 shrink-[4] truncate">
-                      {branch}
-                    </span>
-                  )}
-                  {w.name !== branch && base && (
-                    <span className="shrink-0">·</span>
-                  )}
-                  {base && (
-                    <span className="min-w-0 truncate">from {base}</span>
-                  )}
-                </span>
-              )
-            }
-            renaming={renaming === w.id}
-            onRename={name => {
-              setRenaming(null);
-              if (name === null || name === w.name) return;
-              void host
-                .renameWorktree(project.id, w.id, name)
-                .catch(err => setNotice({error: cleanError(err)}));
-            }}
-            onStartRename={() => setRenaming(w.id)}
-            status={ws}
-            base={base}
-            merged={merged}
-            problem={
-              w.problem ??
-              (blocked
-                ? `${defaultBranch} is checked out here, so Local can't use it`
-                : null)
-            }
-            onConflicts={openConflicts && (() => openConflicts(w.id))}
-            onNewThread={() => void host.newThread(project.id, w.id)}
-            menu={worktreeMenu({
-              project,
-              worktree: w,
-              branch,
-              base,
-              defaultBranch,
-              busy,
-              ws,
-              run,
-              own,
-              merged,
-              blocked,
-              onRename: () => setRenaming(w.id),
-              openConflicts: openConflicts && (() => openConflicts(w.id)),
-              openTerminal: openTerminal?.(w.id),
-            })}
-          />
-          {blocked && localBranch && (
-            <RepairCard
-              text={`${defaultBranch} is checked out in this worktree, so Local can't switch to it or merge into it. Swap them: Local takes ${defaultBranch} and this worktree takes ${localBranch}, each with its threads.`}
-              action="Swap with Local"
-              disabled={busy}
-              onRun={() => void run(() => host.swapWithLocal(project.id, w.id))}
-            />
-          )}
-          <ul>
-            <ThreadList
-              project={project}
-              threads={own}
-              worktreeId={w.id}
-              drafting={drafting && draftWorktree === w.id}
-              depth={1}
-              activeThreadId={workspace.activeThreadId}
-              onOpenThread={onOpenThread}
-              onMore={() => onEditProject(project, 'threads')}
-            />
-          </ul>
-        </div>
-      );
-    });
-
-  // Cloud is a place like Local: the same header, branch line, actions and thread list. Its threads run in their own
-  // sandboxes, on a branch cut from the default one.
-  const cloudThreads = threads.filter(t => t.placement === 'cloud');
-  const cloudReady = workspace.placements.includes('cloud');
-  const cloudNewThread = () =>
-    cloudReady
-      ? void host.newThread(project.id, null, 'cloud')
-      : onOpenCloudSettings?.();
-
-  // Cloud works on a clone of the project's git repository, so a project without one has no Cloud.
-  const cloudGroup =
-    status?.git !== true ? null : (
-      <div key="cloud">
+    const localGroup = (
+      <div key={pl}>
         <PlaceHeader
-          kind="cloud"
-          name="Cloud"
+          kind={pl}
+          name={main}
           tooltip={[
-            'Cloud · a sandbox machine per thread',
-            cloudReady
-              ? `Threads start from ${defaultBranch ?? 'the default branch'} on their own branch.`
-              : 'Not set up yet: add a sandbox in Settings → Cloud.',
+            pl === 'cloud'
+              ? "Cloud · the project's cloud machine"
+              : `Local · ${folder ? displayPath(folder) : "the project's folders"}`,
+            pl === 'cloud'
+              ? 'Its own checkout, kept between threads. Threads here run on the machine.'
+              : 'Your own checkout: what your terminal and editor see.',
+            ...(repos.length
+              ? repos.map(repoLine)
+              : [
+                  localBranch
+                    ? `On ${localBranch}.`
+                    : 'Not on a branch (detached HEAD).',
+                ]),
           ].join('\n')}
           branch={
-            <span className={cn(BRANCH_LINE, 'text-muted-soft')}>
-              {cloudReady ? (
-                <>
-                  <GitBranchIcon size={10} className="shrink-0" />
-                  <span className="min-w-0 truncate">
-                    {defaultBranch ?? 'default branch'}
-                  </span>
-                </>
-              ) : (
-                <span className="min-w-0 truncate">Not set up</span>
-              )}
-            </span>
+            // Repositories on different branches get a line and a picker each; otherwise one picker switches them all.
+            split ? (
+              <div className="flex min-w-0 flex-col">
+                {repos.map(r => picker(r))}
+              </div>
+            ) : (
+              picker()
+            )
           }
-          base={null}
+          status={status?.current}
+          base={localBase}
           merged={false}
-          onNewThread={cloudNewThread}
+          onConflicts={openConflicts && (() => openConflicts(null, pl))}
+          onNewThread={localNewThread}
           menu={
-            <DropdownMenuItem
-              disabled={!onOpenCloudSettings}
-              onClick={() => onOpenCloudSettings?.()}
-            >
-              <CloudIcon size={13} />
-              {cloudReady ? 'Cloud settings' : 'Set up cloud'}
-            </DropdownMenuItem>
+            <>
+              <DropdownMenuItem onClick={localNewThread}>
+                <ComposeIcon size={13} />
+                New thread
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={busy} onClick={() => setNaming(pl)}>
+                <PlusIcon size={13} />
+                New worktree…
+              </DropdownMenuItem>
+              {localBranch && (
+                <DropdownMenuItem
+                  disabled={busy}
+                  onClick={() => void pullLocal(localBranch, pl)}
+                >
+                  <ArrowDownToLineIcon size={13} />
+                  Pull {localBranch}
+                </DropdownMenuItem>
+              )}
+              {pl === 'local' &&
+                placeItems(project.id, null, folder, openTerminal?.(null))}
+              {pl === 'cloud' && cloudItems}
+              {openConflicts && status && hasConflicts(status.current) && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => openConflicts(null, pl)}>
+                    <GitMergeIcon size={13} />
+                    Resolve conflicts…
+                  </DropdownMenuItem>
+                </>
+              )}
+              {localBranch && localBase && status && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={busy || status.current.behind === 0}
+                    onClick={() => {
+                      // Conflicts land in the main checkout, which is where the agent is sent to resolve them.
+                      const sync = (commit: boolean) =>
+                        host.syncCurrent(
+                          project.id,
+                          {
+                            strategy: 'merge',
+                            commit,
+                          },
+                          pl,
+                        );
+
+                      void run(
+                        () => sync(false),
+                        null,
+                        true,
+                        {
+                          verb: 'update',
+                          run: b => sync(b.commit),
+                        },
+                        pl,
+                      );
+                    }}
+                  >
+                    <RefreshCwIcon size={13} />
+                    Update from {localBase}
+                    {status.current.behind
+                      ? ` (${status.current.behind} new)`
+                      : ''}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={
+                      busy ||
+                      status.current.ahead === 0 ||
+                      worktrees.some(stuck)
+                    }
+                    onClick={() => {
+                      if (
+                        !confirm(
+                          `Merge ${localBranch} into ${localBase}?\n${main} switches to ${localBase} for the merge and stays on it.`,
+                        )
+                      )
+                        return;
+                      const merge = (commit: boolean) =>
+                        host.mergeCurrent(project.id, {commit}, pl);
+
+                      void run(
+                        () => merge(false),
+                        null,
+                        true,
+                        {
+                          verb: 'merge',
+                          run: b => merge(b.commit),
+                        },
+                        pl,
+                      );
+                    }}
+                  >
+                    <GitMergeIcon size={13} />
+                    Merge into {localBase}
+                  </DropdownMenuItem>
+                </>
+              )}
+            </>
           }
         />
         <ul>
           <ThreadList
             project={project}
-            threads={cloudThreads}
+            threads={threads.filter(
+              t => t.worktreeId === null && t.placement === pl,
+            )}
             worktreeId={null}
-            drafting={drafting && draftingCloud}
+            drafting={
+              drafting && !draftWorktree && draftingCloud === (pl === 'cloud')
+            }
             depth={1}
             activeThreadId={workspace.activeThreadId}
             onOpenThread={onOpenThread}
@@ -609,7 +552,276 @@ export function ProjectThreads({
       </div>
     );
 
-  const nodes = [localGroup, ...worktreeGroups, cloudGroup];
+    // Worktrees follow Local in the order they were made, so a new one doesn't reshuffle the others.
+    const worktreeGroups = [...worktrees]
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map(w => {
+        const ws = status?.worktrees[w.id];
+        const branch = branchesOf(w);
+        const base = w.repos[0]?.baseBranch ?? null;
+        const own = threads.filter(t => t.worktreeId === w.id);
+        // Nothing left that its base lacks, after threads worked in it: a fresh worktree with no threads isn't "merged".
+        const merged =
+          !!base &&
+          !!ws &&
+          !ws.missing &&
+          ws.ahead === 0 &&
+          ws.dirty === 0 &&
+          !hasConflicts(ws) &&
+          own.length > 0;
+
+        const blocked = stuck(w);
+        const last = Math.max(0, ...own.map(t => t.updatedAt));
+
+        return (
+          <div key={w.id}>
+            <PlaceHeader
+              kind="worktree"
+              name={w.name}
+              tooltip={[
+                `${w.name} · worktree`,
+                'A separate folder Roku keeps for its threads.',
+                ...(ws?.repos
+                  ? ws.repos.map(
+                      r =>
+                        `${repoLine(r)}${r.baseBranch ? `, made from ${r.baseBranch}` : ''}`,
+                    )
+                  : [
+                      `On ${branch}${base && base !== defaultBranch ? `, made from ${base}` : ''}.`,
+                    ]),
+                own.length
+                  ? `${own.length} ${own.length === 1 ? 'thread' : 'threads'}, last active ${relativeTime(last)}`
+                  : 'No threads yet',
+              ].join('\n')}
+              branch={
+                // Its branch and the branch it was made from, which it's measured and merged against. A worktree named
+                // after its branch doesn't need the branch twice, so it shows only where it came from. Repositories that
+                // differ in branch or base get a line each.
+                new Set(w.repos.map(r => `${r.branch}\0${r.baseBranch}`)).size >
+                1 ? (
+                  <div className="flex min-w-0 flex-col">
+                    {w.repos.map(r => (
+                      <span
+                        key={r.path}
+                        className={cn(BRANCH_LINE, 'text-muted-soft')}
+                        title={`${repoName(r)}: on ${r.branch}${r.baseBranch ? `, made from ${r.baseBranch}` : ''}`}
+                      >
+                        <span className="shrink-0">{repoName(r)}</span>
+                        {r.branch !== w.name && (
+                          <span className="min-w-0 shrink-[4] truncate text-muted-ink">
+                            {r.branch}
+                          </span>
+                        )}
+                        {r.baseBranch && (
+                          <span className="min-w-0 truncate">
+                            from {r.baseBranch}
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  (w.name !== branch || base) && (
+                    <span
+                      className={cn(BRANCH_LINE, 'text-muted-soft')}
+                      title={`On ${branch}${base ? `, made from ${base}` : ''}`}
+                    >
+                      <GitBranchIcon size={10} className="shrink-0" />
+                      {/* The branch gives way first, and faster; where it came from is the short, stable part. A max
+                      width in % would resolve against this content-sized line and truncate it for no reason. */}
+                      {w.name !== branch && (
+                        <span className="min-w-0 shrink-[4] truncate">
+                          {branch}
+                        </span>
+                      )}
+                      {w.name !== branch && base && (
+                        <span className="shrink-0">·</span>
+                      )}
+                      {base && (
+                        <span className="min-w-0 truncate">from {base}</span>
+                      )}
+                    </span>
+                  )
+                )
+              }
+              renaming={renaming === w.id}
+              onRename={name => {
+                setRenaming(null);
+                if (name === null || name === w.name) return;
+                void host
+                  .renameWorktree(project.id, w.id, name)
+                  .catch(err => setNotice({error: cleanError(err)}));
+              }}
+              onStartRename={() => setRenaming(w.id)}
+              status={ws}
+              base={base}
+              merged={merged}
+              problem={
+                w.problem ??
+                (blocked
+                  ? `${defaultBranch} is checked out here, so ${main} can't use it`
+                  : null)
+              }
+              onConflicts={openConflicts && (() => openConflicts(w.id, pl))}
+              onNewThread={() => void host.newThread(project.id, w.id)}
+              menu={worktreeMenu({
+                project,
+                worktree: w,
+                branch,
+                base,
+                defaultBranch,
+                busy,
+                ws,
+                run,
+                own,
+                merged,
+                blocked,
+                placement: pl,
+                cloudReady: project.cloud?.state === 'ready',
+                onRename: () => setRenaming(w.id),
+                openConflicts: openConflicts && (() => openConflicts(w.id, pl)),
+                openTerminal: pl === 'local' ? openTerminal?.(w.id) : undefined,
+              })}
+            />
+            {blocked && localBranch && (
+              <RepairCard
+                text={`${defaultBranch} is checked out in this worktree, so ${main} can't switch to it or merge into it. Swap them: ${main} takes ${defaultBranch} and this worktree takes ${localBranch}, each with its threads.`}
+                action={`Swap with ${main}`}
+                disabled={busy}
+                onRun={() =>
+                  void run(() => host.swapWithLocal(project.id, w.id))
+                }
+              />
+            )}
+            <ul>
+              <ThreadList
+                project={project}
+                threads={own}
+                worktreeId={w.id}
+                drafting={drafting && draftWorktree === w.id}
+                depth={1}
+                activeThreadId={workspace.activeThreadId}
+                onOpenThread={onOpenThread}
+                onMore={() => onEditProject(project, 'threads')}
+              />
+            </ul>
+          </div>
+        );
+      });
+
+    return [localGroup, ...worktreeGroups];
+  };
+
+  /** Cloud's own menu items, where Local has its folder's (terminal, Finder, path). */
+  const cloudItems = (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onClick={() => setEditingSecrets(true)}>
+        <KeyRoundIcon size={13} />
+        Secret files…
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        disabled={!onOpenCloudSettings}
+        onClick={() => onOpenCloudSettings?.()}
+      >
+        <CloudIcon size={13} />
+        Cloud settings
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        variant="destructive"
+        disabled={busy}
+        onClick={() => {
+          if (
+            !window.confirm(
+              `Reset ${project.name}'s Cloud?\nIts machine, Cloud's checkout and every cloud worktree are deleted, with any work not pushed or brought to this computer. Threads stay, and the next Cloud thread sets it up again.`,
+            )
+          )
+            return;
+          void host
+            .resetCloud(project.id)
+            .catch(err => setNotice({error: cleanError(err)}));
+        }}
+      >
+        <TrashIcon size={13} />
+        Reset cloud
+      </DropdownMenuItem>
+    </>
+  );
+
+  // Cloud works on a clone of the project's git repository, so a project without one has no Cloud. Until it's set up
+  // it's one row: a new thread there opens the page that sets it up.
+  const cloudAvailable = workspace.placements.includes('cloud');
+  const cloudState = project.cloud?.state ?? null;
+  // While it's being set up, the setup thread is the one to watch.
+  const cloudNewThread = () =>
+    project.cloud?.setupThreadId
+      ? void host.openThread(project.cloud.setupThreadId)
+      : cloudAvailable
+        ? void host.newThread(project.id, undefined, 'cloud')
+        : onOpenCloudSettings?.();
+
+  const cloudNodes =
+    localStatus?.git !== true
+      ? []
+      : cloudState === 'ready'
+        ? tree('cloud')
+        : [
+            <div key="cloud">
+              <PlaceHeader
+                kind="cloud"
+                name="Cloud"
+                tooltip={[
+                  "Cloud · the project's cloud machine",
+                  cloudState === 'setting-up'
+                    ? 'Being set up: a thread is getting the machine ready.'
+                    : cloudAvailable
+                      ? 'Not set up yet. Start a thread here to set it up.'
+                      : 'Not set up yet: connect a cloud provider in Settings → Cloud.',
+                ].join('\n')}
+                branch={
+                  <span className={cn(BRANCH_LINE, 'text-muted-soft')}>
+                    {cloudState === 'setting-up' && (
+                      <SpinnerIcon size={10} className="shrink-0" />
+                    )}
+                    <span className="min-w-0 truncate">
+                      {cloudState === 'setting-up'
+                        ? 'Setting up…'
+                        : 'Not set up'}
+                    </span>
+                  </span>
+                }
+                base={null}
+                merged={false}
+                onNewThread={cloudNewThread}
+                menu={
+                  <DropdownMenuItem
+                    disabled={!onOpenCloudSettings}
+                    onClick={() => onOpenCloudSettings?.()}
+                  >
+                    <CloudIcon size={13} />
+                    Cloud settings
+                  </DropdownMenuItem>
+                }
+              />
+              <ul>
+                <ThreadList
+                  project={project}
+                  threads={threads.filter(
+                    t => t.placement === 'cloud' && t.worktreeId === null,
+                  )}
+                  worktreeId={null}
+                  drafting={drafting && !draftWorktree && draftingCloud}
+                  depth={1}
+                  activeThreadId={workspace.activeThreadId}
+                  onOpenThread={onOpenThread}
+                  onMore={() => onEditProject(project, 'threads')}
+                />
+              </ul>
+            </div>,
+          ];
+
+  const nodes = [...tree('local'), ...cloudNodes];
 
   return (
     <div className="mt-0.5 space-y-1">
@@ -626,11 +838,21 @@ export function ProjectThreads({
         )}
       </div>
 
+      {editingSecrets && (
+        <CloudSecretsDialog
+          project={project}
+          onClose={() => setEditingSecrets(false)}
+        />
+      )}
+
       {naming && (
         <NewWorktreeDialog
           projectId={project.id}
-          current={localBranch}
-          onClose={() => setNaming(false)}
+          placement={naming}
+          current={
+            (naming === 'cloud' ? cloudStatus : localStatus)?.branch ?? null
+          }
+          onClose={() => setNaming(null)}
           onCreate={async input => {
             // Errors stay in the dialog, so the user can fix the name or pick another branch.
             setBusy(true);
@@ -656,6 +878,7 @@ export function ProjectThreads({
               ? () =>
                   void askAgent(
                     notice.inLocal ? null : (notice.worktreeId ?? null),
+                    notice.placement ?? 'local',
                   )
               : undefined
           }
@@ -664,6 +887,7 @@ export function ProjectThreads({
               ? () => {
                   openConflicts(
                     notice.inLocal ? null : (notice.worktreeId ?? null),
+                    notice.placement,
                   );
 
                   setNotice(null);
@@ -681,6 +905,7 @@ export function ProjectThreads({
                     notice.worktreeId,
                     notice.inLocal,
                     again,
+                    notice.placement,
                   );
                 }
               : undefined
@@ -703,6 +928,8 @@ function worktreeMenu({
   own,
   merged,
   blocked,
+  placement,
+  cloudReady,
   onRename,
   openConflicts,
   openTerminal,
@@ -721,6 +948,10 @@ function worktreeMenu({
   merged: boolean;
   /** It holds the default branch, so nothing can be merged into it until it swaps with Local. */
   blocked: boolean;
+  /** The machine it's on. */
+  placement: Placement;
+  /** The project's Cloud is set up, so a local worktree can be sent there. */
+  cloudReady: boolean;
   onRename: () => void;
   openConflicts?: () => void;
   /** Goes to the worktree and brings a terminal tab there to the front. */
@@ -728,6 +959,42 @@ function worktreeMenu({
 }) {
   const usable = !busy && !worktree.problem;
   const target = defaultBranch ?? 'the default branch';
+  const main = placement === 'cloud' ? 'Cloud' : 'Local';
+  // Moving work between the machines: no push to origin, the other side is left as it is.
+  const move =
+    placement === 'cloud' ? (
+      <DropdownMenuItem
+        disabled={!usable}
+        onClick={() =>
+          void run(
+            () => host.openCloudWorktreeLocally(project.id, worktree.id),
+            null,
+          )
+        }
+      >
+        <LaptopIcon size={13} />
+        Bring commits to this computer
+      </DropdownMenuItem>
+    ) : (
+      cloudReady && (
+        <DropdownMenuItem
+          disabled={!usable}
+          onClick={() =>
+            void run(
+              () => host.sendWorktreeToCloud(project.id, worktree.id),
+              null,
+              false,
+              undefined,
+              'cloud',
+            )
+          }
+        >
+          <CloudIcon size={13} />
+          Run in the cloud
+        </DropdownMenuItem>
+      )
+    );
+
   const remove = (
     <DropdownMenuItem
       variant="destructive"
@@ -741,7 +1008,7 @@ function worktreeMenu({
 
         if (
           !confirm(
-            `Remove ${worktree.name}?\n${threads} to Local. Its branch ${branch} is deleted only if everything on it is merged.`,
+            `Remove ${worktree.name}?\n${threads} to ${main}. Its branch ${branch} is deleted only if everything on it is merged.`,
           )
         )
           return;
@@ -779,13 +1046,16 @@ function worktreeMenu({
         <PencilIcon size={13} />
         Rename
       </DropdownMenuItem>
-      {placeItems(
-        project.id,
-        worktree.id,
-        worktree.repos[0]?.path ?? null,
-        openTerminal,
-      )}
+      {placement === 'local' &&
+        placeItems(
+          project.id,
+          worktree.id,
+          worktree.repos[0]?.path ?? null,
+          openTerminal,
+        )}
       <DropdownMenuSeparator />
+      {move}
+      {move && <DropdownMenuSeparator />}
       {merged && (
         <>
           {remove}
@@ -808,10 +1078,16 @@ function worktreeMenu({
                 commit,
               });
 
-            void run(() => sync(false), worktree.id, false, {
-              verb: 'update',
-              run: b => sync(b.commit),
-            });
+            void run(
+              () => sync(false),
+              worktree.id,
+              false,
+              {
+                verb: 'update',
+                run: b => sync(b.commit),
+              },
+              placement,
+            );
           }}
         >
           <RefreshCwIcon size={13} />
@@ -826,7 +1102,7 @@ function worktreeMenu({
           onClick={() => {
             if (
               !confirm(
-                `Merge ${branch} into ${target}?\nThe merge happens in Local. Then ${worktree.name} is removed and its threads move to Local.`,
+                `Merge ${branch} into ${target}?\nThe merge happens in ${main}. Then ${worktree.name} is removed and its threads move to ${main}.`,
               )
             )
               return;
@@ -844,6 +1120,7 @@ function worktreeMenu({
                 verb: 'merge',
                 run: merge,
               },
+              placement,
             );
           }}
         >
@@ -954,10 +1231,15 @@ function useWorktreeStatus(
   projectId: string,
   enabled: boolean,
   signature: string,
+  placement: Placement,
 ) {
   // Starts from the last status seen, so after a reload the project keeps its shape (Local, branch, badges) while
   // git is asked again, instead of showing a flat list that jumps once the answer lands.
-  const cacheKey = `rokura.worktreeStatus.${projectId}`;
+  const cacheKey =
+    placement === 'cloud'
+      ? `rokura.worktreeStatus.cloud.${projectId}`
+      : `rokura.worktreeStatus.${projectId}`;
+
   const [status, setStatus] = useState<WorktreeStatus | null>(() => {
     try {
       const saved = localStorage.getItem(cacheKey);
@@ -972,7 +1254,9 @@ function useWorktreeStatus(
   const load = useCallback(async () => {
     // Several loads can be in flight at once; only the newest may land, or an old answer overwrites a new one.
     const id = ++latest.current;
-    const next = await host.getWorktreeStatus(projectId).catch(() => undefined);
+    const next = await host
+      .getWorktreeStatus(projectId, placement)
+      .catch(() => undefined);
 
     if (next && id === latest.current) {
       setStatus(next);
@@ -983,7 +1267,7 @@ function useWorktreeStatus(
         // A full or unavailable storage only costs the head start on the next reload.
       }
     }
-  }, [projectId, cacheKey]);
+  }, [projectId, cacheKey, placement]);
 
   // `signature` is what says the places changed.
   useEffect(() => {
@@ -1049,7 +1333,7 @@ function PlaceHeader({
   const twoLines = !!branch && !renaming;
 
   return (
-    <SidebarRow header className={cn(twoLines && 'h-[42px]')}>
+    <SidebarRow header className={cn(twoLines && 'h-auto min-h-[42px]')}>
       <div
         className={cn(
           'flex h-full min-w-0 flex-1 gap-1.5 pr-2 pl-[4px] type-small text-body-strong',
@@ -1116,8 +1400,9 @@ function PlaceHeader({
           </div>
         )}
       </div>
+      {/* Beside the name only, so a place with a line per repository keeps those lines readable on hover. */}
       {!renaming && (
-        <SidebarRowActions header>
+        <SidebarRowActions header className="inset-y-auto top-[3px] h-5">
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -1158,6 +1443,9 @@ function PlaceHeader({
  */
 function BranchPicker({
   projectId,
+  placement,
+  repo,
+  repoCount = 1,
   current,
   dirty,
   disabled,
@@ -1167,6 +1455,12 @@ function BranchPicker({
   onNewWorktree,
 }: {
   projectId: string;
+  /** Whose branches: Local's, or Cloud's on the project's machine. */
+  placement: Placement;
+  /** The one repository it lists and switches, by folder name; all of them when absent. */
+  repo?: string;
+  /** How many repositories it switches together, shown after the branch when more than one. */
+  repoCount?: number;
   /** Local's branch; null while detached. */
   current: string | null;
   /** Local's uncommitted files, which come along when it switches. */
@@ -1200,21 +1494,25 @@ function BranchPicker({
         if (!next) return;
         setBranches(null);
         void host
-          .listLocalBranches(projectId)
+          .listLocalBranches(projectId, placement, repo)
           .then(setBranches)
           .catch(() => setBranches([]));
       }}
     >
       <PopoverTrigger
         disabled={disabled}
-        title="Branches"
+        title={repo ? `${repo}'s branches` : 'Branches'}
         className={cn(
           BRANCH_LINE,
           '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 text-muted-ink hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
         )}
       >
         <GitBranchIcon size={10} className="shrink-0" />
+        {repo && <span className="shrink-0 text-muted-soft">{repo}</span>}
         <span className="truncate">{current ?? 'detached HEAD'}</span>
+        {repoCount > 1 && (
+          <span className="shrink-0 text-muted-soft">· {repoCount} repos</span>
+        )}
         <ChevronDownIcon size={10} className="shrink-0" />
       </PopoverTrigger>
       <PopoverContent
@@ -1223,15 +1521,19 @@ function BranchPicker({
         className="w-80 gap-0 rounded-(--radius-sm) border border-hairline bg-surface p-1 text-ink shadow-none ring-0"
       >
         <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-2 type-caption text-muted-ink">
-          <LaptopIcon size={12} className="shrink-0" />
+          {placement === 'cloud' ? (
+            <CloudIcon size={12} className="shrink-0" />
+          ) : (
+            <LaptopIcon size={12} className="shrink-0" />
+          )}
           <span className="min-w-0 truncate">
             {current ? (
               <>
-                Local is on{' '}
+                {repo ?? (placement === 'cloud' ? 'Cloud' : 'Local')} is on{' '}
                 <span className="font-medium text-ink">{current}</span>
               </>
             ) : (
-              "Local isn't on a branch"
+              `${repo ?? (placement === 'cloud' ? 'Cloud' : 'Local')} isn't on a branch`
             )}
           </span>
           <span className="flex-1" />

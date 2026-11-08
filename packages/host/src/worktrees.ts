@@ -1,36 +1,17 @@
-import {existsSync, mkdirSync, rmSync} from 'node:fs';
 import {basename, join} from 'node:path';
 
-import type {BranchStatus, WorktreeRepo} from '@rokura/protocol/host-api/types';
+import type {
+  BranchStatus,
+  RepoBranchStatus,
+  WorktreeRepo,
+} from '@rokura/protocol/host-api/types';
 
-import {
-  abortIntegration,
-  aheadBehind,
-  branchExists,
-  changedFiles,
-  checkout,
-  currentBranch,
-  defaultBranch,
-  git,
-  headCommit,
-  integrate,
-  integrationInProgress,
-  listWorktrees,
-  remoteBranchExists,
-  removeWorktree,
-  type Strategy,
-  splitRemoteBranch,
-  stash,
-  stashApply,
-  stashDrop,
-  undoStashApply,
-  unmergedFiles,
-} from './git';
+import {type Git, localRepos, type Strategy} from './git';
 
 /**
  * Worktrees: creating, updating, landing and removing them, and swapping one's branch with Local's. A branch can only
  * be checked out in one place. Every step that can fail undoes what it did, and a stash is only dropped once it has
- * applied.
+ * applied. Each takes the `Git` of the machine the checkouts are on, this computer's by default.
  */
 
 export interface Report {
@@ -46,9 +27,10 @@ async function restore(
   sha: string | null,
   what: string,
   report: Report,
+  g: Git,
 ): Promise<void> {
   if (!sha) return;
-  if (await stashApply(cwd, sha)) await stashDrop(cwd, sha);
+  if (await g.stashApply(cwd, sha)) await g.stashDrop(cwd, sha);
   else
     report.warnings.push(
       `${what} conflicted when put back, so it was kept in the stash list (git stash list).`,
@@ -64,20 +46,21 @@ export async function createWorktrees(
   dir: string,
   branch: string,
   from?: string,
+  g: Git = localRepos,
 ): Promise<WorktreeRepo[]> {
-  return addWorktrees(roots, dir, async root => {
+  return addWorktrees(g, roots, dir, async root => {
     const known =
       from &&
-      ((await branchExists(root, from)) ||
-        (await remoteBranchExists(root, from)));
+      ((await g.branchExists(root, from)) ||
+        (await g.remoteBranchExists(root, from)));
 
     const base =
       (known ? from : null) ??
-      (await currentBranch(root)) ??
-      (await defaultBranch(root));
+      (await g.currentBranch(root)) ??
+      (await g.defaultBranch(root));
 
     if (!base) throw new Error(`${name(root)} has no commits to branch from.`);
-    if (await branchExists(root, branch))
+    if (await g.branchExists(root, branch))
       throw new Error(`${name(root)} already has a branch called ${branch}.`);
 
     return {
@@ -98,32 +81,33 @@ export async function existingBranchWorktrees(
   roots: string[],
   dir: string,
   existing: string,
+  g: Git = localRepos,
 ): Promise<WorktreeRepo[]> {
   const first = roots[0];
   if (!first)
     throw new Error("None of this project's folders is a git repository.");
-  const remote = (await branchExists(first, existing))
+  const remote = (await g.branchExists(first, existing))
     ? null
-    : await splitRemoteBranch(first, existing);
+    : await g.splitRemoteBranch(first, existing);
 
-  if (!remote && !(await branchExists(first, existing)))
+  if (!remote && !(await g.branchExists(first, existing)))
     throw new Error(`There's no branch called ${existing}.`);
   const branch = remote?.branch ?? existing;
 
-  if (remote && (await branchExists(first, branch))) {
+  if (remote && (await g.branchExists(first, branch))) {
     throw new Error(
       `There's a local ${branch} already. Pick it from the local branches instead.`,
     );
   }
 
-  return addWorktrees(roots, dir, async root => {
+  return addWorktrees(g, roots, dir, async root => {
     const fallback = async () =>
-      (await currentBranch(root)) ?? (await defaultBranch(root));
+      (await g.currentBranch(root)) ?? (await g.defaultBranch(root));
 
-    const main = await defaultBranch(root);
+    const main = await g.defaultBranch(root);
     const base = main && main !== branch ? main : null;
 
-    if (!remote && (await branchExists(root, branch))) {
+    if (!remote && (await g.branchExists(root, branch))) {
       return {
         branch,
         args: path => ['worktree', 'add', path, branch],
@@ -134,8 +118,8 @@ export async function existingBranchWorktrees(
 
     if (
       remote &&
-      !(await branchExists(root, branch)) &&
-      (await remoteBranchExists(root, existing))
+      !(await g.branchExists(root, branch)) &&
+      (await g.remoteBranchExists(root, existing))
     ) {
       return {
         branch,
@@ -155,7 +139,7 @@ export async function existingBranchWorktrees(
 
     const start = await fallback();
     if (!start) throw new Error(`${name(root)} has no commits to branch from.`);
-    if (await branchExists(root, branch))
+    if (await g.branchExists(root, branch))
       throw new Error(`${name(root)} already has a branch called ${branch}.`);
 
     return {
@@ -178,12 +162,13 @@ interface WorktreePlan {
 
 /** Adds a worktree in each repository as `plan` says, in folders under `dir`; a failure takes all of them back down. */
 async function addWorktrees(
+  g: Git,
   roots: string[],
   dir: string,
   plan: (root: string) => Promise<WorktreePlan>,
 ): Promise<WorktreeRepo[]> {
   const done: {repo: WorktreeRepo; created: boolean}[] = [];
-  mkdirSync(dir, {recursive: true});
+  await g.host.mkdir(dir);
 
   try {
     const used = new Set<string>();
@@ -191,10 +176,10 @@ async function addWorktrees(
     for (const root of roots) {
       const p = await plan(root);
       const path = join(dir, uniqueName(name(root), used));
-      await git(root, p.args(path));
+      await g.git(root, p.args(path));
       // Where it started, so a snapshot or another host can rebuild the worktree from the repository alone.
       const baseCommit = (
-        await git(path, ['rev-parse', 'HEAD']).catch(() => '')
+        await g.git(path, ['rev-parse', 'HEAD']).catch(() => '')
       ).trim();
 
       done.push({
@@ -212,14 +197,14 @@ async function addWorktrees(
     return done.map(d => d.repo);
   } catch (err) {
     for (const {repo: r, created} of done) {
-      await removeWorktree(r.repoRoot, r.path).catch(() => undefined);
+      await g.removeWorktree(r.repoRoot, r.path).catch(() => undefined);
       if (created)
-        await git(r.repoRoot, ['branch', '-D', r.branch]).catch(
-          () => undefined,
-        );
+        await g
+          .git(r.repoRoot, ['branch', '-D', r.branch])
+          .catch(() => undefined);
     }
 
-    rmSync(dir, {recursive: true, force: true});
+    await g.host.remove(dir);
     throw err;
   }
 }
@@ -231,21 +216,22 @@ async function addWorktrees(
 export async function checkoutLocal(
   roots: string[],
   branch: string,
+  g: Git = localRepos,
 ): Promise<void> {
   // Where each one was: its branch, or the commit it was detached at.
   const done: {root: string; was: string}[] = [];
 
   try {
     for (const root of roots) {
-      const on = await currentBranch(root);
+      const on = await g.currentBranch(root);
       if (on === branch) continue;
-      const was = on ?? (await headCommit(root));
-      await git(root, ['checkout', branch, '--']);
+      const was = on ?? (await g.headCommit(root));
+      await g.git(root, ['checkout', branch, '--']);
       done.push({root, was});
     }
   } catch (err) {
     for (const {root, was} of done.reverse())
-      await git(root, ['checkout', was, '--']).catch(() => undefined);
+      await g.git(root, ['checkout', was, '--']).catch(() => undefined);
     throw err;
   }
 }
@@ -267,6 +253,7 @@ export async function syncWorktrees(
   repos: WorktreeRepo[],
   strategy: Strategy,
   options: {commit: boolean} = {commit: false},
+  g: Git = localRepos,
 ): Promise<Report & {updated: number; blocked: boolean}> {
   const report: Report & {updated: number; blocked: boolean} = {
     warnings: [],
@@ -276,32 +263,32 @@ export async function syncWorktrees(
   };
 
   for (const r of repos) {
-    if (!r.baseBranch || !(await branchExists(r.repoRoot, r.baseBranch)))
+    if (!r.baseBranch || !(await g.branchExists(r.repoRoot, r.baseBranch)))
       continue;
-    const {behind} = await aheadBehind(r.path, r.baseBranch, r.branch);
+    const {behind} = await g.aheadBehind(r.path, r.baseBranch, r.branch);
     if (behind === 0) continue;
-    const dirty = (await changedFiles(r.path)).length > 0;
+    const dirty = (await g.changedFiles(r.path)).length > 0;
 
     if (dirty && options.commit) {
-      await git(r.path, ['add', '--all']);
-      await git(r.path, ['commit', '-m', `Work in progress on ${r.branch}`]);
+      await g.git(r.path, ['add', '--all']);
+      await g.git(r.path, ['commit', '-m', `Work in progress on ${r.branch}`]);
     }
 
     const sha =
       dirty && !options.commit
-        ? await stash(
+        ? await g.stash(
             r.path,
             `rokura: updating ${r.branch} from ${r.baseBranch}`,
           )
         : null;
 
-    const before = await headCommit(r.path);
+    const before = await g.headCommit(r.path);
     let conflicts: string[];
 
     try {
-      conflicts = await integrate(r.path, r.baseBranch, strategy);
+      conflicts = await g.integrate(r.path, r.baseBranch, strategy);
     } catch (err) {
-      await restore(r.path, sha, 'Your uncommitted work', report);
+      await restore(r.path, sha, 'Your uncommitted work', report, g);
       throw err;
     }
 
@@ -309,8 +296,8 @@ export async function syncWorktrees(
 
     if (conflicts.length && sha) {
       // Can't leave a merge half done on top of work that was stashed away; undo it and let the user commit first.
-      await abortIntegration(r.path, strategy);
-      await restore(r.path, sha, 'Your uncommitted work', report);
+      await g.abortIntegration(r.path, strategy);
+      await restore(r.path, sha, 'Your uncommitted work', report, g);
       report.blocked = true;
       report.warnings.push(
         `${r.baseBranch} conflicts with ${where} in ${conflicts.join(', ')}. Nothing was changed. Commit your work first, then the conflicts can be resolved in place.`,
@@ -324,15 +311,15 @@ export async function syncWorktrees(
       continue;
     }
 
-    if (sha && !(await stashApply(r.path, sha))) {
+    if (sha && !(await g.stashApply(r.path, sha))) {
       // The update went in, but the uncommitted work clashes with it. Leaving conflict markers in files nobody
       // committed breaks the checkout with no merge to finish, so the update is undone and the work put back.
-      const clashing = await unmergedFiles(r.path);
-      await undoStashApply(r.path, sha, before);
+      const clashing = await g.unmergedFiles(r.path);
+      await g.undoStashApply(r.path, sha, before);
 
-      if (await stashApply(r.path, sha)) await stashDrop(r.path, sha);
+      if (await g.stashApply(r.path, sha)) await g.stashDrop(r.path, sha);
       else {
-        await undoStashApply(r.path, sha, before);
+        await g.undoStashApply(r.path, sha, before);
         report.warnings.push(
           'Your uncommitted work was kept in the stash list (git stash list); restore it from there.',
         );
@@ -346,7 +333,7 @@ export async function syncWorktrees(
       continue;
     }
 
-    if (sha) await stashDrop(r.path, sha);
+    if (sha) await g.stashDrop(r.path, sha);
     report.updated++;
   }
 
@@ -373,6 +360,7 @@ export class MergeBlockedError extends Error {
 export async function mergeWorktrees(
   repos: WorktreeRepo[],
   options: {commit: boolean; switchMain: boolean},
+  g: Git = localRepos,
 ): Promise<Report & {merged: number; target: string | null}> {
   const report: Report & {merged: number; target: string | null} = {
     warnings: [],
@@ -393,7 +381,7 @@ export async function mergeWorktrees(
   let switchTo: string | null = null;
 
   for (const r of repos) {
-    const target = await defaultBranch(r.repoRoot);
+    const target = await g.defaultBranch(r.repoRoot);
     if (!target)
       throw new Error(
         `${name(r.repoRoot)} has no default branch to merge into.`,
@@ -402,10 +390,10 @@ export async function mergeWorktrees(
       throw new Error(
         `${r.branch} is the default branch; there is nothing to merge it into.`,
       );
-    if (!existsSync(r.path))
+    if (!(await g.exists(r.path)))
       throw new Error(`${name(r.repoRoot)}'s worktree folder is missing.`);
-    const dirty = (await changedFiles(r.path)).length > 0;
-    const here = await currentBranch(r.repoRoot);
+    const dirty = (await g.changedFiles(r.path)).length > 0;
+    const here = await g.currentBranch(r.repoRoot);
 
     if (dirty && !options.commit) {
       needCommit = true;
@@ -434,26 +422,27 @@ export async function mergeWorktrees(
     report.target = target;
 
     if (dirty) {
-      await git(r.path, ['add', '--all']);
-      await git(r.path, ['commit', '-m', `Work in progress on ${r.branch}`]);
+      await g.git(r.path, ['add', '--all']);
+      await g.git(r.path, ['commit', '-m', `Work in progress on ${r.branch}`]);
     }
 
-    if ((await aheadBehind(r.repoRoot, target, r.branch)).ahead === 0) continue;
+    if ((await g.aheadBehind(r.repoRoot, target, r.branch)).ahead === 0)
+      continue;
     // Uncommitted work in the main checkout travels with it to the other branch and back.
     const moving = here !== target;
-    const mainDirty = moving && (await changedFiles(r.repoRoot)).length > 0;
+    const mainDirty = moving && (await g.changedFiles(r.repoRoot)).length > 0;
     const sha = mainDirty
-      ? await stash(r.repoRoot, `rokura: merging ${r.branch} into ${target}`)
+      ? await g.stash(r.repoRoot, `rokura: merging ${r.branch} into ${target}`)
       : null;
 
     try {
-      if (moving) await checkout(r.repoRoot, target);
+      if (moving) await g.checkout(r.repoRoot, target);
     } catch (err) {
-      await restore(r.repoRoot, sha, 'Your uncommitted work', report);
+      await restore(r.repoRoot, sha, 'Your uncommitted work', report, g);
       throw err;
     }
 
-    const conflicts = await integrate(r.repoRoot, r.branch, 'merge');
+    const conflicts = await g.integrate(r.repoRoot, r.branch, 'merge');
 
     if (conflicts.length) {
       report.conflicts.push(...conflicts.map(f => `${name(r.repoRoot)}/${f}`));
@@ -465,7 +454,7 @@ export async function mergeWorktrees(
     }
 
     report.merged++;
-    await restore(r.repoRoot, sha, 'Your uncommitted work', report);
+    await restore(r.repoRoot, sha, 'Your uncommitted work', report, g);
   }
 
   return report;
@@ -480,6 +469,7 @@ export async function mergeWorktrees(
 export async function mergeCurrent(
   roots: string[],
   options: {commit: boolean},
+  g: Git = localRepos,
 ): Promise<
   Report & {merged: number; target: string | null; branch: string | null}
 > {
@@ -501,19 +491,19 @@ export async function mergeCurrent(
   const dirtyBranches: string[] = [];
 
   for (const root of roots) {
-    const branch = await currentBranch(root);
+    const branch = await g.currentBranch(root);
     if (!branch)
       throw new Error(
         `${name(root)} isn't on a branch (detached HEAD), so there is nothing to merge.`,
       );
-    const target = await defaultBranch(root);
+    const target = await g.defaultBranch(root);
     if (!target)
       throw new Error(`${name(root)} has no default branch to merge into.`);
     if (branch === target)
       throw new Error(
         `${branch} is the default branch; there is nothing to merge it into.`,
       );
-    const elsewhere = (await listWorktrees(root)).find(
+    const elsewhere = (await g.listWorktrees(root)).find(
       w => w.branch === target,
     );
 
@@ -523,7 +513,7 @@ export async function mergeCurrent(
       );
     }
 
-    const dirty = (await changedFiles(root)).length > 0;
+    const dirty = (await g.changedFiles(root)).length > 0;
     if (dirty && !options.commit) dirtyBranches.push(branch);
     plan.push({root, branch, target, dirty});
   }
@@ -541,13 +531,13 @@ export async function mergeCurrent(
     report.branch = branch;
 
     if (dirty) {
-      await git(root, ['add', '--all']);
-      await git(root, ['commit', '-m', `Work in progress on ${branch}`]);
+      await g.git(root, ['add', '--all']);
+      await g.git(root, ['commit', '-m', `Work in progress on ${branch}`]);
     }
 
-    if ((await aheadBehind(root, target, branch)).ahead === 0) continue;
-    await checkout(root, target);
-    const conflicts = await integrate(root, branch, 'merge');
+    if ((await g.aheadBehind(root, target, branch)).ahead === 0) continue;
+    await g.checkout(root, target);
+    const conflicts = await g.integrate(root, branch, 'merge');
 
     if (conflicts.length) {
       report.conflicts.push(...conflicts.map(f => `${name(root)}/${f}`));
@@ -564,12 +554,13 @@ export async function mergeCurrent(
 export async function removeWorktrees(
   repos: WorktreeRepo[],
   options: {deleteBranch: boolean; force: boolean},
+  g: Git = localRepos,
 ): Promise<Report> {
   const report: Report = {warnings: [], conflicts: []};
 
   if (!options.force) {
     for (const r of repos) {
-      if (existsSync(r.path) && (await changedFiles(r.path)).length) {
+      if ((await g.exists(r.path)) && (await g.changedFiles(r.path)).length) {
         throw new Error(
           `${name(r.repoRoot)}'s worktree has uncommitted changes. Commit them or discard them first.`,
         );
@@ -578,20 +569,22 @@ export async function removeWorktrees(
   }
 
   for (const r of repos) {
-    await removeWorktree(r.repoRoot, r.path);
+    await g.removeWorktree(r.repoRoot, r.path);
 
     // The default branch is never deleted: `-d` would allow it whenever it matches its upstream, e.g. for a worktree an
     // older version of the app left holding it.
     if (
       options.deleteBranch &&
-      r.branch !== (await defaultBranch(r.repoRoot))
+      r.branch !== (await g.defaultBranch(r.repoRoot))
     ) {
       // -d refuses a branch that isn't merged, which is what keeps unlanded commits from being lost.
-      await git(r.repoRoot, ['branch', '-d', r.branch]).catch(() =>
-        report.warnings.push(
-          `Branch ${r.branch} in ${name(r.repoRoot)} was kept: it has commits that aren't merged.`,
-        ),
-      );
+      await g
+        .git(r.repoRoot, ['branch', '-d', r.branch])
+        .catch(() =>
+          report.warnings.push(
+            `Branch ${r.branch} in ${name(r.repoRoot)} was kept: it has commits that aren't merged.`,
+          ),
+        );
     }
   }
 
@@ -600,6 +593,7 @@ export async function removeWorktrees(
 
 export async function branchStatus(
   repos: WorktreeRepo[],
+  g: Git = localRepos,
 ): Promise<BranchStatus> {
   const status: BranchStatus = {
     dirty: 0,
@@ -610,37 +604,56 @@ export async function branchStatus(
     unfinished: false,
   };
 
+  const each: RepoBranchStatus[] = [];
+
   for (const r of repos) {
-    if (!existsSync(r.path)) {
+    if (!(await g.exists(r.path))) {
       status.missing = true;
       continue;
     }
 
-    status.dirty += (await changedFiles(r.path).catch(() => [])).length;
-    const conflicts = await conflictSummary([r.path]);
+    const dirty = (await g.changedFiles(r.path).catch(() => [])).length;
+    status.dirty += dirty;
+    const own: RepoBranchStatus = {
+      name: name(r.repoRoot),
+      branch: r.branch,
+      baseBranch: r.baseBranch,
+      dirty,
+      ahead: 0,
+    };
+
+    each.push(own);
+    const conflicts = await conflictSummary([r.path], g);
     status.conflicts += conflicts.conflicts;
     status.unfinished ||= conflicts.unfinished;
 
     if (r.baseBranch) {
-      const {ahead, behind} = await aheadBehind(r.path, r.baseBranch, r.branch);
+      const {ahead, behind} = await g.aheadBehind(
+        r.path,
+        r.baseBranch,
+        r.branch,
+      );
+
       status.ahead += ahead;
       status.behind += behind;
+      own.ahead = ahead;
     }
   }
 
-  return status;
+  return repos.length > 1 ? {...status, repos: each} : status;
 }
 
 /** Conflicted files, and whether a merge or rebase waits to be finished, across checkouts. */
 export async function conflictSummary(
   paths: string[],
+  g: Git = localRepos,
 ): Promise<Pick<BranchStatus, 'conflicts' | 'unfinished'>> {
   const summary = {conflicts: 0, unfinished: false};
 
   for (const path of paths) {
-    if (!existsSync(path)) continue;
-    summary.conflicts += (await unmergedFiles(path)).length;
-    summary.unfinished ||= (await integrationInProgress(path)) !== null;
+    if (!(await g.exists(path))) continue;
+    summary.conflicts += (await g.unmergedFiles(path)).length;
+    summary.unfinished ||= (await g.integrationInProgress(path)) !== null;
   }
 
   return summary;
@@ -654,25 +667,26 @@ export async function conflictSummary(
  */
 export async function swapWorktrees(
   repos: WorktreeRepo[],
+  g: Git = localRepos,
 ): Promise<{repos: WorktreeRepo[]} & Report> {
   const report: Report = {warnings: [], conflicts: []};
   const done: {was: WorktreeRepo; now: WorktreeRepo}[] = [];
 
   try {
     for (const r of repos) {
-      if (!existsSync(r.path)) {
+      if (!(await g.exists(r.path))) {
         throw new Error(
           `${name(r.repoRoot)}'s worktree folder is missing, so there is nothing to swap with.`,
         );
       }
 
-      const main = await currentBranch(r.repoRoot);
+      const main = await g.currentBranch(r.repoRoot);
       if (!main)
         throw new Error(
           `${name(r.repoRoot)} isn't on a branch (detached HEAD), so it can't be swapped.`,
         );
-      const base = await defaultBranch(r.repoRoot);
-      await swapRepo(r, main, r.branch, report);
+      const base = await g.defaultBranch(r.repoRoot);
+      await swapRepo(g, r, main, r.branch, report);
       done.push({
         was: r,
         now: {
@@ -685,7 +699,7 @@ export async function swapWorktrees(
   } catch (err) {
     // The main checkout now has what the worktree had; swapping the same pair again puts each branch back.
     for (const {was, now} of done.reverse()) {
-      await swapRepo(now, was.branch, now.branch, {
+      await swapRepo(g, now, was.branch, now.branch, {
         warnings: [],
         conflicts: [],
       }).catch(() => undefined);
@@ -699,39 +713,55 @@ export async function swapWorktrees(
 
 /** Puts `incoming` in the main checkout and `outgoing`, which the main checkout has now, in the worktree. */
 async function swapRepo(
+  g: Git,
   r: WorktreeRepo,
   outgoing: string,
   incoming: string,
   report: Report,
 ): Promise<void> {
   const none: Report = {warnings: [], conflicts: []};
-  const mainStash = (await changedFiles(r.repoRoot)).length
-    ? await stash(r.repoRoot, `rokura: swapping ${outgoing}`)
+  const mainStash = (await g.changedFiles(r.repoRoot)).length
+    ? await g.stash(r.repoRoot, `rokura: swapping ${outgoing}`)
     : null;
 
-  const wtStash = (await changedFiles(r.path)).length
-    ? await stash(r.path, `rokura: swapping ${incoming}`)
+  const wtStash = (await g.changedFiles(r.path)).length
+    ? await g.stash(r.path, `rokura: swapping ${incoming}`)
     : null;
 
   try {
     // A branch is only free once nothing has it checked out, so the worktree lets go first.
-    await checkout(r.path, null);
-    await checkout(r.repoRoot, incoming);
-    await checkout(r.path, outgoing);
+    await g.checkout(r.path, null);
+    await g.checkout(r.repoRoot, incoming);
+    await g.checkout(r.path, outgoing);
   } catch (err) {
-    await checkout(r.path, null).catch(() => undefined);
-    await checkout(r.repoRoot, outgoing).catch(() => undefined);
-    await checkout(r.path, incoming).catch(() => undefined);
-    await restore(r.repoRoot, mainStash, "The main checkout's changes", none);
-    await restore(r.path, wtStash, "The worktree's changes", none);
+    await g.checkout(r.path, null).catch(() => undefined);
+    await g.checkout(r.repoRoot, outgoing).catch(() => undefined);
+    await g.checkout(r.path, incoming).catch(() => undefined);
+    await restore(
+      r.repoRoot,
+      mainStash,
+      "The main checkout's changes",
+      none,
+      g,
+    );
+
+    await restore(r.path, wtStash, "The worktree's changes", none, g);
     throw err;
   }
 
-  await restore(r.path, mainStash, `Changes that were on ${outgoing}`, report);
+  await restore(
+    r.path,
+    mainStash,
+    `Changes that were on ${outgoing}`,
+    report,
+    g,
+  );
+
   await restore(
     r.repoRoot,
     wtStash,
     `Changes that were on ${incoming}`,
     report,
+    g,
   );
 }

@@ -214,6 +214,20 @@ export interface BranchStatus {
   conflicts: number;
   /** A merge or rebase is in progress, waiting to be finished or aborted, conflicts resolved or not. */
   unfinished: boolean;
+  /** Each repository's own branch and counts, in the project's order; absent when the place has one or none. */
+  repos?: RepoBranchStatus[];
+}
+
+/** One repository of a multi-repository place. */
+export interface RepoBranchStatus {
+  /** Its folder's name, which picks it out in `listLocalBranches` and `checkoutLocal`. */
+  name: string;
+  /** Null while detached. */
+  branch: string | null;
+  /** What it is measured against: the default branch for a main checkout, the base it was made from for a worktree. */
+  baseBranch: string | null;
+  dirty: number;
+  ahead: number;
 }
 
 /** Whose side, from the user's point of view: their branch is "mine", what is coming in is "theirs". */

@@ -187,6 +187,9 @@ export type CreateWorktreeInput = z.infer<typeof CreateWorktreeInput>;
 /** A local branch to check out. */
 export const LocalBranchName = ExistingBranch;
 
+/** One of a project's repositories, by its folder's name, as `RepoBranchStatus.name` gives it. */
+export const RepoName = z.string().min(1).max(255);
+
 export const WorktreeName = z
   .string()
   .trim()
