@@ -1059,8 +1059,6 @@ function PendingView({
 
 const INBOX_PAGE_SIZE = 10;
 
-const KIND_LABEL = {add: 'New', update: 'Change', remove: 'Forget'} as const;
-
 function PendingRow({
   proposal,
   place,
@@ -1138,15 +1136,7 @@ function PendingRow({
             muted={false}
           />
         )}
-        {!editing && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Removals show as crossed out; only a change needs saying. */}
-            {change.kind === 'update' && (
-              <Capsule tone="accent">{KIND_LABEL[change.kind]}</Capsule>
-            )}
-            <ErrorLine error={error} />
-          </div>
-        )}
+        {!editing && <ErrorLine error={error} />}
       </div>
 
       {editing ? (
