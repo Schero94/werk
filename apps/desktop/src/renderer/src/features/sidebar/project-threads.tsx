@@ -21,6 +21,7 @@ import {
   GitBranchIcon,
   GitForkIcon,
   GitMergeIcon,
+  GlobeIcon,
   KeyRoundIcon,
   LaptopIcon,
   RefreshCwIcon,
@@ -49,7 +50,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
-import {CloudSecretsDialog} from '@/features/home';
+import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
 import type {ProjectTabId} from '@/features/projects';
 import {host, local as localApi} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
@@ -214,6 +215,7 @@ export function ProjectThreads({
   /** The machine a new worktree is being named for, or null. */
   const [naming, setNaming] = useState<Placement | null>(null);
   const [editingSecrets, setEditingSecrets] = useState(false);
+  const [openingPreview, setOpeningPreview] = useState(false);
   /** The worktree whose name is being edited in place. */
   const [renaming, setRenaming] = useState<string | null>(null);
 
@@ -716,6 +718,13 @@ export function ProjectThreads({
   const cloudItems = (
     <>
       <DropdownMenuSeparator />
+      <DropdownMenuItem
+        // A server the agent started on the machine, reached through the provider's forwarded URL.
+        onClick={() => setOpeningPreview(true)}
+      >
+        <GlobeIcon size={13} />
+        Open preview…
+      </DropdownMenuItem>
       <DropdownMenuItem onClick={() => setEditingSecrets(true)}>
         <KeyRoundIcon size={13} />
         Secret files…
@@ -842,6 +851,13 @@ export function ProjectThreads({
         <CloudSecretsDialog
           project={project}
           onClose={() => setEditingSecrets(false)}
+        />
+      )}
+
+      {openingPreview && (
+        <CloudPreviewDialog
+          project={project}
+          onClose={() => setOpeningPreview(false)}
         />
       )}
 

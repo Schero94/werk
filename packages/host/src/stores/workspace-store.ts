@@ -34,11 +34,24 @@ import {fromPortable, mapWorktreePaths, toPortable} from './portable-paths';
 
 export type History = NonNullable<SessionOptions['history']>;
 
-export type StoredProject = Omit<Project, 'sources' | 'worktrees'> & {
+export type StoredProject = Omit<Project, 'sources' | 'worktrees' | 'cloud'> & {
   sources: StoredSource[];
   /** Absent in projects saved before worktrees existed. */
   worktrees?: StoredWorktree[];
+  /** Absent until the project's Cloud is set up. */
+  cloud?: StoredCloud;
 };
+
+/** A project's Cloud: one machine per project, holding Cloud's checkout and the cloud worktrees. */
+export interface StoredCloud {
+  state: 'setting-up' | 'ready';
+  setupThreadId?: string;
+  /** The machine, once it has been made. */
+  boxId?: string;
+  /** The repository remote the machine was cloned from, so another host can find the machine for the same repo. */
+  remote?: string;
+  secretFiles: string[];
+}
 
 export interface ThreadMeta {
   id: string;
@@ -206,15 +219,53 @@ export class WorkspaceStore {
   }
 
   toPublicProject(p: StoredProject): Project {
+    const {cloud, ...rest} = p;
+
     return {
-      ...p,
+      ...rest,
       sources: p.sources.map(toPublicSource),
       worktrees: (p.worktrees ?? []).map(w => ({
         ...w,
         name: w.name ?? w.repos[0]?.branch ?? 'Worktree',
-        problem: worktreeProblem(w, p.sources),
+        // A cloud worktree's folders are on the machine; whether they're there is found out when it's used.
+        problem: w.placement === 'cloud' ? null : worktreeProblem(w, p.sources),
+        placement: w.placement ?? 'local',
       })),
+      cloud: cloud
+        ? {
+            state: cloud.state,
+            setupThreadId: cloud.setupThreadId ?? null,
+            secretFiles: cloud.secretFiles,
+          }
+        : null,
     };
+  }
+
+  /** Changes the project's Cloud record; `null` forgets it. */
+  updateCloud(
+    projectId: string,
+    patch: Partial<StoredCloud> | null,
+  ): StoredCloud | undefined {
+    this.refresh();
+    const project = this.project(projectId);
+    if (!project) throw new Error('Project not found');
+
+    if (patch === null) {
+      delete project.cloud;
+      project.worktrees = (project.worktrees ?? []).filter(
+        w => w.placement !== 'cloud',
+      );
+    } else
+      project.cloud = {
+        state: 'setting-up',
+        secretFiles: [],
+        ...project.cloud,
+        ...patch,
+      };
+
+    this.save();
+
+    return project.cloud;
   }
 
   /** The folders a thread, or a blank thread of the project, works in: the worktree's copies of git folders, if it has one. */
@@ -224,17 +275,25 @@ export class WorkspaceStore {
   ): {name: string; path: string}[] {
     const project = this.project(projectId);
     if (!project) return [];
-    // A cloud thread's folders are in its box, not on this computer.
+    // A cloud thread's folders are on its machine, not on this computer.
     if (this.placement(threadId) === 'cloud') return [];
+    const worktree = this.worktreeOf(projectId, threadId);
+
+    return sandboxMounts(project.sources, worktree);
+  }
+
+  /** The worktree a thread, or the project's blank thread (null), works in; undefined for Local or Cloud's checkout. */
+  worktreeOf(
+    projectId: string,
+    threadId: string | null,
+  ): StoredWorktree | undefined {
     const worktreeId = threadId
       ? this.thread(threadId)?.worktreeId
       : this.draftWorktreeId;
 
-    const worktree = worktreeId
-      ? project.worktrees?.find(w => w.id === worktreeId)
+    return worktreeId
+      ? this.project(projectId)?.worktrees?.find(w => w.id === worktreeId)
       : undefined;
-
-    return sandboxMounts(project.sources, worktree);
   }
 
   /** Opens a project, and a thread in it or a blank one, which works in `worktreeId` (default: Local). */
@@ -247,8 +306,7 @@ export class WorkspaceStore {
     this.refresh();
     this.data.activeProjectId = projectId;
     this.data.activeThreadId = threadId;
-    this.data.draftWorktreeId =
-      threadId || placement === 'cloud' ? null : worktreeId;
+    this.data.draftWorktreeId = threadId ? null : worktreeId;
 
     this.data.draftPlacement =
       !threadId && placement === 'cloud' ? 'cloud' : null;
@@ -439,9 +497,8 @@ export class WorkspaceStore {
       createdAt: now,
       updatedAt: now,
       modelId,
-      ...(placement === 'cloud'
-        ? {placement: 'cloud' as const}
-        : worktreeId && {worktreeId}),
+      ...(placement === 'cloud' && {placement: 'cloud' as const}),
+      ...(worktreeId && {worktreeId}),
       owner: {hostId: hostId(this.dataDir), since: now},
     };
 

@@ -130,8 +130,13 @@ export function toPublicSource(a: StoredSource): Source {
 }
 
 /** A worktree as saved; `problem` is worked out when it's read, and `name` defaults to its branch. */
-export type StoredWorktree = Omit<Worktree, 'problem' | 'name'> & {
+export type StoredWorktree = Omit<
+  Worktree,
+  'problem' | 'name' | 'placement'
+> & {
   name?: string;
+  /** Absent for worktrees on this computer; `cloud` ones are on the project's cloud machine, paths inside it. */
+  placement?: 'cloud';
 };
 
 const realOrSelf = (p: string) => {

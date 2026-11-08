@@ -1,97 +1,478 @@
-import {execFile} from 'node:child_process';
-import {existsSync, realpathSync, rmSync} from 'node:fs';
 import {isAbsolute, join} from 'node:path';
-import {promisify} from 'node:util';
 
-const exec = promisify(execFile);
+import {type GitHost, localGit} from './git-host';
 
-/** git in a folder, with failures carrying git's own message. `env` adds to the app's environment, e.g. GIT_INDEX_FILE. */
-export async function git(
-  cwd: string,
-  args: string[],
-  env?: Record<string, string>,
-): Promise<string> {
-  try {
-    const {stdout} = await exec('git', args, {
-      cwd,
-      maxBuffer: 20 * 1024 * 1024,
-      ...(env && {env: {...process.env, ...env}}),
-    });
+export type Strategy = 'merge' | 'rebase';
 
-    return stdout;
-  } catch (err) {
-    const e = err as {
-      stderr?: string;
-      stdout?: string;
-      code?: number | string;
-      signal?: string;
-    };
+/**
+ * The git work Rokura does on a place's checkouts, on whichever machine holds them: `localRepos` for this computer, or
+ * a `Git` made from a cloud machine's `GitHost`. Every call is the same either way.
+ */
+export class Git {
+  constructor(readonly host: GitHost) {}
 
-    // Some git failures print nothing, so say which command failed and how rather than repeating Node's own wording.
-    const how = e.signal
-      ? `was stopped by ${e.signal}`
-      : `failed (exit ${e.code ?? 'unknown'})`;
+  /** git in a folder, with failures carrying git's own message. `env` adds to the environment, e.g. GIT_INDEX_FILE. */
+  git(cwd: string, args: string[], env?: Record<string, string>) {
+    return this.host.gitRaw(cwd, args, env);
+  }
 
-    throw new Error(
-      e.stderr?.trim() ||
-        e.stdout?.trim() ||
-        `git ${args.slice(0, 2).join(' ')} ${how} without saying why.`,
+  private ok(cwd: string, args: string[]) {
+    return this.git(cwd, args).then(
+      () => true,
+      () => false,
     );
   }
-}
 
-const ok = (cwd: string, args: string[]) =>
-  git(cwd, args).then(
-    () => true,
-    () => false,
-  );
+  exists(abs: string) {
+    return this.host.exists(abs);
+  }
 
-export const isRepo = (root: string) =>
-  ok(root, ['rev-parse', '--is-inside-work-tree']);
+  isRepo(root: string) {
+    return this.ok(root, ['rev-parse', '--is-inside-work-tree']);
+  }
 
-export const hasUpstream = (root: string) =>
-  ok(root, ['rev-parse', '--abbrev-ref', '@{u}']);
+  hasUpstream(root: string) {
+    return this.ok(root, ['rev-parse', '--abbrev-ref', '@{u}']);
+  }
 
-/** The top of the repository a folder is in, as a real path, or null outside git. */
-export async function repoRoot(dir: string): Promise<string | null> {
-  try {
-    return realpathSync(
-      (await git(dir, ['rev-parse', '--show-toplevel'])).trim(),
-    );
-  } catch {
+  /** The top of the repository a folder is in, as a real path, or null outside git. */
+  async repoRoot(dir: string): Promise<string | null> {
+    try {
+      return await this.host.realpath(
+        (await this.git(dir, ['rev-parse', '--show-toplevel'])).trim(),
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  /** The branch checked out, or null when HEAD is detached or the repository has no commits. */
+  async currentBranch(cwd: string): Promise<string | null> {
+    try {
+      return (
+        (
+          await this.git(cwd, ['symbolic-ref', '--short', '-q', 'HEAD'])
+        ).trim() || null
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  branchExists(cwd: string, branch: string) {
+    return this.ok(cwd, [
+      'show-ref',
+      '--verify',
+      '--quiet',
+      `refs/heads/${branch}`,
+    ]);
+  }
+
+  /** A remote branch git knows about, as `origin/x`, from the last fetch. */
+  remoteBranchExists(cwd: string, ref: string) {
+    return this.ok(cwd, [
+      'show-ref',
+      '--verify',
+      '--quiet',
+      `refs/remotes/${ref}`,
+    ]);
+  }
+
+  /** The local branch a remote one would get, and its remote: `origin/feat/x` is `feat/x` on `origin`; null when the
+   * name starts with no remote this repository has. */
+  async splitRemoteBranch(
+    cwd: string,
+    ref: string,
+  ): Promise<{remote: string; branch: string} | null> {
+    return splitRemoteRef(await this.remoteNames(cwd), ref);
+  }
+
+  async remoteNames(cwd: string) {
+    return (await this.git(cwd, ['remote']).catch(() => ''))
+      .split('\n')
+      .filter(Boolean);
+  }
+
+  /** Local and remote branches, the most recently committed to first, without the remotes' HEAD pointers. */
+  async allBranches(
+    cwd: string,
+  ): Promise<{name: string; kind: 'local' | 'remote'; committedAt: number}[]> {
+    const out = await this.git(cwd, [
+      'for-each-ref',
+      '--sort=-committerdate',
+      '--format=%(refname)%09%(committerdate:unix)',
+      'refs/heads',
+      'refs/remotes',
+    ]);
+
+    const branches: {
+      name: string;
+      kind: 'local' | 'remote';
+      committedAt: number;
+    }[] = [];
+
+    for (const line of out.split('\n')) {
+      const [ref, time] = line.split('\t');
+      if (!ref) continue;
+      const local = ref.startsWith('refs/heads/');
+      const name = ref.replace(/^refs\/(heads|remotes)\//, '');
+      if (!local && name.endsWith('/HEAD')) continue;
+      branches.push({
+        name,
+        kind: local ? 'local' : 'remote',
+        committedAt: Number(time) * 1000,
+      });
+    }
+
+    return branches;
+  }
+
+  /** `main` or whatever the remote calls its default, else `main` or `master` if there is one, else null. */
+  async defaultBranch(cwd: string): Promise<string | null> {
+    try {
+      const ref = (
+        await this.git(cwd, [
+          'symbolic-ref',
+          '--short',
+          'refs/remotes/origin/HEAD',
+        ])
+      ).trim();
+
+      const name = ref.replace(/^origin\//, '');
+      if (name && (await this.branchExists(cwd, name))) return name;
+    } catch {
+      // No remote default; look for the usual names.
+    }
+
+    for (const name of ['main', 'master'])
+      if (await this.branchExists(cwd, name)) return name;
+
     return null;
   }
-}
 
-/** The branch checked out, or null when HEAD is detached or the repository has no commits. */
-export async function currentBranch(cwd: string): Promise<string | null> {
-  try {
+  /** Files with uncommitted changes, untracked ones included. */
+  async changedFiles(cwd: string): Promise<string[]> {
+    const out = await this.git(cwd, [
+      'status',
+      '--porcelain',
+      '--untracked-files=all',
+    ]);
+
+    return out.split('\n').filter(l => l.trim());
+  }
+
+  /** Commits on `branch` that `base` lacks (`ahead`), and the other way round (`behind`). */
+  async aheadBehind(
+    cwd: string,
+    base: string,
+    branch: string,
+  ): Promise<{ahead: number; behind: number}> {
+    try {
+      const [behind, ahead] = (
+        await this.git(cwd, [
+          'rev-list',
+          '--left-right',
+          '--count',
+          `${base}...${branch}`,
+        ])
+      )
+        .trim()
+        .split(/\s+/)
+        .map(Number);
+
+      return {ahead: ahead || 0, behind: behind || 0};
+    } catch {
+      return {ahead: 0, behind: 0};
+    }
+  }
+
+  private async stashTip(cwd: string) {
     return (
-      (await git(cwd, ['symbolic-ref', '--short', '-q', 'HEAD'])).trim() || null
+      await this.git(cwd, ['rev-parse', '-q', '--verify', 'refs/stash']).catch(
+        () => '',
+      )
+    ).trim();
+  }
+
+  /**
+   * Stashes every change, untracked files included, and returns the stash's commit, or null when there was nothing.
+   * Stashes are shared by a repository's worktrees, so the commit is how it is found again.
+   */
+  async stash(cwd: string, message: string): Promise<string | null> {
+    const before = await this.stashTip(cwd);
+
+    try {
+      await this.git(cwd, [
+        'stash',
+        'push',
+        '--include-untracked',
+        '-m',
+        message,
+      ]);
+    } catch {
+      // Another git process, such as an editor refreshing its status, can hold the index for a moment.
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await this.git(cwd, [
+        'stash',
+        'push',
+        '--include-untracked',
+        '-m',
+        message,
+      ]);
+    }
+
+    const after = await this.stashTip(cwd);
+
+    return after && after !== before ? after : null;
+  }
+
+  /** Applies a stash made by `stash`; false when it conflicts, in which case the stash is kept either way. */
+  stashApply(cwd: string, sha: string) {
+    return this.ok(cwd, ['stash', 'apply', sha]);
+  }
+
+  /**
+   * Undoes a `stashApply` that conflicted: the checkout goes back to `commit` with nothing uncommitted, and the files the
+   * stash had brought back untracked are removed. The stash itself still holds all of it.
+   */
+  async undoStashApply(
+    cwd: string,
+    sha: string,
+    commit: string,
+  ): Promise<void> {
+    await this.git(cwd, ['reset', '--hard', '-q', commit]);
+    // A stash made with --include-untracked keeps those files in its third parent; only those are removed.
+    const untracked = await this.git(cwd, [
+      'ls-tree',
+      '-r',
+      '-z',
+      '--name-only',
+      `${sha}^3`,
+    ]).catch(() => '');
+
+    for (const file of untracked.split('\0').filter(Boolean))
+      await this.host.remove(join(cwd, file));
+  }
+
+  /** The commit checked out. */
+  async headCommit(cwd: string) {
+    return (await this.git(cwd, ['rev-parse', 'HEAD'])).trim();
+  }
+
+  /** Files left with conflicts, by a merge, rebase or stash apply. */
+  async unmergedFiles(cwd: string): Promise<string[]> {
+    return (
+      await this.git(cwd, ['diff', '--name-only', '--diff-filter=U']).catch(
+        () => '',
+      )
+    )
+      .split('\n')
+      .filter(Boolean);
+  }
+
+  async stashDrop(cwd: string, sha: string): Promise<void> {
+    const list = (await this.git(cwd, ['stash', 'list', '--format=%H'])).split(
+      '\n',
     );
-  } catch {
-    return null;
+
+    const index = list.indexOf(sha);
+    if (index >= 0) await this.git(cwd, ['stash', 'drop', `stash@{${index}}`]);
+  }
+
+  /** Local branches, the most recently committed to first. */
+  async localBranches(cwd: string, limit: number): Promise<string[]> {
+    const out = await this.git(cwd, [
+      'for-each-ref',
+      '--sort=-committerdate',
+      `--count=${limit}`,
+      '--format=%(refname:short)',
+      'refs/heads',
+    ]);
+
+    return out.split('\n').filter(Boolean);
+  }
+
+  /** Checks out a branch, or detaches HEAD at the current commit when `branch` is null. */
+  async checkout(cwd: string, branch: string | null): Promise<void> {
+    await this.git(
+      cwd,
+      branch ? ['checkout', branch] : ['checkout', '--detach'],
+    );
+  }
+
+  /** Removes a worktree whatever it holds, or just forgets one whose folder is already gone. */
+  async removeWorktree(cwd: string, path: string): Promise<void> {
+    try {
+      await this.git(cwd, ['worktree', 'remove', '--force', path]);
+    } catch (err) {
+      await this.git(cwd, ['worktree', 'prune']);
+      if ((await this.listWorktrees(cwd)).some(w => w.path === path)) throw err;
+    }
+  }
+
+  /** Every checkout of the repository: the main one and its worktrees. */
+  async listWorktrees(
+    cwd: string,
+  ): Promise<{path: string; branch: string | null}[]> {
+    const out = await this.git(cwd, ['worktree', 'list', '--porcelain']);
+
+    return Promise.all(
+      out
+        .split('\n\n')
+        .filter(b => b.trim())
+        .map(async block => {
+          const lines = block.split('\n');
+          const path =
+            lines.find(l => l.startsWith('worktree '))?.slice(9) ?? '';
+
+          const ref = lines.find(l => l.startsWith('branch '))?.slice(7);
+
+          return {
+            path: await this.host.realpath(path),
+            branch: ref?.replace(/^refs\/heads\//, '') ?? null,
+          };
+        }),
+    );
+  }
+
+  /**
+   * Brings `ref` into the branch checked out in `cwd`. Returns the conflicting files, with the merge or rebase left
+   * in progress for them to be resolved; empty when it went through.
+   */
+  async integrate(
+    cwd: string,
+    ref: string,
+    strategy: Strategy,
+  ): Promise<string[]> {
+    try {
+      await this.git(
+        cwd,
+        strategy === 'rebase' ? ['rebase', ref] : ['merge', '--no-edit', ref],
+      );
+
+      return [];
+    } catch (err) {
+      const files = await this.unmergedFiles(cwd);
+
+      if (files.length === 0) {
+        await this.abortIntegration(cwd, strategy);
+        throw err;
+      }
+
+      return files;
+    }
+  }
+
+  async abortIntegration(cwd: string, strategy: Strategy): Promise<void> {
+    await this.git(cwd, [
+      strategy === 'rebase' ? 'rebase' : 'merge',
+      '--abort',
+    ]).catch(() => undefined);
+  }
+
+  /** A git-internal path for this checkout (worktrees have their own), made absolute. */
+  private async gitPath(cwd: string, name: string): Promise<string> {
+    const p = (await this.git(cwd, ['rev-parse', '--git-path', name])).trim();
+
+    return isAbsolute(p) ? p : join(cwd, p);
+  }
+
+  /** The merge or rebase waiting to be finished in a checkout, if any. */
+  async integrationInProgress(cwd: string): Promise<Strategy | null> {
+    try {
+      if (
+        (await this.host.exists(await this.gitPath(cwd, 'rebase-merge'))) ||
+        (await this.host.exists(await this.gitPath(cwd, 'rebase-apply')))
+      ) {
+        return 'rebase';
+      }
+
+      return (await this.host.exists(await this.gitPath(cwd, 'MERGE_HEAD')))
+        ? 'merge'
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Finishes a merge (commits it with git's message) or continues a rebase. A rebase can stop again on the next
+   * commit's conflicts, which isn't a failure: they show up as conflicted files.
+   */
+  async continueIntegration(cwd: string, strategy: Strategy): Promise<void> {
+    if (strategy === 'merge') {
+      await this.git(cwd, ['commit', '--no-edit']);
+
+      return;
+    }
+
+    try {
+      // No editor to open: keep each commit's message as it is.
+      await this.git(cwd, ['-c', 'core.editor=true', 'rebase', '--continue']);
+    } catch (err) {
+      if ((await this.unmergedFiles(cwd)).length === 0) throw err;
+    }
+  }
+
+  /**
+   * The conflicted files and which side deleted each, if one did. Porcelain's two letters are ours then theirs; in a
+   * rebase "ours" is the branch being rebased onto, so from the user's side the two swap.
+   */
+  async conflictedFiles(
+    cwd: string,
+    strategy: Strategy | null,
+  ): Promise<{path: string; deletedBy: 'mine' | 'theirs' | 'both' | null}[]> {
+    const out = await this.git(cwd, [
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files=no',
+    ]).catch(() => '');
+
+    const files: {
+      path: string;
+      deletedBy: 'mine' | 'theirs' | 'both' | null;
+    }[] = [];
+
+    const entries = out.split('\0');
+
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
+      const code = entry.slice(0, 2);
+      // Renames carry their old path as the next entry.
+      if (code[0] === 'R' || code[0] === 'C') i++;
+      if (!['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'].includes(code)) continue;
+      const ours = code[0] === 'D';
+      const theirs = code[1] === 'D';
+      const [mine, other] =
+        strategy === 'rebase' ? [theirs, ours] : [ours, theirs];
+
+      files.push({
+        path: entry.slice(3),
+        deletedBy:
+          mine && other ? 'both' : mine ? 'mine' : other ? 'theirs' : null,
+      });
+    }
+
+    return files;
+  }
+
+  /** Resolves a conflicted file to one side's whole version, mine or theirs (see `conflictedFiles`), and stages it. */
+  async resolveToSide(
+    cwd: string,
+    path: string,
+    side: 'mine' | 'theirs',
+    strategy: Strategy | null,
+  ): Promise<void> {
+    const flag =
+      (side === 'mine') === (strategy !== 'rebase') ? '--ours' : '--theirs';
+
+    if (await this.ok(cwd, ['checkout', flag, '--', path]))
+      await this.git(cwd, ['add', '--', path]);
+    // That side has no version of the file: it deleted it.
+    else await this.git(cwd, ['rm', '-q', '--', path]);
   }
 }
-
-export const branchExists = (cwd: string, branch: string) =>
-  ok(cwd, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]);
-
-/** A remote branch git knows about, as `origin/x`, from the last fetch. */
-export const remoteBranchExists = (cwd: string, ref: string) =>
-  ok(cwd, ['show-ref', '--verify', '--quiet', `refs/remotes/${ref}`]);
-
-/** The local branch a remote one would get, and its remote: `origin/feat/x` is `feat/x` on `origin`; null when the
- * name starts with no remote this repository has. */
-export async function splitRemoteBranch(
-  cwd: string,
-  ref: string,
-): Promise<{remote: string; branch: string} | null> {
-  return splitRemoteRef(await remoteNames(cwd), ref);
-}
-
-export const remoteNames = async (cwd: string) =>
-  (await git(cwd, ['remote']).catch(() => '')).split('\n').filter(Boolean);
 
 /** `splitRemoteBranch` with the remotes already read. */
 export function splitRemoteRef(
@@ -106,373 +487,15 @@ export function splitRemoteRef(
   return remote ? {remote, branch: ref.slice(remote.length + 1)} : null;
 }
 
-/** Local and remote branches, the most recently committed to first, without the remotes' HEAD pointers. */
-export async function allBranches(
-  cwd: string,
-): Promise<{name: string; kind: 'local' | 'remote'; committedAt: number}[]> {
-  const out = await git(cwd, [
-    'for-each-ref',
-    '--sort=-committerdate',
-    '--format=%(refname)%09%(committerdate:unix)',
-    'refs/heads',
-    'refs/remotes',
-  ]);
+/** Git on this computer's disk. */
+export const localRepos = new Git(localGit);
 
-  const branches: {
-    name: string;
-    kind: 'local' | 'remote';
-    committedAt: number;
-  }[] = [];
-
-  for (const line of out.split('\n')) {
-    const [ref, time] = line.split('\t');
-    if (!ref) continue;
-    const local = ref.startsWith('refs/heads/');
-    const name = ref.replace(/^refs\/(heads|remotes)\//, '');
-    if (!local && name.endsWith('/HEAD')) continue;
-    branches.push({
-      name,
-      kind: local ? 'local' : 'remote',
-      committedAt: Number(time) * 1000,
-    });
-  }
-
-  return branches;
-}
-
-/** `main` or whatever the remote calls its default, else `main` or `master` if there is one, else null. */
-export async function defaultBranch(cwd: string): Promise<string | null> {
-  try {
-    const ref = (
-      await git(cwd, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
-    ).trim();
-
-    const name = ref.replace(/^origin\//, '');
-    if (name && (await branchExists(cwd, name))) return name;
-  } catch {
-    // No remote default; look for the usual names.
-  }
-
-  for (const name of ['main', 'master'])
-    if (await branchExists(cwd, name)) return name;
-
-  return null;
-}
-
-/** Files with uncommitted changes, untracked ones included. */
-export async function changedFiles(cwd: string): Promise<string[]> {
-  const out = await git(cwd, [
-    'status',
-    '--porcelain',
-    '--untracked-files=all',
-  ]);
-
-  return out.split('\n').filter(l => l.trim());
-}
-
-/** Commits on `branch` that `base` lacks (`ahead`), and the other way round (`behind`). */
-export async function aheadBehind(
-  cwd: string,
-  base: string,
-  branch: string,
-): Promise<{ahead: number; behind: number}> {
-  try {
-    const [behind, ahead] = (
-      await git(cwd, [
-        'rev-list',
-        '--left-right',
-        '--count',
-        `${base}...${branch}`,
-      ])
-    )
-      .trim()
-      .split(/\s+/)
-      .map(Number);
-
-    return {ahead: ahead || 0, behind: behind || 0};
-  } catch {
-    return {ahead: 0, behind: 0};
-  }
-}
-
-const stashTip = async (cwd: string) =>
-  (
-    await git(cwd, ['rev-parse', '-q', '--verify', 'refs/stash']).catch(
-      () => '',
-    )
-  ).trim();
-
-/**
- * Stashes every change, untracked files included, and returns the stash's commit, or null when there was nothing.
- * Stashes are shared by a repository's worktrees, so the commit is how it is found again.
- */
-export async function stash(
-  cwd: string,
-  message: string,
-): Promise<string | null> {
-  const before = await stashTip(cwd);
-
-  try {
-    await git(cwd, ['stash', 'push', '--include-untracked', '-m', message]);
-  } catch {
-    // Another git process, such as an editor refreshing its status, can hold the index for a moment.
-    await new Promise(resolve => setTimeout(resolve, 400));
-    await git(cwd, ['stash', 'push', '--include-untracked', '-m', message]);
-  }
-
-  const after = await stashTip(cwd);
-
-  return after && after !== before ? after : null;
-}
-
-/** Applies a stash made by `stash`; false when it conflicts, in which case the stash is kept either way. */
-export const stashApply = (cwd: string, sha: string) =>
-  ok(cwd, ['stash', 'apply', sha]);
-
-/**
- * Undoes a `stashApply` that conflicted: the checkout goes back to `commit` with nothing uncommitted, and the files the
- * stash had brought back untracked are removed. The stash itself still holds all of it.
- */
-export async function undoStashApply(
-  cwd: string,
-  sha: string,
-  commit: string,
-): Promise<void> {
-  await git(cwd, ['reset', '--hard', '-q', commit]);
-  // A stash made with --include-untracked keeps those files in its third parent; only those are removed.
-  const untracked = await git(cwd, [
-    'ls-tree',
-    '-r',
-    '-z',
-    '--name-only',
-    `${sha}^3`,
-  ]).catch(() => '');
-
-  for (const file of untracked.split('\0').filter(Boolean))
-    rmSync(join(cwd, file), {force: true});
-}
-
-/** The commit checked out. */
-export const headCommit = async (cwd: string) =>
-  (await git(cwd, ['rev-parse', 'HEAD'])).trim();
-
-/** Files left with conflicts, by a merge, rebase or stash apply. */
-export async function unmergedFiles(cwd: string): Promise<string[]> {
-  return (
-    await git(cwd, ['diff', '--name-only', '--diff-filter=U']).catch(() => '')
-  )
-    .split('\n')
-    .filter(Boolean);
-}
-
-export async function stashDrop(cwd: string, sha: string): Promise<void> {
-  const list = (await git(cwd, ['stash', 'list', '--format=%H'])).split('\n');
-  const index = list.indexOf(sha);
-  if (index >= 0) await git(cwd, ['stash', 'drop', `stash@{${index}}`]);
-}
-
-/** Local branches, the most recently committed to first. */
-export async function localBranches(
-  cwd: string,
-  limit: number,
-): Promise<string[]> {
-  const out = await git(cwd, [
-    'for-each-ref',
-    '--sort=-committerdate',
-    `--count=${limit}`,
-    '--format=%(refname:short)',
-    'refs/heads',
-  ]);
-
-  return out.split('\n').filter(Boolean);
-}
-
-/** Checks out a branch, or detaches HEAD at the current commit when `branch` is null. */
-export async function checkout(
-  cwd: string,
-  branch: string | null,
-): Promise<void> {
-  await git(cwd, branch ? ['checkout', branch] : ['checkout', '--detach']);
-}
-
-/** Removes a worktree whatever it holds, or just forgets one whose folder is already gone. */
-export async function removeWorktree(cwd: string, path: string): Promise<void> {
-  try {
-    await git(cwd, ['worktree', 'remove', '--force', path]);
-  } catch (err) {
-    await git(cwd, ['worktree', 'prune']);
-    if ((await listWorktrees(cwd)).some(w => w.path === path)) throw err;
-  }
-}
-
-/** Every checkout of the repository: the main one and its worktrees. */
-export async function listWorktrees(
-  cwd: string,
-): Promise<{path: string; branch: string | null}[]> {
-  const out = await git(cwd, ['worktree', 'list', '--porcelain']);
-
-  return out
-    .split('\n\n')
-    .filter(b => b.trim())
-    .map(block => {
-      const lines = block.split('\n');
-      const path = lines.find(l => l.startsWith('worktree '))?.slice(9) ?? '';
-      const ref = lines.find(l => l.startsWith('branch '))?.slice(7);
-
-      return {
-        path: safeReal(path),
-        branch: ref?.replace(/^refs\/heads\//, '') ?? null,
-      };
-    });
-}
-
-function safeReal(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-}
-
-export type Strategy = 'merge' | 'rebase';
-
-/**
- * Brings `ref` into the branch checked out in `cwd`. Returns the conflicting files, with the merge or rebase left
- * in progress for them to be resolved; empty when it went through.
- */
-export async function integrate(
-  cwd: string,
-  ref: string,
-  strategy: Strategy,
-): Promise<string[]> {
-  try {
-    await git(
-      cwd,
-      strategy === 'rebase' ? ['rebase', ref] : ['merge', '--no-edit', ref],
-    );
-
-    return [];
-  } catch (err) {
-    const files = await unmergedFiles(cwd);
-
-    if (files.length === 0) {
-      await abortIntegration(cwd, strategy);
-      throw err;
-    }
-
-    return files;
-  }
-}
-
-export async function abortIntegration(
-  cwd: string,
-  strategy: Strategy,
-): Promise<void> {
-  await git(cwd, [strategy === 'rebase' ? 'rebase' : 'merge', '--abort']).catch(
-    () => undefined,
-  );
-}
-
-/** A git-internal path for this checkout (worktrees have their own), made absolute. */
-async function gitPath(cwd: string, name: string): Promise<string> {
-  const p = (await git(cwd, ['rev-parse', '--git-path', name])).trim();
-
-  return isAbsolute(p) ? p : join(cwd, p);
-}
-
-/** The merge or rebase waiting to be finished in a checkout, if any. */
-export async function integrationInProgress(
-  cwd: string,
-): Promise<Strategy | null> {
-  try {
-    if (
-      existsSync(await gitPath(cwd, 'rebase-merge')) ||
-      existsSync(await gitPath(cwd, 'rebase-apply'))
-    ) {
-      return 'rebase';
-    }
-
-    return existsSync(await gitPath(cwd, 'MERGE_HEAD')) ? 'merge' : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Finishes a merge (commits it with git's message) or continues a rebase. A rebase can stop again on the next
- * commit's conflicts, which isn't a failure: they show up as conflicted files.
- */
-export async function continueIntegration(
-  cwd: string,
-  strategy: Strategy,
-): Promise<void> {
-  if (strategy === 'merge') {
-    await git(cwd, ['commit', '--no-edit']);
-
-    return;
-  }
-
-  try {
-    // No editor to open: keep each commit's message as it is.
-    await git(cwd, ['-c', 'core.editor=true', 'rebase', '--continue']);
-  } catch (err) {
-    if ((await unmergedFiles(cwd)).length === 0) throw err;
-  }
-}
-
-/**
- * The conflicted files and which side deleted each, if one did. Porcelain's two letters are ours then theirs; in a
- * rebase "ours" is the branch being rebased onto, so from the user's side the two swap.
- */
-export async function conflictedFiles(
-  cwd: string,
-  strategy: Strategy | null,
-): Promise<{path: string; deletedBy: 'mine' | 'theirs' | 'both' | null}[]> {
-  const out = await git(cwd, [
-    'status',
-    '--porcelain=v1',
-    '-z',
-    '--untracked-files=no',
-  ]).catch(() => '');
-
-  const files: {path: string; deletedBy: 'mine' | 'theirs' | 'both' | null}[] =
-    [];
-
-  const entries = out.split('\0');
-
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i]!;
-    const code = entry.slice(0, 2);
-    // Renames carry their old path as the next entry.
-    if (code[0] === 'R' || code[0] === 'C') i++;
-    if (!['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'].includes(code)) continue;
-    const ours = code[0] === 'D';
-    const theirs = code[1] === 'D';
-    const [mine, other] =
-      strategy === 'rebase' ? [theirs, ours] : [ours, theirs];
-
-    files.push({
-      path: entry.slice(3),
-      deletedBy:
-        mine && other ? 'both' : mine ? 'mine' : other ? 'theirs' : null,
-    });
-  }
-
-  return files;
-}
-
-/** Resolves a conflicted file to one side's whole version, mine or theirs (see `conflictedFiles`), and stages it. */
-export async function resolveToSide(
-  cwd: string,
-  path: string,
-  side: 'mine' | 'theirs',
-  strategy: Strategy | null,
-): Promise<void> {
-  const flag =
-    (side === 'mine') === (strategy !== 'rebase') ? '--ours' : '--theirs';
-
-  if (await ok(cwd, ['checkout', flag, '--', path]))
-    await git(cwd, ['add', '--', path]);
-  // That side has no version of the file: it deleted it.
-  else await git(cwd, ['rm', '-q', '--', path]);
-}
+// This computer's git as plain functions, for code that only ever works on local checkouts.
+const l = localRepos;
+export const git = l.git.bind(l);
+export const isRepo = l.isRepo.bind(l);
+export const hasUpstream = l.hasUpstream.bind(l);
+export const repoRoot = l.repoRoot.bind(l);
+export const currentBranch = l.currentBranch.bind(l);
+export const defaultBranch = l.defaultBranch.bind(l);
+export const listWorktrees = l.listWorktrees.bind(l);

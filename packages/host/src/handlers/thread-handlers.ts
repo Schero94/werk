@@ -75,19 +75,22 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     newThread(projectId, worktreeId, placement) {
       const project = store.project(projectId);
       if (!project) throw new Error('Project not found.');
-      const where = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
+      const worktree = worktreeId
+        ? project.worktrees?.find(w => w.id === worktreeId)
+        : undefined;
+
+      if (worktreeId && !worktree) throw new Error('Worktree not found.');
+      // A worktree is on one machine, so its threads run there: the place decides, not the switch.
+      const where = worktree
+        ? (worktree.placement ?? 'local')
+        : (placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local'));
+
       if (!ctx.placements().includes(where))
         throw new Error(
           where === 'cloud'
             ? 'Cloud threads need a cloud sandbox. Set one up in Settings.'
             : 'Threads on this host run in the cloud.',
         );
-      if (where === 'cloud' && worktreeId)
-        throw new Error(
-          'Cloud threads work on their own branch, not a worktree.',
-        );
-      if (worktreeId && !project.worktrees?.some(w => w.id === worktreeId))
-        throw new Error('Worktree not found.');
       ctx.activate(projectId, null, worktreeId ?? null, where);
     },
 

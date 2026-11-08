@@ -151,7 +151,7 @@ test('a call shows while the model writes it, and the same row gets its input wh
   assert.equal(row?.kind === 'tool' && row.writing, true);
   const [group] = groupItems(writing.items).filter(g => g.kind === 'activity');
   assert.deepEqual(group?.kind === 'activity' && activityLabel(group.items), [
-    {text: 'Writing canvas…'},
+    {text: 'Drawing canvas…'},
   ]);
 
   const ran = reduce(writing, {

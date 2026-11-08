@@ -1,19 +1,20 @@
-import {existsSync} from 'node:fs';
-
 import type {AppContext} from './app-context';
-import {currentBranch, repoRoot} from './git';
+import {type Git, localRepos} from './git';
 import type {StoredProject} from './stores/workspace-store';
 
 /** Projects with a worktree operation under way. Their checkouts are mid-change, so nothing reads them as settled. */
 export const moving = new Set<string>();
 
 /** The git repositories among the project's folders, each once. */
-export async function gitRoots(p: StoredProject): Promise<string[]> {
+export async function gitRoots(
+  p: StoredProject,
+  g: Git = localRepos,
+): Promise<string[]> {
   const roots = new Set<string>();
 
   for (const a of p.sources) {
     if (a.kind !== 'folder') continue;
-    const root = existsSync(a.path) ? await repoRoot(a.path) : null;
+    const root = (await g.exists(a.path)) ? await g.repoRoot(a.path) : null;
     if (root) roots.add(root);
   }
 
@@ -27,6 +28,7 @@ export async function gitRoots(p: StoredProject): Promise<string[]> {
 export async function refreshWorktreeBranches(
   ctx: AppContext,
   projectId: string,
+  g: Git = localRepos,
 ): Promise<boolean> {
   if (moving.has(projectId)) return false;
   const {store} = ctx;
@@ -39,7 +41,7 @@ export async function refreshWorktreeBranches(
       w.id,
       await Promise.all(
         w.repos.map(r =>
-          existsSync(r.path) ? currentBranch(r.path) : Promise.resolve(null),
+          g.exists(r.path).then(e => (e ? g.currentBranch(r.path) : null)),
         ),
       ),
     );

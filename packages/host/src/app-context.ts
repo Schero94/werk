@@ -115,7 +115,7 @@ export class AppContext {
   ) {
     const push = events.push.bind(events);
     this.cloud = new CloudThreads(settings, store, env, (threadId, message) =>
-      console.log(`[cloud ${threadId.slice(0, 8)}] ${message}`),
+      push('cloudProgress', {threadId, message}),
     );
 
     this.mcp = new McpService({
@@ -284,6 +284,15 @@ export class AppContext {
         this.memoryWatch.onEvent(threadId, event),
       onTurnFinished: threadId => {
         void this.snapshots.request(threadId);
+        // The setup thread's first turn getting to the end means the machine is ready for every later cloud thread.
+        const meta = store.thread(threadId);
+        const cloud = meta && store.project(meta.projectId)?.cloud;
+        if (
+          meta &&
+          cloud?.state === 'setting-up' &&
+          cloud.setupThreadId === threadId
+        )
+          store.updateCloud(meta.projectId, {state: 'ready'});
         // Unread unless the user is looking at it right now; the renderer chimes when a thread turns unread.
         if (!this.isWatching(threadId))
           store.updateThread(threadId, {unread: true});

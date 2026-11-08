@@ -147,6 +147,33 @@ export interface Worktree {
   repos: WorktreeRepo[];
   /** Why threads can't run in it right now, e.g. its folder was deleted. */
   problem: string | null;
+  /** Where its checkout is: on this computer, or on the project's cloud machine (paths are inside the machine). */
+  placement: Placement;
+}
+
+/**
+ * A project's Cloud: its own checkout and worktrees on one cloud machine per project, which mirrors Local. Null until
+ * the user sets it up.
+ */
+export interface ProjectCloud {
+  /** `setting-up` while the setup thread is getting the machine ready; `ready` once it has finished. */
+  state: 'setting-up' | 'ready';
+  /** The thread that set the machine up. */
+  setupThreadId: string | null;
+  /** Files on this computer, relative to the project's first folder, copied to the machine each time it starts. */
+  secretFiles: string[];
+}
+
+/** A local file a cloud machine could take its secrets from. */
+export interface SecretFileChoice {
+  /** Relative to the project's first folder, or starting with `~/`. */
+  path: string;
+  /** How many variables it sets. */
+  count: number;
+  /** It holds something that looks like a live production key. */
+  live: boolean;
+  /** Git ignores it, so it isn't in the clone. */
+  ignored: boolean;
 }
 
 export interface Project {
@@ -162,6 +189,8 @@ export interface Project {
   warnSharedCommits?: boolean;
   /** Its threads neither see long-term memory nor suggest entries for it. On when absent. */
   memoryOff?: boolean;
+  /** Its Cloud place; null until set up. */
+  cloud: ProjectCloud | null;
 }
 
 export type ThreadStatus = 'idle' | 'running' | 'waiting';

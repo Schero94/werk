@@ -44,6 +44,8 @@ export interface CloudProvider {
   writeFile(id: string, abs: string, data: string): Promise<void>;
   list(id: string, abs: string): Promise<DirEntry[]>;
   stat(id: string, abs: string): Promise<FileStat | undefined>;
+  /** A URL that reaches `port` on the box, for previews; absent when the provider can't forward ports. */
+  previewUrl?(id: string, port: number): Promise<string>;
 }
 
 /** Quotes a value for a POSIX shell. */

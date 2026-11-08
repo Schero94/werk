@@ -424,6 +424,8 @@ export interface Pushes {
   terminalExit: {id: string; exitCode: number};
   /** A checkout's tabs changed: one opened, closed, renamed, restarted or ended. */
   tabsChanged: PlaceTabs;
+  /** A cloud thread's machine is getting ready ("Starting…", "Cloning…"); the thread's next event means it's done. */
+  cloudProgress: {threadId: string; message: string};
   /** The window entered or left full screen; macOS hides the traffic lights there. */
   fullscreenChanged: boolean;
 }

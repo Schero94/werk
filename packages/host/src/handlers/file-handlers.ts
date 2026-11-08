@@ -70,7 +70,8 @@ export function fileHandlers(
       m => abs === m.path || abs.startsWith(`${m.path}/`),
     );
 
-    if (!mount || !threadId || !store.thread(threadId)?.cloudBoxId) return null;
+    if (!mount || !threadId || store.thread(threadId)?.placement !== 'cloud')
+      return null;
     const info = await box.stat(abs).catch(() => undefined);
     if (!info) return null;
 

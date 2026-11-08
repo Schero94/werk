@@ -64,8 +64,9 @@ test('a cloud thread works, commits and pushes in its box, never in the laptop c
   assert.ok(box instanceof CloudSandbox);
   await box.writeFile('README.md', 'hello\n');
 
-  // Its box was saved with the thread, so it's found again after a restart.
-  assert.ok(ctx.store.thread(threadId)?.cloudBoxId);
+  // The project's machine was saved with the project, so every Cloud thread finds it again after a restart.
+  assert.ok(ctx.store.project(projectId)?.cloud?.boxId);
+  assert.equal(ctx.store.thread(threadId)?.cloudBoxId, undefined);
   assert.equal(existsSync(join(work, 'README.md')), false);
 
   const file = await handlers.findFile('README.md');
@@ -89,9 +90,8 @@ test('a cloud thread works, commits and pushes in its box, never in the laptop c
   const pushed = await handlers.pushChanges(threadId, ['README.md']);
   assert.equal(pushed.unpushed, 0);
 
-  // The thread's branch is on the remote; the laptop's checkout is untouched.
-  const branch = git(origin, 'branch', '--list', 'rokura/*');
-  assert.match(branch, /rokura\//);
+  // Cloud is on the remote's branch, as Local would be, and pushes there; the laptop's checkout is untouched.
+  assert.match(git(origin, 'log', '--oneline', 'main'), /Add readme/);
   assert.equal(git(work, 'status', '--porcelain'), '');
 
   // Snapshots run against the box too.
@@ -99,8 +99,11 @@ test('a cloud thread works, commits and pushes in its box, never in the laptop c
   assert.equal(repos.length, 1);
   assert.equal(repos[0]!.host, box.git);
 
+  // Deleting a thread keeps the project's machine; resetting Cloud removes it.
   handlers.deleteThread(threadId);
   await new Promise(r => setTimeout(r, 50));
+  assert.equal(boxes.boxes.size, 1);
+  await ctx.cloud.destroyMachine(projectId);
   assert.equal(boxes.boxes.size, 0);
   assert.equal(
     readFileSync(join(work, '.git', 'HEAD'), 'utf8').trim(),
@@ -166,6 +169,6 @@ test('a repository known only by URL is a project for cloud threads', async () =
   if (source.kind === 'repo') source.url = origin;
   const box = ctx.cloud.sandbox(project.id, 't-1');
   const res = await box.exec('git rev-parse --abbrev-ref HEAD');
-  assert.match(res.output, /rokura\//);
+  assert.match(res.output, /main/);
   host.dispose();
 });

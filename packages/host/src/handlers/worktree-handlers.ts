@@ -44,7 +44,7 @@ type WorktreeHandlers = Pick<
 >;
 
 /** The machine a place's checkouts are on: git there, its main checkouts, and where its worktrees go. */
-export interface PlaceMachine {
+interface PlaceMachine {
   placement: Placement;
   g: Git;
   /** The repositories' main checkouts: Local's, or Cloud's on the project's machine. */

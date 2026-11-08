@@ -43,17 +43,38 @@ export interface BoxGit {
     args: readonly string[],
     env?: Record<string, string>,
   ): Promise<string>;
+  gitRaw(
+    cwd: string,
+    args: readonly string[],
+    env?: Record<string, string>,
+  ): Promise<string>;
+  exists(abs: string): Promise<boolean>;
+  realpath(abs: string): Promise<string>;
+  mkdir(abs: string): Promise<void>;
+  readFile(abs: string): Promise<string>;
   size(abs: string): Promise<number | undefined>;
   tempPath(): string;
   writeFile(abs: string, data: string): Promise<void>;
   remove(abs: string): Promise<void>;
 }
 
+/** A file put on the machine each time it starts, e.g. a `.env` from this computer. Never committed. */
+export interface MachineFile {
+  /** Absolute, inside the machine. */
+  abs: string;
+  data: string;
+}
+
 export interface CloudSandboxOptions {
   provider: CloudProvider;
   repos: readonly CloudRepo[];
-  /** The branch the thread works on, e.g. `rokura/<thread>`. */
-  branch: string;
+  /**
+   * The branch each clone is put on, e.g. `rokura/<thread>`. Absent keeps the remote's branch (`ref`, or its default),
+   * as a project machine's main checkout does.
+   */
+  branch?: string;
+  /** Read each time the machine starts and written into it, after the clones. */
+  files?: () => Promise<MachineFile[]>;
   /** The box this thread already has, to reuse. */
   boxId?: string;
   /** Called with a new box's id so the host can save it with the thread. */
@@ -82,34 +103,67 @@ export class CloudSandbox implements Sandbox {
   private starting: Promise<string> | undefined;
   private readonly maxOutputBytes: number;
 
-  constructor(private readonly opts: CloudSandboxOptions) {
+  /** The machine this is a view of, when it works in another checkout on the same machine (a cloud worktree). */
+  private readonly parent: CloudSandbox | undefined;
+
+  constructor(
+    private readonly opts: CloudSandboxOptions,
+    view?: {parent: CloudSandbox; mounts: readonly Mount[]},
+  ) {
     if (opts.repos.length === 0)
       throw new Error('A cloud sandbox needs at least one repository');
+    this.parent = view?.parent;
     this.boxId = opts.boxId;
     this.maxOutputBytes = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
-    this.mounts = opts.repos.map(r => ({
-      name: r.name,
-      path: posix.join(opts.provider.workdir, r.name),
-    }));
+    this.mounts =
+      view?.mounts ??
+      opts.repos.map(r => ({
+        name: r.name,
+        path: posix.join(opts.provider.workdir, r.name),
+      }));
+
+    if (view) {
+      this.git = view.parent.git;
+
+      return;
+    }
 
     const box = () => this.ready();
     const provider = opts.provider;
 
+    const gitRaw = async (
+      cwd: string,
+      args: readonly string[],
+      env: Record<string, string> = {},
+    ) => {
+      const id = await box();
+      const res = await provider.exec(id, gitCommand(args), {
+        cwd,
+        env: {...this.gitEnv(), ...env},
+      });
+
+      if (res.exitCode !== 0)
+        throw new Error(
+          `git ${args.join(' ')} failed: ${(res.stderr || res.stdout).trim()}`,
+        );
+
+      return res.stdout;
+    };
+
     this.git = {
-      git: async (cwd, args, env = {}) => {
-        const id = await box();
-        const res = await provider.exec(id, gitCommand(args), {
-          cwd,
-          env: {...this.gitEnv(), ...env},
-        });
+      git: async (cwd, args, env) => (await gitRaw(cwd, args, env)).trim(),
+      gitRaw,
+      exists: async abs =>
+        (await provider.stat(await box(), abs)) !== undefined,
+      realpath: async abs => {
+        const res = await provider.exec(await box(), `realpath -q ${shq(abs)}`);
 
-        if (res.exitCode !== 0)
-          throw new Error(
-            `git ${args.join(' ')} failed: ${(res.stderr || res.stdout).trim()}`,
-          );
-
-        return res.stdout.trim();
+        return res.exitCode === 0 ? res.stdout.trim() || abs : abs;
       },
+      mkdir: async abs => {
+        await provider.exec(await box(), `mkdir -p ${shq(abs)}`);
+      },
+      readFile: async abs => provider.readFile(await box(), abs),
       size: async abs => (await provider.stat(await box(), abs))?.size,
       tempPath: () => `/tmp/rokura-${randomUUID()}`,
       writeFile: async (abs, data) =>
@@ -122,11 +176,30 @@ export class CloudSandbox implements Sandbox {
 
   /** The box's id once it has one. */
   get box(): string | undefined {
-    return this.boxId;
+    return this.parent ? this.parent.box : this.boxId;
+  }
+
+  /** The machine's main checkouts, one per repository: Cloud's own, which `view`s of worktrees sit beside. */
+  get checkouts(): readonly Mount[] {
+    return this.opts.repos.map(r => ({
+      name: r.name,
+      path: posix.join(this.opts.provider.workdir, r.name),
+    }));
+  }
+
+  /** Where cloud worktrees go on the machine. */
+  get worktreesDir(): string {
+    return posix.join(this.opts.provider.workdir, '.worktrees');
+  }
+
+  /** The same machine working in other folders on it, e.g. a cloud worktree's. Stopping it is the machine's job. */
+  view(mounts: readonly Mount[]): CloudSandbox {
+    return new CloudSandbox(this.opts, {parent: this.parent ?? this, mounts});
   }
 
   /** Makes or wakes the box and clones what's missing; every call waits for it, so callers needn't. */
   ready(): Promise<string> {
+    if (this.parent) return this.parent.ready();
     this.starting ??= this.prepare().catch(err => {
       this.starting = undefined;
       throw err;
@@ -137,6 +210,7 @@ export class CloudSandbox implements Sandbox {
 
   /** Stops the box; the next call wakes it. */
   async stop(): Promise<void> {
+    if (this.parent) return;
     const id = this.boxId;
     this.starting = undefined;
     if (id) await this.opts.provider.stop(id);
@@ -144,6 +218,7 @@ export class CloudSandbox implements Sandbox {
 
   /** Deletes the box and everything in it. */
   async destroy(): Promise<void> {
+    if (this.parent) return;
     const id = this.boxId;
     this.starting = undefined;
     this.boxId = undefined;
@@ -266,6 +341,11 @@ export class CloudSandbox implements Sandbox {
       await this.clone(id, repo.name, origins[i]!, dir);
     }
 
+    // Secrets and the like come fresh from this computer on every start, so they're never kept in the machine's image.
+    const files = (await this.opts.files?.()) ?? [];
+    if (files.length) onProgress?.('Copying secret files…');
+    for (const f of files) await provider.writeFile(id, f.abs, f.data);
+
     return id;
   }
 
@@ -298,10 +378,17 @@ export class CloudSandbox implements Sandbox {
     if (ref) {
       // A commit the default clone lacks (another branch's) is fetched on its own.
       await run(['fetch', 'origin', ref], dir).catch(() => '');
-      await run(['checkout', '-B', branch, ref], dir).catch(() =>
-        run(['checkout', '-B', branch, `origin/${ref}`], dir),
+      const name = branch ?? ref;
+      await run(['checkout', '-B', name, `origin/${ref}`], dir).catch(() =>
+        run(['checkout', '-B', name, ref], dir),
       );
-    } else await run(['checkout', '-B', branch], dir);
+
+      if (!branch)
+        await run(
+          ['branch', '--set-upstream-to', `origin/${ref}`, name],
+          dir,
+        ).catch(() => '');
+    } else if (branch) await run(['checkout', '-B', branch], dir);
     await run(['config', 'user.name', 'Rokura'], dir);
     await run(['config', 'user.email', 'agent@rokura.local'], dir);
   }

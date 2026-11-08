@@ -161,6 +161,17 @@ export function daytona(opts: DaytonaOptions): CloudProvider {
       await call(`${api}/sandbox/${id}/stop`, {method: 'POST'});
     },
 
+    async previewUrl(id, port) {
+      const link = await json<{url: string; token?: string}>(
+        `${api}/sandbox/${id}/ports/${port}/preview-url`,
+      );
+
+      // A private sandbox's link needs its token; Daytona takes it as a query parameter too.
+      return link.token
+        ? `${link.url}${link.url.includes('?') ? '&' : '?'}DAYTONA_SANDBOX_AUTH_KEY=${encodeURIComponent(link.token)}`
+        : link.url;
+    },
+
     async delete(id) {
       toolboxes.delete(id);
       await call(`${api}/sandbox/${id}`, {method: 'DELETE'});

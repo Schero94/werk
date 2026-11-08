@@ -1,5 +1,5 @@
 import type {CreateWorktreeInput} from '@rokura/protocol/host-api/inputs';
-import type {BranchChoice} from '@rokura/protocol/host-api/types';
+import type {BranchChoice, Placement} from '@rokura/protocol/host-api/types';
 import {
   CircleAlertIcon,
   CloudIcon,
@@ -30,13 +30,17 @@ import {cn} from '@/lib/utils';
 type Mode = 'new' | 'existing';
 
 /** The branches whose name has `query` in it, read again as it changes, a moment after typing stops. */
-function useBranches(projectId: string, query: string): BranchChoice[] | null {
+function useBranches(
+  projectId: string,
+  query: string,
+  placement: Placement,
+): BranchChoice[] | null {
   const [branches, setBranches] = useState<BranchChoice[] | null>(null);
   useEffect(() => {
     let live = true;
     const timer = setTimeout(() => {
       host
-        .listBranches(projectId, query)
+        .listBranches(projectId, query, placement)
         .then(list => live && setBranches(list))
         .catch(() => live && setBranches([]));
     }, 150);
@@ -45,7 +49,7 @@ function useBranches(projectId: string, query: string): BranchChoice[] | null {
       live = false;
       clearTimeout(timer);
     };
-  }, [projectId, query]);
+  }, [projectId, query, placement]);
 
   return branches;
 }
@@ -56,11 +60,14 @@ function useBranches(projectId: string, query: string): BranchChoice[] | null {
  */
 export function NewWorktreeDialog({
   projectId,
+  placement = 'local',
   current,
   onClose,
   onCreate,
 }: {
   projectId: string;
+  /** The machine it's made on: this computer, or the project's cloud machine. */
+  placement?: Placement;
   /** Local's branch, which a new branch starts from unless another is picked. */
   current: string | null;
   onClose: () => void;
@@ -74,8 +81,9 @@ export function NewWorktreeDialog({
   const [picked, setPicked] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const starts = useBranches(projectId, '');
-  const matches = useBranches(projectId, query);
+  const starts = useBranches(projectId, '', placement);
+  const matches = useBranches(projectId, query, placement);
+  const main = placement === 'cloud' ? 'Cloud' : 'Local';
 
   const start = from ?? current ?? starts?.find(b => b.isDefault)?.name ?? '';
   const startGroups = useMemo<SearchSelectGroup[]>(() => {
@@ -106,8 +114,8 @@ export function NewWorktreeDialog({
     try {
       await onCreate(
         mode === 'new'
-          ? {branch: name.trim(), ...(start && {from: start})}
-          : {existing: choice!.name},
+          ? {branch: name.trim(), ...(start && {from: start}), placement}
+          : {existing: choice!.name, placement},
       );
 
       onClose();
@@ -148,10 +156,13 @@ export function NewWorktreeDialog({
           }}
         >
           <DialogHeader>
-            <DialogTitle>New worktree</DialogTitle>
+            <DialogTitle>
+              {placement === 'cloud' ? 'New cloud worktree' : 'New worktree'}
+            </DialogTitle>
             <DialogDescription>
-              A separate folder for threads to work in. Your terminal and editor
-              stay on Local.
+              {placement === 'cloud'
+                ? "A separate folder on the project's cloud machine. Cloud stays on its branch."
+                : 'A separate folder for threads to work in. Your terminal and editor stay on Local.'}
             </DialogDescription>
           </DialogHeader>
           <div className="flex gap-1 rounded-(--radius-sm) bg-surface-card p-1">
@@ -185,7 +196,7 @@ export function NewWorktreeDialog({
                 />
                 <FieldDescription>
                   {start === current
-                    ? 'The branch Local is on.'
+                    ? `The branch ${main} is on.`
                     : 'The new branch starts at its latest commit.'}
                 </FieldDescription>
               </Field>

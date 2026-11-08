@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
-import {PaperclipIcon} from '@/components/icons';
+import {PaperclipIcon, SpinnerIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {
   type ArtifactFix,
@@ -54,7 +54,7 @@ import {
   observationsAt,
   windowAt,
 } from '@/features/context-meter';
-import {NewThread, StartError, Welcome} from '@/features/home';
+import {CloudSetup, NewThread, StartError, Welcome} from '@/features/home';
 import {McpIconsContext, useMcpIcons} from '@/features/mcp';
 import {
   MemoryNav,
@@ -80,6 +80,7 @@ import {cn} from '@/lib/utils';
 import {AppRail} from './app-rail';
 import {Titlebar} from './titlebar';
 import {useAppState} from './use-app-state';
+import {useCloudProgress} from './use-cloud-progress';
 import {type NavLocation, useNavHistory} from './use-nav-history';
 import {useProjectEditor} from './use-project-editor';
 import {useScrollFade} from './use-scroll-fade';
@@ -474,6 +475,8 @@ export function App() {
     setPendingTab(null);
   }, [pendingTab, placeInView]);
 
+  const cloudProgress = useCloudProgress(session?.threadId ?? null);
+
   if (!settings || !workspace || !session) return null;
   if (onboarding)
     return (
@@ -779,6 +782,12 @@ export function App() {
       }
       above={
         <>
+          {cloudProgress && (
+            <div className="flex items-center gap-2 px-3 py-1.5 type-small text-muted-ink">
+              <SpinnerIcon size={12} />
+              {cloudProgress}
+            </div>
+          )}
           <QueueBar
             queued={queued}
             running={transcript.running}
@@ -1232,6 +1241,16 @@ export function App() {
                         )
                       }
                       onEditProject={editProject}
+                    />
+                  ) : !hasItems &&
+                    !session.threadId &&
+                    placement === 'cloud' &&
+                    !project.cloud ? (
+                    <CloudSetup
+                      key={project.id}
+                      project={project}
+                      connected={workspace.placements.includes('cloud')}
+                      onOpenSettings={() => openSettings('cloud')}
                     />
                   ) : !hasItems ? (
                     <NewThread project={project} composer={composer(false)} />

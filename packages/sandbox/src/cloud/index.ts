@@ -5,6 +5,7 @@ export {
   CloudSandbox,
   type CloudSandboxOptions,
   httpsRemote,
+  type MachineFile,
 } from './cloud-sandbox.ts';
 export {daytona, type DaytonaOptions} from './daytona.ts';
 export {localBoxes} from './local-boxes.ts';

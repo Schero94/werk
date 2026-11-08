@@ -24,8 +24,18 @@ export {
 export const Id = z.string().min(1).max(200);
 const text = (max: number) => z.string().max(max);
 
-/** A checkout of a project: its main one with a null `worktreeId`, or one of its worktrees. */
-export const Place = z.strictObject({projectId: Id, worktreeId: Id.nullable()});
+/** Where a place runs: this computer, or the project's cloud machine. */
+export const Placement = z.enum(['local', 'cloud']);
+
+/**
+ * A checkout of a project: its main one with a null `worktreeId` (Local, or Cloud with `cloud` placement), or one of
+ * its worktrees, which knows its own placement.
+ */
+export const Place = z.strictObject({
+  projectId: Id,
+  worktreeId: Id.nullable(),
+  placement: Placement.optional(),
+});
 
 const isAbsolutePath = (p: string) =>
   p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\');
@@ -66,7 +76,6 @@ export const SourceInput = z.discriminatedUnion('kind', [
   }),
 ]);
 
-export const Placement = z.enum(['local', 'cloud']);
 export type SourceInput = z.infer<typeof SourceInput>;
 
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
@@ -177,6 +186,8 @@ export const CreateWorktreeInput = z
     existing: ExistingBranch.optional(),
     /** What to call it; defaults to its branch. */
     name: z.string().trim().min(1).max(100).optional(),
+    /** Where to make it: beside Local on this computer (default), or on the project's cloud machine. */
+    placement: Placement.optional(),
   })
   .refine(
     i => !i.existing || (!i.branch && !i.from),
@@ -216,6 +227,20 @@ export const SyncInput = z.strictObject({
   commit: z.boolean(),
 });
 export type SyncInput = z.infer<typeof SyncInput>;
+
+/** The local files, relative to the project's first folder or under `~/`, a cloud machine takes its secrets from. */
+export const SecretFiles = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .max(1024)
+      .refine(
+        p => !p.startsWith('/') && !p.split(/[\\/]/).includes('..'),
+        'A secret file is a path inside the project, or under ~/.',
+      ),
+  )
+  .max(50);
 
 export const ResolveConflictInput = z.strictObject({
   /** The checkout, as `ConflictCheckout.id` gives it. */
