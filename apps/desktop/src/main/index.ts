@@ -1,4 +1,5 @@
 import {existsSync} from 'node:fs';
+import {join} from 'node:path';
 
 import {
   adoptLoginShellPath,
@@ -17,9 +18,12 @@ import {devDataHandlers} from './ipc/dev-data-handlers';
 import {ipcAdapter} from './ipc/register';
 import {terminalHandlers} from './ipc/terminal-handlers';
 import {handlePreviews, registerPreviewScheme} from './preview-scheme';
+import {finishAfterLoopProbe, mark} from './startup-trace';
 import {Tabs} from './tabs';
 import {Terminals} from './terminals';
 import {APP_ICON, MainWindow} from './window';
+
+mark('main-loaded');
 
 // Dev and stable builds share data by default; ROKURA_SEPARATE_DATA=1 gives the dev server instance its own.
 if (
@@ -34,7 +38,12 @@ const devData = new DevData();
 if (DevData.enabled) devData.apply();
 
 // A dev build is started from a terminal and already has the shell's PATH.
-if (app.isPackaged) adoptLoginShellPath();
+// Never blocks startup: the shell answers in the background, and the last launch's PATH is used meanwhile.
+if (app.isPackaged)
+  adoptLoginShellPath(
+    process.env,
+    join(app.getPath('userData'), 'shell-path.txt'),
+  );
 registerPreviewScheme();
 
 const window = new MainWindow();
@@ -90,9 +99,11 @@ async function restart(): Promise<void> {
 }
 
 app.whenReady().then(() => {
+  mark('electron-ready');
   if (process.platform === 'darwin' && existsSync(APP_ICON))
     app.dock?.setIcon(APP_ICON);
   boot();
+  mark('host-built');
   handlePreviews(threadId =>
     (host as Host).context.store.attachmentsDir(threadId),
   );
@@ -105,6 +116,13 @@ app.whenReady().then(() => {
 
   ipcAdapter(dispatcher, window.isTrustedSender);
   window.open();
+  mark('window-created');
+  const contents = window.browserWindow?.webContents;
+  contents?.once('did-finish-load', () => mark('page-loaded'));
+  // The renderer's first paint; after it the user sees the app.
+  window.browserWindow?.once('ready-to-show', () => mark('first-paint'));
+  // Main-process time spent answering the renderer's first calls (thread, usage) shows up as stalls here.
+  finishAfterLoopProbe(6000);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) window.open();

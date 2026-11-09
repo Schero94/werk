@@ -1,0 +1,48 @@
+# Packages the electron-vite build in out/ into installers under dist/. Run with `pnpm dist`.
+appId: com.riqwan.rokura
+productName: Rokura
+copyright: Copyright © 2026 Riqwan
+directories:
+  output: dist
+  buildResources: resources
+files:
+  - out/main/**
+  - out/preload/**
+  - out/renderer/**
+  - resources/**
+  - package.json
+# node-pty is a native module; it has to live outside the asar archive to be loaded.
+asarUnpack:
+  - '**/node_modules/node-pty/**'
+npmRebuild: true
+# The UI is English-only; Electron's other locale packs are dead weight for the first-launch scan.
+electronLanguages: [en]
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon.png
+  target:
+    # Apple Silicon only: half the size of a universal build, so macOS's first-launch check of the app is faster.
+    - target: dmg
+      arch: [arm64]
+  minimumSystemVersion: '12.0'
+  hardenedRuntime: true
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.plist
+  # Notarizes when APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID are set; skipped otherwise.
+  notarize: true
+dmg:
+  artifactName: Rokura-${version}-mac.dmg
+win:
+  icon: resources/icon.png
+  target: nsis
+nsis:
+  artifactName: Rokura-${version}-setup.exe
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+linux:
+  icon: resources/icon.png
+  category: Development
+  target: AppImage
+appImage:
+  artifactName: Rokura-${version}.AppImage
+publish: null

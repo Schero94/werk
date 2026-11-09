@@ -7,7 +7,9 @@ import {defineConfig} from 'electron-vite';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 
-// Workspace packages ship TypeScript source, so they must be bundled rather than required at runtime.
+// Workspace packages ship TypeScript source, so they must be bundled rather than required at runtime. More generally,
+// only package.json `dependencies` stay external and get copied into the installer, so that list is kept to native
+// modules (node-pty); everything else is a devDependency and bundled, which keeps the installed app small.
 const bundled = [
   '@rokura/core',
   '@rokura/host',

@@ -1,11 +1,17 @@
 {
   "name": "@rokura/desktop",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
+  "description": "Rokura, a coding agent for your repositories",
+  "author": "Riqwan",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "electron-vite build",
+    "dist": "electron-vite build && electron-builder",
+    "dist:mac": "electron-vite build && electron-builder --mac",
+    "dist:win": "electron-vite build && electron-builder --win",
+    "dist:linux": "electron-vite build && electron-builder --linux",
     "build:web": "vite build -c vite.web.config.ts",
     "start": "electron-vite preview",
     "bench:memory": "electron --js-flags=--expose-gc scripts/bench-memory.cjs",
@@ -14,23 +20,19 @@
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json"
   },
   "dependencies": {
+    "node-pty": "^1.1.0"
+  },
+  "devDependencies": {
+    "@base-ui/react": "^1.8.0",
+    "@fontsource-variable/fraunces": "^5.3.0",
     "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/source-serif-4": "^5.3.0",
+    "@rokura/config": "workspace:*",
     "@rokura/core": "workspace:*",
     "@rokura/host": "workspace:*",
     "@rokura/mcp": "workspace:*",
     "@rokura/protocol": "workspace:*",
     "@rokura/sandbox": "workspace:*",
-    "mermaid": "^11.17.2",
-    "node-pty": "^1.1.0",
-    "simple-icons": "^16.36.0",
-    "sonner": "^2.0.8",
-    "zod": "^4.6.5"
-  },
-  "devDependencies": {
-    "@base-ui/react": "^1.8.0",
-    "@fontsource-variable/fraunces": "^5.3.0",
-    "@fontsource-variable/source-serif-4": "^5.3.0",
-    "@rokura/config": "workspace:*",
     "@tailwindcss/vite": "^4.3.3",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -41,8 +43,10 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.4.0",
     "electron": "^44.4.5",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^5.0.0",
     "lucide-react": "^1.49.0",
+    "mermaid": "^11.17.2",
     "monaco-editor": "^0.52.2",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
@@ -50,9 +54,12 @@
     "react-syntax-highlighter": "^16.1.1",
     "remark-gfm": "^4.0.1",
     "shadcn": "^4.21.0",
+    "simple-icons": "^16.37.0",
+    "sonner": "^2.0.8",
     "tailwindcss": "^4.3.3",
     "tw-animate-css": "^1.4.0",
-    "vite": "^7.3.6"
+    "vite": "^7.3.6",
+    "zod": "^4.6.5"
   },
   "productName": "Rokura"
 }
