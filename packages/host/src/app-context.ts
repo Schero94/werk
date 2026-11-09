@@ -282,7 +282,7 @@ export class AppContext {
           previewTools({
             threadId,
             threadDir: store.attachmentsDir(threadId),
-            mounts: runtime.sandbox.mounts,
+            sandbox: runtime.sandbox,
           }),
           appTools({
             mcp: mcpAppTool({service: this.mcp, project, onChanged}),

@@ -1,6 +1,6 @@
 import {existsSync, statSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
-import {basename, extname, join, normalize, resolve} from 'node:path';
+import {basename, extname, join, normalize, posix, resolve} from 'node:path';
 
 import {type ExtraTools, fail, ok, toolFromDef} from '@rokura/core';
 import {
@@ -13,7 +13,7 @@ import {
   SHOW_PREVIEW,
   THUMB_PATH,
 } from '@rokura/protocol/host-api/preview';
-import type {Mount} from '@rokura/sandbox';
+import {CloudSandbox, type Mount, type Sandbox} from '@rokura/sandbox';
 import {z} from 'zod';
 
 import {kitAsset} from './canvas-assets';
@@ -25,6 +25,7 @@ import {
   PREVIEWS_DIR,
   realish,
   snapshotFolder,
+  snapshotRemoteFolder,
   threadPreviewRoot,
 } from './preview-files';
 
@@ -104,22 +105,49 @@ function workspacePath(mounts: readonly Mount[], rel: string): string {
 export function previewTools({
   threadId,
   threadDir,
-  mounts,
+  sandbox,
 }: {
   threadId: string;
   threadDir: string;
-  mounts: readonly Mount[];
+  sandbox: Sandbox;
 }): ExtraTools {
+  const mounts = sandbox.mounts;
   const projectDir = mounts[0]?.path;
   if (!projectDir) return {tools: {}};
+  // A cloud thread's files are on another machine: its paths aren't this computer's, and only its shell reaches them.
+  const remote = sandbox instanceof CloudSandbox;
 
-  try {
-    ensurePreviewsIgnored(projectDir);
-  } catch {
-    // A folder the app can't write to can't hold previews either; the tool says so when it's used.
+  if (remote) {
+    const dir = posix.join(projectDir, PREVIEWS_DIR);
+    void sandbox
+      .run(
+        'sh',
+        [
+          '-c',
+          `mkdir -p "$1" && { [ -f "$1/.gitignore" ] || printf '%s\\n' "# Previews Rokura's agent builds: scratch files, never committed." '*' > "$1/.gitignore"; }`,
+          'sh',
+          dir,
+        ],
+        {cwd: projectDir},
+      )
+      .catch(() => {});
+  } else {
+    try {
+      ensurePreviewsIgnored(projectDir);
+    } catch {
+      // A folder the app can't write to can't hold previews either; the tool says so when it's used.
+    }
   }
 
-  const root = realish(threadPreviewRoot(projectDir, threadId));
+  const root = remote
+    ? posix.join(projectDir, PREVIEWS_DIR, threadId)
+    : realish(threadPreviewRoot(projectDir, threadId));
+
+  const inside = remote
+    ? (p: string, c: string) =>
+        c === p || c.startsWith(p.endsWith('/') ? p : `${p}/`)
+    : isInside;
+
   const folder = `${workspacePath(mounts, join(PREVIEWS_DIR, threadId))}/`;
 
   const tool = toolFromDef({
@@ -136,31 +164,39 @@ export function previewTools({
         return fail((err as Error).message);
       }
 
-      if (!isInside(root, dir))
+      if (!inside(root, dir))
         return fail(
           `Build previews in this thread's preview folder, ${folder}, and show them from there.`,
         );
-      if (!existsSync(dir) || !statSync(dir).isDirectory())
-        return fail(`Folder not found: ${input.dir}`);
+      const isDir = remote
+        ? (await sandbox.stat(dir).catch(() => undefined)) !== undefined &&
+          (await sandbox.readDir(dir).then(
+            () => true,
+            () => false,
+          ))
+        : existsSync(dir) && statSync(dir).isDirectory();
+
+      if (!isDir) return fail(`Folder not found: ${input.dir}`);
       const pages = input.pages ?? [{file: 'index.html', label: input.title}];
 
       for (const page of pages) {
-        const file = resolve(dir, page.file);
+        const file = remote
+          ? posix.resolve(dir, page.file)
+          : resolve(dir, page.file);
 
-        if (
-          !isInside(dir, file) ||
-          !/\.html?$/i.test(file) ||
-          !existsSync(file)
-        ) {
+        const exists = remote
+          ? (await sandbox.stat(file).catch(() => undefined)) !== undefined
+          : existsSync(file);
+
+        if (!inside(dir, file) || !/\.html?$/i.test(file) || !exists) {
           return fail(`${page.file} isn't an HTML file in ${input.dir}.`);
         }
       }
 
       try {
-        await snapshotFolder(
-          dir,
-          join(threadDir, 'previews', previewKey(ctx.callId)),
-        );
+        const dest = join(threadDir, 'previews', previewKey(ctx.callId));
+        if (remote) await snapshotRemoteFolder(sandbox, dir, dest);
+        else await snapshotFolder(dir, dest);
       } catch (err) {
         return fail((err as Error).message);
       }

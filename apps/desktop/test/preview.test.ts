@@ -58,7 +58,7 @@ async function setup() {
   const {tools} = previewTools({
     threadId: THREAD,
     threadDir: path.join(data, THREAD),
-    mounts,
+    sandbox: sandbox as never,
   });
 
   const tool = tools[SHOW_PREVIEW]!;

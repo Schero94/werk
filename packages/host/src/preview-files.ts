@@ -10,6 +10,8 @@ import {
 import {copyFile} from 'node:fs/promises';
 import {dirname, isAbsolute, join, relative} from 'node:path';
 
+import type {Sandbox} from '@rokura/sandbox';
+
 /** Where threads build previews in a project folder; ignored by git through the .gitignore the app puts there. */
 export const PREVIEWS_DIR = join('.rokura', 'previews');
 
@@ -94,6 +96,68 @@ export async function snapshotFolder(
   for (const file of files) {
     mkdirSync(dirname(join(dest, file)), {recursive: true});
     await copyFile(join(src, file), join(dest, file));
+  }
+
+  return files.length;
+}
+
+/**
+ * Like `snapshotFolder`, for a folder on another machine (a cloud sandbox) that's only reachable through its shell.
+ * Only regular files are copied, never through a symlink, and the limits are checked there before anything is sent.
+ */
+export async function snapshotRemoteFolder(
+  sandbox: Pick<Sandbox, 'run'>,
+  src: string,
+  dest: string,
+  limits = SNAPSHOT_LIMITS,
+): Promise<number> {
+  // The first line is the file count and total bytes; then each file is its path on one line and its base64 on the next.
+  const script = `set -e
+cd "$1"
+n=$(find . -type f | wc -l)
+b=$(find . -type f -exec cat {} + | wc -c)
+echo "$n $b"
+if [ "$n" -gt "$2" ] || [ "$b" -gt "$3" ]; then exit 0; fi
+find . -type f | while IFS= read -r f; do printf '%s\\n' "$f"; base64 < "$f" | tr -d '\\n'; echo; done`;
+
+  const res = await sandbox.run(
+    'sh',
+    ['-c', script, 'sh', src, String(limits.maxFiles), String(limits.maxBytes)],
+    {cwd: src, timeoutMs: 300_000, maxBuffer: limits.maxBytes * 2},
+  );
+
+  if (res.exitCode !== 0)
+    throw new Error(
+      `Couldn't read the preview folder: ${(res.stderr || res.stdout).trim()}`,
+    );
+  const lines = res.stdout.split('\n');
+  const [count, bytes] = (lines[0] ?? '').trim().split(/\s+/).map(Number);
+
+  if (count! > limits.maxFiles)
+    throw new Error(
+      `The preview folder has more than ${limits.maxFiles} files; build only what the page needs.`,
+    );
+
+  if (bytes! > limits.maxBytes) {
+    const mb = (n: number) => `${Math.ceil(n / 1024 / 1024)} MB`;
+    throw new Error(
+      `The preview folder is ${mb(bytes!)}, over the ${mb(limits.maxBytes)} limit.`,
+    );
+  }
+
+  const files: {rel: string; data: Buffer}[] = [];
+
+  for (let i = 1; i + 1 < lines.length; i += 2) {
+    const rel = lines[i]!.replace(/^\.\//, '');
+    if (!rel || !isInside(dest, join(dest, rel))) continue;
+    files.push({rel, data: Buffer.from(lines[i + 1]!, 'base64')});
+  }
+
+  rmSync(dest, {recursive: true, force: true});
+
+  for (const {rel, data} of files) {
+    mkdirSync(dirname(join(dest, rel)), {recursive: true});
+    writeFileSync(join(dest, rel), data);
   }
 
   return files.length;
