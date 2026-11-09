@@ -1019,12 +1019,12 @@ function worktreeMenu({
         const dirty = ws?.dirty ?? 0;
         const threads =
           own.length === 1
-            ? 'Its thread moves'
-            : `Its ${own.length} threads move`;
+            ? 'Its thread is archived'
+            : `Its ${own.length} threads are archived`;
 
         if (
           !confirm(
-            `Remove the ${worktree.name} worktree${placement === 'cloud' ? ' from Cloud' : ''}?\n${threads} back to ${main}'s main checkout. The ${branch} branch is deleted too, unless it has unmerged work.`,
+            `Remove the ${worktree.name} worktree${placement === 'cloud' ? ' from Cloud' : ''}?\n${own.length ? `${threads}. ` : ''}The ${branch} branch is deleted too, unless it has unmerged work.`,
           )
         )
           return;
@@ -1038,7 +1038,7 @@ function worktreeMenu({
           return;
         void run(() =>
           host.removeWorktree(project.id, worktree.id, {
-            threads: 'local',
+            threads: 'archive',
             force,
           }),
         );

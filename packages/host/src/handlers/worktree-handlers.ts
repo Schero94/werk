@@ -867,7 +867,9 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         return result(
           input.threads === 'local'
             ? `Removed the worktree; its threads moved to ${main}.`
-            : 'Removed the worktree.',
+            : input.threads === 'archive'
+              ? 'Removed the worktree and archived its threads.'
+              : 'Removed the worktree.',
           removed,
         );
       });
