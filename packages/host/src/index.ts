@@ -38,6 +38,7 @@ export {
 } from './env.ts';
 export {HostEvents, type PushListener, type PushName} from './events.ts';
 export {hostId} from './host-id.ts';
+export type {PageInspection, PageInspector} from './canvas-check.ts';
 export {KeyCipher} from './key-cipher.ts';
 export {cloudBranch, cloudRepos, CloudThreads} from './cloud.ts';
 export {adoptLoginShellPath} from './platform.ts';

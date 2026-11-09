@@ -57,6 +57,12 @@ export const previewUrl = (
 ): string =>
   `${PREVIEW_SCHEME}://${threadId.toLowerCase()}.${previewKey(callId)}/${encodePath(file)}`;
 
+/** The host that serves the canvas kit's shared files (Mermaid, the font), bundled with the app, to every page. */
+export const KIT_HOST = 'kit';
+
+export const kitUrl = (file: string): string =>
+  `${PREVIEW_SCHEME}://${KIT_HOST}/${file}`;
+
 /** The host part that serves a thread's attached files instead of a preview. */
 export const ATTACHMENT_KEY = 'attachments';
 

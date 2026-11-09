@@ -1,0 +1,53 @@
+import type {PageInspector} from '@rokura/host';
+import {DESKTOP_HEIGHT} from '@rokura/protocol/host-api/preview';
+import {BrowserWindow} from 'electron';
+
+/** Longest a check may take; past it the canvas is shown unchecked. */
+const TIMEOUT_MS = 15_000;
+
+/**
+ * Draws a canvas in a window the user never sees and runs the kit's check in it. The page is sandboxed like in the
+ * chat: no node, no network beyond the preview scheme.
+ */
+export const inspectPage: PageInspector = async ({url, width, script}) => {
+  const win = new BrowserWindow({
+    show: false,
+    width,
+    height: DESKTOP_HEIGHT,
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      offscreen: true,
+    },
+  });
+
+  win.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
+  win.webContents.on('will-navigate', e => e.preventDefault());
+
+  const timer = new Promise<null>(resolve =>
+    setTimeout(() => resolve(null), TIMEOUT_MS),
+  );
+
+  try {
+    return await Promise.race([
+      (async () => {
+        await win.loadURL(url);
+        const result = (await win.webContents.executeJavaScript(script)) as {
+          errors?: unknown;
+          issues?: unknown;
+        };
+
+        const list = (v: unknown) =>
+          Array.isArray(v) ? v.map(String).slice(0, 10) : [];
+
+        return {errors: list(result?.errors), issues: list(result?.issues)};
+      })(),
+      timer,
+    ]);
+  } catch {
+    return null;
+  } finally {
+    win.destroy();
+  }
+};

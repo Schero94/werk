@@ -3,10 +3,21 @@ import {join} from 'node:path';
 
 import {type ExtraTools, fail, ok, toolFromDef} from '@rokura/core';
 import {SHOW_CANVAS} from '@rokura/protocol/host-api/canvas';
-import {previewKey} from '@rokura/protocol/host-api/preview';
+import {
+  DESKTOP_WIDTH,
+  previewKey,
+  previewUrl,
+} from '@rokura/protocol/host-api/preview';
 import {z} from 'zod';
 
+import {CHECK_SCRIPT, checkSource, type PageInspector} from './canvas-check';
 import {canvasDocument, KIT_REFERENCE} from './canvas-kit';
+import {
+  NAMED_THEMES,
+  resolveTheme,
+  type ThemeChoices,
+  themeCss,
+} from './canvas-theme';
 
 /** Large enough for a rich page, small enough to keep transcripts sane. */
 const MAX_HTML = 200_000;
@@ -26,6 +37,21 @@ const schema = z.object({
     .max(MAX_HTML)
     .describe(
       'The page body as HTML, with any <style> and <script> it needs. The design kit is added around it.',
+    ),
+  theme: z
+    .union([
+      z.string().max(40),
+      z.object({
+        primary: z.string().max(40),
+        surface: z.string().max(40).optional(),
+        ink: z.string().max(40).optional(),
+        danger: z.string().max(40).optional(),
+        radius: z.string().max(20).optional(),
+      }),
+    ])
+    .optional()
+    .describe(
+      `Only when the user asks for a look: a named style (${Object.keys(NAMED_THEMES).join(', ')}), "project" for the project's own design system, or colours they gave. It's saved for the project, so later canvases keep it. Default: the project's design system, else n8n.`,
     ),
 });
 
@@ -48,7 +74,21 @@ const SECTION = `${SHOW_CANVAS} is your whiteboard. Its job is to help the user 
 ${KIT_REFERENCE}`;
 
 /** The canvas tool for one thread: each call's page is saved under the thread, where show_preview's pages are served. */
-export function canvasTools({threadDir}: {threadDir: string}): ExtraTools {
+export function canvasTools({
+  threadId,
+  threadDir,
+  projectDir,
+  choices,
+  inspect,
+}: {
+  threadId: string;
+  threadDir: string;
+  /** The project's folder, to find its design system; absent for none. */
+  projectDir?: string;
+  choices?: ThemeChoices;
+  /** Draws the page out of sight to check it; absent without a desktop. */
+  inspect?: PageInspector;
+}): ExtraTools {
   const tool = toolFromDef({
     description: DESCRIPTION,
     schema,
@@ -56,21 +96,54 @@ export function canvasTools({threadDir}: {threadDir: string}): ExtraTools {
       if (!ctx.callId)
         return fail('This call has no id to keep the canvas under.');
       const dir = join(threadDir, 'previews', previewKey(ctx.callId));
+      const theme = await resolveTheme({
+        choice: input.theme,
+        choices,
+        projectDir,
+      });
 
       try {
         await mkdir(dir, {recursive: true});
         await writeFile(
           join(dir, 'index.html'),
-          canvasDocument(input.title, input.html),
+          canvasDocument(input.title, input.html, themeCss(theme.tokens)),
         );
       } catch (err) {
         return fail((err as Error).message);
       }
 
-      return ok(
-        "Showing the canvas in the chat. Script errors aren't reported back, so ask the user if it looks right.",
-        input.title,
-      );
+      const issues = checkSource(input.html);
+      const drawn = inspect
+        ? await inspect({
+            url: previewUrl(threadId, ctx.callId, 'index.html'),
+            width: DESKTOP_WIDTH,
+            script: CHECK_SCRIPT,
+          }).catch(() => null)
+        : null;
+
+      const errors = drawn?.errors ?? [];
+      issues.push(...(drawn?.issues ?? []));
+
+      const lines = [
+        `Showing the canvas in the chat, styled with ${theme.source}.`,
+      ];
+      if (errors.length)
+        lines.push(
+          `Script errors, so parts may be missing:\n${errors.map(e => `- ${e}`).join('\n')}`,
+        );
+      if (issues.length)
+        lines.push(
+          `Problems the user will see:\n${issues.map(e => `- ${e}`).join('\n')}`,
+        );
+      if (errors.length || issues.length)
+        lines.push('Fix them and show it again with the same group.');
+      else if (!drawn)
+        lines.push(
+          "It couldn't be drawn here to check, so ask the user if it looks right.",
+        );
+      else lines.push('It was drawn and checked: no problems found.');
+
+      return ok(lines.join('\n\n'), input.title);
     },
   });
 

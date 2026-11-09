@@ -19,6 +19,7 @@ import {
   shell,
 } from 'electron';
 
+import {inspectPage} from './page-inspector';
 import type {MainWindow} from './window';
 
 /** Secrets encrypted with the OS keychain, base64-encoded: the format settings have always used on desktop. */
@@ -94,6 +95,7 @@ function desktopShell(window: MainWindow): DesktopShell {
       return result.canceled ? [] : result.filePaths;
     },
     isFocused: () => window.browserWindow?.isFocused() ?? false,
+    inspectPage,
     async openInBrowser(path) {
       const browser = await app
         .getApplicationInfoForProtocol('https://')

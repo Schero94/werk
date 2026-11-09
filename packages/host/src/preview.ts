@@ -6,6 +6,7 @@ import {type ExtraTools, fail, ok, toolFromDef} from '@rokura/core';
 import {
   ATTACHMENT_KEY,
   DESKTOP_WIDTH,
+  KIT_HOST,
   MAX_PREVIEW_PAGES,
   PREVIEW_SCHEME,
   previewKey,
@@ -15,6 +16,7 @@ import {
 import type {Mount} from '@rokura/sandbox';
 import {z} from 'zod';
 
+import {kitAsset} from './canvas-assets';
 import {
   CONTENT_TYPES,
   ensurePreviewsIgnored,
@@ -306,6 +308,20 @@ function servePending(url: URL): Response {
   });
 }
 
+/** The kit's shared files, the same for every page; cacheable, and readable by fonts and scripts on opaque origins. */
+async function serveKit(url: URL): Promise<Response> {
+  const asset = await kitAsset(url.pathname.slice(1));
+  if (!asset) return new Response(null, {status: 404});
+
+  return new Response(new Uint8Array(asset.body), {
+    headers: {
+      'content-type': asset.type,
+      'access-control-allow-origin': '*',
+      'cache-control': 'public, max-age=86400',
+    },
+  });
+}
+
 /**
  * Serves the files of saved previews, each from its own host, as `rokura-preview://` requests. A plain fetch handler, so
  * the desktop app serves it through Electron's protocol and a headless host could serve it over HTTP.
@@ -316,6 +332,7 @@ export function previewHandler(
 ): (req: Request) => Promise<Response> {
   return async req => {
     const url = new URL(req.url);
+    if (url.hostname === KIT_HOST) return serveKit(url);
     if (url.hostname === PENDING_HOST) return servePending(url);
     const attached = ATTACHMENT_HOST.exec(url.hostname);
     if (attached) return serveAttachment(threadDir(attached[1]!), url);

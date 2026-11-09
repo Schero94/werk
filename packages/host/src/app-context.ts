@@ -1,3 +1,5 @@
+import {join} from 'node:path';
+
 import {
   agentTools,
   appTools,
@@ -27,6 +29,7 @@ import type {
 } from '@rokura/protocol/host-api/types';
 
 import {canvasTools} from './canvas';
+import {ThemeChoices} from './canvas-theme';
 import {CloudThreads} from './cloud';
 import {Dreamer} from './dreaming';
 import type {HostEnv} from './env';
@@ -94,6 +97,8 @@ export class AppContext {
   readonly memoryWatch: MemoryWatch;
   /** Cloud threads' sandboxes, one box each. */
   readonly cloud: CloudThreads;
+  /** The canvas style the user named for each project. */
+  readonly themeChoices: ThemeChoices;
   /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */
   readonly settingsHost: SettingsHost = {
     view: () => this.settings.toPublic(this.catalog),
@@ -114,6 +119,10 @@ export class AppContext {
     readonly events: HostEvents,
   ) {
     const push = events.push.bind(events);
+    this.themeChoices = new ThemeChoices(
+      join(env.dataDir, 'canvas-themes.json'),
+    );
+
     this.cloud = new CloudThreads(settings, store, env, (threadId, message) =>
       push('cloudProgress', {threadId, message}),
     );
@@ -263,7 +272,13 @@ export class AppContext {
           skills,
           mcp,
           askUserTools(),
-          canvasTools({threadDir: store.attachmentsDir(threadId)}),
+          canvasTools({
+            threadId,
+            threadDir: store.attachmentsDir(threadId),
+            projectDir: project.dirs[0],
+            choices: this.themeChoices,
+            inspect: this.env.desktop?.inspectPage,
+          }),
           previewTools({
             threadId,
             threadDir: store.attachmentsDir(threadId),

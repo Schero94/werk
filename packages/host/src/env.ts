@@ -1,5 +1,7 @@
 import type {CloudProvider, SandboxFactory} from '@rokura/sandbox';
 
+import type {PageInspector} from './canvas-check';
+
 /**
  * Encrypts secrets (API keys, MCP secrets and tokens) before they're saved in settings. The desktop app uses the OS
  * keychain; a headless host uses a key it's given (`KeyCipher`).
@@ -25,6 +27,8 @@ export interface DesktopShell {
   isFocused(): boolean;
   /** Opens a file in the default web browser, whatever app its type would normally open in. */
   openInBrowser(path: string): Promise<void>;
+  /** Draws a page in a hidden window and runs a check in it, so a canvas is checked before the user sees it. */
+  inspectPage?: PageInspector;
 }
 
 /** Image work for attachments. The desktop app uses Electron's; `passthroughImages` does none. */
