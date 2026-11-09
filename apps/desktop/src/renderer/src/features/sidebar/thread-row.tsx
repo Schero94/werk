@@ -1,5 +1,5 @@
 import type {ThreadSummary} from '@rokura/protocol/host-api/types';
-import {ArchiveIcon, CloudIcon} from 'lucide-react';
+import {ArchiveIcon} from 'lucide-react';
 import {useState} from 'react';
 
 import {PencilIcon, SpinnerIcon} from '@/components/icons';
@@ -81,13 +81,6 @@ export function ThreadRow({
                   : thread.title
               }
             >
-              {thread.placement === 'cloud' && (
-                <CloudIcon
-                  size={11}
-                  className="shrink-0 text-muted-soft"
-                  aria-label="Cloud sandbox"
-                />
-              )}
               <SidebarLabel
                 className={cn(
                   thread.unread && !active && 'font-medium text-ink',
