@@ -168,6 +168,8 @@ export function App() {
 
   const [editor, setEditor] = useProjectEditor();
   const [contextOpen, setContextOpen] = useState(false);
+  // An agent commit asked for from the review page, for the changes bar to show once it's back.
+  const [agentCommitAsked, setAgentCommitAsked] = useState(false);
   const [pageRef, pageFade] = useScrollFade<HTMLElement>();
   // An artifact's tab puts its versions over the sidebar while it's in front.
   const [artifactSidebarHost, setArtifactSidebarHost] =
@@ -802,6 +804,8 @@ export function App() {
             running={transcript.running}
             onOpen={() => setShowChanges(true)}
             onAskAgent={({text, intent}) => void send(text, [], intent)}
+            agentCommitAsked={agentCommitAsked}
+            onAgentCommitSeen={() => setAgentCommitAsked(false)}
           />
           {contextOpen && session.contextWindow ? (
             <ContextPanel
@@ -1194,6 +1198,7 @@ export function App() {
                       git={git}
                       onAskAgent={({text, intent}) => {
                         void send(text, [], intent);
+                        if (intent.kind === 'commit') setAgentCommitAsked(true);
                         setShowChanges(false);
                       }}
                       onComments={setReview}

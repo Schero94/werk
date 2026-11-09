@@ -38,6 +38,8 @@ export function ChangesBar({
   running,
   onOpen,
   onAskAgent,
+  agentCommitAsked = false,
+  onAgentCommitSeen,
 }: {
   changes: FileChange[];
   diffs: Map<string, LoadedDiff>;
@@ -47,11 +49,22 @@ export function ChangesBar({
   onOpen: () => void;
   /** Sends the agent a message, as if the user typed it. */
   onAskAgent: (message: {text: string; intent: MessageIntent}) => void;
+  /** The agent was asked to commit from elsewhere (the review page), so the bar shows it committing; cleared via `onAgentCommitSeen`. */
+  agentCommitAsked?: boolean;
+  onAgentCommitSeen?: () => void;
 }) {
   const [message, setMessage] = useState<string | null>(null);
   // Set once the agent's been asked to commit, until the run doing it ends; the bar then only shows that it's committing.
   const [agentCommitting, setAgentCommitting] = useState(false);
   const sawRun = useRef(false);
+  // The review page hides the bar, so its request is picked up when the bar mounts again.
+  useEffect(() => {
+    if (!agentCommitAsked) return;
+    onAgentCommitSeen?.();
+    sawRun.current = false;
+    setAgentCommitting(true);
+  }, [agentCommitAsked, onAgentCommitSeen]);
+
   const flow = useCommitFlow(
     git,
     request => {
