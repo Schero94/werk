@@ -1024,7 +1024,7 @@ function worktreeMenu({
 
         if (
           !confirm(
-            `Remove ${worktree.name}?\n${threads} to ${main}. Its branch ${branch} is deleted only if everything on it is merged.`,
+            `Remove the ${worktree.name} worktree${placement === 'cloud' ? ' from Cloud' : ''}?\n${threads} back to ${main}'s main checkout. The ${branch} branch is deleted too, unless it has unmerged work.`,
           )
         )
           return;
