@@ -51,7 +51,7 @@ const schema = z.object({
     ])
     .optional()
     .describe(
-      `Only when the user asks for a look: a named style (${Object.keys(NAMED_THEMES).join(', ')}), "project" for the project's own design system, or colours they gave. It's saved for the project, so later canvases keep it. Default: the project's design system, else n8n.`,
+      `Only when the user asks for a look: a named style (${Object.keys(NAMED_THEMES).join(', ')}), "project" for the project's own design system, or colours they gave or that you read from a guideline they linked (fetch it first; if they want the page to follow that guideline closely, use show_preview instead). It's saved for the project, so later canvases keep it. Default: the project's design system, else n8n.`,
     ),
 });
 
@@ -70,6 +70,8 @@ const SECTION = `${SHOW_CANVAS} is your whiteboard. Its job is to help the user 
 - Lay it out for a 1280px-wide window. To revise, call it again with the same group.
 - Keep your reply short: what the canvas shows and the few things worth acting on. Don't repeat its contents.
 - The canvas explains; it doesn't stand in for a UI. When the question is how something could look or feel, people judge best by trying it, so prototype it with show_preview.
+- The canvas is for quick explanations inside the conversation, in the app's look. When the user asks for an HTML page or visual, something to share or open outside the chat, or names a design guideline or brand to follow, write a free-form page and show it with show_preview instead.
+- In Mermaid labels, don't use double quotes or HTML; write plain words.
 
 ${KIT_REFERENCE}`;
 
@@ -127,6 +129,7 @@ export function canvasTools({
       const lines = [
         `Showing the canvas in the chat, styled with ${theme.source}.`,
       ];
+
       if (errors.length)
         lines.push(
           `Script errors, so parts may be missing:\n${errors.map(e => `- ${e}`).join('\n')}`,
