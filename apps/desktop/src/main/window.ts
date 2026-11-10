@@ -59,8 +59,9 @@ export class MainWindow {
     if (process.platform === 'darwin') nativeTheme.themeSource = 'light';
     // In dev, watch-mode restarts would steal focus on every main/core change, so the window opens in the background.
     const isDev = Boolean(process.env.ELECTRON_RENDERER_URL);
+    // Hidden until the page has painted, so the user never sees an empty glass frame.
     const win = new BrowserWindow({
-      show: !isDev,
+      show: false,
       width: 1280,
       height: 820,
       minWidth: 800,
@@ -114,7 +115,7 @@ export class MainWindow {
       void win.loadURL(process.env.ELECTRON_RENDERER_URL);
     else void win.loadFile(join(__dirname, '../renderer/index.html'));
 
-    if (isDev) win.once('ready-to-show', () => win.showInactive());
+    win.once('ready-to-show', () => (isDev ? win.showInactive() : win.show()));
 
     win.on('focus', () => this.onFocus?.());
     win.on('enter-full-screen', () => this.push('fullscreenChanged', true));
@@ -129,6 +130,12 @@ export class MainWindow {
   push<K extends keyof Pushes>(name: K, payload: Pushes[K]): void {
     if (this.win && !this.win.isDestroyed())
       this.win.webContents.send(pushChannels[name], payload);
+  }
+
+  /** Several session events in one message; the preload hands them to `onEvent` listeners one at a time. */
+  pushEvents(events: Pushes['event'][]): void {
+    if (this.win && !this.win.isDestroyed())
+      this.win.webContents.send(pushChannels.event, events);
   }
 
   /** Whether an IPC call comes from the app's own page, not from a frame or page that got loaded some other way. */

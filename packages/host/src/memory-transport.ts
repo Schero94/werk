@@ -32,8 +32,10 @@ export function connectInMemory(
   const listeners = new Map<PushName, Set<(payload: unknown) => void>>();
   const unsubscribe = events.subscribe((name, payload) => {
     if (options.remote && pushCapability(name) === 'local-only') return;
+    const set = listeners.get(name);
+    if (!set?.size) return;
     const copy = structuredClone(payload);
-    for (const listener of listeners.get(name) ?? []) listener(copy);
+    for (const listener of set) listener(copy);
   });
 
   return {

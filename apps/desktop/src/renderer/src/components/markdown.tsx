@@ -6,6 +6,7 @@ import {cn} from '@/lib/utils';
 
 import {CodeBlock, languageFor} from './code-block';
 import {FileLink, hrefPath, looksLikePath} from './file-link';
+import {markdownBlocks} from './markdown-blocks';
 import {remarkFileLinks} from './remark-file-links';
 
 /** Renders `tag` with `classes`, keeping any class react-markdown adds (task lists, footnotes). */
@@ -129,15 +130,24 @@ const components: Components = {
   td: styled('td', CELL),
 };
 
+const plugins = [remarkGfm, remarkFileLinks];
+
+/** One top-level block; unchanged blocks skip parsing and highlighting while the reply streams. */
+const MarkdownBlock = memo(function MarkdownBlock({text}: {text: string}) {
+  return (
+    <ReactMarkdown remarkPlugins={plugins} components={components}>
+      {text}
+    </ReactMarkdown>
+  );
+});
+
 export const Markdown = memo(function Markdown({text}: {text: string}) {
+  // react-markdown renders no wrapper, so the blocks' elements are this div's children as before.
   return (
     <div className="[&>:first-child]:mt-0 [&>:last-child]:mb-0">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkFileLinks]}
-        components={components}
-      >
-        {text}
-      </ReactMarkdown>
+      {markdownBlocks(text).map((block, i) => (
+        <MarkdownBlock key={i} text={block} />
+      ))}
     </div>
   );
 });

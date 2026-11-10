@@ -66,6 +66,8 @@ export interface CleanupReport {
 
 interface ThreadState {
   transcript: string[];
+  /** The transcript's length in characters, kept as lines come and go. */
+  size: number;
   assistant: string;
   detectors: Map<string, unknown>;
   requests: ReviewRequest[];
@@ -75,6 +77,9 @@ interface ThreadState {
   /** Where each running tool call reads from, by call id. */
   calls?: Map<string, string>;
 }
+
+/** How many threads' watch state is held; the least recently active idle ones beyond it are dropped. */
+const KEEP_THREADS = 30;
 
 export class MemoryWatch {
   private readonly ledger: Ledger;
@@ -156,18 +161,37 @@ export class MemoryWatch {
   private thread(threadId: string): ThreadState {
     let t = this.threads.get(threadId);
 
-    if (!t) {
+    if (t) {
+      // Map order is recency order: move it to the end.
+      this.threads.delete(threadId);
+      this.threads.set(threadId, t);
+    } else {
       t = {
         transcript: [],
+        size: 0,
         assistant: '',
         detectors: new Map(DETECTORS.map(d => [d.name, d.init()])),
         requests: [],
       };
 
       this.threads.set(threadId, t);
+      this.evict();
     }
 
     return t;
+  }
+
+  /** Drops the least recently active threads beyond `KEEP_THREADS`, keeping any with a review still to run. */
+  private evict(): void {
+    let excess = this.threads.size - KEEP_THREADS;
+
+    for (const [id, t] of this.threads) {
+      if (excess <= 0) break;
+      if (t.requests.length || t.calls?.size) continue;
+      clearTimeout(t.timer);
+      this.threads.delete(id);
+      excess--;
+    }
   }
 
   /** Every event of a thread: keeps its transcript, runs the detectors and schedules reviews. */
@@ -241,9 +265,9 @@ export class MemoryWatch {
 
   private push(t: ThreadState, line: string): void {
     t.transcript.push(line);
-    let size = t.transcript.reduce((n, l) => n + l.length, 0);
-    while (size > WATCH_LIMITS.transcriptChars && t.transcript.length > 1)
-      size -= t.transcript.shift()!.length;
+    t.size += line.length;
+    while (t.size > WATCH_LIMITS.transcriptChars && t.transcript.length > 1)
+      t.size -= t.transcript.shift()!.length;
   }
 
   private schedule(threadId: string, t: ThreadState): void {

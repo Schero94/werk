@@ -31,6 +31,7 @@ import {TurnHistory} from '../turn-history';
 import {appendLineDurable, readLines, writeFileAtomic} from './durable-file';
 import {fileVersion} from './file-version';
 import {fromPortable, mapWorktreePaths, toPortable} from './portable-paths';
+import {packHistory, unpackHistory} from './thread-packing';
 
 export type History = NonNullable<SessionOptions['history']>;
 
@@ -655,6 +656,11 @@ export class WorkspaceStore {
     ).events;
   }
 
+  /** The thread's history as saved, read only; a running turn's journal isn't replayed. */
+  peekHistory(id: string): History {
+    return this.readThreadFile(id).history;
+  }
+
   /** The version of the thread's file, to tell whether another copy of the app saved it. */
   threadVersion(id: string): number {
     return fileVersion(this.threadFile(id));
@@ -672,7 +678,7 @@ export class WorkspaceStore {
     writeFileAtomic(
       this.threadFile(id),
       JSON.stringify({
-        history: data.history,
+        history: packHistory(data.history),
         events: compactEvents(data.events),
       }),
     );
@@ -728,7 +734,10 @@ export class WorkspaceStore {
     try {
       const data = JSON.parse(text) as Partial<ThreadData>;
 
-      return {history: data.history ?? [], events: data.events ?? []};
+      return {
+        history: unpackHistory(data.history ?? []),
+        events: data.events ?? [],
+      };
     } catch (err) {
       // Never overwrite what can't be read: move it aside, where it can still be rescued by hand.
       const aside = join(this.threadsDir, `${id}.corrupt-${Date.now()}.json`);

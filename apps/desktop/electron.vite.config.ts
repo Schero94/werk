@@ -20,7 +20,9 @@ const bundled = [
 
 export default defineConfig({
   main: {
-    build: {externalizeDeps: {exclude: bundled}},
+    // Minified: main parses its whole bundle before the window can open, so a smaller one is a faster start.
+    // (V8 bytecode via `bytecode: true` fails on core's arrow-function class fields.)
+    build: {externalizeDeps: {exclude: bundled}, minify: true},
   },
   // The preload runs sandboxed, where `require` only reaches Electron's own modules, so bundle everything.
   preload: {

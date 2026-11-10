@@ -25,8 +25,14 @@ for (const [name, channel] of Object.entries(pushChannels)) {
   api[`on${name[0]!.toUpperCase()}${name.slice(1)}`] = (
     listener: (payload: unknown) => void,
   ) => {
-    const handler = (_e: IpcRendererEvent, payload: unknown) =>
-      listener(payload);
+    // Main batches session events into arrays (see event-batcher.ts); listeners still get them one by one.
+    const handler =
+      channel === pushChannels.event
+        ? (_e: IpcRendererEvent, payload: unknown) => {
+            if (Array.isArray(payload)) for (const p of payload) listener(p);
+            else listener(payload);
+          }
+        : (_e: IpcRendererEvent, payload: unknown) => listener(payload);
 
     ipcRenderer.on(channel, handler);
 

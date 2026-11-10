@@ -5,13 +5,15 @@ import type {
   SessionInfo,
   Workspace,
 } from '@rokura/protocol/host-api/types';
-import {useCallback, useEffect, useReducer, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {type PendingAttachment, toAttachmentInputs} from '@/features/composer';
-import {type Answer, emptyTranscript, reduce} from '@/features/transcript';
+import {type Action, type Answer, emptyTranscript} from '@/features/transcript';
 import {playChime} from '@/lib/chime';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+
+import {onlyStreams, TranscriptStore} from './transcript-store';
 
 /** A message the user sent and then stopped before the agent did anything, to put back in the composer. */
 export interface Restored {
@@ -31,7 +33,18 @@ export function useAppState(callbacks: Callbacks) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [session, setSession] = useState<SessionInfo | null>(null);
-  const [transcript, dispatch] = useReducer(reduce, emptyTranscript);
+  // The live transcript is in a store the transcript view subscribes to. The shell gets a copy that skips frames of
+  // nothing but streamed text, so a reply being written doesn't re-render the sidebar, composer and the rest each frame.
+  const [store] = useState(() => new TranscriptStore());
+  const [transcript, setShellTranscript] = useState(emptyTranscript);
+  const dispatch = useCallback(
+    (action: Action) => {
+      const next = store.dispatch(action);
+      if (!onlyStreams(action)) setShellTranscript(next);
+    },
+    [store],
+  );
+
   const [queued, setQueued] = useState<QueuedMessage[]>([]);
   const latest = useRef(callbacks);
   latest.current = callbacks;
@@ -342,6 +355,7 @@ export function useAppState(callbacks: Callbacks) {
     workspace,
     session,
     transcript,
+    transcriptStore: store,
     queued,
     sending,
     restored,

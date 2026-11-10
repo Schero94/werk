@@ -83,7 +83,7 @@ export function ServiceRolodex({className}: {className?: string}) {
             className={
               n === i
                 ? 'flex size-8 items-center justify-center rounded-(--radius-md) bg-surface-card ring-1 ring-hairline transition-all'
-                : 'flex size-8 items-center justify-center rounded-(--radius-md) opacity-40 grayscale transition-all hover:opacity-80 hover:grayscale-0'
+                : 'flex size-8 items-center justify-center rounded-(--radius-md) opacity-40 grayscale transition-[opacity,filter] hover:opacity-80 hover:grayscale-0'
             }
           >
             <Mark icon={s} size={16} />

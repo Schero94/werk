@@ -71,13 +71,14 @@ import {
 } from '@/features/settings';
 import {Sidebar, useSidebarOpen} from '@/features/sidebar';
 import {TabPath, ToolView, usePlaceTabs} from '@/features/tabs';
-import {awaitingUser, TranscriptView} from '@/features/transcript';
+import {awaitingUser} from '@/features/transcript';
 import {UsageCard, UsagePage, useUsage} from '@/features/usage';
 import {totalCost} from '@/lib/cost';
 import {host, local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {AppRail} from './app-rail';
+import {LiveTranscriptView} from './live-transcript-view';
 import {Titlebar} from './titlebar';
 import {useAppState} from './use-app-state';
 import {useCloudProgress} from './use-cloud-progress';
@@ -227,6 +228,7 @@ export function App() {
     workspace,
     session,
     transcript,
+    transcriptStore,
     queued,
     sending,
     restored,
@@ -1261,10 +1263,9 @@ export function App() {
                     <NewThread project={project} composer={composer(false)} />
                   ) : (
                     <McpIconsContext.Provider value={mcpIcons}>
-                      <TranscriptView
+                      <LiveTranscriptView
+                        store={transcriptStore}
                         threadId={session.threadId}
-                        items={transcript.items}
-                        running={transcript.running}
                         pricing={session.pricing}
                         onShowCost={turnsAfter => {
                           threadContext.selectFromEnd(turnsAfter);

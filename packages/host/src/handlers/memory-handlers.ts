@@ -20,6 +20,8 @@ type MemoryHandlers = Pick<
 /** Long-term memory as the Memory view sees it. Every change made here is the user's own. */
 export function memoryHandlers(ctx: AppContext): MemoryHandlers {
   const {memory} = ctx;
+  // Each thread's latest notes by its file's version; the text is all that's kept, not the history.
+  const notes = new Map<string, {version: number; text: string | null}>();
 
   return {
     memoryFind: query => memory.find(query),
@@ -44,9 +46,19 @@ export function memoryHandlers(ctx: AppContext): MemoryHandlers {
     memoryThreadNotes: threadId => {
       // Saved after each observation, so the file is current enough for a view.
       if (!ctx.store.threads.some(t => t.id === threadId)) return null;
-      const {history} = ctx.store.loadThread(threadId);
+      // Held when the thread is open; otherwise read from the file once per version of it.
+      const version = ctx.store.threadVersion(threadId);
+      const hit = notes.get(threadId);
+      if (hit?.version === version && !ctx.threads.running(threadId))
+        return hit.text;
+      const text =
+        latestObservation(ctx.threads.peekHistory(threadId))?.observation
+          .observations ?? null;
 
-      return latestObservation(history)?.observation.observations ?? null;
+      if (notes.size >= 50) notes.delete(notes.keys().next().value!);
+      notes.set(threadId, {version, text});
+
+      return text;
     },
   };
 }

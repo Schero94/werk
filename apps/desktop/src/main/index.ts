@@ -10,10 +10,12 @@ import {
   type Host,
   HostEvents,
 } from '@rokura/host';
+import type {Pushes} from '@rokura/protocol/host-api/ipc';
 import {app, BrowserWindow} from 'electron';
 
 import {DevData} from './dev-data';
 import {electronEnv} from './electron-env';
+import {EventBatcher} from './event-batcher';
 import {devDataHandlers} from './ipc/dev-data-handlers';
 import {ipcAdapter} from './ipc/register';
 import {terminalHandlers} from './ipc/terminal-handlers';
@@ -49,8 +51,21 @@ registerPreviewScheme();
 const window = new MainWindow();
 // The window is one subscriber to what the host pushes; a remote client would be another.
 const events = new HostEvents();
-events.subscribe((name, payload) => window.push(name, payload));
 let host: Host | undefined;
+const batcher = new EventBatcher(
+  batch => window.pushEvents(batch),
+  () => host?.context.store.activeThreadId,
+);
+
+events.subscribe((name, payload) => {
+  if (name === 'event') batcher.push(payload as Pushes['event']);
+  else {
+    // Keeps pushes in the order they happened.
+    batcher.flush();
+    window.push(name, payload);
+  }
+});
+
 let terminals: Terminals | undefined;
 let appHandlers: AppHandlers | undefined;
 
@@ -102,6 +117,10 @@ app.whenReady().then(() => {
   mark('electron-ready');
   if (process.platform === 'darwin' && existsSync(APP_ICON))
     app.dock?.setIcon(APP_ICON);
+  // The window first, so Chromium loads and parses the renderer while the host reads its files. The host is built in
+  // the same tick, before any IPC call from the page can arrive.
+  window.open();
+  mark('window-created');
   boot();
   mark('host-built');
   handlePreviews(threadId =>
@@ -115,8 +134,6 @@ app.whenReady().then(() => {
   );
 
   ipcAdapter(dispatcher, window.isTrustedSender);
-  window.open();
-  mark('window-created');
   const contents = window.browserWindow?.webContents;
   contents?.once('did-finish-load', () => mark('page-loaded'));
   // The renderer's first paint; after it the user sees the app.

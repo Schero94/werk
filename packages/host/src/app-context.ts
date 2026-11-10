@@ -81,6 +81,8 @@ export class AppContext {
   /** The bundled catalog until models.dev has been fetched or read from cache. */
   catalog: Catalog = snapshotCatalog();
   readonly threads: ThreadRegistry;
+  /** A workspace push for a status change is already on its way. */
+  private statusPushPending = false;
   /** Messages sent while a thread's agent was working. */
   readonly queue: MessageQueue;
   /** One for the app, so a global server runs once for every project. */
@@ -312,7 +314,15 @@ export class AppContext {
         if (!this.isWatching(threadId))
           store.updateThread(threadId, {unread: true});
       },
-      onStatusChanged: () => this.broadcastWorkspace(),
+      // Several threads changing at once (or a turn ending, then being marked unread) go out as one workspace push.
+      onStatusChanged: () => {
+        if (this.statusPushPending) return;
+        this.statusPushPending = true;
+        setImmediate(() => {
+          this.statusPushPending = false;
+          this.broadcastWorkspace();
+        });
+      },
       onThreadChanged: threadId => {
         if (store.activeThreadId === threadId) this.broadcastSession();
       },

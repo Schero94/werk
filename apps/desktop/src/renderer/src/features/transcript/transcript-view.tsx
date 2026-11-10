@@ -184,45 +184,21 @@ export function TranscriptView({
   // Sending a message or opening another thread jumps to the end, even from up the transcript.
   const lastUser = items.findLast(item => item.kind === 'user')?.id;
   const awaiting = awaitingUser(items);
-  useFollowEnd(end, items, `${threadId}:${lastUser}`);
+  // Back at the end, earlier turns brought in by scrolling up are let go again, so a long read doesn't stay mounted.
+  const atEnd = useCallback(
+    () => setShown(n => (n > TURNS_SHOWN ? TURNS_SHOWN : n)),
+    [],
+  );
 
-  // Each segment is one turn, ending at its fork point, so hovering anywhere in it reveals the fork button.
-  const segments: {
-    key: string;
-    items: Exclude<
-      ReturnType<typeof groupItems>[number],
-      {kind: 'fork-point'}
-    >[];
-    fork?: number;
-    /** When the turn finished, if known. */
-    at?: number;
-  }[] = [];
+  useFollowEnd(end, items, `${threadId}:${lastUser}`, atEnd);
 
-  let current: (typeof segments)[number] | null = null;
   const grouped = useMemo(() => groupItems(items), [items]);
+  const segments = useMemo(() => segmentsOf(grouped), [grouped]);
+  const stopId = useMemo(() => lastStopId(items), [items]);
   const commits = useMemo(
     () => ({outcomes: commitOutcomes(items), running}),
     [items, running],
   );
-
-  for (const item of grouped) {
-    if (item.kind === 'fork-point') {
-      if (current) {
-        current.fork = item.turns;
-        current.at = item.at;
-      }
-
-      current = null;
-      continue;
-    }
-
-    if (!current) {
-      current = {key: item.id, items: []};
-      segments.push(current);
-    }
-
-    current.items.push(item);
-  }
 
   // Only the latest turns are rendered; scrolling to the top brings in earlier ones.
   const hidden = Math.max(0, segments.length - shown);
@@ -242,9 +218,7 @@ export function TranscriptView({
     <ResumeContext.Provider value={running ? undefined : onResume}>
       <ContinueStoppedContext.Provider
         value={
-          running || !onContinue
-            ? undefined
-            : {lastId: lastStopId(items), onContinue}
+          running || !onContinue ? undefined : {lastId: stopId, onContinue}
         }
       >
         <CondenseContext.Provider value={running ? undefined : onCondense}>
@@ -300,6 +274,41 @@ export function TranscriptView({
       </ContinueStoppedContext.Provider>
     </ResumeContext.Provider>
   );
+}
+
+/** One turn of the transcript, ending at its fork point, so hovering anywhere in it reveals the fork button. */
+interface Segment {
+  key: string;
+  items: Exclude<Grouped, {kind: 'fork-point'}>[];
+  fork?: number;
+  /** When the turn finished, if known. */
+  at?: number;
+}
+
+function segmentsOf(grouped: Grouped[]): Segment[] {
+  const segments: Segment[] = [];
+  let current: Segment | null = null;
+
+  for (const item of grouped) {
+    if (item.kind === 'fork-point') {
+      if (current) {
+        current.fork = item.turns;
+        current.at = item.at;
+      }
+
+      current = null;
+      continue;
+    }
+
+    if (!current) {
+      current = {key: item.id, items: []};
+      segments.push(current);
+    }
+
+    current.items.push(item);
+  }
+
+  return segments;
 }
 
 /** How many turns render at first, and how many more each time the reader scrolls to the top. */
@@ -364,21 +373,23 @@ function useFollowEnd(
   end: React.RefObject<HTMLElement | null>,
   items: unknown,
   restart: string,
+  onAtEnd?: () => void,
 ): void {
   const following = useRef(true);
+  const scrollerRef = useRef<Element | null>(null);
+  const atEnd = useRef(onAtEnd);
+  atEnd.current = onAtEnd;
   useEffect(() => {
     following.current = true;
   }, [restart]);
 
-  useEffect(() => {
-    if (following.current) end.current?.scrollIntoView({block: 'end'});
-  }, [items, end]);
-
+  // Found once, before the effect below first scrolls.
   useEffect(() => {
     let el = end.current?.parentElement ?? null;
     while (el && !/auto|scroll|overlay/.test(getComputedStyle(el).overflowY))
       el = el.parentElement;
     const scroller = el ?? document.scrollingElement;
+    scrollerRef.current = scroller;
     if (!scroller) return;
     const target: HTMLElement | Window = el ?? window;
 
@@ -386,6 +397,8 @@ function useFollowEnd(
       following.current =
         scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <=
         FOLLOW_SLACK;
+
+      if (following.current) atEnd.current?.();
     };
 
     // A wheel up lets go at once, before an item arriving in the same frame can pull the reader back down.
@@ -401,6 +414,14 @@ function useFollowEnd(
       target.removeEventListener('wheel', onWheel as EventListener);
     };
   }, [end]);
+
+  // Setting the one scroller's position is cheaper than scrollIntoView, which walks and scrolls every ancestor.
+  useEffect(() => {
+    if (!following.current) return;
+    const scroller = scrollerRef.current;
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    else end.current?.scrollIntoView({block: 'end'});
+  }, [items, end]);
 }
 
 /**

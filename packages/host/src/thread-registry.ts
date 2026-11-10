@@ -118,8 +118,21 @@ export class ThreadRegistry {
    */
   peekEvents(id: string): readonly CoreEvent[] {
     const t = this.live.get(id);
+    if (t?.session?.running) return t.events;
+    // Held and still the file's version: the copy here is the same (or ahead), so the file isn't read and parsed again.
+    if (t && t.version === this.deps.store.threadVersion(id)) return t.events;
 
-    return t?.session?.running ? t.events : this.deps.store.peekEvents(id);
+    return this.deps.store.peekEvents(id);
+  }
+
+  /** A thread's history without opening it, held here when it's current (as peekEvents), else read from its file. */
+  peekHistory(id: string): Readonly<History> {
+    const t = this.live.get(id);
+    if (t?.session?.running) return t.session.history;
+    if (t && t.version === this.deps.store.threadVersion(id))
+      return t.session ? t.session.history : t.history;
+
+    return this.deps.store.peekHistory(id);
   }
 
   /**
@@ -128,11 +141,14 @@ export class ThreadRegistry {
    */
   peekEdits(id: string): PathEdits[] {
     const running = this.runningEvents(id);
-    if (running) return editsIn(running);
-    const key = this.deps.store.eventsVersion(id);
+    // A running turn only adds events, so its count tells whether the edits can have changed.
+    const key = running
+      ? `running:${running.length}`
+      : this.deps.store.eventsVersion(id);
+
     const hit = this.edits.get(id);
     if (hit?.key === key) return hit.edits;
-    const edits = editsIn(this.deps.store.peekEvents(id));
+    const edits = editsIn(running ?? this.peekEvents(id));
     this.edits.set(id, {key, edits});
 
     return edits;
@@ -275,6 +291,7 @@ export class ThreadRegistry {
   discard(id: string): void {
     this.live.get(id)?.session?.cancel();
     this.live.delete(id);
+    this.edits.delete(id);
   }
 
   /**
