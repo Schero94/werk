@@ -91,6 +91,11 @@ export type Item =
       authFailed?: {offer: boolean; resolved?: boolean};
       /** The turn failed in the place the thread runs (its cloud sandbox), not in the model. */
       sandboxFailed?: boolean;
+      /**
+       * The turn failed in the model call. `offer` while it can still be continued: only on the latest turn, while nothing
+       * came after it; `resumed` once it was, derived from events, so it survives reloads.
+       */
+      turnFailed?: {offer: boolean; resumed?: boolean};
     }
   /** Observational memory changed the agent's context: shown as a divider. */
   | {
@@ -212,6 +217,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
             item.kind === 'notice' &&
             (item.resumable ||
               item.contextFull?.offer ||
+              item.turnFailed?.offer ||
               item.authFailed?.offer)
               ? {
                   ...item,
@@ -220,6 +226,15 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
                     e.intent?.kind === 'resume' &&
                     e.intent.after !== 'context-full' && {resumed: true}),
                   ...(item.contextFull && {contextFull: {offer: false}}),
+                  ...(item.turnFailed && {
+                    turnFailed: {
+                      offer: false,
+                      resumed:
+                        item.turnFailed.offer &&
+                        e.intent?.kind === 'resume' &&
+                        e.intent.after === 'failed',
+                    },
+                  }),
                   ...(item.authFailed && {
                     authFailed: {...item.authFailed, offer: false},
                   }),
@@ -524,7 +539,9 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           // A sandbox's provider refusing its key is no reason to ask for a new model key.
           ...(e.errorSource === 'sandbox'
             ? {sandboxFailed: true}
-            : isAuthError(text) && {authFailed: {offer: true}}),
+            : isAuthError(text)
+              ? {authFailed: {offer: true}}
+              : {turnFailed: {offer: true}}),
         });
       }
 

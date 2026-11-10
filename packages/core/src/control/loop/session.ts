@@ -14,8 +14,10 @@ import {
   type Usage,
 } from '@rokura/protocol';
 import {
+  APICallError,
   type LanguageModel,
   type ModelMessage,
+  RetryError,
   streamText,
   type ToolResultPart,
 } from 'ai';
@@ -646,7 +648,7 @@ export class Session {
 
       return abort.signal.aborted
         ? finish('cancelled')
-        : finish('failed', errorMessage(err), false, errorSource(err));
+        : finish('failed', turnErrorMessage(err), false, errorSource(err));
     } finally {
       this.abort = undefined;
       this.steers.length = 0;
@@ -1597,6 +1599,39 @@ function errorSource(err: unknown): 'sandbox' | undefined {
   return (err as {source?: unknown} | null)?.source === 'sandbox'
     ? 'sandbox'
     : undefined;
+}
+
+/**
+ * What a failed turn shows. The AI SDK's own messages are about its internals ("Failed to process successful response"
+ * means the provider answered 200 but the stream broke or couldn't be parsed), so model call errors get a plain reason
+ * and the underlying cause, kept short.
+ */
+function turnErrorMessage(err: unknown): string {
+  // After retries the SDK wraps the last attempt's error.
+  if (RetryError.isInstance(err)) err = err.lastError;
+  if (!APICallError.isInstance(err)) return errorMessage(err);
+
+  const cause = err.cause === undefined ? '' : errorMessage(err.cause);
+  const detail = (cause || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const withDetail = (text: string) =>
+    detail && detail !== err.message ? `${text} (${detail})` : text;
+
+  const status = err.statusCode;
+
+  if (status === undefined || status < 300)
+    return withDetail(
+      'The connection to the model provider dropped mid-response.',
+    );
+  if (status === 401 || status === 403)
+    return `The provider rejected the API key (${status}). Check it in Settings.`;
+  if (status === 402 || status === 429)
+    return `The provider is rate-limiting or out of credits (${status}): ${err.message}`;
+  if (status === 413 || /context|too long|maximum.*tokens/i.test(err.message))
+    return `The request was too large for the model (${status}): ${err.message}`;
+  if (status >= 500)
+    return `The provider had an error (${status}). Try again in a moment.`;
+
+  return `The provider refused the request (${status}): ${err.message}`;
 }
 
 function errorMessage(err: unknown): string {

@@ -128,6 +128,9 @@ const ContinueStoppedContext = createContext<
   {lastId: string | undefined; onContinue: () => void} | undefined
 >(undefined);
 
+/** Continues a turn that failed in the model call; absent where it can't, e.g. in a subagent's transcript. */
+const RetryContext = createContext<(() => void) | undefined>(undefined);
+
 /** Condenses a thread whose context window filled up into observations and continues from them; absent where it can't. */
 const CondenseContext = createContext<(() => void) | undefined>(undefined);
 
@@ -149,6 +152,7 @@ export function TranscriptView({
   onFork,
   onResume,
   onContinue,
+  onRetry,
   onCondense,
   keyFix,
   onAnswer,
@@ -167,6 +171,8 @@ export function TranscriptView({
   onResume?: () => void;
   /** Continues a turn the user stopped; absent hides the button. */
   onContinue?: () => void;
+  /** Continues a turn that failed in the model call; absent hides the button. */
+  onRetry?: () => void;
   /** Continues a turn that filled the context window from observations; absent hides the button. */
   onCondense?: () => void;
   /** Fixes a rejected API key from its error; absent shows the error without a fix. */
@@ -221,56 +227,63 @@ export function TranscriptView({
           running || !onContinue ? undefined : {lastId: stopId, onContinue}
         }
       >
-        <CondenseContext.Provider value={running ? undefined : onCondense}>
-          <KeyFixContext.Provider value={running ? undefined : keyFix}>
-            <CommitsContext.Provider value={commits}>
-              <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
-                {hidden > 0 && <div ref={top} className="h-px" />}
-                {segments.slice(hidden).map(seg => (
-                  <div key={seg.key} className="group/turn flex flex-col gap-3">
-                    {seg.items.map(item => (
-                      <GroupedItem
-                        key={item.id}
-                        item={item}
-                        pricing={pricing}
-                        onShowCost={showCost}
-                        onAnswer={answer}
-                      />
-                    ))}
-                    {seg.fork && (onFork || seg.at !== undefined) && (
-                      <TurnFooter
-                        at={seg.at}
-                        onFork={
-                          onFork ? () => onFork(seg.fork as number) : undefined
-                        }
-                      />
-                    )}
-                  </div>
-                ))}
-                {running && (
-                  <div className="-ml-1 inline-flex items-center gap-2.5 type-small text-muted-ink">
-                    {awaiting ? (
-                      <>
-                        <Mascot size={36} />
-                        <span>
-                          {awaiting === 'answers'
-                            ? 'Waiting for your answers'
-                            : 'Waiting for your approval'}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <Mascot size={36} expression="thinking" />
-                        <span className="animate-thinking">Working…</span>
-                      </>
-                    )}
-                  </div>
-                )}
-                <div ref={end} />
-              </div>
-            </CommitsContext.Provider>
-          </KeyFixContext.Provider>
-        </CondenseContext.Provider>
+        <RetryContext.Provider value={running ? undefined : onRetry}>
+          <CondenseContext.Provider value={running ? undefined : onCondense}>
+            <KeyFixContext.Provider value={running ? undefined : keyFix}>
+              <CommitsContext.Provider value={commits}>
+                <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
+                  {hidden > 0 && <div ref={top} className="h-px" />}
+                  {segments.slice(hidden).map(seg => (
+                    <div
+                      key={seg.key}
+                      className="group/turn flex flex-col gap-3"
+                    >
+                      {seg.items.map(item => (
+                        <GroupedItem
+                          key={item.id}
+                          item={item}
+                          pricing={pricing}
+                          onShowCost={showCost}
+                          onAnswer={answer}
+                        />
+                      ))}
+                      {seg.fork && (onFork || seg.at !== undefined) && (
+                        <TurnFooter
+                          at={seg.at}
+                          onFork={
+                            onFork
+                              ? () => onFork(seg.fork as number)
+                              : undefined
+                          }
+                        />
+                      )}
+                    </div>
+                  ))}
+                  {running && (
+                    <div className="-ml-1 inline-flex items-center gap-2.5 type-small text-muted-ink">
+                      {awaiting ? (
+                        <>
+                          <Mascot size={36} />
+                          <span>
+                            {awaiting === 'answers'
+                              ? 'Waiting for your answers'
+                              : 'Waiting for your approval'}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Mascot size={36} expression="thinking" />
+                          <span className="animate-thinking">Working…</span>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  <div ref={end} />
+                </div>
+              </CommitsContext.Provider>
+            </KeyFixContext.Provider>
+          </CondenseContext.Provider>
+        </RetryContext.Provider>
       </ContinueStoppedContext.Provider>
     </ResumeContext.Provider>
   );
@@ -494,7 +507,7 @@ function GroupedItemBody({
               <span className="h-px flex-1 border-t border-dashed border-hairline" />
             </div>
           );
-        // After an interruption the card above already says it continued.
+        // After an interruption or a failure the card above already says it continued.
         if (item.intent.after !== 'context-full') return null;
 
         return (
@@ -571,6 +584,14 @@ function GroupedItemBody({
             text={item.text}
             offer={item.authFailed.offer}
             resolved={item.authFailed.resolved}
+          />
+        );
+      if (item.turnFailed)
+        return (
+          <FailedNotice
+            text={item.text}
+            offer={item.turnFailed.offer}
+            resumed={!!item.turnFailed.resumed}
           />
         );
       if (item.contextFull)
@@ -746,6 +767,63 @@ function ResumeNotice({resumed}: {resumed: boolean}) {
         </p>
         {onResume && (
           <Button size="sm" onClick={onResume} className="shrink-0">
+            Continue
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A turn that failed in the model call (a dropped stream, a provider error), shown like the interrupted-turn card: the
+ * provider's reason in the inset panel with Continue beside it, and once continued, the resolved state.
+ */
+function FailedNotice({
+  text,
+  offer,
+  resumed,
+}: {
+  text: string;
+  offer: boolean;
+  resumed: boolean;
+}) {
+  const context = useContext(RetryContext);
+  const onRetry = offer ? context : undefined;
+
+  return (
+    <div
+      role={resumed ? 'status' : 'alert'}
+      className="max-w-[480px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card"
+    >
+      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
+        {resumed ? (
+          <CircleCheckIcon size={14} className="shrink-0 text-muted-ink" />
+        ) : (
+          <CircleAlertIcon size={14} className="shrink-0 text-muted-ink" />
+        )}
+        <span className="min-w-0 type-small font-medium text-ink">
+          {resumed ? 'Turn resumed' : 'Turn failed'}
+        </span>
+        <span
+          className={cn(
+            'ml-auto inline-flex h-5 shrink-0 items-center rounded-full px-2 type-caption',
+            resumed
+              ? 'bg-[#a7e3b9] text-[#14532d]'
+              : 'bg-[#f9a8b4] text-[#7f1d2d]',
+          )}
+        >
+          {resumed ? 'Continued' : 'Error'}
+        </span>
+      </div>
+      <div className="mx-2 mb-2 flex items-center gap-3 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
+        <p className="min-w-0 flex-1 type-small text-pretty break-words text-muted-ink">
+          {text}
+          {onRetry &&
+            ' Work up to the last finished step is saved, and Continue picks up from there.'}
+        </p>
+        {onRetry && (
+          <Button size="sm" onClick={onRetry} className="shrink-0">
             Continue
           </Button>
         )}

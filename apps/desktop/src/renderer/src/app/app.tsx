@@ -113,6 +113,10 @@ const RESUME_MESSAGE =
 const CONTINUE_MESSAGE =
   'I stopped your previous turn and now want you to carry on with it. Pick up exactly where you stopped, without repeating or summarizing what you already did: if you were mid-sentence, continue from the next word. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
 
+/** What the model is told when the user continues a turn that failed in the model call; the card above shows it continued. */
+const RETRY_MESSAGE =
+  'Your previous turn failed partway because of an error calling the model, not because of anything you did. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
+
 /** What the agent is asked from the conflicts page. */
 const RESOLVE_MESSAGE =
   "A merge here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.";
@@ -1283,6 +1287,12 @@ export function App() {
                           void send(CONTINUE_MESSAGE, [], {
                             kind: 'resume',
                             after: 'stopped',
+                          })
+                        }
+                        onRetry={() =>
+                          void send(RETRY_MESSAGE, [], {
+                            kind: 'resume',
+                            after: 'failed',
                           })
                         }
                         onCondense={() =>
