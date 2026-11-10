@@ -56,6 +56,14 @@ import {host, local as localApi} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
+import {
+  setShownPlaces,
+  setSwitchable,
+  toggleFolded,
+  useFolded,
+  useMachineSide,
+} from './machine-side';
+import {sideNeed} from './machine-switch';
 import {NewWorktreeDialog} from './new-worktree-dialog';
 import {
   SidebarAction,
@@ -218,6 +226,20 @@ export function ProjectThreads({
   const [openingPreview, setOpeningPreview] = useState(false);
   /** The worktree whose name is being edited in place. */
   const [renaming, setRenaming] = useState<string | null>(null);
+  /** The machine whose places show: this computer's or Cloud's. */
+  const [side, setSide] = useMachineSide(project.id);
+
+  // Opening a thread (or starting one) on the other machine brings its side into view, so it's never hidden.
+  const activeSide: Placement | null = active
+    ? (workspace.threads.find(t => t.id === workspace.activeThreadId)
+        ?.placement ??
+      (workspace.activeThreadId === null ? workspace.activePlacement : null) ??
+      'local')
+    : null;
+
+  useEffect(() => {
+    if (activeSide) setSide(activeSide === 'cloud' ? 'cloud' : 'local');
+  }, [activeSide, workspace.activeThreadId, setSide]);
 
   const run: Run = async (
     fn,
@@ -239,6 +261,44 @@ export function ProjectThreads({
   };
 
   const grouped = localStatus?.git === true || project.worktrees.length > 0;
+  // Cloud works on a clone of the project's git repository, so only a git project has a side to switch to.
+  const switchable = localStatus?.git === true;
+
+  useEffect(() => {
+    setSwitchable(project.id, switchable);
+  }, [project.id, switchable]);
+
+  const folds = useFolded(project.id);
+  const shownSide: Placement =
+    switchable && side === 'cloud' ? 'cloud' : 'local';
+
+  // The places on show, for the project menu's fold all: the main checkout and its worktrees.
+  const placeKeys = grouped
+    ? [
+        shownSide,
+        ...(shownSide === 'local' || project.cloud?.state === 'ready'
+          ? project.worktrees
+              .filter(w => (w.placement ?? 'local') === shownSide)
+              .map(w => w.id)
+          : []),
+      ].join('\0')
+    : '';
+
+  useEffect(() => {
+    setShownPlaces(project.id, placeKeys ? placeKeys.split('\0') : []);
+  }, [project.id, placeKeys]);
+
+  /** A place's fold, for its header. */
+  const foldOf = (key: string, own: ThreadSummary[]) => ({
+    folded: folds.has(key),
+    onToggleFold: () => toggleFolded(project.id, key),
+    threads: own,
+  });
+
+  /** A folded place still lists the open thread, so it's never hidden. */
+  const shown = (key: string, own: ThreadSummary[]) =>
+    folds.has(key) ? own.filter(t => t.id === workspace.activeThreadId) : own;
+
   if (!open) return null;
 
   if (!grouped) {
@@ -355,6 +415,10 @@ export function ProjectThreads({
       w.repos.some(r => r.branch === defaultBranch);
 
     const localNewThread = () => void host.newThread(project.id, undefined, pl);
+    const mainThreads = threads.filter(
+      t => t.worktreeId === null && t.placement === pl,
+    );
+
     const repos = status?.current.repos ?? [];
     const split = new Set(repos.map(r => r.branch)).size > 1;
     /** Local's branch picker: for one repository when they're on different branches, else for all of them. */
@@ -428,6 +492,7 @@ export function ProjectThreads({
               picker()
             )
           }
+          {...foldOf(pl, mainThreads)}
           status={status?.current}
           base={localBase}
           merged={false}
@@ -538,9 +603,7 @@ export function ProjectThreads({
         <ul>
           <ThreadList
             project={project}
-            threads={threads.filter(
-              t => t.worktreeId === null && t.placement === pl,
-            )}
+            threads={shown(pl, mainThreads)}
             worktreeId={null}
             drafting={
               drafting && !draftWorktree && draftingCloud === (pl === 'cloud')
@@ -655,6 +718,7 @@ export function ProjectThreads({
                   .catch(err => setNotice({error: cleanError(err)}));
               }}
               onStartRename={() => setRenaming(w.id)}
+              {...foldOf(w.id, own)}
               status={ws}
               base={base}
               merged={merged}
@@ -698,7 +762,7 @@ export function ProjectThreads({
             <ul>
               <ThreadList
                 project={project}
-                threads={own}
+                threads={shown(w.id, own)}
                 worktreeId={w.id}
                 drafting={drafting && draftWorktree === w.id}
                 depth={1}
@@ -770,6 +834,10 @@ export function ProjectThreads({
         ? void host.newThread(project.id, undefined, 'cloud')
         : onOpenCloudSettings?.();
 
+  const cloudMain = threads.filter(
+    t => t.placement === 'cloud' && t.worktreeId === null,
+  );
+
   const cloudNodes =
     localStatus?.git !== true
       ? []
@@ -800,6 +868,7 @@ export function ProjectThreads({
                     </span>
                   </span>
                 }
+                {...foldOf('cloud', cloudMain)}
                 base={null}
                 merged={false}
                 onNewThread={cloudNewThread}
@@ -816,9 +885,7 @@ export function ProjectThreads({
               <ul>
                 <ThreadList
                   project={project}
-                  threads={threads.filter(
-                    t => t.placement === 'cloud' && t.worktreeId === null,
-                  )}
+                  threads={shown('cloud', cloudMain)}
                   worktreeId={null}
                   drafting={drafting && !draftWorktree && draftingCloud}
                   depth={1}
@@ -830,7 +897,7 @@ export function ProjectThreads({
             </div>,
           ];
 
-  const nodes = [...tree('local'), ...cloudNodes];
+  const nodes = !switchable || side === 'local' ? tree('local') : cloudNodes;
 
   return (
     <div className="mt-0.5 space-y-1">
@@ -1320,6 +1387,9 @@ function PlaceHeader({
   menu,
   onNewThread,
   onConflicts,
+  folded = false,
+  onToggleFold,
+  threads = [],
 }: {
   kind: 'local' | 'worktree' | 'cloud';
   name: string;
@@ -1339,14 +1409,20 @@ function PlaceHeader({
   menu: ReactNode;
   onNewThread: () => void;
   onConflicts?: () => void;
+  /** Only the header shows: its threads are hidden, but for the open one. */
+  folded?: boolean;
+  onToggleFold?: () => void;
+  /** The place's threads, for a folded place's count and dot. */
+  threads?: ThreadSummary[];
 }) {
   const [draft, setDraft] = useState(name);
+  const need = folded ? sideNeed(threads) : null;
   const Icon =
     kind === 'local' ? LaptopIcon : kind === 'cloud' ? CloudIcon : GitForkIcon;
 
   const trouble = problem ?? (status?.missing ? 'Folder missing' : null);
   // The branch gets its own line, so neither it nor the name squeezes the other. Renaming keeps the row one line.
-  const twoLines = !!branch && !renaming;
+  const twoLines = !!branch && !renaming && !folded;
 
   return (
     <SidebarRow header className={cn(twoLines && 'h-auto min-h-[42px]')}>
@@ -1356,12 +1432,33 @@ function PlaceHeader({
           twoLines ? 'items-start py-[3px]' : 'items-center',
         )}
       >
-        <span
-          className="flex size-5 shrink-0 items-center justify-center text-muted-ink"
-          title={tooltip}
-        >
-          <Icon size={12} />
-        </span>
+        {onToggleFold ? (
+          // The place's icon turns into a chevron on hover: a click folds or unfolds its threads.
+          <button
+            type="button"
+            className="group/fold flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-hairline-soft hover:text-ink"
+            title={folded ? `Show ${name}'s threads` : `Fold ${name}'s threads`}
+            aria-label={folded ? `Unfold ${name}` : `Fold ${name}`}
+            aria-expanded={!folded}
+            onClick={onToggleFold}
+          >
+            <Icon size={12} className="group-hover/row:hidden" />
+            <ChevronRightIcon
+              size={11}
+              className={cn(
+                'hidden transition-[rotate] duration-(--duration-fast) group-hover/row:block',
+                !folded && 'rotate-90',
+              )}
+            />
+          </button>
+        ) : (
+          <span
+            className="flex size-5 shrink-0 items-center justify-center text-muted-ink"
+            title={tooltip}
+          >
+            <Icon size={12} />
+          </span>
+        )}
         {renaming ? (
           <input
             className="mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border border-hairline-strong bg-surface px-1 type-small text-ink outline-3 outline-focus-ring outline-solid"
@@ -1403,6 +1500,23 @@ function PlaceHeader({
               <span className="flex-1" />
               {trouble ? (
                 <ProblemMark text={trouble} />
+              ) : folded ? (
+                <>
+                  {need && (
+                    <span
+                      className={cn('size-1.5 shrink-0 rounded-full', need.dot)}
+                      title={need.text}
+                    />
+                  )}
+                  {threads.length > 0 && (
+                    <span
+                      className="shrink-0 type-caption font-normal text-muted-soft tabular-nums"
+                      title={`${threads.length} ${threads.length === 1 ? 'thread' : 'threads'}`}
+                    >
+                      {threads.length}
+                    </span>
+                  )}
+                </>
               ) : (
                 status && <Badges status={status} base={base} merged={merged} />
               )}
@@ -1412,7 +1526,7 @@ function PlaceHeader({
                 onConflicts={onConflicts}
               />
             </div>
-            {branch}
+            {!folded && branch}
           </div>
         )}
       </div>

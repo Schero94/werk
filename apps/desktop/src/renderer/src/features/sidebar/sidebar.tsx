@@ -1,5 +1,13 @@
-import type {Project, Workspace} from '@rokura/protocol/host-api/types';
-import {ArchiveIcon} from 'lucide-react';
+import type {
+  Project,
+  ThreadSummary,
+  Workspace,
+} from '@rokura/protocol/host-api/types';
+import {
+  ArchiveIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
+} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {useState} from 'react';
 
@@ -17,6 +25,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
@@ -28,6 +37,13 @@ import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
+import {
+  toggleFoldAll,
+  useAllFolded,
+  useMachineSide,
+  useSwitchable,
+} from './machine-side';
+import {MachineSwitch} from './machine-switch';
 import {ProjectThreads} from './project-threads';
 import {
   SidebarAction,
@@ -43,6 +59,42 @@ import {
   SidebarTop,
 } from './sidebar-parts';
 import {useProjectSort} from './use-project-sort';
+
+/**
+ * The right end of a project's row: its actions on hover, and for a project with a Cloud, the Local / Cloud switch,
+ * which stays put at the edge while the actions appear to its left.
+ */
+function ProjectRowTail({
+  projectId,
+  open,
+  threads,
+  children,
+}: {
+  projectId: string;
+  open: boolean;
+  threads: ThreadSummary[];
+  children: ReactNode;
+}) {
+  const [side, setSide] = useMachineSide(projectId);
+  const shown = useSwitchable(projectId) && open;
+
+  if (!shown) return <SidebarRowActions header>{children}</SidebarRowActions>;
+
+  return (
+    <>
+      <SidebarRowActions header className="right-[48px] gap-px">
+        {children}
+        <span aria-hidden className="mx-1 h-3.5 w-px bg-hairline" />
+      </SidebarRowActions>
+      <span
+        data-machine-switch
+        className="absolute inset-y-0 right-1 flex items-center"
+      >
+        <MachineSwitch value={side} onChange={setSide} threads={threads} />
+      </span>
+    </>
+  );
+}
 
 const moveProject = (id: string, index: number) =>
   void host.moveProject(id, index);
@@ -371,10 +423,17 @@ export function Sidebar({
                   }
                 }}
               >
-                <SidebarRow header>
+                <SidebarRow
+                  header
+                  className="[&:has([data-machine-switch])>button]:pr-[52px]"
+                >
                   <SidebarRowMain
                     className="font-medium text-ink"
-                    onClick={() => toggle(project.id)}
+                    // ⌥-click folds or unfolds the project's places, keeping the project open.
+                    onClick={e => {
+                      if (e.altKey && open) toggleFoldAll(project.id);
+                      else toggle(project.id);
+                    }}
                     aria-expanded={open}
                   >
                     <ChevronRightIcon
@@ -397,10 +456,15 @@ export function Sidebar({
                     )}
                   </SidebarRowMain>
                   {/* A project row's icons stay muted, even on a hovered action. */}
-                  <SidebarRowActions header>
+                  <ProjectRowTail
+                    projectId={project.id}
+                    open={open}
+                    threads={threads}
+                  >
                     <ProjectMenu
                       project={project}
                       threadIds={threads.map(t => t.id)}
+                      open={open}
                       onEdit={() => onEditProject(project)}
                       onNewThread={() => {
                         if (!open) toggle(project.id);
@@ -417,7 +481,7 @@ export function Sidebar({
                     >
                       <ComposeIcon size={14} />
                     </SidebarAction>
-                  </SidebarRowActions>
+                  </ProjectRowTail>
                 </SidebarRow>
               </div>
               <div className="relative pl-[18px]">
@@ -454,15 +518,19 @@ export function Sidebar({
 function ProjectMenu({
   project,
   threadIds,
+  open,
   onEdit,
   onNewThread,
 }: {
   project: Project;
   /** The project's threads that aren't archived yet. */
   threadIds: string[];
+  open: boolean;
   onEdit: () => void;
   onNewThread: () => void;
 }) {
+  const allFolded = useAllFolded(project.id);
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -484,6 +552,17 @@ function ProjectMenu({
           <PencilIcon size={13} />
           Edit project
         </DropdownMenuItem>
+        {open && allFolded !== null && (
+          <DropdownMenuItem onClick={() => toggleFoldAll(project.id)}>
+            {allFolded ? (
+              <ChevronsUpDownIcon size={13} />
+            ) : (
+              <ChevronsDownUpIcon size={13} />
+            )}
+            {allFolded ? 'Expand all' : 'Collapse all'}
+            <DropdownMenuShortcut>⌥ Click</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           disabled={threadIds.length === 0}
           onClick={() => {
