@@ -2,7 +2,7 @@ import type {ThreadSummary} from '@rokura/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
 import {useState} from 'react';
 
-import {PencilIcon, SpinnerIcon} from '@/components/icons';
+import {SpinnerIcon} from '@/components/icons';
 import {Input} from '@/components/ui/input';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
@@ -91,13 +91,6 @@ export function ThreadRow({
               <ThreadStatusMark thread={thread} />
             </SidebarRowMain>
             <SidebarRowActions>
-              <SidebarAction
-                onClick={startEditing}
-                title="Rename"
-                aria-label="Rename thread"
-              >
-                <PencilIcon size={12} />
-              </SidebarAction>
               <SidebarAction
                 onClick={() => void host.archiveThreads([thread.id], true)}
                 title="Archive"
