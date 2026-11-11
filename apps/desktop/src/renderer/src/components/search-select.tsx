@@ -1,8 +1,13 @@
 import {Combobox} from '@base-ui/react/combobox';
 import {CheckIcon, ChevronDownIcon, SearchIcon} from 'lucide-react';
-import {useMemo} from 'react';
+import {type ReactNode, useMemo} from 'react';
 
-import {menuCheckClass} from '@/components/ui/menu-styles';
+import {
+  menuCheckClass,
+  menuMetaClass,
+  menuSearchClass,
+  menuSearchInputClass,
+} from '@/components/ui/menu-styles';
 import {
   selectGroupClass,
   selectIconClass,
@@ -19,6 +24,10 @@ export interface SearchSelectOption {
   label: string;
   /** Stays in the list whatever the search, e.g. a fallback like "Custom endpoint". */
   alwaysShown?: boolean;
+  /** Shown before the label, e.g. a branch icon. */
+  icon?: ReactNode;
+  /** Muted text after the label, e.g. "default" or an age. */
+  meta?: string;
 }
 
 export interface SearchSelectGroup {
@@ -37,6 +46,7 @@ export function SearchSelect({
   searchPlaceholder = 'Search…',
   emptyText = 'No matches.',
   className,
+  look = 'select',
 }: {
   id?: string;
   value: string;
@@ -46,7 +56,10 @@ export function SearchSelect({
   searchPlaceholder?: string;
   emptyText?: string;
   className?: string;
+  /** 'command' gives the popup the branch picker's fixed width instead of the trigger's. */
+  look?: 'select' | 'command';
 }) {
+  const command = look === 'command';
   const items = useMemo(
     () =>
       groups.map((g, i) => ({
@@ -98,16 +111,19 @@ export function SearchSelect({
           sideOffset={4}
           className="isolate z-50"
         >
-          <Combobox.Popup className={selectPopupClass} aria-label={placeholder}>
-            <div className="flex items-center gap-2 border-b border-hairline-soft px-2.5">
-              <SearchIcon className="size-4 shrink-0 text-muted-ink" />
+          <Combobox.Popup
+            className={cn(selectPopupClass, 'min-w-60', command && 'w-85')}
+            aria-label={placeholder}
+          >
+            <div className={menuSearchClass}>
+              <SearchIcon />
               <Combobox.Input
                 placeholder={searchPlaceholder}
                 spellCheck={false}
-                className="h-9 w-full min-w-0 bg-transparent text-sm text-ink outline-none placeholder:text-muted-ink"
+                className={menuSearchInputClass}
               />
             </div>
-            <Combobox.Empty className="px-3 py-6 text-center text-muted-ink empty:hidden">
+            <Combobox.Empty className="px-3 py-6 text-center type-small text-muted-soft empty:hidden">
               {emptyText}
             </Combobox.Empty>
             <Combobox.List className={cn(selectListClass, 'empty:hidden')}>
@@ -129,9 +145,13 @@ export function SearchSelect({
                         value={option}
                         className={selectItemClass}
                       >
+                        {option.icon}
                         <span className="min-w-0 flex-1 truncate">
                           {option.label}
                         </span>
+                        {option.meta && (
+                          <span className={menuMetaClass}>{option.meta}</span>
+                        )}
                         <Combobox.ItemIndicator className={menuCheckClass}>
                           <CheckIcon />
                         </Combobox.ItemIndicator>

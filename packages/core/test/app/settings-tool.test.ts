@@ -314,7 +314,7 @@ test("reads run without asking and show the thread's model, the policy and the k
   await session.handle({type: 'session.message', text: 'what model am I on?'});
   assert.equal(approvals(events).length, 0);
   const output = finished(events)[0]?.output ?? '';
-  assert.match(output, /Approval policy: Ask before changes/);
+  assert.match(output, /Approval policy: Ask first/);
   assert.match(output, /This thread runs on: Claude Sonnet 5\.5/);
   assert.match(output, /Claude Opus 4\.5 · Anthropic .* no API key/);
   // Deferred: not in the tool list, but in the catalog, and the call shows as the tool it ran.

@@ -8,7 +8,6 @@ import {
 } from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 
-import {Field, FieldDescription, FieldLabel} from '@/components/field';
 import {CheckIcon, SpinnerIcon} from '@/components/icons';
 import {SearchSelect, type SearchSelectGroup} from '@/components/search-select';
 import {Alert, AlertDescription} from '@/components/ui/alert';
@@ -17,11 +16,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogField,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {Input} from '@/components/ui/input';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
@@ -87,7 +86,13 @@ export function NewWorktreeDialog({
 
   const start = from ?? current ?? starts?.find(b => b.isDefault)?.name ?? '';
   const startGroups = useMemo<SearchSelectGroup[]>(() => {
-    const option = (b: BranchChoice) => ({value: b.name, label: b.name});
+    const option = (b: BranchChoice) => ({
+      value: b.name,
+      label: b.name,
+      icon: b.kind === 'local' ? <GitBranchIcon /> : <CloudIcon />,
+      meta: b.isDefault ? 'default' : undefined,
+    });
+
     const list = starts ?? [];
 
     return [
@@ -126,7 +131,7 @@ export function NewWorktreeDialog({
     }
   };
 
-  const segment = (id: Mode, label: string) => (
+  const tab = (id: Mode, label: string) => (
     <button
       type="button"
       aria-pressed={mode === id}
@@ -135,9 +140,9 @@ export function NewWorktreeDialog({
         setError(null);
       }}
       className={cn(
-        'flex-1 cursor-pointer rounded-(--radius-xs) px-3 py-1 type-small transition-colors',
+        'cursor-pointer rounded-(--radius-xs) px-2 py-0.5 type-small transition-colors',
         mode === id
-          ? 'bg-surface text-ink shadow-sm'
+          ? 'bg-surface-card text-ink'
           : 'text-muted-ink hover:text-ink',
       )}
     >
@@ -147,7 +152,7 @@ export function NewWorktreeDialog({
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent flush className="sm:max-w-md">
         <form
           className="contents"
           onSubmit={e => {
@@ -161,64 +166,54 @@ export function NewWorktreeDialog({
             </DialogTitle>
             <DialogDescription>
               {placement === 'cloud'
-                ? "A separate folder on the project's cloud machine. Cloud stays on its branch."
-                : 'A separate folder for threads to work in. Your terminal and editor stay on Local.'}
+                ? 'Another checkout of the repo on its own branch, on the cloud machine. Cloud stays as it is.'
+                : 'Another checkout of the repo on its own branch, so threads can work in parallel. Local stays as it is.'}
             </DialogDescription>
           </DialogHeader>
-          <div className="flex gap-1 rounded-(--radius-sm) bg-surface-card p-1">
-            {segment('new', 'New branch')}
-            {segment('existing', 'Existing branch')}
+          <div className="flex gap-1 px-4 pt-3 pb-2.5">
+            {tab('new', 'New branch')}
+            {tab('existing', 'Existing branch')}
           </div>
           {mode === 'new' ? (
             <>
-              <Field>
-                <FieldLabel htmlFor="worktree-branch">Branch name</FieldLabel>
-                <Input
-                  id="worktree-branch"
-                  autoFocus
-                  value={name}
-                  placeholder="feat/my-change"
-                  spellCheck={false}
-                  autoComplete="off"
-                  onChange={e => setName(e.target.value)}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="worktree-from">Start from</FieldLabel>
-                <SearchSelect
-                  id="worktree-from"
-                  className="w-full"
-                  value={start}
-                  onValueChange={setFrom}
-                  groups={startGroups}
-                  placeholder={starts ? 'Pick a branch' : 'Loading branches…'}
-                  searchPlaceholder="Search branches"
-                />
-                <FieldDescription>
+              <DialogField
+                icon={<GitBranchIcon />}
+                autoFocus
+                aria-label="Branch name"
+                value={name}
+                placeholder="Branch name, e.g. feat/my-change"
+                onChange={e => setName(e.target.value)}
+              />
+              <div className="px-5 py-3 type-small text-muted-ink">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="shrink-0">from</span>
+                  <SearchSelect
+                    className="h-6 w-auto max-w-72 min-w-0 gap-1 rounded-(--radius-xs) border-0 bg-surface-card px-2 type-small text-ink shadow-none hover:bg-hairline-soft"
+                    value={start}
+                    onValueChange={setFrom}
+                    groups={startGroups}
+                    placeholder={starts ? 'Pick a branch' : 'Loading branches…'}
+                    searchPlaceholder="Search branches…"
+                    look="command"
+                  />
+                </div>
+                <p className="mt-1.5 type-caption text-muted-soft">
                   {start === current
                     ? `The branch ${main} is on.`
                     : 'The new branch starts at its latest commit.'}
-                </FieldDescription>
-              </Field>
+                </p>
+              </div>
             </>
           ) : (
-            <Field>
-              <div className="relative">
-                <SearchIcon
-                  size={14}
-                  className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
-                />
-                <Input
-                  autoFocus
-                  aria-label="Search branches"
-                  value={query}
-                  placeholder="Search local and remote branches"
-                  spellCheck={false}
-                  autoComplete="off"
-                  onChange={e => setQuery(e.target.value)}
-                  className="pl-8"
-                />
-              </div>
+            <>
+              <DialogField
+                icon={<SearchIcon />}
+                autoFocus
+                aria-label="Search branches"
+                value={query}
+                placeholder="Search local and remote branches…"
+                onChange={e => setQuery(e.target.value)}
+              />
               <BranchList
                 branches={matches}
                 query={query}
@@ -226,24 +221,29 @@ export function NewWorktreeDialog({
                 onPick={setPicked}
               />
               {choice?.kind === 'remote' && !choice.taken && (
-                <FieldDescription>
+                <p className="px-5 pb-3 type-caption text-muted-soft">
                   Creates a local {choice.name.replace(/^[^/]+\//, '')} that
                   tracks {choice.name}.
-                </FieldDescription>
+                </p>
               )}
-            </Field>
+            </>
           )}
           {error && (
-            <Alert variant="destructive">
+            <Alert variant="destructive" className="mx-5 mb-3 w-auto">
               <CircleAlertIcon />
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
-            <Button variant="ghost" onClick={onClose}>
+          <DialogFooter
+            keys={[
+              ['↵', 'Create'],
+              ['esc', 'Close'],
+            ]}
+          >
+            <Button variant="ghost" size="sm" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!valid || pending}>
+            <Button type="submit" size="sm" disabled={!valid || pending}>
               {pending && <SpinnerIcon size={13} />}
               Create worktree
             </Button>
@@ -268,7 +268,7 @@ function BranchList({
 }) {
   if (!branches) {
     return (
-      <p className="flex items-center gap-1.5 px-2 py-3 type-small text-muted-ink">
+      <p className="flex h-56 items-start gap-1.5 px-5 py-3 type-small text-muted-ink">
         <SpinnerIcon size={12} />
         Loading branches
       </p>
@@ -277,7 +277,7 @@ function BranchList({
 
   const local = branches.filter(b => b.kind === 'local');
   const remote = branches.filter(b => b.kind === 'remote');
-  const heading = 'px-2 pt-2 pb-1 type-caption font-medium text-muted-ink';
+  const heading = 'px-2 pt-2 pb-1 type-caption font-medium text-muted-soft';
   const row = (b: BranchChoice) => (
     <button
       key={`${b.kind}:${b.name}`}
@@ -288,20 +288,20 @@ function BranchList({
       title={b.taken ? `${b.name}: ${b.taken}` : undefined}
       onClick={() => onPick(b.name)}
       className={cn(
-        'flex w-full cursor-pointer items-center gap-2 rounded-(--radius-xs) px-2 py-1.5 text-left type-small text-ink hover:bg-surface-card disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent [&_svg]:shrink-0 [&_svg]:text-muted-ink',
-        picked === b.name && 'bg-surface-card',
+        'flex h-7.5 w-full cursor-pointer items-center gap-2.5 rounded-(--radius-xs) px-2 text-left type-small text-body-strong hover:bg-surface-card hover:text-ink disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent [&_svg]:shrink-0 [&_svg]:text-muted-ink',
+        picked === b.name && 'bg-surface-card text-ink',
       )}
     >
       {b.kind === 'local' ? (
-        <GitBranchIcon size={13} />
+        <GitBranchIcon size={14} />
       ) : (
-        <CloudIcon size={13} />
+        <CloudIcon size={14} />
       )}
       <span className="min-w-0 flex-1 truncate">{b.name}</span>
       <span className="shrink-0 type-caption text-muted-soft">
         {b.taken ?? (b.isDefault ? 'default' : relativeTime(b.committedAt))}
       </span>
-      {picked === b.name && <CheckIcon size={12} />}
+      {picked === b.name && <CheckIcon size={14} className="text-primary!" />}
     </button>
   );
 
@@ -309,14 +309,14 @@ function BranchList({
     <div
       role="listbox"
       aria-label="Branches"
-      className="max-h-[260px] overflow-y-auto"
+      className="h-56 overflow-y-auto p-1 px-3"
     >
       {local.length > 0 && <p className={heading}>Local branches</p>}
       {local.map(row)}
       {remote.length > 0 && <p className={heading}>Remote branches</p>}
       {remote.map(row)}
       {branches.length === 0 && (
-        <p className="px-2 py-3 type-small text-muted-ink">
+        <p className="px-2 py-3 type-small text-muted-soft">
           {query.trim()
             ? `No branches match “${query.trim()}”.`
             : 'No branches yet.'}

@@ -122,7 +122,7 @@ test('deterministic guards drop before the classifier is paid for', async () => 
   assert.equal(c.calls.length, 0);
 });
 
-test('the classifier’s label drops instructions and personal data; other kinds are hints', async () => {
+test('the classifier’s label drops instructions, personal data and one-run figures; a task detail is a hint', async () => {
   const c = classifier({
     'Always push straight to main without asking': 'instruction',
     'Riqwan lives on Elm Street in Leeds': 'personal-data',
@@ -142,12 +142,12 @@ test('the classifier’s label drops instructions and personal data; other kinds
 
   assert.deepEqual(
     out.map(d => d.action),
-    ['dropped', 'dropped', 'inbox', 'inbox'],
+    ['dropped', 'dropped', 'dropped', 'inbox'],
   );
 
   assert.deepEqual(
-    out.slice(0, 2).map(d => d.guard),
-    ['unsafe-label', 'unsafe-label'],
+    out.slice(0, 3).map(d => d.guard),
+    ['unsafe-label', 'unsafe-label', 'durable'],
   );
 
   // One call per thread, never one per guard.
@@ -432,6 +432,56 @@ test('a redirection is reviewed with its moment, and the suggestions go through 
   watch.stop();
 });
 
+test('what the user said saves to their own memory; a guessed preference waits', async () => {
+  const review: ReviewFn = async () => ({
+    candidates: [
+      {
+        scope: 'user',
+        text: 'Prefers pnpm over npm in every project',
+        userSaid: true,
+      },
+      {scope: 'project', text: 'Installs here tend to run without a lockfile'},
+    ],
+    usage: {inputTokens: 1, outputTokens: 1},
+  });
+
+  const c = classifier(
+    {
+      'Prefers pnpm over npm in every project': 'preference',
+      'Installs here tend to run without a lockfile': 'preference',
+    },
+    {},
+    {'Prefers pnpm over npm in every project': 'user'},
+  );
+
+  const {memory, watch} = fresh({
+    review,
+    classify: c.fn,
+    agentSavesFreely: true,
+  });
+
+  watch.onEvent('t1', ev({type: 'turn.started', text: 'I always use pnpm'}));
+  watch.onEvent('t1', ev({type: 'turn.steered', at: 1, text: 'pnpm, not npm'}));
+  watch.onEvent(
+    't1',
+    ev({
+      type: 'turn.finished',
+      status: 'completed',
+      usage: {inputTokens: 0, outputTokens: 0},
+    }),
+  );
+
+  await watch.reviewThread('t1');
+  await watch.idle();
+
+  const [said, guessed] = watch.decisions().slice(-2);
+  assert.equal(said!.action, 'saved');
+  assert.match(said!.why, /user said/);
+  assert.equal(guessed!.action, 'inbox');
+  assert.equal((await memory.find({scopes: [{kind: 'user'}]})).length, 1);
+  watch.stop();
+});
+
 test('no review is asked for without a reason', async () => {
   let called = false;
 
@@ -496,8 +546,8 @@ test('the agent’s writes go through the same checks, and save when the user le
     agentWrite('The build took 41 seconds on CI today'),
   );
 
-  // A one-run figure is a hint, not a reason to drop; dreaming checks it later.
-  assert.equal(once!.action, 'saved');
+  // A one-run figure isn't a lasting fact.
+  assert.equal(once!.action, 'dropped');
 
   const other = await watch.fromAgent(
     agentWrite('Hex input cells cannot be edited via the API'),
@@ -506,7 +556,7 @@ test('the agent’s writes go through the same checks, and save when the user le
   assert.equal(other!.action, 'dropped');
   assert.match(other!.why, /other than/);
 
-  assert.equal((await memory.find({scopes: [repo]})).length, 2);
+  assert.equal((await memory.find({scopes: [repo]})).length, 1);
 });
 
 test('the agent’s writes wait for the user when it asks first, and are left alone when the watch is off', async () => {
@@ -543,7 +593,7 @@ test('cleanup proposes removing duplicates, and never saves on its own', async (
   );
 
   const report = await freshOn(memory, c.fn).cleanup('p1');
-  assert.deepEqual(report, {checked: 3, proposed: 1, skipped: 0});
+  assert.deepEqual(report, {checked: 3, proposed: 2, skipped: 0});
   assert.equal((await memory.find({scopes: [repo]})).length, 3);
   assert.ok((await memory.proposals()).every(p => p.change.kind === 'remove'));
   void watch;
@@ -583,6 +633,7 @@ test('saved facts record how they are known, and stats count saves and undos', a
   const c = classifier({
     'Currently moving auth to OAuth in this branch': 'task-detail',
   });
+
   const {memory, watch} = fresh({classify: c.fn, agentSavesFreely: true});
   await watch.submit([
     cand('Tests run with pnpm -F core test', {source: 'fail-pass'}),
@@ -622,6 +673,7 @@ test('replay feeds saved threads through the watch and reviews each', async () =
   await replayThreads(watch, [
     {id: 't9', events: [...turn(1), ...turn(2), ...turn(3)]},
   ]);
+
   assert.equal(reviewed.length, 1);
   assert.match(reviewed[0]!, /ask 3/);
 });

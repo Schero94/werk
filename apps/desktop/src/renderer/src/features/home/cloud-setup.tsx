@@ -309,10 +309,14 @@ export function CloudPreviewDialog({
         </form>
         {error && <p className="type-small text-danger">{error}</p>}
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={!valid || busy} onClick={() => void open()}>
+          <Button
+            size="sm"
+            disabled={!valid || busy}
+            onClick={() => void open()}
+          >
             Open
           </Button>
         </DialogFooter>
@@ -356,10 +360,12 @@ export function CloudSecretsDialog({
         </div>
         {error && <p className="type-small text-danger">{error}</p>}
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => void save()}>Save</Button>
+          <Button size="sm" onClick={() => void save()}>
+            Save
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

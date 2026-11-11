@@ -496,20 +496,20 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
       }
 
       const fallback = await m.g.defaultBranch(root);
-      const names = (await m.g.localBranches(root, 60)).filter(
+      const names = (await m.g.localBranches(root, 500)).filter(
         b => b !== fallback,
       );
 
       const all = fallback ? [fallback, ...names] : names;
 
-      return all.slice(0, 30).map(name => ({
+      return all.map(name => ({
         name,
         isDefault: name === fallback,
         heldBy: held.get(name) ?? null,
       }));
     },
 
-    async checkoutLocal(projectId, branch, placement = 'local', repo) {
+    async checkoutLocal(projectId, branch, placement = 'local', repo, create) {
       return exclusive(projectId, placement, async () => {
         const m = machineFor(projectId, placement);
         const all = await requireRoots(m);
@@ -519,6 +519,28 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
         assertIdle(projectId, [null], placement);
         const warnings: string[] = [];
         const switching: string[] = [];
+
+        if (create) {
+          for (const root of roots)
+            if (
+              (await m.g.branchExists(root, branch)) ||
+              (await m.g.remoteBranchExists(root, `origin/${branch}`))
+            )
+              throw new Error(`There's already a branch called ${branch}.`);
+
+          try {
+            await wt.checkoutLocal(roots, branch, m.g, true);
+          } finally {
+            changed(threadsIn(projectId, null, placement).map(t => t.id));
+          }
+
+          return result(
+            repo
+              ? `${repo} is on the new branch ${branch}.`
+              : `${m.label} is on the new branch ${branch}.`,
+            {warnings},
+          );
+        }
 
         for (const root of roots) {
           // On the machine a branch may only be on origin yet: `checkout` makes the tracking branch from it.

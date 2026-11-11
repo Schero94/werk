@@ -217,6 +217,8 @@ export async function checkoutLocal(
   roots: string[],
   branch: string,
   g: Git = localRepos,
+  /** Cuts `branch` from where each repository is instead, as `git checkout -b` would. */
+  create = false,
 ): Promise<void> {
   // Where each one was: its branch, or the commit it was detached at.
   const done: {root: string; was: string}[] = [];
@@ -226,12 +228,20 @@ export async function checkoutLocal(
       const on = await g.currentBranch(root);
       if (on === branch) continue;
       const was = on ?? (await g.headCommit(root));
-      await g.git(root, ['checkout', branch, '--']);
+      await g.git(
+        root,
+        create ? ['checkout', '-b', branch] : ['checkout', branch, '--'],
+      );
+
       done.push({root, was});
     }
   } catch (err) {
-    for (const {root, was} of done.reverse())
+    for (const {root, was} of done.reverse()) {
       await g.git(root, ['checkout', was, '--']).catch(() => undefined);
+      if (create)
+        await g.git(root, ['branch', '-D', branch]).catch(() => undefined);
+    }
+
     throw err;
   }
 }

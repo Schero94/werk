@@ -4,6 +4,7 @@ import {
   FileDiffIcon,
   GaugeIcon,
   GitMergeIcon,
+  LayersIcon,
 } from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
@@ -70,7 +71,12 @@ import {
   type SettingsTabId,
 } from '@/features/settings';
 import {Sidebar, useSidebarOpen} from '@/features/sidebar';
-import {TabPath, ToolView, usePlaceTabs} from '@/features/tabs';
+import {
+  NewArtifactPage,
+  TabPath,
+  ToolView,
+  usePlaceTabs,
+} from '@/features/tabs';
 import {awaitingUser} from '@/features/transcript';
 import {UsageCard, UsagePage, useUsage} from '@/features/usage';
 import {totalCost} from '@/lib/cost';
@@ -191,6 +197,7 @@ export function App() {
     if (open) {
       setActiveTabId(null);
       setConflictsFor(null);
+      setShowNewArtifactState(false);
       localStorage.setItem(CHANGES_KEY, '1');
     } else localStorage.removeItem(CHANGES_KEY);
     setShowChangesState(open);
@@ -215,9 +222,24 @@ export function App() {
     if (open) {
       setActiveTabId(null);
       setConflictsFor(null);
+      setShowNewArtifactState(false);
       localStorage.setItem(CONTEXT_KEY, '1');
     } else localStorage.removeItem(CONTEXT_KEY);
     setShowContextState(open);
+  };
+
+  // The page to start a terminal or open any of the thread's artifacts, a page of the conversation like Context.
+  const [showNewArtifact, setShowNewArtifactState] = useState(false);
+
+  const setShowNewArtifact = (open: boolean) => {
+    if (open) {
+      setActiveTabId(null);
+      setConflictsFor(null);
+      setShowChangesState(false);
+      setShowContextState(false);
+    }
+
+    setShowNewArtifactState(open);
   };
 
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
@@ -255,6 +277,7 @@ export function App() {
       setShowUsage(false);
       setShowContext(false);
       setShowChanges(false);
+      setShowNewArtifactState(false);
       setActiveTabId(null);
       setReview([]);
       setViewed(new Set());
@@ -518,8 +541,17 @@ export function App() {
     !showingUsage &&
     editingProject === undefined;
 
+  const showingNewArtifact =
+    !showingConflicts &&
+    showNewArtifact &&
+    Boolean(project) &&
+    !showSettings &&
+    !showingUsage &&
+    editingProject === undefined;
+
   const showingContextPage =
     !showingConflicts &&
+    !showingNewArtifact &&
     showContext &&
     Boolean(session.threadId) &&
     !showSettings &&
@@ -528,6 +560,7 @@ export function App() {
 
   const showingChanges =
     !showingConflicts &&
+    !showingNewArtifact &&
     showChanges &&
     changes.length > 0 &&
     Boolean(session.threadId) &&
@@ -556,6 +589,7 @@ export function App() {
     showSettings ||
     showingUsage ||
     showingConflicts ||
+    showingNewArtifact ||
     showingContextPage ||
     showingChanges;
 
@@ -901,21 +935,32 @@ export function App() {
                           icon: <GitMergeIcon size={14} className="shrink-0" />,
                           close: () => setConflictsFor(null),
                         }
-                      : showingContextPage
+                      : showingNewArtifact
                         ? {
-                            label: 'Context',
-                            icon: <GaugeIcon size={14} className="shrink-0" />,
-                            close: () => setShowContext(false),
+                            label: 'New artefact',
+                            icon: <LayersIcon size={14} className="shrink-0" />,
+                            close: () => setShowNewArtifact(false),
                           }
-                        : showingChanges
+                        : showingContextPage
                           ? {
-                              label: 'Code Review',
+                              label: 'Context',
                               icon: (
-                                <FileDiffIcon size={14} className="shrink-0" />
+                                <GaugeIcon size={14} className="shrink-0" />
                               ),
-                              close: () => setShowChanges(false),
+                              close: () => setShowContext(false),
                             }
-                          : null
+                          : showingChanges
+                            ? {
+                                label: 'Code Review',
+                                icon: (
+                                  <FileDiffIcon
+                                    size={14}
+                                    className="shrink-0"
+                                  />
+                                ),
+                                close: () => setShowChanges(false),
+                              }
+                            : null
                   }
                   conflicts={
                     conflicts.active && !showingConflicts
@@ -941,15 +986,8 @@ export function App() {
                   ]}
                   tabs={toolTabs}
                   activeId={showingTab ? activeTabId : null}
-                  folders={
-                    project?.sources
-                      .filter(a => a.kind === 'folder')
-                      .map(a => a.name) ?? []
-                  }
                   onSelect={selectTab}
-                  onNewTerminal={
-                    local ? i => void openTerminalTab(i) : undefined
-                  }
+                  onNewArtifact={() => setShowNewArtifact(true)}
                   onRename={(id, title) =>
                     void local
                       ?.renameTab(place, id, title)
@@ -1193,6 +1231,44 @@ export function App() {
                       }}
                       onClose={() => setConflictsFor(null)}
                     />
+                  ) : showingNewArtifact ? (
+                    <NewArtifactPage
+                      folders={
+                        project?.sources
+                          .filter(a => a.kind === 'folder')
+                          .map(a => a.name) ?? []
+                      }
+                      artifacts={[...artifacts.byGroup.values()].map(a => {
+                        const v = versionAt(a, null);
+
+                        return {
+                          group: a.group,
+                          title: v.title,
+                          kind: v.kind,
+                          versions: a.versions.length,
+                        };
+                      })}
+                      onNewTerminal={
+                        local
+                          ? i => {
+                              setShowNewArtifact(false);
+                              void openTerminalTab(i);
+                            }
+                          : undefined
+                      }
+                      onOpenArtifact={group => {
+                        setShowNewArtifact(false);
+                        // An open tab comes to the front as it was; otherwise it opens on the newest version.
+                        const open = artifactTabs.tabs.find(
+                          t => t.group === group,
+                        );
+
+                        setActiveTabId(
+                          open?.id ??
+                            openArtifactTab({group, n: null, page: 0}),
+                        );
+                      }}
+                    />
                   ) : showingChanges ? (
                     <ChangesPage
                       diffs={diffs}
@@ -1264,7 +1340,14 @@ export function App() {
                       onOpenSettings={() => openSettings('cloud')}
                     />
                   ) : !hasItems ? (
-                    <NewThread project={project} composer={composer(false)} />
+                    <NewThread
+                      project={project}
+                      projects={workspace.projects}
+                      onProject={id => {
+                        if (id !== project.id) void host.newThread(id);
+                      }}
+                      composer={composer(true)}
+                    />
                   ) : (
                     <McpIconsContext.Provider value={mcpIcons}>
                       <LiveTranscriptView

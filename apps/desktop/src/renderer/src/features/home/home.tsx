@@ -36,6 +36,13 @@ import {
 } from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {ProjectGlyph} from '@/features/projects';
 import {local} from '@/lib/host';
 
 interface Step {
@@ -178,18 +185,47 @@ export function StartError({
 /** An empty thread: the project it works in, the composer front and centre, and a way back to recent work. */
 export function NewThread({
   project,
+  projects,
+  onProject,
   composer,
 }: {
   project: Project;
+  /** Projects the thread could start in instead; picking one starts it there. */
+  projects: Project[];
+  onProject: (projectId: string) => void;
   /** The composer, with the line saying where the thread works under it. */
   composer: ReactNode;
 }) {
   return (
-    // The empty ::after sits the content a little above centre, where the eye rests.
-    <div className="mx-auto flex min-h-full w-full max-w-[720px] animate-[rise-in_300ms_var(--ease-out)] flex-col justify-center px-6 pt-8 pb-6 after:flex-[0_0_12vh]">
-      {/* Tucked behind the composer's top edge so it peeks over the box. */}
-      <div className="-mb-[18px] flex justify-center" title={project.name}>
-        <Mascot size={64} />
+    // The greeting fills the page and the composer sits at the bottom, where the docked one will be once it starts.
+    <div className="flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col pt-8">
+      <div className="flex flex-1 flex-col items-center justify-center gap-5 py-10 text-center">
+        <Mascot size={36} />
+        <h1 className="text-[20px] leading-tight font-normal text-ink">
+          What should we build in{' '}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className="cursor-pointer underline decoration-muted-soft decoration-dotted underline-offset-4 outline-none hover:decoration-ink"
+              title="Choose a project"
+            >
+              {project.name}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="center"
+              sideOffset={6}
+              className="min-w-48"
+            >
+              {projects.map(p => (
+                <DropdownMenuItem key={p.id} onClick={() => onProject(p.id)}>
+                  <ProjectGlyph icon={p.icon} size={13} />
+                  <span className="flex-1 truncate">{p.name}</span>
+                  {p.id === project.id && <CheckIcon size={13} />}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          ?
+        </h1>
       </div>
 
       {composer}

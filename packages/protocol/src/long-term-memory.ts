@@ -19,6 +19,24 @@ export const MemoryDetail = z.object({
 });
 export type MemoryDetail = z.infer<typeof MemoryDetail>;
 
+export const MAX_ARTIFACT_CHARS = 8000;
+
+/**
+ * A file kept with an entry, like a saved SQL query or a script: something reusable that would take work to rebuild.
+ * The entry's summary says what it's for; the body is only read when the entry is searched or its topic opened.
+ */
+export const MemoryArtifact = z.object({
+  /** A file name with its extension, e.g. "keep_rate.sql". */
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[\w.-]+$/, 'A file name: letters, digits, ., _ and -.'),
+  body: z.string().min(1).max(MAX_ARTIFACT_CHARS),
+});
+export type MemoryArtifact = z.infer<typeof MemoryArtifact>;
+
 /** An entry's details as plain text, for search and the secret scan. */
 export const memoryDetailsText = (
   details: readonly MemoryDetail[] | undefined,
@@ -142,6 +160,8 @@ export const MemoryFields = z.object({
   text: z.string().trim().min(1).max(MAX_MEMORY_TEXT),
   /** The exact details behind it, as key/value pairs; absent on older entries. */
   details: z.array(MemoryDetail).max(MAX_MEMORY_DETAILS).optional(),
+  /** A saved file it comes with, e.g. a query or script. */
+  artifact: MemoryArtifact.optional(),
   /** Groups entries, e.g. "testing"; "general" when absent. */
   topic: z
     .string()

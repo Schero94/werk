@@ -225,6 +225,65 @@ export const KeyIcon = (p: IconProps) => (
   </Svg>
 );
 
+/**
+ * How much the agent may do on its own, like Linear's status circles: a dashed ring (only looks), then a ring filling
+ * up (asks first, mostly on its own), to a solid disc with a bolt (does everything).
+ */
+export const AutonomyIcon = ({
+  level,
+  size = 16,
+  ...rest
+}: Omit<IconProps, 'children'> & {level: 0 | 1 | 2 | 3}) => {
+  // A pie wedge from 12 o'clock, clockwise, of the given fraction of the inner disc.
+  const wedge = (f: number) => {
+    const a = f * 2 * Math.PI;
+    const x = 12 + 5 * Math.sin(a);
+    const y = 12 - 5 * Math.cos(a);
+
+    return `M12 12V7A5 5 0 ${f > 0.5 ? 1 : 0} 1 ${x.toFixed(2)} ${y.toFixed(2)}Z`;
+  };
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      aria-hidden="true"
+      {...rest}
+    >
+      {level === 3 ? (
+        <>
+          <circle cx="12" cy="12" r="9" fill="currentColor" />
+          <path
+            d="M13 6.5 8.5 13H12l-1 4.5 4.5-6.5H12z"
+            fill="var(--color-surface, #fff)"
+            stroke="none"
+          />
+        </>
+      ) : (
+        <>
+          <circle
+            cx="12"
+            cy="12"
+            r="9"
+            strokeDasharray={level === 0 ? '3.2 2.45' : undefined}
+          />
+          {level > 0 && (
+            <path
+              d={wedge(level === 1 ? 0.25 : 0.75)}
+              fill="currentColor"
+              stroke="none"
+            />
+          )}
+        </>
+      )}
+    </svg>
+  );
+};
+
 /** Signal bars for a reasoning level, like Linear's priority marks: 0 (all dim) to 3 bars lit. */
 export const EffortIcon = ({
   bars,

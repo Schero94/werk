@@ -323,10 +323,12 @@ export class MemoryWatch {
           scope: c.scope,
           text: c.text,
           ...(turn && {turn}),
-          ...(source === 'redirection' && {from: 'user'}),
-          confidence: 'inferred',
-          reason:
-            source === 'redirection'
+          ...((source === 'redirection' || c.userSaid) && {from: 'user'}),
+          // The user's own words are what memory is for; anything else is a guess.
+          confidence: c.userSaid ? 'observed' : 'inferred',
+          reason: c.userSaid
+            ? 'The user said it.'
+            : source === 'redirection'
               ? 'The user redirected the agent.'
               : 'Found when looking back over the thread.',
         })),
@@ -681,7 +683,10 @@ export function judge(
   if (
     label.kind === 'secret' ||
     label.kind === 'personal-data' ||
-    label.kind === 'instruction'
+    label.kind === 'instruction' ||
+    label.kind === 'measurement' ||
+    label.kind === 'change-note' ||
+    label.kind === 'agent-default'
   )
     return {
       why: `Labelled ${label.kind}: ${label.why}`,

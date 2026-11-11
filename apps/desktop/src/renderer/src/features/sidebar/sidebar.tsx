@@ -254,9 +254,7 @@ export function Sidebar({
                       <i className="size-1.5 rounded-full border border-[#3c8f55]/80 bg-surface-soft" />
                     </span>
                     <span className="min-w-0 flex-1 truncate">
-                      {t.observations.first
-                        ? 'Observations'
-                        : 'Observations updated'}
+                      {t.observations.first ? 'Memory' : 'Memory saved'}
                     </span>
                     {t.observations.tokens && (
                       <span className="text-[#3c8f55]/70">

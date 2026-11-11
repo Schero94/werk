@@ -44,13 +44,14 @@ export function ThreadRow({
 
   return (
     <li>
-      <SidebarRow active={active}>
+      {/* Indented by margin, not padding, so the fill starts just before the title instead of under the header's icon. */}
+      <SidebarRow active={active} className={depth ? 'ml-[22px]' : undefined}>
         {editing ? (
           <Input
             // Input's md:text-sm is a variant, so it outranks type-small unless the size is restated at md.
             className={cn(
               'mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border-hairline-strong bg-surface px-1 py-0 type-small text-ink outline-3 outline-focus-ring outline-solid focus-visible:border-hairline-strong md:text-(length:--text-small-size)',
-              depth ? 'ml-[26px]' : 'ml-[7px]',
+              depth ? 'ml-[4px]' : 'ml-[7px]',
             )}
             value={title}
             autoFocus
@@ -69,7 +70,7 @@ export function ThreadRow({
         ) : (
           <>
             <SidebarRowMain
-              className={depth ? 'pl-[30px]' : 'pl-[11px]'}
+              className={depth ? 'pl-2' : 'pl-[11px]'}
               onClick={() => {
                 onOpen?.();
                 void host.openThread(thread.id);

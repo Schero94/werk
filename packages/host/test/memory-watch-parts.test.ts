@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import type {MemoryKind} from '@rokura/core';
 import type {CoreEvent, MemoryEntry, MemoryScope} from '@rokura/protocol';
 
 import {failPass, idle, redirection} from '../src/memory-watch/detectors.ts';
@@ -178,7 +179,7 @@ test('guard exact ignores case and punctuation', () => {
 
 // Policy
 
-test('policy: the classifier’s sameAs wins over wording; without a label, wording decides', () => {
+test('policy: the classifier’s sameAs wins over wording; without one, wording decides', () => {
   const entries = [
     entry('e1', 'Tests run with node test'),
     entry('e2', 'Something unrelated entirely'),
@@ -205,9 +206,60 @@ test('policy: the classifier’s sameAs wins over wording; without a label, word
         entries,
         label: {kind: 'convention', about: 'project', why: ''},
       }),
-    ),
-    undefined,
+    )?.id,
+    'e1',
   );
+});
+
+test('guards and policy: change notes and agent defaults drop; inferred preferences wait for the user', () => {
+  const L = (kind: MemoryKind) => ({kind, about: 'project' as const, why: ''});
+
+  assert.equal(
+    passes(
+      'durable',
+      ctx('Observer no longer auto-saves facts', {label: L('change-note')}),
+    ),
+    false,
+  );
+
+  assert.equal(
+    passes(
+      'durable',
+      ctx('Use show_canvas for diagrams', {label: L('agent-default')}),
+    ),
+    false,
+  );
+
+  assert.equal(
+    passes(
+      'durable',
+      ctx('Tests run with node test', {label: L('convention')}),
+    ),
+    true,
+  );
+
+  const guessed = (confidence: 'inferred' | 'observed') => {
+    const c = ctx('Prefers short answers in every reply', {
+      label: {kind: 'preference', about: 'project', why: ''},
+    });
+
+    return plan({
+      ctx: {...c, candidate: {...c.candidate, confidence}},
+      scopes: {project: repo, alsoRead: []},
+      rules: [],
+      agentSavesFreely: true,
+    });
+  };
+
+  const inferred = guessed('inferred');
+  assert.ok(
+    inferred.kind === 'propose' &&
+      !inferred.autoSave &&
+      /inferred/.test(inferred.why),
+  );
+
+  const said = guessed('observed');
+  assert.ok(said.kind === 'propose' && said.autoSave);
 });
 
 test('policy: an entry the source named wins, and restating merges details', () => {
@@ -310,10 +362,10 @@ test('judge: cleanup removes duplicates, one-offs and other work, and moves misf
     undefined,
   );
 
-  // A kind is a hint now: only unsafe ones are removed.
-  assert.equal(
-    judge(e('c', 'took 3s'), L({kind: 'measurement'}), new Set(), repo),
-    undefined,
+  // A one-run figure isn't worth keeping.
+  assert.match(
+    judge(e('c', 'took 3s'), L({kind: 'measurement'}), new Set(), repo)!.why,
+    /measurement/,
   );
 
   assert.match(

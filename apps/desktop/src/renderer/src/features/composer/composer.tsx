@@ -209,9 +209,7 @@ export function Composer({
                 ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, or queue a message for later…`
                 : queueing
                   ? 'Queue a message for when the agent is done…'
-                  : docked
-                    ? 'Describe a task…'
-                    : 'What should we work on?'
+                  : 'Describe a task…'
           }
           onChange={onInputChange}
           onSubmit={submit}

@@ -1,14 +1,6 @@
 import type {ApprovalPolicy} from '@rokura/protocol';
 import type {AppSettings, SessionInfo} from '@rokura/protocol/host-api/types';
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  EyeIcon,
-  HandIcon,
-  type LucideIcon,
-  ShieldCheckIcon,
-  ZapIcon,
-} from 'lucide-react';
+import {CheckIcon, ChevronDownIcon, ShieldCheckIcon} from 'lucide-react';
 
 import {ChipSelect} from '@/components/chip-select';
 import {EffortIcon} from '@/components/icons';
@@ -38,16 +30,8 @@ import {
 
 type ModelInfo = AppSettings['models'][number];
 
-/** One icon per approval policy, from looking only to running everything unasked. */
-const POLICY_ICONS: Record<ApprovalPolicy, LucideIcon> = {
-  'read-only': EyeIcon,
-  ask: HandIcon,
-  auto: ShieldCheckIcon,
-  yolo: ZapIcon,
-};
-
 const PolicyIcon = ({policy}: {policy: ApprovalPolicy}) => {
-  const Icon = POLICY_ICONS[policy] ?? ShieldCheckIcon;
+  const Icon = POLICIES.find(p => p.value === policy)?.icon ?? ShieldCheckIcon;
 
   return <Icon size={12} />;
 };
@@ -224,6 +208,7 @@ export function ComposerControls({
         label={POLICIES.find(p => p.value === settings.policy)?.label}
         value={settings.policy}
         aria-label="Approval policy"
+        heading="How should Roku's actions be approved?"
         onValueChange={async value =>
           onSettings(
             await host.updateSettings({
@@ -234,6 +219,8 @@ export function ComposerControls({
         options={POLICIES.map(p => ({
           value: p.value,
           label: p.label,
+          description: p.detail,
+          danger: p.value === 'yolo',
           icon: <PolicyIcon policy={p.value as ApprovalPolicy} />,
         }))}
       />

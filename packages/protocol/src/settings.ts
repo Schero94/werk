@@ -12,19 +12,19 @@ export const APPROVAL_POLICIES: Record<
 > = {
   'read-only': {
     label: 'Read only',
-    detail: 'Can look at your files, never change them.',
+    detail: 'Looks at your files, never changes them.',
   },
   ask: {
-    label: 'Ask before changes',
-    detail: 'Every edit and command waits for your approval.',
+    label: 'Ask first',
+    detail: 'Asks before every edit and command.',
   },
   auto: {
     label: 'Auto',
-    detail: 'Works on its own and only asks for risky commands.',
+    detail: 'Only asks for commands that look risky.',
   },
   yolo: {
-    label: 'YOLO',
-    detail: 'Runs every edit and command without asking, risky ones included.',
+    label: 'Full access',
+    detail: 'Runs everything without asking.',
   },
 };
 

@@ -56,14 +56,18 @@ export interface PolicyInput {
 }
 
 /**
- * The entry the candidate changes: the one the source named, else the classifier's pick when it ran, else the
- * closest by wording.
+ * The entry the candidate changes: the one the source named, else the classifier's pick, else the closest by
+ * wording (also when the classifier ran but found none, so a near copy it missed still updates instead of adding).
  */
 export function restates(ctx: GuardContext): MemoryEntry | undefined {
   const active = ctx.entries.filter(e => e.status === 'active');
   if (ctx.candidate.entryId)
     return active.find(e => e.id === ctx.candidate.entryId);
-  if (ctx.label) return active.find(e => e.id === ctx.label!.sameAs);
+
+  if (ctx.label?.sameAs) {
+    const picked = active.find(e => e.id === ctx.label!.sameAs);
+    if (picked) return picked;
+  }
 
   let best: MemoryEntry | undefined;
   let score: number = WATCH_LIMITS.similar;
@@ -146,6 +150,7 @@ export function plan({
   const goal = label?.kind === 'task-detail';
   const extra = {
     ...(candidate.topic && {topic: candidate.topic}),
+    ...(candidate.artifact && {artifact: candidate.artifact}),
     ...(goal && {
       kind: 'goal' as const,
       expires: Date.now() + GOAL_DAYS * 24 * 60 * 60_000,
@@ -207,28 +212,47 @@ export function plan({
   const projectSaves =
     scope.kind !== 'user' && (agentSavesFreely === true || ruleAllows);
 
+  // A preference guessed from one thread may be a one-off request; the user confirms it before it shapes every thread.
+  const guessedPreference =
+    label?.kind === 'preference' &&
+    candidate.confidence === 'inferred' &&
+    !near;
+
+  // The user's own words carry the most weight: when they let the agent save freely, what they said saves straight
+  // away, to their own memory too. Text from tools never counts as the user's.
+  const userSaid =
+    candidate.from === 'user' &&
+    candidate.confidence === 'observed' &&
+    agentSavesFreely === true;
+
   const autoSave =
     label !== undefined &&
+    !guessedPreference &&
     (projectSaves ||
+      userSaid ||
       (byAgent && !moved && !(outside && scope.kind === 'user')));
 
   const why = autoSave
-    ? projectSaves
-      ? ruleAllows
-        ? 'A saved rule allows it.'
-        : scope.kind === 'system'
-          ? `Saved to ${scope.name}'s shared memory; it can be undone.`
-          : "Saved to the project's memory; it can be undone."
-      : 'The user lets the agent save memory without asking.'
+    ? userSaid
+      ? 'The user said it.'
+      : projectSaves
+        ? ruleAllows
+          ? 'A saved rule allows it.'
+          : scope.kind === 'system'
+            ? `Saved to ${scope.name}'s shared memory; it can be undone.`
+            : "Saved to the project's memory; it can be undone."
+        : 'The user lets the agent save memory without asking.'
     : !label
       ? 'Not labelled by the classifier; needs the user.'
-      : moved
-        ? `Belongs in ${about === 'user' ? "the user's own" : about === 'system' ? `${system}'s shared` : "the project's"} memory; needs the user.`
-        : scope.kind === 'user'
-          ? "The user's own memory always needs the user."
-          : near
-            ? 'Updates a similar entry; needs the user.'
-            : 'Needs the user.';
+      : guessedPreference
+        ? 'A preference inferred from one thread; needs the user.'
+        : moved
+          ? `Belongs in ${about === 'user' ? "the user's own" : about === 'system' ? `${system}'s shared` : "the project's"} memory; needs the user.`
+          : scope.kind === 'user'
+            ? "The user's own memory always needs the user."
+            : near
+              ? 'Updates a similar entry; needs the user.'
+              : 'Needs the user.';
 
   return {kind: 'propose', scope, change, autoSave, why};
 }

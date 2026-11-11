@@ -72,6 +72,9 @@ export function AgentTab({
               options={POLICIES.map(p => ({
                 value: p.value,
                 label: p.label,
+                description: p.detail,
+                danger: p.value === 'yolo',
+                icon: <p.icon size={12} />,
               }))}
             />
           </SettingsRow>

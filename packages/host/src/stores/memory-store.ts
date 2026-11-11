@@ -100,6 +100,7 @@ export class JsonMemoryStore implements MemoryStore {
             {text: e.topic, weight: 2},
             {text: e.text},
             {text: memoryDetailsText(e.details)},
+            {text: e.artifact ? `${e.artifact.name}\n${e.artifact.body}` : ''},
           ])
         : entries;
 
@@ -319,10 +320,18 @@ export class JsonMemoryStore implements MemoryStore {
   /** Validates a change against the current entries without making it. */
   private check(scope: MemoryScope, change: MemoryChange): void {
     if (change.kind === 'add')
-      this.scan(change.fields.text, change.fields.details);
+      this.scan(
+        change.fields.text,
+        change.fields.details,
+        change.fields.artifact?.body,
+      );
     else this.entryIn(scope, change.entryId);
     if (change.kind === 'update')
-      this.scan(change.fields.text ?? '', change.fields.details);
+      this.scan(
+        change.fields.text ?? '',
+        change.fields.details,
+        change.fields.artifact?.body,
+      );
   }
 
   /** Makes a change in memory and records it in the history; the caller saves. */
@@ -405,9 +414,13 @@ export class JsonMemoryStore implements MemoryStore {
     appendLineDurable(this.historyFile, JSON.stringify(revision));
   }
 
-  private scan(text: string, details?: readonly MemoryDetail[]): void {
+  private scan(
+    text: string,
+    details?: readonly MemoryDetail[],
+    artifact?: string,
+  ): void {
     const kinds = findSecrets(
-      [text, memoryDetailsText(details)].filter(Boolean).join('\n'),
+      [text, memoryDetailsText(details), artifact].filter(Boolean).join('\n'),
       this.knownSecrets(),
     );
 

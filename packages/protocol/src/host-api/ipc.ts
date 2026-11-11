@@ -237,9 +237,16 @@ export const invokes = {
   /**
    * Checks out a branch in Local, as `git checkout` would: uncommitted changes come along unless they clash, and Local's
    * threads stay in Local. With a repository's name, only that repository switches; otherwise every one that has it.
+   * With `create`, it cuts the branch from where each repository is, as `git checkout -b` would.
    */
   checkoutLocal: returns<WorktreeResult>()(
-    z.tuple([Id, LocalBranchName, Placement.optional(), RepoName.optional()]),
+    z.tuple([
+      Id,
+      LocalBranchName,
+      Placement.optional(),
+      RepoName.optional(),
+      z.boolean().optional(),
+    ]),
   ),
   renameWorktree: returns()(z.tuple([Id, Id, WorktreeName])),
   /**

@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import type {MemoryEntry, MemoryStore} from '@rokura/protocol';
 
 import {
+  memoryLine,
   memoryTools,
   parseDream,
   parseDurable,
@@ -95,8 +96,80 @@ test('rendering puts current goals first, core entries in full, and the rest as 
     text,
     /^## Current goals\n- Migrating auth to OAuth \[id: g\]\n## acme\/api\n- Uses pnpm \[id: c; source:/,
   );
+
   assert.match(text, /### testing\n- Tests live in test\/ \[id: i\]/);
   assert.doesNotMatch(text, /Finished goal/);
+});
+
+test('the index shows three entries per topic, then a pointer to open the rest', () => {
+  const text = renderMemory(
+    [
+      {
+        title: 'acme/api',
+        entries: ['a', 'b', 'c', 'd', 'e'].map(id =>
+          entry(id, `Fact ${id}`, 'testing'),
+        ),
+      },
+    ],
+    4000,
+  );
+
+  assert.match(text, /Fact c/);
+  assert.doesNotMatch(text, /Fact d|Fact e/);
+  assert.match(text, /- \(2 more: open topic testing\)/);
+});
+
+test('a saved file shows by name in the index and in full when read', () => {
+  const e = {
+    ...entry('q', 'Weekly active users query', 'analytics'),
+    artifact: {name: 'wau.sql', body: 'select count(*) from users\n'},
+  };
+
+  const text = renderMemory([{title: 'acme/api', entries: [e]}], 4000);
+  assert.match(text, /Weekly active users query \(file: wau\.sql\)/);
+  assert.doesNotMatch(text, /select count/);
+
+  assert.equal(
+    memoryLine(e, true).split('\n').slice(1).join('\n'),
+    '```sql wau.sql\nselect count(*) from users\n```',
+  );
+});
+
+test('open loads every entry of a topic with its saved file', async () => {
+  const read: string[][] = [];
+  const store = {
+    find: async () => [
+      {
+        ...entry('q', 'WAU query', 'analytics'),
+        artifact: {name: 'wau.sql', body: 'select 1'},
+      },
+      entry('r', 'Dashboards live in Hex', 'analytics'),
+      entry('s', 'Uses pnpm', 'tooling'),
+    ],
+    noteReads: async (ids: string[]) => {
+      read.push(ids);
+    },
+    watch: () => () => {},
+  } as unknown as MemoryStore;
+
+  const provider = await memoryTools({
+    store,
+    threadId: 't1',
+    project: {kind: 'repo', remote: 'github.com/acme/api'},
+  });
+
+  const out = await provider.tools.memory!.run(
+    {action: 'open', topic: 'Analytics'} as never,
+    {} as never,
+  );
+
+  assert.match(
+    out.output,
+    /WAU query[\s\S]*select 1[\s\S]*Dashboards live in Hex/,
+  );
+  assert.doesNotMatch(out.output, /Uses pnpm/);
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(read, [['q', 'r']]);
 });
 
 test('dreaming only accepts checks for entries whose source it was shown, and sets the core set', () => {

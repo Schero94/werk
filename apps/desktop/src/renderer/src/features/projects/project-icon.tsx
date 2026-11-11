@@ -35,6 +35,7 @@ import {
   PenTool,
   Puzzle,
   Rocket,
+  Search as SearchIcon,
   Server,
   ShoppingCart,
   Smartphone,
@@ -287,11 +288,23 @@ export function ProjectIconPicker({
   /** Null goes back to the default icon. */
   onChange: (icon: ProjectIcon | null) => void;
 }) {
-  const [emoji, setEmoji] = useState('');
+  const [query, setQuery] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const color: ProjectColor = value?.color ?? 'gray';
   const background = value?.background ?? false;
+  const needle = query.trim().toLowerCase();
+  const glyphs = Object.entries(GLYPHS).filter(([id]) =>
+    id.toLowerCase().includes(needle),
+  );
+
+  const setBackground = (on: boolean) =>
+    onChange({
+      ...value,
+      glyph: value?.glyph ?? 'stack',
+      color,
+      background: on,
+    });
 
   return (
     <Popover>
@@ -337,7 +350,33 @@ export function ProjectIconPicker({
         sideOffset={8}
         className="w-[340px] gap-0 p-0"
       >
-        <div className="flex items-center justify-between px-5 pt-5 pb-4">
+        <div className="relative px-4 pt-4 pb-3">
+          <SearchIcon
+            size={14}
+            className="pointer-events-none absolute top-1/2 left-6.5 mt-0.5 -translate-y-1/2 text-muted-ink"
+          />
+          <Input
+            autoFocus
+            value={query}
+            placeholder="Search icons or paste an emoji"
+            aria-label="Search icons or paste an emoji"
+            className="h-8 pl-7.5"
+            onChange={e => {
+              const picked = firstEmoji(e.target.value);
+
+              if (picked) {
+                onChange({glyph: picked, color, background});
+                setQuery('');
+
+                return;
+              }
+
+              setQuery(e.target.value);
+            }}
+          />
+        </div>
+
+        <div className="flex items-center justify-between px-5 pb-3">
           {PROJECT_COLORS.map(c => (
             <button
               key={c}
@@ -361,27 +400,50 @@ export function ProjectIconPicker({
           ))}
         </div>
 
-        <label className="flex cursor-pointer items-center justify-between px-5 pb-4">
-          <span className="type-caption text-muted-ink">
-            Background in the selected color
-          </span>
-          <input
-            type="checkbox"
-            className="size-4 shrink-0 accent-(--color-ink)"
-            checked={background}
-            onChange={e =>
-              onChange({
-                ...value,
-                glyph: value?.glyph ?? 'stack',
-                color,
-                background: e.target.checked,
-              })
-            }
-          />
-        </label>
+        <div className="flex items-center justify-between px-5 pb-3">
+          <span className="type-caption text-muted-ink">Style</span>
+          <div
+            role="radiogroup"
+            aria-label="Icon style"
+            className="flex rounded-(--radius-sm) bg-surface-card p-0.5"
+          >
+            {[
+              {on: false, label: 'Outline'},
+              {on: true, label: 'Filled'},
+            ].map(opt => (
+              <button
+                key={opt.label}
+                type="button"
+                role="radio"
+                aria-checked={background === opt.on}
+                className={cn(
+                  'flex cursor-pointer items-center gap-1.5 rounded-[calc(var(--radius-sm)-2px)] px-2 py-1 type-caption text-muted-ink',
+                  background === opt.on && 'bg-popover text-ink shadow-xs',
+                )}
+                onClick={() => setBackground(opt.on)}
+              >
+                <ProjectGlyph
+                  icon={{
+                    glyph: value?.glyph ?? 'stack',
+                    color,
+                    image: value?.image,
+                    background: opt.on,
+                  }}
+                  size={12}
+                />
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
-        <div className="grid grid-cols-8 gap-1.5 px-4 pb-4">
-          {Object.entries(GLYPHS).map(([id, Glyph]) => {
+        <div className="grid max-h-[216px] grid-cols-8 gap-1.5 overflow-y-auto px-4 pb-3">
+          {glyphs.length === 0 && (
+            <p className="col-span-8 py-6 text-center type-caption text-muted-ink">
+              No icons match. Paste an emoji or upload an image.
+            </p>
+          )}
+          {glyphs.map(([id, Glyph]) => {
             const selected = !value?.image && value?.glyph === id;
 
             return (
@@ -403,31 +465,15 @@ export function ProjectIconPicker({
           })}
         </div>
 
-        <div className="flex items-center gap-2 px-4 pb-4">
-          <Input
-            value={emoji}
-            placeholder="🦊"
-            aria-label="Emoji"
-            title="Type or paste an emoji"
-            className="h-8 flex-1"
-            onChange={e => {
-              setEmoji(e.target.value);
-              const picked = firstEmoji(e.target.value);
-
-              if (picked) {
-                onChange({glyph: picked, color, background});
-                setEmoji('');
-              }
-            }}
-          />
+        <div className="flex items-center justify-between border-t border-hairline px-2 py-2">
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="sm"
             onClick={() => fileInput.current?.click()}
           >
             <UploadIcon size={13} />
-            Upload
+            Upload image
           </Button>
           <Button
             type="button"
@@ -440,9 +486,7 @@ export function ProjectIconPicker({
           </Button>
         </div>
         {uploadError && (
-          <p className="-mt-2 px-4 pb-4 type-caption text-error-ink">
-            {uploadError}
-          </p>
+          <p className="px-4 pb-3 type-caption text-error-ink">{uploadError}</p>
         )}
       </PopoverContent>
     </Popover>

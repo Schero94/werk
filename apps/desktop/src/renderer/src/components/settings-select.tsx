@@ -7,6 +7,7 @@ import {
   menuCheckableClass,
   menuGroupClass,
   menuItemClass,
+  menuItemDangerClass,
   menuLabelClass,
   menuPopupClass,
 } from '@/components/ui/menu-styles';
@@ -17,6 +18,10 @@ export interface SettingsOption {
   label: string;
   /** Shown before the label, in the menu and on the trigger when it's the chosen one. */
   icon?: ReactNode;
+  /** A second, muted line under the label explaining the choice. */
+  description?: string;
+  /** Tint the row as risky, e.g. a mode with no safeguards. */
+  danger?: boolean;
 }
 
 /**
@@ -37,8 +42,11 @@ export function SettingsSelect({
   disabled,
   options = [],
   groups,
+  heading,
   'aria-label': ariaLabel,
 }: {
+  /** A quiet question or title at the top of the menu. */
+  heading?: string;
   icon?: ReactNode;
   label: ReactNode;
   title?: string;
@@ -68,10 +76,29 @@ export function SettingsSelect({
         <MenuPrimitive.RadioItem
           key={o.value}
           value={o.value}
-          className={cn(menuItemClass, menuCheckableClass)}
+          className={cn(
+            menuItemClass,
+            menuCheckableClass,
+            o.description && 'h-auto items-start py-1.5',
+            o.danger && menuItemDangerClass,
+          )}
         >
           {o.icon && <OptionIcon>{o.icon}</OptionIcon>}
-          <span className="min-w-0 flex-1 truncate">{o.label}</span>
+          {o.description ? (
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate">{o.label}</span>
+              <span
+                className={cn(
+                  'type-caption',
+                  o.danger ? 'text-danger/80' : 'text-muted-ink',
+                )}
+              >
+                {o.description}
+              </span>
+            </span>
+          ) : (
+            <span className="min-w-0 flex-1 truncate">{o.label}</span>
+          )}
           <MenuPrimitive.RadioItemIndicator className={menuCheckClass}>
             <CheckIcon />
           </MenuPrimitive.RadioItemIndicator>
@@ -113,6 +140,7 @@ export function SettingsSelect({
           sideOffset={6}
         >
           <MenuPrimitive.Popup className={menuPopupClass}>
+            {heading && <div className={menuLabelClass}>{heading}</div>}
             {options.length > 0 && items(options)}
             {groups?.map((g, i) => (
               <MenuPrimitive.Group

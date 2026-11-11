@@ -71,7 +71,9 @@ const inbox: Guard = {
 
 /** The summary and its details: both end up in memory, so both are scanned. */
 const written = ({text, candidate}: Parameters<Guard['check']>[0]) =>
-  [text, memoryDetailsText(candidate.details)].filter(Boolean).join('\n');
+  [text, memoryDetailsText(candidate.details), candidate.artifact?.body]
+    .filter(Boolean)
+    .join('\n');
 
 const secrets: Guard = {
   name: 'secrets',
@@ -143,9 +145,17 @@ const durable: Guard = {
   name: 'durable',
   stage: 'quality',
   phase: 'post',
-  // The kind is a hint, not a reason to drop: a task detail is kept as a short-lived goal (see policy), and dreaming
-  // checks the rest against where it came from. Unsafe kinds are the unsafe-label guard's job.
-  check: () => PASS,
+  // Mostly a hint: a task detail is kept as a short-lived goal (see policy), and dreaming checks the rest against where
+  // it came from. A change note goes stale as the code moves on, and an agent default repeats the agent's own
+  // instructions; neither is a lasting fact. Unsafe kinds are the unsafe-label guard's job.
+  check: ({label}) =>
+    label?.kind === 'measurement'
+      ? drop(`A figure from one run, not a lasting fact: ${label.why}`)
+      : label?.kind === 'change-note'
+        ? drop(`Describes a change, not a lasting fact: ${label.why}`)
+        : label?.kind === 'agent-default'
+          ? drop(`Already part of the agent's instructions: ${label.why}`)
+          : PASS,
 };
 
 /** Facts about some other project or system the user touched in this thread don't belong in this memory. */

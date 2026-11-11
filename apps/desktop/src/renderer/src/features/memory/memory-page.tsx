@@ -549,6 +549,7 @@ function AddEntry({scope, onDone}: {scope: MemoryScope; onDone: () => void}) {
 function ClampedText({
   text,
   details,
+  artifact,
   note,
   source,
   origin,
@@ -562,6 +563,8 @@ function ClampedText({
   struck?: boolean;
   text: string;
   details?: readonly MemoryDetail[];
+  /** A saved file the entry carries, shown in full when open. */
+  artifact?: {name: string; body: string};
   /** Plain prose shown when open, such as where a suggestion came from. */
   note?: string;
   /** Where it came from, e.g. `thread:<id>`: shown as a link to that thread when open. */
@@ -606,6 +609,7 @@ function ClampedText({
         {(overflows ||
           open ||
           !!details?.length ||
+          !!artifact ||
           !!note ||
           !!from ||
           !!origin) && (
@@ -630,6 +634,14 @@ function ClampedText({
             </div>
           ))}
         </dl>
+      )}
+      {open && artifact && (
+        <div className="mt-1.5 mb-1 max-w-[68ch]">
+          <p className="type-caption text-muted-ink">{artifact.name}</p>
+          <pre className="mt-1 max-h-64 overflow-auto font-mono text-[0.85em] whitespace-pre-wrap text-ink">
+            {artifact.body}
+          </pre>
+        </div>
       )}
       {open && note && (
         <p className="mt-1 mb-1 max-w-[68ch] type-small text-pretty text-muted-ink">
@@ -701,6 +713,7 @@ function EntryRow({
             <ClampedText
               text={entry.text}
               details={entry.details}
+              artifact={entry.artifact}
               source={entry.source}
               muted={archived}
             />

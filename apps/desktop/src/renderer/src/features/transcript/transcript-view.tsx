@@ -5,6 +5,7 @@ import {
   CircleAlertIcon,
   CircleCheckIcon,
   GaugeIcon,
+  HistoryIcon,
   SquareIcon,
 } from 'lucide-react';
 import {
@@ -20,7 +21,7 @@ import {
 
 import {AttachmentChip} from '@/components/attachment-chip';
 import {CostTag} from '@/components/cost-tag';
-import {ChevronRightIcon, ForkIcon} from '@/components/icons';
+import {BrainIcon, ChevronRightIcon, ForkIcon} from '@/components/icons';
 import {Markdown} from '@/components/markdown';
 import {Mascot} from '@/components/mascot';
 import {Alert, AlertDescription, AlertTitle} from '@/components/ui/alert';
@@ -53,70 +54,73 @@ function kilo(n: number): string {
   return n < 1000 ? String(n) : `${Math.round(n / 100) / 10}K`;
 }
 
-/** What a memory divider says: the agent's context is being, or was, replaced by observations. */
+/** What a memory row says: the agent's context is being, or was, replaced by observations. */
 function memoryLabel(item: Extract<Item, {kind: 'memory'}>): {
   text: string;
   hint: string;
 } {
-  const size =
-    item.tokensAfter !== undefined
-      ? ` · ${item.tokensBefore ? `${kilo(item.tokensBefore)} → ` : ''}${kilo(item.tokensAfter)} tokens`
-      : '';
-
   switch (item.phase) {
     case 'observing':
-      return {
-        text: 'Writing observations…',
-        hint: 'A separate model is condensing this conversation into observations, in the background.',
-      };
+      return {text: 'Saving memory…', hint: 'Summarising in the background.'};
     case 'resumed':
-      if (item.limit) {
-        return {
-          text: `Continued from observations to fit the context window${size}`,
-          hint: "The conversation had outgrown this thread's context window, so the agent got observations of the earlier conversation instead of all of it. The full history is kept.",
-        };
-      }
-
-      return {
-        text: `Continued from observations${size}`,
-        hint: 'The prompt cache had expired, so the agent got observations of the earlier conversation instead of all of it. The full history is kept.',
-      };
+      return item.limit
+        ? {
+            text: 'Resumed from memory (context full)',
+            hint: 'Context window filled up, so the agent got a summary. Full history is kept.',
+          }
+        : {
+            text: 'Resumed from memory',
+            hint: 'Cache expired, so the agent got a summary. Full history is kept.',
+          };
     default:
       return item.reflected
         ? {
-            text: `Observations condensed${size}`,
-            hint: "The observations had grown too long, so they were rewritten shorter. They're used if you come back after the prompt cache expires.",
+            text: 'Memory condensed',
+            hint: 'Memory grew too long, so it was rewritten shorter.',
           }
         : {
-            text: `Observations updated${size}`,
-            hint: "This conversation was added to the observations. They're used if you come back after the prompt cache expires.",
+            text: 'Memory saved',
+            hint: 'Used if you return after the cache expires.',
           };
   }
 }
 
-/** A dotted divider marking where observational memory changed, or is changing, the agent's context. */
+/** A quiet row marking where observational memory changed, or is changing, the agent's context; click for why. */
 function MemoryDivider({item}: {item: Extract<Item, {kind: 'memory'}>}) {
+  const [open, setOpen] = useState(false);
   const {text, hint} = memoryLabel(item);
+  const size =
+    item.tokensAfter === undefined
+      ? ''
+      : `${item.tokensBefore ? `${kilo(item.tokensBefore)} → ` : ''}${kilo(item.tokensAfter)}`;
+
+  const Icon = item.phase === 'resumed' ? HistoryIcon : BrainIcon;
 
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <div className="flex items-center gap-3 py-1 type-caption text-muted-soft">
-            <span className="h-px flex-1 border-hairline border-t border-dotted" />
-            <span
-              className={
-                item.phase === 'observing' ? 'animate-pulse' : undefined
-              }
-            >
-              {text}
-            </span>
-            <span className="h-px flex-1 border-hairline border-t border-dotted" />
-          </div>
-        }
-      />
-      <TooltipContent>{hint}</TooltipContent>
-    </Tooltip>
+    <div className="type-caption">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+        className="group/mem flex items-center gap-1.5 py-1 text-muted-soft hover:text-muted"
+      >
+        <Icon size={12} className="shrink-0 opacity-70" />
+        <span
+          className={item.phase === 'observing' ? 'animate-pulse' : undefined}
+        >
+          {text}
+        </span>
+        {size && <span className="tabular-nums opacity-70">{size}</span>}
+        <ChevronRightIcon
+          size={12}
+          className={cn(
+            'opacity-0 transition group-hover/mem:opacity-100',
+            open && 'rotate-90 opacity-100',
+          )}
+        />
+      </button>
+      {open && <p className="pl-[18px] text-muted-soft">{hint}</p>}
+    </div>
   );
 }
 

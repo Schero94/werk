@@ -79,10 +79,27 @@ export function ProviderPage({
   const match = (name: string, id: string) =>
     !q || name.toLowerCase().includes(q) || id.toLowerCase().includes(q);
 
-  // Enabled models first, then the catalog's newest-first order.
-  const rows = [...catalog]
+  // Enabled models first, then the catalog's newest-first order. The order is
+  // fixed when the page opens, so toggling a model doesn't move it under the cursor.
+  const [order, setOrder] = useState<string[]>([]);
+  useEffect(() => {
+    setOrder(
+      [...catalog]
+        .sort((a, b) => Number(!!enabled(b.id)) - Number(!!enabled(a.id)))
+        .map(m => m.id),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot on load only
+  }, [catalog]);
+
+  const rank = (id: string) => {
+    const i = order.indexOf(id);
+
+    return i === -1 ? order.length : i;
+  };
+
+  const rows = catalog
     .filter(m => match(m.name, m.id))
-    .sort((a, b) => Number(!!enabled(b.id)) - Number(!!enabled(a.id)));
+    .sort((a, b) => rank(a.id) - rank(b.id));
 
   const total = catalog.length + custom.length;
   const on = catalog.filter(m => enabled(m.id)).length + custom.length;

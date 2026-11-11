@@ -38,7 +38,8 @@ const ITEM =
   'inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-(--radius-sm) px-2 type-small font-medium text-muted-ink [&_svg]:shrink-0';
 
 const LINK =
-  'cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink [-webkit-app-region:no-drag]';
+  // Focus shows as the hover fill, not the app's focus ring, which framed the title after its menu closed.
+  'cursor-pointer outline-none transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink focus-visible:bg-floor-hover focus-visible:text-ink focus-visible:outline-none [-webkit-app-region:no-drag]';
 
 interface PathItem {
   id: string;
@@ -61,9 +62,8 @@ export function TabPath({
   artifacts,
   tabs,
   activeId,
-  folders,
   onSelect,
-  onNewTerminal,
+  onNewArtifact,
   onRename,
   onClose,
 }: {
@@ -79,11 +79,9 @@ export function TabPath({
   tabs: ToolTab[];
   /** The artifact or tool tab in front, or null for the conversation. */
   activeId: string | null;
-  /** The project's folder names, in order; a terminal can start in any of them. */
-  folders: string[];
   onSelect: (id: string | null) => void;
-  /** Absent when the host can't run terminals; the new-terminal entries are hidden then. */
-  onNewTerminal?: (folderIndex: number) => void;
+  /** Opens the page to start a terminal or open any of the thread's artifacts. */
+  onNewArtifact: () => void;
   onRename: (id: string, title: string) => void;
   onClose: (id: string) => void;
 }) {
@@ -220,25 +218,11 @@ export function TabPath({
               <DropdownMenuSeparator />
             </>
           )}
-          {onNewTerminal && (
-            <>
-              {/* Folders are addressed by position, and names can repeat. */}
-              {folders.length <= 1 ? (
-                <DropdownMenuItem onClick={() => onNewTerminal(0)}>
-                  <PlusIcon size={14} />
-                  New terminal
-                </DropdownMenuItem>
-              ) : (
-                folders.map((name, i) => (
-                  <DropdownMenuItem key={i} onClick={() => onNewTerminal(i)}>
-                    <PlusIcon size={14} />
-                    New terminal in {name}
-                  </DropdownMenuItem>
-                ))
-              )}
-              <DropdownMenuSeparator />
-            </>
-          )}
+          <DropdownMenuItem onClick={onNewArtifact}>
+            <PlusIcon size={14} />
+            New artefact
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
           <DropdownMenuItem
             disabled={!threadId}
             onClick={() =>

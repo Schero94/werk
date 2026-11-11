@@ -1,10 +1,23 @@
 import {APPROVAL_POLICIES, ApprovalPolicy} from '@rokura/protocol';
+import {createElement} from 'react';
+
+import {AutonomyIcon} from '@/components/icons';
+
+/** How far each policy fills the autonomy circle, from looking only to running everything unasked. */
+const LEVELS: Record<ApprovalPolicy, 0 | 1 | 2 | 3> = {
+  'read-only': 0,
+  ask: 1,
+  auto: 2,
+  yolo: 3,
+};
 
 export const POLICIES: {
   value: ApprovalPolicy;
   label: string;
   detail: string;
+  icon: (props: {size?: number}) => ReturnType<typeof AutonomyIcon>;
 }[] = ApprovalPolicy.options.map(value => ({
   value,
   ...APPROVAL_POLICIES[value],
+  icon: ({size}) => createElement(AutonomyIcon, {level: LEVELS[value], size}),
 }));

@@ -1,6 +1,7 @@
 import type {MemoryLabel, MemoryModel} from '@rokura/core';
 import type {
   CoreEvent,
+  MemoryArtifact,
   MemoryDetail,
   MemoryEntry,
   MemoryProposal,
@@ -39,6 +40,8 @@ export interface WatchCandidate {
   reason: string;
   /** Exact ids, versions and dates behind the summary; checked like the text. */
   details?: readonly MemoryDetail[];
+  /** A saved file it comes with, e.g. a query; scanned like the text. */
+  artifact?: MemoryArtifact;
   topic?: string;
   /** The entry the source means to change, when it named one (the agent's `update`). */
   entryId?: string;

@@ -397,6 +397,7 @@ export function ServerDialog({
               {!server && (
                 <Button
                   variant="ghost"
+                  size="sm"
                   className="mr-auto"
                   onClick={back('catalog')}
                   disabled={busy}
@@ -405,10 +406,10 @@ export function ServerDialog({
                   All servers
                 </Button>
               )}
-              <Button variant="outline" onClick={onClose}>
+              <Button variant="ghost" size="sm" onClick={onClose}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={busy || !ready}>
+              <Button type="submit" size="sm" disabled={busy || !ready}>
                 {server
                   ? 'Save'
                   : fromEntry

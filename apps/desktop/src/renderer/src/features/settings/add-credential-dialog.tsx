@@ -305,8 +305,8 @@ export function AddCredentialDialog({
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter className="static mx-0 mb-0 border-0 bg-transparent px-0 py-0">
-            <Button variant="outline" size="sm" onClick={onClose}>
+          <DialogFooter>
+            <Button variant="ghost" size="sm" onClick={onClose}>
               Cancel
             </Button>
             <Button type="submit" size="sm" disabled={!valid}>
