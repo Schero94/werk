@@ -587,6 +587,9 @@ export function DiffViewer(props: Props) {
 
     const onMove = (e: MouseEvent) => {
       if (!diff || !latest.current.onStartDraft) return;
+      // The "+" sits left of the removed block, so moving onto it would otherwise count as leaving the line and
+      // hide it before it could be clicked.
+      if ((e.target as Element).closest?.('.review-add-float')) return;
       const hit = removedLineAt(e.clientX, e.clientY);
       if (!hit) return setRemovedPlus(null);
       const {line, anchor, rowTop, markerRight} = hit;
@@ -661,7 +664,6 @@ export function DiffViewer(props: Props) {
         node: (
           <DraftCard
             label={lineLabel(draft)}
-            reviewing={reviewing}
             onCancel={() => latest.current.onCancelDraft?.()}
             onSubmit={text => latest.current.onAddComment?.(text)}
           />
@@ -985,17 +987,6 @@ function ZoneBox({
   );
 }
 
-const CARD =
-  'rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-sm)';
-
-function Avatar() {
-  return (
-    <span className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-accent-3 text-[10px] font-semibold text-on-accent-3">
-      Y
-    </span>
-  );
-}
-
 function CommentCard({
   comment,
   onDelete,
@@ -1004,23 +995,27 @@ function CommentCard({
   onDelete: () => void;
 }) {
   return (
-    <div className={cn('group/comment px-3.5 py-2.5', CARD)}>
-      <div className="flex items-center gap-2 type-caption">
-        <Avatar />
-        <span className="font-medium text-ink">You</span>
-        <span className="text-muted-soft">{lineLabel(comment)}</span>
-        <span className="rounded-(--radius-pill) bg-warning-soft px-1.5 py-0.5 type-badge text-warning-ink">
+    // The same box as the draft it came from: the comment leads, with a quiet line of who, where and status.
+    <div className="group/comment rounded-[16px] border border-hairline bg-surface pt-2.5 pr-2 pb-3 pl-4 shadow-(--shadow-md)">
+      <div className="flex h-6 items-center gap-1.5 type-caption text-muted-soft">
+        <span className="font-medium text-muted-ink">You</span>
+        <span aria-hidden>·</span>
+        <span>{lineLabel(comment)}</span>
+        <span aria-hidden>·</span>
+        <span className="inline-flex items-center gap-1">
+          <span className="size-1.5 rounded-full bg-warning-ink" />
           Pending
         </span>
-        <button
-          type="button"
-          className="ml-auto cursor-pointer rounded-(--radius-sm) px-1.5 py-0.5 type-caption text-muted-soft opacity-0 transition-opacity group-hover/comment:opacity-100 hover:bg-error-soft hover:text-error-ink focus-visible:opacity-100"
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ml-auto h-6 rounded-full px-2.5 text-muted-soft opacity-0 transition-opacity group-hover/comment:opacity-100 hover:text-error-ink focus-visible:opacity-100"
           onClick={onDelete}
         >
           Delete
-        </button>
+        </Button>
       </div>
-      <p className="mt-1.5 pl-[26px] whitespace-pre-wrap text-pretty text-ink">
+      <p className="mt-1 pr-2 whitespace-pre-wrap text-pretty text-ink">
         {comment.text}
       </p>
     </div>
@@ -1029,12 +1024,10 @@ function CommentCard({
 
 function DraftCard({
   label,
-  reviewing,
   onCancel,
   onSubmit,
 }: {
   label: string;
-  reviewing: boolean;
   onCancel: () => void;
   onSubmit: (text: string) => void;
 }) {
@@ -1044,42 +1037,39 @@ function DraftCard({
   const submit = () => text.trim() && onSubmit(text.trim());
 
   return (
-    <div
-      className={cn(
-        'transition-[border-color,box-shadow] duration-(--duration-fast) focus-within:border-hairline-strong focus-within:shadow-[0_0_0_3px_var(--color-focus-ring)]',
-        CARD,
-      )}
-    >
-      <div className="flex items-center gap-2 px-3.5 pt-2.5 type-caption text-muted-ink">
-        <Avatar />
-        Commenting on {label.toLowerCase()}
-      </div>
+    // Styled like the new-thread composer: a soft rounded box that only darkens its border on focus.
+    <div className="flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 shadow-(--shadow-md) transition-[border-color] duration-(--duration-fast) ease-(--ease-out) focus-within:border-hairline-strong/30">
       <textarea
         ref={ref}
         value={text}
-        rows={3}
-        placeholder="Leave a comment…"
-        className="block min-h-[64px] w-full resize-none bg-transparent px-3.5 pt-2 pb-1 text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
+        rows={2}
+        placeholder={`Comment on ${label.toLowerCase()}…`}
+        className="block min-h-[44px] w-full resize-none bg-transparent text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
         onChange={e => setText(e.target.value)}
         onKeyDown={e => {
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
           if (e.key === 'Escape') onCancel();
         }}
       />
-      <div className="flex items-center gap-1.5 px-2.5 pt-1 pb-2.5">
-        <span className="pl-1 type-caption text-muted-soft">
-          ⌘↵ to {reviewing ? 'add' : 'start'} · Esc to cancel
+      <div className="flex items-center gap-1.5">
+        <span className="type-caption text-muted-soft">
+          ⌘↵ to send · Esc to cancel
         </span>
         <Button
           variant="ghost"
           size="sm"
-          className="ml-auto"
+          className="ml-auto rounded-full text-muted-ink"
           onClick={onCancel}
         >
           Cancel
         </Button>
-        <Button size="sm" disabled={!text.trim()} onClick={submit}>
-          {reviewing ? 'Add comment' : 'Start review'}
+        <Button
+          size="sm"
+          className="rounded-full px-3.5"
+          disabled={!text.trim()}
+          onClick={submit}
+        >
+          Send
         </Button>
       </div>
     </div>

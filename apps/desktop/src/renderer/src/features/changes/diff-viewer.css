@@ -1,28 +1,46 @@
-/* The accent "+" beside the code of the line under the pointer, to comment on it. It sits in the
+/* The plus is drawn with two gradient bars rather than a "+" character, which sits off-centre in most fonts.
+   Dark like the comment box's Send button. */
+.review-add-glyph::before,
+.review-add-float {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background:
+    linear-gradient(
+        var(--color-primary-foreground),
+        var(--color-primary-foreground)
+      )
+      center / 8px 1.5px no-repeat,
+    linear-gradient(
+        var(--color-primary-foreground),
+        var(--color-primary-foreground)
+      )
+      center / 1.5px 8px no-repeat,
+    var(--color-primary);
+  box-shadow: var(--shadow-sm);
+  font-size: 0;
+  transition:
+    transform var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out);
+}
+.review-add-glyph:hover::before,
+.review-add-float:hover {
+  transform: scale(1.12);
+  opacity: 0.85;
+}
+
+/* The "+" beside the code of the line under the pointer, to comment on it. It sits in the
    column of the diff's +/− markers and covers the marker while shown. */
 .review-add-glyph {
   z-index: 5;
   cursor: pointer;
 }
 .review-add-glyph::before {
-  content: '+';
+  content: '';
   position: absolute;
   /* Kept inside its column: the code layer is drawn above the gutter, so anything past it is covered. */
   top: 2px;
   right: 1px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: var(--radius-sm);
-  background: var(--color-accent-3);
-  color: var(--color-on-accent-3);
-  font: 600 14px / 1 var(--font-sans);
-  transition: background-color var(--duration-fast) var(--ease-out);
-}
-.review-add-glyph:hover::before {
-  background: color-mix(in srgb, var(--color-accent-3), var(--color-ink) 12%);
 }
 
 /* The lines a comment is being written on, tinted with the attention colour and edged in it. */
@@ -106,20 +124,7 @@
 .review-add-float {
   position: absolute;
   z-index: 15;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: var(--radius-sm);
-  background: var(--color-accent-3);
-  color: var(--color-on-accent-3);
-  font: 600 14px / 1 var(--font-sans);
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-out);
-}
-.review-add-float:hover {
-  background: color-mix(in srgb, var(--color-accent-3), var(--color-ink) 12%);
 }
 
 /* A wholly new or deleted file is shown in a plain editor, with every line marked as the diff would. */
@@ -164,6 +169,13 @@
 }
 .review-diff .monaco-editor .review-zone {
   cursor: auto;
+}
+/* Monaco outlines any focused textarea inside the editor in its focus blue. The comment box shows focus on its
+   own border instead, like the composer. */
+.review-diff .monaco-editor .review-zone textarea,
+.review-diff .monaco-editor .review-zone textarea:focus,
+.review-diff .monaco-editor .review-zone textarea:focus-visible {
+  outline: none;
 }
 
 /* Monaco paints line decorations after the selection, so the opaque green and red of added and removed lines
