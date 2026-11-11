@@ -108,7 +108,7 @@ function describe(s: McpServerStatus): {
       return {
         tone: s.error ? 'bad' : 'attention',
         label: s.error ? "Sign-in didn't finish" : 'Sign in to connect',
-        hint: s.error ?? `Roku needs your permission to use ${s.name}`,
+        hint: s.error ?? `n8n Loop needs your permission to use ${s.name}`,
       };
     case 'authorizing':
       return {tone: 'attention', label: 'Finish signing in in your browser'};

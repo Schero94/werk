@@ -250,7 +250,7 @@ function BreakdownPanel({
     parts.estimated &&
       "Some models don't list cache prices, so their cached tokens are counted at the input rate.",
     parts.approximate &&
-      "Some messages were sent before Roku recorded when, so they're dated by their thread instead.",
+      "Some messages were sent before n8n Loop recorded when, so they're dated by their thread instead.",
   ].filter(Boolean) as string[];
 
   const rise = 'animate-[rise-in_240ms_var(--ease-out)_both]';

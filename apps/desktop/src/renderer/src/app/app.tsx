@@ -1346,6 +1346,7 @@ export function App() {
                       onProject={id => {
                         if (id !== project.id) void host.newThread(id);
                       }}
+                      onNewProject={() => openProject(null)}
                       composer={composer(true)}
                     />
                   ) : (

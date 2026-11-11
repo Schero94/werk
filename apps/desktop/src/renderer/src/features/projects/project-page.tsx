@@ -173,7 +173,7 @@ export function ProjectPage({
             title="New project"
             description={
               onLaptop
-                ? 'Roku reads and changes files only inside the folders you add.'
+                ? 'n8n Loop reads and changes files only inside the folders you add.'
                 : 'Each thread clones these repositories into its own cloud sandbox.'
             }
           />
@@ -314,7 +314,7 @@ export function ProjectPage({
                     </SettingsGroupTitle>
                     <SettingsGroupHint>
                       {onLaptop
-                        ? 'Roku reads and changes files only inside these. Commands run in the first one.'
+                        ? 'n8n Loop reads and changes files only inside these. Commands run in the first one.'
                         : 'Each thread clones these into its own cloud sandbox.'}
                     </SettingsGroupHint>
                   </div>

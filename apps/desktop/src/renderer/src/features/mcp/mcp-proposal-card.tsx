@@ -301,8 +301,8 @@ function PendingSave({
 
         {info?.source === 'registry' && (
           <p className="type-caption text-muted-ink">
-            From the public MCP registry; Roku hasn't checked it. Add it only if
-            you trust who published it.
+            From the public MCP registry; n8n Loop hasn't checked it. Add it
+            only if you trust who published it.
           </p>
         )}
         {draft.config.command && (
@@ -325,7 +325,7 @@ function PendingSave({
               {asks.length === 1
                 ? 'an environment variable'
                 : 'environment variables'}{' '}
-              for Roku first.
+              for n8n Loop first.
             </p>
           ))}
 

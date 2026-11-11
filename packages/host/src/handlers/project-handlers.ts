@@ -81,6 +81,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         store.createProject({
           name: 'Personal',
           sources: [{kind: 'folder', path: folder}],
+          icon: {glyph: 'stack', color: 'blush'},
         });
 
       ctx.activate(project.id, null);

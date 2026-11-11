@@ -208,7 +208,7 @@ export function ComposerControls({
         label={POLICIES.find(p => p.value === settings.policy)?.label}
         value={settings.policy}
         aria-label="Approval policy"
-        heading="How should Roku's actions be approved?"
+        heading="How should n8n Loop's actions be approved?"
         onValueChange={async value =>
           onSettings(
             await host.updateSettings({

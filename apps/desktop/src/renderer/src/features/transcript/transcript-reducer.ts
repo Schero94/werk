@@ -558,7 +558,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           kind: 'notice',
           id: localId(),
           tone: 'info',
-          text: 'Interrupted: Roku closed while the agent was working. Its work up to the last finished step was saved.',
+          text: 'Interrupted: n8n Loop closed while the agent was working. Its work up to the last finished step was saved.',
           resumable: true,
         });
       }

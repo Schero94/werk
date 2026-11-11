@@ -40,6 +40,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {ProjectGlyph} from '@/features/projects';
@@ -57,20 +58,21 @@ const DESCRIBE: Step = {
   icon: ComposeIcon,
 };
 
-/** On this computer: Roku works in folders you pick. */
+/** On this computer: n8n Loop works in folders you pick. */
 const LOCAL_INTRO = {
   title: 'Start with a folder.',
-  description: 'Roku reads and edits code only inside the folders you give it.',
+  description:
+    'n8n Loop reads and edits code only inside the folders you give it.',
   steps: [
     {
       title: 'Add folders',
-      detail: 'Choose the folders Roku can read and edit.',
+      detail: 'Choose the folders n8n Loop can read and edit.',
       icon: FolderIcon,
     },
     DESCRIBE,
     {
       title: 'Review the changes',
-      detail: 'Look over what Roku changed before you keep it.',
+      detail: 'Look over what n8n Loop changed before you keep it.',
       icon: CheckIcon,
     },
   ] satisfies Step[],
@@ -91,7 +93,7 @@ const CLOUD_INTRO = {
     {
       title: 'Review, then push',
       detail:
-        'Roku commits on a branch of its own. Look it over before you push it.',
+        'n8n Loop commits on a branch of its own. Look it over before you push it.',
       icon: CheckIcon,
     },
   ] satisfies Step[],
@@ -160,7 +162,7 @@ export function StartError({
           Almost there
         </span>
         <h1 className="max-w-[620px] type-display text-ink">
-          Roku can't start yet.
+          n8n Loop can't start yet.
         </h1>
         <Alert variant="destructive" className="max-w-[560px]">
           <CircleAlertIcon />
@@ -187,12 +189,15 @@ export function NewThread({
   project,
   projects,
   onProject,
+  onNewProject,
   composer,
 }: {
   project: Project;
   /** Projects the thread could start in instead; picking one starts it there. */
   projects: Project[];
   onProject: (projectId: string) => void;
+  /** Opens the form for a new project. */
+  onNewProject: () => void;
   /** The composer, with the line saying where the thread works under it. */
   composer: ReactNode;
 }) {
@@ -200,7 +205,7 @@ export function NewThread({
     // The greeting fills the page and the composer sits at the bottom, where the docked one will be once it starts.
     <div className="flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col pt-8">
       <div className="flex flex-1 flex-col items-center justify-center gap-5 py-10 text-center">
-        <Mascot size={36} />
+        <Mascot size={88} />
         <h1 className="text-[20px] leading-tight font-normal text-ink">
           What should we build in{' '}
           <DropdownMenu>
@@ -222,6 +227,11 @@ export function NewThread({
                   {p.id === project.id && <CheckIcon size={13} />}
                 </DropdownMenuItem>
               ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={onNewProject}>
+                <PlusIcon size={13} />
+                <span className="flex-1">New project</span>
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           ?

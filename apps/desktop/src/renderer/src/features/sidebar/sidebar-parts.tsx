@@ -30,7 +30,7 @@ function SidebarTop({className, ...props}: ComponentProps<'div'>) {
       {...props}
     >
       <Logo size={28} />
-      <span className="truncate type-body font-semibold text-ink">Roku</span>
+      <span className="truncate type-body font-semibold text-ink">Loop</span>
     </div>
   );
 }

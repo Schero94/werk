@@ -66,7 +66,7 @@ export class MainWindow {
       height: 820,
       minWidth: 800,
       minHeight: 480,
-      title: 'Roku',
+      title: 'n8n Loop',
       // macOS gets a glass shell: native vibrancy behind a transparent page, with the floor tinted in CSS (base.css).
       ...(process.platform === 'darwin'
         ? {

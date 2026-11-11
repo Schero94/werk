@@ -62,7 +62,7 @@ const LOCAL_CONTEXT = 32_768;
 
 type StepId = 'welcome' | 'connect' | 'model';
 const STEP_INFO: Record<StepId, {label: string; note: string}> = {
-  welcome: {label: 'Welcome', note: 'What Roku is'},
+  welcome: {label: 'Welcome', note: 'What n8n Loop is'},
   connect: {label: 'Connect', note: 'A model provider'},
   model: {label: 'Model', note: 'Your default'},
 };
@@ -239,7 +239,7 @@ export function Onboarding({
       const credential = s.credentials.find(c => !before.has(c.id));
       if (!credential)
         throw new Error(
-          "The key was saved, but Roku couldn't find it again. Check Settings → Models.",
+          "The key was saved, but n8n Loop couldn't find it again. Check Settings → Models.",
         );
       setCredentialId(credential.id);
 
@@ -340,7 +340,7 @@ export function Onboarding({
           {current === 'welcome' && (
             <>
               <Logo size={80} animated />
-              <h1 className="mt-5 type-h1 text-ink">Hi there, I'm Roku</h1>
+              <h1 className="mt-5 type-h1 text-ink">Hi there, I'm n8n Loop</h1>
               <p className="mt-2 type-body text-muted-ink">
                 I'll help you with your everyday work. Hand your tasks over to
                 me and I'll get them done.

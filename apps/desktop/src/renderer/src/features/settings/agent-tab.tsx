@@ -58,7 +58,8 @@ export function AgentTab({
           <SettingsRow
             title="Approval policy"
             description={
-              current?.detail ?? 'Decide how much Roku can do without asking.'
+              current?.detail ??
+              'Decide how much n8n Loop can do without asking.'
             }
           >
             <SettingsSelect

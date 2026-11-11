@@ -342,7 +342,7 @@ export function ServerDialog({
                 <Alert>
                   <CircleAlertIcon />
                   <AlertDescription>
-                    This comes from the public MCP registry and Roku hasn't
+                    This comes from the public MCP registry and n8n Loop hasn't
                     checked it. Add it only if you trust who published it.
                   </AlertDescription>
                 </Alert>
@@ -366,7 +366,7 @@ export function ServerDialog({
                   {unsaved.length === 1
                     ? 'an environment variable'
                     : 'environment variables'}{' '}
-                  for Roku first.
+                  for n8n Loop first.
                 </p>
               )}
               {nameField}

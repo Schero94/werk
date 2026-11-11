@@ -49,6 +49,53 @@ import {ReviewMessageCard} from './review-message';
 import {type Answer, awaitingUser, type Item} from './transcript-reducer';
 import {UserMessageText} from './user-message-text';
 
+/** What the working row says while the agent runs, rotated so a long turn feels alive. */
+const WORKING_LINES = [
+  'Pinning data…',
+  'Merging branches…',
+  'Bribing the IF…',
+  'Flipping Switches…',
+  'Poking the Webhook…',
+  'Nudging the Trigger…',
+  'Looping items…',
+  'Splitting Out…',
+  'Mowing Fields…',
+  'Whispering $json…',
+  'Code node cooking…',
+  'HTTP-ing…',
+  'Wait-ing…',
+  'Calling backup…',
+  'Jiggling creds…',
+  'Sticky-noting…',
+  'Hyping the Agent…',
+  'Webhook-ing back…',
+  'Dodging errors…',
+  'No-Op-ing…',
+];
+
+const WORKING_INTERVAL_MS = 4000;
+
+/** A working line that starts at random and moves to another every few seconds. */
+function WorkingLabel() {
+  const [index, setIndex] = useState(() =>
+    Math.floor(Math.random() * WORKING_LINES.length),
+  );
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setIndex(
+        i =>
+          (i + 1 + Math.floor(Math.random() * (WORKING_LINES.length - 1))) %
+          WORKING_LINES.length,
+      );
+    }, WORKING_INTERVAL_MS);
+
+    return () => clearInterval(id);
+  }, []);
+
+  return <span className="animate-thinking">{WORKING_LINES[index]}</span>;
+}
+
 /** "12.3K" for a token count. */
 function kilo(n: number): string {
   return n < 1000 ? String(n) : `${Math.round(n / 100) / 10}K`;
@@ -264,10 +311,10 @@ export function TranscriptView({
                     </div>
                   ))}
                   {running && (
-                    <div className="-ml-1 inline-flex items-center gap-2.5 type-small text-muted-ink">
+                    <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
                       {awaiting ? (
                         <>
-                          <Mascot size={36} />
+                          <Mascot size={24} animated={false} />
                           <span>
                             {awaiting === 'answers'
                               ? 'Waiting for your answers'
@@ -276,8 +323,8 @@ export function TranscriptView({
                         </>
                       ) : (
                         <>
-                          <Mascot size={36} expression="thinking" />
-                          <span className="animate-thinking">Working…</span>
+                          <Mascot size={24} expression="thinking" />
+                          <WorkingLabel />
                         </>
                       )}
                     </div>
@@ -766,8 +813,8 @@ function ResumeNotice({resumed}: {resumed: boolean}) {
       <div className="mx-2 mb-2 flex items-center gap-3 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
         <p className="min-w-0 flex-1 type-small text-pretty text-muted-ink">
           {resumed
-            ? 'Roku closed mid-turn. The agent continued from the last finished step.'
-            : `Roku closed mid-turn. Work up to the last finished step is saved${onResume ? ', and Continue picks up from there.' : '.'}`}
+            ? 'n8n Loop closed mid-turn. The agent continued from the last finished step.'
+            : `n8n Loop closed mid-turn. Work up to the last finished step is saved${onResume ? ', and Continue picks up from there.' : '.'}`}
         </p>
         {onResume && (
           <Button size="sm" onClick={onResume} className="shrink-0">

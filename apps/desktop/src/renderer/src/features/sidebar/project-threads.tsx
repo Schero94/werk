@@ -654,7 +654,7 @@ export function ProjectThreads({
               name={w.name}
               tooltip={[
                 `${w.name} · worktree`,
-                'A separate folder Roku keeps for its threads.',
+                'A separate folder n8n Loop keeps for its threads.',
                 ...(ws?.repos
                   ? ws.repos.map(
                       r =>

@@ -13,7 +13,7 @@ export const SETTINGS_TABS = [
     id: 'agent',
     label: 'Agent',
     icon: ShieldIcon,
-    blurb: 'Control how Roku works on your behalf.',
+    blurb: 'Control how n8n Loop works on your behalf.',
   },
   {
     id: 'mcp',

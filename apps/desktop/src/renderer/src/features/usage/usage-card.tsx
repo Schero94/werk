@@ -69,7 +69,7 @@ export function UsageCard({
         type="button"
         onClick={onOpen}
         aria-current={active ? 'page' : undefined}
-        title="Usage: what Roku's model calls cost, day by day"
+        title="Usage: what n8n Loop's model calls cost, day by day"
         className={cn(
           'flex w-full cursor-pointer items-end gap-3 rounded-(--radius-control) border border-hairline-soft bg-surface px-3 py-2.5 text-left',
           'transition-[background-color,border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out)',

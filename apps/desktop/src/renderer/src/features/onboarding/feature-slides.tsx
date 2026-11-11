@@ -376,7 +376,7 @@ const ALL_SLIDES: Slide[] = [
         icon={<ShieldCheckIcon className="size-3.5" />}
       >
         <div className="type-small font-medium text-ink">
-          Roku wants to edit a file
+          n8n Loop wants to edit a file
         </div>
         <div className="mt-3 flex items-center gap-2 rounded-(--radius-md) bg-surface-card px-3 py-2 type-caption text-body-strong">
           <FileTextIcon className="size-3.5 text-muted-ink" />
@@ -429,7 +429,7 @@ const SLIDES = [...ALL_SLIDES].sort(
 const SLIDE_MS = 9000;
 
 /**
- * The right half of onboarding: what Roku can do, one slide at a time. It plays on its own until the user steps
+ * The right half of onboarding: what n8n Loop can do, one slide at a time. It plays on its own until the user steps
  * through it, then stays where they put it.
  */
 export function FeatureSlides() {
