@@ -1,16 +1,18 @@
-// Builds a signed, notarized and stapled macOS DMG, then checks it with Gatekeeper.
-// One-time setup: xcrun notarytool store-credentials rokura-notary --apple-id <id> --team-id GRHFXT3RL9
-// Run with `pnpm release:mac`. Override the profile with APPLE_KEYCHAIN_PROFILE.
+// Releases a new version of the macOS app: bumps the version, builds a signed, notarized and stapled DMG and update
+// zip, checks them with Gatekeeper, and publishes them to github.com/riqwan/loop-releases. Installed apps pick the
+// release up from there by themselves (src/main/updater.ts).
+//
+// Run with `pnpm release:mac` (patch bump), `pnpm release:mac minor`, `pnpm release:mac major` or `pnpm release:mac 1.2.3`.
+// One-time setup: xcrun notarytool store-credentials rokura-notary --apple-id <id> --team-id GRHFXT3RL9, and `gh auth login`.
+// Override the notary profile with APPLE_KEYCHAIN_PROFILE.
 import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {copyFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const releasesRepo = 'riqwan/loop-releases';
 const profile = process.env.APPLE_KEYCHAIN_PROFILE || 'rokura-notary';
-const {version} = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const dmg = join(root, 'dist', `n8n-Loop-${version}-mac.dmg`);
-const app = join(root, 'dist', 'mac-arm64', 'n8n Loop.app');
 
 const run = (cmd, args, env = {}) => {
   console.log(`\n$ ${cmd} ${args.join(' ')}`);
@@ -21,13 +23,17 @@ const run = (cmd, args, env = {}) => {
   });
 };
 
-try {
-  execFileSync(
-    'xcrun',
-    ['notarytool', 'history', '--keychain-profile', profile],
-    {stdio: 'ignore'},
-  );
-} catch {
+const works = (cmd, args) => {
+  try {
+    execFileSync(cmd, args, {stdio: 'ignore'});
+
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+if (!works('xcrun', ['notarytool', 'history', '--keychain-profile', profile])) {
   console.error(
     `No notary credentials under keychain profile "${profile}". Run once:\n` +
       `  xcrun notarytool store-credentials ${profile} --apple-id <apple-id> --team-id GRHFXT3RL9`,
@@ -36,9 +42,48 @@ try {
   process.exit(1);
 }
 
-// Builds, signs and notarizes the app, then signs the DMG (dmg.sign in electron-builder.yml).
+if (!works('gh', ['auth', 'status'])) {
+  console.error('The GitHub CLI isn’t signed in. Run once: gh auth login');
+  process.exit(1);
+}
+
+// The next version: installed apps only update to a higher one.
+const pkgPath = join(root, 'package.json');
+const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+const bump = process.argv[2] ?? 'patch';
+const [major, minor, patch] = pkg.version.split('.').map(Number);
+const version =
+  bump === 'major'
+    ? `${major + 1}.0.0`
+    : bump === 'minor'
+      ? `${major}.${minor + 1}.0`
+      : bump === 'patch'
+        ? `${major}.${minor}.${patch + 1}`
+        : bump;
+
+if (!/^\d+\.\d+\.\d+$/.test(version)) {
+  console.error(`Not a version or bump: ${bump}`);
+  process.exit(1);
+}
+
+if (works('gh', ['release', 'view', `v${version}`, '--repo', releasesRepo])) {
+  console.error(`v${version} is already released. Pick a higher version.`);
+  process.exit(1);
+}
+
+console.log(`Releasing ${pkg.version} -> ${version}`);
+pkg.version = version;
+writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+
+const dist = join(root, 'dist');
+const dmg = join(dist, `Loop-${version}-mac.dmg`);
+const zip = join(dist, `Loop-${version}-mac.zip`);
+const app = join(dist, 'mac-arm64', 'n8n Loop.app');
+
+// Builds, signs and notarizes the app, then signs the DMG (dmg.sign in electron-builder.yml) and writes the zip and
+// latest-mac.yml that installed apps update from. Uploading is done below, once the DMG is notarized too.
 run('pnpm', ['exec', 'electron-vite', 'build']);
-run('pnpm', ['exec', 'electron-builder', '--mac'], {
+run('pnpm', ['exec', 'electron-builder', '--mac', '--publish', 'never'], {
   APPLE_KEYCHAIN_PROFILE: profile,
 });
 
@@ -55,4 +100,43 @@ run('xcrun', ['stapler', 'staple', dmg]);
 
 run('spctl', ['-a', '-vv', '-t', 'exec', app]);
 run('spctl', ['-a', '-vv', '-t', 'install', dmg]);
-console.log(`\nReady: ${dmg}`);
+
+// A copy under a fixed name, so /releases/latest/download/Loop-mac.dmg always points at the newest one.
+const latestDmg = join(dist, 'Loop-mac.dmg');
+copyFileSync(dmg, latestDmg);
+
+const files = [
+  dmg,
+  latestDmg,
+  zip,
+  `${zip}.blockmap`,
+  join(dist, 'latest-mac.yml'),
+];
+
+for (const f of files) {
+  if (!existsSync(f)) {
+    console.error(`Missing build output: ${f}`);
+    process.exit(1);
+  }
+}
+
+run('gh', [
+  'release',
+  'create',
+  `v${version}`,
+  ...files,
+  '--repo',
+  releasesRepo,
+  '--title',
+  `Loop ${version}`,
+  '--notes',
+  `Loop ${version} for Apple Silicon Macs.`,
+  '--latest',
+]);
+
+const link = `https://github.com/${releasesRepo}/releases/latest/download/Loop-mac.dmg`;
+console.log(
+  `\nReleased ${version}. Installed apps update within 30 minutes.\n` +
+    `Download link for new users: ${link}\n` +
+    `Commit the version bump in apps/desktop/package.json.`,
+);

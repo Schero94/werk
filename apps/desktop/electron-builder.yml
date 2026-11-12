@@ -24,6 +24,10 @@ mac:
     # Apple Silicon only: half the size of a universal build, so macOS's first-launch check of the app is faster.
     - target: dmg
       arch: [arm64]
+    # The zip is what installed apps download to update themselves; the DMG is for first installs.
+    - target: zip
+      arch: [arm64]
+  artifactName: Loop-${version}-mac.${ext}
   minimumSystemVersion: '12.0'
   hardenedRuntime: true
   entitlements: resources/entitlements.mac.plist
@@ -32,7 +36,7 @@ mac:
   # `pnpm release:mac` does the whole signed + notarized DMG in one go.
   notarize: true
 dmg:
-  artifactName: n8n-Loop-${version}-mac.dmg
+  artifactName: Loop-${version}-mac.dmg
   title: n8n Loop ${version}
   # Sign the DMG itself too, so `spctl -t install` accepts it (scripts/release-mac.mjs notarizes it).
   sign: true
@@ -49,4 +53,10 @@ linux:
   target: AppImage
 appImage:
   artifactName: Rokura-${version}.AppImage
-publish: null
+# Installed apps check this repo's latest release for updates (src/main/updater.ts). It's public and holds only
+# release files; `pnpm release:mac` uploads them.
+publish:
+  provider: github
+  owner: riqwan
+  repo: loop-releases
+  releaseType: release

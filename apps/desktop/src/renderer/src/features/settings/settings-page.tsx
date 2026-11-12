@@ -12,6 +12,7 @@ import {
   ModelsTab,
 } from './models-tab';
 import {SETTINGS_TABS, type SettingsTabId} from './settings-tabs';
+import {UpdatesTab} from './updates-tab';
 
 export function SettingsPage({
   settings,
@@ -62,6 +63,7 @@ export function SettingsPage({
         {tab === 'cloud' && (
           <CloudTab settings={settings} blurb={current.blurb} onSave={onSave} />
         )}
+        {tab === 'updates' && <UpdatesTab blurb={current.blurb} />}
       </PageBody>
     </Page>
   );

@@ -38,6 +38,9 @@ const LOCAL_ONLY_INVOKES = [
   'devDataDelete',
   'devDataReveal',
   'devAppearance',
+  'updateState',
+  'updateCheck',
+  'updateInstall',
 ] as const satisfies readonly InvokeName[];
 
 const LOCAL_ONLY_PUSHES = [
@@ -46,6 +49,7 @@ const LOCAL_ONLY_PUSHES = [
   'tabsChanged',
   'fullscreenChanged',
   'browserChanged',
+  'updateChanged',
 ] as const satisfies readonly PushName[];
 
 export type LocalInvokeName = (typeof LOCAL_ONLY_INVOKES)[number];

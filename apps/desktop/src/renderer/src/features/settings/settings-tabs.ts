@@ -1,4 +1,4 @@
-import {CloudIcon, PlugIcon} from 'lucide-react';
+import {CloudIcon, DownloadIcon, PlugIcon} from 'lucide-react';
 
 import {ShieldIcon, SparkIcon} from '@/components/icons';
 
@@ -28,6 +28,12 @@ export const SETTINGS_TABS = [
     icon: CloudIcon,
     blurb:
       'Run threads in cloud sandboxes, each with its own copy of the code.',
+  },
+  {
+    id: 'updates',
+    label: 'Updates',
+    icon: DownloadIcon,
+    blurb: 'New versions download in the background and install on restart.',
   },
 ] as const;
 
