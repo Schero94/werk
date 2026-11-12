@@ -260,6 +260,13 @@ export function mcpAppTool(opts: McpAppToolOptions) {
       }
 
       case 'mcp.signIn': {
+        // The card may have been approved after the server connected some other way, e.g. from settings.
+        const current = service.server(ref, project);
+        if (current?.state === 'connected')
+          return ok(
+            `${req.name} is already connected. ${outcome(current)}`,
+            `${req.name} already connected`,
+          );
         const signIn = service.signIn(ref, project);
         signIn.then(
           () => changed(req),
@@ -298,6 +305,25 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
       default:
         return fail(`Can't apply ${req.type} here.`);
+    }
+  }
+
+  /** Why `input` wouldn't change anything for `s`, or null when it would. Such requests skip the approval card. */
+  function alreadyDone(input: Input, s: McpServerStatus): string | null {
+    switch (input.action) {
+      case 'enable':
+        return s.state === 'disabled' ? null : `${s.name} is already on.`;
+      case 'disable':
+        return s.state === 'disabled' ? `${s.name} is already off.` : null;
+      case 'sign_in':
+        if (s.state === 'connected')
+          return `${s.name} is already connected; no sign-in is needed.`;
+        if (s.state === 'authorizing')
+          return `A sign-in to ${s.name} is already open in the user's browser.`;
+
+        return null;
+      default:
+        return null;
     }
   }
 
@@ -390,6 +416,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
       case 'disable': {
         const s = find(input);
+        if (alreadyDone(input, s)) return null;
 
         return proposal({
           type: 'mcp.setDisabled',
@@ -406,6 +433,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
           throw new Error(
             `"${s.name}" runs on this computer; there's nothing to sign in to.`,
           );
+        if (alreadyDone(input, s)) return null;
 
         return proposal({
           type: 'mcp.signIn',
@@ -457,6 +485,12 @@ export function mcpAppTool(opts: McpAppToolOptions) {
       }
 
       const s = find(input);
+      const already = alreadyDone(input, s);
+      if (already)
+        return ok(
+          `${already} Nothing to change, so the user wasn't asked.\n${formatStatus(s)}`,
+          `Checked ${s.name}`,
+        );
 
       return ok(formatStatus(s), `Checked ${s.name}`);
     },

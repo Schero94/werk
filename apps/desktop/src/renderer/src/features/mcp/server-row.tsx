@@ -15,6 +15,7 @@ import {
   ItemRow,
   ItemText,
 } from '@/components/item-row';
+import {StatusDot, type StatusTone} from '@/components/status-dot';
 import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -84,11 +85,12 @@ const LINK =
 
 export type Tone = 'good' | 'attention' | 'bad' | 'quiet';
 
-const TONE_DOT: Record<Tone, string> = {
-  good: 'bg-success-ink',
-  attention: 'bg-warning-ink',
-  bad: 'bg-error-ink',
-  quiet: 'bg-muted-ink/50',
+/** The same dot colours the provider cards use. */
+const DOT_TONE: Record<Tone, StatusTone> = {
+  good: 'good',
+  attention: 'warn',
+  bad: 'bad',
+  quiet: 'idle',
 };
 
 /** What a server is doing, in words for someone who doesn't know what MCP is. */
@@ -176,7 +178,10 @@ export function ServerTile({
   return (
     <ItemIcon
       className={cn(
-        photo && 'relative overflow-hidden bg-transparent',
+        photo
+          ? 'relative overflow-hidden bg-transparent'
+          : // Like the provider avatars, so a server without a logo still looks finished.
+            'border border-hairline-soft bg-surface text-ink',
         off && 'opacity-60 grayscale',
         className,
       )}
@@ -224,7 +229,8 @@ export function ServerRow({
     setOpen(o => (o === what ? null : what));
 
   const described = describe(s);
-  const {tone} = described;
+  // A missing token is something for the user to do, not a failure.
+  const tone: Tone = needsSecrets ? 'attention' : described.tone;
   const label = needsSecrets
     ? asks.length === 1
       ? 'Needs a token'
@@ -257,8 +263,9 @@ export function ServerRow({
             {s.name}
           </ItemName>
           <span className="flex min-w-0 items-center gap-1.5 type-caption text-muted-ink [--text-caption-size:11px]">
-            <span
-              className={`size-1.5 shrink-0 rounded-full ${TONE_DOT[tone]}`}
+            <StatusDot
+              tone={DOT_TONE[tone]}
+              pulse={s.state === 'starting' || s.state === 'authorizing'}
             />
             <span
               className={cn('truncate', tone === 'bad' && 'text-error-ink')}

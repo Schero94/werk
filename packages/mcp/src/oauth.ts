@@ -53,6 +53,27 @@ interface Saved {
   /** The redirect the client was registered with; another one needs a new registration. */
   redirectUrl?: string;
   tokens?: OAuthTokens;
+  /** The server once turned Rokura away for lack of a sign-in, so without tokens it's known to need one. */
+  needsSignIn?: boolean;
+}
+
+const loadSaved = (store: AuthStore, key: string): Saved => {
+  try {
+    return JSON.parse(store.get(key) ?? '{}') as Saved;
+  } catch {
+    return {};
+  }
+};
+
+/** Whether the server at `key` is known to want a sign-in. */
+export const needsSignIn = (store: AuthStore, key: string) =>
+  Boolean(loadSaved(store, key).needsSignIn);
+
+/** Remembers that the server at `key` wants a sign-in, so it says so before the next connection attempt. */
+export function markNeedsSignIn(store: AuthStore, key: string): void {
+  const saved = loadSaved(store, key);
+  if (saved.needsSignIn) return;
+  store.set(key, JSON.stringify({...saved, needsSignIn: true}));
 }
 
 /** Sign-in for one server URL, so the same server used by several projects is signed in once. */
