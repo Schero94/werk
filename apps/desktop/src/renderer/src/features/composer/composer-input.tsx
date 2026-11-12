@@ -1,7 +1,16 @@
-import {forwardRef, useEffect, useImperativeHandle, useRef} from 'react';
+import type {SkillInfo} from '@rokura/protocol';
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 
 import {linkChipClass, linkLabel} from '@/components/link-chip';
 import {cn} from '@/lib/utils';
+
+import {matchSkills, SkillPicker} from './skill-picker';
 
 /** What the message box holds: plain text runs and link chips, which stand for their full URL. */
 export type Segment = string | {url: string};
@@ -121,6 +130,34 @@ function insertAtCaret(el: HTMLElement, nodes: Node[]) {
   sel?.addRange(range);
 }
 
+/** A `/` at the start of a word, typed up to the caret: the skills search. */
+interface Slash {
+  /** Covers the `/` and the query, so a pick replaces both. */
+  range: Range;
+  query: string;
+  /** Where the `/` is, so Esc keeps the picker shut for that one. */
+  node: Node;
+  offset: number;
+}
+
+/** The `/word` right before a collapsed caret, if it starts a word. */
+function slashBeforeCaret(el: HTMLElement): Slash | null {
+  const sel = window.getSelection();
+  if (!sel?.rangeCount || !sel.isCollapsed) return null;
+  const {startContainer: node, startOffset: end} = sel.getRangeAt(0);
+  if (node.nodeType !== Node.TEXT_NODE || !el.contains(node)) return null;
+  const m = /(?:^|\s)\/([^\s/]*)$/.exec((node.textContent ?? '').slice(0, end));
+
+  if (!m) return null;
+  const query = m[1] ?? '';
+  const offset = end - query.length - 1;
+  const range = document.createRange();
+  range.setStart(node, offset);
+  range.setEnd(node, end);
+
+  return {range, query, node, offset};
+}
+
 export interface ComposerInputHandle {
   set(segments: Segment[]): void;
   get(): Segment[];
@@ -141,14 +178,50 @@ export const ComposerInput = forwardRef<
     onChange: (segments: Segment[]) => void;
     onSubmit: () => void;
     onPasteFiles: (files: FileList) => void;
+    /** Offered in a picker when `/` is typed at the start of a word. */
+    skills?: SkillInfo[];
   }
 >(function ComposerInput(
-  {initial, disabled, placeholder, autoFocus, onChange, onSubmit, onPasteFiles},
+  {
+    initial,
+    disabled,
+    placeholder,
+    autoFocus,
+    onChange,
+    onSubmit,
+    onPasteFiles,
+    skills,
+  },
   ref,
 ) {
   const el = useRef<HTMLDivElement>(null);
   const changed = useRef(onChange);
   changed.current = onChange;
+
+  /** The `/query` being typed, while the skills picker is open for it. */
+  const [slash, setSlash] = useState<Slash | null>(null);
+  const [active, setActive] = useState(0);
+  /** The `/` the picker was closed for with Esc or a click away; it stays shut until another `/`. */
+  const dismissed = useRef<{node: Node; offset: number} | null>(null);
+  const matches = slash && skills ? matchSkills(skills, slash.query) : [];
+  const at = Math.max(0, Math.min(active, matches.length - 1));
+
+  /** Opens, updates or closes the picker from the text before the caret. */
+  const detect = () => {
+    const node = el.current;
+    const found = node && skills?.length ? slashBeforeCaret(node) : null;
+    const shut =
+      found &&
+      dismissed.current?.node === found.node &&
+      dismissed.current.offset === found.offset;
+
+    const next = found && !shut ? found : null;
+    setSlash(prev => {
+      if (next?.query !== prev?.query) setActive(0);
+
+      return next;
+    });
+  };
 
   const sync = () => {
     const node = el.current;
@@ -157,6 +230,24 @@ export const ComposerInput = forwardRef<
     // Leave it truly empty so the placeholder shows again.
     if (segments.length === 0 && node.childNodes.length) node.replaceChildren();
     changed.current(segments);
+    detect();
+  };
+
+  /** Replaces the typed `/query` with the skill, through the editing command so undo works. */
+  const pick = (skill: SkillInfo) => {
+    const node = el.current;
+    if (!slash || !node) return;
+    setSlash(null);
+    node.focus();
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(slash.range);
+    document.execCommand('insertText', false, `/${skill.name} `);
+  };
+
+  const dismiss = () => {
+    if (slash) dismissed.current = {node: slash.node, offset: slash.offset};
+    setSlash(null);
   };
 
   useImperativeHandle(ref, () => ({
@@ -177,64 +268,119 @@ export const ComposerInput = forwardRef<
   }, []);
 
   return (
-    <div
-      ref={el}
-      role="textbox"
-      tabIndex={disabled ? -1 : 0}
-      aria-label="Message"
-      aria-multiline
-      aria-placeholder={placeholder}
-      aria-disabled={disabled}
-      data-composer-input=""
-      data-placeholder={placeholder}
-      contentEditable={disabled ? false : 'plaintext-only'}
-      suppressContentEditableWarning
-      // Grows with what's typed, from two lines up to about twelve (or 40% of the window), then scrolls.
-      className={cn(
-        'max-h-[min(40vh,calc(12lh+0.5rem))] min-h-[calc(2lh+0.5rem)] overflow-y-auto py-1 text-[14.5px]/[1.5] whitespace-pre-wrap wrap-break-word text-ink outline-none',
-        'empty:before:pointer-events-none empty:before:text-muted-soft empty:before:content-[attr(data-placeholder)]',
-        disabled && 'cursor-not-allowed opacity-50',
+    <>
+      {skills && slash && (
+        <SkillPicker
+          // The composer box, so the picker lines up with its left edge.
+          anchor={el.current?.parentElement ?? null}
+          skills={skills}
+          matches={matches}
+          active={at}
+          onActive={setActive}
+          onPick={pick}
+          onDismiss={dismiss}
+        />
       )}
-      onInput={sync}
-      onMouseDown={e => {
-        const target = e.target as HTMLElement;
-        const chip = target.closest<HTMLElement>('[data-url]');
-        if (!chip) return;
-        e.preventDefault();
-        if (target.closest('[data-chip-remove]')) {
-          chip.remove();
-          sync();
-        } else window.open(chip.dataset.url, '_blank');
-      }}
-      onPaste={e => {
-        e.preventDefault();
-
-        if (e.clipboardData.files.length) {
-          onPasteFiles(e.clipboardData.files);
-
-          return;
-        }
-
-        const pasted = e.clipboardData.getData('text/plain');
-        if (!pasted || !el.current) return;
-        const url = pasted.trim();
-        if (LONE_URL_RE.test(url)) {
-          insertAtCaret(el.current, [
-            chipNode(url),
-            document.createTextNode(' '),
-          ]);
-
-          sync();
-        }
-        // Plain text goes through the editing command so undo still works; it fires `input`, which syncs.
-        else document.execCommand('insertText', false, pasted);
-      }}
-      onKeyDown={e => {
-        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      <div
+        ref={el}
+        role="textbox"
+        tabIndex={disabled ? -1 : 0}
+        aria-label="Message"
+        aria-multiline
+        aria-placeholder={placeholder}
+        aria-disabled={disabled}
+        data-composer-input=""
+        data-placeholder={placeholder}
+        contentEditable={disabled ? false : 'plaintext-only'}
+        suppressContentEditableWarning
+        // Grows with what's typed, from two lines up to about twelve (or 40% of the window), then scrolls.
+        className={cn(
+          'max-h-[min(40vh,calc(12lh+0.5rem))] min-h-[calc(2lh+0.5rem)] overflow-y-auto py-1 text-[14.5px]/[1.5] whitespace-pre-wrap wrap-break-word text-ink outline-none',
+          'empty:before:pointer-events-none empty:before:text-muted-soft empty:before:content-[attr(data-placeholder)]',
+          disabled && 'cursor-not-allowed opacity-50',
+        )}
+        onInput={sync}
+        // Moving the caret in or out of a `/word` opens or closes the picker.
+        onKeyUp={e => {
+          const moves = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+          // Up and down move through the list while it's open.
+          if (!slash) moves.push('ArrowUp', 'ArrowDown');
+          if (moves.includes(e.key)) detect();
+        }}
+        onClick={detect}
+        onBlur={() => setSlash(null)}
+        onMouseDown={e => {
+          const target = e.target as HTMLElement;
+          const chip = target.closest<HTMLElement>('[data-url]');
+          if (!chip) return;
           e.preventDefault();
-          onSubmit();
-        }
-      }}
-    />
+          if (target.closest('[data-chip-remove]')) {
+            chip.remove();
+            sync();
+          } else window.open(chip.dataset.url, '_blank');
+        }}
+        onPaste={e => {
+          e.preventDefault();
+
+          if (e.clipboardData.files.length) {
+            onPasteFiles(e.clipboardData.files);
+
+            return;
+          }
+
+          const pasted = e.clipboardData.getData('text/plain');
+          if (!pasted || !el.current) return;
+          const url = pasted.trim();
+          if (LONE_URL_RE.test(url)) {
+            insertAtCaret(el.current, [
+              chipNode(url),
+              document.createTextNode(' '),
+            ]);
+
+            sync();
+          }
+          // Plain text goes through the editing command so undo still works; it fires `input`, which syncs.
+          else document.execCommand('insertText', false, pasted);
+        }}
+        onKeyDown={e => {
+          if (e.nativeEvent.isComposing) return;
+
+          if (slash) {
+            if (
+              (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
+              matches.length
+            ) {
+              e.preventDefault();
+              const step = e.key === 'ArrowDown' ? 1 : -1;
+              setActive((at + step + matches.length) % matches.length);
+
+              return;
+            }
+
+            const selected = matches[at];
+
+            if ((e.key === 'Enter' || e.key === 'Tab') && selected) {
+              e.preventDefault();
+              pick(selected);
+
+              return;
+            }
+
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              dismiss();
+
+              return;
+            }
+          }
+
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            onSubmit();
+          }
+        }}
+      />
+    </>
   );
 });

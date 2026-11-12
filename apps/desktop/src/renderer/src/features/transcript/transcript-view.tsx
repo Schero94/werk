@@ -138,8 +138,7 @@ function memoryLabel(item: Extract<Item, {kind: 'memory'}>): {
 }
 
 /** A quiet row marking where observational memory changed, or is changing, the agent's context; click for why. */
-function MemoryDivider({item}: {item: Extract<Item, {kind: 'memory'}>}) {
-  const [open, setOpen] = useState(false);
+function MemoryDivider({item}: {item: MemoryItem}) {
   const {text, hint} = memoryLabel(item);
   const size =
     item.tokensAfter === undefined
@@ -149,12 +148,18 @@ function MemoryDivider({item}: {item: Extract<Item, {kind: 'memory'}>}) {
   const Icon = item.phase === 'resumed' ? HistoryIcon : BrainIcon;
 
   return (
-    <div className="type-caption">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(o => !o)}
-        className="group/mem flex items-center gap-1.5 py-1 text-muted-soft hover:text-muted"
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <div
+            className={cn(
+              'flex items-center gap-1.5 py-1 type-caption text-muted-soft transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:text-muted-ink',
+              // Hidden until the turn is hovered, like the time; kept while observing.
+              item.phase !== 'observing' &&
+                'opacity-0 group-hover/turn:opacity-100',
+            )}
+          />
+        }
       >
         <Icon size={12} className="shrink-0 opacity-70" />
         <span
@@ -163,16 +168,9 @@ function MemoryDivider({item}: {item: Extract<Item, {kind: 'memory'}>}) {
           {text}
         </span>
         {size && <span className="tabular-nums opacity-70">{size}</span>}
-        <ChevronRightIcon
-          size={12}
-          className={cn(
-            'opacity-0 transition group-hover/mem:opacity-100',
-            open && 'rotate-90 opacity-100',
-          )}
-        />
-      </button>
-      {open && <p className="pl-[18px] text-muted-soft">{hint}</p>}
-    </div>
+      </TooltipTrigger>
+      <TooltipContent>{hint}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -311,11 +309,13 @@ export function TranscriptView({
                             onAnswer={answer}
                           />
                         ))}
-                        {seg.fork && (onFork || seg.at !== undefined) && (
+                        {((seg.fork && (onFork || seg.at !== undefined)) ||
+                          seg.memory.length > 0) && (
                           <TurnFooter
-                            at={seg.at}
+                            at={seg.fork ? seg.at : undefined}
+                            memory={seg.memory}
                             onFork={
-                              onFork
+                              onFork && seg.fork
                                 ? () => onFork(seg.fork as number)
                                 : undefined
                             }
@@ -361,13 +361,27 @@ interface Segment {
   fork?: number;
   /** When the turn finished, if known. */
   at?: number;
+  /** Memory changes during or right after the turn, shown in its footer on hover rather than as rows. */
+  memory: MemoryItem[];
 }
+
+type MemoryItem = Extract<Item, {kind: 'memory'}>;
 
 function segmentsOf(grouped: Grouped[]): Segment[] {
   const segments: Segment[] = [];
   let current: Segment | null = null;
 
   for (const item of grouped) {
+    if (item.kind === 'memory') {
+      // Memory saved after a turn ended belongs to that turn's footer.
+      const owner = current ?? segments.at(-1);
+
+      if (owner) {
+        owner.memory.push(item as MemoryItem);
+        continue;
+      }
+    }
+
     if (item.kind === 'fork-point') {
       if (current) {
         current.fork = item.turns;
@@ -379,7 +393,7 @@ function segmentsOf(grouped: Grouped[]): Segment[] {
     }
 
     if (!current) {
-      current = {key: item.id, items: []};
+      current = {key: item.id, items: [], memory: []};
       segments.push(current);
     }
 
@@ -935,25 +949,38 @@ function ContextFullNotice({text, offer}: {text: string; offer: boolean}) {
  * Sits under a finished reply: the fork button and when the turn finished. Hidden until the turn is hovered, so it
  * doesn't compete with the conversation.
  */
-function TurnFooter({at, onFork}: {at?: number; onFork?: () => void}) {
+function TurnFooter({
+  at,
+  onFork,
+  memory,
+}: {
+  at?: number;
+  onFork?: () => void;
+  memory: MemoryItem[];
+}) {
   return (
-    <div className="-mt-1 flex items-center gap-1">
-      {onFork && <ForkButton onClick={onFork} />}
-      {at !== undefined && (
-        <time
-          dateTime={new Date(at).toISOString()}
-          title={new Date(at).toLocaleString(undefined, {
-            dateStyle: 'full',
-            timeStyle: 'short',
-          })}
-          className={cn(
-            'type-small text-muted-soft opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100',
-            !onFork && 'py-1',
-          )}
-        >
-          {finishedAt(at)}
-        </time>
-      )}
+    <div className="-mt-1 flex flex-wrap items-start gap-x-3 gap-y-1">
+      <div className="flex items-center gap-1">
+        {onFork && <ForkButton onClick={onFork} />}
+        {at !== undefined && (
+          <time
+            dateTime={new Date(at).toISOString()}
+            title={new Date(at).toLocaleString(undefined, {
+              dateStyle: 'full',
+              timeStyle: 'short',
+            })}
+            className={cn(
+              'type-small text-muted-soft opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100',
+              !onFork && 'py-1',
+            )}
+          >
+            {finishedAt(at)}
+          </time>
+        )}
+      </div>
+      {memory.map(m => (
+        <MemoryDivider key={m.id} item={m} />
+      ))}
     </div>
   );
 }
