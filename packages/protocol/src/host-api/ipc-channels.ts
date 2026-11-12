@@ -92,6 +92,7 @@ export const invokeChannels = {
   openFile: 'file:open',
   readFile: 'file:read',
   listDir: 'file:list-dir',
+  searchCode: 'file:search-code',
   getUsage: 'usage:get',
   getTabs: 'tabs:list',
   openTerminalTab: 'tabs:open-terminal',

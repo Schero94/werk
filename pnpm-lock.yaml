@@ -69,9 +69,6 @@ importers:
       '@rokura/host':
         specifier: workspace:*
         version: link:../../packages/host
-      '@rokura/mcp':
-        specifier: workspace:*
-        version: link:../../packages/mcp
       '@rokura/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol

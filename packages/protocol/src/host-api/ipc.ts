@@ -19,7 +19,12 @@ import {
   SkillsQuery,
   type SkillsView,
 } from '../index.ts';
-import type {DirEntry, FileArtifact, ThreadArtifact} from './artifacts.ts';
+import type {
+  CodeMatch,
+  DirEntry,
+  FileArtifact,
+  ThreadArtifact,
+} from './artifacts.ts';
 import type {
   HostCapabilities,
   LocalInvokeName,
@@ -389,6 +394,13 @@ export const invokes = {
    * a folder inside one. Folders first, then files, each by name.
    */
   listDir: returns<DirEntry[]>()(z.tuple([z.string().max(4096)])),
+  /**
+   * Lines containing the text (case-insensitive unless it has capitals) in a folder of the open project, given as for
+   * listDir. Honours .gitignore; capped at a couple hundred matches.
+   */
+  searchCode: returns<CodeMatch[]>()(
+    z.tuple([z.string().max(4096), z.string().min(1).max(500)]),
+  ),
   /** Token use across every thread, by day, with each thread's prices. */
   getUsage: returns<UsageReport>()(none),
   /** The tabs beside the threads of a checkout: the project's main one, or a worktree. */

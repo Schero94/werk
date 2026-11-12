@@ -1,8 +1,13 @@
+import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {readdir, readFile, stat} from 'node:fs/promises';
 import {extname, join, posix, relative} from 'node:path';
 
-import type {DirEntry, FileArtifact} from '@rokura/protocol/host-api/artifacts';
+import type {
+  CodeMatch,
+  DirEntry,
+  FileArtifact,
+} from '@rokura/protocol/host-api/artifacts';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
@@ -29,14 +34,101 @@ const IMAGE_TYPES: Record<string, string> = {
 /** Text has no NUL bytes in its first 8 KB; binaries nearly always do. */
 const looksBinary = (buf: Buffer): boolean => buf.subarray(0, 8192).includes(0);
 
+const MAX_MATCHES = 200;
+
+/** Plain-text, smart-case ripgrep over a folder, stopped after MAX_MATCHES lines. Paths come back relative to cwd. */
+function ripgrep(cwd: string, query: string): Promise<CodeMatch[]> {
+  return new Promise((resolve, reject) => {
+    const rg = spawn(
+      'rg',
+      [
+        '--line-number',
+        '--no-heading',
+        '--with-filename',
+        '--color=never',
+        '--fixed-strings',
+        '--smart-case',
+        '--max-columns=300',
+        '--max-count=20',
+        '--hidden',
+        '-g',
+        '!.git',
+        '--',
+        query,
+        '.',
+      ],
+      {cwd, stdio: ['ignore', 'pipe', 'pipe']},
+    );
+
+    const matches: CodeMatch[] = [];
+    let rest = '';
+    let stderr = '';
+
+    rg.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      if (matches.length >= MAX_MATCHES) return;
+      const lines = (rest + chunk).split('\n');
+      rest = lines.pop() ?? '';
+
+      for (const l of lines) {
+        const m = /^(.*?):(\d+):(.*)$/.exec(l);
+        if (!m) continue;
+        matches.push({
+          path: m[1]!.replace(/^\.\//, ''),
+          line: Number(m[2]),
+          text: m[3]!.trim(),
+        });
+
+        if (matches.length >= MAX_MATCHES) {
+          rg.kill();
+          break;
+        }
+      }
+    });
+
+    rg.stderr.setEncoding('utf8').on('data', (c: string) => (stderr += c));
+    rg.on('error', err =>
+      reject(
+        (err as NodeJS.ErrnoException).code === 'ENOENT'
+          ? new Error('Code search needs ripgrep (rg) installed.')
+          : err,
+      ),
+    );
+
+    // 0: matches, 1: none, a signal: we had enough and stopped it.
+    rg.on('close', (code, signal) =>
+      code === 0 || code === 1 || signal
+        ? resolve(matches)
+        : reject(new Error(stderr.trim() || `ripgrep exited with ${code}`)),
+    );
+  });
+}
+
 /**
  * Files the agent mentions in its replies, opened from the transcript. Paths are looked up in the open project's
  * folders, and anything outside them is refused: the transcript shows agent output, which can't be trusted.
  */
 export function fileHandlers(
   ctx: AppContext,
-): Pick<Handlers, 'findFile' | 'openFile' | 'readFile' | 'listDir'> {
+): Pick<
+  Handlers,
+  'findFile' | 'openFile' | 'readFile' | 'listDir' | 'searchCode'
+> {
   const {store} = ctx;
+
+  /** A folder of the open local project, given as "folder-name/rest" ("" for none): its absolute path. */
+  function folderPath(path: string) {
+    const projectId = store.activeProjectId;
+    if (!projectId || !store.project(projectId)) return undefined;
+    if (store.placement(store.activeThreadId) === 'cloud')
+      throw new Error("Browsing files in a cloud thread isn't supported yet.");
+    const mounts = store.mounts(projectId, store.activeThreadId);
+    // A folder's own name is its root, which locateFile doesn't return: it only finds paths inside a folder.
+    const root = mounts.find(m => m.name === path)?.path;
+    const abs = root ?? locateFile(mounts, path)?.absolute;
+    if (!abs) throw new Error(`${path} isn't in this project.`);
+
+    return abs;
+  }
 
   function find(path: string) {
     const projectId = store.activeProjectId;
@@ -211,6 +303,28 @@ export function fileHandlers(
       return list.sort((a, b) =>
         a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1,
       );
+    },
+
+    async searchCode(path, query): Promise<CodeMatch[]> {
+      // "" searches every folder of the project.
+      const projectId = store.activeProjectId;
+      const dirs = path
+        ? [{name: path, abs: folderPath(path)}]
+        : projectId && store.project(projectId)
+          ? store
+              .mounts(projectId, store.activeThreadId)
+              .map(m => ({name: m.name, abs: m.path}))
+          : [];
+
+      const out: CodeMatch[] = [];
+
+      for (const {name, abs} of dirs) {
+        if (!abs || out.length >= MAX_MATCHES) continue;
+        for (const m of await ripgrep(abs, query))
+          out.push({...m, path: `${name}/${m.path.split('\\').join('/')}`});
+      }
+
+      return out.slice(0, MAX_MATCHES);
     },
 
     async openFile(path, action) {

@@ -43,9 +43,12 @@ function DialogContent({
   children,
   showCloseButton = true,
   flush = false,
+  overlayClassName,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
+  /** Classes for the backdrop behind the dialog, e.g. a heavier dim. */
+  overlayClassName?: string
   /**
    * Edge to edge, like the branch picker: no padding, so DialogField rows run across the dialog. The header and
    * footer bring their own padding.
@@ -54,7 +57,7 @@ function DialogContent({
 }) {
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay className={overlayClassName} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         data-flush={flush ? "" : undefined}

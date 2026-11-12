@@ -44,6 +44,13 @@ export interface DirEntry {
   dir: boolean;
 }
 
+/** A line that matched a code search: path as "folder-name/rest", 1-based line, the line's text (trimmed). */
+export interface CodeMatch {
+  path: string;
+  line: number;
+  text: string;
+}
+
 /** A preview or canvas another thread of the project showed: its newest version, for listing and opening it there. */
 export interface ThreadArtifact {
   threadId: string;

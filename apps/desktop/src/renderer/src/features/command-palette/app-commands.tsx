@@ -1,0 +1,175 @@
+import type {AppSettings, ThreadSummary} from '@rokura/protocol/host-api/types';
+import {
+  BrainIcon,
+  CpuIcon,
+  FileDiffIcon,
+  MessageSquareIcon,
+  PanelLeftIcon,
+  PlugIcon,
+  PlusIcon,
+  SettingsIcon,
+  TerminalIcon,
+} from 'lucide-react';
+
+import {capitalize} from '@/lib/model-format';
+
+import type {PaletteCommand} from './command-palette';
+import {explorerCommands} from './explorer-commands';
+
+const ago = (t: number) => {
+  const m = Math.round((Date.now() - t) / 60_000);
+  if (m < 1) return 'now';
+  if (m < 60) return `${m}m`;
+  if (m < 60 * 24) return `${Math.round(m / 60)}h`;
+
+  return `${Math.round(m / 60 / 24)}d`;
+};
+
+export interface AppCommandsInput {
+  settings: AppSettings | null | undefined;
+  modelId: string | null | undefined;
+  threads: ThreadSummary[];
+  currentThreadId: string | null;
+  projectName: (projectId: string) => string | undefined;
+  /** Set when a local thread is open: the explorer rows show then. */
+  openExplorer?: (path?: string) => void;
+  /** Set when the open thread has changes to show. */
+  openChanges?: () => void;
+  /** Set when a terminal can open here. */
+  toggleTerminal?: () => void;
+  newThread?: () => void;
+  openThread: (id: string) => void;
+  toggleSidebar: () => void;
+  openMemory: () => void;
+  openSettings: (tab?: 'mcp') => void;
+  selectModel: (id: string) => void;
+  setEffort: (modelId: string, effort: string) => void;
+}
+
+/** Everything the Cmd+K palette offers, given what's open now. */
+export function appCommands(a: AppCommandsInput): PaletteCommand[] {
+  const model = a.settings?.models.find(m => m.id === a.modelId);
+  const levels = model?.reasoning?.levels ?? [];
+  const actions: PaletteCommand[] = [];
+
+  if (a.newThread)
+    actions.push({
+      id: 'new',
+      group: 'Actions',
+      label: 'New thread',
+      icon: <PlusIcon />,
+      run: a.newThread,
+    });
+  if (a.settings?.models.length)
+    actions.push({
+      id: 'model',
+      group: 'Actions',
+      label: 'Change model',
+      icon: <CpuIcon />,
+      meta: model?.name,
+      placeholder: 'Pick a model…',
+      items: () =>
+        a.settings!.models.map(m => ({
+          id: m.id,
+          group: 'Model',
+          label: m.name,
+          keywords: m.providerName,
+          meta: m.id === model?.id ? 'Current' : m.providerName,
+          run: () => a.selectModel(m.id),
+        })),
+    });
+  if (model && levels.length)
+    actions.push({
+      id: 'effort',
+      group: 'Actions',
+      label: 'Change reasoning effort',
+      icon: <BrainIcon />,
+      keywords: 'thinking',
+      meta: capitalize(model.effort ?? ''),
+      placeholder: 'Pick an effort…',
+      items: () =>
+        levels.map(l => ({
+          id: l,
+          group: 'Effort',
+          label: capitalize(l),
+          meta: l === model.effort ? 'Current' : undefined,
+          run: () => a.setEffort(model.id, l),
+        })),
+    });
+  if (a.toggleTerminal)
+    actions.push({
+      id: 'terminal',
+      group: 'Actions',
+      label: 'Toggle terminal',
+      icon: <TerminalIcon />,
+      meta: '⌃`',
+      run: a.toggleTerminal,
+    });
+  actions.push({
+    id: 'sidebar',
+    group: 'Actions',
+    label: 'Toggle sidebar',
+    icon: <PanelLeftIcon />,
+    run: a.toggleSidebar,
+  });
+
+  const threads = a.threads
+    .filter(t => !t.archivedAt && t.id !== a.currentThreadId)
+    .sort((x, y) => y.updatedAt - x.updatedAt)
+    .map((t): PaletteCommand => {
+      const project = a.projectName(t.projectId);
+
+      return {
+        id: `thread:${t.id}`,
+        group: 'Threads',
+        label: t.title || 'Untitled thread',
+        keywords: project,
+        icon: <MessageSquareIcon />,
+        meta: [project, ago(t.updatedAt)].filter(Boolean).join(' · '),
+        run: () => a.openThread(t.id),
+      };
+    });
+
+  const pages: PaletteCommand[] = [
+    ...(a.openChanges
+      ? [
+          {
+            id: 'changes',
+            group: 'Go to',
+            label: 'Changes',
+            icon: <FileDiffIcon />,
+            run: a.openChanges,
+          },
+        ]
+      : []),
+    {
+      id: 'memory',
+      group: 'Go to',
+      label: 'Memory',
+      icon: <BrainIcon />,
+      run: a.openMemory,
+    },
+    {
+      id: 'mcp',
+      group: 'Go to',
+      label: 'MCP servers',
+      icon: <PlugIcon />,
+      keywords: 'settings',
+      run: () => a.openSettings('mcp'),
+    },
+    {
+      id: 'settings',
+      group: 'Go to',
+      label: 'Settings',
+      icon: <SettingsIcon />,
+      run: () => a.openSettings(),
+    },
+  ];
+
+  return [
+    ...actions,
+    ...(a.openExplorer ? explorerCommands(a.openExplorer) : []),
+    ...threads,
+    ...pages,
+  ];
+}

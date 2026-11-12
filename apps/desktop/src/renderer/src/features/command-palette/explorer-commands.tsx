@@ -1,0 +1,161 @@
+import {
+  FileIcon,
+  FolderIcon,
+  FolderTreeIcon,
+  TextSearchIcon,
+} from 'lucide-react';
+
+import {host} from '@/lib/host';
+
+import type {PaletteCommand} from './command-palette';
+
+const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
+
+const CONTEXT = 6;
+
+/** The lines around a match, numbered, with the match's line lit and the searched text marked. */
+async function around(path: string, line: number, query: string) {
+  const file = await host.readFile(path);
+  if (file.type !== 'text')
+    return (
+      <p className="px-2 py-1 text-xs text-muted-ink">
+        {file.type === 'unsupported' ? file.reason : "Can't show this file."}
+      </p>
+    );
+  const lines = file.text.split('\n');
+  const from = Math.max(1, line - CONTEXT);
+  const to = Math.min(lines.length, line + CONTEXT);
+  const caseless = query === query.toLowerCase();
+
+  const mark = (text: string) => {
+    const hay = caseless ? text.toLowerCase() : text;
+    const at = hay.indexOf(caseless ? query.toLowerCase() : query);
+    if (at < 0) return text;
+
+    return (
+      <>
+        {text.slice(0, at)}
+        <mark className="rounded-[2px] bg-primary/35 text-ink">
+          {text.slice(at, at + query.length)}
+        </mark>
+        {text.slice(at + query.length)}
+      </>
+    );
+  };
+
+  return (
+    <pre className="max-h-60 overflow-auto border-y border-white/8 bg-black/30 py-1.5 font-mono text-[12px] leading-5">
+      {lines.slice(from - 1, to).map((text, i) => {
+        const n = from + i;
+
+        return (
+          <div
+            key={n}
+            className={n === line ? 'bg-white/8 text-ink' : 'text-body'}
+          >
+            <span className="inline-block w-12 pr-3 text-right text-muted-ink select-none">
+              {n}
+            </span>
+            {n === line ? mark(text) : text}
+          </div>
+        );
+      })}
+    </pre>
+  );
+}
+
+/** Lines inside the folder's files that contain the text; picking one opens its file in the explorer. */
+function searchIn(dir: string, openExplorer: (path?: string) => void) {
+  return async (query: string): Promise<PaletteCommand[]> =>
+    (await host.searchCode(dir, query)).map(m => {
+      // Paths are relative to the folder being searched, so they stay short.
+      const shown = dir ? m.path.slice(dir.length + 1) : m.path;
+
+      return {
+        id: `code:${m.path}:${m.line}`,
+        group: 'In files',
+        label: m.text || ' ',
+        labelClassName: 'font-mono text-[12px]',
+        icon: <TextSearchIcon />,
+        detail: `${shown}:${m.line}`,
+        run: () => openExplorer(m.path),
+        expand: () => around(m.path, m.line, query),
+      };
+    });
+}
+
+/** One folder of the project, read with listDir: folders drill in, files open in the explorer. */
+function folder(dir: string, openExplorer: (path?: string) => void) {
+  return async (): Promise<PaletteCommand[]> => {
+    const entries = await host.listDir(dir);
+
+    return [
+      ...(dir
+        ? [
+            {
+              id: `open:${dir}`,
+              group: 'Folder',
+              label: 'Open this folder in the explorer',
+              icon: <FolderTreeIcon />,
+              run: () => openExplorer(dir),
+            },
+          ]
+        : []),
+      ...entries.map((e): PaletteCommand =>
+        e.dir
+          ? {
+              id: join(dir, e.name),
+              group: 'Files',
+              label: e.name,
+              icon: <FolderIcon />,
+              placeholder: `Search ${e.name} by name or code…`,
+              items: folder(join(dir, e.name), openExplorer),
+              search: searchIn(join(dir, e.name), openExplorer),
+            }
+          : {
+              id: join(dir, e.name),
+              group: 'Files',
+              label: e.name,
+              icon: <FileIcon />,
+              run: () => openExplorer(join(dir, e.name)),
+            },
+      ),
+    ];
+  };
+}
+
+/** The palette's explorer rows, for when a thread (with a local checkout) is open. */
+export function explorerCommands(
+  openExplorer: (path?: string) => void,
+): PaletteCommand[] {
+  return [
+    {
+      id: 'explorer:open',
+      group: 'Explorer',
+      label: 'Open explorer',
+      icon: <FolderTreeIcon />,
+      keywords: 'files tree',
+      run: () => openExplorer(),
+    },
+    {
+      id: 'explorer:browse',
+      group: 'Explorer',
+      label: 'Browse files…',
+      icon: <FolderIcon />,
+      keywords: 'explorer open file',
+      placeholder: 'Search files by name or code…',
+      items: folder('', openExplorer),
+      search: searchIn('', openExplorer),
+    },
+    {
+      id: 'explorer:search',
+      group: 'Explorer',
+      label: 'Search code…',
+      icon: <TextSearchIcon />,
+      keywords: 'grep find in files text',
+      placeholder: 'Search inside the project’s files…',
+      items: async () => [],
+      search: searchIn('', openExplorer),
+    },
+  ];
+}

@@ -53,6 +53,8 @@ import {
   useFileDiffs,
   useGitState,
 } from '@/features/changes';
+import {appCommands} from '@/features/command-palette/app-commands';
+import {CommandPalette} from '@/features/command-palette/command-palette';
 import {
   Composer,
   ComposerControls,
@@ -585,6 +587,22 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
+  // Cmd+K (Ctrl+K elsewhere) opens the command palette. Capture phase, so a focused terminal doesn't take it.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = navigator.platform.startsWith('Mac') ? e.metaKey : e.ctrlKey;
+      if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPaletteOpen(open => !open);
+    };
+
+    window.addEventListener('keydown', onKey, true);
+
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
   // A terminal tab to bring to the front once its checkout is in view. Going to another thread puts the conversation in
   // front first, so the tab waits until the checkout it belongs to is the one shown.
   const [pendingTab, setPendingTab] = useState<{
@@ -986,6 +1004,57 @@ export function App() {
       }
     />
   );
+
+  // Leaves overlays and pages so whatever the palette opens is what's in front.
+  const toThread = () => {
+    setShowSettings(false);
+    setShowUsage(false);
+    setEditor(undefined);
+    setShowChanges(false);
+    setShowContext(false);
+  };
+
+  const paletteCommands = () =>
+    appCommands({
+      settings,
+      modelId: session.modelId,
+      threads: workspace?.threads ?? [],
+      currentThreadId: session.threadId ?? null,
+      projectName: id => workspace?.projects.find(p => p.id === id)?.name,
+      openExplorer:
+        session.threadId && !cloudThread
+          ? path => {
+              toThread();
+              setActiveTabId(openExplorer(path));
+            }
+          : undefined,
+      openChanges:
+        session.threadId && changes.length > 0
+          ? () => {
+              toThread();
+              setActiveTabId(null);
+              setShowChanges(true);
+            }
+          : undefined,
+      toggleTerminal:
+        project && local ? () => toggleTerminal.current() : undefined,
+      newThread: project
+        ? () => {
+            toThread();
+            newThread();
+          }
+        : undefined,
+      openThread: id => {
+        toThread();
+        void host.openThread(id);
+      },
+      toggleSidebar,
+      openMemory,
+      openSettings,
+      selectModel: id => void host.selectModel(id).then(setSettings),
+      setEffort: (id, effort) =>
+        void host.updateModel(id, {effort}).then(setSettings),
+    });
 
   return (
     // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
@@ -1782,6 +1851,11 @@ export function App() {
           </div>
         </div>
       </div>
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        commands={paletteCommands}
+      />
     </ArtifactsContext.Provider>
   );
 }
