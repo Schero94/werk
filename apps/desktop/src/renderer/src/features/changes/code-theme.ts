@@ -1,6 +1,7 @@
 // Monaco's look, built from the same theme tokens as the transcript's code blocks (syntax.css) and the terminal,
 // so a file reads the same wherever it's shown.
 import {codeFont, cssColor} from '@/lib/code-style';
+import {getColorMode, subscribeTheme} from '@/lib/theme';
 
 import {monaco} from './monaco';
 
@@ -13,7 +14,7 @@ function defineCodeTheme(): void {
   const fg = (name: string) => c(name).slice(1, 7);
   const clear = '#00000000';
   monaco.editor.defineTheme(CODE_THEME, {
-    base: 'vs',
+    base: getColorMode() === 'dark' ? 'vs-dark' : 'vs',
     inherit: true,
     // Mirrors the Prism mapping in syntax.css.
     rules: [
@@ -76,6 +77,10 @@ export function codeEditorOptions(): Pick<
   if (!defined) {
     defineCodeTheme();
     defined = true;
+    subscribeTheme(() => {
+      defineCodeTheme();
+      monaco.editor.setTheme(CODE_THEME);
+    });
   }
 
   const font = codeFont();

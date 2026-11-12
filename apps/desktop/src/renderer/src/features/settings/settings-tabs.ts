@@ -1,8 +1,14 @@
-import {CloudIcon, PlugIcon} from 'lucide-react';
+import {CloudIcon, MonitorIcon, PlugIcon} from 'lucide-react';
 
 import {ShieldIcon, SparkIcon} from '@/components/icons';
 
 export const SETTINGS_TABS = [
+  {
+    id: 'editor',
+    label: 'Editor',
+    icon: MonitorIcon,
+    blurb: 'Set the appearance of your editor on this device.',
+  },
   {
     id: 'models',
     label: 'Models',

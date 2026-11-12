@@ -111,8 +111,8 @@ const Line = ({
   <div
     className={cn(
       '-mx-4 px-4 whitespace-pre',
-      kind === 'add' && 'bg-[rgb(22_163_74/0.1)] text-[rgb(21_128_61)]',
-      kind === 'del' && 'bg-[rgb(220_38_38/0.08)] text-[rgb(185_28_28)]',
+      kind === 'add' && 'bg-diff-insert-line text-diff-insert-ink',
+      kind === 'del' && 'bg-diff-delete-line text-diff-delete-ink',
       !kind && 'text-muted-ink',
     )}
   >
@@ -134,7 +134,7 @@ const Code = ({
     className={cn(
       'flex whitespace-pre',
       kind === 'add'
-        ? 'bg-[rgb(22_163_74/0.1)] text-[rgb(21_128_61)]'
+        ? 'bg-diff-insert-line text-diff-insert-ink'
         : 'text-body-strong',
     )}
   >
@@ -222,7 +222,7 @@ const ALL_SLIDES: Slide[] = [
       >
         <div className="flex items-center justify-between border-b border-hairline-soft px-3.5 py-1.5 type-caption">
           <span className="font-medium text-ink">src/webhooks/send.ts</span>
-          <span className="text-[rgb(21_128_61)]">+4</span>
+          <span className="text-diff-insert-ink">+4</span>
         </div>
         <div className="py-1.5 font-mono text-[11.5px] leading-5">
           <Code n={11}>{'for (let i = 0; i < 5; i++) {'}</Code>
@@ -256,7 +256,7 @@ const ALL_SLIDES: Slide[] = [
                   <div className="flex items-center gap-1.5 type-caption">
                     <span className="font-semibold text-ink">You</span>
                     <span className="text-muted-soft">· just now</span>
-                    <span className="ml-auto rounded-full bg-[rgb(234_179_8/0.15)] px-1.5 py-px text-[10px] font-medium text-[rgb(161_98_7)]">
+                    <span className="ml-auto rounded-full bg-(--color-warning-soft) px-1.5 py-px text-[10px] font-medium text-(--color-warning-ink)">
                       Pending
                     </span>
                   </div>
@@ -470,7 +470,7 @@ export function FeatureSlides() {
   const slide = SLIDES[i]!;
 
   return (
-    <aside className="group/slides relative m-2 ml-0 hidden w-[48%] max-w-[680px] shrink-0 flex-col isolate overflow-hidden rounded-(--radius-xl) bg-[#f6f6f5] lg:flex">
+    <aside className="group/slides relative m-2 ml-0 hidden w-[48%] max-w-[680px] shrink-0 flex-col isolate overflow-hidden rounded-(--radius-xl) bg-surface-soft lg:flex">
       <div
         aria-hidden
         className="pointer-events-none absolute inset-0 -z-10"

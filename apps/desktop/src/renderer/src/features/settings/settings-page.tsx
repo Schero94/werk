@@ -6,6 +6,7 @@ import {McpPanel} from '@/features/mcp';
 
 import {AgentTab, type Save} from './agent-tab';
 import {CloudTab} from './cloud-tab';
+import {EditorTab} from './editor-tab';
 import {
   type CredentialActions,
   type ModelActions,
@@ -44,6 +45,7 @@ export function SettingsPage({
           <SettingsHeader title={current.label} description={current.blurb} />
         )}
 
+        {tab === 'editor' && <EditorTab blurb={current.blurb} />}
         {tab === 'models' && (
           <ModelsTab
             settings={settings}
