@@ -1,3 +1,4 @@
+import type {SkillInfo} from '@rokura/protocol';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {AttachmentChip} from '@/components/attachment-chip';
@@ -91,7 +92,10 @@ export function Composer({
   below,
   docked = true,
   awaiting = null,
+  skills,
 }: {
+  /** Skills offered when the user types `/`. */
+  skills?: SkillInfo[];
   /** Which thread's draft the box shows; each keeps its own unsent text. */
   draftKey: string;
   disabled: boolean;
@@ -214,6 +218,7 @@ export function Composer({
           onChange={onInputChange}
           onSubmit={submit}
           onPasteFiles={files => attachments.add(files)}
+          skills={skills}
         />
         <div className="flex items-center justify-between gap-2">
           {/* Pulled left so the chips' text lines up with the text box. */}
