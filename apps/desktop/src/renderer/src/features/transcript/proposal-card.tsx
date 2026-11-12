@@ -1,4 +1,8 @@
-import type {AppDomain, AppProposal} from '@rokura/protocol';
+import {
+  type AppDomain,
+  type AppProposal,
+  isMcpServerRequest,
+} from '@rokura/protocol';
 import {type ComponentType, createContext, useContext} from 'react';
 
 import type {ProposalCardProps} from '@/components/proposal-card';
@@ -23,8 +27,9 @@ export function liveProposalIds(items: Item[]): Set<string> {
     if (item.kind !== 'approval' || item.status !== 'approved') continue;
     if (item.action.kind !== 'app') continue;
     const {proposal} = item.action;
-    if (proposal.domain !== 'mcp' || !('scope' in proposal.request)) continue;
-    newest.set(`${proposal.request.scope}:${proposal.request.name}`, item.id);
+    if (proposal.domain !== 'mcp' || !isMcpServerRequest(proposal.request))
+      continue;
+    newest.set(proposal.request.name, item.id);
   }
 
   return new Set(newest.values());

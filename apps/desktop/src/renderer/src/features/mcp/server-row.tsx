@@ -33,40 +33,33 @@ export interface ServerRowActions {
   restart: () => void;
   signIn: () => void;
   signOut: () => void;
-  toggle?: () => void;
-  edit?: () => void;
-  remove?: () => void;
+  toggle: () => void;
+  edit: () => void;
+  remove: () => void;
 }
 
-/** What the user can do with a server they see from `projectId` (null: the global settings). */
+/** What the user can do with a server. */
 export function serverRowActions(
   s: McpServerStatus,
-  projectId: string | null,
   run: (req: McpRequest) => unknown,
   edit: (s: McpServerStatus) => void,
 ): ServerRowActions {
-  const ref = {scope: s.scope, ...(projectId ? {projectId} : {}), name: s.name};
-  const own = projectId === null || s.scope === 'project';
+  const ref = {name: s.name};
 
   return {
     restart: () => void run({type: 'mcp.restart', ...ref}),
     signIn: () => void run({type: 'mcp.signIn', ...ref}),
     signOut: () => void run({type: 'mcp.signOut', ...ref}),
-    toggle:
-      own || s.disabledInProject || s.state !== 'disabled'
-        ? () =>
-            void run({
-              type: 'mcp.setDisabled',
-              ...ref,
-              disabled: s.state !== 'disabled',
-            })
-        : undefined,
-    edit: own ? () => edit(s) : undefined,
-    remove: own
-      ? () =>
-          confirm(`Remove the MCP server "${s.name}"?`) &&
-          void run({type: 'mcp.remove', ...ref})
-      : undefined,
+    toggle: () =>
+      void run({
+        type: 'mcp.setDisabled',
+        ...ref,
+        disabled: s.state !== 'disabled',
+      }),
+    edit: () => edit(s),
+    remove: () =>
+      confirm(`Remove the MCP server "${s.name}"?`) &&
+      void run({type: 'mcp.remove', ...ref}),
   };
 }
 
@@ -111,12 +104,7 @@ function describe(s: McpServerStatus): {
         hint: 'Connects when you send a message',
       };
     case 'disabled':
-      return {
-        tone: 'quiet',
-        label: s.disabledInProject ? 'Off in this project' : 'Off',
-      };
-    case 'untrusted':
-      return {tone: 'attention', label: 'Waiting for your approval'};
+      return {tone: 'quiet', label: 'Off'};
     case 'needs-auth':
       return {
         tone: s.error ? 'bad' : 'attention',
@@ -275,14 +263,7 @@ export function ServerRow({
             >
               {label}
             </span>
-            {(hint || s.overridesGlobal) && (
-              <InfoHint size={12}>
-                {hint}
-                {hint && s.overridesGlobal && ' '}
-                {s.overridesGlobal &&
-                  `Replaces the ${s.name} server from settings in this project.`}
-              </InfoHint>
-            )}
+            {hint && <InfoHint size={12}>{hint}</InfoHint>}
             {s.state === 'error' && s.error && !needsSecrets && (
               <>
                 <span aria-hidden>·</span>

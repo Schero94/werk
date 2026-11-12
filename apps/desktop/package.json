@@ -33,7 +33,6 @@
     "@rokura/config": "workspace:*",
     "@rokura/core": "workspace:*",
     "@rokura/host": "workspace:*",
-    "@rokura/mcp": "workspace:*",
     "@rokura/protocol": "workspace:*",
     "@rokura/sandbox": "workspace:*",
     "@tailwindcss/vite": "^4.3.3",

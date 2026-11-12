@@ -61,7 +61,7 @@ export function SettingsPage({
         {tab === 'agent' && (
           <AgentTab settings={settings} blurb={current.blurb} onSave={onSave} />
         )}
-        {tab === 'mcp' && <McpPanel projectId={null} />}
+        {tab === 'mcp' && <McpPanel />}
         {tab === 'cloud' && (
           <CloudTab settings={settings} blurb={current.blurb} onSave={onSave} />
         )}

@@ -4,8 +4,8 @@ import {useCallback, useEffect, useState} from 'react';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
-/** The MCP view for a project (or the global settings when null), kept current as servers change. */
-export function useMcpView(projectId: string | null) {
+/** The MCP view, kept current as servers change. */
+export function useMcpView() {
   const [view, setView] = useState<McpView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,15 +32,12 @@ export function useMcpView(projectId: string | null) {
   );
 
   useEffect(() => {
-    const refresh = () =>
-      void send({type: 'mcp.list', ...(projectId ? {projectId} : {})}).catch(
-        () => {},
-      );
+    const refresh = () => void send({type: 'mcp.list'}).catch(() => {});
 
     refresh();
 
     return host.onMcpChanged(refresh);
-  }, [send, projectId]);
+  }, [send]);
 
   return {view, error, send, run};
 }

@@ -43,7 +43,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
-import {McpPanel} from '@/features/mcp';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
@@ -278,8 +277,6 @@ export function ProjectPage({
               onClose();
             }}
           />
-        ) : tab === 'mcp' ? (
-          <McpPanel projectId={project.id} />
         ) : (
           <>
             <PageForm onSubmit={onSubmit}>

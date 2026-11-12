@@ -11,8 +11,8 @@ import {
   FIND_TOOLS,
   type McpCatalog,
   type McpCatalogEntry,
+  isMcpServerRequest,
   type McpRequest,
-  type McpScope,
   McpServerConfig,
   McpServerName,
   type McpServerStatus,
@@ -22,12 +22,10 @@ import {
 } from '@rokura/protocol';
 import {z} from 'zod';
 
-import type {McpProject, McpService} from './service.ts';
+import type {McpService} from './service.ts';
 
 export interface McpAppToolOptions {
   service: McpService;
-  /** The session's project, or null when it has none. */
-  project: McpProject | null;
   /** An approved request changed which servers sessions get; hosts reload their sessions' tools. */
   onChanged?: (req: McpRequest) => void;
   /** How long a saved server gets to connect before the tool reports back. */
@@ -68,12 +66,6 @@ const Input = z.object({
     .describe(
       'add: the id of a search_catalog entry; its config is used, so pass no command, url, env or headers.',
     ),
-  scope: z
-    .enum(['project', 'global'])
-    .optional()
-    .describe(
-      "add: 'global' (the default) for every project; 'project' only when the user asks for this project only. Other actions find the server by name.",
-    ),
   command: z
     .string()
     .optional()
@@ -104,7 +96,7 @@ const Input = z.object({
 
 type Input = z.infer<typeof Input>;
 
-const DESCRIPTION = `Manages the MCP servers connected to Rokura, the app you run in, the way the user would in its settings. Use it whenever the user wants to set up, check, fix, change or remove an MCP server; never edit .rokura/mcp.json or ~/.rokura/mcp.json yourself.
+const DESCRIPTION = `Manages the MCP servers connected to Rokura, the app you run in, the way the user would in its settings. Use it whenever the user wants to set up, check, fix, change or remove an MCP server; never edit ~/.rokura/mcp.json yourself. Servers are shared by every project.
 - list, and status with a name: what's configured, whether it's connected and its tools. These run right away.
 - search_catalog with a query: known servers and how to set them up. Runs right away.
 - When the user is asking about one server, always pass its name (list, status) or the service (search_catalog query). If that server isn't working, the call shows the user a card instead and you get the outcome only once it's fixed or they cancel: a remote server that needs signing in gets a sign-in card that stays open, through failed attempts, until it connects; one that couldn't connect or is missing a secret gets a card that saves it again and asks for the secret. A list with no name never waits. Adding a server that already exists but isn't working does the same.
@@ -116,25 +108,16 @@ Secrets: never ask the user to paste API keys or tokens into the chat. Write the
 Remote servers that use OAuth need no headers: the user signs in with the Sign in button on the card.`;
 
 type Proposal = ProposalOf<'mcp'>;
-interface Ref {
-  scope: McpScope;
-  name: string;
-}
 
 export function mcpAppTool(opts: McpAppToolOptions) {
-  const {service, project} = opts;
+  const {service} = opts;
   const connectTimeoutMs = opts.connectTimeoutMs ?? 20_000;
   const signInTimeoutMs = opts.signInTimeoutMs ?? 3 * 60_000;
-  const target = project ? {projectId: project.id} : {};
 
   const find = (input: Input): McpServerStatus => {
     const name = needName(input);
-    const servers = service.view(project).servers.filter(s => s.name === name);
-    const found = servers.find(s => !input.scope || s.scope === input.scope);
-    if (!found)
-      throw new Error(
-        `There's no MCP server named "${name}"${input.scope ? ` in ${input.scope} scope` : ''}.`,
-      );
+    const found = service.server(name);
+    if (!found) throw new Error(`There's no MCP server named "${name}".`);
 
     return found;
   };
@@ -182,11 +165,10 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
   /** Opens the sign-in page and waits for it to finish, fail or time out. */
   async function signInFlow(
-    ref: Ref,
     name: string,
   ): Promise<{ok: boolean; output: string; summary: string}> {
-    const req = {type: 'mcp.signIn' as const, ...ref, ...target, name};
-    const signIn = service.signIn(ref, project);
+    const req = {type: 'mcp.signIn' as const, name};
+    const signIn = service.signIn(name);
     signIn.then(
       () => changed(req),
       () => {},
@@ -216,7 +198,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
         summary: `Signing in to ${name}`,
       };
 
-    const status = service.server(ref, project);
+    const status = service.server(name);
 
     return {
       ok: true,
@@ -229,15 +211,9 @@ export function mcpAppTool(opts: McpAppToolOptions) {
     proposal: p,
     edited,
   }: Approved<'mcp'>): Promise<ToolResult> {
-    if (!('scope' in p.request))
-      return fail(`Can't apply ${p.request.type} here.`);
-    // The client may have changed the proposal; the session's project is the only one it may touch.
-    const req = {...p.request, projectId: project?.id};
-    if (req.scope === 'project' && !project)
-      return fail('Project servers need a project.');
-    const ref: Ref = {scope: req.scope, name: req.name};
-    const where =
-      req.scope === 'global' ? 'for all projects' : 'in this project';
+    const req = p.request;
+    if (!isMcpServerRequest(req)) return fail(`Can't apply ${req.type} here.`);
+    const name = req.name;
 
     const note = edited
       ? ['The user changed your proposal before approving it.']
@@ -245,29 +221,29 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
     switch (req.type) {
       case 'mcp.save': {
-        const before = service.server(ref, project);
+        const before = service.server(name);
         // The card saves the server itself and approves once it connects (or the user can't go further there);
         // saving it again would only drop that connection.
         const savedByCard =
           before &&
           identical(before.config, req.config) &&
-          ['connected', 'disabled', 'untrusted'].includes(before.state);
+          ['connected', 'disabled'].includes(before.state);
 
-        if (!savedByCard) await service.handle(req, project);
+        if (!savedByCard) await service.handle(req);
         changed(req);
         const verb = savedByCard ? 'Saved' : before ? 'Updated' : 'Added';
 
         const status = savedByCard
           ? before
-          : await service.settle(ref, project, connectTimeoutMs);
+          : await service.settle(name, connectTimeoutMs);
 
-        const view = service.view(project);
+        const view = service.view();
         const saved = mcpSecretRefs(req.config).filter(
           n => p.missingSecrets?.includes(n) && view.secrets.includes(n),
         );
 
         const lines = [
-          `${verb} ${req.name} ${where}: ${describeConfig(req.config)}`,
+          `${verb} ${req.name}: ${describeConfig(req.config)}`,
           ...note,
           savedByCard
             ? 'The user saved it from the card and stayed there, fixing secrets or signing in, until it connected.'
@@ -290,31 +266,25 @@ export function mcpAppTool(opts: McpAppToolOptions) {
       }
 
       case 'mcp.remove':
-        await service.handle(req, project);
+        await service.handle(req);
         changed(req);
 
         return ok(
-          [`Removed ${req.name} ${where}.`, ...note].join('\n'),
+          [`Removed ${req.name}.`, ...note].join('\n'),
           `Removed ${req.name}`,
         );
 
       case 'mcp.setDisabled': {
-        await service.handle(req, project);
+        await service.handle(req);
         changed(req);
         const status = req.disabled
           ? undefined
-          : await service.settle(ref, project, connectTimeoutMs);
+          : await service.settle(name, connectTimeoutMs);
 
         const verb = req.disabled ? 'Turned off' : 'Turned on';
-        const scoped =
-          req.scope === 'global' && project ? 'in this project' : where;
 
         return ok(
-          [
-            `${verb} ${req.name} ${scoped}.`,
-            ...note,
-            status ? outcome(status) : '',
-          ]
+          [`${verb} ${req.name}.`, ...note, status ? outcome(status) : '']
             .filter(Boolean)
             .join('\n'),
           `${verb} ${req.name}`,
@@ -323,7 +293,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
       case 'mcp.signIn': {
         // The card stays open, signing in as often as the user tries, and approves itself once the server connects.
-        const current = service.server(ref, project);
+        const current = service.server(name);
 
         if (current?.state === 'connected') {
           changed(req);
@@ -334,7 +304,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
           );
         }
 
-        const r = await signInFlow(ref, req.name);
+        const r = await signInFlow(req.name);
 
         return r.ok ? ok(r.output, r.summary) : fail(r.output);
       }
@@ -368,24 +338,13 @@ export function mcpAppTool(opts: McpAppToolOptions) {
   function repairFor(s: McpServerStatus): Proposal | null {
     // A sign-in card stays open, through failed attempts, until the server connects or the user cancels.
     if (s.config.url && (s.state === 'needs-auth' || s.state === 'authorizing'))
-      return proposal({
-        type: 'mcp.signIn',
-        scope: s.scope,
-        ...target,
-        name: s.name,
-      });
+      return proposal({type: 'mcp.signIn', name: s.name});
 
     if (s.state !== 'error' && service.missingSecrets(s.config).length === 0)
       return null;
 
     return proposal(
-      {
-        type: 'mcp.save',
-        scope: s.scope,
-        ...target,
-        name: s.name,
-        config: s.config,
-      },
+      {type: 'mcp.save', name: s.name, config: s.config},
       s.config,
     );
   }
@@ -406,10 +365,9 @@ export function mcpAppTool(opts: McpAppToolOptions) {
         if (!term) return null;
         const wanted = term.toLowerCase();
 
-        for (const s of service.view(project).servers) {
+        for (const s of service.view().servers) {
           const name = s.name.toLowerCase();
           if (!name.includes(wanted) && !wanted.includes(name)) continue;
-          if (input.scope && s.scope !== input.scope) continue;
           const repair = repairFor(s);
           if (repair) return repair;
         }
@@ -420,12 +378,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
       case 'add': {
         const entry = input.from_catalog ? catalogEntry(input) : undefined;
         const name = input.name ?? entry?.server ?? needName(input);
-        const scope: McpScope = input.scope ?? 'global';
-
-        // Without an explicit scope, a server of that name anywhere is the one the user means.
-        const existing = input.scope
-          ? service.server({scope, name}, project)
-          : service.view(project).servers.find(s => s.name === name);
+        const existing = service.server(name);
 
         // Setting up a server that's already there but not working is a repair: ask the user, and wait for them.
         if (existing) {
@@ -435,13 +388,13 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
         if (existing) {
           throw new Error(
-            `There's already an MCP server named "${name}" there; use update to change it.`,
+            `There's already an MCP server named "${name}"; use update to change it.`,
           );
         }
 
         if (entry)
           return proposal(
-            {type: 'mcp.save', scope, ...target, name, config: entry.config},
+            {type: 'mcp.save', name, config: entry.config},
             entry.config,
             entry,
           );
@@ -453,10 +406,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
             : {url: input.url, headers: input.headers},
         );
 
-        return proposal(
-          {type: 'mcp.save', scope, ...target, name, config},
-          config,
-        );
+        return proposal({type: 'mcp.save', name, config}, config);
       }
 
       case 'update': {
@@ -489,21 +439,13 @@ export function mcpAppTool(opts: McpAppToolOptions) {
           ),
         });
 
-        return proposal(
-          {type: 'mcp.save', scope: s.scope, ...target, name: s.name, config},
-          config,
-        );
+        return proposal({type: 'mcp.save', name: s.name, config}, config);
       }
 
       case 'remove': {
         const s = find(input);
 
-        return proposal({
-          type: 'mcp.remove',
-          scope: s.scope,
-          ...target,
-          name: s.name,
-        });
+        return proposal({type: 'mcp.remove', name: s.name});
       }
 
       case 'enable':
@@ -514,8 +456,6 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
         return proposal({
           type: 'mcp.setDisabled',
-          scope: s.scope,
-          ...target,
           name: s.name,
           disabled: input.action === 'disable',
         });
@@ -529,12 +469,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
           );
         if (alreadyDone(input, s)) return null;
 
-        return proposal({
-          type: 'mcp.signIn',
-          scope: s.scope,
-          ...target,
-          name: s.name,
-        });
+        return proposal({type: 'mcp.signIn', name: s.name});
       }
     }
   }
@@ -564,9 +499,9 @@ export function mcpAppTool(opts: McpAppToolOptions) {
     },
     async run(input, approved) {
       if (approved) return apply(approved);
-      const view = service.view(project);
+      const view = service.view();
       if (input.action === 'list')
-        return ok(formatList(view, project !== null), 'Checked MCP servers');
+        return ok(formatList(view), 'Checked MCP servers');
 
       if (input.action === 'search_catalog') {
         const query = input.query?.trim() ?? '';
@@ -608,15 +543,6 @@ function describeConfig(c: McpServerConfig): string {
   return c.url ?? [c.command, ...(c.args ?? [])].join(' ');
 }
 
-function scopeLabel(s: McpServerStatus): string {
-  if (s.scope === 'project')
-    return s.overridesGlobal
-      ? 'this project, replacing the global one'
-      : 'this project';
-
-  return s.disabledInProject ? 'all projects, off in this one' : 'all projects';
-}
-
 /** What a server is doing, for the model to relay. */
 function outcome(s: McpServerStatus): string {
   const tools = s.tools.map(t => t.name).join(', ');
@@ -632,8 +558,6 @@ function outcome(s: McpServerStatus): string {
       return 'The user is signing in in their browser; it connects once they finish.';
     case 'error':
       return `It couldn't start: ${s.error ?? 'unknown error'}`;
-    case 'untrusted':
-      return "It won't start until the user trusts this project's MCP config on the project page.";
     case 'disabled':
       return "It's turned off.";
     default:
@@ -642,10 +566,7 @@ function outcome(s: McpServerStatus): string {
 }
 
 function formatStatus(s: McpServerStatus): string {
-  const lines = [
-    `${s.name} (${scopeLabel(s)}): ${s.state}`,
-    `  ${describeConfig(s.config)}`,
-  ];
+  const lines = [`${s.name}: ${s.state}`, `  ${describeConfig(s.config)}`];
 
   if (s.state !== 'connected') lines.push(`  ${outcome(s)}`);
   for (const t of s.tools)
@@ -679,7 +600,7 @@ function formatCatalog(
     return [
       `- ${e.id}: ${e.name} — ${e.description || 'no description'}`,
       `  ${trust}; ${setup}; ${describeConfig(e.config)}${e.homepage ? `; docs: ${e.homepage}` : ''}`,
-      ...(added ? [`  Already added as ${added.name} (${added.scope}).`] : []),
+      ...(added ? [`  Already added as ${added.name}.`] : []),
     ].join('\n');
   });
 
@@ -726,7 +647,7 @@ function identical(a: McpServerConfig, b: McpServerConfig): boolean {
   return JSON.stringify(canon(a)) === JSON.stringify(canon(b));
 }
 
-function formatList(view: McpView, inProject: boolean): string {
+function formatList(view: McpView): string {
   const lines = view.servers.map(s => {
     const detail =
       s.state === 'connected' ? `connected, ${s.tools.length} tools` : s.state;
@@ -736,27 +657,18 @@ function formatList(view: McpView, inProject: boolean): string {
         ? ` (${s.error.split('\n')[0]})`
         : '';
 
-    return `- ${s.name} (${scopeLabel(s)}): ${detail}${error} · ${describeConfig(s.config)}`;
+    return `- ${s.name}: ${detail}${error} · ${describeConfig(s.config)}`;
   });
 
   if (lines.length > 0)
     lines.push(
       'To set up or fix one of these, call status (or sign_in) with its name: the user gets a card, and you get the outcome once it works or they cancel.',
     );
-  if (lines.length === 0)
-    lines.push(
-      inProject
-        ? "No MCP servers in this project or Rokura's settings."
-        : 'No MCP servers.',
-    );
+  if (lines.length === 0) lines.push('No MCP servers.');
   if (view.secrets.length > 0)
     lines.push(`Saved secrets: ${view.secrets.join(', ')}`);
   if (!view.canSaveSecrets)
     lines.push('Secrets come from environment variables on this host.');
-  if (view.untrustedFiles.length > 0)
-    lines.push(
-      `Waiting for the user to trust: ${view.untrustedFiles.join(', ')}`,
-    );
   for (const p of view.problems) lines.push(`Problem in ${p.file}: ${p.error}`);
 
   return lines.join('\n');

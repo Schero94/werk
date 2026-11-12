@@ -1,14 +1,14 @@
 import {
   type AppProposal,
   describeProposal,
+  isMcpServerRequest,
   type McpRequest,
-  type McpScope,
   type McpServerConfig,
   type McpView,
   mcpSecretRefs,
 } from '@rokura/protocol';
 import {CircleAlertIcon} from 'lucide-react';
-import {useEffect, useId, useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 import {CheckIcon, PencilIcon, SpinnerIcon, XIcon} from '@/components/icons';
 import {
@@ -37,60 +37,6 @@ type SaveRequest = Extract<McpRequest, {type: 'mcp.save'}>;
 const commandLine = (c: McpServerConfig) =>
   c.url ?? [c.command, ...(c.args ?? [])].join(' ');
 
-/** Project or everywhere. Same height and corner as the buttons it sits beside. */
-function ScopeSwitch({
-  value,
-  onValueChange,
-  disabled,
-}: {
-  value: McpScope;
-  onValueChange: (scope: McpScope) => void;
-  disabled?: boolean;
-}) {
-  const name = useId();
-  const options: {value: McpScope; label: string}[] = [
-    {value: 'project', label: 'This project'},
-    {value: 'global', label: 'All projects'},
-  ];
-
-  return (
-    <div
-      className={cn(
-        'inline-flex h-7 items-center rounded-(--radius-control) bg-surface-card p-0.5',
-        disabled && 'opacity-50',
-      )}
-    >
-      {options.map(option => {
-        const selected = value === option.value;
-
-        return (
-          <label
-            key={option.value}
-            className={cn(
-              'inline-flex h-6 cursor-pointer items-center rounded-(--radius-xs) px-2.5 text-[0.8rem] font-medium transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50',
-              selected
-                ? 'bg-surface text-ink'
-                : 'text-muted-ink hover:text-ink',
-              disabled && 'pointer-events-none',
-            )}
-          >
-            <input
-              type="radio"
-              name={name}
-              value={option.value}
-              checked={selected}
-              disabled={disabled}
-              onChange={() => onValueChange(option.value)}
-              className="sr-only"
-            />
-            {option.label}
-          </label>
-        );
-      })}
-    </div>
-  );
-}
-
 /**
  * A change to MCP servers the agent proposed. While it waits, the user can adjust it and enter the secrets it
  * needs; once applied it shows the server live, the way settings do.
@@ -103,8 +49,7 @@ export function McpProposalCard({
   onAnswer,
 }: ProposalCardProps<McpProposal>) {
   const {request} = proposal;
-  const projectId = 'projectId' in request ? (request.projectId ?? null) : null;
-  const {view, run, send} = useMcpView(projectId);
+  const {view, run, send} = useMcpView();
   if (!view) return null;
 
   if (status === 'rejected') {
@@ -124,9 +69,7 @@ export function McpProposalCard({
     );
 
   if (status === 'approved')
-    return (
-      <Applied request={request} view={view} projectId={projectId} run={run} />
-    );
+    return <Applied request={request} view={view} run={run} />;
 
   if (request.type === 'mcp.signIn')
     return (
@@ -156,30 +99,24 @@ export function McpProposalCard({
 function Applied({
   request,
   view,
-  projectId,
   run,
 }: {
   request: McpRequest;
   view: McpView;
-  projectId: string | null;
   run: (req: McpRequest) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(false);
-  if (!('scope' in request)) return null;
-  const where =
-    request.scope === 'global' ? 'for all projects' : 'from this project';
+  if (!isMcpServerRequest(request)) return null;
 
   if (request.type === 'mcp.remove') {
     return (
       <ProposalNote icon={<CheckIcon size={12} />}>
-        Removed {request.name} {where}
+        Removed {request.name}
       </ProposalNote>
     );
   }
 
-  const server = view.servers.find(
-    s => s.scope === request.scope && s.name === request.name,
-  );
+  const server = view.servers.find(s => s.name === request.name);
 
   if (!server) {
     return (
@@ -189,41 +126,29 @@ function Applied({
     );
   }
 
-  const target = projectId ? {projectId} : {};
-
   return (
     <SettingsCard>
       <ServerRow
         server={server}
         canSaveSecrets={view.canSaveSecrets}
         readOnly
-        actions={serverRowActions(server, projectId, run, () =>
-          setEditing(true),
-        )}
+        actions={serverRowActions(server, run, () => setEditing(true))}
       />
       {editing && (
         <ServerDialog
           server={server}
-          where={
-            server.scope === 'global' ? 'in every project' : 'in this project'
-          }
+          where="in every project"
           onClose={() => setEditing(false)}
           onSave={async ([entry]) => {
             if (!entry) return;
-            const ref = {scope: server.scope, ...target};
             await host.mcp({
               type: 'mcp.save',
-              ...ref,
               name: entry.name,
               config: entry.config,
             });
 
             if (entry.name !== server.name)
-              await host.mcp({
-                type: 'mcp.remove',
-                ...ref,
-                name: server.name,
-              });
+              await host.mcp({type: 'mcp.remove', name: server.name});
           }}
         />
       )}
@@ -263,9 +188,7 @@ function PendingSave({
   const catalogIcon = useMcpCatalog({id: info?.id}, Boolean(info))?.entries[0]
     ?.icon;
 
-  const current = view.servers.find(
-    s => s.scope === request.scope && s.name === request.name,
-  );
+  const current = view.servers.find(s => s.name === request.name);
 
   const existing = Boolean(current);
   // A server added by hand has neither, so the host looks up the logo of the site behind its url.
@@ -310,12 +233,7 @@ function PendingSave({
     return (
       <PendingSignIn
         proposal={{...proposal, request: s}}
-        request={{
-          type: 'mcp.signIn',
-          scope: s.scope,
-          ...(s.projectId ? {projectId: s.projectId} : {}),
-          name: s.name,
-        }}
+        request={{type: 'mcp.signIn', name: s.name}}
         view={view}
         run={run}
         title={`${saved.existed ? 'Update' : 'Add'} ${info?.name ?? s.name}`}
@@ -410,17 +328,7 @@ function PendingSave({
         )}
       </ProposalBody>
 
-      <ProposalActions
-        leading={
-          request.projectId && !existing ? (
-            <ScopeSwitch
-              value={draft.scope}
-              disabled={busy}
-              onValueChange={scope => setDraft({...draft, scope})}
-            />
-          ) : null
-        }
-      >
+      <ProposalActions>
         <Button
           size="sm"
           variant="outline"
@@ -442,9 +350,7 @@ function PendingSave({
       {editing && (
         <ServerDialog
           server={{name: draft.name, config: draft.config}}
-          where={
-            draft.scope === 'global' ? 'in every project' : 'in this project'
-          }
+          where="in every project"
           onClose={() => setEditing(false)}
           onSave={async ([entry]: ServerEntry[]) => {
             if (entry)
@@ -488,21 +394,13 @@ function PendingSignIn({
   const [editing, setEditing] = useState(false);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
-  const server = view.servers.find(
-    s => s.scope === request.scope && s.name === request.name,
-  );
+  const server = view.servers.find(s => s.name === request.name);
 
   const connected = server?.state === 'connected';
-  const ref = {
-    scope: request.scope,
-    ...(request.projectId ? {projectId: request.projectId} : {}),
-    name: request.name,
-  };
+  const ref = {name: request.name};
 
-  // Connected, or nothing left to wait for here (turned off, or a project the user hasn't trusted yet): the agent
-  // hears how it ended up.
-  const done =
-    connected || server?.state === 'disabled' || server?.state === 'untrusted';
+  // Connected, or nothing left to wait for here (turned off): the agent hears how it ended up.
+  const done = connected || server?.state === 'disabled';
 
   const settled = useRef(false);
   useEffect(() => {
@@ -772,9 +670,7 @@ function PendingSignIn({
       {editing && server && (
         <ServerDialog
           server={{name: server.name, config: server.config}}
-          where={
-            server.scope === 'global' ? 'in every project' : 'in this project'
-          }
+          where="in every project"
           onClose={() => setEditing(false)}
           // The agent is waiting on this server, so it keeps its name; only how it connects changes.
           onSave={async ([entry]: ServerEntry[]) => {
@@ -800,12 +696,9 @@ function PendingChange({
 }) {
   const [busy, setBusy] = useState(false);
   const {request} = proposal;
-  const server =
-    'scope' in request
-      ? view.servers.find(
-          s => s.scope === request.scope && s.name === request.name,
-        )
-      : undefined;
+  const server = isMcpServerRequest(request)
+    ? view.servers.find(s => s.name === request.name)
+    : undefined;
 
   // The server got there on its own while the card waited, e.g. the user signed in from settings: nothing left to
   // ask, so it settles itself. Applying it is a no-op the agent hears about.
@@ -823,7 +716,7 @@ function PendingChange({
     });
   }, [moot, onAnswer]);
 
-  if (!('scope' in request)) return null;
+  if (!isMcpServerRequest(request)) return null;
 
   const action =
     request.type === 'mcp.remove'

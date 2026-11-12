@@ -1,9 +1,4 @@
-import type {
-  McpRequest,
-  McpScope,
-  McpServerStatus,
-  McpView,
-} from '@rokura/protocol';
+import type {McpRequest, McpServerStatus, McpView} from '@rokura/protocol';
 import {CircleAlertIcon} from 'lucide-react';
 import {useState} from 'react';
 
@@ -25,91 +20,49 @@ import {ServerDialog, type ServerEntry} from './server-dialog';
 import {ServerRow, serverRowActions} from './server-row';
 import {useMcpView} from './use-mcp-view';
 
-/** MCP servers for a project, or the global ones and secrets when `projectId` is null. */
-export function McpPanel({projectId}: {projectId: string | null}) {
-  const {view, error, send, run} = useMcpView(projectId);
-  const [dialog, setDialog] = useState<{
-    scope: McpScope;
-    server?: McpServerStatus;
-  } | null>(null);
-
-  const target = projectId ? {projectId} : {};
+/** The MCP servers every project uses, and the secrets their configs refer to. */
+export function McpPanel() {
+  const {view, error, send, run} = useMcpView();
+  const [dialog, setDialog] = useState<{server?: McpServerStatus} | null>(null);
 
   if (!view) return null;
 
-  const save = async (
-    scope: McpScope,
-    entries: ServerEntry[],
-    previous?: string,
-  ) => {
+  const save = async (entries: ServerEntry[], previous?: string) => {
     for (const {name, config} of entries)
-      await send({type: 'mcp.save', scope, ...target, name, config});
+      await send({type: 'mcp.save', name, config});
 
     if (previous && !entries.some(e => e.name === previous)) {
-      await send({type: 'mcp.remove', scope, ...target, name: previous});
+      await send({type: 'mcp.remove', name: previous});
     }
   };
 
   const rowActions = (s: McpServerStatus) =>
-    serverRowActions(s, projectId, run, server =>
-      setDialog({scope: server.scope, server}),
-    );
+    serverRowActions(s, run, server => setDialog({server}));
 
-  const projectServers = view.servers.filter(s => s.scope === 'project');
-  const globalServers = view.servers.filter(s => s.scope === 'global');
-  const mine = projectId ? projectServers : globalServers;
-  const addHere = () => setDialog({scope: projectId ? 'project' : 'global'});
+  const servers = view.servers;
 
   return (
     <>
-      {projectId && view.untrustedFiles.length > 0 && (
-        <SettingsGroup>
-          <SettingsCard className="border-warning-ink/30 bg-warning-soft/40">
-            <SettingsRow
-              icon={
-                <CircleAlertIcon size={16} className="mr-1 text-warning-ink" />
-              }
-              title="Start this project's servers?"
-              description="They run on this computer. Check them below first."
-            >
-              <Button
-                size="sm"
-                onClick={() => void run({type: 'mcp.trust', projectId})}
-              >
-                Trust and start
-              </Button>
-            </SettingsRow>
-          </SettingsCard>
-        </SettingsGroup>
-      )}
-
       <SettingsGroup>
         <SettingsGroupHead className="items-end">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <SettingsGroupTitle>
-              {projectId ? 'This project' : 'Servers'}{' '}
-              <SettingsCount>{mine.length}</SettingsCount>
+              Servers <SettingsCount>{servers.length}</SettingsCount>
             </SettingsGroupTitle>
-            <SettingsGroupHint
-              title={
-                (projectId ? view.projectFile : view.globalFile) ?? undefined
-              }
-            >
-              {projectId
-                ? 'Only threads in this project can use these.'
-                : 'Every project can use these.'}
+            <SettingsGroupHint title={view.globalFile}>
+              Every project can use these.
             </SettingsGroupHint>
           </div>
-          <Button size="sm" variant="outline" onClick={addHere}>
+          <Button size="sm" variant="outline" onClick={() => setDialog({})}>
             <PlusIcon size={13} />
             Add server
           </Button>
         </SettingsGroupHead>
         <SettingsCard>
-          {mine.length === 0 ? (
+          {servers.length === 0 ? (
             <p className="py-5 type-small text-muted-ink">No servers yet.</p>
           ) : (
-            mine.map(s => (
+            servers.map(s => (
               <ServerRow
                 key={s.name}
                 server={s}
@@ -121,33 +74,7 @@ export function McpPanel({projectId}: {projectId: string | null}) {
         </SettingsCard>
       </SettingsGroup>
 
-      {projectId && globalServers.length > 0 && (
-        <SettingsGroup>
-          <SettingsGroupHead>
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <SettingsGroupTitle>
-                From settings{' '}
-                <SettingsCount>{globalServers.length}</SettingsCount>
-              </SettingsGroupTitle>
-              <SettingsGroupHint>
-                Shared with every project. Turn one off to skip it here.
-              </SettingsGroupHint>
-            </div>
-          </SettingsGroupHead>
-          <SettingsCard>
-            {globalServers.map(s => (
-              <ServerRow
-                key={s.name}
-                server={s}
-                actions={rowActions(s)}
-                canSaveSecrets={view.canSaveSecrets}
-              />
-            ))}
-          </SettingsCard>
-        </SettingsGroup>
-      )}
-
-      {!projectId && <Secrets view={view} run={run} />}
+      <Secrets view={view} run={run} />
 
       {[
         ...view.problems.map(p => `${p.file}: ${p.error}`),
@@ -164,15 +91,11 @@ export function McpPanel({projectId}: {projectId: string | null}) {
       {dialog && (
         <ServerDialog
           server={dialog.server}
-          where={
-            dialog.scope === 'global' ? 'in every project' : 'in this project'
-          }
+          where="in every project"
           onClose={() => setDialog(null)}
-          onSave={entries => save(dialog.scope, entries, dialog.server?.name)}
+          onSave={entries => save(entries, dialog.server?.name)}
           secrets={{saved: view.secrets, canSave: view.canSaveSecrets}}
-          taken={view.servers
-            .filter(s => s.scope === dialog.scope)
-            .map(s => s.name)}
+          taken={servers.map(s => s.name)}
         />
       )}
     </>

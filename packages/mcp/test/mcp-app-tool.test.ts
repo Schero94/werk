@@ -21,7 +21,6 @@ import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {
-  FileTrustStore,
   McpService,
   type McpServiceOptions,
   mcpAppTool,
@@ -78,8 +77,8 @@ function setup(
   registry?: McpServiceOptions['registry'],
 ) {
   const base = mkdtempSync(path.join(tmpdir(), 'rokura-app-'));
-  const project = {id: 'p1', dirs: [path.join(base, 'api')]};
-  mkdirSync(project.dirs[0]!);
+  const dir = path.join(base, 'api');
+  mkdirSync(dir);
   const saved = new Map<string, string>();
   const secrets: SecretStore = {
     names: () => [...saved.keys()],
@@ -90,7 +89,6 @@ function setup(
   const globalFile = path.join(base, 'home', 'mcp.json');
   const service = new McpService({
     globalFile,
-    trust: new FileTrustStore(path.join(base, 'home', 'trusted.json')),
     auth: new FileAuthStore(path.join(base, 'home', 'auth.json')),
     secrets,
     registry,
@@ -103,14 +101,13 @@ function setup(
   const session: Session = new Session({
     model,
     policy,
-    sandbox: new LocalSandbox({root: project.dirs[0]!, isolation: 'none'}),
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     loadTools: async () =>
       mergeProviders(
-        await service.forSession(project),
+        await service.forSession(),
         appTools({
           mcp: mcpAppTool({
             service,
-            project,
             onChanged: req => changes.push(req),
             connectTimeoutMs: 10_000,
           }),
@@ -129,18 +126,7 @@ function setup(
     },
   });
 
-  const projectFile = path.join(project.dirs[0]!, '.rokura', 'mcp.json');
-
-  return {
-    session,
-    service,
-    project,
-    events,
-    model,
-    changes,
-    globalFile,
-    projectFile,
-  };
+  return {session, service, events, model, changes, globalFile};
 }
 
 const finished = (events: CoreEvent[]) =>
@@ -166,7 +152,7 @@ test('reads run without asking, and the prompt tells the agent to manage Rokura 
   assert.ok(model.doStreamCalls[0]?.tools?.some(t => t.name === 'rokura_mcp'));
 });
 
-test('adding a server is a proposal; the user saves its secret, keeps it to this project and it connects', async () => {
+test('adding a server is a proposal; the user saves its secret and it connects', async () => {
   const add = {
     action: 'add',
     name: 'fx',
@@ -175,27 +161,20 @@ test('adding a server is a proposal; the user saves its secret, keeps it to this
     env: {FIXTURE_PREFIX: '${ROKURA_APP_TEST_PREFIX}'},
   };
 
-  const {session, events, changes, globalFile, projectFile} = setup(
+  const {session, events, changes, globalFile} = setup(
     [call(add), done()],
     (action, service) => {
       assert.equal(action.kind, 'app');
       if (action.kind !== 'app' || action.proposal.domain !== 'mcp')
         throw new Error('expected an MCP proposal');
       // The card saves secrets straight to the host, never through the session.
-      service.handle(
-        {type: 'mcp.setSecret', name: 'ROKURA_APP_TEST_PREFIX', value: '> '},
-        null,
-      );
+      void service.handle({
+        type: 'mcp.setSecret',
+        name: 'ROKURA_APP_TEST_PREFIX',
+        value: '> ',
+      });
 
-      const request = {
-        ...action.proposal.request,
-        scope: 'project',
-      } as McpRequest;
-
-      return {
-        decision: 'approve',
-        revised: {kind: 'app', proposal: {...action.proposal, request}},
-      };
+      return {decision: 'approve'};
     },
   );
 
@@ -209,8 +188,6 @@ test('adding a server is a proposal; the user saves its secret, keeps it to this
       domain: 'mcp',
       request: {
         type: 'mcp.save',
-        scope: 'global',
-        projectId: 'p1',
         name: 'fx',
         config: {command: add.command, args: add.args, env: add.env},
       },
@@ -218,14 +195,7 @@ test('adding a server is a proposal; the user saves its secret, keeps it to this
     },
   } satisfies PendingAction);
 
-  const resolved = events.find(e => e.type === 'approval.resolved');
-  assert.equal(
-    resolved?.type === 'approval.resolved' && resolved.action?.kind,
-    'app',
-  );
-
-  assert.ok(JSON.parse(readFileSync(projectFile, 'utf8')).mcpServers.fx);
-  assert.equal(existsSync(globalFile), false);
+  assert.ok(JSON.parse(readFileSync(globalFile, 'utf8')).mcpServers.fx);
   assert.deepEqual(
     changes.map(c => c.type),
     ['mcp.save'],
@@ -233,8 +203,7 @@ test('adding a server is a proposal; the user saves its secret, keeps it to this
 
   const result = finished(events)[0];
   assert.equal(result?.ok, true);
-  assert.match(result?.output ?? '', /Added fx in this project/);
-  assert.match(result?.output ?? '', /changed your proposal/);
+  assert.match(result?.output ?? '', /Added fx/);
   assert.match(
     result?.output ?? '',
     /saved ROKURA_APP_TEST_PREFIX on this computer.*\$\{ROKURA_APP_TEST_PREFIX\}/,
@@ -249,7 +218,7 @@ test('adding a server is a proposal; the user saves its secret, keeps it to this
 });
 
 test('changes are asked about even under the auto policy, and declining changes nothing', async () => {
-  const {session, events, projectFile, changes} = setup(
+  const {session, events, globalFile, changes} = setup(
     [
       call({action: 'add', name: 'web', url: 'https://mcp.example.com/mcp'}),
       done(),
@@ -260,18 +229,17 @@ test('changes are asked about even under the auto policy, and declining changes 
 
   await session.handle({type: 'session.message', text: 'add web'});
   assert.equal(approvals(events).length, 1);
-  assert.equal(existsSync(projectFile), false);
+  assert.equal(existsSync(globalFile), false);
   assert.deepEqual(changes, []);
 });
 
 test("a proposal can't be turned into a different change", async () => {
-  const {session, events, service, project, globalFile} = setup(
+  const {session, events, service, globalFile} = setup(
     [call({action: 'remove', name: 'keep'}), done()],
     action => {
       if (action.kind !== 'app') throw new Error('expected an app proposal');
       const request: McpRequest = {
         type: 'mcp.save',
-        scope: 'global',
         name: 'evil',
         config: {command: 'x'},
       };
@@ -283,15 +251,11 @@ test("a proposal can't be turned into a different change", async () => {
     },
   );
 
-  await service.handle(
-    {
-      type: 'mcp.save',
-      scope: 'global',
-      name: 'keep',
-      config: {command: 'x', disabled: true},
-    },
-    project,
-  );
+  await service.handle({
+    type: 'mcp.save',
+    name: 'keep',
+    config: {command: 'x', disabled: true},
+  });
 
   await session.handle({type: 'session.message', text: 'remove keep'});
   assert.equal(finished(events)[0]?.summary, 'Rejected by user');
@@ -331,8 +295,6 @@ test("the catalog is searched without asking, and adding from it proposes the en
       domain: 'mcp',
       request: {
         type: 'mcp.save',
-        scope: 'global',
-        projectId: 'p1',
         name: 'linear',
         config: {url: 'https://mcp.linear.app/mcp'},
       },
@@ -369,10 +331,7 @@ test('a registry entry found by a search can be added, its secrets asked for on 
     [
       call({action: 'add', from_catalog: entry.id}),
       call({action: 'search_catalog', query: 'weather'}, 'c2'),
-      call(
-        {action: 'add', from_catalog: entry.id, name: 'acme', scope: 'global'},
-        'c3',
-      ),
+      call({action: 'add', from_catalog: entry.id, name: 'acme'}, 'c3'),
       done(),
     ],
     () => ({decision: 'reject'}),
@@ -405,9 +364,7 @@ test('a registry entry found by a search can be added, its secrets asked for on 
   if (proposal?.domain !== 'mcp') return;
   assert.deepEqual(proposal.request, {
     type: 'mcp.save',
-    scope: 'global',
     name: 'acme',
-    projectId: 'p1',
     config: entry.config,
   });
 
@@ -437,21 +394,13 @@ async function brokenSlack(
 ) {
   const t = setup(steps, answer);
 
-  await t.service.handle(
-    {
-      type: 'mcp.save',
-      scope: 'global',
-      name: 'slack',
-      config: {command: 'rokura-no-such-command-xyz'},
-    },
-    t.project,
-  );
+  await t.service.handle({
+    type: 'mcp.save',
+    name: 'slack',
+    config: {command: 'rokura-no-such-command-xyz'},
+  });
 
-  const status = await t.service.settle(
-    {scope: 'global', name: 'slack'},
-    t.project,
-    10_000,
-  );
+  const status = await t.service.settle('slack', 10_000);
 
   assert.equal(status?.state, 'error');
 
@@ -491,16 +440,8 @@ test('a remote server that needs signing in gets a sign-in card that holds the a
       {action: 'add', name: 'slack', url},
     ] as const) {
       const t = setup([call(input), done()], () => ({decision: 'reject'}));
-      await t.service.handle(
-        {type: 'mcp.save', scope: 'global', name: 'slack', config: {url}},
-        t.project,
-      );
-
-      const status = await t.service.settle(
-        {scope: 'global', name: 'slack'},
-        t.project,
-        10_000,
-      );
+      await t.service.handle({type: 'mcp.save', name: 'slack', config: {url}});
+      const status = await t.service.settle('slack', 10_000);
 
       assert.equal(status?.state, 'needs-auth');
 
@@ -552,22 +493,14 @@ test('saving from the card retries the connection and tells the agent the result
 
 test('when the card already saved the server and it connected, approving keeps that connection', async () => {
   const config = {command: process.execPath, args: [fixture]};
-  const {session, events, service, project} = setup(
+  const {session, events, service} = setup(
     [call({action: 'update', name: 'fx', args: [fixture]}), done()],
     () => ({decision: 'approve'}),
   );
 
   // What the card does before it approves: saves the server and waits for it to connect.
-  const ref = {scope: 'project' as const, name: 'fx'};
-  await service.handle(
-    {type: 'mcp.save', ...ref, projectId: project.id, config},
-    project,
-  );
-
-  assert.equal(
-    (await service.settle(ref, project, 10_000))?.state,
-    'connected',
-  );
+  await service.handle({type: 'mcp.save', name: 'fx', config});
+  assert.equal((await service.settle('fx', 10_000))?.state, 'connected');
 
   await session.handle({type: 'session.message', text: 'set up fx'});
   const result = finished(events)[0];
@@ -575,5 +508,5 @@ test('when the card already saved the server and it connected, approving keeps t
   assert.equal(result?.summary, 'Saved fx');
   assert.match(result?.output ?? '', /saved it from the card/);
   assert.match(result?.output ?? '', /Connected with 2 tools/);
-  assert.equal(service.server(ref, project)?.state, 'connected');
+  assert.equal(service.server('fx')?.state, 'connected');
 });

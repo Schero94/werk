@@ -115,8 +115,6 @@ test("app proposals carry a domain's own request, and approvals may carry the us
       domain: 'mcp',
       request: {
         type: 'mcp.save',
-        scope: 'project',
-        projectId: 'p1',
         name: 'langsmith',
         config: {command: 'uvx'},
       },
@@ -135,7 +133,7 @@ test("app proposals carry a domain's own request, and approvals may carry the us
 
   const bad = {
     ...action,
-    proposal: {...action.proposal, request: {type: 'mcp.save', scope: 'x'}},
+    proposal: {...action.proposal, request: {type: 'mcp.save', name: 'x'}},
   };
 
   assert.equal(PendingAction.safeParse(bad).success, false);
@@ -282,7 +280,6 @@ test('catalog entries describe exactly the secrets their config needs, and propo
     domain: 'mcp',
     request: {
       type: 'mcp.save',
-      scope: 'global',
       name: 'github',
       config: entry.config,
     },

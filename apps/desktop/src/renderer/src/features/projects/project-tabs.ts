@@ -1,4 +1,4 @@
-import {MessagesSquareIcon, PlugIcon} from 'lucide-react';
+import {MessagesSquareIcon} from 'lucide-react';
 
 import {SettingsIcon} from '@/components/icons';
 
@@ -14,13 +14,6 @@ export const PROJECT_TABS = [
     label: 'General',
     icon: SettingsIcon,
     blurb: "The project's name, and the folders n8n Loop can read and change.",
-  },
-  {
-    id: 'mcp',
-    label: 'MCP servers',
-    icon: PlugIcon,
-    blurb:
-      "Servers for this project's threads. Ones from n8n Loop's settings can be turned off here.",
   },
 ] as const;
 

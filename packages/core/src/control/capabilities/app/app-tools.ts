@@ -38,7 +38,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   ];
 
   const body = [
-    `You run inside Rokura. To check or change its setup, use ${where.join(' and ')}: changes are shown to the user as a card they approve. Don't edit Rokura's config files (such as .rokura/mcp.json or ~/.rokura/mcp.json) by hand, and never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.`,
+    `You run inside Rokura. To check or change its setup, use ${where.join(' and ')}: changes are shown to the user as a card they approve. Don't edit Rokura's config files (such as ~/.rokura/mcp.json) by hand, and never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.`,
     ...(opts.mcp
       ? [
           `When the user asks to connect a service, search ${APP_TOOLS.mcp}'s catalog first and add the entry from it; only research a server's config yourself when the catalog doesn't have it.`,

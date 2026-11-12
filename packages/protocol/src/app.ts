@@ -1,7 +1,7 @@
 import {z} from 'zod';
 
 import {MemoryChange, MemoryOrigin, MemoryScope} from './long-term-memory.ts';
-import {McpCatalogInfo, McpRequest} from './mcp.ts';
+import {isMcpServerRequest, McpCatalogInfo, McpRequest} from './mcp.ts';
 import {describeRule} from './permissions.ts';
 import {APPROVAL_POLICIES, carriesApiKey, SettingsRequest} from './settings.ts';
 
@@ -80,16 +80,15 @@ function describeMemory(p: Extract<AppProposal, {domain: 'memory'}>): string {
 }
 
 function describeMcp(r: McpRequest): string {
-  if (!('scope' in r)) return r.type;
-  const where = r.scope === 'global' ? 'for all projects' : 'in this project';
+  if (!isMcpServerRequest(r)) return r.type;
 
   switch (r.type) {
     case 'mcp.save':
-      return `Set up the MCP server ${r.name} ${where}`;
+      return `Set up the MCP server ${r.name}`;
     case 'mcp.remove':
-      return `Remove the MCP server ${r.name} ${where}`;
+      return `Remove the MCP server ${r.name}`;
     case 'mcp.setDisabled':
-      return `Turn ${r.disabled ? 'off' : 'on'} ${r.name} ${r.scope === 'global' && r.projectId ? 'in this project' : where}`;
+      return `Turn ${r.disabled ? 'off' : 'on'} ${r.name}`;
     case 'mcp.signIn':
       return `Sign in to ${r.name}`;
     default:

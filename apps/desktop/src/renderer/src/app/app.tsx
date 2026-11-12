@@ -314,7 +314,7 @@ export function App() {
   const draftKey = session?.threadId ?? `new:${session?.projectId ?? ''}`;
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
-  const mcpIcons = useMcpIcons(session?.projectId ?? undefined);
+  const mcpIcons = useMcpIcons();
   const {view: skillsView} = useSkills(session?.projectId ?? null);
   const usage = useUsage(workspace);
   const memory = useMemory();

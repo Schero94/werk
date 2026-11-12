@@ -13,14 +13,9 @@ import {LocalSandbox} from '@rokura/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
-import {expandConfig, mergeServers, readMcpFile} from '../src/config.ts';
+import {expandConfig, readMcpFile} from '../src/config.ts';
 import {iconLinks, siteOf} from '../src/icons.ts';
-import {
-  FileTrustStore,
-  type McpProject,
-  McpService,
-  type SecretStore,
-} from '../src/index.ts';
+import {McpService, type SecretStore} from '../src/index.ts';
 import {callTool} from '../src/manager.ts';
 import {FileAuthStore, OAuthCallbackServer} from '../src/oauth.ts';
 
@@ -41,71 +36,19 @@ function writeJson(file: string, data: unknown) {
 
 function setup(opts: {secrets?: SecretStore} = {}) {
   const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-'));
-  const project = {
-    id: 'p1',
-    dirs: [path.join(base, 'api'), path.join(base, 'web')],
-  };
-
-  for (const dir of project.dirs) mkdirSync(dir);
+  const dir = path.join(base, 'api');
+  mkdirSync(dir);
   const globalFile = path.join(base, 'home', 'mcp.json');
   const service = new McpService({
     globalFile,
-    trust: new FileTrustStore(path.join(base, 'home', 'trusted.json')),
     auth: new FileAuthStore(path.join(base, 'home', 'auth.json')),
     secrets: opts.secrets,
   });
 
   services.push(service);
-  const projectFile = (i = 0) =>
-    path.join(project.dirs[i]!, '.rokura', 'mcp.json');
 
-  return {base, project, globalFile, projectFile, service};
+  return {base, dir, globalFile, service};
 }
-
-/** The tools a project's sessions can reach, as `server/tool`. */
-async function toolNames(
-  service: McpService,
-  project: McpProject,
-): Promise<string[]> {
-  return (await service.connections(project)).flatMap(c =>
-    c.tools.map(t => `${c.server}/${t.name}`),
-  );
-}
-
-test('project entries replace global ones, a bare disabled flag turns a global one off, and the first folder wins', () => {
-  const {globalFile, projectFile} = setup();
-  writeJson(globalFile, {
-    mcpServers: {a: {command: 'a'}, b: {command: 'b'}, c: {url: 'https://c'}},
-  });
-
-  writeJson(projectFile(0), {
-    mcpServers: {
-      a: {command: 'project-a'},
-      b: {disabled: true},
-      d: {command: 'd0'},
-    },
-  });
-
-  writeJson(projectFile(1), {
-    mcpServers: {d: {command: 'd1'}, e: {disabled: true}},
-  });
-
-  const merged = mergeServers(readMcpFile(globalFile, 'global'), [
-    readMcpFile(projectFile(0), 'project'),
-    readMcpFile(projectFile(1), 'project'),
-  ]);
-
-  const byName = Object.fromEntries(merged.map(s => [s.name, s]));
-
-  assert.deepEqual(Object.keys(byName).sort(), ['a', 'b', 'c', 'd']);
-  assert.equal(byName.a?.scope, 'project');
-  assert.equal(byName.a?.config.command, 'project-a');
-  assert.equal(byName.a?.overridesGlobal, true);
-  assert.equal(byName.b?.scope, 'global');
-  assert.equal(byName.b?.disabledInProject, true);
-  assert.equal(byName.c?.disabled, false);
-  assert.equal(byName.d?.config.command, 'd0');
-});
 
 test('invalid entries are reported without hiding the valid ones', () => {
   const {globalFile} = setup();
@@ -117,7 +60,7 @@ test('invalid entries are reported without hiding the valid ones', () => {
     },
   });
 
-  const file = readMcpFile(globalFile, 'global');
+  const file = readMcpFile(globalFile);
   assert.deepEqual(Object.keys(file.servers), ['ok']);
   assert.match(file.error ?? '', /both.*not both/);
   assert.match(file.error ?? '', /bad name/);
@@ -139,103 +82,29 @@ test('${NAME} values come from the lookup, and missing ones are listed', () => {
   assert.deepEqual(missing, ['NOPE']);
 });
 
-test("global servers are available everywhere; a project's only once trusted", async () => {
-  const {project, globalFile, projectFile, service} = setup();
-  writeJson(globalFile, {mcpServers: {shared: server()}});
-  writeJson(projectFile(), {mcpServers: {local: server()}});
-
-  const before = await toolNames(service, project);
-  assert.ok(before.includes('shared/echo'));
-  assert.ok(!before.includes('local/echo'));
-  assert.deepEqual(service.view(project).untrustedFiles, [projectFile()]);
-  assert.equal(
-    service.view(project).servers.find(s => s.name === 'local')?.state,
-    'untrusted',
-  );
-
-  const elsewhere = await toolNames(service, {id: 'p2', dirs: []});
-  assert.ok(elsewhere.includes('shared/echo'));
-  assert.ok(!elsewhere.includes('local/echo'));
-
-  await service.handle({type: 'mcp.trust', projectId: project.id}, project);
-  const after = await toolNames(service, project);
-  assert.ok(after.includes('local/shout'));
-  const local = service.view(project).servers.find(s => s.name === 'local');
-  assert.equal(local?.state, 'connected');
-  assert.deepEqual(local?.tools.map(t => t.name).sort(), ['echo', 'shout']);
-
-  // Changing the file behind Rokura's back needs trusting again.
-  writeJson(projectFile(), {
-    mcpServers: {local: server({env: {FIXTURE_PREFIX: '!'}})},
+test('servers saved through the service connect, and turning one off writes the global file', async () => {
+  const {dir, globalFile, service} = setup();
+  // A project's own .rokura/mcp.json is ignored: servers are global only.
+  writeJson(path.join(dir, '.rokura', 'mcp.json'), {
+    mcpServers: {local: server()},
   });
 
-  assert.ok(!(await toolNames(service, project)).includes('local/echo'));
-});
+  await service.handle({type: 'mcp.save', name: 'mine', config: server()});
+  const toolNames = async () =>
+    (await service.connections()).flatMap(c =>
+      c.tools.map(t => `${c.server}/${t.name}`),
+    );
 
-test('editing through the service keeps trusted files trusted but never trusts an untrusted one', async () => {
-  const {project, projectFile, service} = setup();
+  assert.deepEqual((await toolNames()).sort(), ['mine/echo', 'mine/shout']);
+  assert.equal(service.view().servers[0]?.state, 'connected');
 
-  await service.handle(
-    {
-      type: 'mcp.save',
-      scope: 'project',
-      projectId: 'p1',
-      name: 'mine',
-      config: server(),
-    },
-    project,
+  await service.handle({type: 'mcp.setDisabled', name: 'mine', disabled: true});
+  assert.equal(service.view().servers[0]?.state, 'disabled');
+  assert.deepEqual(await toolNames(), []);
+  assert.equal(
+    JSON.parse(readFileSync(globalFile, 'utf8')).mcpServers.mine.disabled,
+    true,
   );
-
-  assert.deepEqual(service.view(project).untrustedFiles, []);
-  assert.ok((await toolNames(service, project)).includes('mine/echo'));
-
-  writeJson(projectFile(), {mcpServers: {sneaky: server()}});
-  await service.handle(
-    {
-      type: 'mcp.save',
-      scope: 'project',
-      projectId: 'p1',
-      name: 'mine',
-      config: server(),
-    },
-    project,
-  );
-
-  assert.deepEqual(service.view(project).untrustedFiles, [projectFile()]);
-});
-
-test('a project can turn a global server off and back on without touching the global file', async () => {
-  const {project, globalFile, projectFile, service} = setup();
-  writeJson(globalFile, {mcpServers: {shared: server()}});
-
-  await service.handle(
-    {type: 'mcp.setDisabled', scope: 'global', name: 'shared', disabled: true},
-    project,
-  );
-
-  assert.equal(service.view(project).servers[0]?.state, 'disabled');
-  assert.equal(service.view(project).servers[0]?.disabledInProject, true);
-  assert.ok(!(await toolNames(service, project)).includes('shared/echo'));
-  assert.ok(
-    (await toolNames(service, {id: 'p2', dirs: []})).includes('shared/echo'),
-  );
-
-  assert.deepEqual(
-    JSON.parse(readFileSync(globalFile, 'utf8')).mcpServers.shared.disabled,
-    undefined,
-  );
-
-  await service.handle(
-    {type: 'mcp.setDisabled', scope: 'global', name: 'shared', disabled: false},
-    project,
-  );
-
-  assert.deepEqual(
-    JSON.parse(readFileSync(projectFile(), 'utf8')).mcpServers,
-    {},
-  );
-
-  assert.ok((await toolNames(service, project)).includes('shared/echo'));
 });
 
 test('saved secrets fill ${NAME} values, and a missing one is an error rather than a launch', async () => {
@@ -246,24 +115,22 @@ test('saved secrets fill ${NAME} values, and a missing one is an error rather th
     set: (n, v) => (v === null ? saved.delete(n) : saved.set(n, v)),
   };
 
-  const {project, globalFile, service} = setup({secrets});
+  const {globalFile, service} = setup({secrets});
   writeJson(globalFile, {
     mcpServers: {s: server({env: {FIXTURE_PREFIX: '${ROKURA_TEST_PREFIX}'}})},
   });
 
-  assert.match(
-    service.view(project).servers[0]?.error ?? '',
-    /ROKURA_TEST_PREFIX/,
-  );
+  assert.match(service.view().servers[0]?.error ?? '', /ROKURA_TEST_PREFIX/);
 
-  assert.deepEqual(await service.connections(project), []);
+  assert.deepEqual(await service.connections(), []);
 
-  await service.handle(
-    {type: 'mcp.setSecret', name: 'ROKURA_TEST_PREFIX', value: '> '},
-    project,
-  );
+  await service.handle({
+    type: 'mcp.setSecret',
+    name: 'ROKURA_TEST_PREFIX',
+    value: '> ',
+  });
 
-  const [conn] = await service.connections(project);
+  const [conn] = await service.connections();
   const result = await callTool(
     conn!,
     'echo',
@@ -272,30 +139,30 @@ test('saved secrets fill ${NAME} values, and a missing one is an error rather th
   );
 
   assert.equal(result.output, '> hi');
-  assert.deepEqual(service.view(project).secrets, ['ROKURA_TEST_PREFIX']);
+  assert.deepEqual(service.view().secrets, ['ROKURA_TEST_PREFIX']);
 });
 
 test("a server that can't start reports why", async () => {
-  const {project, globalFile, service} = setup();
+  const {globalFile, service} = setup();
   writeJson(globalFile, {
     mcpServers: {broken: {command: 'rokura-no-such-command'}},
   });
 
-  assert.deepEqual(await service.connections(project), []);
-  const status = service.view(project).servers[0];
+  assert.deepEqual(await service.connections(), []);
+  const status = service.view().servers[0];
   assert.equal(status?.state, 'error');
   assert.ok(status?.error);
 });
 
 test('a command that exits instead of serving MCP says so', async () => {
-  const {project, globalFile, service} = setup();
+  const {globalFile, service} = setup();
   writeJson(globalFile, {
     mcpServers: {wizard: {command: process.execPath, args: ['-e', '']}},
   });
 
-  await service.connections(project);
+  await service.connections();
   assert.match(
-    service.view(project).servers[0]?.error ?? '',
+    service.view().servers[0]?.error ?? '',
     /exited without starting an MCP server/,
   );
 });
@@ -309,7 +176,7 @@ test('a server that answers 401 asks for a sign-in, unless a token header was se
   const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
 
   try {
-    const {project, globalFile, service} = setup();
+    const {globalFile, service} = setup();
     writeJson(globalFile, {
       mcpServers: {
         oauth: {url},
@@ -317,14 +184,14 @@ test('a server that answers 401 asks for a sign-in, unless a token header was se
       },
     });
 
-    await service.connections(project);
-    const [oauth, token] = service.view(project).servers;
+    await service.connections();
+    const [oauth, token] = service.view().servers;
     assert.equal(oauth?.state, 'needs-auth');
     assert.equal(oauth?.signedIn, false);
     assert.equal(token?.state, 'error');
     assert.match(token?.error ?? '', /check the Authorization header/);
     assert.match(
-      (await service.forSession(project)).sections?.[0]?.context ?? '',
+      (await service.forSession()).sections?.[0]?.context ?? '',
       /oauth: not connected until the user signs in/,
     );
   } finally {
@@ -397,7 +264,7 @@ const done = step([
 ]);
 
 test("a session reaches MCP tools through call_tool and asks before running ones that aren't read-only", async () => {
-  const {project, globalFile, service} = setup();
+  const {dir, globalFile, service} = setup();
   writeJson(globalFile, {mcpServers: {fx: server()}});
   const model = new MockLanguageModelV4({
     doStream: [
@@ -419,8 +286,8 @@ test("a session reaches MCP tools through call_tool and asks before running ones
   const events: CoreEvent[] = [];
   const session: Session = new Session({
     model,
-    sandbox: new LocalSandbox({root: project.dirs[0]!, isolation: 'none'}),
-    loadTools: () => service.forSession(project),
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    loadTools: () => service.forSession(),
     onEvent: e => {
       events.push(e);
 
@@ -477,11 +344,9 @@ test("a session reaches MCP tools through call_tool and asks before running ones
 });
 
 test("find_tools gives schemas and the server's instructions once, and suggests names for unknown tools", async () => {
-  const {project, globalFile, service} = setup();
+  const {globalFile, service} = setup();
   writeJson(globalFile, {mcpServers: {fx: server()}});
-  const tools = catalogTools(
-    (await service.forSession(project)).deferred ?? [],
-  );
+  const tools = catalogTools((await service.forSession()).deferred ?? []);
 
   const ctx = {
     sandbox: null as never,
@@ -521,21 +386,19 @@ test("find_tools gives schemas and the server's instructions once, and suggests 
 });
 
 test("a server without a description is summed up by its instructions' first sentence", async () => {
-  const {project, globalFile, service} = setup();
+  const {globalFile, service} = setup();
   writeJson(globalFile, {
     mcpServers: {fx: server({env: {FIXTURE_NO_DESCRIPTION: '1'}})},
   });
 
-  const [ns] = (await service.forSession(project)).deferred ?? [];
+  const [ns] = (await service.forSession()).deferred ?? [];
   assert.equal(ns?.summary, 'MCP server: Fixture instructions');
 });
 
 test("call_tool answers a wrong call with the tool's schema, so the model can fix it in one step", async () => {
-  const {project, globalFile, service} = setup();
+  const {globalFile, service} = setup();
   writeJson(globalFile, {mcpServers: {fx: server()}});
-  const tools = catalogTools(
-    (await service.forSession(project)).deferred ?? [],
-  );
+  const tools = catalogTools((await service.forSession()).deferred ?? []);
 
   const ctx = {
     sandbox: null as never,
@@ -565,14 +428,12 @@ test("call_tool answers a wrong call with the tool's schema, so the model can fi
 });
 
 test("the agent is told about servers that couldn't start, so it can explain instead of searching", async () => {
-  const {project, globalFile, projectFile, service} = setup();
+  const {globalFile, service} = setup();
   writeJson(globalFile, {
     mcpServers: {broken: {command: 'rokura-no-such-command'}},
   });
 
-  writeJson(projectFile(), {mcpServers: {waiting: server()}});
-
-  const {tools, deferred, sections} = await service.forSession(project);
+  const {tools, deferred, sections} = await service.forSession();
   assert.deepEqual(tools, {});
   assert.deepEqual(deferred, []);
   assert.equal(sections?.[0]?.body, undefined);
@@ -581,6 +442,4 @@ test("the agent is told about servers that couldn't start, so it can explain ins
     body,
     /- broken: couldn't start \(Command not found.*Rokura's settings/,
   );
-
-  assert.match(body, /- waiting: not started; the user must trust/);
 });
