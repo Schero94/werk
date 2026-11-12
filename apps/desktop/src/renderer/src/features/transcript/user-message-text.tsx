@@ -55,7 +55,7 @@ export function UserMessageText({text}: {text: string}) {
       <div
         ref={ref}
         className={cn(
-          'relative max-w-full overflow-hidden rounded-[20px] rounded-br-[6px] bg-surface-card px-4 py-2.5 whitespace-pre-wrap wrap-anywhere text-ink',
+          'relative max-w-full overflow-hidden rounded-[20px] rounded-br-[6px] bg-surface-card dark:bg-surface-strong px-4 py-2.5 whitespace-pre-wrap wrap-anywhere text-ink',
           overflows && 'pb-10',
         )}
         style={collapsed ? {maxHeight: COLLAPSED_PX} : undefined}
@@ -71,7 +71,7 @@ export function UserMessageText({text}: {text: string}) {
             className={cn(
               'absolute inset-x-0 bottom-0 flex cursor-pointer items-end justify-end px-4 pb-2.5 type-small font-medium text-muted-ink transition-[color] duration-(--duration-fast) hover:text-ink',
               collapsed
-                ? 'h-20 bg-gradient-to-t from-surface-card from-40% to-transparent'
+                ? 'h-20 bg-gradient-to-t from-surface-card dark:from-surface-strong from-40% to-transparent'
                 : 'h-10',
             )}
           >
