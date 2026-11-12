@@ -449,6 +449,12 @@ export const invokes = {
   devDataReveal: returns()(none),
   /** Dev build only: forces the native light or dark appearance (window glass, menus), or follows the system. */
   devAppearance: returns()(z.tuple([z.enum(['light', 'dark', 'system'])])),
+  /** The installed version and where the app is with its next update. */
+  updateState: returns<UpdateState>()(none),
+  /** Looks for a newer release now; one that's found downloads in the background. */
+  updateCheck: returns<UpdateState>()(none),
+  /** Restarts into a downloaded update. */
+  updateInstall: returns()(none),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 export interface Pushes {
@@ -483,6 +489,29 @@ export interface Pushes {
     closed?: boolean;
     touched?: boolean;
   };
+  /** An update check started, found something, made progress, finished downloading or failed. */
+  updateChanged: UpdateState;
+}
+
+/**
+ * The app's own updates. `disabled` in builds that can't update themselves (the dev build); `ready` once a new
+ * version has downloaded and installs on restart or the next quit.
+ */
+export interface UpdateState {
+  version: string;
+  status:
+    | 'disabled'
+    | 'idle'
+    | 'checking'
+    | 'latest'
+    | 'downloading'
+    | 'ready'
+    | 'error';
+  /** The version being downloaded or ready to install. */
+  next?: string;
+  /** Download progress, 0 to 100. */
+  percent?: number;
+  error?: string;
 }
 
 /** A built-in browser tab: it belongs to one thread, like an artifact. */

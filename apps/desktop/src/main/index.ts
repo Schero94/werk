@@ -25,12 +25,15 @@ import {handlePreviews, registerPreviewScheme} from './preview-scheme';
 import {finishAfterLoopProbe, mark} from './startup-trace';
 import {Tabs} from './tabs';
 import {Terminals} from './terminals';
+import {Updater} from './updater';
 import {APP_ICON, MainWindow} from './window';
 
 mark('main-loaded');
 
 // The app ships as "n8n Loop" but keeps the data folder it had as Rokura, so existing threads and settings carry over.
-app.setPath('userData', join(app.getPath('appData'), 'Rokura'));
+// An explicit --user-data-dir (tests, scripts/e2e-update.mjs) wins, so a test copy never touches real data.
+if (!app.commandLine.hasSwitch('user-data-dir'))
+  app.setPath('userData', join(app.getPath('appData'), 'Rokura'));
 
 // Dev and stable builds share data by default; ROKURA_SEPARATE_DATA=1 gives the dev server instance its own.
 if (
@@ -73,6 +76,16 @@ events.subscribe((name, payload) => {
   }
 });
 
+// Lives as long as the app; installing an update quits it the same way a normal quit does.
+const updater = new Updater(
+  state => events.push('updateChanged', state),
+  async () => {
+    quitting = true;
+    await shutdown();
+    quitReady = true;
+  },
+);
+
 let terminals: Terminals | undefined;
 let appHandlers: AppHandlers | undefined;
 
@@ -103,6 +116,7 @@ function boot(): Host {
     ...terminalHandlers(built.context, tabs, shells),
     ...browserHandlers(browser),
     ...devDataHandlers(devData, restart),
+    ...updater.handlers(),
   };
 
   return built;
@@ -153,6 +167,7 @@ app.whenReady().then(() => {
   window.browserWindow?.once('ready-to-show', () => mark('first-paint'));
   // Main-process time spent answering the renderer's first calls (thread, usage) shows up as stalls here.
   finishAfterLoopProbe(6000);
+  updater.start();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) window.open();

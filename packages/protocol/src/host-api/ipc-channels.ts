@@ -113,6 +113,9 @@ export const invokeChannels = {
   devDataDelete: 'devdata:delete',
   devDataReveal: 'devdata:reveal',
   devAppearance: 'devdata:appearance',
+  updateState: 'update:state',
+  updateCheck: 'update:check',
+  updateInstall: 'update:install',
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */
@@ -130,4 +133,5 @@ export const pushChannels = {
   cloudProgress: 'cloud:progress',
   fullscreenChanged: 'window:fullscreen-changed',
   browserChanged: 'browser:changed',
+  updateChanged: 'update:changed',
 } as const;
