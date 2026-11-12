@@ -97,6 +97,11 @@ import {
   usePlaceTabs,
 } from '@/features/tabs';
 import {awaitingUser} from '@/features/transcript';
+import {
+  KeyErrorCard,
+  KeyFixContext,
+} from '@/features/transcript/key-error-card';
+import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsageCard, UsagePage, useUsage} from '@/features/usage';
 import {totalCost} from '@/lib/cost';
 import {host, local as localApi} from '@/lib/host';
@@ -1537,10 +1542,35 @@ export function App() {
                   session.error &&
                   hasItems && (
                     <ComposerDock>
-                      <Alert variant="destructive">
-                        <CircleAlertIcon />
-                        <AlertDescription>{session.error}</AlertDescription>
-                      </Alert>
+                      {session.errorSource === 'settings' &&
+                      isAuthError(session.error) ? (
+                        // Saving a key here only fixes the session; there's no failed message to send again.
+                        <KeyFixContext.Provider
+                          value={
+                            keyFix && {
+                              ...keyFix,
+                              save: async (apiKey: string) =>
+                                setSettings(
+                                  await host.testModelKey(
+                                    threadModel!.id,
+                                    apiKey,
+                                  ),
+                                ),
+                            }
+                          }
+                        >
+                          <KeyErrorCard
+                            text={session.error}
+                            offer
+                            resends={false}
+                          />
+                        </KeyFixContext.Provider>
+                      ) : (
+                        <Alert variant="destructive">
+                          <CircleAlertIcon />
+                          <AlertDescription>{session.error}</AlertDescription>
+                        </Alert>
+                      )}
                     </ComposerDock>
                   )}
 

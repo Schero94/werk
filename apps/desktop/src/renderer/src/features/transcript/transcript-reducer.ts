@@ -193,7 +193,14 @@ export function reduce(state: Transcript, action: Action): Transcript {
         running: false,
         items: [
           ...state.items,
-          {kind: 'notice', id: localId(), tone: 'error', text: action.text},
+          {
+            kind: 'notice',
+            id: localId(),
+            tone: 'error',
+            text: action.text,
+            // A missing or rejected key gets the same fixable card as a failed turn.
+            ...(isAuthError(action.text) && {authFailed: {offer: true}}),
+          },
         ],
       };
     case 'event':
