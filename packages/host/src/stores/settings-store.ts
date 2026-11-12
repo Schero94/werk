@@ -183,7 +183,7 @@ export class SettingsStore {
   }
 
   get network(): NetworkAccess {
-    return this.data.network ?? 'off';
+    return this.data.network ?? 'git';
   }
 
   get defaultModelId(): string | null {

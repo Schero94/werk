@@ -36,13 +36,12 @@ export const NETWORK_ACCESS: Record<
   NetworkAccess,
   {label: string; detail: string}
 > = {
-  off: {label: 'Blocked', detail: "Commands can't reach the network."},
+  off: {label: 'Blocked', detail: 'No internet.'},
   git: {
     label: 'Git and web only',
-    detail:
-      'Commands may connect on SSH (22), HTTPS (443), HTTP (80) and git (9418) ports only, e.g. git push.',
+    detail: 'Git, websites, package installs.',
   },
-  full: {label: 'Allowed', detail: 'Commands can reach any host on any port.'},
+  full: {label: 'Allowed', detail: 'Anything on the internet.'},
 };
 
 /** The AI SDK adapters Rokura can drive a model with. */

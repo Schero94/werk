@@ -2,7 +2,7 @@ import {
   type ApprovalPolicy,
   describeRule,
   NETWORK_ACCESS,
-  NetworkAccess,
+  type NetworkAccess,
   type PermissionRule,
 } from '@rokura/protocol';
 import type {SettingsUpdate} from '@rokura/protocol/host-api/inputs';
@@ -23,7 +23,7 @@ import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
 import {host} from '@/lib/host';
 
-import {POLICIES} from './policies';
+import {NETWORK_OPTIONS, POLICIES} from './policies';
 
 const removeRule = (rule: PermissionRule) =>
   host.settings({type: 'settings.removeRule', rule});
@@ -91,9 +91,10 @@ export function AgentTab({
               onValueChange={value =>
                 void onSave({network: value as NetworkAccess})
               }
-              options={NetworkAccess.options.map(value => ({
-                value,
-                label: NETWORK_ACCESS[value].label,
+              options={NETWORK_OPTIONS.map(n => ({
+                value: n.value,
+                label: n.label,
+                icon: <n.icon size={12} />,
               }))}
             />
           </SettingsRow>
