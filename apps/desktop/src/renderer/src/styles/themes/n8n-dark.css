@@ -5,12 +5,12 @@
  */
 :root[data-theme='n8n'][data-color-mode='dark'] {
   color-scheme: dark;
-  --color-canvas: oklch(20.46% 0 89.88);
-  --color-surface: oklch(26.86% 0 89.88);
+  --color-canvas: oklch(27% 0 89.88);
+  --color-surface: oklch(31% 0 89.88);
   --color-surface-soft: oklch(31.71% 0 89.88);
   --color-surface-card: oklch(31.71% 0 89.88);
   --color-surface-strong: oklch(38.67% 0 89.88);
-  --color-floor: oklch(20.46% 0 89.88);
+  --color-floor: oklch(27% 0 89.88);
   --color-floor-hover: rgb(255 255 255 / 10%);
   --color-selected: rgb(255 255 255 / 15%);
   --color-on-selected: #ffffff;
