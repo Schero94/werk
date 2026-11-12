@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {
@@ -44,13 +44,14 @@ import {fileVersion} from './file-version';
 /** Providers that always show up in Settings so their key can be added before any model is. */
 export const PRESET_PROVIDERS = ['anthropic', 'openai'] as const;
 
-/** A saved key and endpoint. The key is encrypted with the host's cipher (the OS keychain on desktop). */
+/** A saved endpoint. Its key is in `auth.json`, under the credential's id. */
 interface StoredCredential {
   id: string;
   name: string;
   providerId: string;
   adapter: AdapterId;
   baseURL?: string;
+  /** Versions 1 to 3 kept the key here; moved to `auth.json` by the version 4 migration. */
   apiKey?: string;
   /** The last connection check of this key and endpoint; dropped when either changes. */
   check?: {ok: boolean; message?: string};
@@ -80,19 +81,33 @@ interface StoredSettings {
   memoryWatch?: 'on' | 'shadow' | 'off';
   /** MB of per-turn changes kept per thread; 50 when absent. */
   turnHistoryMB?: number;
-  /** Daytona's API key and the git token its sandboxes use, encrypted like API keys. */
+  /** Daytona's API URL. Versions up to 3 also kept its API key and git token here. */
   daytona?: {apiKey?: string; apiUrl?: string; gitToken?: string};
-  /** Values for `${NAME}` in MCP server configs, encrypted like API keys. */
+  /** Older fields, dropped once migrated: secrets moved to `auth.json` in version 4. */
   mcpSecrets?: Record<string, string>;
-  /** OAuth registrations and tokens for MCP servers, by server URL, encrypted like API keys. */
   mcpAuth?: Record<string, string>;
-  /** Older fields, dropped once migrated. */
   model?: string;
   keys?: {anthropic?: string; openai?: string};
   providerKeys?: Record<string, string>;
 }
 
-const VERSION = 3;
+/**
+ * Every secret, in `auth.json` next to the settings, readable only by the user (0600). Values go through the host's
+ * cipher: stored as they are on desktop, encrypted with a given key on a headless host.
+ */
+interface StoredAuth {
+  /** API keys, by credential id. */
+  credentials?: Record<string, string>;
+  /** Daytona's API key and the git token its sandboxes use. */
+  daytona?: {apiKey?: string; gitToken?: string};
+  /** Values for `${NAME}` in MCP server configs. */
+  mcpSecrets?: Record<string, string>;
+  /** OAuth registrations and tokens for MCP servers, by server URL. */
+  mcpAuth?: Record<string, string>;
+}
+
+/** 4: secrets live in `auth.json`. */
+const VERSION = 4;
 const DEFAULTS: StoredSettings = {
   version: VERSION,
   policy: 'yolo',
@@ -103,23 +118,46 @@ const DEFAULTS: StoredSettings = {
 
 export class SettingsStore {
   private readonly file: string;
+  private readonly authFile: string;
   private readonly cipher: HostEnv['cipher'];
   private data: StoredSettings;
-  /** The version of the file this copy last read or wrote. */
+  private auth: StoredAuth = {};
+  /** The versions of the files this copy last read or wrote. */
   private version = 0;
+  private authVersion = 0;
 
   constructor(env: Pick<HostEnv, 'dataDir' | 'cipher'>) {
     this.file = join(env.dataDir, 'settings.json');
+    this.authFile = join(env.dataDir, 'auth.json');
     this.cipher = env.cipher;
     this.data = {...DEFAULTS, credentials: [], models: []};
+    this.loadAuth();
     if (existsSync(this.file)) this.load();
   }
 
   /** Picks up what another running copy of the app saved. Returns whether anything changed. */
   refresh(): boolean {
-    if (fileVersion(this.file) === this.version) return false;
+    let changed = false;
 
-    return this.load();
+    if (fileVersion(this.authFile) !== this.authVersion) {
+      this.loadAuth();
+      changed = true;
+    }
+
+    if (fileVersion(this.file) !== this.version)
+      changed = this.load() || changed;
+
+    return changed;
+  }
+
+  private loadAuth(): void {
+    this.authVersion = fileVersion(this.authFile);
+
+    try {
+      this.auth = JSON.parse(readFileSync(this.authFile, 'utf8')) ?? {};
+    } catch {
+      this.auth = {};
+    }
   }
 
   private load(): boolean {
@@ -219,12 +257,12 @@ export class SettingsStore {
   /** Every secret value saved here, decrypted, so other stores can refuse to save a copy of one in plain text. */
   *secretValues(): Generator<string> {
     this.refresh();
-    const d = this.data.daytona;
+    const a = this.auth;
     const encrypted = [
-      ...this.data.credentials.map(c => c.apiKey),
-      d?.apiKey,
-      d?.gitToken,
-      ...Object.values(this.data.mcpSecrets ?? {}),
+      ...Object.values(a.credentials ?? {}),
+      a.daytona?.apiKey,
+      a.daytona?.gitToken,
+      ...Object.values(a.mcpSecrets ?? {}),
     ];
 
     for (const value of encrypted) {
@@ -238,9 +276,9 @@ export class SettingsStore {
     | {apiKey: string; apiUrl?: string; gitToken?: string}
     | undefined {
     const d = this.data.daytona;
-    const apiKey = this.decrypt(d?.apiKey);
+    const apiKey = this.decrypt(this.auth.daytona?.apiKey);
     if (!apiKey) return undefined;
-    const gitToken = this.decrypt(d?.gitToken);
+    const gitToken = this.decrypt(this.auth.daytona?.gitToken);
 
     return {
       apiKey,
@@ -293,7 +331,7 @@ export class SettingsStore {
 
     return {
       config: {...model, baseURL: credential.baseURL},
-      keys: {model: this.decrypt(credential.apiKey)},
+      keys: {model: this.decrypt(this.auth.credentials?.[credential.id])},
       env: {},
     };
   }
@@ -327,10 +365,11 @@ export class SettingsStore {
       u.gitToken !== undefined
     ) {
       const d = {...this.data.daytona};
+      const secrets = {...this.auth.daytona};
 
       const set = (field: 'apiKey' | 'gitToken', v: string | null) => {
-        if (v?.trim()) d[field] = this.encrypt(v.trim());
-        else delete d[field];
+        if (v?.trim()) secrets[field] = this.encrypt(v.trim());
+        else delete secrets[field];
       };
 
       if (u.daytonaApiKey !== undefined) set('apiKey', u.daytonaApiKey);
@@ -342,6 +381,7 @@ export class SettingsStore {
       }
 
       this.data.daytona = d;
+      this.auth.daytona = secrets;
     }
 
     if (u.defaultModelId !== undefined && this.model(u.defaultModelId))
@@ -385,17 +425,20 @@ export class SettingsStore {
       providerId: input.providerId,
       adapter,
       baseURL,
-      apiKey: this.encrypt(apiKey),
     };
 
     this.data.credentials.push(credential);
+    this.setCredentialKey(credential.id, this.encrypt(apiKey));
 
     for (const m of this.data.models) {
       if (
         m.source === 'catalog' &&
         m.providerId === credential.providerId &&
         m.adapter === credential.adapter &&
-        !m.credentialId
+        // Also models whose credential's key can't be read, e.g. one the OS keychain encrypted before keys moved to
+        // auth.json: otherwise adding the key again leaves them on the old, keyless credential.
+        (!m.credentialId ||
+          !this.decrypt(this.auth.credentials?.[m.credentialId]))
       ) {
         m.credentialId = credential.id;
       }
@@ -431,7 +474,7 @@ export class SettingsStore {
     }
 
     if (u.apiKey?.trim()) {
-      credential.apiKey = this.encrypt(u.apiKey.trim());
+      this.setCredentialKey(id, this.encrypt(u.apiKey.trim()));
       delete credential.check;
     }
 
@@ -443,9 +486,17 @@ export class SettingsStore {
     this.refresh();
     this.checking.delete(id);
     this.data.credentials = this.data.credentials.filter(c => c.id !== id);
+    this.setCredentialKey(id, undefined);
     for (const m of this.data.models)
       if (m.credentialId === id) delete m.credentialId;
     this.save();
+  }
+
+  private setCredentialKey(id: string, key: string | undefined): void {
+    const keys = {...this.auth.credentials};
+    if (key) keys[id] = key;
+    else delete keys[id];
+    this.auth.credentials = keys;
   }
 
   /** Enables models; ones already enabled are skipped. Returns the ids that were added. */
@@ -567,9 +618,9 @@ export class SettingsStore {
 
   /** MCP secrets, for `${NAME}` values in server configs. Values are only decrypted to launch a server. */
   readonly mcpSecrets: SecretStore = {
-    names: () => Object.keys(this.data.mcpSecrets ?? {}).sort(),
+    names: () => Object.keys(this.auth.mcpSecrets ?? {}).sort(),
     get: name => {
-      const secrets = this.data.mcpSecrets ?? {};
+      const secrets = this.auth.mcpSecrets ?? {};
 
       return Object.hasOwn(secrets, name)
         ? this.decrypt(secrets[name])
@@ -577,26 +628,26 @@ export class SettingsStore {
     },
     set: (name, value) => {
       this.refresh();
-      const secrets = {...this.data.mcpSecrets};
+      const secrets = {...this.auth.mcpSecrets};
       if (value) secrets[name] = this.encrypt(value)!;
       else delete secrets[name];
-      this.data.mcpSecrets = secrets;
+      this.auth.mcpSecrets = secrets;
       this.save();
     },
   };
 
   readonly mcpAuth: AuthStore = {
     get: key => {
-      const saved = this.data.mcpAuth ?? {};
+      const saved = this.auth.mcpAuth ?? {};
 
       return Object.hasOwn(saved, key) ? this.decrypt(saved[key]) : undefined;
     },
     set: (key, value) => {
       this.refresh();
-      const saved = {...this.data.mcpAuth};
+      const saved = {...this.auth.mcpAuth};
       if (value) saved[key] = this.encrypt(value)!;
       else delete saved[key];
-      this.data.mcpAuth = saved;
+      this.auth.mcpAuth = saved;
       this.save();
     },
   };
@@ -611,7 +662,7 @@ export class SettingsStore {
         (c.providerId === 'custom' ? 'Custom endpoint' : c.providerId),
       adapter: c.adapter,
       baseURL: c.baseURL,
-      hasKey: Boolean(this.decrypt(c.apiKey)),
+      hasKey: Boolean(this.decrypt(this.auth.credentials?.[c.id])),
       status: this.checking.has(c.id)
         ? 'checking'
         : !c.check
@@ -667,9 +718,9 @@ export class SettingsStore {
       memoryAskFirst: this.memoryAskFirst,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
       daytona: {
-        hasApiKey: Boolean(this.decrypt(this.data.daytona?.apiKey)),
+        hasApiKey: Boolean(this.decrypt(this.auth.daytona?.apiKey)),
         apiUrl: this.data.daytona?.apiUrl ?? null,
-        hasGitToken: Boolean(this.decrypt(this.data.daytona?.gitToken)),
+        hasGitToken: Boolean(this.decrypt(this.auth.daytona?.gitToken)),
       },
     };
   }
@@ -686,7 +737,8 @@ export class SettingsStore {
     catalog: Catalog,
   ): {config: ModelConfig; apiKey: string; fingerprint: string} | undefined {
     const credential = this.data.credentials.find(c => c.id === id);
-    const apiKey = this.decrypt(credential?.apiKey);
+    const stored = this.auth.credentials?.[id];
+    const apiKey = this.decrypt(stored);
     if (!credential || !apiKey) return undefined;
     const provider = catalog[credential.providerId];
 
@@ -702,7 +754,7 @@ export class SettingsStore {
     return {
       config: {...model, baseURL: credential.baseURL},
       apiKey,
-      fingerprint: `${credential.apiKey}\n${credential.baseURL ?? ''}`,
+      fingerprint: `${stored}\n${credential.baseURL ?? ''}`,
     };
   }
 
@@ -722,7 +774,8 @@ export class SettingsStore {
     const credential = this.data.credentials.find(c => c.id === id);
     if (
       !credential ||
-      `${credential.apiKey}\n${credential.baseURL ?? ''}` !== result.fingerprint
+      `${this.auth.credentials?.[id]}\n${credential.baseURL ?? ''}` !==
+        result.fingerprint
     )
       return;
     credential.check = result.ok
@@ -732,8 +785,66 @@ export class SettingsStore {
     this.save();
   }
 
-  /** Brings older settings up to the credential model. */
+  /** Brings older settings up to the current version. */
   private migrate(): void {
+    if (this.data.version < 3) this.migrateToCredentials();
+    if (this.data.version < 4) this.moveSecretsToAuth();
+    this.data.version = VERSION;
+    this.save();
+  }
+
+  /**
+   * Version 4: secrets move from settings to `auth.json`. Only values this host's cipher can read move; the rest
+   * (e.g. ones the desktop app once encrypted with the OS keychain, which it no longer uses) are dropped and entered
+   * again.
+   */
+  private moveSecretsToAuth(): void {
+    const readable = (v: string | undefined) =>
+      v && this.decrypt(v) !== undefined ? v : undefined;
+
+    const readableAll = (r: Record<string, string> | undefined) =>
+      Object.fromEntries(
+        Object.entries(r ?? {}).filter(([, v]) => readable(v)),
+      );
+
+    const auth: StoredAuth = {
+      credentials: {...this.auth.credentials},
+      mcpSecrets: {
+        ...readableAll(this.data.mcpSecrets),
+        ...this.auth.mcpSecrets,
+      },
+      mcpAuth: {...readableAll(this.data.mcpAuth), ...this.auth.mcpAuth},
+    };
+
+    for (const c of this.data.credentials) {
+      const key = readable(c.apiKey);
+      if (key) auth.credentials![c.id] ??= key;
+      else if (c.apiKey) delete c.check;
+      delete c.apiKey;
+    }
+
+    const d = this.data.daytona;
+
+    if (d) {
+      const apiKey = readable(d.apiKey);
+      const gitToken = readable(d.gitToken);
+      auth.daytona = {
+        ...(apiKey && {apiKey}),
+        ...(gitToken && {gitToken}),
+        ...this.auth.daytona,
+      };
+
+      delete d.apiKey;
+      delete d.gitToken;
+    }
+
+    delete this.data.mcpSecrets;
+    delete this.data.mcpAuth;
+    this.auth = auth;
+  }
+
+  /** Versions 1 and 2: provider keys and per-model keys become credentials. */
+  private migrateToCredentials(): void {
     const catalog = snapshotCatalog();
     const providers = listProviders(catalog);
     const legacy = this.data as StoredSettings & {
@@ -820,11 +931,16 @@ export class SettingsStore {
     delete this.data.model;
     delete this.data.keys;
     delete this.data.providerKeys;
-    this.data.version = VERSION;
-    this.save();
   }
 
   private save(): void {
+    // The mode only applies to a new file, so an older one is locked down too.
+    writeFileSync(this.authFile, JSON.stringify(this.auth, null, 2), {
+      mode: 0o600,
+    });
+
+    chmodSync(this.authFile, 0o600);
+    this.authVersion = fileVersion(this.authFile);
     writeFileSync(this.file, JSON.stringify(this.data, null, 2), {mode: 0o600});
     this.version = fileVersion(this.file);
   }

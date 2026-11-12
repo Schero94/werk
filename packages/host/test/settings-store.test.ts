@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -24,6 +30,80 @@ async function load() {
 
 const enc = (s: string) => Buffer.from(`enc:${s}`).toString('base64');
 const file = path.join(dir, 'settings.json');
+const authFile = path.join(dir, 'auth.json');
+
+test('version 3 secrets move to auth.json, and ones this host cannot read are dropped', async () => {
+  const {SettingsStore, catalog} = await load();
+  rmSync(authFile, {force: true});
+  const credential = (id: string, apiKey: string) => ({
+    id,
+    name: id,
+    providerId: 'anthropic',
+    adapter: 'anthropic',
+    apiKey,
+    check: {ok: true},
+  });
+
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 3,
+      policy: 'ask',
+      // `keychain-blob` stands for a value the OS keychain encrypted: this host can't read it.
+      credentials: [
+        credential('good', enc('ak')),
+        credential('old', 'keychain-blob'),
+      ],
+      models: [],
+      defaultModelId: null,
+      daytona: {
+        apiKey: enc('dk'),
+        apiUrl: 'https://d.test',
+        gitToken: 'keychain-blob',
+      },
+      mcpSecrets: {TOKEN: enc('t'), STALE: 'keychain-blob'},
+      mcpAuth: {'https://m.test': enc('oauth')},
+    }),
+  );
+
+  const store = new SettingsStore(env);
+  const pub = store.toPublic(catalog);
+  assert.deepEqual(
+    pub.credentials.map(c => [c.id, c.hasKey, c.status]),
+    [
+      ['good', true, 'connected'],
+      ['old', false, 'untested'],
+    ],
+  );
+
+  assert.deepEqual(store.daytona, {apiKey: 'dk', apiUrl: 'https://d.test'});
+  assert.deepEqual(store.mcpSecrets.names(), ['TOKEN']);
+  assert.equal(store.mcpAuth.get('https://m.test'), 'oauth');
+
+  // Settings keep no secrets; auth.json holds them, readable only by the user.
+  const settings = readFileSync(file, 'utf8');
+  for (const s of [
+    enc('ak'),
+    enc('dk'),
+    'keychain-blob',
+    'mcpSecrets',
+    'mcpAuth',
+  ])
+    assert.ok(!settings.includes(s), s);
+  assert.equal(JSON.parse(settings).version, 4);
+  assert.equal(statSync(authFile).mode & 0o777, 0o600);
+
+  // Another copy of the app reads them back.
+  const again = new SettingsStore(env);
+  assert.equal(again.daytona?.apiKey, 'dk');
+  assert.equal(again.mcpSecrets.get('TOKEN'), 't');
+});
+
+test('the plain cipher keeps values as they are and reads nothing else', async () => {
+  const {plainCipher} = await import('../src/key-cipher.ts');
+  assert.equal(plainCipher.decrypt(plainCipher.encrypt('sk-1')), 'sk-1');
+  assert.equal(plainCipher.decrypt('djEw3kQ='), undefined);
+});
 
 test('version 1 settings become credentials and models', async () => {
   const {SettingsStore, catalog} = await load();
@@ -47,7 +127,7 @@ test('version 1 settings become credentials and models', async () => {
   assert.equal(pub.models[0]!.id, 'openai/gpt-5.5');
   assert.equal(pub.models[0]!.keySource, 'credential');
   assert.equal(store.connection('openai/gpt-5.5')!.keys.model, 'ok');
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).version, 3);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).version, 4);
 });
 
 test('version 2 provider keys and per-model keys become credentials', async () => {
@@ -297,8 +377,9 @@ test("a saved key can't be redirected, substituted or sent in the clear", async 
   const pub = JSON.stringify(store.toPublic(catalog));
   for (const secret of ['secret', 'p2', 'enc:'])
     assert.ok(!pub.includes(secret));
-  // And keys are never written to disk unencrypted.
-  assert.ok(!readFileSync(file, 'utf8').includes('secret'));
+  // Keys are kept out of settings, in auth.json.
+  assert.ok(!readFileSync(file, 'utf8').includes(enc('secret')));
+  assert.ok(readFileSync(authFile, 'utf8').includes(enc('secret')));
 });
 
 test('small and subagent models are picked from enabled ones and reset when removed', async () => {
