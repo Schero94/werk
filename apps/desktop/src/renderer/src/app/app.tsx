@@ -869,6 +869,7 @@ export function App() {
     <Composer
       draftKey={draftKey}
       docked={docked}
+      focusOnMount={!session?.threadId}
       skills={skillsView?.skills}
       disabled={!ready}
       running={transcript.running}
