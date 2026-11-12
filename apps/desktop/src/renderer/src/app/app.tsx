@@ -306,6 +306,7 @@ export function App() {
       setShowSettings(false);
       setShowUsage(false);
       setShowContext(false);
+      setContextOpen(false);
       setShowChanges(false);
       setShowNewArtifactState(false);
       setActiveTabId(null);
