@@ -50,11 +50,11 @@ export function UserMessageText({text}: {text: string}) {
   const collapsed = overflows && !open;
 
   return (
-    <div className="flex flex-col items-end">
+    <div className="flex max-w-full flex-col items-end">
       <div
         ref={ref}
         className={cn(
-          'relative max-w-full overflow-hidden rounded-[20px] rounded-br-[6px] bg-surface-card px-4 py-2.5 whitespace-pre-wrap wrap-break-word text-ink',
+          'relative max-w-full overflow-hidden rounded-[20px] rounded-br-[6px] bg-surface-card px-4 py-2.5 whitespace-pre-wrap wrap-anywhere text-ink',
           overflows && 'pb-10',
         )}
         style={collapsed ? {maxHeight: COLLAPSED_PX} : undefined}
