@@ -189,10 +189,14 @@ export const McpCatalogEntry = McpCatalogInfo.extend({
 );
 export type McpCatalogEntry = z.infer<typeof McpCatalogEntry>;
 
-/** Looks up catalog entries: matches for `query`, the entry with `id`, or the curated list with neither. */
+/**
+ * Looks up catalog entries: matches for `query`, the entry with `id`, or the curated list with neither.
+ * `url` asks for the logo of a server added by hand, returned as `icon`.
+ */
 export const McpCatalogQuery = z.object({
   query: z.string().max(200).optional(),
   id: z.string().max(200).optional(),
+  url: z.string().max(2000).optional(),
 });
 export type McpCatalogQuery = z.infer<typeof McpCatalogQuery>;
 
@@ -203,6 +207,8 @@ export type McpCatalogQuery = z.infer<typeof McpCatalogQuery>;
 export const McpCatalog = z.object({
   entries: z.array(McpCatalogEntry),
   registry: z.enum(['off', 'searching', 'done', 'unavailable']),
+  /** The logo for the queried `url`, once the host has found it. */
+  icon: z.string().optional(),
 });
 export type McpCatalog = z.infer<typeof McpCatalog>;
 

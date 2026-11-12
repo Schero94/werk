@@ -3,9 +3,12 @@ import {useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
 
-/** Catalog matches for `query`, or the entry with `id`; refreshed as registry results and logos arrive. */
+/**
+ * Catalog matches for `query`, the entry with `id`, or the logo for a hand-added server's `url`;
+ * refreshed as registry results and logos arrive.
+ */
 export function useMcpCatalog(
-  {query, id}: {query?: string; id?: string},
+  {query, id, url}: {query?: string; id?: string; url?: string},
   enabled = true,
 ) {
   const [catalog, setCatalog] = useState<McpCatalog | null>(null);
@@ -15,7 +18,11 @@ export function useMcpCatalog(
     let current = true;
     const refresh = () =>
       void host
-        .mcpCatalog({...(query ? {query} : {}), ...(id ? {id} : {})})
+        .mcpCatalog({
+          ...(query ? {query} : {}),
+          ...(id ? {id} : {}),
+          ...(url ? {url} : {}),
+        })
         .then(c => current && setCatalog(c))
         .catch(() => {});
 
@@ -28,7 +35,7 @@ export function useMcpCatalog(
       clearTimeout(timer);
       off();
     };
-  }, [query, id, enabled]);
+  }, [query, id, url, enabled]);
 
   return catalog;
 }

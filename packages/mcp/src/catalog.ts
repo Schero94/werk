@@ -22,7 +22,8 @@ const none = {auth: 'none' as const, secrets: []};
 /**
  * Servers whose config was checked against the vendor's docs, and for OAuth ones that the endpoint
  * offers dynamic client registration (Rokura signs in as its own client). Vercel and Figma are left
- * out: their servers only accept clients they approved. Checked October 2026.
+ * out: their servers only accept clients they approved. Checked October 2026. Slack's server has no dynamic
+ * client registration either and isn't in the registry, so it's listed with a user token. Checked November 2026.
  */
 export const CURATED: readonly Curated[] = [
   {
@@ -44,6 +45,30 @@ export const CURATED: readonly Curated[] = [
         name: 'GITHUB_PERSONAL_ACCESS_TOKEN',
         label: 'GitHub personal access token',
         help: 'https://github.com/settings/personal-access-tokens/new',
+      },
+    ],
+  },
+  {
+    id: 'slack',
+    server: 'slack',
+    name: 'Slack',
+    description:
+      "Slack's own server: search, read and send messages, canvases and files.",
+    homepage: 'https://docs.slack.dev/ai/mcp-server/',
+    site: 'slack.com',
+    tags: ['chat', 'messages', 'channels'],
+    // Only Marketplace and internal Slack apps may use it, and it can't register Rokura as a client, so it takes
+    // a user token (xoxp-) from an internal app with the scopes for the tools you want.
+    config: {
+      url: 'https://mcp.slack.com/mcp',
+      headers: {Authorization: 'Bearer ${SLACK_USER_TOKEN}'},
+    },
+    auth: 'secret',
+    secrets: [
+      {
+        name: 'SLACK_USER_TOKEN',
+        label: 'Slack user token (xoxp-) from an internal Slack app',
+        help: 'https://api.slack.com/apps',
       },
     ],
   },
@@ -561,6 +586,12 @@ export class McpCatalogSource {
   constructor(private readonly opts: McpCatalogOptions = {}) {}
 
   list(q: McpCatalogQuery = {}): McpCatalog {
+    if (q.url) {
+      const icon = this.opts.icons?.get(q.url);
+
+      return {entries: [], registry: 'off', ...(icon ? {icon} : {})};
+    }
+
     if (q.id) {
       const entry = this.entry(q.id);
 

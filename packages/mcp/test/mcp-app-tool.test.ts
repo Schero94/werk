@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync} from 'node:fs';
+import {createServer} from 'node:http';
+import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {after, test} from 'node:test';
@@ -164,7 +166,7 @@ test('reads run without asking, and the prompt tells the agent to manage Rokura 
   assert.ok(model.doStreamCalls[0]?.tools?.some(t => t.name === 'rokura_mcp'));
 });
 
-test('adding a server is a proposal; the user saves its secret, moves it to every project and it connects', async () => {
+test('adding a server is a proposal; the user saves its secret, keeps it to this project and it connects', async () => {
   const add = {
     action: 'add',
     name: 'fx',
@@ -187,7 +189,7 @@ test('adding a server is a proposal; the user saves its secret, moves it to ever
 
       const request = {
         ...action.proposal.request,
-        scope: 'global',
+        scope: 'project',
       } as McpRequest;
 
       return {
@@ -207,7 +209,7 @@ test('adding a server is a proposal; the user saves its secret, moves it to ever
       domain: 'mcp',
       request: {
         type: 'mcp.save',
-        scope: 'project',
+        scope: 'global',
         projectId: 'p1',
         name: 'fx',
         config: {command: add.command, args: add.args, env: add.env},
@@ -222,8 +224,8 @@ test('adding a server is a proposal; the user saves its secret, moves it to ever
     'app',
   );
 
-  assert.ok(JSON.parse(readFileSync(globalFile, 'utf8')).mcpServers.fx);
-  assert.equal(existsSync(projectFile), false);
+  assert.ok(JSON.parse(readFileSync(projectFile, 'utf8')).mcpServers.fx);
+  assert.equal(existsSync(globalFile), false);
   assert.deepEqual(
     changes.map(c => c.type),
     ['mcp.save'],
@@ -231,7 +233,7 @@ test('adding a server is a proposal; the user saves its secret, moves it to ever
 
   const result = finished(events)[0];
   assert.equal(result?.ok, true);
-  assert.match(result?.output ?? '', /Added fx for all projects/);
+  assert.match(result?.output ?? '', /Added fx in this project/);
   assert.match(result?.output ?? '', /changed your proposal/);
   assert.match(
     result?.output ?? '',
@@ -329,7 +331,7 @@ test("the catalog is searched without asking, and adding from it proposes the en
       domain: 'mcp',
       request: {
         type: 'mcp.save',
-        scope: 'project',
+        scope: 'global',
         projectId: 'p1',
         name: 'linear',
         config: {url: 'https://mcp.linear.app/mcp'},
@@ -427,4 +429,151 @@ test("changing a server that doesn't exist fails before asking", async () => {
     finished(events)[0]?.output ?? '',
     /no MCP server named "ghost"/,
   );
+});
+
+async function brokenSlack(
+  steps: ReturnType<typeof step>[],
+  answer: Answer = () => ({decision: 'reject'}),
+) {
+  const t = setup(steps, answer);
+
+  await t.service.handle(
+    {
+      type: 'mcp.save',
+      scope: 'global',
+      name: 'slack',
+      config: {command: 'rokura-no-such-command-xyz'},
+    },
+    t.project,
+  );
+
+  const status = await t.service.settle(
+    {scope: 'global', name: 'slack'},
+    t.project,
+    10_000,
+  );
+
+  assert.equal(status?.state, 'error');
+
+  return t;
+}
+
+for (const [label, input] of [
+  ['status', {action: 'status', name: 'slack'}],
+  ['list with a name', {action: 'list', name: 'slack'}],
+  ['a catalog search for it', {action: 'search_catalog', query: 'Slack'}],
+  ['adding it again', {action: 'add', name: 'slack', command: 'x'}],
+] as const) {
+  test(`${label} on a server that couldn't connect waits for the user`, async () => {
+    const {session, events} = await brokenSlack([call(input), done()]);
+
+    await session.handle({type: 'session.message', text: 'setup slack'});
+    const [request] = approvals(events);
+    assert.ok(request, 'the user was asked');
+    assert.equal(request.action.kind, 'app');
+    assert.equal(finished(events)[0]?.summary, 'Rejected by user');
+  });
+}
+
+test('a remote server that needs signing in gets a sign-in card that holds the agent until the user cancels', async () => {
+  const http = createServer((_, res) =>
+    res.writeHead(401, {'content-type': 'text/plain'}).end('No token provided'),
+  );
+
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+
+  try {
+    for (const input of [
+      {action: 'status', name: 'slack'},
+      {action: 'list', name: 'slack'},
+      {action: 'sign_in', name: 'slack'},
+      {action: 'add', name: 'slack', url},
+    ] as const) {
+      const t = setup([call(input), done()], () => ({decision: 'reject'}));
+      await t.service.handle(
+        {type: 'mcp.save', scope: 'global', name: 'slack', config: {url}},
+        t.project,
+      );
+
+      const status = await t.service.settle(
+        {scope: 'global', name: 'slack'},
+        t.project,
+        10_000,
+      );
+
+      assert.equal(status?.state, 'needs-auth');
+
+      await t.session.handle({type: 'session.message', text: 'setup slack'});
+      const [request] = approvals(t.events);
+      assert.ok(request, `${input.action}: the user was asked`);
+      assert.equal(
+        request.action.kind === 'app' &&
+          request.action.proposal.domain === 'mcp' &&
+          request.action.proposal.request.type,
+        'mcp.signIn',
+        input.action,
+      );
+
+      assert.equal(finished(t.events)[0]?.summary, 'Rejected by user');
+    }
+  } finally {
+    http.close();
+  }
+});
+
+test('a plain list never waits, and a healthy server is not asked about', async () => {
+  const {session, events} = await brokenSlack([
+    call({action: 'list'}),
+    call({action: 'status', name: 'nope-fine'}, 'c2'),
+    done(),
+  ]);
+
+  await session.handle({type: 'session.message', text: 'what servers?'});
+  assert.equal(approvals(events).length, 0);
+});
+
+test('saving from the card retries the connection and tells the agent the result', async () => {
+  const {session, events} = await brokenSlack(
+    [call({action: 'status', name: 'slack'}), done()],
+    action => {
+      if (action.kind !== 'app') throw new Error('expected an app proposal');
+
+      return {decision: 'approve'};
+    },
+  );
+
+  await session.handle({type: 'session.message', text: 'setup slack'});
+  const result = finished(events)[0];
+  assert.equal(approvals(events).length, 1);
+  assert.equal(result?.ok, false);
+  assert.match(result?.output ?? '', /slack/);
+});
+
+test('when the card already saved the server and it connected, approving keeps that connection', async () => {
+  const config = {command: process.execPath, args: [fixture]};
+  const {session, events, service, project} = setup(
+    [call({action: 'update', name: 'fx', args: [fixture]}), done()],
+    () => ({decision: 'approve'}),
+  );
+
+  // What the card does before it approves: saves the server and waits for it to connect.
+  const ref = {scope: 'project' as const, name: 'fx'};
+  await service.handle(
+    {type: 'mcp.save', ...ref, projectId: project.id, config},
+    project,
+  );
+
+  assert.equal(
+    (await service.settle(ref, project, 10_000))?.state,
+    'connected',
+  );
+
+  await session.handle({type: 'session.message', text: 'set up fx'});
+  const result = finished(events)[0];
+  assert.equal(result?.ok, true);
+  assert.equal(result?.summary, 'Saved fx');
+  assert.match(result?.output ?? '', /saved it from the card/);
+  assert.match(result?.output ?? '', /Connected with 2 tools/);
+  assert.equal(service.server(ref, project)?.state, 'connected');
 });

@@ -195,19 +195,22 @@ export function ServerRow({
   server: s,
   actions,
   canSaveSecrets = false,
+  readOnly = false,
   className,
 }: {
   server: McpServerStatus;
   actions: ServerRowActions;
   /** Ask for missing `${NAME}` values right in the row. */
   canSaveSecrets?: boolean;
+  /** Show the state only, with no buttons: another card is the place to act. */
+  readOnly?: boolean;
   className?: string;
 }) {
   const [open, setOpen] = useState<'tools' | 'details' | null>(null);
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [savingSecrets, setSavingSecrets] = useState(false);
   const asks =
-    canSaveSecrets && s.state === 'error'
+    canSaveSecrets && !readOnly && s.state === 'error'
       ? (s.missingSecrets ?? []).map(name => ({name}))
       : [];
 
@@ -306,7 +309,7 @@ export function ServerRow({
                 </button>
               </>
             )}
-            {s.state === 'authorizing' && (
+            {s.state === 'authorizing' && !readOnly && (
               <>
                 <span aria-hidden>·</span>
                 <button type="button" className={LINK} onClick={actions.signIn}>
@@ -316,19 +319,19 @@ export function ServerRow({
             )}
           </span>
         </ItemText>
-        {primary && (
+        {primary && !readOnly && (
           <Button size="sm" variant="outline" onClick={primary.run}>
             {primary.label}
           </Button>
         )}
-        {actions.toggle && (
+        {actions.toggle && !readOnly && (
           <Switch
             checked={!off}
             aria-label={`${s.name} on`}
             onCheckedChange={actions.toggle}
           />
         )}
-        {hasMenuItems(s, actions) && (
+        {!readOnly && hasMenuItems(s, actions) && (
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
