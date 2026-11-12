@@ -7,7 +7,9 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   Loader2Icon,
+  MoonIcon,
   ShieldCheckIcon,
+  SunIcon,
 } from 'lucide-react';
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
@@ -17,6 +19,7 @@ import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ProviderCard} from '@/features/settings/provider-card';
 import {host, local} from '@/lib/host';
+import {type ColorMode, getColorMode, setThemePreference} from '@/lib/theme';
 import {cn} from '@/lib/utils';
 
 import {defaultModel, MAJOR_PROVIDERS} from './default-model';
@@ -60,9 +63,10 @@ const isMajor = (id: ProviderId) =>
 /** The window a custom local model gets until the user sets it in Settings. */
 const LOCAL_CONTEXT = 32_768;
 
-type StepId = 'welcome' | 'connect' | 'model';
+type StepId = 'welcome' | 'appearance' | 'connect' | 'model';
 const STEP_INFO: Record<StepId, {label: string; note: string}> = {
   welcome: {label: 'Welcome', note: 'What n8n Loop is'},
+  appearance: {label: 'Appearance', note: 'Light or dark'},
   connect: {label: 'Connect', note: 'A model provider'},
   model: {label: 'Model', note: 'Your default'},
 };
@@ -103,6 +107,13 @@ export function Onboarding({
     [],
   );
 
+  const [mode, setMode] = useState<ColorMode>(getColorMode);
+
+  const pickMode = (m: ColorMode) => {
+    setThemePreference(m);
+    setMode(m);
+  };
+
   const [showOthers, setShowOthers] = useState(false);
   const [query, setQuery] = useState('');
   /** The provider picked from the full list, kept as a card beside the pinned ones. */
@@ -114,8 +125,8 @@ export function Onboarding({
 
   const needsModel = !isMajor(provider);
   const steps: StepId[] = needsModel
-    ? ['welcome', 'connect', 'model']
-    : ['welcome', 'connect'];
+    ? ['welcome', 'appearance', 'connect', 'model']
+    : ['welcome', 'appearance', 'connect'];
 
   const [current, setCurrent] = useState<StepId>(initialStep);
   const index = steps.indexOf(current);
@@ -353,8 +364,60 @@ export function Onboarding({
                 >
                   Skip setup for now
                 </button>
-                <Button size="lg" onClick={() => setCurrent('connect')}>
+                <Button size="lg" onClick={() => setCurrent('appearance')}>
                   Get started <ArrowRightIcon />
+                </Button>
+              </Footer>
+            </>
+          )}
+
+          {current === 'appearance' && (
+            <>
+              <h1 className="type-h2 text-ink">Choose your look</h1>
+              <p className="mt-2 type-body text-muted-ink">
+                Light or dark. You can change it any time in Settings.
+              </p>
+              <div
+                role="group"
+                aria-label="Appearance"
+                className="mt-6 grid grid-cols-3 gap-2"
+              >
+                {(
+                  [
+                    ['light', 'Light', 'Bright surfaces', SunIcon],
+                    ['dark', 'Dark', 'Easy on the eyes', MoonIcon],
+                  ] as const
+                ).map(([id, label, detail, Icon]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={mode === id}
+                    onClick={() => pickMode(id)}
+                    className={cn(
+                      'flex w-full flex-col gap-3 rounded-(--radius-card) border p-3.5 text-left transition-colors duration-(--duration-fast) focus-visible:outline-2 focus-visible:outline-ring',
+                      mode === id
+                        ? 'border-ink bg-surface-soft'
+                        : 'border-hairline hover:border-hairline-strong hover:bg-surface-soft',
+                    )}
+                  >
+                    <span className="flex size-8 items-center justify-center rounded-(--radius-md) border border-hairline text-ink">
+                      <Icon className="size-4" />
+                    </span>
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="truncate type-small font-medium text-ink">
+                        {label}
+                      </span>
+                      <span className="truncate type-caption text-muted-ink">
+                        {detail}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <Footer>
+                <BackButton onClick={() => setCurrent('welcome')} />
+                <Button size="lg" onClick={() => setCurrent('connect')}>
+                  Continue <ArrowRightIcon />
                 </Button>
               </Footer>
             </>
@@ -531,7 +594,7 @@ export function Onboarding({
                     ) : null}
                   </p>
                   <Footer>
-                    <BackButton onClick={() => setCurrent('welcome')} />
+                    <BackButton onClick={() => setCurrent('appearance')} />
                     {connected ? (
                       <Button
                         size="lg"
