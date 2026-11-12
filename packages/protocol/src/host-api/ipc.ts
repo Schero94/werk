@@ -523,6 +523,7 @@ export interface UpdateState {
     | 'latest'
     | 'downloading'
     | 'ready'
+    | 'installing'
     | 'error';
   /** The version being downloaded or ready to install. */
   next?: string;

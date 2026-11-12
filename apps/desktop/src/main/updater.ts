@@ -1,6 +1,6 @@
 import type {Handlers} from '@rokura/host';
 import type {UpdateState} from '@rokura/protocol/host-api/ipc';
-import {app} from 'electron';
+import {app, BrowserWindow} from 'electron';
 import {autoUpdater} from 'electron-updater';
 
 type UpdateHandlers = Pick<
@@ -12,6 +12,8 @@ type UpdateHandlers = Pick<
 const CHECK_EVERY_MS = 30 * 60 * 1000;
 /** The first check waits until startup is over. */
 const FIRST_CHECK_MS = 15_000;
+/** Longest the clean shutdown may hold up an install; past it the update installs anyway. */
+const INSTALL_SHUTDOWN_MS = 8000;
 
 /**
  * Keeps the app on the latest release published to GitHub (see `publish` in electron-builder.yml): checks on launch
@@ -76,7 +78,7 @@ export class Updater {
   private async check(): Promise<UpdateState> {
     // Busy or already downloaded: nothing to look for.
     if (
-      ['disabled', 'checking', 'downloading', 'ready'].includes(
+      ['disabled', 'checking', 'downloading', 'ready', 'installing'].includes(
         this.state.status,
       )
     )
@@ -97,7 +99,15 @@ export class Updater {
       updateCheck: () => this.check(),
       updateInstall: async () => {
         if (this.state.status !== 'ready') return;
-        await this.beforeInstall();
+        this.set({status: 'installing'});
+        // The shutdown and the bundle swap take several seconds; hide the windows so the click visibly does something.
+        for (const win of BrowserWindow.getAllWindows()) win.hide();
+        // A hung MCP server or shell mustn't keep the update from installing.
+        await Promise.race([
+          this.beforeInstall().catch(() => undefined),
+          new Promise(resolve => setTimeout(resolve, INSTALL_SHUTDOWN_MS)),
+        ]);
+
         autoUpdater.quitAndInstall();
       },
     };

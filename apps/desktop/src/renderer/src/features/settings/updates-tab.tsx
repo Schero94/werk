@@ -37,6 +37,8 @@ function describe(s: UpdateState): string {
       return `Downloading ${s.next ?? 'update'}… ${s.percent ?? 0}%`;
     case 'ready':
       return `Version ${s.next} is ready. It installs when you restart.`;
+    case 'installing':
+      return `Installing ${s.next ?? 'the update'}… the app will reopen.`;
     case 'error':
       return `Couldn’t check for updates: ${s.error ?? 'unknown error'}`;
     default:
@@ -68,7 +70,12 @@ export function UpdatesTab({blurb}: {blurb: string}) {
                 variant="outline"
                 disabled={
                   !state ||
-                  ['disabled', 'checking', 'downloading'].includes(state.status)
+                  [
+                    'disabled',
+                    'checking',
+                    'downloading',
+                    'installing',
+                  ].includes(state.status)
                 }
                 onClick={() => void local?.updateCheck()}
               >
