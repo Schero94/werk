@@ -107,6 +107,7 @@ import {totalCost} from '@/lib/cost';
 import {host, local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
+import {AppLoading} from './app-loading';
 import {AppRail} from './app-rail';
 import {LiveTranscriptView} from './live-transcript-view';
 import {Titlebar} from './titlebar';
@@ -574,7 +575,7 @@ export function App() {
 
   const cloudProgress = useCloudProgress(session?.threadId ?? null);
 
-  if (!settings || !workspace || !session) return null;
+  if (!settings || !workspace || !session) return <AppLoading />;
   if (onboarding)
     return (
       <Onboarding
