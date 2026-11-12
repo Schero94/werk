@@ -19,11 +19,11 @@ export function AppRail({
   onSettings: () => void;
 }) {
   return (
-    // The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome].
+    // Transparent so the window shows through; the shorthand also clears the paper layers the mailchimp theme gives [data-chrome].
     <nav
       data-chrome="rail"
       aria-label="Sections"
-      className="flex w-14 shrink-0 flex-col items-center gap-3 pt-2.5 [background:var(--color-floor)]"
+      className="flex w-14 shrink-0 flex-col items-center gap-3 pt-2.5 [background:transparent]"
     >
       <RailButton
         active={view === 'chat'}
