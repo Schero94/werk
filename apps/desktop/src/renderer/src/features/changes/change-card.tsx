@@ -11,7 +11,7 @@ export interface SnippetEdit {
 }
 
 /** The header's path; clicking it opens the whole file in its own tab next to the chat, when there's a thread to open it in. */
-function OpenablePath({path}: {path: string}) {
+export function OpenablePath({path}: {path: string}) {
   const {openFile} = useArtifacts();
   if (!openFile || !path) return <FilePath path={path} />;
 

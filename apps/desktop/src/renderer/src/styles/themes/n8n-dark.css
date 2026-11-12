@@ -67,11 +67,11 @@
   --color-code-bg: var(--color-surface);
   --color-code-gutter: var(--color-muted-soft);
   --color-code-hunk: var(--color-surface-card);
-  --color-diff-insert-line: var(--color-success-soft);
-  --color-diff-insert-word: oklch(79.14% 0.2091 151.66 / 0.18);
+  --color-diff-insert-line: oklch(76% 0.15 155 / 0.1);
+  --color-diff-insert-word: oklch(76% 0.15 155 / 0.24);
   --color-diff-insert-ink: oklch(87.04% 0.149 154.62);
-  --color-diff-delete-line: var(--color-error-soft);
-  --color-diff-delete-word: oklch(80.53% 0.1109 19.78 / 0.18);
+  --color-diff-delete-line: oklch(70% 0.16 22 / 0.11);
+  --color-diff-delete-word: oklch(70% 0.16 22 / 0.26);
   --color-diff-delete-ink: oklch(80.53% 0.1109 19.78);
   --color-selection: oklch(78.07% 0.136 5.02 / 0.3);
   --color-focus-ring: rgb(255 255 255 / 70%);

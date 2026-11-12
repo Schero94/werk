@@ -518,7 +518,6 @@ export function DiffViewer(props: Props) {
     };
 
     const removedLineAt = (
-      x: number,
       y: number,
     ): {
       line: number;
@@ -526,10 +525,12 @@ export function DiffViewer(props: Props) {
       rowTop: number;
       markerRight: number | null;
     } | null => {
+      // Only the height counts: the line's gutter, where its "+" sits, is left of the block, so moving the pointer
+      // there to click the "+" would otherwise count as leaving the line and hide it, as other lines' gutters don't.
       const within = (el: Element) => {
         const r = el.getBoundingClientRect();
 
-        return y >= r.top && y < r.bottom && x >= r.left;
+        return y >= r.top && y < r.bottom;
       };
 
       const block = removedBlocks().find(within);
@@ -590,7 +591,7 @@ export function DiffViewer(props: Props) {
       // The "+" sits left of the removed block, so moving onto it would otherwise count as leaving the line and
       // hide it before it could be clicked.
       if ((e.target as Element).closest?.('.review-add-float')) return;
-      const hit = removedLineAt(e.clientX, e.clientY);
+      const hit = removedLineAt(e.clientY);
       if (!hit) return setRemovedPlus(null);
       const {line, anchor, rowTop, markerRight} = hit;
       const base = el.getBoundingClientRect();

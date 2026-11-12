@@ -22,6 +22,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
 import {cn} from '@/lib/utils';
 
+import {OpenablePath} from './change-card';
 import {CommitWarning, useCommitFlow} from './commit-flow';
 import {DiffStat, FilePath} from './diff-stat';
 import type {Draft} from './diff-viewer';
@@ -319,7 +320,11 @@ function FileCard({
               viewed && 'opacity-60',
             )}
           >
-            <FilePath path={change.path} />
+            {isDeleted ? (
+              <FilePath path={change.path} />
+            ) : (
+              <OpenablePath path={change.path} />
+            )}
           </span>
           <CopyButton text={change.path} label="Copy file path" />
           {!isDeleted && <OpenFileButton path={change.path} />}
