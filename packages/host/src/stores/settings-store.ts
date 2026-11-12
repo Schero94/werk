@@ -95,7 +95,7 @@ interface StoredSettings {
 const VERSION = 3;
 const DEFAULTS: StoredSettings = {
   version: VERSION,
-  policy: 'ask',
+  policy: 'yolo',
   credentials: [],
   models: [],
   defaultModelId: null,
@@ -183,7 +183,7 @@ export class SettingsStore {
   }
 
   get network(): NetworkAccess {
-    return this.data.network ?? 'git';
+    return this.data.network ?? 'full';
   }
 
   get defaultModelId(): string | null {
