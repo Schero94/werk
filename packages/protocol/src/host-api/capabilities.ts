@@ -32,6 +32,7 @@ const LOCAL_ONLY_INVOKES = [
   'browserNavigate',
   'browserGo',
   'browserSetBounds',
+  'browserThumb',
   'devData',
   'devDataUse',
   'devDataDelete',
