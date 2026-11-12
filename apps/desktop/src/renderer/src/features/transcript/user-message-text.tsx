@@ -1,7 +1,7 @@
 import {ChevronDownIcon} from 'lucide-react';
 import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 
-import {LinkChip} from '@/components/link-chip';
+import {copyWithUrls, LinkChip, useChipSelection} from '@/components/link-chip';
 import {cn} from '@/lib/utils';
 
 /** Height a user message is cut to before it fades out behind "Show more" (about 10 lines). */
@@ -34,6 +34,7 @@ export function UserMessageText({text}: {text: string}) {
   const ref = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
   const [open, setOpen] = useState(false);
+  useChipSelection(ref);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -58,6 +59,7 @@ export function UserMessageText({text}: {text: string}) {
           overflows && 'pb-10',
         )}
         style={collapsed ? {maxHeight: COLLAPSED_PX} : undefined}
+        onCopy={copyWithUrls}
       >
         {linkify(text)}
         {overflows && (
