@@ -13,9 +13,11 @@ import {
 import type {Pushes} from '@rokura/protocol/host-api/ipc';
 import {app, BrowserWindow} from 'electron';
 
+import {AppBrowser} from './browser';
 import {DevData} from './dev-data';
 import {electronEnv} from './electron-env';
 import {EventBatcher} from './event-batcher';
+import {browserHandlers} from './ipc/browser-handlers';
 import {devDataHandlers} from './ipc/dev-data-handlers';
 import {ipcAdapter} from './ipc/register';
 import {terminalHandlers} from './ipc/terminal-handlers';
@@ -49,6 +51,8 @@ if (app.isPackaged)
 registerPreviewScheme();
 
 const window = new MainWindow();
+// Lives as long as the app, across the dev build's host rebuilds, so the page and its sign-ins stay put.
+const browser = new AppBrowser(window);
 // The window is one subscriber to what the host pushes; a remote client would be another.
 const events = new HostEvents();
 let host: Host | undefined;
@@ -75,7 +79,11 @@ let appHandlers: AppHandlers | undefined;
  */
 function boot(): Host {
   // Built on every boot: the dev build can switch the data folder between boots.
-  const built = createHost({env: electronEnv(window), events});
+  const built = createHost({
+    env: electronEnv(window, browser.control),
+    events,
+  });
+
   const shells = new Terminals({
     onData: (id, data, end) => events.push('terminalData', {id, data, end}),
     onExit: (id, exitCode) => {
@@ -90,6 +98,7 @@ function boot(): Host {
   terminals = shells;
   appHandlers = {
     ...terminalHandlers(built.context, tabs, shells),
+    ...browserHandlers(browser),
     ...devDataHandlers(devData, restart),
   };
 
@@ -101,6 +110,7 @@ const QUIT_SNAPSHOT_MS = 5000;
 
 async function shutdown(): Promise<void> {
   terminals?.shutdown();
+  if (quitting) browser.dispose();
   await host?.dispose(QUIT_SNAPSHOT_MS);
 }
 

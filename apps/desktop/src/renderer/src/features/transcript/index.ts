@@ -1,4 +1,7 @@
+export {ApprovalCard} from './approval-card';
 export {multiEditStrings} from './edit-input';
+export {ProposalCard} from './proposal-card';
+export {QuestionCard} from './question-card';
 export {commandInput, EditDiff, editStrings, FileExcerpt} from './tool-row';
 export {
   type Action,

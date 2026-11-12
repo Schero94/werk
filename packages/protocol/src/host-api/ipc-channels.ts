@@ -100,6 +100,12 @@ export const invokeChannels = {
   terminalWrite: 'terminal:write',
   terminalResize: 'terminal:resize',
   terminalClear: 'terminal:clear',
+  browserTabs: 'browser:tabs',
+  browserOpen: 'browser:open',
+  browserClose: 'browser:close',
+  browserNavigate: 'browser:navigate',
+  browserGo: 'browser:go',
+  browserSetBounds: 'browser:set-bounds',
   devData: 'devdata:get',
   devDataUse: 'devdata:use',
   devDataDelete: 'devdata:delete',
@@ -121,4 +127,5 @@ export const pushChannels = {
   tabsChanged: 'tabs:changed',
   cloudProgress: 'cloud:progress',
   fullscreenChanged: 'window:fullscreen-changed',
+  browserChanged: 'browser:changed',
 } as const;

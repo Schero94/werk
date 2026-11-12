@@ -8,14 +8,19 @@ import {
   type PreviewPage,
 } from '@rokura/protocol/host-api/preview';
 import {cn} from 'cn';
-import {AppWindowIcon, FileTextIcon, PresentationIcon} from 'lucide-react';
+import {
+  AppWindowIcon,
+  FileTextIcon,
+  GlobeIcon,
+  PresentationIcon,
+} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 
 import type {ArtifactVersion} from './model';
 
-/** A page the agent built, a canvas it drew, or a project file the user opened. */
+/** A page the agent built, a canvas it drew, a project file the user opened, or a browser tab. */
 export function ArtifactIcon({
   kind,
   size = 14,
@@ -30,7 +35,9 @@ export function ArtifactIcon({
       ? PresentationIcon
       : kind === 'file'
         ? FileTextIcon
-        : AppWindowIcon;
+        : kind === 'browser'
+          ? GlobeIcon
+          : AppWindowIcon;
 
   return (
     <Icon

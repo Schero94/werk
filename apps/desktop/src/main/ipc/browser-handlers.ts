@@ -1,0 +1,25 @@
+import type {Handlers} from '@rokura/host';
+
+import type {AppBrowser} from '../browser';
+
+type BrowserHandlers = Pick<
+  Handlers,
+  | 'browserTabs'
+  | 'browserOpen'
+  | 'browserClose'
+  | 'browserNavigate'
+  | 'browserGo'
+  | 'browserSetBounds'
+>;
+
+/** The browser tabs' controls: only on the computer showing the window. */
+export function browserHandlers(browser: AppBrowser): BrowserHandlers {
+  return {
+    browserTabs: () => browser.list(),
+    browserOpen: threadId => browser.open(threadId),
+    browserClose: id => browser.close(id),
+    browserNavigate: (id, url) => browser.navigate(id, url),
+    browserGo: (id, where) => browser.go(id, where),
+    browserSetBounds: (id, bounds) => browser.setBounds(id, bounds),
+  };
+}

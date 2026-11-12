@@ -47,6 +47,13 @@ const TOOL_LABELS: Record<string, string> = {
   ask_user: 'Ask',
   memory: 'Memory',
   read_history: 'History',
+  browser_open: 'Open',
+  browser_read: 'Read page',
+  browser_click: 'Click',
+  browser_type: 'Type',
+  browser_navigate: 'Browse',
+  browser_eval: 'Script',
+  browser_screenshot: 'Screenshot',
 };
 
 /** A tool's label: its short name when it has one, else its ID with words split and capitalized. */

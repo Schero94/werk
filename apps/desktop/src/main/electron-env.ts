@@ -78,8 +78,12 @@ export const electronImages: ImageCodec = {
 
 const exec = promisify(execFile);
 
-function desktopShell(window: MainWindow): DesktopShell {
+function desktopShell(
+  window: MainWindow,
+  browser?: DesktopShell['browser'],
+): DesktopShell {
   return {
+    ...(browser ? {browser} : {}),
     openPath: path => shell.openPath(path),
     showItemInFolder: path => shell.showItemInFolder(path),
     openExternal: url => shell.openExternal(url),
@@ -111,13 +115,16 @@ function desktopShell(window: MainWindow): DesktopShell {
 }
 
 /** The host environment of the desktop app, on the current userData folder (which the dev build can switch). */
-export function electronEnv(window: MainWindow): HostEnv {
+export function electronEnv(
+  window: MainWindow,
+  browser?: DesktopShell['browser'],
+): HostEnv {
   return {
     dataDir: app.getPath('userData'),
     homeDir: homedir(),
     cipher: keychainCipher,
     images: electronImages,
     sandboxes: localSandboxes('auto'),
-    desktop: desktopShell(window),
+    desktop: desktopShell(window, browser),
   };
 }

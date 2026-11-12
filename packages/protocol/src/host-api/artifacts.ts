@@ -7,13 +7,17 @@ import {SHOW_PREVIEW} from './preview.ts';
  * they differ only in how they were made, which `ArtifactKind` records for labels and icons.
  * Users see the kind's own name (Canvas, Preview); "artifacts" is the word for both.
  */
-export type ArtifactKind = 'preview' | 'canvas' | 'file';
+export type ArtifactKind = 'preview' | 'canvas' | 'file' | 'browser';
 
-/** What users call each kind. A file is one of the project's own files the user opened from the transcript. */
+/**
+ * What users call each kind. A file is one of the project's own files the user opened from the transcript; a browser
+ * is a tab of the app's built-in browser, opened by the user or the agent.
+ */
 export const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = {
   preview: 'Preview',
   canvas: 'Canvas',
   file: 'File',
+  browser: 'Browser',
 };
 
 /**

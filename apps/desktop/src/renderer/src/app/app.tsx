@@ -23,6 +23,13 @@ import {
   useFileTabs,
   versionAt,
 } from '@/features/artifacts';
+import {AgentPanel, agentAsk} from '@/features/browser/agent-panel';
+import {
+  browserTitle,
+  BrowserView,
+  isBrowserTabId,
+  useBrowserTabs,
+} from '@/features/browser/browser-view';
 import {
   anchor,
   buildTree,
@@ -71,6 +78,7 @@ import {
   type SettingsTabId,
 } from '@/features/settings';
 import {Sidebar, useSidebarOpen} from '@/features/sidebar';
+import {useSkills} from '@/features/skills';
 import {
   NewArtifactPage,
   TabPath,
@@ -290,6 +298,7 @@ export function App() {
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
   const mcpIcons = useMcpIcons(session?.projectId ?? undefined);
+  const {view: skillsView} = useSkills(session?.projectId ?? null);
   const usage = useUsage(workspace);
   const memory = useMemory();
   const contextThread =
@@ -334,9 +343,99 @@ export function App() {
 
   const artifactTabs = useArtifactTabs(threadId, artifacts);
   const openArtifactTab = artifactTabs.open;
+  // An artifact of another thread picked on the new-tab page: it opens once that thread and its transcript are shown.
+  const [openAfterSwitch, setOpenAfterSwitch] = useState<{
+    threadId: string;
+    group: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (
+      !openAfterSwitch ||
+      openAfterSwitch.threadId !== threadId ||
+      !artifacts.byGroup.has(openAfterSwitch.group)
+    )
+      return;
+    setOpenAfterSwitch(null);
+    setActiveTabId(
+      openArtifactTab({group: openAfterSwitch.group, n: null, page: 0}),
+    );
+  }, [openAfterSwitch, threadId, artifacts, openArtifactTab]);
+
   // Project files the user opened from the transcript as artifacts.
   const fileTabs = useFileTabs(threadId);
   const openFileTab = fileTabs.open;
+  // Built-in browser tabs, opened by the user or when the agent opens a page; one comes to the front when it does.
+  // While the agent works and the user leaves the app alone, it follows the agent: to the browser when it acts there,
+  // back to chat when it needs the user or finishes. Anything the user does themselves stops that until they hand
+  // back control by sending a message or answering the agent.
+  const follow = useRef({takenOver: false, inBrowser: false});
+  const browserTabs = useBrowserTabs(
+    threadId,
+    id => {
+      if (follow.current.takenOver) return;
+      follow.current.inBrowser = true;
+      setActiveTabId(id);
+    },
+    () => {
+      follow.current.takenOver = true;
+    },
+  );
+
+  useEffect(() => {
+    const takeOver = (e: Event) => {
+      if (e.isTrusted) follow.current.takenOver = true;
+    };
+
+    const events = ['pointerdown', 'keydown', 'wheel'] as const;
+    for (const ev of events)
+      window.addEventListener(ev, takeOver, {capture: true, passive: true});
+
+    return () => {
+      for (const ev of events)
+        window.removeEventListener(ev, takeOver, {capture: true});
+    };
+  }, []);
+
+  const awaiting = awaitingUser(transcript.items);
+  const handedBack = useRef({running: transcript.running, awaiting});
+  useEffect(() => {
+    const before = handedBack.current;
+    handedBack.current = {running: transcript.running, awaiting};
+
+    // A new turn, or the user just answered the agent: they're handing control back.
+    if (
+      (transcript.running && !before.running) ||
+      (before.awaiting && !awaiting)
+    ) {
+      follow.current.takenOver = false;
+
+      return;
+    }
+
+    // The agent needs the user or is done: take them back to chat, if it was the app that brought them to the browser.
+    if (
+      (awaiting || !transcript.running) &&
+      follow.current.inBrowser &&
+      !follow.current.takenOver
+    ) {
+      follow.current.inBrowser = false;
+      setActiveTabId(id => (id && isBrowserTabId(id) ? null : id));
+    }
+  }, [transcript.running, awaiting]);
+
+  useEffect(() => {
+    follow.current = {takenOver: false, inBrowser: false};
+  }, [threadId]);
+
+  // What the agent needs from the user, shown beside a browser page so they can act without leaving it.
+  const browserAsk = useMemo(
+    () => agentAsk(transcript.items, transcript.running),
+    [transcript.items, transcript.running],
+  );
+
+  // The closing message the user hid, so it stays hidden until the agent says something new.
+  const [hiddenAsk, setHiddenAsk] = useState<string | null>(null);
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
       threadId,
@@ -417,6 +516,7 @@ export function App() {
   const toolTabs = usePlaceTabs(session?.projectId ?? null, placeWorktreeId);
   // Whether a tab of the current thread is still open; another thread's tabs are checked once it's shown.
   const tabOpen = (tab: string) =>
+    browserTabs.tabs.some(t => t.id === tab) ||
     artifactTabs.tabs.some(t => t.id === tab) ||
     fileTabs.tabs.some(t => t.id === tab) ||
     toolTabs.some(t => t.id === tab);
@@ -579,8 +679,9 @@ export function App() {
   const showingTool = showingThreadArea && Boolean(activeTool);
   const activeArtifact = artifactTabs.tabs.find(t => t.id === activeTabId);
   const activeFile = fileTabs.tabs.find(t => t.id === activeTabId);
+  const activeBrowser = browserTabs.tabs.find(t => t.id === activeTabId);
   const showingArtifact =
-    showingThreadArea && Boolean(activeArtifact || activeFile);
+    showingThreadArea && Boolean(activeArtifact || activeFile || activeBrowser);
 
   // A tab other than the conversation is in front, covering it.
   const showingTab = showingTool || showingArtifact;
@@ -779,14 +880,18 @@ export function App() {
   const closeTab = (id: string) => {
     // The neighbour to the left takes its place, or the conversation when it was the first.
     if (id === activeTabId) {
-      const order = [...artifactTabs.tabs, ...fileTabs.tabs, ...toolTabs].map(
-        t => t.id,
-      );
+      const order = [
+        ...artifactTabs.tabs.map(t => t.id),
+        ...fileTabs.tabs.map(t => t.id),
+        ...browserTabs.tabs.map(t => t.id),
+        ...toolTabs.map(t => t.id),
+      ];
 
       selectTab(order[order.indexOf(id) - 1] ?? null);
     }
 
-    if (isArtifactTabId(id)) artifactTabs.close(id);
+    if (isBrowserTabId(id)) browserTabs.close(id);
+    else if (isArtifactTabId(id)) artifactTabs.close(id);
     else if (isFileTabId(id)) fileTabs.close(id);
     else if (place && local)
       void local
@@ -798,6 +903,7 @@ export function App() {
     <Composer
       draftKey={draftKey}
       docked={docked}
+      skills={skillsView?.skills}
       disabled={!ready}
       running={transcript.running}
       awaiting={awaitingUser(transcript.items)}
@@ -982,6 +1088,11 @@ export function App() {
                       id: t.id,
                       title: t.title,
                       kind: 'file' as const,
+                    })),
+                    ...browserTabs.tabs.map(t => ({
+                      id: t.id,
+                      title: browserTitle(t),
+                      kind: 'browser' as const,
                     })),
                   ]}
                   tabs={toolTabs}
@@ -1233,6 +1344,29 @@ export function App() {
                     />
                   ) : showingNewArtifact ? (
                     <NewArtifactPage
+                      projectId={project?.id ?? null}
+                      threadId={threadId}
+                      openTabs={[
+                        ...browserTabs.tabs.map(t => ({
+                          id: t.id,
+                          title: browserTitle(t),
+                          kind: 'browser' as const,
+                        })),
+                        ...fileTabs.tabs.map(t => ({
+                          id: t.id,
+                          title: t.title,
+                          kind: 'file' as const,
+                        })),
+                      ]}
+                      onOpenTab={id => {
+                        setShowNewArtifact(false);
+                        setActiveTabId(id);
+                      }}
+                      onOpenOther={(otherThread, group) => {
+                        setShowNewArtifact(false);
+                        setOpenAfterSwitch({threadId: otherThread, group});
+                        void host.openThread(otherThread);
+                      }}
                       folders={
                         project?.sources
                           .filter(a => a.kind === 'folder')
@@ -1253,6 +1387,17 @@ export function App() {
                           ? i => {
                               setShowNewArtifact(false);
                               void openTerminalTab(i);
+                            }
+                          : undefined
+                      }
+                      onNewBrowser={
+                        local && threadId
+                          ? () => {
+                              setShowNewArtifact(false);
+                              void browserTabs
+                                .open()
+                                .then(id => id && setActiveTabId(id))
+                                .catch((err: unknown) => console.error(err));
                             }
                           : undefined
                       }
@@ -1425,7 +1570,10 @@ export function App() {
               )}
 
               {/* Every open artifact stays mounted, like tool tabs, so its page keeps its state between visits. */}
-              {artifactTabs.tabs.length + fileTabs.tabs.length > 0 && (
+              {artifactTabs.tabs.length +
+                fileTabs.tabs.length +
+                browserTabs.tabs.length >
+                0 && (
                 <div
                   className={cn(
                     'absolute inset-0 overflow-hidden',
@@ -1471,6 +1619,48 @@ export function App() {
                         <FileView
                           tab={t}
                           active={active}
+                          onBack={() => selectTab(null)}
+                          onClose={() => closeTab(t.id)}
+                        />
+                      </div>
+                    );
+                  })}
+                  {browserTabs.tabs.map(t => {
+                    const active = showingArtifact && t.id === activeTabId;
+
+                    return (
+                      <div
+                        key={t.id}
+                        className={cn('absolute inset-0', !active && 'hidden')}
+                      >
+                        <BrowserView
+                          tab={t}
+                          active={active}
+                          aside={
+                            browserAsk &&
+                            !(
+                              browserAsk.kind === 'done' &&
+                              browserAsk.id === hiddenAsk
+                            ) && (
+                              <AgentPanel
+                                ask={browserAsk}
+                                onAnswer={answer}
+                                onReply={
+                                  ready
+                                    ? text =>
+                                        void send(text, []).catch(
+                                          (err: unknown) => console.error(err),
+                                        )
+                                    : undefined
+                                }
+                                onOpenChat={() => selectTab(null)}
+                                onDismiss={() =>
+                                  browserAsk.kind === 'done' &&
+                                  setHiddenAsk(browserAsk.id)
+                                }
+                              />
+                            )
+                          }
                           onBack={() => selectTab(null)}
                           onClose={() => closeTab(t.id)}
                         />

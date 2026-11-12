@@ -98,6 +98,11 @@ const DevDataId = z
   .regex(/^[\w.-]+$/)
   .max(200);
 
+const BrowserId = z
+  .string()
+  .regex(/^browser:[\w-]+$/)
+  .max(200);
+
 const Paths = z.array(z.string().min(1).max(4096)).max(10_000);
 
 export const invokes = {
@@ -401,6 +406,33 @@ export const invokes = {
   ),
   /** Forgets a shell's past output, so a tab shown again later doesn't replay what ⌘K cleared. */
   terminalClear: returns()(z.tuple([Id])),
+  /** Every built-in browser tab open, in every thread, with its page. */
+  browserTabs: returns<BrowserTab[]>()(none),
+  /** Opens an empty browser tab in a thread and returns it. */
+  browserOpen: returns<BrowserTab>()(z.tuple([Id])),
+  /** Closes a browser tab, dropping its page and history. */
+  browserClose: returns()(z.tuple([BrowserId])),
+  /** Loads an address or search terms in a browser tab. */
+  browserNavigate: returns<BrowserTab>()(
+    z.tuple([BrowserId, z.string().trim().min(1).max(8192)]),
+  ),
+  browserGo: returns<BrowserTab>()(
+    z.tuple([BrowserId, z.enum(['back', 'forward', 'reload', 'stop'])]),
+  ),
+  /** Where a browser tab's page sits in the window, in CSS pixels, or null when it isn't showing. */
+  browserSetBounds: returns()(
+    z.tuple([
+      BrowserId,
+      z
+        .object({
+          x: z.number().min(0).max(100_000),
+          y: z.number().min(0).max(100_000),
+          width: z.number().min(0).max(100_000),
+          height: z.number().min(0).max(100_000),
+        })
+        .nullable(),
+    ]),
+  ),
   /** Dev build only: the saved databases and which one is in use. */
   devData: returns<DevDataState>()(none),
   /** Dev build only: switches to a saved database, a new empty one ("fresh"), or the shared folder (null), then reloads. */
@@ -435,6 +467,32 @@ export interface Pushes {
   cloudProgress: {threadId: string; message: string};
   /** The window entered or left full screen; macOS hides the traffic lights there. */
   fullscreenChanged: boolean;
+  /**
+   * A browser tab opened, changed or (`closed`) went away; `reveal` when the agent opened something the user should
+   * see; `touched` when the user clicked, typed or scrolled in the page themselves.
+   */
+  browserChanged: {
+    tab: BrowserTab;
+    reveal?: boolean;
+    closed?: boolean;
+    touched?: boolean;
+  };
+}
+
+/** A built-in browser tab: it belongs to one thread, like an artifact. */
+export interface BrowserTab extends BrowserState {
+  /** Starts with `browser:`, so it never clashes with other tab ids. */
+  id: string;
+  threadId: string;
+}
+
+/** A browser tab's current page. */
+export interface BrowserState {
+  url: string;
+  title: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
 }
 
 type PushName = keyof typeof pushChannels;

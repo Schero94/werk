@@ -29,6 +29,8 @@ export {sandboxMounts} from './sources.ts';
 export {threadUsage} from './usage.ts';
 export {Dispatcher, type DispatchOptions, type Handlers} from './dispatcher.ts';
 export {
+  type BrowserControl,
+  type BrowserPage,
   type DesktopShell,
   type HostEnv,
   type ImageCodec,

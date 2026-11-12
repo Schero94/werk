@@ -26,6 +26,12 @@ const LOCAL_ONLY_INVOKES = [
   'terminalWrite',
   'terminalResize',
   'terminalClear',
+  'browserTabs',
+  'browserOpen',
+  'browserClose',
+  'browserNavigate',
+  'browserGo',
+  'browserSetBounds',
   'devData',
   'devDataUse',
   'devDataDelete',
@@ -38,6 +44,7 @@ const LOCAL_ONLY_PUSHES = [
   'terminalExit',
   'tabsChanged',
   'fullscreenChanged',
+  'browserChanged',
 ] as const satisfies readonly PushName[];
 
 export type LocalInvokeName = (typeof LOCAL_ONLY_INVOKES)[number];

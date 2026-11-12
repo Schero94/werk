@@ -29,6 +29,33 @@ export interface DesktopShell {
   openInBrowser(path: string): Promise<void>;
   /** Draws a page in a hidden window and runs a check in it, so a canvas is checked before the user sees it. */
   inspectPage?: PageInspector;
+  /**
+   * The browser built into the app, which the user sees in tabs and the agent drives with the browser tools. Each
+   * thread has its own tabs; the agent drives the one of its thread the user last looked at, or opens one.
+   */
+  browser?: {forThread(threadId: string): BrowserControl};
+}
+
+/** A page in the built-in browser, as the agent's tools report it. */
+export interface BrowserPage {
+  url: string;
+  title: string;
+}
+
+/** Drives the app's built-in browser. Targets are refs from `read` (e.g. "12") or CSS selectors. */
+export interface BrowserControl {
+  /** Loads a URL and brings the thread's browser tab to the front; resolves once the page has loaded. */
+  open(url: string): Promise<BrowserPage>;
+  /** The page's text, with its links, buttons and fields numbered as refs for `click` and `type`. */
+  read(): Promise<{page: BrowserPage; text: string}>;
+  click(target: string): Promise<BrowserPage>;
+  /** Replaces a field's value with `text`; `submit` presses Enter after. */
+  type(target: string, text: string, submit: boolean): Promise<BrowserPage>;
+  go(where: 'back' | 'forward' | 'reload'): Promise<BrowserPage>;
+  /** Runs a script in the page and returns its result as JSON text. */
+  evaluate(script: string): Promise<string>;
+  /** The visible part of the page as PNG; null when nothing is showing. */
+  screenshot(): Promise<Buffer | null>;
 }
 
 /** Image work for attachments. The desktop app uses Electron's; `passthroughImages` does none. */

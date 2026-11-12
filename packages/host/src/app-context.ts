@@ -28,6 +28,7 @@ import type {
   Workspace,
 } from '@rokura/protocol/host-api/types';
 
+import {browserTools} from './browser';
 import {canvasTools} from './canvas';
 import {ThemeChoices} from './canvas-theme';
 import {CloudThreads} from './cloud';
@@ -286,6 +287,14 @@ export class AppContext {
             threadDir: store.attachmentsDir(threadId),
             sandbox: runtime.sandbox,
           }),
+          ...(this.env.desktop?.browser
+            ? [
+                browserTools({
+                  browser: this.env.desktop.browser.forThread(threadId),
+                  threadDir: store.attachmentsDir(threadId),
+                }),
+              ]
+            : []),
           appTools({
             mcp: mcpAppTool({service: this.mcp, project, onChanged}),
             settings: {host: this.settingsHost, threadId},

@@ -2,7 +2,7 @@ import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
 } from '@rokura/protocol/host-api/artifacts';
-import {FileTextIcon, GlobeIcon, SearchIcon} from 'lucide-react';
+import {FileTextIcon, SearchIcon} from 'lucide-react';
 import {type KeyboardEvent, type ReactNode, useState} from 'react';
 
 import {TerminalIcon} from '@/components/icons';
@@ -19,7 +19,6 @@ export interface ArtifactChoice {
 /** Kinds that are coming: listed so the palette shows where it's going, but not selectable yet. */
 const SOON = [
   {key: 'file', icon: <FileTextIcon size={16} />, title: 'Open file'},
-  {key: 'browser', icon: <GlobeIcon size={16} />, title: 'New browser'},
 ];
 
 const ROW =
@@ -33,12 +32,15 @@ export function NewArtifactPage({
   folders,
   artifacts,
   onNewTerminal,
+  onNewBrowser,
   onOpenArtifact,
 }: {
   folders: string[];
   artifacts: ArtifactChoice[];
   /** Absent when the host can't run terminals. */
   onNewTerminal?: (folderIndex: number) => void;
+  /** Absent when the host has no built-in browser, or the thread isn't saved yet. */
+  onNewBrowser?: () => void;
   onOpenArtifact: (group: string) => void;
 }) {
   const [query, setQuery] = useState('');
@@ -56,6 +58,15 @@ export function NewArtifactPage({
         run: () => onNewTerminal(i),
       }))
     : [];
+
+  if (onNewBrowser)
+    create.push({
+      key: 'browser',
+      icon: <ArtifactIcon kind="browser" size={16} />,
+      title: 'New browser',
+      note: '',
+      run: onNewBrowser,
+    });
 
   const existing: Item[] = artifacts.map(a => ({
     key: a.group,
