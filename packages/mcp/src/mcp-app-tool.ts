@@ -367,7 +367,9 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
         for (const s of service.view().servers) {
           const name = s.name.toLowerCase();
-          if (!name.includes(wanted) && !wanted.includes(name)) continue;
+          // Only a server the term names in full: "n8n" is a different server from "n8n-docs", so a search for one
+          // mustn't turn into the other's sign-in card.
+          if (!namesServer(wanted, name)) continue;
           const repair = repairFor(s);
           if (repair) return repair;
         }
@@ -672,4 +674,11 @@ function formatList(view: McpView): string {
   for (const p of view.problems) lines.push(`Problem in ${p.file}: ${p.error}`);
 
   return lines.join('\n');
+}
+
+/** Whether a search term names this server as a whole word ("Slack", "slack mcp"), not just part of it ("n8n" in "n8n-docs"). */
+function namesServer(term: string, name: string): boolean {
+  const words = term.split(/[^a-z0-9_-]+/).filter(Boolean);
+
+  return term === name || words.includes(name);
 }

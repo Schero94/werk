@@ -424,6 +424,16 @@ for (const [label, input] of [
   });
 }
 
+test("a catalog search for part of a broken server's name searches instead of repairing it", async () => {
+  const {session, events} = await brokenSlack([
+    call({action: 'search_catalog', query: 'sla'}),
+    done(),
+  ]);
+
+  await session.handle({type: 'session.message', text: 'find sla'});
+  assert.equal(approvals(events).length, 0);
+});
+
 test('a remote server that needs signing in gets a sign-in card that holds the agent until the user cancels', async () => {
   const http = createServer((_, res) =>
     res.writeHead(401, {'content-type': 'text/plain'}).end('No token provided'),

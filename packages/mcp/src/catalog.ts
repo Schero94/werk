@@ -12,9 +12,23 @@ import type {IconFinder} from './icons.ts';
 type Curated = Omit<McpCatalogEntry, 'source' | 'icon'> & {
   /** The vendor's site, where its logo is found. */
   site: string;
+  /** A bundled logo (data URL), used instead of looking one up on the site. */
+  icon?: string;
   /** More words people search for it by. */
   tags?: string[];
 };
+
+/** The official n8n symbol in n8n's brand pink, from https://guidelines.n8n.design (logo/symbol). */
+const N8N_ICON = `data:image/svg+xml;base64,${Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -72 240 240"><path fill="#EA4B71" d="M48 96C52.5 96 54 94.5 54 90V78C54 60 60 54 78 54H90C108 54 114 60 114 78V90C114 94.5 115.5 96 120 96C124.5 96 126 94.5 126 90V78C126 60 132 54 150 54H162C180 54 186 60 186 78V90C186 94.5 187.5 96 192 96C196.5 96 198 94.5 198 90V78C198 60 204 54 222 54H234C238.5 54 240 52.5 240 48C240 43.5 238.5 42 234 42H222C204 42 198 36 198 18V6C198 1.5 196.5 0 192 0C187.5 0 186 1.5 186 6V18C186 36 180 42 162 42H150C132 42 126 36 126 18V6C126 1.5 124.5 0 120 0C115.5 0 114 1.5 114 6V18C114 36 108 42 90 42H78C60 42 54 36 54 18V6C54 1.5 52.5 0 48 0C43.5 0 42 1.5 42 6V18C42 36 36 42 18 42H6C1.5 42 0 43.5 0 48C0 52.5 1.5 54 6 54H18C36 54 42 60 42 78V90C42 94.5 43.5 96 48 96Z"/></svg>',
+).toString('base64')}`;
+
+/** The bundled logo of the curated server a config came from, matched by its URL. */
+export function curatedIcon(config: McpServerConfig): string | undefined {
+  if (!config.url) return undefined;
+
+  return CURATED.find(e => e.icon && e.config.url === config.url)?.icon;
+}
 
 const oauth = {auth: 'oauth' as const, secrets: []};
 const none = {auth: 'none' as const, secrets: []};
@@ -82,6 +96,35 @@ export const CURATED: readonly Curated[] = [
     tags: ['issues', 'tickets', 'project management'],
     config: {url: 'https://mcp.linear.app/mcp'},
     ...oauth,
+  },
+  {
+    id: 'n8n',
+    server: 'n8n',
+    name: 'n8n',
+    description:
+      "Your n8n instance's own server: find, run and build workflows.",
+    homepage: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
+    site: 'n8n.io',
+    tags: ['workflows', 'automation'],
+    icon: N8N_ICON,
+    // Each instance hosts its own server, enabled in Settings → MCP Access, which also gives the access token.
+    config: {
+      url: '${N8N_INSTANCE_URL}/mcp-server/http',
+      headers: {Authorization: 'Bearer ${N8N_MCP_TOKEN}'},
+    },
+    auth: 'secret',
+    secrets: [
+      {
+        name: 'N8N_INSTANCE_URL',
+        label: 'n8n instance URL, e.g. https://you.app.n8n.cloud',
+        help: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
+      },
+      {
+        name: 'N8N_MCP_TOKEN',
+        label: 'n8n MCP access token (Settings → MCP Access)',
+        help: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
+      },
+    ],
   },
   {
     id: 'notion',
@@ -643,7 +686,9 @@ export class McpCatalogSource {
     return found && this.withIcon(found, registryIconUrl(found));
   }
 
-  private curated({site, tags: _, ...e}: Curated): McpCatalogEntry {
+  private curated({site, tags: _, icon, ...e}: Curated): McpCatalogEntry {
+    if (icon) return {...e, source: 'curated', icon};
+
     return this.withIcon({...e, source: 'curated'}, `https://${site}/`);
   }
 

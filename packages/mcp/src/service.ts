@@ -13,7 +13,12 @@ import type {
 } from '@rokura/protocol';
 import {mcpToolName} from '@rokura/protocol';
 
-import {CURATED, type McpCatalogOptions, McpCatalogSource} from './catalog.ts';
+import {
+  CURATED,
+  curatedIcon,
+  type McpCatalogOptions,
+  McpCatalogSource,
+} from './catalog.ts';
 import {
   expandConfig,
   fileServers,
@@ -503,7 +508,9 @@ export class McpService {
     const base = {
       name: server.name,
       config: server.config,
-      icon: server.config.url ? this.icons?.get(server.config.url) : undefined,
+      icon:
+        curatedIcon(server.config) ??
+        (server.config.url ? this.icons?.get(server.config.url) : undefined),
       signedIn: false,
       tools: [] as McpServerStatus['tools'],
     };
