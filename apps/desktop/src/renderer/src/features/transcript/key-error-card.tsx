@@ -26,10 +26,13 @@ export function KeyErrorCard({
   text,
   offer,
   resolved,
+  resends = true,
 }: {
   text: string;
   offer: boolean;
   resolved?: boolean;
+  /** Whether saving a key sends the failed message again; not when no message was sent, e.g. the thread can't start. */
+  resends?: boolean;
 }) {
   const fix = useContext(KeyFixContext);
   const id = useId();
@@ -42,6 +45,8 @@ export function KeyErrorCard({
   const [details, setDetails] = useState(false);
   const canFix = offer && fix;
   const provider = fix?.provider ?? 'The provider';
+  // No key at all reads differently from one the provider turned down.
+  const missing = /no api key/i.test(text);
 
   const submit = async () => {
     if (!fix || !key.trim() || checking || verified) return;
@@ -72,7 +77,11 @@ export function KeyErrorCard({
           <CircleAlertIcon size={14} className="shrink-0 text-muted-ink" />
         )}
         <span className="min-w-0 type-small font-medium text-ink">
-          {verified ? 'API key verified' : 'API key rejected'}
+          {verified
+            ? 'API key verified'
+            : missing
+              ? 'API key missing'
+              : 'API key rejected'}
         </span>
         <span
           className={cn(
@@ -98,10 +107,12 @@ export function KeyErrorCard({
         >
           {verified
             ? saved
-              ? `${provider} accepted this API key. Sending your message again.`
+              ? `${provider} accepted this API key.${resends ? ' Sending your message again.' : ''}`
               : `${provider} accepted the new API key.`
             : (error ??
-              `${provider} didn't accept this API key.${canFix ? ' Paste a new one to test the connection.' : ''}`)}
+              (missing
+                ? `${fix ? `${provider} needs` : 'This model needs'} an API key.${canFix ? ' Paste one to test the connection.' : ''}`
+                : `${provider} didn't accept this API key.${canFix ? ' Paste a new one to test the connection.' : ''}`))}
         </p>
         {canFix && !verified && (
           <form
@@ -117,7 +128,9 @@ export function KeyErrorCard({
                 autoComplete="off"
                 spellCheck={false}
                 aria-label={`${provider} API key`}
-                placeholder="Paste a new API key"
+                placeholder={
+                  missing ? 'Paste an API key' : 'Paste a new API key'
+                }
                 value={key}
                 disabled={checking}
                 onChange={e => setKey(e.target.value)}
