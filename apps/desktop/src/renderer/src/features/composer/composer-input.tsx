@@ -7,7 +7,12 @@ import {
   useState,
 } from 'react';
 
-import {linkChipClass, linkLabel} from '@/components/link-chip';
+import {
+  copyWithUrls,
+  linkChipClass,
+  linkLabel,
+  useChipSelection,
+} from '@/components/link-chip';
 import {cn} from '@/lib/utils';
 
 import {matchSkills, SkillPicker} from './skill-picker';
@@ -196,6 +201,7 @@ export const ComposerInput = forwardRef<
 ) {
   const el = useRef<HTMLDivElement>(null);
   const changed = useRef(onChange);
+  useChipSelection(el);
   changed.current = onChange;
 
   /** The `/query` being typed, while the skills picker is open for it. */
@@ -318,6 +324,11 @@ export const ComposerInput = forwardRef<
             chip.remove();
             sync();
           } else window.open(chip.dataset.url, '_blank');
+        }}
+        // Chips copy and cut as their full URL, so pasting one back makes a chip again.
+        onCopy={copyWithUrls}
+        onCut={e => {
+          if (copyWithUrls(e)) document.execCommand('delete');
         }}
         onPaste={e => {
           e.preventDefault();
