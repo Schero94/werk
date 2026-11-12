@@ -4,6 +4,8 @@ import {Terminal} from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import {useEffect, useMemo, useRef} from 'react';
 
+import {subscribeTheme} from '@/lib/theme';
+
 import {terminalLook} from './xterm-style';
 
 /** Taller output scrolls inside the terminal; shorter output is shown whole. */
@@ -109,6 +111,10 @@ export function CommandTerminal({
     const fit = new FitAddon();
     t.loadAddon(fit);
     t.open(el);
+    const offTheme = subscribeTheme(() => {
+      t.options.theme = terminalLook().theme;
+    });
+
     // Columns first, so the output wraps once at the width it's shown at.
     fitToContent(t, fit);
     // The page scrolls past the terminal unless there's output above or below to scroll to.
@@ -125,6 +131,7 @@ export function CommandTerminal({
 
     return () => {
       observer.disconnect();
+      offTheme();
       t.dispose();
       state.current = null;
     };

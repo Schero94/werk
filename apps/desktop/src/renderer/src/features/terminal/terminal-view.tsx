@@ -6,6 +6,7 @@ import {Terminal} from '@xterm/xterm';
 import {useEffect, useRef} from 'react';
 
 import {host as rokura, local} from '@/lib/host';
+import {subscribeTheme} from '@/lib/theme';
 import {cn} from '@/lib/utils';
 
 import {terminalLook} from './xterm-style';
@@ -34,6 +35,9 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
     t.loadAddon(fit);
     t.open(el);
     term.current = t;
+    const offTheme = subscribeTheme(() => {
+      t.options.theme = terminalLook().theme;
+    });
 
     let disposed = false;
 
@@ -127,6 +131,7 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
     return () => {
       disposed = true;
       observer.disconnect();
+      offTheme();
       offData();
       offExit();
       input.dispose();

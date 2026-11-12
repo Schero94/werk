@@ -5,7 +5,7 @@ import {codeFont, cssColor} from '@/lib/code-style';
 /**
  * The code surface's colours, so the terminal reads like the app's other code views. Opaque on purpose: xterm's
  * stylesheet paints black behind a transparent theme. Red and green are the diff inks, so `git diff` here matches
- * the Changes page; the rest of the ANSI palette stays readable on the light background.
+ * the Changes page; each mode supplies a readable ANSI palette.
  */
 function codeTerminalTheme(): ITheme {
   const background = cssColor('--color-code-bg');
@@ -17,22 +17,22 @@ function codeTerminalTheme(): ITheme {
     cursor: ink,
     cursorAccent: background,
     selectionBackground: cssColor('--color-selection'),
-    black: '#2e3436',
+    black: cssColor('--ansi-black'),
     red: cssColor('--color-diff-delete-ink'),
     green: cssColor('--color-diff-insert-ink'),
-    yellow: '#a36b00',
-    blue: '#1a5fb4',
-    magenta: '#8f3fa8',
-    cyan: '#0e7c86',
-    white: '#8a8a85',
-    brightBlack: '#5e5c64',
-    brightRed: '#e01b24',
-    brightGreen: '#2ea043',
-    brightYellow: '#b88600',
-    brightBlue: '#2a7bde',
-    brightMagenta: '#a347ba',
-    brightCyan: '#1597a3',
-    brightWhite: '#3d3d3a',
+    yellow: cssColor('--ansi-yellow'),
+    blue: cssColor('--ansi-blue'),
+    magenta: cssColor('--ansi-magenta'),
+    cyan: cssColor('--ansi-cyan'),
+    white: cssColor('--ansi-white'),
+    brightBlack: cssColor('--ansi-bright-black'),
+    brightRed: cssColor('--ansi-bright-red'),
+    brightGreen: cssColor('--ansi-bright-green'),
+    brightYellow: cssColor('--ansi-bright-yellow'),
+    brightBlue: cssColor('--ansi-bright-blue'),
+    brightMagenta: cssColor('--ansi-bright-magenta'),
+    brightCyan: cssColor('--ansi-bright-cyan'),
+    brightWhite: cssColor('--ansi-bright-white'),
   };
 }
 

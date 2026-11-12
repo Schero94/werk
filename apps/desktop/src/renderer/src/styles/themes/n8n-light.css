@@ -1,0 +1,99 @@
+/*
+ * Maps Rokura's semantic roles to n8n's current design-system palette.
+ * Source: n8n/packages/frontend/@n8n/design-system/src/css/{_primitives,_tokens}.scss.
+ * Surface = neutral-white, subtle = neutral-100, text = neutral-950/700/600.
+ * Rokura keeps pink for its CTA role (n8n background--brand, not color--primary).
+ */
+:root[data-theme='n8n']:not([data-color-mode='dark']) {
+  color-scheme: light;
+  --color-canvas: oklch(98.51% 0 89.88);
+  --color-surface: #ffffff;
+  --color-surface-soft: oklch(97.02% 0 89.88);
+  --color-surface-card: oklch(95.51% 0 89.88);
+  --color-surface-strong: oklch(92.19% 0 89.88);
+  --color-floor: oklch(95.51% 0 89.88);
+  --color-floor-hover: rgb(0 0 0 / 5%);
+  --color-selected: rgb(0 0 0 / 10%);
+  --color-on-selected: oklch(20.46% 0 89.88);
+  --color-on-selected-muted: oklch(38.67% 0 89.88);
+  --color-ink: oklch(20.46% 0 89.88);
+  --color-body-strong: oklch(20.46% 0 89.88);
+  --color-body: oklch(20.46% 0 89.88);
+  --color-muted: oklch(38.67% 0 89.88);
+  --color-muted-soft: oklch(55.55% 0 89.88);
+  --color-hairline: rgb(0 0 0 / 10%);
+  --color-hairline-soft: rgb(0 0 0 / 5%);
+  --color-hairline-strong: rgb(0 0 0 / 20%);
+  --color-input-border: rgb(0 0 0 / 20%);
+  --color-primary: oklch(78.07% 0.136 5.02);
+  --color-primary-active: oklch(68.08% 0.148 5.02);
+  --color-primary-border: var(--color-primary);
+  --color-primary-disabled: oklch(92.19% 0 89.88);
+  --color-on-primary: oklch(20.46% 0 89.88);
+  --color-on-primary-active: var(--color-on-primary);
+  --color-link-underline: var(--color-primary);
+  --color-danger: oklch(44.46% 0.1774 26.79);
+  --color-danger-active: oklch(39.67% 0.1408 25.71);
+  --color-on-danger: #ffffff;
+  --color-secondary-bg: var(--color-surface-card);
+  --color-secondary-border: var(--color-hairline);
+  --color-secondary-hover: var(--color-surface-strong);
+  --color-accent-1: oklch(40.08% 0.1209 4.81);
+  --color-on-accent-1: #ffffff;
+  --color-accent-2: oklch(95.06% 0.0256 5.65);
+  --color-on-accent-2: var(--color-ink);
+  --color-accent-3: var(--color-primary);
+  --color-on-accent-3: var(--color-on-primary);
+  --color-accent-4: oklch(26.86% 0 89.88);
+  --color-on-accent-4: #ffffff;
+  --color-attention: var(--color-primary);
+  --color-on-attention: var(--color-on-primary);
+  --color-attention-ring: oklch(78.07% 0.136 5.02 / 0.45);
+  --color-unread: oklch(79.14% 0.2091 151.66);
+  --color-unread-ring: oklch(79.14% 0.2091 151.66 / 0.45);
+  --color-success-ink: oklch(44.68% 0.1187 151.4);
+  --color-success-soft: oklch(98.19% 0.0181 155.83);
+  --color-warning-ink: oklch(47.76% 0.1115 60.43);
+  --color-warning-soft: oklch(97.27% 0.0706 103.29);
+  --color-error-ink: oklch(44.46% 0.1774 26.79);
+  --color-error-soft: oklch(97.05% 0.0129 17.38);
+
+  --syntax-comment: var(--color-muted-soft);
+  --syntax-keyword: oklch(40.08% 0.1209 4.81);
+  --syntax-string: oklch(44.68% 0.1187 151.4);
+  --syntax-function: var(--color-ink);
+  --syntax-number: var(--syntax-keyword);
+  --syntax-property: var(--color-muted);
+  --syntax-punctuation: var(--color-muted);
+  --color-code-bg: var(--color-surface);
+  --color-code-gutter: var(--color-muted-soft);
+  --color-code-hunk: var(--color-surface-card);
+  --color-diff-insert-line: var(--color-success-soft);
+  --color-diff-insert-word: oklch(44.68% 0.1187 151.4 / 0.16);
+  --color-diff-insert-ink: var(--color-success-ink);
+  --color-diff-delete-line: var(--color-error-soft);
+  --color-diff-delete-word: oklch(44.46% 0.1774 26.79 / 0.14);
+  --color-diff-delete-ink: var(--color-error-ink);
+  --color-selection: oklch(78.07% 0.136 5.02 / 0.4);
+  --color-focus-ring: rgb(0 0 0 / 40%);
+  --color-overlay: rgb(0 0 0 / 40%);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-md: 0 8px 24px rgb(0 0 0 / 6%);
+  --shadow-lg: 0 24px 48px rgb(0 0 0 / 12%);
+  --shadow-card-edge: 0 0 0 0.5px rgb(0 0 0 / 12%), 0 1px 2px rgb(0 0 0 / 6%);
+
+  --ansi-black: #2e3436;
+  --ansi-yellow: #a36b00;
+  --ansi-blue: #1a5fb4;
+  --ansi-magenta: #8f3fa8;
+  --ansi-cyan: #0e7c86;
+  --ansi-white: #8a8a85;
+  --ansi-bright-black: #5e5c64;
+  --ansi-bright-red: #e01b24;
+  --ansi-bright-green: #2ea043;
+  --ansi-bright-yellow: #b88600;
+  --ansi-bright-blue: #2a7bde;
+  --ansi-bright-magenta: #a347ba;
+  --ansi-bright-cyan: #1597a3;
+  --ansi-bright-white: #3d3d3a;
+}

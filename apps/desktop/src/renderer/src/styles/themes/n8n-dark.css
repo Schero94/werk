@@ -1,0 +1,99 @@
+/*
+ * n8n dark semantic roles, from the same _primitives.scss and _tokens.scss as light.
+ * Surface = neutral-900, subtle = neutral-800, text = white/neutral-200/400.
+ * Status pairs use n8n's dark backgrounds and light foregrounds, not inverted light colours.
+ */
+:root[data-theme='n8n'][data-color-mode='dark'] {
+  color-scheme: dark;
+  --color-canvas: oklch(20.46% 0 89.88);
+  --color-surface: oklch(26.86% 0 89.88);
+  --color-surface-soft: oklch(31.71% 0 89.88);
+  --color-surface-card: oklch(31.71% 0 89.88);
+  --color-surface-strong: oklch(38.67% 0 89.88);
+  --color-floor: oklch(20.46% 0 89.88);
+  --color-floor-hover: rgb(255 255 255 / 10%);
+  --color-selected: rgb(255 255 255 / 15%);
+  --color-on-selected: #ffffff;
+  --color-on-selected-muted: oklch(92.19% 0 89.88);
+  --color-ink: #ffffff;
+  --color-body-strong: #ffffff;
+  --color-body: #ffffff;
+  --color-muted: oklch(92.19% 0 89.88);
+  --color-muted-soft: oklch(79.21% 0 89.88);
+  --color-hairline: rgb(255 255 255 / 15%);
+  --color-hairline-soft: rgb(255 255 255 / 10%);
+  --color-hairline-strong: rgb(255 255 255 / 20%);
+  --color-input-border: rgb(255 255 255 / 20%);
+  --color-primary: oklch(78.07% 0.136 5.02);
+  --color-primary-active: oklch(68.08% 0.148 5.02);
+  --color-primary-border: var(--color-primary);
+  --color-primary-disabled: oklch(31.71% 0 89.88);
+  --color-on-primary: oklch(20.46% 0 89.88);
+  --color-on-primary-active: var(--color-on-primary);
+  --color-link-underline: var(--color-primary);
+  --color-danger: oklch(80.53% 0.1109 19.78);
+  --color-danger-active: oklch(88.34% 0.0616 18.39);
+  --color-on-danger: oklch(25.75% 0.0918 25.84);
+  --color-secondary-bg: var(--color-surface-card);
+  --color-secondary-border: var(--color-hairline);
+  --color-secondary-hover: var(--color-surface-strong);
+  --color-accent-1: oklch(40.08% 0.1209 4.81);
+  --color-on-accent-1: #ffffff;
+  --color-accent-2: oklch(24.87% 0.1 4.8);
+  --color-on-accent-2: oklch(95.06% 0.0256 5.65);
+  --color-accent-3: var(--color-primary);
+  --color-on-accent-3: var(--color-on-primary);
+  --color-accent-4: #ffffff;
+  --color-on-accent-4: oklch(31.71% 0 89.88);
+  --color-attention: var(--color-primary);
+  --color-on-attention: var(--color-on-primary);
+  --color-attention-ring: oklch(78.07% 0.136 5.02 / 0.45);
+  --color-unread: oklch(79.14% 0.2091 151.66);
+  --color-unread-ring: oklch(79.14% 0.2091 151.66 / 0.45);
+  --color-success-ink: oklch(98.19% 0.0181 155.83);
+  --color-success-soft: oklch(26.54% 0.0651 152.77);
+  --color-warning-ink: oklch(97.27% 0.0706 103.29);
+  --color-warning-soft: oklch(42.15% 0.0952 57.94);
+  --color-error-ink: oklch(97.05% 0.0129 17.38);
+  --color-error-soft: oklch(25.75% 0.0918 25.84);
+
+  --syntax-comment: var(--color-muted-soft);
+  --syntax-keyword: oklch(82.05% 0.1071 4.98);
+  --syntax-string: oklch(87.04% 0.149 154.62);
+  --syntax-function: var(--color-ink);
+  --syntax-number: var(--syntax-keyword);
+  --syntax-property: var(--color-muted);
+  --syntax-punctuation: var(--color-muted-soft);
+  --color-code-bg: var(--color-surface);
+  --color-code-gutter: var(--color-muted-soft);
+  --color-code-hunk: var(--color-surface-card);
+  --color-diff-insert-line: var(--color-success-soft);
+  --color-diff-insert-word: oklch(79.14% 0.2091 151.66 / 0.18);
+  --color-diff-insert-ink: oklch(87.04% 0.149 154.62);
+  --color-diff-delete-line: var(--color-error-soft);
+  --color-diff-delete-word: oklch(80.53% 0.1109 19.78 / 0.18);
+  --color-diff-delete-ink: oklch(80.53% 0.1109 19.78);
+  --color-selection: oklch(78.07% 0.136 5.02 / 0.3);
+  --color-focus-ring: rgb(255 255 255 / 70%);
+  --color-overlay: rgb(0 0 0 / 65%);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 25%);
+  --shadow-md: 0 8px 24px rgb(0 0 0 / 30%);
+  --shadow-lg: 0 24px 48px rgb(0 0 0 / 40%);
+  --shadow-card-edge:
+    0 0 0 0.5px rgb(255 255 255 / 15%), 0 1px 2px rgb(0 0 0 / 30%);
+
+  --ansi-black: #6e6e6e;
+  --ansi-yellow: #e5c07b;
+  --ansi-blue: #82b4f0;
+  --ansi-magenta: #cf9de5;
+  --ansi-cyan: #73ccd3;
+  --ansi-white: #d6d6d6;
+  --ansi-bright-black: #9a9a9a;
+  --ansi-bright-red: #ff9b9f;
+  --ansi-bright-green: #a6e3b5;
+  --ansi-bright-yellow: #f5dc9e;
+  --ansi-bright-blue: #a9ceff;
+  --ansi-bright-magenta: #e4b7f5;
+  --ansi-bright-cyan: #a0e8ed;
+  --ansi-bright-white: #ffffff;
+}

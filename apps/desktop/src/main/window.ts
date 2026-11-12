@@ -5,12 +5,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import type {Pushes} from '@rokura/protocol/host-api/ipc';
 import {pushChannels} from '@rokura/protocol/host-api/ipc-channels';
 import {PREVIEW_SCHEME} from '@rokura/protocol/host-api/preview';
-import {
-  BrowserWindow,
-  type IpcMainInvokeEvent,
-  nativeTheme,
-  shell,
-} from 'electron';
+import {BrowserWindow, type IpcMainInvokeEvent, shell} from 'electron';
 
 /**
  * The mascot app icon, rendered from resources/icon.svg. Resolved from the built main folder:
@@ -55,8 +50,6 @@ export class MainWindow {
   }
 
   open(): void {
-    // Every theme is light, so the native glass must be too; in system dark mode it would come out smoky grey.
-    if (process.platform === 'darwin') nativeTheme.themeSource = 'light';
     // In dev, watch-mode restarts would steal focus on every main/core change, so the window opens in the background.
     const isDev = Boolean(process.env.ELECTRON_RENDERER_URL);
     // Hidden until the page has painted, so the user never sees an empty glass frame.

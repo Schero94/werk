@@ -11,15 +11,17 @@ export function cssColor(name: string): string {
   document.body.append(probe);
   const value = getComputedStyle(probe).color;
   probe.remove();
-  const parts = value.match(/[\d.]+/g)?.map(Number) ?? [];
-  if (!value.startsWith('rgb') || parts.length < 3) return '#000000';
-  const [r, g, b, a = 1] = parts as [number, number, number, number?];
-  const byte = (n: number) =>
-    Math.round(Math.min(255, Math.max(0, n)))
-      .toString(16)
-      .padStart(2, '0');
+  // Computed colours can stay in OKLCH. Canvas converts any CSS colour to sRGB bytes.
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext('2d', {willReadFrequently: true});
+  if (!context) return '#000000';
+  context.fillStyle = value;
+  context.fillRect(0, 0, 1, 1);
+  const [r = 0, g = 0, b = 0, a = 255] = context.getImageData(0, 0, 1, 1).data;
+  const byte = (n: number) => n.toString(16).padStart(2, '0');
 
-  return `#${byte(r)}${byte(g)}${byte(b)}${a < 1 ? byte(a * 255) : ''}`;
+  return `#${byte(r)}${byte(g)}${byte(b)}${a < 255 ? byte(a) : ''}`;
 }
 
 /** The code type style: family, size in px and line height in px (themes give it as px or a multiple). */
