@@ -1,5 +1,5 @@
 import type {AppDomain, AppProposal} from '@rokura/protocol';
-import type {ComponentType} from 'react';
+import {type ComponentType, createContext, useContext} from 'react';
 
 import type {ProposalCardProps} from '@/components/proposal-card';
 import {McpProposalCard} from '@/features/mcp';
@@ -7,7 +7,28 @@ import {MemoryProposalCard} from '@/features/memory/memory-proposal-card';
 import {SettingsProposalCard} from '@/features/settings';
 
 import type {ApprovalItem, ToolItem} from './group-items';
-import type {Answer} from './transcript-reducer';
+import type {Answer, Item} from './transcript-reducer';
+
+/**
+ * The ids of approved proposals that show their target live: only the newest one per server, so a thread that
+ * turned slack off and on again shows slack once, not once per card.
+ */
+export const LiveProposals = createContext<ReadonlySet<string> | null>(null);
+
+/** The newest approved proposal for each MCP server in `items`. */
+export function liveProposalIds(items: Item[]): Set<string> {
+  const newest = new Map<string, string>();
+
+  for (const item of items) {
+    if (item.kind !== 'approval' || item.status !== 'approved') continue;
+    if (item.action.kind !== 'app') continue;
+    const {proposal} = item.action;
+    if (proposal.domain !== 'mcp' || !('scope' in proposal.request)) continue;
+    newest.set(`${proposal.request.scope}:${proposal.request.name}`, item.id);
+  }
+
+  return new Set(newest.values());
+}
 
 /** The card for each domain's proposals. */
 const CARDS: {
@@ -30,6 +51,7 @@ export function ProposalCard({
   call?: ToolItem;
   onAnswer: Answer;
 }) {
+  const live = useContext(LiveProposals);
   if (item.action.kind !== 'app') return null;
   const {proposal} = item.action;
   const Card = CARDS[proposal.domain] as ComponentType<ProposalCardProps>;
@@ -38,6 +60,7 @@ export function ProposalCard({
     <Card
       proposal={proposal}
       status={item.status}
+      live={live ? live.has(item.id) : true}
       result={call && {status: call.status, summary: call.summary}}
       onAnswer={(approved, revised) =>
         onAnswer(

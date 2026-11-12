@@ -8,7 +8,7 @@ import {
   mcpSecretRefs,
 } from '@rokura/protocol';
 import {CircleAlertIcon} from 'lucide-react';
-import {useId, useState} from 'react';
+import {useEffect, useId, useRef, useState} from 'react';
 
 import {CheckIcon, PencilIcon, SpinnerIcon, XIcon} from '@/components/icons';
 import {
@@ -98,6 +98,8 @@ function ScopeSwitch({
 export function McpProposalCard({
   proposal,
   status,
+  live = true,
+  result,
   onAnswer,
 }: ProposalCardProps<McpProposal>) {
   const {request} = proposal;
@@ -112,6 +114,14 @@ export function McpProposalCard({
       </ProposalNote>
     );
   }
+
+  // A newer card in the thread shows this server live; this one just says what it did.
+  if (status === 'approved' && !live)
+    return (
+      <ProposalNote icon={<CheckIcon size={12} />}>
+        {result?.summary ?? describeProposal(proposal)}
+      </ProposalNote>
+    );
 
   if (status === 'approved')
     return (
@@ -172,6 +182,7 @@ function Applied({
     <SettingsCard>
       <ServerRow
         server={server}
+        canSaveSecrets={view.canSaveSecrets}
         actions={serverRowActions(server, projectId, run, () =>
           setEditing(true),
         )}
@@ -224,10 +235,16 @@ function PendingSave({
   const [error, setError] = useState<string | null>(null);
 
   const info = proposal.catalog;
-  const icon = useMcpCatalog({id: info?.id}, Boolean(info))?.entries[0]?.icon;
-  const existing = view.servers.some(
+  const catalogIcon = useMcpCatalog({id: info?.id}, Boolean(info))?.entries[0]
+    ?.icon;
+
+  const current = view.servers.find(
     s => s.scope === request.scope && s.name === request.name,
   );
+
+  const existing = Boolean(current);
+  // An update has no catalog entry, but the host already found the server's logo.
+  const icon = catalogIcon ?? current?.icon;
 
   const proposedRefs = mcpSecretRefs(request.config);
   // The host knows which of the proposed secrets it has; ones added while editing are asked for unless saved.
@@ -394,10 +411,31 @@ function PendingChange({
 }) {
   const [busy, setBusy] = useState(false);
   const {request} = proposal;
+  const server =
+    'scope' in request
+      ? view.servers.find(
+          s => s.scope === request.scope && s.name === request.name,
+        )
+      : undefined;
+
+  // The server got there on its own while the card waited, e.g. the user signed in from settings: nothing left to
+  // ask, so it settles itself. Applying it is a no-op the agent hears about.
+  const moot =
+    server &&
+    ((request.type === 'mcp.signIn' && server.state === 'connected') ||
+      (request.type === 'mcp.setDisabled' &&
+        request.disabled === (server.state === 'disabled')));
+
+  const settled = useRef(false);
+  useEffect(() => {
+    if (!moot || settled.current) return;
+    settled.current = true;
+    void onAnswer(true).catch(() => {
+      settled.current = false;
+    });
+  }, [moot, onAnswer]);
+
   if (!('scope' in request)) return null;
-  const server = view.servers.find(
-    s => s.scope === request.scope && s.name === request.name,
-  );
 
   const action =
     request.type === 'mcp.remove'

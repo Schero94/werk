@@ -48,7 +48,7 @@ import {
   groupItemsCached,
 } from './group-items';
 import {KeyErrorCard, type KeyFix, KeyFixContext} from './key-error-card';
-import {ProposalCard} from './proposal-card';
+import {LiveProposals, liveProposalIds, ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
 import {ReviewMessageCard} from './review-message';
 import {type Answer, awaitingUser, type Item} from './transcript-reducer';
@@ -267,6 +267,8 @@ export function TranscriptView({
     [items, running],
   );
 
+  const liveProposals = useMemo(() => liveProposalIds(items), [items]);
+
   // Only the latest turns are rendered; scrolling to the top brings in earlier ones.
   const hidden = Math.max(0, segments.length - shown);
   useEffect(() => {
@@ -292,59 +294,61 @@ export function TranscriptView({
           <CondenseContext.Provider value={running ? undefined : onCondense}>
             <KeyFixContext.Provider value={running ? undefined : keyFix}>
               <CommitsContext.Provider value={commits}>
-                <StreamingContext.Provider value={streamingId}>
-                  <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
-                    {hidden > 0 && <div ref={top} className="h-px" />}
-                    {segments.slice(hidden).map(seg => (
-                      <div
-                        key={seg.key}
-                        className="group/turn flex flex-col gap-3"
-                      >
-                        {seg.items.map(item => (
-                          <GroupedItem
-                            key={item.id}
-                            item={item}
-                            pricing={pricing}
-                            onShowCost={showCost}
-                            onAnswer={answer}
-                          />
-                        ))}
-                        {((seg.fork && (onFork || seg.at !== undefined)) ||
-                          seg.memory.length > 0) && (
-                          <TurnFooter
-                            at={seg.fork ? seg.at : undefined}
-                            memory={seg.memory}
-                            onFork={
-                              onFork && seg.fork
-                                ? () => onFork(seg.fork as number)
-                                : undefined
-                            }
-                          />
-                        )}
-                      </div>
-                    ))}
-                    {running && (
-                      <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
-                        {awaiting ? (
-                          <>
-                            <Mascot size={24} animated={false} />
-                            <span>
-                              {awaiting === 'answers'
-                                ? 'Waiting for your answers'
-                                : 'Waiting for your approval'}
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <Mascot size={24} expression="thinking" />
-                            <WorkingLabel />
-                          </>
-                        )}
-                      </div>
-                    )}
-                    <div ref={end} />
-                  </div>
-                </StreamingContext.Provider>
+                <LiveProposals.Provider value={liveProposals}>
+                  <StreamingContext.Provider value={streamingId}>
+                    <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
+                      {hidden > 0 && <div ref={top} className="h-px" />}
+                      {segments.slice(hidden).map(seg => (
+                        <div
+                          key={seg.key}
+                          className="group/turn flex flex-col gap-3"
+                        >
+                          {seg.items.map(item => (
+                            <GroupedItem
+                              key={item.id}
+                              item={item}
+                              pricing={pricing}
+                              onShowCost={showCost}
+                              onAnswer={answer}
+                            />
+                          ))}
+                          {((seg.fork && (onFork || seg.at !== undefined)) ||
+                            seg.memory.length > 0) && (
+                            <TurnFooter
+                              at={seg.fork ? seg.at : undefined}
+                              memory={seg.memory}
+                              onFork={
+                                onFork && seg.fork
+                                  ? () => onFork(seg.fork as number)
+                                  : undefined
+                              }
+                            />
+                          )}
+                        </div>
+                      ))}
+                      {running && (
+                        <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
+                          {awaiting ? (
+                            <>
+                              <Mascot size={24} animated={false} />
+                              <span>
+                                {awaiting === 'answers'
+                                  ? 'Waiting for your answers'
+                                  : 'Waiting for your approval'}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Mascot size={24} expression="thinking" />
+                              <WorkingLabel />
+                            </>
+                          )}
+                        </div>
+                      )}
+                      <div ref={end} />
+                    </div>
+                  </StreamingContext.Provider>
+                </LiveProposals.Provider>
               </CommitsContext.Provider>
             </KeyFixContext.Provider>
           </CondenseContext.Provider>

@@ -14,7 +14,7 @@ import type {
 } from '@rokura/protocol';
 import {mcpToolName} from '@rokura/protocol';
 
-import {type McpCatalogOptions, McpCatalogSource} from './catalog.ts';
+import {CURATED, type McpCatalogOptions, McpCatalogSource} from './catalog.ts';
 import {
   expandConfig,
   globalMcpFile,
@@ -39,6 +39,8 @@ import {
   authKey,
   FileAuthStore,
   isSignedIn,
+  markNeedsSignIn,
+  needsSignIn,
   OAuthCallbackServer,
   OAuthProvider,
   savedRedirect,
@@ -355,13 +357,22 @@ export class McpService {
           return [
             `- ${s.name}: couldn't start (${s.error?.split('\n')[0]}). The user can fix it in ${where}.`,
           ];
-        case 'needs-auth':
         case 'authorizing':
           return [
-            `- ${s.name}: not connected until the user signs in with the Sign in button in ${where}`,
+            `- ${s.name}: the user is signing in in their browser; it connects when they finish`,
+          ];
+        case 'needs-auth':
+          return [
+            s.signedIn
+              ? `- ${s.name}: its sign-in expired; the user must sign in again with the Sign in button in ${where}`
+              : `- ${s.name}: not connected until the user signs in with the Sign in button in ${where}`,
+          ];
+        case 'idle':
+          return [
+            `- ${s.name}: ${s.signedIn ? 'signed in; ' : ''}connects with the next message, nothing to do`,
           ];
         default:
-          return [`- ${s.name}: not connected yet`];
+          return [`- ${s.name}: connecting`];
       }
     });
 
@@ -625,7 +636,17 @@ export class McpService {
     if (signIn?.pending)
       return {...base, state: 'authorizing', authorizationUrl: signIn.url};
     const conn = this.manager.get(p.key);
-    if (!conn || conn.hash !== p.launchHash) return {...base, state: 'idle'};
+    if (url && conn?.state === 'needs-auth')
+      markNeedsSignIn(this.auth, authKey(url));
+    if (!conn || conn.hash !== p.launchHash)
+      return {
+        ...base,
+        // Like opencode and Codex: a server known to want a sign-in says so up front, not after it fails.
+        state:
+          url && !base.signedIn && wantsSignIn(this.auth, p.launch.config)
+            ? 'needs-auth'
+            : 'idle',
+      };
 
     return {
       ...base,
@@ -686,4 +707,30 @@ export class McpService {
     if (isProjectFile && wasTrusted)
       this.trust.trust(file, readMcpFile(file, 'project').hash);
   }
+}
+
+/** Curated servers that sign in with OAuth, by the URL their sign-in is saved under. */
+const OAUTH_SERVERS = new Set(
+  CURATED.flatMap(e =>
+    e.auth === 'oauth' && e.config.url ? [authKey(e.config.url)] : [],
+  ),
+);
+
+/**
+ * Whether a remote server will want a sign-in before it's tried: the catalog says it uses OAuth, or it
+ * asked for one before. A token header means it doesn't sign in.
+ */
+function wantsSignIn(
+  auth: AuthStore,
+  config: {url?: string; headers?: Record<string, string>},
+): boolean {
+  if (!config.url) return false;
+  const hasToken = Object.keys(config.headers ?? {}).some(
+    h => h.toLowerCase() === 'authorization',
+  );
+
+  if (hasToken) return false;
+  const key = authKey(config.url);
+
+  return OAUTH_SERVERS.has(key) || needsSignIn(auth, key);
 }
