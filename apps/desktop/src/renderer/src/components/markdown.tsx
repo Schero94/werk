@@ -6,7 +6,7 @@ import {cn} from '@/lib/utils';
 
 import {CodeBlock, languageFor} from './code-block';
 import {FileLink, hrefPath, looksLikePath} from './file-link';
-import {markdownBlocks} from './markdown-blocks';
+import {endsInOpenFence, markdownBlocks} from './markdown-blocks';
 import {remarkFileLinks} from './remark-file-links';
 
 /** Renders `tag` with `classes`, keeping any class react-markdown adds (task lists, footnotes). */
@@ -26,6 +26,56 @@ const BLOCK = 'mb-3';
 const HEADING = 'mt-6 mb-2 type-h3 text-ink';
 const LIST = cn(BLOCK, 'pl-[22px] [li>&]:mt-[3px] [li>&]:mb-0');
 const CELL = 'border-b border-hairline-soft px-3 py-1.5 text-left';
+
+/** Inline code, or a fenced block; `highlight` false leaves the block unhighlighted, for one still being streamed. */
+function renderCode(
+  {
+    node: _node,
+    className,
+    children,
+    ...props
+  }: JSX.IntrinsicElements['code'] & ExtraProps,
+  highlight: boolean,
+) {
+  const text = String(children ?? '');
+  const tag = /language-([\w+-]+)/.exec(className ?? '')?.[1];
+
+  // Fenced blocks always end in a newline; inline code never contains one.
+  if (!tag && !text.includes('\n')) {
+    const code = (
+      <code
+        className={cn(
+          'rounded-(--radius-xs) bg-surface-card px-[5px] py-px font-mono text-[0.86em] text-ink',
+          className,
+        )}
+        {...props}
+      >
+        {children}
+      </code>
+    );
+
+    // A file path the agent mentions can be opened, once it's found in the project.
+    if (!looksLikePath(text)) return code;
+
+    return (
+      <FileLink
+        path={text}
+        fallback={code}
+        className="rounded-(--radius-xs) hover:[&>code]:bg-surface-strong"
+      >
+        {code}
+      </FileLink>
+    );
+  }
+
+  return (
+    <CodeBlock
+      className={BLOCK}
+      code={text.replace(/\n$/, '')}
+      language={highlight ? languageFor(tag) : undefined}
+    />
+  );
+}
 
 const components: Components = {
   // Opening in a new window routes the link through the main process, which hands it to the system browser.
@@ -59,46 +109,7 @@ const components: Components = {
   },
   // Fenced blocks render their own <pre> in CodeBlock.
   pre: ({children}) => <>{children}</>,
-  code: ({node: _node, className, children, ...props}) => {
-    const text = String(children ?? '');
-    const tag = /language-([\w+-]+)/.exec(className ?? '')?.[1];
-
-    // Fenced blocks always end in a newline; inline code never contains one.
-    if (!tag && !text.includes('\n')) {
-      const code = (
-        <code
-          className={cn(
-            'rounded-(--radius-xs) bg-surface-card px-[5px] py-px font-mono text-[0.86em] text-ink',
-            className,
-          )}
-          {...props}
-        >
-          {children}
-        </code>
-      );
-
-      // A file path the agent mentions can be opened, once it's found in the project.
-      if (!looksLikePath(text)) return code;
-
-      return (
-        <FileLink
-          path={text}
-          fallback={code}
-          className="rounded-(--radius-xs) hover:[&>code]:bg-surface-strong"
-        >
-          {code}
-        </FileLink>
-      );
-    }
-
-    return (
-      <CodeBlock
-        className={BLOCK}
-        code={text.replace(/\n$/, '')}
-        language={languageFor(tag)}
-      />
-    );
-  },
+  code: props => renderCode(props, true),
   p: styled('p', BLOCK),
   // Tailwind's preflight strips list markers, so they're set here; task lists keep their checkboxes instead.
   ul: styled(
@@ -130,23 +141,53 @@ const components: Components = {
   td: styled('td', CELL),
 };
 
+/** The same, but fenced code isn't highlighted: for a code block still being streamed, which changes every token. */
+const plainComponents: Components = {
+  ...components,
+  code: props => renderCode(props, false),
+};
+
 const plugins = [remarkGfm, remarkFileLinks];
 
 /** One top-level block; unchanged blocks skip parsing and highlighting while the reply streams. */
-const MarkdownBlock = memo(function MarkdownBlock({text}: {text: string}) {
+const MarkdownBlock = memo(function MarkdownBlock({
+  text,
+  plainCode,
+}: {
+  text: string;
+  plainCode?: boolean;
+}) {
   return (
-    <ReactMarkdown remarkPlugins={plugins} components={components}>
+    <ReactMarkdown
+      remarkPlugins={plugins}
+      components={plainCode ? plainComponents : components}
+    >
       {text}
     </ReactMarkdown>
   );
 });
 
-export const Markdown = memo(function Markdown({text}: {text: string}) {
+/** `streaming`: the text is still being written, so a code block it ends in is highlighted only once it closes. */
+export const Markdown = memo(function Markdown({
+  text,
+  streaming,
+}: {
+  text: string;
+  streaming?: boolean;
+}) {
+  const blocks = markdownBlocks(text);
+  const last = blocks.length - 1;
+  const plainLast = streaming && last >= 0 && endsInOpenFence(blocks[last]!);
+
   // react-markdown renders no wrapper, so the blocks' elements are this div's children as before.
   return (
     <div className="[&>:first-child]:mt-0 [&>:last-child]:mb-0">
-      {markdownBlocks(text).map((block, i) => (
-        <MarkdownBlock key={i} text={block} />
+      {blocks.map((block, i) => (
+        <MarkdownBlock
+          key={i}
+          text={block}
+          plainCode={plainLast && i === last}
+        />
       ))}
     </div>
   );

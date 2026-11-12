@@ -13,6 +13,7 @@ import {playChime} from '@/lib/chime';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
+import {shareStructure} from './share-structure';
 import {onlyStreams, TranscriptStore} from './transcript-store';
 
 /** A message the user sent and then stopped before the agent did anything, to put back in the composer. */
@@ -202,7 +203,14 @@ export function useAppState(callbacks: Callbacks) {
       if (threadId === openThread.current) setQueued(queued);
     });
 
-    const offWorkspace = host.onWorkspaceChanged(next => {
+    const offWorkspace = host.onWorkspaceChanged(pushed => {
+      // Unchanged threads and projects keep their objects, so their rows don't re-render; a push that changed nothing
+      // renders nothing.
+      const next = lastWorkspace.current
+        ? shareStructure(lastWorkspace.current, pushed)
+        : pushed;
+
+      if (next === lastWorkspace.current) return;
       // Main marks a finished turn unread only when the user wasn't watching it; that's when to chime.
       const before = new Map(
         lastWorkspace.current?.threads.map(t => [t.id, t]),

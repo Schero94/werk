@@ -186,7 +186,7 @@ const MAX_TOOL_OUTPUT = 50_000;
 export function reduce(state: Transcript, action: Action): Transcript {
   switch (action.type) {
     case 'load':
-      return action.events.reduce(applyEvent, emptyTranscript);
+      return coalesce(action.events).reduce(applyEvent, emptyTranscript);
     case 'error':
       return {
         ...state,
@@ -199,8 +199,38 @@ export function reduce(state: Transcript, action: Action): Transcript {
     case 'event':
       return applyEvent(state, action.event);
     case 'events':
-      return action.events.reduce(applyEvent, state);
+      return coalesce(action.events).reduce(applyEvent, state);
   }
+}
+
+/**
+ * Joins runs of streamed text into one event: back-to-back reply deltas, and back-to-back output chunks of the same
+ * call. Each applied event copies the item list, so a frame of 40 tokens (or a saved thread of thousands) would copy it
+ * 40 times; joined, it's once per run.
+ */
+function coalesce(events: CoreEvent[]): CoreEvent[] {
+  if (events.length < 2) return events;
+  const out: CoreEvent[] = [];
+
+  for (const e of events) {
+    const prev = out.at(-1);
+
+    if (
+      prev?.type === 'assistant.delta' &&
+      e.type === 'assistant.delta' &&
+      prev.sessionId === e.sessionId
+    ) {
+      out[out.length - 1] = {...e, text: prev.text + e.text};
+    } else if (
+      prev?.type === 'tool.output' &&
+      e.type === 'tool.output' &&
+      prev.callId === e.callId
+    ) {
+      out[out.length - 1] = {...e, chunk: prev.chunk + e.chunk};
+    } else out.push(e);
+  }
+
+  return out;
 }
 
 function applyEvent(state: Transcript, e: CoreEvent): Transcript {
@@ -524,9 +554,10 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
               }
             : item.agent;
 
-        return item.status === 'running'
-          ? {...item, status: 'error', agent}
-          : {...item, agent};
+        if (item.status === 'running') return {...item, status: 'error', agent};
+
+        // Unchanged items keep their identity, so earlier turns' groups and rows are reused.
+        return agent === item.agent ? item : {...item, agent};
       });
 
       if (e.status === 'failed') {

@@ -200,11 +200,12 @@ export function ProjectThreads({
   const draftWorktree = workspace.activeWorktreeId;
   const draftingCloud = workspace.activePlacement === 'cloud';
 
-  // Anything that changes a place's state: a turn finishing, a worktree added or removed.
+  // Anything that changes a place's state: a turn finishing, a worktree added or removed. Running threads only count
+  // once they settle, so a burst of agents starting doesn't ask git again for every one of them.
   const signature = [
     project.worktrees.map(w => w.id).join(),
-    ...workspace.threads
-      .filter(t => t.projectId === project.id)
+    ...threads
+      .filter(t => t.status !== 'running')
       .map(t => `${t.id}${t.status}${t.updatedAt}`),
   ].join('|');
 
@@ -1361,9 +1362,22 @@ function useWorktreeStatus(
     }
   }, [projectId, cacheKey, placement]);
 
-  // `signature` is what says the places changed.
+  // `signature` is what says the places changed. The first load runs at once; later ones wait for the burst to
+  // settle, since each one spawns git per worktree.
+  const loadedOnce = useRef(false);
   useEffect(() => {
-    if (enabled) load();
+    if (!enabled) return;
+
+    if (!loadedOnce.current) {
+      loadedOnce.current = true;
+      load();
+
+      return;
+    }
+
+    const timer = setTimeout(load, 500);
+
+    return () => clearTimeout(timer);
   }, [enabled, load, signature]);
 
   useEffect(() => {

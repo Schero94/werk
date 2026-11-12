@@ -9,7 +9,7 @@ import {
   ChevronsUpDownIcon,
 } from 'lucide-react';
 import type {ReactNode} from 'react';
-import {useState} from 'react';
+import {useMemo, useState} from 'react';
 
 import {
   ChevronLeftIcon,
@@ -58,6 +58,8 @@ import {
   SidebarSection,
   SidebarTop,
 } from './sidebar-parts';
+
+const NO_THREADS: ThreadSummary[] = [];
 import {useProjectSort} from './use-project-sort';
 
 /**
@@ -198,8 +200,25 @@ export function Sidebar({
     moveProject,
   );
 
+  // Projects by id and each project's live threads, worked out once per workspace rather than per project per render.
+  const {projectById, threadsByProject} = useMemo(() => {
+    const threadsByProject = new Map<string, ThreadSummary[]>();
+
+    for (const t of workspace.threads) {
+      if (t.archivedAt) continue;
+      const list = threadsByProject.get(t.projectId);
+      if (list) list.push(t);
+      else threadsByProject.set(t.projectId, [t]);
+    }
+
+    return {
+      projectById: new Map(workspace.projects.map(p => [p.id, p])),
+      threadsByProject,
+    };
+  }, [workspace.projects, workspace.threads]);
+
   const projects = sort.order
-    .map(id => workspace.projects.find(p => p.id === id))
+    .map(id => projectById.get(id))
     .filter(p => p !== undefined);
 
   if (changesView) {
@@ -392,9 +411,7 @@ export function Sidebar({
             !collapsed.has(project.id) && sort.dragging !== project.id;
 
           const active = workspace.activeProjectId === project.id;
-          const threads = workspace.threads.filter(
-            t => t.projectId === project.id && !t.archivedAt,
-          );
+          const threads = threadsByProject.get(project.id) ?? NO_THREADS;
 
           return (
             <section

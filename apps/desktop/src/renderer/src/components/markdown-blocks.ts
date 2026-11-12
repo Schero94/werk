@@ -42,3 +42,18 @@ export function markdownBlocks(text: string): string[] {
 
   return blocks;
 }
+
+/** Whether a block ends inside a code fence that hasn't been closed yet, as one being streamed does. */
+export function endsInOpenFence(block: string): boolean {
+  let fence: string | null = null;
+
+  for (const line of block.split('\n')) {
+    const marker = FENCE.exec(line)?.[1];
+    if (!marker) continue;
+    if (!fence) fence = marker;
+    else if (marker[0] === fence[0] && marker.length >= fence.length)
+      fence = null;
+  }
+
+  return fence !== null;
+}

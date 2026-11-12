@@ -46,14 +46,13 @@ export type Grouped =
 /**
  * Splits finished turns so everything before the last assistant message folds into one "Worked for…" block,
  * leaving that message (and any closing notice) visible. Turns still running are grouped as usual.
+ * `finishedBefore`: turns finished before `items` starts, when grouping only the tail of a transcript.
  */
-export function groupItems(items: Item[]): Grouped[] {
+export function groupItems(items: Item[], finishedBefore = 0): Grouped[] {
   const out: Grouped[] = [];
   let turn: Item[] = [];
-  // A message that steered a turn is part of that turn's work, so it folds with it.
-  const startsTurn = (i: Item) => i.kind === 'user' && !i.steered;
   let turnsLeft = items.filter(startsTurn).length;
-  let finished = 0;
+  let finished = finishedBefore;
 
   for (const item of items) {
     if (startsTurn(item)) {
@@ -76,6 +75,54 @@ export function groupItems(items: Item[]): Grouped[] {
   out.push(...groupActivity(turn));
 
   return out;
+}
+
+/** A message that steered a turn is part of that turn's work, so it folds with it. */
+export const startsTurn = (i: Item) => i.kind === 'user' && !i.steered;
+
+export interface GroupCache {
+  prefix: Item[];
+  grouped: Grouped[];
+  finished: number;
+}
+
+/**
+ * Groups `items` like groupItems, but reuses the groups of every turn before the last one when those items haven't
+ * changed. A streamed reply changes only the last turn, so each frame regroups that turn instead of the whole thread,
+ * and earlier groups keep their identity, so memoized rows skip comparing their contents.
+ */
+export function groupItemsCached(
+  items: Item[],
+  cache: {current: GroupCache | null},
+): Grouped[] {
+  const start = items.findLastIndex(startsTurn);
+
+  if (start <= 0) {
+    cache.current = null;
+
+    return groupItems(items);
+  }
+
+  const prev = cache.current;
+  let reuse = prev !== null && prev.prefix.length === start;
+  for (let i = 0; reuse && i < start; i++)
+    if (prev!.prefix[i] !== items[i]) reuse = false;
+
+  if (!reuse) {
+    const prefix = items.slice(0, start);
+    cache.current = {
+      prefix,
+      // Turns after each prefix turn are counted from the whole thread: the prefix is followed by one more.
+      grouped: groupItems(prefix).map(g =>
+        g.kind === 'worked' ? {...g, turnsAfter: g.turnsAfter + 1} : g,
+      ),
+      finished: prefix.filter(i => i.kind === 'turn-end').length,
+    };
+  }
+
+  const c = cache.current!;
+
+  return [...c.grouped, ...groupItems(items.slice(start), c.finished)];
 }
 
 function foldTurn(

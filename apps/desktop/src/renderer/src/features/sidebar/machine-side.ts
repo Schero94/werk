@@ -8,16 +8,34 @@ import {useCallback, useSyncExternalStore} from 'react';
  */
 const sides = new Map<string, Placement>();
 const switchable = new Map<string, boolean>();
-const listeners = new Set<() => void>();
+// Listeners per project, so one project's change doesn't make every project's hooks check again.
+const listeners = new Map<string, Set<() => void>>();
 
 const keyOf = (projectId: string) => `rokura.machineSide.${projectId}`;
-const emit = () => listeners.forEach(l => l());
+const emit = (projectId: string) => listeners.get(projectId)?.forEach(l => l());
 
-const subscribe = (l: () => void) => {
-  listeners.add(l);
+const subscribers = new Map<string, (l: () => void) => () => void>();
 
-  return () => listeners.delete(l);
-};
+/** A stable subscribe function per project, as useSyncExternalStore resubscribes when it changes. */
+function subscribeTo(projectId: string) {
+  let subscribe = subscribers.get(projectId);
+
+  if (!subscribe) {
+    subscribe = (l: () => void) => {
+      let set = listeners.get(projectId);
+      if (!set) listeners.set(projectId, (set = new Set()));
+      set.add(l);
+
+      return () => {
+        set.delete(l);
+      };
+    };
+
+    subscribers.set(projectId, subscribe);
+  }
+
+  return subscribe;
+}
 
 function getSide(projectId: string): Placement {
   let side = sides.get(projectId);
@@ -46,20 +64,23 @@ function setSide(projectId: string, side: Placement) {
     // Only costs remembering the choice.
   }
 
-  emit();
+  emit(projectId);
 }
 
 /** Called by the project's places once they know whether it has a Cloud (it needs a git repository). */
 export function setSwitchable(projectId: string, value: boolean): void {
   if ((switchable.get(projectId) ?? false) === value) return;
   switchable.set(projectId, value);
-  emit();
+  emit(projectId);
 }
 
 export function useMachineSide(
   projectId: string,
 ): readonly [Placement, (side: Placement) => void] {
-  const side = useSyncExternalStore(subscribe, () => getSide(projectId));
+  const side = useSyncExternalStore(subscribeTo(projectId), () =>
+    getSide(projectId),
+  );
+
   const set = useCallback(
     (next: Placement) => setSide(projectId, next),
     [projectId],
@@ -106,7 +127,7 @@ function setFolded(projectId: string, next: ReadonlySet<string>) {
     // Only costs remembering the choice.
   }
 
-  emit();
+  emit(projectId);
 }
 
 export function toggleFolded(projectId: string, place: string): void {
@@ -132,16 +153,18 @@ export function setShownPlaces(
   const prev = shownPlaces.get(projectId);
   if (prev && prev.join('\0') === places.join('\0')) return;
   shownPlaces.set(projectId, places);
-  emit();
+  emit(projectId);
 }
 
 export function useFolded(projectId: string): ReadonlySet<string> {
-  return useSyncExternalStore(subscribe, () => getFolded(projectId));
+  return useSyncExternalStore(subscribeTo(projectId), () =>
+    getFolded(projectId),
+  );
 }
 
 /** Whether every place on show is folded, or null when the project shows no places. */
 export function useAllFolded(projectId: string): boolean | null {
-  return useSyncExternalStore(subscribe, () => {
+  return useSyncExternalStore(subscribeTo(projectId), () => {
     const places = shownPlaces.get(projectId) ?? [];
     if (!places.length) return null;
     const set = getFolded(projectId);
@@ -152,7 +175,7 @@ export function useAllFolded(projectId: string): boolean | null {
 
 export function useSwitchable(projectId: string): boolean {
   return useSyncExternalStore(
-    subscribe,
+    subscribeTo(projectId),
     () => switchable.get(projectId) ?? false,
   );
 }

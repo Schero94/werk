@@ -8,7 +8,9 @@ const BATCH_MS = 16;
 
 /**
  * Sends session events to the window in batches instead of one IPC message per token. Streamed events wait up to a
- * frame; anything else flushes what's waiting and goes at once, so order is kept and status changes aren't late.
+ * frame; anything else of the open thread flushes what's waiting and goes at once, so order is kept and status changes
+ * aren't late. Other threads' events wait for the frame too: with many agents running, their tool and approval events
+ * would otherwise cut the open thread's batch short again and again.
  * Streamed events of threads the window isn't showing are dropped: the renderer ignores them, and loads the thread's
  * whole log (or fetches the gap by seq) when it's opened.
  */
@@ -23,10 +25,11 @@ export class EventBatcher {
 
   push(event: CoreEvent): void {
     const streamed = STREAMED.has(event.type);
-    if (streamed && event.sessionId !== this.openThread()) return;
+    const open = event.sessionId === this.openThread();
+    if (streamed && !open) return;
     this.pending.push(event);
 
-    if (!streamed) this.flush();
+    if (!streamed && open) this.flush();
     else this.timer ??= setTimeout(() => this.flush(), BATCH_MS);
   }
 

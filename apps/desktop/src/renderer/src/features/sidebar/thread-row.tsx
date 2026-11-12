@@ -1,6 +1,6 @@
 import type {ThreadSummary} from '@rokura/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
-import {useState} from 'react';
+import {memo, useRef, useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
 import {Input} from '@/components/ui/input';
@@ -15,8 +15,18 @@ import {
   SidebarRowMain,
 } from './sidebar-parts';
 
-/** A thread in the sidebar. `depth` indents it under a group header. */
-export function ThreadRow({
+/**
+ * A thread in the sidebar. `depth` indents it under a group header. Memoized on the thread object (kept stable across
+ * workspace pushes when it didn't change), so many agents changing status only re-render their own rows. `onOpen` is
+ * usually an inline closure, so it's left out of the comparison and the latest one is called.
+ */
+export const ThreadRow = memo(
+  ThreadRowInner,
+  (a, b) =>
+    a.thread === b.thread && a.active === b.active && a.depth === b.depth,
+);
+
+function ThreadRowInner({
   thread,
   active,
   onOpen,
@@ -27,6 +37,8 @@ export function ThreadRow({
   onOpen?: () => void;
   depth?: 0 | 1;
 }) {
+  const openRef = useRef(onOpen);
+  openRef.current = onOpen;
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(thread.title);
 
@@ -72,7 +84,7 @@ export function ThreadRow({
             <SidebarRowMain
               className={depth ? 'pl-2' : 'pl-[11px]'}
               onClick={() => {
-                onOpen?.();
+                openRef.current?.();
                 void host.openThread(thread.id);
               }}
               onDoubleClick={startEditing}

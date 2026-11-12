@@ -41,7 +41,12 @@ import {
   CommitRequestCard,
   commitOutcomes,
 } from './commit-request';
-import {formatDuration, type Grouped, groupItems} from './group-items';
+import {
+  formatDuration,
+  type GroupCache,
+  type Grouped,
+  groupItemsCached,
+} from './group-items';
 import {KeyErrorCard, type KeyFix, KeyFixContext} from './key-error-card';
 import {ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
@@ -181,6 +186,8 @@ const ContinueStoppedContext = createContext<
 
 /** Continues a turn that failed in the model call; absent where it can't, e.g. in a subagent's transcript. */
 const RetryContext = createContext<(() => void) | undefined>(undefined);
+/** The id of the reply being streamed, if any, so its unfinished code block isn't highlighted on every token. */
+const StreamingContext = createContext<string | undefined>(undefined);
 
 /** Condenses a thread whose context window filled up into observations and continues from them; absent where it can't. */
 const CondenseContext = createContext<(() => void) | undefined>(undefined);
@@ -249,7 +256,12 @@ export function TranscriptView({
 
   useFollowEnd(end, items, `${threadId}:${lastUser}`, atEnd);
 
-  const grouped = useMemo(() => groupItems(items), [items]);
+  const groupCache = useRef<GroupCache | null>(null);
+  const grouped = useMemo(() => groupItemsCached(items, groupCache), [items]);
+  const lastItem = items.at(-1);
+  const streamingId =
+    running && lastItem?.kind === 'assistant' ? lastItem.id : undefined;
+
   const segments = useMemo(() => segmentsOf(grouped), [grouped]);
   const stopId = useMemo(() => lastStopId(items), [items]);
   const commits = useMemo(
@@ -282,55 +294,57 @@ export function TranscriptView({
           <CondenseContext.Provider value={running ? undefined : onCondense}>
             <KeyFixContext.Provider value={running ? undefined : keyFix}>
               <CommitsContext.Provider value={commits}>
-                <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
-                  {hidden > 0 && <div ref={top} className="h-px" />}
-                  {segments.slice(hidden).map(seg => (
-                    <div
-                      key={seg.key}
-                      className="group/turn flex flex-col gap-3"
-                    >
-                      {seg.items.map(item => (
-                        <GroupedItem
-                          key={item.id}
-                          item={item}
-                          pricing={pricing}
-                          onShowCost={showCost}
-                          onAnswer={answer}
-                        />
-                      ))}
-                      {seg.fork && (onFork || seg.at !== undefined) && (
-                        <TurnFooter
-                          at={seg.at}
-                          onFork={
-                            onFork
-                              ? () => onFork(seg.fork as number)
-                              : undefined
-                          }
-                        />
-                      )}
-                    </div>
-                  ))}
-                  {running && (
-                    <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
-                      {awaiting ? (
-                        <>
-                          <Mascot size={24} animated={false} />
-                          <span>
-                            {awaiting === 'answers'
-                              ? 'Waiting for your answers'
-                              : 'Waiting for your approval'}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <Mascot size={24} expression="thinking" />
-                          <WorkingLabel />
-                        </>
-                      )}
-                    </div>
-                  )}
-                  <div ref={end} />
-                </div>
+                <StreamingContext.Provider value={streamingId}>
+                  <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
+                    {hidden > 0 && <div ref={top} className="h-px" />}
+                    {segments.slice(hidden).map(seg => (
+                      <div
+                        key={seg.key}
+                        className="group/turn flex flex-col gap-3"
+                      >
+                        {seg.items.map(item => (
+                          <GroupedItem
+                            key={item.id}
+                            item={item}
+                            pricing={pricing}
+                            onShowCost={showCost}
+                            onAnswer={answer}
+                          />
+                        ))}
+                        {seg.fork && (onFork || seg.at !== undefined) && (
+                          <TurnFooter
+                            at={seg.at}
+                            onFork={
+                              onFork
+                                ? () => onFork(seg.fork as number)
+                                : undefined
+                            }
+                          />
+                        )}
+                      </div>
+                    ))}
+                    {running && (
+                      <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
+                        {awaiting ? (
+                          <>
+                            <Mascot size={24} animated={false} />
+                            <span>
+                              {awaiting === 'answers'
+                                ? 'Waiting for your answers'
+                                : 'Waiting for your approval'}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Mascot size={24} expression="thinking" />
+                            <WorkingLabel />
+                          </>
+                        )}
+                      </div>
+                    )}
+                    <div ref={end} />
+                  </div>
+                </StreamingContext.Provider>
               </CommitsContext.Provider>
             </KeyFixContext.Provider>
           </CondenseContext.Provider>
@@ -510,6 +524,13 @@ function CommitRequest({
   );
 }
 
+/** A reply; while it's the one streaming, a code block it ends in is left unhighlighted until it closes. */
+function AssistantText({id, text}: {id: string; text: string}) {
+  const streaming = useContext(StreamingContext) === id;
+
+  return <Markdown text={text} streaming={streaming} />;
+}
+
 interface GroupedItemProps {
   item: Grouped;
   pricing: ModelPricing | null;
@@ -607,7 +628,7 @@ function GroupedItemBody({
     case 'assistant':
       return (
         <div className="text-[14.5px] leading-[1.65] wrap-break-word text-body-strong">
-          <Markdown text={item.text} />
+          <AssistantText id={item.id} text={item.text} />
         </div>
       );
     case 'approval':
