@@ -13,3 +13,4 @@ export {
   reduce,
 } from './transcript-reducer';
 export {TranscriptView} from './transcript-view';
+export {UserMessageText} from './user-message-text';
