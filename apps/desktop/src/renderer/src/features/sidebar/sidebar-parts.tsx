@@ -11,7 +11,7 @@ function SidebarFrame({className, ...props}: ComponentProps<'aside'>) {
     <aside
       data-chrome="sidebar"
       className={cn(
-        'flex h-full w-[264px] flex-col border-r border-hairline-soft [background:var(--color-canvas)] [transition:translate_var(--duration-sidebar)_var(--ease-sidebar),opacity_var(--duration-sidebar)_var(--ease-out)] group-data-[sidebar=hidden]/app:-translate-x-8 group-data-[sidebar=hidden]/app:opacity-0',
+        'flex h-full w-(--sidebar-width,264px) flex-col border-r border-hairline-soft [background:var(--color-canvas)] [transition:translate_var(--duration-sidebar)_var(--ease-sidebar),opacity_var(--duration-sidebar)_var(--ease-out)] group-data-[sidebar=hidden]/app:-translate-x-8 group-data-[sidebar=hidden]/app:opacity-0',
         className,
       )}
       {...props}

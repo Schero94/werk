@@ -7,6 +7,7 @@ import {
   LayersIcon,
 } from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
+import type {CSSProperties} from 'react';
 
 import {PaperclipIcon, SpinnerIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
@@ -82,7 +83,12 @@ import {
   SettingsPage,
   type SettingsTabId,
 } from '@/features/settings';
-import {Sidebar, useSidebarOpen} from '@/features/sidebar';
+import {
+  Sidebar,
+  SidebarResizeHandle,
+  useSidebarOpen,
+  useSidebarWidth,
+} from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
 import {
   NewArtifactPage,
@@ -256,6 +262,7 @@ export function App() {
   };
 
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
+  const sidebarWidth = useSidebarWidth();
   // The tab in front: an artifact of the thread, a tool tab of its checkout, or null for the conversation.
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   // The tool tab last in front, which Ctrl+` returns to.
@@ -956,7 +963,11 @@ export function App() {
     <ArtifactsContext.Provider value={artifactsContext}>
       <div
         data-sidebar={sidebarOpen ? 'open' : 'hidden'}
-        className="group/app flex h-full flex-col"
+        className={cn(
+          'group/app flex h-full flex-col',
+          sidebarWidth.resizing && 'cursor-col-resize select-none',
+        )}
+        style={{'--sidebar-width': `${sidebarWidth.width}px`} as CSSProperties}
       >
         <WindowBar
           sidebarOpen={sidebarOpen}
@@ -1096,9 +1107,17 @@ export function App() {
           {/* Stays mounted so it can slide; inert keeps the hidden sidebar out of tab order. The shell animates its
           width while the sidebar keeps its own, so content slides out instead of reflowing. */}
           <div
-            className="relative mb-2 w-[264px] shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0 group-data-[sidebar=hidden]/app:shadow-none"
+            className={cn(
+              'relative mb-2 w-(--sidebar-width) shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0 group-data-[sidebar=hidden]/app:shadow-none',
+              sidebarWidth.resizing && 'transition-none',
+            )}
             inert={!sidebarOpen}
           >
+            <SidebarResizeHandle
+              width={sidebarWidth.width}
+              onWidth={sidebarWidth.setWidth}
+              onResizing={sidebarWidth.setResizing}
+            />
             <Sidebar
               workspace={workspace}
               creatingProject={editingProject === null}
