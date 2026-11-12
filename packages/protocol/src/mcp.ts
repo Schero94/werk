@@ -76,6 +76,8 @@ export const McpServerStatus = z.object({
   /** While `authorizing`: the page to finish signing in, for clients that open it themselves. */
   authorizationUrl: z.string().optional(),
   error: z.string().optional(),
+  /** `${NAME}` values the config needs that no saved secret or environment variable provides. */
+  missingSecrets: z.array(z.string()).optional(),
   tools: z.array(
     z.object({name: z.string(), description: z.string().optional()}),
   ),

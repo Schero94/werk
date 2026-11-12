@@ -25,6 +25,7 @@ import {
 import {Switch} from '@/components/ui/switch';
 import {cn} from '@/lib/utils';
 
+import {SecretFields, saveSecrets} from './secret-fields';
 import {ToolList} from './tool-list';
 
 export interface ServerRowActions {
@@ -66,6 +67,16 @@ export function serverRowActions(
           void run({type: 'mcp.remove', ...ref})
       : undefined,
   };
+}
+
+/** Whether the "More" menu would show anything; an empty one opens as a blank sliver. */
+function hasMenuItems(s: McpServerStatus, actions: ServerRowActions) {
+  return (
+    s.state === 'connected' ||
+    (s.signedIn && s.state !== 'authorizing') ||
+    Boolean(actions.edit) ||
+    Boolean(actions.remove)
+  );
 }
 
 const LINK =
@@ -178,17 +189,52 @@ export function ServerTile({
 export function ServerRow({
   server: s,
   actions,
+  canSaveSecrets = false,
   className,
 }: {
   server: McpServerStatus;
   actions: ServerRowActions;
+  /** Ask for missing `${NAME}` values right in the row. */
+  canSaveSecrets?: boolean;
   className?: string;
 }) {
   const [open, setOpen] = useState<'tools' | 'details' | null>(null);
+  const [secretValues, setSecretValues] = useState<Record<string, string>>({});
+  const [savingSecrets, setSavingSecrets] = useState(false);
+  const asks =
+    canSaveSecrets && s.state === 'error'
+      ? (s.missingSecrets ?? []).map(name => ({name}))
+      : [];
+
+  const needsSecrets = asks.length > 0;
+
+  const submitSecrets = async () => {
+    setSavingSecrets(true);
+
+    try {
+      await saveSecrets(asks, secretValues);
+      setSecretValues({});
+      actions.restart();
+    } finally {
+      setSavingSecrets(false);
+    }
+  };
+
   const toggleOpen = (what: 'tools' | 'details') =>
     setOpen(o => (o === what ? null : what));
 
-  const {tone, label, hint} = describe(s);
+  const described = describe(s);
+  const {tone} = described;
+  const label = needsSecrets
+    ? asks.length === 1
+      ? 'Needs a token'
+      : 'Needs tokens'
+    : described.label;
+
+  const hint = needsSecrets
+    ? 'Paste the value below. It is saved encrypted on this computer.'
+    : described.hint;
+
   const off = s.state === 'disabled';
   const where =
     s.config.url ?? [s.config.command, ...(s.config.args ?? [])].join(' ');
@@ -198,7 +244,7 @@ export function ServerRow({
   const primary =
     s.state === 'needs-auth'
       ? {label: 'Sign in', run: actions.signIn}
-      : s.state === 'error'
+      : s.state === 'error' && !needsSecrets
         ? {label: 'Try again', run: actions.restart}
         : null;
 
@@ -227,7 +273,7 @@ export function ServerRow({
                   `Replaces the ${s.name} server from settings in this project.`}
               </InfoHint>
             )}
-            {s.state === 'error' && s.error && (
+            {s.state === 'error' && s.error && !needsSecrets && (
               <>
                 <span aria-hidden>·</span>
                 <button
@@ -275,47 +321,80 @@ export function ServerRow({
             onCheckedChange={actions.toggle}
           />
         )}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                title="More"
-                aria-label={`More for ${s.name}`}
-              />
-            }
-          >
-            <EllipsisIcon size={15} />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-44">
-            {s.state === 'connected' && (
-              <DropdownMenuItem onClick={actions.restart}>
-                <RotateCwIcon />
-                Reconnect
-              </DropdownMenuItem>
-            )}
-            {s.signedIn && s.state !== 'authorizing' && (
-              <DropdownMenuItem onClick={actions.signOut}>
-                <LogOutIcon />
-                Sign out
-              </DropdownMenuItem>
-            )}
-            {actions.edit && (
-              <DropdownMenuItem onClick={actions.edit}>
-                <PencilIcon size={13} />
-                Edit
-              </DropdownMenuItem>
-            )}
-            {actions.remove && (
-              <DropdownMenuItem variant="destructive" onClick={actions.remove}>
-                <XIcon size={13} />
-                Remove
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {hasMenuItems(s, actions) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  title="More"
+                  aria-label={`More for ${s.name}`}
+                />
+              }
+            >
+              <EllipsisIcon size={15} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-44">
+              {s.state === 'connected' && (
+                <DropdownMenuItem onClick={actions.restart}>
+                  <RotateCwIcon />
+                  Reconnect
+                </DropdownMenuItem>
+              )}
+              {s.signedIn && s.state !== 'authorizing' && (
+                <DropdownMenuItem onClick={actions.signOut}>
+                  <LogOutIcon />
+                  Sign out
+                </DropdownMenuItem>
+              )}
+              {actions.edit && (
+                <DropdownMenuItem onClick={actions.edit}>
+                  <PencilIcon size={13} />
+                  Edit
+                </DropdownMenuItem>
+              )}
+              {actions.remove && (
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={actions.remove}
+                >
+                  <XIcon size={13} />
+                  Remove
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </ItemMain>
+
+      {needsSecrets && (
+        <form
+          className="ml-12 flex flex-col gap-2.5"
+          onSubmit={e => {
+            e.preventDefault();
+            void submitSecrets();
+          }}
+        >
+          <SecretFields
+            asks={asks}
+            values={secretValues}
+            onChange={setSecretValues}
+            disabled={savingSecrets}
+          />
+          <div>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={
+                savingSecrets || !asks.every(a => secretValues[a.name]?.trim())
+              }
+            >
+              Save and connect
+            </Button>
+          </div>
+        </form>
+      )}
 
       {open === 'details' && s.error && (
         <pre className="ml-12 max-h-40 overflow-auto rounded-(--radius-control) bg-surface-card px-3 py-2 whitespace-pre-wrap font-mono text-[11px] text-error-ink">
