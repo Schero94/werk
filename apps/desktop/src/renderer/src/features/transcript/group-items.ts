@@ -270,6 +270,13 @@ export const TOOL_VERBS: Record<string, [string, string]> = {
   [SHOW_CANVAS]: ['showed', 'canvas'],
   ask_user: ['asked', 'question'],
   memory: ['checked memory', 'time'],
+  browser_open: ['opened', 'page'],
+  browser_read: ['read', 'page'],
+  browser_click: ['clicked', 'time'],
+  browser_type: ['typed', 'time'],
+  browser_navigate: ['navigated', 'time'],
+  browser_eval: ['ran', 'page script'],
+  browser_screenshot: ['took', 'screenshot'],
   read_history: ['read history', 'time'],
 };
 
@@ -290,6 +297,13 @@ const TOOL_PROGRESS: Record<string, string> = {
   [FIND_TOOLS]: 'looking up tools',
   ask_user: 'asking',
   memory: 'checking memory',
+  browser_open: 'opening page',
+  browser_read: 'reading page',
+  browser_click: 'clicking',
+  browser_type: 'typing',
+  browser_navigate: 'navigating',
+  browser_eval: 'running page script',
+  browser_screenshot: 'taking screenshot',
   read_history: 'reading history',
 };
 
