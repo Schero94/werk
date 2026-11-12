@@ -1,4 +1,4 @@
-import type {ApprovalPolicy} from '@rokura/protocol';
+import type {ApprovalPolicy, NetworkAccess} from '@rokura/protocol';
 import type {AppSettings, SessionInfo} from '@rokura/protocol/host-api/types';
 import {CheckIcon, ChevronDownIcon, ShieldCheckIcon} from 'lucide-react';
 
@@ -19,7 +19,8 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {POLICIES} from '@/features/settings';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {NETWORK_OPTIONS, POLICIES} from '@/features/settings';
 import {host} from '@/lib/host';
 import {
   capitalize,
@@ -39,7 +40,7 @@ const PolicyIcon = ({policy}: {policy: ApprovalPolicy}) => {
 const effortLabel = (model: ModelInfo, level: string) =>
   model.reasoning?.via === 'toggle' ? `Reasoning ${level}` : capitalize(level);
 
-/** The model, reasoning effort and approval policy pickers in the composer's footer. */
+/** The model, reasoning effort, approval policy and network pickers in the composer's footer. */
 export function ComposerControls({
   settings,
   session,
@@ -110,32 +111,34 @@ export function ComposerControls({
     <>
       {settings.models.length > 0 && (
         <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="sm"
-                className="max-w-64 px-1.5 text-[0.75rem] font-normal"
-                title={
-                  currentModel?.effort && reasoning
-                    ? `${currentModel.name} · ${effortLabel(currentModel, currentModel.effort)}`
-                    : (session.modelLabel ?? 'Model')
-                }
-                aria-label="Model"
-              />
-            }
-          >
-            {currentModel && reasoning && currentModel.effort && (
-              <EffortIcon
-                bars={effortBars(reasoning, currentModel.effort)}
-                size={12}
-              />
-            )}
-            <span className="min-w-0 truncate">
-              {currentModel ? currentModel.name : 'Choose a model'}
-            </span>
-            <ChevronDownIcon className="opacity-60" />
-          </DropdownMenuTrigger>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="max-w-64 px-1.5 text-[0.75rem] font-normal"
+                      aria-label="Model"
+                    />
+                  }
+                />
+              }
+            >
+              {currentModel && reasoning && currentModel.effort && (
+                <EffortIcon
+                  bars={effortBars(reasoning, currentModel.effort)}
+                  size={12}
+                />
+              )}
+              <span className="min-w-0 truncate">
+                {currentModel ? currentModel.name : 'Choose a model'}
+              </span>
+              <ChevronDownIcon className="opacity-60" />
+            </TooltipTrigger>
+            <TooltipContent>Model</TooltipContent>
+          </Tooltip>
           <DropdownMenuContent align="start" className="max-w-72 min-w-44">
             {[...new Set(settings.models.map(m => m.providerName))].map(
               provider => (
@@ -204,7 +207,7 @@ export function ComposerControls({
       <ChipSelect
         icon={<PolicyIcon policy={settings.policy} />}
         iconOnly
-        title={`Approval policy: ${POLICIES.find(p => p.value === settings.policy)?.label ?? settings.policy}`}
+        tooltip="Approvals"
         label={POLICIES.find(p => p.value === settings.policy)?.label}
         value={settings.policy}
         aria-label="Approval policy"
@@ -222,6 +225,26 @@ export function ComposerControls({
           description: p.detail,
           danger: p.value === 'yolo',
           icon: <PolicyIcon policy={p.value as ApprovalPolicy} />,
+        }))}
+      />
+      <ChipSelect
+        iconOnly
+        tooltip="Network"
+        label={NETWORK_OPTIONS.find(n => n.value === settings.network)?.label}
+        value={settings.network}
+        aria-label="Network for commands"
+        heading="Internet access for commands"
+        onValueChange={async value =>
+          onSettings(
+            await host.updateSettings({network: value as NetworkAccess}),
+          )
+        }
+        options={NETWORK_OPTIONS.map(n => ({
+          value: n.value,
+          label: n.label,
+          description: n.detail,
+          singleLineDescription: true,
+          icon: <n.icon size={12} />,
         }))}
       />
     </>
