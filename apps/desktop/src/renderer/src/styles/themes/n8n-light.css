@@ -6,12 +6,13 @@
  */
 :root[data-theme='n8n']:not([data-color-mode='dark']) {
   color-scheme: light;
-  --color-canvas: oklch(98.51% 0 89.88);
-  --color-surface: #ffffff;
-  --color-surface-soft: oklch(97.02% 0 89.88);
-  --color-surface-card: oklch(95.51% 0 89.88);
-  --color-surface-strong: oklch(92.19% 0 89.88);
-  --color-floor: oklch(95.51% 0 89.88);
+  /* Toned down from n8n's pure white so large panels don't glare. */
+  --color-canvas: oklch(95.5% 0.002 90);
+  --color-surface: oklch(97.6% 0.002 90);
+  --color-surface-soft: oklch(94.8% 0.002 90);
+  --color-surface-card: oklch(93% 0.002 90);
+  --color-surface-strong: oklch(89.6% 0.002 90);
+  --color-floor: oklch(93% 0.002 90);
   --color-floor-hover: rgb(0 0 0 / 5%);
   --color-selected: rgb(0 0 0 / 10%);
   --color-on-selected: oklch(20.46% 0 89.88);
