@@ -119,7 +119,7 @@ function ThreadRowInner({
   );
 }
 
-function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
+export function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
   if (thread.status === 'running')
     return <SpinnerIcon size={12} className="shrink-0 text-muted-ink" />;
   if (thread.status === 'waiting')

@@ -1537,15 +1537,20 @@ export function App() {
                         onOpenSettings={() => openSettings('cloud')}
                       />
                     ) : !hasItems ? (
-                      <NewThread
-                        project={project}
-                        projects={workspace.projects}
-                        onProject={id => {
-                          if (id !== project.id) void host.newThread(id);
-                        }}
-                        onNewProject={() => openProject(null)}
-                        composer={composer(true)}
-                      />
+                      <McpIconsContext.Provider value={mcpIcons}>
+                        <NewThread
+                          project={project}
+                          projects={workspace.projects}
+                          onProject={id => {
+                            if (id !== project.id) void host.newThread(id);
+                          }}
+                          onNewProject={() => openProject(null)}
+                          composer={composer(true)}
+                          threads={workspace.threads}
+                          onOpenThread={id => void host.openThread(id)}
+                          onOpenMcpSettings={() => openSettings('mcp')}
+                        />
+                      </McpIconsContext.Provider>
                     ) : (
                       <McpIconsContext.Provider value={mcpIcons}>
                         <LiveTranscriptView

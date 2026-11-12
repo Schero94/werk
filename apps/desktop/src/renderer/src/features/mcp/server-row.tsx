@@ -79,7 +79,7 @@ const LINK =
 export type Tone = 'good' | 'attention' | 'bad' | 'quiet';
 
 /** The same dot colours the provider cards use. */
-const DOT_TONE: Record<Tone, StatusTone> = {
+export const DOT_TONE: Record<Tone, StatusTone> = {
   good: 'good',
   attention: 'warn',
   bad: 'bad',
@@ -87,7 +87,7 @@ const DOT_TONE: Record<Tone, StatusTone> = {
 };
 
 /** What a server is doing, in words for someone who doesn't know what MCP is. */
-function describe(s: McpServerStatus): {
+export function describe(s: McpServerStatus): {
   tone: Tone;
   label: string;
   hint?: string;
