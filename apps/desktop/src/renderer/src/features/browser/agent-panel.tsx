@@ -35,6 +35,14 @@ export function agentAsk(
   return end && turn.some(usedBrowser) ? {kind: 'done', id: end.id} : null;
 }
 
+/** The agent is working and has used the browser in this turn, so the chat offers a way into its page. */
+export function browsingNow(items: readonly Item[], running: boolean): boolean {
+  if (!running) return false;
+  const start = items.findLastIndex(i => i.kind === 'user');
+
+  return start >= 0 && items.slice(start + 1).some(usedBrowser);
+}
+
 /** A browser tool call, made directly or through call_tool from the deferred browser namespace. */
 function usedBrowser(item: Item): boolean {
   if (item.kind !== 'tool') return false;

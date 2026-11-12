@@ -1,12 +1,14 @@
 import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
+  type ThreadArtifact,
 } from '@rokura/protocol/host-api/artifacts';
 import {FileTextIcon, SearchIcon} from 'lucide-react';
-import {type KeyboardEvent, type ReactNode, useState} from 'react';
+import {type KeyboardEvent, type ReactNode, useEffect, useState} from 'react';
 
 import {TerminalIcon} from '@/components/icons';
 import {ArtifactIcon} from '@/features/artifacts';
+import {host} from '@/lib/host';
 
 /** One of the thread's artifacts, as the page lists it. */
 export interface ArtifactChoice {
@@ -14,6 +16,13 @@ export interface ArtifactChoice {
   title: string;
   kind: ArtifactKind;
   versions: number;
+}
+
+/** A browser or file tab open in the thread. */
+export interface OpenTabChoice {
+  id: string;
+  title: string;
+  kind: ArtifactKind;
 }
 
 /** Kinds that are coming: listed so the palette shows where it's going, but not selectable yet. */
@@ -29,12 +38,23 @@ const ROW =
  * every artifact the thread has shown, open or not.
  */
 export function NewArtifactPage({
+  projectId,
+  threadId,
+  openTabs,
+  onOpenTab,
+  onOpenOther,
   folders,
   artifacts,
   onNewTerminal,
   onNewBrowser,
   onOpenArtifact,
 }: {
+  projectId: string | null;
+  threadId: string | null;
+  openTabs: OpenTabChoice[];
+  onOpenTab: (id: string) => void;
+  /** Opens another thread of the project, and its artifact there. */
+  onOpenOther: (threadId: string, group: string) => void;
   folders: string[];
   artifacts: ArtifactChoice[];
   /** Absent when the host can't run terminals. */
@@ -45,6 +65,20 @@ export function NewArtifactPage({
 }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const [others, setOthers] = useState<ThreadArtifact[]>([]);
+  useEffect(() => {
+    if (!projectId) return;
+    let live = true;
+    host
+      .listProjectArtifacts(projectId, threadId)
+      .then(list => live && setOthers(list))
+      .catch(() => undefined);
+
+    return () => {
+      live = false;
+    };
+  }, [projectId, threadId]);
+
   const q = query.trim().toLowerCase();
   const matches = (s: string) => s.toLowerCase().includes(q);
 
@@ -67,6 +101,13 @@ export function NewArtifactPage({
       note: '',
       run: onNewBrowser,
     });
+  const tabs: Item[] = openTabs.map(t => ({
+    key: t.id,
+    icon: <ArtifactIcon kind={t.kind} size={16} />,
+    title: t.title,
+    note: `${ARTIFACT_KIND_LABEL[t.kind]} · open`,
+    run: () => onOpenTab(t.id),
+  }));
 
   const existing: Item[] = artifacts.map(a => ({
     key: a.group,
@@ -76,13 +117,22 @@ export function NewArtifactPage({
     run: () => onOpenArtifact(a.group),
   }));
 
+  const elsewhere: Item[] = others.map(a => ({
+    key: `${a.threadId}:${a.group}`,
+    icon: <ArtifactIcon kind={a.kind} size={16} />,
+    title: a.title,
+    note: `${ARTIFACT_KIND_LABEL[a.kind]} · ${a.threadTitle}`,
+    run: () => onOpenOther(a.threadId, a.group),
+  }));
+
+  const found = (i: Item) => matches(i.title) || matches(i.note);
+
   const shownCreate = create.filter(i => matches(i.title));
-  const shownExisting = existing.filter(
-    i => matches(i.title) || matches(i.note),
-  );
+  const shownExisting = [...tabs, ...existing].filter(found);
+  const shownElsewhere = elsewhere.filter(found);
 
   const shownSoon = SOON.filter(s => matches(s.title));
-  const all = [...shownCreate, ...shownExisting];
+  const all = [...shownCreate, ...shownExisting, ...shownElsewhere];
   const current = Math.min(active, all.length - 1);
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -140,17 +190,24 @@ export function NewArtifactPage({
           ))}
         </Section>
       )}
-      {shownExisting.length > 0 && (
+      {(shownExisting.length > 0 || !q) && (
         <Section title="In this thread">
-          {render(shownExisting, shownCreate.length)}
+          {shownExisting.length > 0 ? (
+            render(shownExisting, shownCreate.length)
+          ) : (
+            <p className="px-3 py-2 text-muted-soft">
+              No previews, canvases or tabs in this thread yet.
+            </p>
+          )}
         </Section>
       )}
-      {all.length + shownSoon.length === 0 && (
-        <p className="px-3 py-2 text-muted-ink">
-          {q
-            ? 'Nothing matches.'
-            : 'No previews or canvases in this thread yet.'}
-        </p>
+      {shownElsewhere.length > 0 && (
+        <Section title="Other threads">
+          {render(shownElsewhere, shownCreate.length + shownExisting.length)}
+        </Section>
+      )}
+      {q && all.length + shownSoon.length === 0 && (
+        <p className="px-3 py-2 text-muted-ink">Nothing matches.</p>
       )}
     </div>
   );

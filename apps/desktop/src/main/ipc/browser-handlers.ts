@@ -10,6 +10,7 @@ type BrowserHandlers = Pick<
   | 'browserNavigate'
   | 'browserGo'
   | 'browserSetBounds'
+  | 'browserThumb'
 >;
 
 /** The browser tabs' controls: only on the computer showing the window. */
@@ -21,5 +22,6 @@ export function browserHandlers(browser: AppBrowser): BrowserHandlers {
     browserNavigate: (id, url) => browser.navigate(id, url),
     browserGo: (id, where) => browser.go(id, where),
     browserSetBounds: (id, bounds) => browser.setBounds(id, bounds),
+    browserThumb: id => browser.thumb(id),
   };
 }

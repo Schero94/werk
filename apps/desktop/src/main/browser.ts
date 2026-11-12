@@ -13,6 +13,10 @@ const LOAD_TIMEOUT_MS = 30_000;
 const HOME = 'about:blank';
 /** How long the page stays locked after the agent's last action, so it doesn't flicker between steps. */
 const AGENT_LINGER_MS = 2500;
+/** How wide the chat's peek picture of a page is, in pixels (it shows at about half this, sharp on retina). */
+const THUMB_WIDTH = 640;
+/** The size a page gets while it has never been shown, so it can still be captured. */
+const HIDDEN_BOUNDS = {x: 0, y: 0, width: 1280, height: 800};
 
 // Laid over the page while the agent drives it: a light veil that takes the user's clicks and keys, with a note why.
 const OVERLAY_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -172,6 +176,11 @@ export class AppBrowser {
     tab.setBounds(bounds);
   }
 
+  /** A small picture of a tab's page, for the chat's peek while it's hidden; null when there's nothing to show. */
+  thumb(id: string): Promise<string | null> {
+    return this.tabs.get(id)?.thumb() ?? Promise.resolve(null);
+  }
+
   dispose(): void {
     for (const tab of this.tabs.values()) tab.dispose();
     this.tabs.clear();
@@ -268,6 +277,23 @@ class BrowserTabView {
   setBounds(bounds: Bounds | null): void {
     this.bounds = bounds;
     this.place();
+  }
+
+  /** Captures the page without showing it, scaled down to a JPEG data URL. */
+  async thumb(): Promise<string | null> {
+    const wc = this.view?.webContents;
+    if (!wc || wc.isDestroyed() || wc.getURL() === HOME) return null;
+    // stayHidden makes the hidden page paint for the capture without showing it.
+    const image = await wc
+      .capturePage(undefined, {stayHidden: true})
+      .catch(() => null);
+
+    if (!image || image.isEmpty()) return null;
+
+    return `data:image/jpeg;base64,${image
+      .resize({width: THUMB_WIDTH, quality: 'good'})
+      .toJPEG(75)
+      .toString('base64')}`;
   }
 
   async navigate(input: string): Promise<BrowserTab> {
@@ -536,6 +562,8 @@ class BrowserTabView {
     const view = this.ensure();
 
     if (!b || b.width < 1 || b.height < 1) {
+      // A page never shown has no size, so it couldn't be captured for the peek: give it a window's worth.
+      if (view.getBounds().width < 1) view.setBounds(HIDDEN_BOUNDS);
       view.setVisible(false);
       this.overlay?.setVisible(false);
 

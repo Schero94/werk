@@ -19,7 +19,7 @@ import {
   SkillsQuery,
   type SkillsView,
 } from '../index.ts';
-import type {FileArtifact} from './artifacts.ts';
+import type {FileArtifact, ThreadArtifact} from './artifacts.ts';
 import type {
   HostCapabilities,
   LocalInvokeName,
@@ -185,6 +185,10 @@ export const invokes = {
   /** A subagent's own transcript in a thread, or null when it wasn't saved. */
   getAgentTranscript: returns<AgentTranscript | null>()(
     z.tuple([Id, z.string().regex(/^[\w-]{1,100}$/)]),
+  ),
+  /** Previews and canvases the project's other recent threads showed, newest thread first; `except` is left out. */
+  listProjectArtifacts: returns<ThreadArtifact[]>()(
+    z.tuple([Id, Id.nullable()]),
   ),
   /** The before and after text of a file a thread changed, given its path as the agent wrote it. */
   getFileDiff: returns<FileDiff>()(z.tuple([Id, z.string().min(1).max(4096)])),
@@ -419,6 +423,8 @@ export const invokes = {
   browserGo: returns<BrowserTab>()(
     z.tuple([BrowserId, z.enum(['back', 'forward', 'reload', 'stop'])]),
   ),
+  /** A small JPEG of a browser tab's page as a data URL, even while it's hidden; null when it has no page yet. */
+  browserThumb: returns<string | null>()(z.tuple([BrowserId])),
   /** Where a browser tab's page sits in the window, in CSS pixels, or null when it isn't showing. */
   browserSetBounds: returns()(
     z.tuple([

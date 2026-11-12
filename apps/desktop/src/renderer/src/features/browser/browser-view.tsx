@@ -270,10 +270,10 @@ export function BrowserView({
       </div>
 
       {/* The same frame as an artifact's page. */}
-      <div className="relative flex min-h-0 flex-1 gap-3 px-10 pt-1 pb-4">
+      <div className="relative flex min-h-0 flex-1 flex-col gap-3 px-10 pt-1 pb-4">
         <div
           ref={slot}
-          className="h-full min-w-0 flex-1 overflow-hidden rounded-[10px] bg-white shadow-(--shadow-md) ring-1 ring-hairline-soft"
+          className="min-h-0 w-full flex-1 overflow-hidden rounded-[10px] bg-white shadow-(--shadow-md) ring-1 ring-hairline-soft"
         >
           {!tab.url && (
             <div className="flex size-full items-center justify-center type-small text-muted-ink">

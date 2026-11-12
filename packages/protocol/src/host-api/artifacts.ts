@@ -32,6 +32,18 @@ export type FileArtifact = {relative: string; folder: string} & (
   | {type: 'unsupported'; reason: string}
 );
 
+/** A preview or canvas another thread of the project showed: its newest version, for listing and opening it there. */
+export interface ThreadArtifact {
+  threadId: string;
+  threadTitle: string;
+  group: string;
+  title: string;
+  kind: ArtifactKind;
+  versions: number;
+  /** When the thread was last updated, newest first in lists. */
+  updatedAt: number;
+}
+
 const KINDS: ReadonlyMap<string, ArtifactKind> = new Map([
   [SHOW_PREVIEW, 'preview'],
   [SHOW_CANVAS, 'canvas'],

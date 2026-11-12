@@ -23,7 +23,12 @@ import {
   useFileTabs,
   versionAt,
 } from '@/features/artifacts';
-import {AgentPanel, agentAsk} from '@/features/browser/agent-panel';
+import {
+  AgentPanel,
+  agentAsk,
+  browsingNow,
+} from '@/features/browser/agent-panel';
+import {BrowserPeek} from '@/features/browser/browser-peek';
 import {
   browserTitle,
   BrowserView,
@@ -370,9 +375,12 @@ export function App() {
   // back to chat when it needs the user or finishes. Anything the user does themselves stops that until they hand
   // back control by sending a message or answering the agent.
   const follow = useRef({takenOver: false, inBrowser: false});
+  // The browser tab the agent last acted in, which the chat's peek opens.
+  const [agentBrowserId, setAgentBrowserId] = useState<string | null>(null);
   const browserTabs = useBrowserTabs(
     threadId,
     id => {
+      setAgentBrowserId(id);
       if (follow.current.takenOver) return;
       follow.current.inBrowser = true;
       setActiveTabId(id);
@@ -433,6 +441,12 @@ export function App() {
     () => agentAsk(transcript.items, transcript.running),
     [transcript.items, transcript.running],
   );
+
+  // While the agent works in the browser and the chat is in front, a peek over the chat opens its page.
+  const peekBrowser = browsingNow(transcript.items, transcript.running)
+    ? (browserTabs.tabs.find(t => t.id === agentBrowserId) ??
+      browserTabs.tabs.at(-1))
+    : undefined;
 
   // The closing message the user hid, so it stays hidden until the agent says something new.
   const [hiddenAsk, setHiddenAsk] = useState<string | null>(null);
@@ -1271,271 +1285,293 @@ export function App() {
                 )}
                 inert={showingTab}
               >
-                <main
-                  ref={pageRef}
-                  style={pageFade}
-                  className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
-                >
-                  {showingMemory ? (
-                    <MemoryPage
-                      data={memory}
-                      view={memoryView}
-                      onView={setMemoryView}
-                      threads={workspace.threads}
-                      settings={settings}
-                      onSave={async update => {
-                        setSettings(await host.updateSettings(update));
-                      }}
-                      onOpenThread={id => {
-                        setShowSettings(false);
-                        void host.openThread(id);
-                      }}
-                    />
-                  ) : showSettings ? (
-                    <SettingsPage
-                      settings={settings}
-                      tab={settingsTab}
-                      provider={settingsProvider}
-                      onProvider={setSettingsProvider}
-                      onClose={() => setShowSettings(false)}
-                      onSave={async update => {
-                        setSettings(await host.updateSettings(update));
-                      }}
-                      onCredentials={{
-                        add: async input =>
-                          void setSettings(await host.addCredential(input)),
-                        update: async (id, update) =>
-                          void setSettings(
-                            await host.updateCredential(id, update),
-                          ),
-                        remove: async id =>
-                          void setSettings(await host.removeCredential(id)),
-                        test: async id =>
-                          void setSettings(await host.testCredential(id)),
-                      }}
-                      onModels={{
-                        add: async inputs =>
-                          void setSettings(await host.addModels(inputs)),
-                        update: async (id, update) =>
-                          void setSettings(await host.updateModel(id, update)),
-                        remove: async id =>
-                          void setSettings(await host.removeModel(id)),
-                      }}
-                    />
-                  ) : showingUsage ? (
-                    <UsagePage
-                      entries={usage.entries}
-                      error={usage.error}
-                      workspace={workspace}
-                      onOpenThread={id => {
-                        setShowUsage(false);
-                        void host.openThread(id);
-                      }}
-                    />
-                  ) : showingConflicts ? (
-                    <ConflictsPage
-                      conflicts={conflicts}
-                      running={transcript.running}
-                      onAskAgent={() => {
-                        void send(RESOLVE_MESSAGE, []);
-                        setConflictsFor(null);
-                      }}
-                      onClose={() => setConflictsFor(null)}
-                    />
-                  ) : showingNewArtifact ? (
-                    <NewArtifactPage
-                      projectId={project?.id ?? null}
-                      threadId={threadId}
-                      openTabs={[
-                        ...browserTabs.tabs.map(t => ({
-                          id: t.id,
-                          title: browserTitle(t),
-                          kind: 'browser' as const,
-                        })),
-                        ...fileTabs.tabs.map(t => ({
-                          id: t.id,
-                          title: t.title,
-                          kind: 'file' as const,
-                        })),
-                      ]}
-                      onOpenTab={id => {
-                        setShowNewArtifact(false);
-                        setActiveTabId(id);
-                      }}
-                      onOpenOther={(otherThread, group) => {
-                        setShowNewArtifact(false);
-                        setOpenAfterSwitch({threadId: otherThread, group});
-                        void host.openThread(otherThread);
-                      }}
-                      folders={
-                        project?.sources
-                          .filter(a => a.kind === 'folder')
-                          .map(a => a.name) ?? []
-                      }
-                      artifacts={[...artifacts.byGroup.values()].map(a => {
-                        const v = versionAt(a, null);
-
-                        return {
-                          group: a.group,
-                          title: v.title,
-                          kind: v.kind,
-                          versions: a.versions.length,
-                        };
-                      })}
-                      onNewTerminal={
-                        local
-                          ? i => {
-                              setShowNewArtifact(false);
-                              void openTerminalTab(i);
-                            }
-                          : undefined
-                      }
-                      onNewBrowser={
-                        local && threadId
-                          ? () => {
-                              setShowNewArtifact(false);
-                              void browserTabs
-                                .open()
-                                .then(id => id && setActiveTabId(id))
-                                .catch((err: unknown) => console.error(err));
-                            }
-                          : undefined
-                      }
-                      onOpenArtifact={group => {
-                        setShowNewArtifact(false);
-                        // An open tab comes to the front as it was; otherwise it opens on the newest version.
-                        const open = artifactTabs.tabs.find(
-                          t => t.group === group,
-                        );
-
-                        setActiveTabId(
-                          open?.id ??
-                            openArtifactTab({group, n: null, page: 0}),
-                        );
-                      }}
-                    />
-                  ) : showingChanges ? (
-                    <ChangesPage
-                      diffs={diffs}
-                      changes={changes}
-                      comments={review}
-                      viewed={viewed}
-                      onToggleViewed={toggleViewed}
-                      running={transcript.running}
-                      git={git}
-                      onAskAgent={({text, intent}) => {
-                        void send(text, [], intent);
-                        if (intent.kind === 'commit') setAgentCommitAsked(true);
-                        setShowChanges(false);
-                      }}
-                      onComments={setReview}
-                      onSend={summary => {
-                        void send(formatReview(review, summary), []);
-                        setReview([]);
-                        setShowChanges(false);
-                      }}
-                    />
-                  ) : showingContextPage ? (
-                    <ContextPage
-                      context={threadContext.context}
-                      error={threadContext.error}
-                      turn={threadContext.turns[threadContext.selected]}
-                      usageIndex={
-                        // Usage is recorded per started turn; align from the end in case early turns predate it.
-                        threadContext.selected +
-                        ((threadContext.context?.usage.length ?? 0) -
-                          threadContext.turns.length)
-                      }
-                    />
-                  ) : showingProjectPage ? (
-                    <ProjectPage
-                      key={editingProject?.id ?? 'new'}
-                      project={editingProject ?? undefined}
-                      threads={
-                        editingProject
-                          ? workspace.threads.filter(
-                              t => t.projectId === editingProject.id,
-                            )
-                          : []
-                      }
-                      tab={projectTab}
-                      onClose={closeProject}
-                    />
-                  ) : !project ? (
-                    <Welcome onCreateProject={() => openProject(null)} />
-                  ) : session.error && !hasItems ? (
-                    <StartError
-                      error={session.error}
-                      source={session.errorSource}
-                      onOpenSettings={() =>
-                        openSettings(
-                          session.errorSource === 'cloud' ? 'cloud' : undefined,
-                        )
-                      }
-                      onEditProject={editProject}
-                    />
-                  ) : !hasItems &&
-                    !session.threadId &&
-                    placement === 'cloud' &&
-                    !project.cloud ? (
-                    <CloudSetup
-                      key={project.id}
-                      project={project}
-                      connected={workspace.placements.includes('cloud')}
-                      onOpenSettings={() => openSettings('cloud')}
-                    />
-                  ) : !hasItems ? (
-                    <NewThread
-                      project={project}
-                      projects={workspace.projects}
-                      onProject={id => {
-                        if (id !== project.id) void host.newThread(id);
-                      }}
-                      onNewProject={() => openProject(null)}
-                      composer={composer(true)}
-                    />
-                  ) : (
-                    <McpIconsContext.Provider value={mcpIcons}>
-                      <LiveTranscriptView
-                        store={transcriptStore}
-                        threadId={session.threadId}
-                        pricing={session.pricing}
-                        onShowCost={turnsAfter => {
-                          threadContext.selectFromEnd(turnsAfter);
-                          setShowContext(true);
+                <div className="relative flex min-h-0 flex-1 flex-col">
+                  <main
+                    ref={pageRef}
+                    style={pageFade}
+                    className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
+                  >
+                    {showingMemory ? (
+                      <MemoryPage
+                        data={memory}
+                        view={memoryView}
+                        onView={setMemoryView}
+                        threads={workspace.threads}
+                        settings={settings}
+                        onSave={async update => {
+                          setSettings(await host.updateSettings(update));
                         }}
-                        onFork={
-                          session.threadId
-                            ? turns => void fork(turns)
+                        onOpenThread={id => {
+                          setShowSettings(false);
+                          void host.openThread(id);
+                        }}
+                      />
+                    ) : showSettings ? (
+                      <SettingsPage
+                        settings={settings}
+                        tab={settingsTab}
+                        provider={settingsProvider}
+                        onProvider={setSettingsProvider}
+                        onClose={() => setShowSettings(false)}
+                        onSave={async update => {
+                          setSettings(await host.updateSettings(update));
+                        }}
+                        onCredentials={{
+                          add: async input =>
+                            void setSettings(await host.addCredential(input)),
+                          update: async (id, update) =>
+                            void setSettings(
+                              await host.updateCredential(id, update),
+                            ),
+                          remove: async id =>
+                            void setSettings(await host.removeCredential(id)),
+                          test: async id =>
+                            void setSettings(await host.testCredential(id)),
+                        }}
+                        onModels={{
+                          add: async inputs =>
+                            void setSettings(await host.addModels(inputs)),
+                          update: async (id, update) =>
+                            void setSettings(
+                              await host.updateModel(id, update),
+                            ),
+                          remove: async id =>
+                            void setSettings(await host.removeModel(id)),
+                        }}
+                      />
+                    ) : showingUsage ? (
+                      <UsagePage
+                        entries={usage.entries}
+                        error={usage.error}
+                        workspace={workspace}
+                        onOpenThread={id => {
+                          setShowUsage(false);
+                          void host.openThread(id);
+                        }}
+                      />
+                    ) : showingConflicts ? (
+                      <ConflictsPage
+                        conflicts={conflicts}
+                        running={transcript.running}
+                        onAskAgent={() => {
+                          void send(RESOLVE_MESSAGE, []);
+                          setConflictsFor(null);
+                        }}
+                        onClose={() => setConflictsFor(null)}
+                      />
+                    ) : showingNewArtifact ? (
+                      <NewArtifactPage
+                        projectId={project?.id ?? null}
+                        threadId={threadId}
+                        openTabs={[
+                          ...browserTabs.tabs.map(t => ({
+                            id: t.id,
+                            title: browserTitle(t),
+                            kind: 'browser' as const,
+                          })),
+                          ...fileTabs.tabs.map(t => ({
+                            id: t.id,
+                            title: t.title,
+                            kind: 'file' as const,
+                          })),
+                        ]}
+                        onOpenTab={id => {
+                          setShowNewArtifact(false);
+                          setActiveTabId(id);
+                        }}
+                        onOpenOther={(otherThread, group) => {
+                          setShowNewArtifact(false);
+                          setOpenAfterSwitch({threadId: otherThread, group});
+                          void host.openThread(otherThread);
+                        }}
+                        folders={
+                          project?.sources
+                            .filter(a => a.kind === 'folder')
+                            .map(a => a.name) ?? []
+                        }
+                        artifacts={[...artifacts.byGroup.values()].map(a => {
+                          const v = versionAt(a, null);
+
+                          return {
+                            group: a.group,
+                            title: v.title,
+                            kind: v.kind,
+                            versions: a.versions.length,
+                          };
+                        })}
+                        onNewTerminal={
+                          local
+                            ? i => {
+                                setShowNewArtifact(false);
+                                void openTerminalTab(i);
+                              }
                             : undefined
                         }
-                        onResume={() =>
-                          void send(RESUME_MESSAGE, [], {kind: 'resume'})
+                        onNewBrowser={
+                          local && threadId
+                            ? () => {
+                                setShowNewArtifact(false);
+                                void browserTabs
+                                  .open()
+                                  .then(id => id && setActiveTabId(id))
+                                  .catch((err: unknown) => console.error(err));
+                              }
+                            : undefined
                         }
-                        onContinue={() =>
-                          void send(CONTINUE_MESSAGE, [], {
-                            kind: 'resume',
-                            after: 'stopped',
-                          })
-                        }
-                        onRetry={() =>
-                          void send(RETRY_MESSAGE, [], {
-                            kind: 'resume',
-                            after: 'failed',
-                          })
-                        }
-                        onCondense={() =>
-                          void send(CONDENSE_MESSAGE, [], {
-                            kind: 'resume',
-                            after: 'context-full',
-                          })
-                        }
-                        keyFix={keyFix}
-                        onAnswer={answer}
+                        onOpenArtifact={group => {
+                          setShowNewArtifact(false);
+                          // An open tab comes to the front as it was; otherwise it opens on the newest version.
+                          const open = artifactTabs.tabs.find(
+                            t => t.group === group,
+                          );
+
+                          setActiveTabId(
+                            open?.id ??
+                              openArtifactTab({group, n: null, page: 0}),
+                          );
+                        }}
                       />
-                    </McpIconsContext.Provider>
-                  )}
-                </main>
+                    ) : showingChanges ? (
+                      <ChangesPage
+                        diffs={diffs}
+                        changes={changes}
+                        comments={review}
+                        viewed={viewed}
+                        onToggleViewed={toggleViewed}
+                        running={transcript.running}
+                        git={git}
+                        onAskAgent={({text, intent}) => {
+                          void send(text, [], intent);
+                          if (intent.kind === 'commit')
+                            setAgentCommitAsked(true);
+                          setShowChanges(false);
+                        }}
+                        onComments={setReview}
+                        onSend={summary => {
+                          void send(formatReview(review, summary), []);
+                          setReview([]);
+                          setShowChanges(false);
+                        }}
+                      />
+                    ) : showingContextPage ? (
+                      <ContextPage
+                        context={threadContext.context}
+                        error={threadContext.error}
+                        turn={threadContext.turns[threadContext.selected]}
+                        usageIndex={
+                          // Usage is recorded per started turn; align from the end in case early turns predate it.
+                          threadContext.selected +
+                          ((threadContext.context?.usage.length ?? 0) -
+                            threadContext.turns.length)
+                        }
+                      />
+                    ) : showingProjectPage ? (
+                      <ProjectPage
+                        key={editingProject?.id ?? 'new'}
+                        project={editingProject ?? undefined}
+                        threads={
+                          editingProject
+                            ? workspace.threads.filter(
+                                t => t.projectId === editingProject.id,
+                              )
+                            : []
+                        }
+                        tab={projectTab}
+                        onClose={closeProject}
+                      />
+                    ) : !project ? (
+                      <Welcome onCreateProject={() => openProject(null)} />
+                    ) : session.error && !hasItems ? (
+                      <StartError
+                        error={session.error}
+                        source={session.errorSource}
+                        onOpenSettings={() =>
+                          openSettings(
+                            session.errorSource === 'cloud'
+                              ? 'cloud'
+                              : undefined,
+                          )
+                        }
+                        onEditProject={editProject}
+                      />
+                    ) : !hasItems &&
+                      !session.threadId &&
+                      placement === 'cloud' &&
+                      !project.cloud ? (
+                      <CloudSetup
+                        key={project.id}
+                        project={project}
+                        connected={workspace.placements.includes('cloud')}
+                        onOpenSettings={() => openSettings('cloud')}
+                      />
+                    ) : !hasItems ? (
+                      <NewThread
+                        project={project}
+                        projects={workspace.projects}
+                        onProject={id => {
+                          if (id !== project.id) void host.newThread(id);
+                        }}
+                        onNewProject={() => openProject(null)}
+                        composer={composer(true)}
+                      />
+                    ) : (
+                      <McpIconsContext.Provider value={mcpIcons}>
+                        <LiveTranscriptView
+                          store={transcriptStore}
+                          threadId={session.threadId}
+                          pricing={session.pricing}
+                          onShowCost={turnsAfter => {
+                            threadContext.selectFromEnd(turnsAfter);
+                            setShowContext(true);
+                          }}
+                          onFork={
+                            session.threadId
+                              ? turns => void fork(turns)
+                              : undefined
+                          }
+                          onResume={() =>
+                            void send(RESUME_MESSAGE, [], {kind: 'resume'})
+                          }
+                          onContinue={() =>
+                            void send(CONTINUE_MESSAGE, [], {
+                              kind: 'resume',
+                              after: 'stopped',
+                            })
+                          }
+                          onRetry={() =>
+                            void send(RETRY_MESSAGE, [], {
+                              kind: 'resume',
+                              after: 'failed',
+                            })
+                          }
+                          onCondense={() =>
+                            void send(CONDENSE_MESSAGE, [], {
+                              kind: 'resume',
+                              after: 'context-full',
+                            })
+                          }
+                          keyFix={keyFix}
+                          onAnswer={answer}
+                        />
+                      </McpIconsContext.Provider>
+                    )}
+                  </main>
+
+                  {peekBrowser &&
+                    !showingProjectPage &&
+                    project &&
+                    hasItems && (
+                      // Lined up with the composer's right edge, just above it.
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden [scrollbar-gutter:stable]">
+                        <div className="mx-auto flex w-full max-w-(--content-width) justify-end px-6 pt-4 pb-2">
+                          <BrowserPeek
+                            tab={peekBrowser}
+                            onOpen={() => selectTab(peekBrowser.id)}
+                          />
+                        </div>
+                      </div>
+                    )}
+                </div>
 
                 {!showingProjectPage &&
                   project &&
@@ -1645,14 +1681,6 @@ export function App() {
                               <AgentPanel
                                 ask={browserAsk}
                                 onAnswer={answer}
-                                onReply={
-                                  ready
-                                    ? text =>
-                                        void send(text, []).catch(
-                                          (err: unknown) => console.error(err),
-                                        )
-                                    : undefined
-                                }
                                 onOpenChat={() => selectTab(null)}
                                 onDismiss={() =>
                                   browserAsk.kind === 'done' &&
