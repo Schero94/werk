@@ -1,6 +1,6 @@
 # Packages the electron-vite build in out/ into installers under dist/. Run with `pnpm dist`.
 appId: com.riqwan.rokura
-productName: Rokura
+productName: n8n Loop
 copyright: Copyright © 2026 Riqwan
 directories:
   output: dist
@@ -28,10 +28,14 @@ mac:
   hardenedRuntime: true
   entitlements: resources/entitlements.mac.plist
   entitlementsInherit: resources/entitlements.mac.plist
-  # Notarizes when APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID are set; skipped otherwise.
+  # Notarizes when APPLE_KEYCHAIN_PROFILE (or APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID) is set; skipped otherwise.
+  # `pnpm release:mac` does the whole signed + notarized DMG in one go.
   notarize: true
 dmg:
-  artifactName: Rokura-${version}-mac.dmg
+  artifactName: n8n-Loop-${version}-mac.dmg
+  title: n8n Loop ${version}
+  # Sign the DMG itself too, so `spctl -t install` accepts it (scripts/release-mac.mjs notarizes it).
+  sign: true
 win:
   icon: resources/icon.png
   target: nsis

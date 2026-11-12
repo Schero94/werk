@@ -29,6 +29,9 @@ import {APP_ICON, MainWindow} from './window';
 
 mark('main-loaded');
 
+// The app ships as "n8n Loop" but keeps the data folder it had as Rokura, so existing threads and settings carry over.
+app.setPath('userData', join(app.getPath('appData'), 'Rokura'));
+
 // Dev and stable builds share data by default; ROKURA_SEPARATE_DATA=1 gives the dev server instance its own.
 if (
   process.env.ELECTRON_RENDERER_URL &&
