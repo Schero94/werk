@@ -208,10 +208,7 @@ test('resolveModel maps effort to provider options and explains missing keys', (
     },
   );
 
-  assert.throws(
-    () => resolveModel(gpt, {}, {}),
-    /No API key for OpenAI.*OPENAI_API_KEY/,
-  );
+  assert.throws(() => resolveModel(gpt, {}, {}), /No API key for OpenAI\.$/);
 
   // A stale effort (e.g. after the model's options changed) falls back to the default.
   assert.deepEqual(

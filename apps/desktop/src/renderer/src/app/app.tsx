@@ -1449,11 +1449,36 @@ export function App() {
                       <StartError
                         error={session.error}
                         source={session.errorSource}
+                        card={
+                          session.errorSource === 'settings' &&
+                          isAuthError(session.error) ? (
+                            <KeyFixContext.Provider
+                              value={
+                                keyFix && {
+                                  ...keyFix,
+                                  save: async (apiKey: string) =>
+                                    setSettings(
+                                      await host.testModelKey(
+                                        threadModel!.id,
+                                        apiKey,
+                                      ),
+                                    ),
+                                }
+                              }
+                            >
+                              <KeyErrorCard
+                                text={session.error}
+                                offer
+                                resends={false}
+                              />
+                            </KeyFixContext.Provider>
+                          ) : undefined
+                        }
                         onOpenSettings={() =>
                           openSettings(
                             session.errorSource === 'cloud'
                               ? 'cloud'
-                              : undefined,
+                              : 'models',
                           )
                         }
                         onEditProject={editProject}
