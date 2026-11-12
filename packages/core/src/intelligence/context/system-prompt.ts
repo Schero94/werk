@@ -16,6 +16,8 @@ export interface PromptSection {
   body?: string;
   /** Facts for the context block, given again in a reminder when they change. */
   context?: string;
+  /** Reads `context` again; called at each turn, so a change shows up in the next reminder. */
+  refreshContext?: () => Promise<string>;
   /**
    * A bullet for "How to work", without the leading "- ", for habits that only apply while these tools are offered.
    * It goes right after the first bullet, which is about exploring the code.

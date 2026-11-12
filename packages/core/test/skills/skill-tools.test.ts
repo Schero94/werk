@@ -74,6 +74,22 @@ test('without skills the tool and its guidance stay, so the first skill only cha
   );
 });
 
+test('a skill saved mid-session shows up when the context is read again, and can be loaded', async () => {
+  const {home, project} = setup();
+  const {tools, sections} = await skillsForSession([project], home);
+  write(
+    path.join(project, '.agents/skills/deploy/SKILL.md'),
+    '---\ndescription: Ships it.\n---\nProject.',
+  );
+
+  assert.equal(
+    await sections?.[0]?.refreshContext?.(),
+    '- deploy: Ships it. (this project)',
+  );
+
+  assert.ok((await tools[LOAD_SKILL]!.run({name: 'deploy'}, ctx)).ok);
+});
+
 test("load_skill returns the instructions and files, and only reads inside the skill's folder", async () => {
   const {base, home, project} = setup();
   const dir = path.join(home, '.agents/skills/deploy');
