@@ -1,6 +1,6 @@
 import type {Project, ThreadSummary} from '@rokura/protocol/host-api/types';
 import {CircleAlertIcon, PlugIcon} from 'lucide-react';
-import type {ReactNode} from 'react';
+import {useEffect, useRef, type ReactNode} from 'react';
 
 import {
   BranchIcon,
@@ -332,6 +332,73 @@ function ListRow({
   );
 }
 
+/** 4×4 Bayer matrix, as thresholds in 0..1, for ordered dithering. */
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(
+  v => (v + 0.5) / 16,
+);
+
+/** Grid pitch and dot size, in CSS pixels. */
+const CELL = 5;
+const DOT = 2;
+
+/**
+ * A pixelated, dithered dot grid behind the empty thread: dense and bright in the bottom-right corner,
+ * thinning out to a sparse grid across the page. Tinted with the theme's primary colour.
+ */
+function PixelDither() {
+  const ref = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+
+    const draw = () => {
+      const {width, height} = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = getComputedStyle(canvas).color;
+      const cols = Math.ceil(width / CELL);
+      const rows = Math.ceil(height / CELL);
+      const reach = Math.hypot(width, height) * 0.55;
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const x = c * CELL;
+          const y = r * CELL;
+          // Glow from the bottom-right corner, with a floor so the whole page keeps a faint grid.
+          const glow = Math.max(
+            0,
+            1 - Math.hypot(width - x, (height - y) * 1.4) / reach,
+          );
+          const intensity = 0.12 + 0.75 * glow * glow;
+          if (intensity <= (BAYER[(r % 4) * 4 + (c % 4)] ?? 0)) continue;
+          ctx.globalAlpha = 0.25 + 0.75 * glow;
+          ctx.fillRect(x, y, DOT, DOT);
+        }
+      }
+    };
+
+    draw();
+    const observer = new ResizeObserver(draw);
+    observer.observe(canvas);
+
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <canvas
+      ref={ref}
+      aria-hidden
+      className="pointer-events-none absolute inset-0 -z-10 size-full text-primary opacity-[0.18]"
+    />
+  );
+}
+
 /** An empty thread: the project it works in, the composer front and centre, and a way back to recent work. */
 export function NewThread({
   project,
@@ -359,7 +426,8 @@ export function NewThread({
 }) {
   return (
     // The greeting fills the page and the composer sits at the bottom, where the docked one will be once it starts.
-    <div className="flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col pt-8">
+    <div className="relative isolate flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col pt-8">
+      <PixelDither />
       <div className="flex flex-1 flex-col items-center justify-center gap-5 py-10 text-center">
         <Mascot size={88} />
         <h1 className="text-[20px] leading-tight font-normal text-ink">
