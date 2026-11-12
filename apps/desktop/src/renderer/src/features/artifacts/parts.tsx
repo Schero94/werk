@@ -11,6 +11,7 @@ import {cn} from 'cn';
 import {
   AppWindowIcon,
   FileTextIcon,
+  FolderTreeIcon,
   GlobeIcon,
   PresentationIcon,
 } from 'lucide-react';
@@ -37,7 +38,9 @@ export function ArtifactIcon({
         ? FileTextIcon
         : kind === 'browser'
           ? GlobeIcon
-          : AppWindowIcon;
+          : kind === 'explorer'
+            ? FolderTreeIcon
+            : AppWindowIcon;
 
   return (
     <Icon

@@ -1,5 +1,6 @@
 export {Sidebar} from './sidebar';
 export {
+  SidebarAction,
   SidebarFrame,
   SidebarNav,
   SidebarScroll,

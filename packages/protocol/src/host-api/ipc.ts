@@ -19,7 +19,7 @@ import {
   SkillsQuery,
   type SkillsView,
 } from '../index.ts';
-import type {FileArtifact, ThreadArtifact} from './artifacts.ts';
+import type {DirEntry, FileArtifact, ThreadArtifact} from './artifacts.ts';
 import type {
   HostCapabilities,
   LocalInvokeName,
@@ -384,6 +384,11 @@ export const invokes = {
   ),
   /** Reads a file of the open project to show in a tab, as an artifact. */
   readFile: returns<FileArtifact>()(z.tuple([z.string().min(1).max(4096)])),
+  /**
+   * What's in a folder of the open project, for the file explorer: "" lists the project's folders, "folder-name/rest"
+   * a folder inside one. Folders first, then files, each by name.
+   */
+  listDir: returns<DirEntry[]>()(z.tuple([z.string().max(4096)])),
   /** Token use across every thread, by day, with each thread's prices. */
   getUsage: returns<UsageReport>()(none),
   /** The tabs beside the threads of a checkout: the project's main one, or a worktree. */

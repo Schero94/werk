@@ -17,10 +17,14 @@ import {
   type ArtifactsContextValue,
   ArtifactView,
   collectArtifacts,
+  EXPLORER_TAB_ID,
+  ExplorerView,
   FileView,
   isArtifactTabId,
+  isExplorerTabId,
   isFileTabId,
   useArtifactTabs,
+  useExplorerTab,
   useFileTabs,
   versionAt,
 } from '@/features/artifacts';
@@ -383,6 +387,12 @@ export function App() {
   // Project files the user opened from the transcript as artifacts.
   const fileTabs = useFileTabs(threadId);
   const openFileTab = fileTabs.open;
+  // The project's files, browsed IDE-style with the sidebar as the tree.
+  const explorer = useExplorerTab(threadId);
+  const openExplorer = explorer.open;
+  const cloudThread =
+    workspace?.threads.find(t => t.id === threadId)?.placement === 'cloud';
+
   // Built-in browser tabs, opened by the user or when the agent opens a page. The agent's pages don't take the
   // front: the chat stays put and its peek shows what the agent is doing, opening the tab when the user clicks it.
   // The browser tab the agent last acted in, which the chat's peek opens.
@@ -410,8 +420,25 @@ export function App() {
       onDraft: draft,
       fix: artifactFix,
       open: at => setActiveTabId(openArtifactTab(at)),
+      // A project file opens in the explorer, picked in its tree; a cloud thread has no explorer, so it gets a tab.
       openFile: threadId
-        ? path => setActiveTabId(openFileTab(path))
+        ? path => {
+            if (cloudThread) {
+              setActiveTabId(openFileTab(path));
+
+              return;
+            }
+
+            void host.findFile(path).then(
+              found =>
+                setActiveTabId(
+                  found
+                    ? openExplorer(`${found.folder}/${found.relative}`)
+                    : openFileTab(path),
+                ),
+              () => setActiveTabId(openFileTab(path)),
+            );
+          }
         : undefined,
     }),
     [
@@ -421,6 +448,8 @@ export function App() {
       artifactFix,
       openArtifactTab,
       openFileTab,
+      openExplorer,
+      cloudThread,
       setActiveTabId,
     ],
   );
@@ -647,8 +676,12 @@ export function App() {
   const activeArtifact = artifactTabs.tabs.find(t => t.id === activeTabId);
   const activeFile = fileTabs.tabs.find(t => t.id === activeTabId);
   const activeBrowser = browserTabs.tabs.find(t => t.id === activeTabId);
+  const activeExplorer =
+    explorer.isOpen && activeTabId !== null && isExplorerTabId(activeTabId);
+
   const showingArtifact =
-    showingThreadArea && Boolean(activeArtifact || activeFile || activeBrowser);
+    showingThreadArea &&
+    Boolean(activeArtifact || activeFile || activeBrowser || activeExplorer);
 
   // A tab other than the conversation is in front, covering it.
   const showingTab = showingTool || showingArtifact;
@@ -795,10 +828,9 @@ export function App() {
   };
 
   /**
-   * From the sidebar: goes to a checkout (its latest thread, or a new one there) and brings its terminal to the front,
-   * the one last used there, or a new one when it has none.
+   * From the sidebar: goes to a checkout (its latest thread, or a new one there) and opens the artefacts page there.
    */
-  const openTerminalAt = async (target: {
+  const openArtifactsAt = async (target: {
     projectId: string;
     worktreeId: string | null;
   }) => {
@@ -810,24 +842,11 @@ export function App() {
     setShowContext(false);
 
     try {
-      const terminals = (await local.getTabs(target)).filter(
-        t => t.kind === 'terminal',
-      );
-
-      const tab =
-        terminals.find(t => t.id === lastToolTab.current) ??
-        terminals.at(-1) ??
-        (await local.openTerminalTab(target));
-
       const here =
         project?.id === target.projectId &&
         placeWorktreeId === target.worktreeId;
 
-      setPendingTab({
-        place: placeKey(target.projectId, target.worktreeId),
-        id: tab.id,
-      });
-
+      setShowNewArtifact(true);
       if (here) return;
       const latest = workspace.threads.find(
         t =>
@@ -851,6 +870,7 @@ export function App() {
         ...artifactTabs.tabs.map(t => t.id),
         ...fileTabs.tabs.map(t => t.id),
         ...browserTabs.tabs.map(t => t.id),
+        ...(explorer.isOpen ? [EXPLORER_TAB_ID] : []),
         ...toolTabs.map(t => t.id),
       ];
 
@@ -860,6 +880,7 @@ export function App() {
     if (isBrowserTabId(id)) browserTabs.close(id);
     else if (isArtifactTabId(id)) artifactTabs.close(id);
     else if (isFileTabId(id)) fileTabs.close(id);
+    else if (isExplorerTabId(id)) explorer.close();
     else if (place && local)
       void local
         .closeTab(place, id)
@@ -1066,6 +1087,15 @@ export function App() {
                       title: browserTitle(t),
                       kind: 'browser' as const,
                     })),
+                    ...(explorer.isOpen
+                      ? [
+                          {
+                            id: EXPLORER_TAB_ID,
+                            title: 'Files',
+                            kind: 'explorer' as const,
+                          },
+                        ]
+                      : []),
                   ]}
                   tabs={toolTabs}
                   activeId={showingTab ? activeTabId : null}
@@ -1168,7 +1198,7 @@ export function App() {
               onOpenThread={() => setShowUsage(false)}
               onOpenConflicts={openConflicts}
               onOpenTerminal={
-                local ? target => void openTerminalAt(target) : undefined
+                local ? target => void openArtifactsAt(target) : undefined
               }
               changesView={
                 showingChanges
@@ -1338,6 +1368,15 @@ export function App() {
                             title: t.title,
                             kind: 'file' as const,
                           })),
+                          ...(explorer.isOpen
+                            ? [
+                                {
+                                  id: EXPLORER_TAB_ID,
+                                  title: 'Files',
+                                  kind: 'explorer' as const,
+                                },
+                              ]
+                            : []),
                         ]}
                         onOpenTab={id => {
                           setShowNewArtifact(false);
@@ -1374,6 +1413,14 @@ export function App() {
                                   .open()
                                   .then(id => id && setActiveTabId(id))
                                   .catch((err: unknown) => console.error(err));
+                              }
+                            : undefined
+                        }
+                        onOpenExplorer={
+                          threadId && placement !== 'cloud'
+                            ? () => {
+                                setShowNewArtifact(false);
+                                setActiveTabId(explorer.open());
                               }
                             : undefined
                         }
@@ -1615,10 +1662,11 @@ export function App() {
               )}
 
               {/* Every open artifact stays mounted, like tool tabs, so its page keeps its state between visits. */}
-              {artifactTabs.tabs.length +
+              {(artifactTabs.tabs.length +
                 fileTabs.tabs.length +
                 browserTabs.tabs.length >
-                0 && (
+                0 ||
+                explorer.isOpen) && (
                 <div
                   className={cn(
                     'absolute inset-0 overflow-hidden',
@@ -1670,6 +1718,24 @@ export function App() {
                       </div>
                     );
                   })}
+                  {explorer.isOpen && (
+                    <div
+                      className={cn(
+                        'absolute inset-0',
+                        !(showingArtifact && activeExplorer) && 'hidden',
+                      )}
+                    >
+                      {/* Keyed by thread so each thread's explorer starts at its own project. */}
+                      <ExplorerView
+                        key={threadId}
+                        active={showingArtifact && activeExplorer}
+                        reveal={explorer.reveal}
+                        sidebarHost={sidebarOpen ? artifactSidebarHost : null}
+                        onBack={() => selectTab(null)}
+                        onClose={() => closeTab(EXPLORER_TAB_ID)}
+                      />
+                    </div>
+                  )}
                   {browserTabs.tabs.map(t => {
                     const active = showingArtifact && t.id === activeTabId;
 

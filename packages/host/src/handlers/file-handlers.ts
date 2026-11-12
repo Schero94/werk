@@ -1,8 +1,8 @@
 import {existsSync} from 'node:fs';
-import {readFile, stat} from 'node:fs/promises';
-import {extname, posix, relative} from 'node:path';
+import {readdir, readFile, stat} from 'node:fs/promises';
+import {extname, join, posix, relative} from 'node:path';
 
-import type {FileArtifact} from '@rokura/protocol/host-api/artifacts';
+import type {DirEntry, FileArtifact} from '@rokura/protocol/host-api/artifacts';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
@@ -35,7 +35,7 @@ const looksBinary = (buf: Buffer): boolean => buf.subarray(0, 8192).includes(0);
  */
 export function fileHandlers(
   ctx: AppContext,
-): Pick<Handlers, 'findFile' | 'openFile' | 'readFile'> {
+): Pick<Handlers, 'findFile' | 'openFile' | 'readFile' | 'listDir'> {
   const {store} = ctx;
 
   function find(path: string) {
@@ -174,6 +174,43 @@ export function fileHandlers(
         return {...where, type: 'html', url: stagePendingPage(text)};
 
       return {...where, type: 'text', text};
+    },
+
+    async listDir(path): Promise<DirEntry[]> {
+      const projectId = store.activeProjectId;
+      if (!projectId || !store.project(projectId)) return [];
+      if (store.placement(store.activeThreadId) === 'cloud')
+        throw new Error(
+          "Browsing files in a cloud thread isn't supported yet.",
+        );
+      const mounts = store.mounts(projectId, store.activeThreadId);
+      if (!path) return mounts.map(m => ({name: m.name, dir: true}));
+
+      // A folder's own name is its root, which locateFile doesn't return: it only finds paths inside a folder.
+      const root = mounts.find(m => m.name === path)?.path;
+      const abs = root ?? locateFile(mounts, path)?.absolute;
+      if (!abs) throw new Error(`${path} isn't in this project.`);
+
+      const entries = await readdir(abs, {withFileTypes: true});
+      const list = await Promise.all(
+        entries
+          .filter(e => e.name !== '.git' && e.name !== '.DS_Store')
+          .map(async e => ({
+            name: e.name,
+            // A link to a folder browses like one.
+            dir:
+              e.isDirectory() ||
+              (e.isSymbolicLink() &&
+                (await stat(join(abs, e.name)).then(
+                  s => s.isDirectory(),
+                  () => false,
+                ))),
+          })),
+      );
+
+      return list.sort((a, b) =>
+        a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1,
+      );
     },
 
     async openFile(path, action) {

@@ -7,17 +7,23 @@ import {SHOW_PREVIEW} from './preview.ts';
  * they differ only in how they were made, which `ArtifactKind` records for labels and icons.
  * Users see the kind's own name (Canvas, Preview); "artifacts" is the word for both.
  */
-export type ArtifactKind = 'preview' | 'canvas' | 'file' | 'browser';
+export type ArtifactKind =
+  | 'preview'
+  | 'canvas'
+  | 'file'
+  | 'browser'
+  | 'explorer';
 
 /**
  * What users call each kind. A file is one of the project's own files the user opened from the transcript; a browser
- * is a tab of the app's built-in browser, opened by the user or the agent.
+ * is a tab of the app's built-in browser, opened by the user or the agent; the explorer browses the project's files.
  */
 export const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = {
   preview: 'Preview',
   canvas: 'Canvas',
   file: 'File',
   browser: 'Browser',
+  explorer: 'Files',
 };
 
 /**
@@ -31,6 +37,12 @@ export type FileArtifact = {relative: string; folder: string} & (
   | {type: 'image'; url: string}
   | {type: 'unsupported'; reason: string}
 );
+
+/** One entry of a project folder, as the file explorer lists it. */
+export interface DirEntry {
+  name: string;
+  dir: boolean;
+}
 
 /** A preview or canvas another thread of the project showed: its newest version, for listing and opening it there. */
 export interface ThreadArtifact {

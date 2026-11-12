@@ -2,7 +2,7 @@ import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
 } from '@rokura/protocol/host-api/artifacts';
-import {FileTextIcon, SearchIcon} from 'lucide-react';
+import {SearchIcon} from 'lucide-react';
 import {type KeyboardEvent, type ReactNode, useState} from 'react';
 
 import {TerminalIcon} from '@/components/icons';
@@ -24,9 +24,7 @@ export interface OpenTabChoice {
 }
 
 /** Kinds that are coming: listed so the palette shows where it's going, but not selectable yet. */
-const SOON = [
-  {key: 'file', icon: <FileTextIcon size={16} />, title: 'Open file'},
-];
+const SOON: {key: string; icon: ReactNode; title: string}[] = [];
 
 const ROW =
   'flex w-full cursor-pointer items-center gap-3 rounded-(--radius-sm) px-3 py-2 text-left outline-none transition-colors duration-(--duration-fast)';
@@ -43,6 +41,7 @@ export function NewArtifactPage({
   onNewTerminal,
   onNewBrowser,
   onOpenArtifact,
+  onOpenExplorer,
 }: {
   openTabs: OpenTabChoice[];
   onOpenTab: (id: string) => void;
@@ -53,6 +52,8 @@ export function NewArtifactPage({
   /** Absent when the host has no built-in browser, or the thread isn't saved yet. */
   onNewBrowser?: () => void;
   onOpenArtifact: (group: string) => void;
+  /** Absent when the thread isn't saved yet. */
+  onOpenExplorer?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -78,6 +79,14 @@ export function NewArtifactPage({
       title: 'New browser',
       note: '',
       run: onNewBrowser,
+    });
+  if (onOpenExplorer)
+    create.push({
+      key: 'explorer',
+      icon: <ArtifactIcon kind="explorer" size={16} />,
+      title: 'File explorer',
+      note: '',
+      run: onOpenExplorer,
     });
   const tabs: Item[] = openTabs.map(t => ({
     key: t.id,
