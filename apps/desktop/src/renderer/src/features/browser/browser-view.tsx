@@ -29,6 +29,26 @@ const hostOf = (url: string) => {
   }
 };
 
+const POPUPS =
+  '[data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"], [role="menu"], [role="listbox"]';
+
+/** Whether an open menu, popover, select or dialog reaches into `area`. */
+const popupOverlaps = (area: DOMRect): boolean => {
+  for (const p of document.querySelectorAll(POPUPS)) {
+    const r = p.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+    if (
+      r.left < area.right &&
+      r.right > area.left &&
+      r.top < area.bottom &&
+      r.bottom > area.top
+    )
+      return true;
+  }
+
+  return false;
+};
+
 /**
  * The browser tabs open in a thread. Main keeps every thread's tabs, like artifact tabs are kept while the app runs;
  * `onReveal` runs when the agent opens a page in the current thread, with the tab to bring to the front.
@@ -167,21 +187,33 @@ export function BrowserView({
         height: Math.max(0, r.height),
       };
 
-      const key = `${b.x},${b.y},${b.width},${b.height}`;
+      // The page is a native view drawn above the whole renderer, so a menu or dialog that reaches into
+      // it would be hidden behind it. Hide the page while one does.
+      const covered = popupOverlaps(r);
+      const key = covered ? 'hidden' : `${b.x},${b.y},${b.width},${b.height}`;
       if (key === last) return;
       last = key;
-      void local.browserSetBounds(id, b);
+      void local.browserSetBounds(id, covered ? null : b);
     };
 
     report();
     const observer = new ResizeObserver(report);
     observer.observe(el);
     observer.observe(document.documentElement);
+    // Popups mount in portals on body; check again whenever one opens, closes or moves.
+    const popups = new MutationObserver(() => requestAnimationFrame(report));
+    popups.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style'],
+    });
     // The sidebar resizing moves the slot without resizing it.
     const timer = setInterval(report, 500);
 
     return () => {
       observer.disconnect();
+      popups.disconnect();
       clearInterval(timer);
       void local.browserSetBounds(id, null).catch(() => undefined);
     };

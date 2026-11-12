@@ -370,71 +370,11 @@ export function App() {
   // Project files the user opened from the transcript as artifacts.
   const fileTabs = useFileTabs(threadId);
   const openFileTab = fileTabs.open;
-  // Built-in browser tabs, opened by the user or when the agent opens a page; one comes to the front when it does.
-  // While the agent works and the user leaves the app alone, it follows the agent: to the browser when it acts there,
-  // back to chat when it needs the user or finishes. Anything the user does themselves stops that until they hand
-  // back control by sending a message or answering the agent.
-  const follow = useRef({takenOver: false, inBrowser: false});
+  // Built-in browser tabs, opened by the user or when the agent opens a page. The agent's pages don't take the
+  // front: the chat stays put and its peek shows what the agent is doing, opening the tab when the user clicks it.
   // The browser tab the agent last acted in, which the chat's peek opens.
   const [agentBrowserId, setAgentBrowserId] = useState<string | null>(null);
-  const browserTabs = useBrowserTabs(
-    threadId,
-    id => {
-      setAgentBrowserId(id);
-      if (follow.current.takenOver) return;
-      follow.current.inBrowser = true;
-      setActiveTabId(id);
-    },
-    () => {
-      follow.current.takenOver = true;
-    },
-  );
-
-  useEffect(() => {
-    const takeOver = (e: Event) => {
-      if (e.isTrusted) follow.current.takenOver = true;
-    };
-
-    const events = ['pointerdown', 'keydown', 'wheel'] as const;
-    for (const ev of events)
-      window.addEventListener(ev, takeOver, {capture: true, passive: true});
-
-    return () => {
-      for (const ev of events)
-        window.removeEventListener(ev, takeOver, {capture: true});
-    };
-  }, []);
-
-  const awaiting = awaitingUser(transcript.items);
-  const handedBack = useRef({running: transcript.running, awaiting});
-  useEffect(() => {
-    const before = handedBack.current;
-    handedBack.current = {running: transcript.running, awaiting};
-
-    // A new turn, or the user just answered the agent: they're handing control back.
-    if (
-      (transcript.running && !before.running) ||
-      (before.awaiting && !awaiting)
-    ) {
-      follow.current.takenOver = false;
-
-      return;
-    }
-
-    // The agent needs the user or is done: take them back to chat, if it was the app that brought them to the browser.
-    if (
-      (awaiting || !transcript.running) &&
-      follow.current.inBrowser &&
-      !follow.current.takenOver
-    ) {
-      follow.current.inBrowser = false;
-      setActiveTabId(id => (id && isBrowserTabId(id) ? null : id));
-    }
-  }, [transcript.running, awaiting]);
-
-  useEffect(() => {
-    follow.current = {takenOver: false, inBrowser: false};
-  }, [threadId]);
+  const browserTabs = useBrowserTabs(threadId, setAgentBrowserId);
 
   // What the agent needs from the user, shown beside a browser page so they can act without leaving it.
   const browserAsk = useMemo(

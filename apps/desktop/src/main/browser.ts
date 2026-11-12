@@ -231,6 +231,8 @@ class BrowserTabView {
   /** The window the view was added to; macOS can close the window and open a new one. */
   private host: Electron.BrowserWindow | null = null;
   private bounds: Bounds | null = null;
+  /** Whether the view has been composited once; until then a hidden capture comes back empty. */
+  private painted = false;
   /** Over the page while the agent acts, so the user can't click or type into it. */
   private overlay: WebContentsView | null = null;
   /** Agent actions in flight, and the timer that unlocks the page after the last one. */
@@ -282,13 +284,32 @@ class BrowserTabView {
   /** Captures the page without showing it, scaled down to a JPEG data URL. */
   async thumb(): Promise<string | null> {
     const wc = this.view?.webContents;
-    if (!wc || wc.isDestroyed() || wc.getURL() === HOME) return null;
-    // stayHidden makes the hidden page paint for the capture without showing it.
+    const view = this.view;
+    if (!view || !wc || wc.isDestroyed() || wc.getURL() === HOME) return null;
+    // A view that has never been composited captures as an empty image, even with stayHidden, and one placed
+    // wholly outside the window isn't composited either. So the first time, show it with a single column of pixels
+    // inside the window's left edge; once it has painted, hidden captures stay fresh.
+    const parked = !this.bounds && !this.painted;
+
+    if (parked) {
+      view.setBounds({...HIDDEN_BOUNDS, x: 1 - HIDDEN_BOUNDS.width});
+      view.setVisible(true);
+      await new Promise(r => setTimeout(r, 100));
+    }
+
     const image = await wc
       .capturePage(undefined, {stayHidden: true})
-      .catch(() => null);
+      .catch(() => null)
+      .finally(() => {
+        // The user may have opened the tab while the capture ran.
+        if (parked && !this.bounds && !view.webContents.isDestroyed()) {
+          view.setVisible(false);
+          view.setBounds(HIDDEN_BOUNDS);
+        }
+      });
 
     if (!image || image.isEmpty()) return null;
+    this.painted = true;
 
     return `data:image/jpeg;base64,${image
       .resize({width: THUMB_WIDTH, quality: 'good'})
@@ -579,6 +600,7 @@ class BrowserTabView {
 
     view.setBounds(rect);
     view.setVisible(true);
+    this.painted = true;
 
     if (this.agentActive) {
       const overlay = this.ensureOverlay();
