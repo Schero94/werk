@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, realpathSync, symlinkSync, writeFileSync} from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -66,6 +72,35 @@ test('a symlink cannot point a path outside its mount', () => {
     () => sandbox.resolve('escape/secret.txt'),
     /outside the workspace/,
   );
+});
+
+test('a folder outside the mounts is reachable once allowed', async () => {
+  const root = tempDir('rokura-in-');
+  const outside = tempDir('rokura-out-');
+  writeFileSync(path.join(outside, 'notes.txt'), 'hi');
+  const sandbox = new LocalSandbox({root, isolation: 'none'});
+  const file = path.join(outside, 'notes.txt');
+
+  assert.equal(sandbox.outsideFolder('src/main.ts'), undefined);
+  assert.equal(sandbox.outsideFolder(file), outside);
+  assert.throws(() => sandbox.resolve(file), /outside the workspace/);
+
+  sandbox.allowFolder(outside);
+  assert.equal(sandbox.outsideFolder(file), undefined);
+  assert.equal(await sandbox.readFile(file), 'hi');
+  assert.equal(sandbox.locate(outside)[0]!.mount.path, outside);
+});
+
+test('the folder to allow is the git repository a path is in', () => {
+  const repo = tempDir('rokura-repo-');
+  mkdirSync(path.join(repo, '.git'));
+  mkdirSync(path.join(repo, 'src'));
+  const sandbox = new LocalSandbox({
+    root: tempDir('rokura-in-'),
+    isolation: 'none',
+  });
+
+  assert.equal(sandbox.outsideFolder(path.join(repo, 'src/new.ts')), repo);
 });
 
 test('folder names must be unique and path-free', () => {

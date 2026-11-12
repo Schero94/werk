@@ -9,6 +9,8 @@ export interface ExecOptions {
   timeoutMs?: number;
   signal?: AbortSignal;
   onChunk?: (chunk: string) => void;
+  /** Runs without OS isolation, with the user's full permissions. Only for commands the user approved running so. */
+  unsandboxed?: boolean;
 }
 
 export interface ExecResult {
@@ -16,6 +18,8 @@ export interface ExecResult {
   output: string;
   timedOut: boolean;
   truncated: boolean;
+  /** The command failed and its output looks like the sandbox refused it something, e.g. a write outside the workspace. */
+  sandboxDenied?: boolean;
 }
 
 export interface RunOptions {
@@ -96,4 +100,14 @@ export interface Sandbox {
   /** Reads an absolute path the harness itself wrote or chose, such as a saved tool output or AGENTS.md. */
   readAbsolute(abs: string): Promise<string>;
   readonly platform: Platform;
+  /**
+   * For a path outside every mount and every folder allowed so far: the folder that would have to be allowed to reach
+   * it (its git repository, else its own folder). Undefined when the path is already reachable. Sandboxes without it
+   * never reach outside their mounts.
+   */
+  outsideFolder?(workspacePath: string): string | undefined;
+  /** Lets file tools reach, and shell commands write, an absolute folder outside the mounts. */
+  allowFolder?(dir: string): void;
+  /** Commands run under OS isolation that `ExecOptions.unsandboxed` can lift. */
+  readonly canEscalate?: boolean;
 }

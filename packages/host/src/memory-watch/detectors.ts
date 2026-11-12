@@ -90,8 +90,10 @@ const describe = (a: PendingAction): string | undefined =>
       ? `write ${a.path}`
       : a.kind === 'mcp'
         ? `call ${a.server}/${a.tool}`
-        : // Questions and changes to Rokura itself aren't the agent's work going wrong.
-          undefined;
+        : a.kind === 'external'
+          ? `reach ${a.directory}`
+          : // Questions and changes to Rokura itself aren't the agent's work going wrong.
+            undefined;
 
 const review = (note: string) =>
   ({

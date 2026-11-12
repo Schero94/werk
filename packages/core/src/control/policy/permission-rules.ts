@@ -25,7 +25,16 @@ export function checkRules(
 ): 'allow' | 'deny' | null {
   if (!rules.length) return null;
   const deny = rules.filter(r => r.decision === 'deny').map(r => r.match);
-  const allow = rules.filter(r => r.decision === 'allow').map(r => r.match);
+  const allow = rules
+    .filter(r => r.decision === 'allow')
+    .map(r => r.match)
+    // Running outside the sandbox needs a rule saved for that; a deny rule refuses a command either way.
+    .filter(
+      m =>
+        action.kind !== 'exec' ||
+        !action.outsideSandbox ||
+        (m.kind === 'exec' && m.outsideSandbox),
+    );
 
   if (action.kind === 'exec') {
     const cmd = action.command.trim();
@@ -72,13 +81,19 @@ export function suggestRules(action: PendingAction): PermissionRule[] {
         ),
       ];
 
-      return commands
-        .slice(0, MAX_REMEMBERED_RULES)
-        .map(command => allow({kind: 'exec', command}));
+      return commands.slice(0, MAX_REMEMBERED_RULES).map(command =>
+        allow({
+          kind: 'exec',
+          command,
+          ...(action.outsideSandbox && {outsideSandbox: true}),
+        }),
+      );
     }
 
     case 'write':
       return [allow({kind: 'write', path: normalizePath(action.path)})];
+    case 'external':
+      return [allow({kind: 'external', directory: action.directory})];
     case 'mcp':
       return [allow({kind: 'mcp', server: action.server, tool: action.tool})];
     case 'app':
@@ -121,6 +136,14 @@ function matches(m: RuleMatch, action: PendingAction): boolean {
       return (
         action.kind === 'write' &&
         globRegExp(normalizePath(m.path)).test(normalizePath(action.path))
+      );
+    case 'external':
+      return (
+        action.kind === 'external' &&
+        (action.directory === m.directory ||
+          action.directory.startsWith(
+            m.directory.endsWith('/') ? m.directory : `${m.directory}/`,
+          ))
       );
     case 'mcp':
       return (

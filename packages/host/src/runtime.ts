@@ -9,6 +9,7 @@ import {
   resolveModel,
   titleModelConfig,
 } from '@rokura/core';
+import {allowedFolders} from '@rokura/protocol';
 import type {Sandbox, SandboxFactory} from '@rokura/sandbox';
 
 import type {CloudThreads} from './cloud';
@@ -114,7 +115,12 @@ function localSandbox(
         : 'This project has no folders. Edit it to add one.',
     );
 
-  return sandboxes({mounts, allowNetwork: settings.network});
+  const sandbox = sandboxes({mounts, allowNetwork: settings.network});
+  // Folders outside the project the user always allows are open from the start, so shell commands can write there too.
+  for (const dir of allowedFolders(settings.rules, project.id))
+    sandbox.allowFolder?.(dir);
+
+  return sandbox;
 }
 
 /**
