@@ -6,7 +6,8 @@ import {
   type PermissionRule,
 } from '@rokura/protocol';
 import type {SettingsUpdate} from '@rokura/protocol/host-api/inputs';
-import type {AppSettings} from '@rokura/protocol/host-api/types';
+import type {AppSettings, Project} from '@rokura/protocol/host-api/types';
+import {useEffect, useState} from 'react';
 
 import {XIcon} from '@/components/icons';
 import {
@@ -28,6 +29,18 @@ import {NETWORK_OPTIONS, POLICIES} from './policies';
 const removeRule = (rule: PermissionRule) =>
   host.settings({type: 'settings.removeRule', rule});
 
+function useProjects(): Project[] {
+  const [projects, setProjects] = useState<Project[]>([]);
+
+  useEffect(() => {
+    void host.getWorkspace().then(w => setProjects(w.projects));
+
+    return host.onWorkspaceChanged(w => setProjects(w.projects));
+  }, []);
+
+  return projects;
+}
+
 export type Save = (update: SettingsUpdate) => Promise<void>;
 
 export function AgentTab({
@@ -40,6 +53,17 @@ export function AgentTab({
   onSave: Save;
 }) {
   const current = POLICIES.find(p => p.value === settings.policy);
+  const projects = useProjects();
+
+  const outcome = (rule: PermissionRule) => {
+    const verdict =
+      rule.decision === 'allow' ? 'Always allowed' : 'Always denied';
+
+    if (rule.match.kind !== 'external' || !rule.match.project) return verdict;
+    const id = rule.match.project;
+
+    return `${verdict} in ${projects.find(p => p.id === id)?.name ?? 'a removed project'}`;
+  };
 
   return (
     <>
@@ -132,9 +156,7 @@ export function AgentTab({
               <SettingsRow
                 key={JSON.stringify(rule)}
                 title={describeRule(rule)}
-                description={
-                  rule.decision === 'allow' ? 'Always allowed' : 'Always denied'
-                }
+                description={outcome(rule)}
               >
                 <Button
                   variant="ghost"

@@ -1,5 +1,5 @@
 import {execFile, spawn} from 'node:child_process';
-import {existsSync, realpathSync} from 'node:fs';
+import {existsSync, realpathSync, statSync} from 'node:fs';
 import {mkdir, readdir, readFile, stat, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,8 +41,11 @@ export class LocalSandbox implements Sandbox {
         : (process.env.SHELL ?? '/bin/sh'),
   };
   private readonly useSeatbelt: boolean;
+  readonly canEscalate: boolean;
   private readonly network: NetworkMode;
   private readonly maxOutputBytes: number;
+  /** Folders outside the mounts the user allowed, absolute and symlink-resolved. */
+  private readonly allowed = new Set<string>();
 
   constructor(opts: LocalSandboxOptions) {
     const mounts =
@@ -76,6 +79,7 @@ export class LocalSandbox implements Sandbox {
     }
 
     this.useSeatbelt = isolation !== 'none' && seatbeltAvailable();
+    this.canEscalate = this.useSeatbelt;
     this.description = this.useSeatbelt
       ? `macOS seatbelt: writes limited to workspace and temp dirs, network ${{off: 'blocked', git: 'limited to SSH, HTTP(S) and git ports', full: 'allowed'}[this.network]}`
       : "no OS isolation: commands run with your user's full permissions";
@@ -152,7 +156,54 @@ export class LocalSandbox implements Sandbox {
     return readFile(abs, 'utf8');
   }
 
+  outsideFolder(workspacePath: string): string | undefined {
+    let target: {real: string; candidates: readonly Mount[]};
+
+    try {
+      target = this.target(workspacePath);
+    } catch {
+      // Paths that are wrong for other reasons fail with their own error when the tool runs.
+      return undefined;
+    }
+
+    if (
+      target.candidates.some(m => inside(m.path, target.real)) ||
+      this.allowedMount(target.real)
+    )
+      return undefined;
+
+    return folderFor(target.real);
+  }
+
+  allowFolder(dir: string): void {
+    const abs = path.resolve(dir);
+    this.allowed.add(existsSync(abs) ? realpathSync(abs) : abs);
+  }
+
+  private allowedMount(real: string): Mount | undefined {
+    for (const dir of this.allowed)
+      if (inside(dir, real)) return {name: dir, path: dir};
+
+    return undefined;
+  }
+
   private locateOne(workspacePath: string): Location {
+    const {real, candidates} = this.target(workspacePath);
+    const mount =
+      candidates.find(m => inside(m.path, real)) ?? this.allowedMount(real);
+
+    if (!mount)
+      throw new Error(`Path is outside the workspace: ${workspacePath}`);
+
+    return {mount, abs: real};
+  }
+
+  /** Where a workspace path points, symlinks resolved, and the mounts it may be in. */
+  private target(workspacePath: string): {
+    real: string;
+    candidates: readonly Mount[];
+  } {
+    workspacePath = expandHome(workspacePath);
     let abs: string;
     let candidates: readonly Mount[];
 
@@ -185,14 +236,7 @@ export class LocalSandbox implements Sandbox {
       path.relative(existing, abs),
     );
 
-    const mount = candidates.find(
-      m => real === m.path || real.startsWith(m.path + path.sep),
-    );
-
-    if (!mount)
-      throw new Error(`Path is outside the workspace: ${workspacePath}`);
-
-    return {mount, abs: real};
+    return {real, candidates};
   }
 
   private folderList(): string {
@@ -200,7 +244,8 @@ export class LocalSandbox implements Sandbox {
   }
 
   exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
-    const [file, args] = this.buildCommand(command);
+    const sandboxed = this.useSeatbelt && !opts.unsandboxed;
+    const [file, args] = this.buildCommand(command, sandboxed);
     const child = spawn(file, args, {
       cwd:
         opts.cwd === undefined ? this.mounts[0]!.path : this.resolve(opts.cwd),
@@ -251,17 +296,24 @@ export class LocalSandbox implements Sandbox {
       child.on('close', code => {
         clearTimeout(timer);
         opts.signal?.removeEventListener('abort', kill);
+        const text = output.toString();
         resolve({
           exitCode: code,
-          output: output.toString(),
+          output: text,
           timedOut,
           truncated: output.truncated,
+          ...(sandboxed &&
+            code !== 0 &&
+            DENIED.test(text) && {sandboxDenied: true}),
         });
       });
     });
   }
 
-  private buildCommand(command: string): [string, string[]] {
+  private buildCommand(
+    command: string,
+    sandboxed: boolean,
+  ): [string, string[]] {
     if (process.platform === 'win32') {
       return [process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', command]];
     }
@@ -271,13 +323,51 @@ export class LocalSandbox implements Sandbox {
         ? process.env.SHELL
         : '/bin/sh';
 
-    if (!this.useSeatbelt) return [shell, ['-c', command]];
+    if (!sandboxed) return [shell, ['-c', command]];
 
     return [
       SEATBELT_BIN,
-      seatbeltArgs(shell, command, this.mounts, this.network),
+      seatbeltArgs(
+        shell,
+        command,
+        [...this.mounts, ...[...this.allowed].map(d => ({name: d, path: d}))],
+        this.network,
+      ),
     ];
   }
+}
+
+/** How a write the seatbelt refused shows up in a command's output. */
+const DENIED =
+  /operation not permitted|\bEPERM\b|read-only file system|\bEROFS\b|sandbox-exec|deny\(\d+\)/i;
+
+const inside = (dir: string, p: string) =>
+  p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+
+function expandHome(p: string): string {
+  const home = os.homedir();
+  if (p === '~') return home;
+
+  return p.startsWith('~/') ? path.join(home, p.slice(2)) : p;
+}
+
+/** The folder to allow for a path outside the workspace: the git repository it's in, else the folder that holds it. */
+function folderFor(real: string): string {
+  let dir = real;
+  while (!existsSync(dir)) dir = path.dirname(dir);
+
+  try {
+    if (!statSync(dir).isDirectory()) dir = path.dirname(dir);
+  } catch {}
+
+  const home = os.homedir();
+
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (d === home || d === path.dirname(d)) break;
+    if (existsSync(path.join(d, '.git'))) return d;
+  }
+
+  return dir;
 }
 
 function isRootPath(p: string): boolean {

@@ -194,6 +194,46 @@ test('read-only policy blocks writes without asking', async () => {
   assert.ok(!events.some(e => e.type === 'approval.request'));
 });
 
+test('reading outside the workspace asks first, then reaches that folder', async () => {
+  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-out-')));
+  const file = path.join(outside, 'notes.txt');
+  writeFileSync(file, 'outside notes');
+  const {model, events, session} = setup(
+    [
+      toolCallStep('read_file', {path: file}),
+      toolCallStep('read_file', {path: file}, 'call-2'),
+      textStep('OK.'),
+    ],
+    'approve',
+  );
+
+  await session.handle({type: 'session.message', text: 'read it'});
+
+  const asked = events.flatMap(e =>
+    e.type === 'approval.request' ? [e.action] : [],
+  );
+
+  // Asked once: the second read finds the folder already allowed.
+  assert.deepEqual(asked, [{kind: 'external', path: file, directory: outside}]);
+  assert.match(JSON.stringify(model.doStreamCalls[2]?.prompt), /outside notes/);
+});
+
+test('a rejected outside folder stays out of reach', async () => {
+  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-out-')));
+  const file = path.join(outside, 'notes.txt');
+  writeFileSync(file, 'outside notes');
+  const {model, session} = setup(
+    [toolCallStep('read_file', {path: file}), textStep('OK.')],
+    'reject',
+  );
+
+  await session.handle({type: 'session.message', text: 'read it'});
+
+  const prompt = JSON.stringify(model.doStreamCalls[1]?.prompt);
+  assert.match(prompt, /didn't allow access/);
+  assert.doesNotMatch(prompt, /outside notes/);
+});
+
 test('a steered message joins the running turn after the current calls, without starting a new turn', async () => {
   const {model, events, session} = setup(
     [toolCallStep('list_files', {}), textStep('Using tabs.')],

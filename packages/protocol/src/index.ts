@@ -19,6 +19,8 @@ export const PendingAction = z.discriminatedUnion('kind', [
     kind: z.literal('exec'),
     command: z.string(),
     reason: z.string().optional(),
+    /** Run without the sandbox, with the user's full permissions, because the sandbox blocked it. */
+    outsideSandbox: z.boolean().optional(),
   }),
   z.object({kind: z.literal('write'), path: z.string(), preview: z.string()}),
   z.object({
@@ -26,6 +28,15 @@ export const PendingAction = z.discriminatedUnion('kind', [
     server: z.string(),
     tool: z.string(),
     input: z.unknown(),
+  }),
+  /**
+   * Reaching a folder outside the workspace: `path` is what the tool asked for, `directory` the folder approving it opens
+   * up, for file tools and for writes by shell commands, until the thread's sandbox is closed.
+   */
+  z.object({
+    kind: z.literal('external'),
+    path: z.string(),
+    directory: z.string(),
   }),
   /** A change to Rokura itself; always asked about, whatever the approval policy. */
   z.object({kind: z.literal('app'), proposal: AppProposal}),

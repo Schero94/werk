@@ -74,6 +74,8 @@ export interface ToolDef<S extends z.ZodType> {
   run: (input: z.infer<S>, ctx: RunContext) => Promise<ToolResult>;
   /** See `Tool.files`. */
   files?: (input: z.infer<S>) => string[];
+  /** See `ToolPolicy.paths`; defaults to `files`. */
+  paths?: (input: z.infer<S>) => string[];
   /** See `Tool.display`. */
   display?: (input: unknown) => ToolDisplay | undefined;
 }
@@ -91,6 +93,11 @@ export interface ToolPolicy {
   /** See `ToolDef.concurrent`. */
   concurrent?: boolean;
   approval?: (input: unknown, ctx: PolicyContext) => Promise<Gate | null>;
+  /**
+   * The workspace paths a call reaches, from its parsed input. One outside the workspace is asked about before the
+   * tool's own approval, and allowing it lets the sandbox reach that folder.
+   */
+  paths?: (input: unknown) => string[];
   /**
    * How a call shows in client events, for tools that stand in for others: an `mcp_call` shows as the MCP tool it
    * ran. Gets the model's raw input; undefined keeps the call as the model made it.
@@ -132,6 +139,9 @@ export function toolFromDef<S extends z.ZodType>(def: ToolDef<S>): Tool {
         ? {approval: def.approval as ToolPolicy['approval']}
         : {}),
       ...(def.display ? {display: def.display} : {}),
+      ...((def.paths ?? def.files)
+        ? {paths: (def.paths ?? def.files) as ToolPolicy['paths']}
+        : {}),
     },
     run: def.run as ToolRun,
   };

@@ -46,6 +46,24 @@ export function decideWrite(policy: ApprovalPolicy): Decision {
 }
 
 /**
+ * Reaching a folder outside the workspace is asked about under every policy but "yolo"; "read-only" asks too, since
+ * reading there is fine and writes are still refused by the write check that follows.
+ */
+export function decideExternal(policy: ApprovalPolicy): Decision {
+  return policy === 'yolo' ? 'allow' : 'ask';
+}
+
+/**
+ * Running a command outside the sandbox, with the user's full permissions, is asked about under every policy but
+ * "yolo", whatever the command; "read-only" refuses it.
+ */
+export function decideOutsideSandbox(policy: ApprovalPolicy): Decision {
+  if (policy === 'yolo') return 'allow';
+
+  return policy === 'read-only' ? 'deny' : 'ask';
+}
+
+/**
  * MCP tools can't be inspected, so only the server's own read-only hint lets them skip a question. That hint is the
  * server's claim, not something Rokura checked, so under the "read-only" policy it isn't enough on its own: those calls
  * are asked about, and the rest refused.
