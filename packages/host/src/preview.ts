@@ -80,7 +80,7 @@ const schema = z.object({
     ),
 });
 
-const DESCRIPTION = `Show a web page you built in the chat, for the user to open full size and try. Build it into a folder in this thread's preview folder first; this tool only shows it, in a sandbox without network access. Pass several pages to compare versions, and the same group to show a new iteration of an earlier preview.`;
+const DESCRIPTION = `Show a web page you built in the chat, for the user to open full size and try. Use it for anything that shows how an app, screen or component looks or behaves (a UI you changed, a mockup, design options), even a quick one: a single plain index.html with no build is fine. Build it into a folder in this thread's preview folder first; this tool only shows it, in a sandbox without network access. Pass several pages to compare versions, and the same group to show a new iteration of an earlier preview.`;
 
 /** Fixed, so it can sit in the system prompt; the thread's own folder is in the context. */
 const SECTION = `${SHOW_PREVIEW} shows a page you built in the chat, live, for the user to try. Use it when seeing or clicking through something helps more than describing it: a UI you built or changed, design options to compare, a richer explanation that needs the project's own components, or a designed page the user asked for. For quick diagrams of code, architecture or data inside the conversation, use show_canvas instead: it needs no build.
