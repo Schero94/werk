@@ -168,12 +168,17 @@ function Pending({
 
   return (
     // role="presentation": it only catches ⌘↵ from the fields inside, and isn't a control itself.
-    <div role="presentation" onKeyDown={onKeyDown}>
+    // Shrinks to fit when its container caps the height: the question and the actions stay put, the answers scroll.
+    <div
+      role="presentation"
+      onKeyDown={onKeyDown}
+      className="flex min-h-0 flex-col"
+    >
       {/* One card holds it all, like a settings group: the question as its first row, the answers as rows under it,
           and the actions on the last row. */}
-      <div className="flex flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface px-5 shadow-(--shadow-sm)">
+      <div className="flex min-h-0 flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface px-5 shadow-(--shadow-sm)">
         {/* Where you are, then the question. The progress bar stands in for a number tile. */}
-        <div className="flex flex-col gap-1.5 py-4">
+        <div className="flex shrink-0 flex-col gap-1.5 py-4">
           <div className="flex items-center gap-3">
             <span className="type-small font-medium text-muted-ink">
               {multi
@@ -210,23 +215,25 @@ function Pending({
           </h3>
         </div>
 
-        <QuestionField
-          key={step}
-          question={q}
-          draft={drafts[step]!}
-          disabled={busy}
-          onChange={change => update(step, change)}
-          onPicked={() => {
-            if (last) return;
-            clearTimeout(timer.current);
-            const from = step;
-            timer.current = setTimeout(() => go(from + 1), ADVANCE_MS);
-          }}
-          onSubmit={next}
-        />
+        <div className="-mx-5 min-h-0 overflow-y-auto px-5">
+          <QuestionField
+            key={step}
+            question={q}
+            draft={drafts[step]!}
+            disabled={busy}
+            onChange={change => update(step, change)}
+            onPicked={() => {
+              if (last) return;
+              clearTimeout(timer.current);
+              const from = step;
+              timer.current = setTimeout(() => go(from + 1), ADVANCE_MS);
+            }}
+            onSubmit={next}
+          />
+        </div>
 
         {/* The last row: your own answer (for a choice) on the left, the actions on the right. */}
-        <div className="-mx-5 flex min-h-12 items-center gap-3 border-t border-hairline-soft px-5 py-2.5">
+        <div className="-mx-5 flex min-h-12 shrink-0 items-center gap-3 border-t border-hairline-soft px-5 py-2.5">
           {multi && step > 0 && (
             <Button
               size="sm"
@@ -290,7 +297,7 @@ function Pending({
 
         {/* The other questions, under the open one's actions. */}
         {multi && (
-          <div className="-mx-5 flex flex-col border-t border-hairline-soft px-3 py-2">
+          <div className="-mx-5 flex max-h-32 shrink-0 flex-col overflow-y-auto border-t border-hairline-soft px-3 py-2">
             {questions.map((other, i) =>
               i === step ? null : (
                 <QuestionRow
