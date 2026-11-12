@@ -146,10 +146,13 @@ export function Welcome({onCreateProject}: {onCreateProject: () => void}) {
 export function StartError({
   error,
   source,
+  card,
   onOpenSettings,
   onEditProject,
 }: {
   error: string;
+  /** Replaces the plain alert, e.g. the API key card that fixes the error in place. */
+  card?: ReactNode;
   source: 'project' | 'settings' | 'cloud' | null;
   onOpenSettings: () => void;
   onEditProject: () => void;
@@ -164,10 +167,12 @@ export function StartError({
         <h1 className="max-w-[620px] type-display text-ink">
           n8n Loop can't start yet.
         </h1>
-        <Alert variant="destructive" className="max-w-[560px]">
-          <CircleAlertIcon />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
+        {card ?? (
+          <Alert variant="destructive" className="max-w-[560px]">
+            <CircleAlertIcon />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
         {source === 'project' ? (
           <Button size="lg" onClick={onEditProject}>
             <FolderIcon />
