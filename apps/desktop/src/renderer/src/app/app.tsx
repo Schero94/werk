@@ -1326,8 +1326,6 @@ export function App() {
                       />
                     ) : showingNewArtifact ? (
                       <NewArtifactPage
-                        projectId={project?.id ?? null}
-                        threadId={threadId}
                         openTabs={[
                           ...browserTabs.tabs.map(t => ({
                             id: t.id,
@@ -1343,11 +1341,6 @@ export function App() {
                         onOpenTab={id => {
                           setShowNewArtifact(false);
                           setActiveTabId(id);
-                        }}
-                        onOpenOther={(otherThread, group) => {
-                          setShowNewArtifact(false);
-                          setOpenAfterSwitch({threadId: otherThread, group});
-                          void host.openThread(otherThread);
                         }}
                         folders={
                           project?.sources
