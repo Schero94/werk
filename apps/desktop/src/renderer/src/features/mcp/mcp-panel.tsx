@@ -110,7 +110,12 @@ export function McpPanel({projectId}: {projectId: string | null}) {
             <p className="py-5 type-small text-muted-ink">No servers yet.</p>
           ) : (
             mine.map(s => (
-              <ServerRow key={s.name} server={s} actions={rowActions(s)} />
+              <ServerRow
+                key={s.name}
+                server={s}
+                actions={rowActions(s)}
+                canSaveSecrets={view.canSaveSecrets}
+              />
             ))
           )}
         </SettingsCard>
@@ -131,7 +136,12 @@ export function McpPanel({projectId}: {projectId: string | null}) {
           </SettingsGroupHead>
           <SettingsCard>
             {globalServers.map(s => (
-              <ServerRow key={s.name} server={s} actions={rowActions(s)} />
+              <ServerRow
+                key={s.name}
+                server={s}
+                actions={rowActions(s)}
+                canSaveSecrets={view.canSaveSecrets}
+              />
             ))}
           </SettingsCard>
         </SettingsGroup>

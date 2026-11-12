@@ -115,7 +115,13 @@ interface SignIn {
 /** A server and how it would launch; without a launch, `blocked` says why it can't start. */
 type Plan = {server: ResolvedServer; key: string} & (
   | {launch: Launch; launchHash: string; blocked?: undefined}
-  | {launch?: undefined; blocked: 'disabled' | 'untrusted' | {error: string}}
+  | {
+      launch?: undefined;
+      blocked:
+        | 'disabled'
+        | 'untrusted'
+        | {error: string; missingSecrets?: string[]};
+    }
 );
 
 /**
@@ -547,6 +553,20 @@ export class McpService {
         n => this.secrets.get(n) ?? process.env[n],
       );
 
+      // Saved but unreadable: the keychain wouldn't decrypt it, e.g. it was saved by another build of the app.
+      const unreadable = missing.filter(m => this.secrets.names().includes(m));
+
+      if (unreadable.length > 0) {
+        return {
+          server,
+          key,
+          blocked: {
+            error: `The saved ${unreadable.map(m => `\${${m}}`).join(', ')} couldn't be decrypted on this computer, perhaps because another build of Rokura saved it. Save it again.`,
+            missingSecrets: unreadable,
+          },
+        };
+      }
+
       if (missing.length > 0) {
         const what = this.secrets.set
           ? 'Save a secret or set an environment variable'
@@ -557,6 +577,7 @@ export class McpService {
           key,
           blocked: {
             error: `${what} for ${missing.map(m => `\${${m}}`).join(', ')}.`,
+            missingSecrets: missing,
           },
         };
       }
@@ -588,7 +609,14 @@ export class McpService {
     if (!p.launch) {
       return typeof p.blocked === 'string'
         ? {...base, state: p.blocked}
-        : {...base, state: 'error', error: p.blocked.error};
+        : {
+            ...base,
+            state: 'error',
+            error: p.blocked.error,
+            ...(p.blocked.missingSecrets?.length
+              ? {missingSecrets: p.blocked.missingSecrets}
+              : {}),
+          };
     }
 
     const url = p.launch.config.url;
