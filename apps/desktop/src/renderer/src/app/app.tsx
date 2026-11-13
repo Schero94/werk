@@ -108,6 +108,14 @@ import {
   usePlaceTabs,
 } from '@/features/tabs';
 import {
+  canExport,
+  ExportDialog,
+  ImportDialog,
+  ImportedBanner,
+  openExport,
+  openImport,
+} from '@/features/thread-bundle';
+import {
   awaitingUser,
   commandInput,
   commandState,
@@ -1127,6 +1135,9 @@ export function App() {
       selectModel: id => void host.selectModel(id).then(setSettings),
       setEffort: (id, effort) =>
         void host.updateModel(id, {effort}).then(setSettings),
+      reportProblem:
+        thread && canExport() ? () => openExport(thread.id) : undefined,
+      importThread: canExport() ? () => void openImport() : undefined,
     });
 
   return (
@@ -1741,6 +1752,17 @@ export function App() {
                           }
                           keyFix={keyFix}
                           onAnswer={answer}
+                          header={
+                            session.threadId && thread?.imported ? (
+                              <ImportedBanner
+                                key={session.threadId}
+                                threadId={session.threadId}
+                                imported={thread.imported}
+                                settings={settings}
+                                modelId={session.modelId}
+                              />
+                            ) : undefined
+                          }
                         />
                       </McpIconsContext.Provider>
                     )}
@@ -1964,6 +1986,12 @@ export function App() {
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         commands={paletteCommands}
+      />
+      <ExportDialog />
+      <ImportDialog
+        projects={workspace.projects}
+        activeProjectId={workspace.activeProjectId}
+        settings={settings}
       />
     </ArtifactsContext.Provider>
   );

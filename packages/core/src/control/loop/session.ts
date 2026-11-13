@@ -10,6 +10,7 @@ import {
   type PendingAction,
   type PermissionRule,
   STEERED,
+  type TurnRuntime,
   type TurnStatus,
   type Usage,
 } from '@n8n-loop/protocol';
@@ -189,6 +190,11 @@ export interface SessionOptions {
   role?: AgentRole;
   /** Groups model calls that share a prompt prefix, for providers that route on it; the session id by default. */
   cacheKey?: string;
+  /**
+   * How the next turn runs, recorded on its `turn.started`. Asked once per turn; returns undefined when nothing changed
+   * since the thread's last stamp, so unchanged turns aren't stamped again.
+   */
+  runtime?: () => TurnRuntime | undefined;
   /** Reads attached files. Without it, messages with attachments are refused. */
   readAttachment?: AttachmentReader;
   /** What the model accepts beyond text; other attachments reach it as text or as a note naming the file. */
@@ -531,12 +537,14 @@ export class Session {
       return result;
     };
 
+    const runtime = this.opts.runtime?.();
     this.emit({
       type: 'turn.started',
       at: startedAt,
       text,
       ...(attachments.length ? {attachments} : {}),
       ...(intent ? {intent} : {}),
+      ...(runtime ? {runtime} : {}),
     });
 
     /** The seq after `turn.started`; still the next one while the agent hasn't said or done anything. */

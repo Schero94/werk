@@ -52,5 +52,12 @@ turn), `.n8n-loop/previews/03ff546c-c45a-4ef3-bc06-b211f0af88b3/memory-context/m
 mock models so the history carries real memory marks; agent sessions in fixture scripts need `policy: "yolo"`, or a
 write waits forever for approval.
 
+Proposed UI inside the real app: swap single modules where the app imports them, with a `resolveId` plugin
+(`enforce: 'pre'`) that matches the importer's path and the import id, and returns the preview's own file; the
+wrapper imports the real module and re-exports it with changes. Vite's alias runs before it, so `@/…` ids arrive
+already turned into absolute paths: match both forms. A walkthrough panel above dialogs needs `z-[60]`. See
+`.n8n-loop/previews/00fea80c-6600-4135-b20f-ad177f0db212/export-flow/` (its `walk.cjs` presses Next through every
+step in Electron and prints what's on screen, a quick check without viewing screenshots).
+
 Notes: the preview has no network, so remote images (avatars) fall back to initials. Bare imports in the preview's
 own files resolve from the renderer's dependencies through the config's `resolve-from-desktop` plugin.

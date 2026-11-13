@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+
+import type {CoreEvent} from '@n8n-loop/protocol';
+import {zipSync} from 'fflate';
+
+import {testEnv} from './host-env.ts';
+
+const enc = new TextEncoder();
+let seq = 0;
+const ev = (e: object) => ({sessionId: 'x', seq: seq++, ...e}) as CoreEvent;
+
+/** Sam's app: a project in his home folder, a two-turn thread that read a file and leaked a key. */
+async function samsThread() {
+  const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const home = mkdtempSync(path.join(tmpdir(), 'rokura-sam-'));
+  const repo = path.join(home, 'code', 'shop');
+  mkdirSync(repo, {recursive: true});
+  const store = new WorkspaceStore(null, path.join(home, 'data'));
+  const settings = new SettingsStore(testEnv(path.join(home, 'data')));
+  const project = store.createProject({
+    name: 'shop',
+    sources: [{kind: 'folder', path: repo}],
+  });
+
+  const thread = store.createThread(project.id, 'tests fail');
+  const file = `${repo}/src/pay.ts`;
+  const key = 'sk-ant-api03-' + 'a'.repeat(90);
+  store.saveThread(thread.id, {
+    history: [
+      {role: 'user', content: `why does ${file} fail? mail sam@example.com`},
+      {role: 'assistant', content: `ANTHROPIC_API_KEY=${key} is set`},
+      {role: 'user', content: 'and now?'},
+      {role: 'assistant', content: 'fixed'},
+    ],
+    events: [
+      ev({type: 'turn.started', text: `why does ${file} fail?`, at: 1}),
+      ev({
+        type: 'turn.finished',
+        status: 'completed',
+        usage: {inputTokens: 1, outputTokens: 1},
+      }),
+      ev({type: 'turn.started', text: 'and now?', at: 2}),
+      ev({
+        type: 'turn.finished',
+        status: 'completed',
+        usage: {inputTokens: 1, outputTokens: 1},
+      }),
+    ],
+  });
+
+  mkdirSync(store.attachmentsDir(thread.id), {recursive: true});
+  writeFileSync(
+    path.join(store.attachmentsDir(thread.id), 'shot.png'),
+    Buffer.from([0x89, 0, 1, 2]),
+  );
+
+  return {home, repo, store, settings, thread, key};
+}
+
+async function exportIt(sam: Awaited<ReturnType<typeof samsThread>>) {
+  const {buildThreadExport, finishExport} =
+    await import('../src/thread-bundle/export.ts');
+
+  const prepared = await buildThreadExport(
+    {
+      store: sam.store,
+      settings: sam.settings,
+      catalog: {} as never,
+      mcp: {servers: []} as never,
+      memory: {get: async () => undefined} as never,
+      homeDir: sam.home,
+      dataDir: path.join(sam.home, 'data'),
+      app: {version: '0.1.5', os: 'darwin', arch: 'arm64'},
+      context: async () => ({system: `cwd ${sam.repo}`}) as never,
+      repo: async () => ({branch: 'main', commit: 'abc1234'}),
+    },
+    sam.thread.id,
+  );
+
+  return {
+    bytes: finishExport(prepared, ' tests fail after the fix\n'),
+    summary: prepared.summary,
+  };
+}
+
+/** My app, with one model enabled, and a project of my own. */
+async function myApp() {
+  const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
+  const home = mkdtempSync(path.join(tmpdir(), 'rokura-me-'));
+  const repo = path.join(home, 'work', 'shop');
+  mkdirSync(repo, {recursive: true});
+  const store = new WorkspaceStore(null, path.join(home, 'data'));
+  const project = store.createProject({
+    name: 'shop',
+    sources: [{kind: 'folder', path: repo}],
+  });
+
+  const settings = {
+    model: () => undefined,
+    modelFor: () => ({id: 'mine', name: 'My model'}),
+  } as never;
+
+  return {home, repo, store, project, settings};
+}
+
+test('an export hides folders, redacts secrets, keeps binaries and flags personal data', async () => {
+  const sam = await samsThread();
+  const {bytes, summary} = await exportIt(sam);
+  const {readThreadBundle} = await import('../src/thread-bundle/import.ts');
+  const bundle = readThreadBundle(bytes);
+
+  const thread = new TextDecoder().decode(bundle.files.get('thread.json'));
+  assert.ok(!thread.includes(sam.home), 'no home folder');
+  assert.ok(thread.includes('$project/src/pay.ts'));
+  assert.ok(!thread.includes(sam.key), 'no key');
+  assert.ok(thread.includes('ANTHROPIC_API_KEY='));
+  assert.equal(summary.secretsRedacted >= 1, true);
+  assert.ok(summary.personal.some(p => p.kind === 'email address'));
+  assert.deepEqual(
+    [...bundle.files.get('attachments/shot.png')!],
+    [0x89, 0, 1, 2],
+  );
+
+  assert.equal(bundle.manifest.turns, 2);
+  assert.equal(bundle.manifest.note, 'tests fail after the fix');
+  assert.deepEqual(bundle.manifest.repos, [
+    {folder: '$project', branch: 'main', commit: 'abc1234'},
+  ]);
+
+  const context = new TextDecoder().decode(
+    bundle.files.get('context/thread-context.json'),
+  );
+
+  assert.equal(JSON.parse(context).system, 'cwd $project');
+});
+
+test('an import is a new thread of mine, on my folders, with their turns kept out of my usage', async () => {
+  const sam = await samsThread();
+  const {bytes} = await exportIt(sam);
+  const me = await myApp();
+  const {readThreadBundle, importThreadBundle} =
+    await import('../src/thread-bundle/import.ts');
+
+  const meta = importThreadBundle(
+    {store: me.store, settings: me.settings, homeDir: me.home},
+    readThreadBundle(bytes),
+    me.project.id,
+  );
+
+  assert.notEqual(meta.id, sam.thread.id);
+  assert.equal(meta.modelId, 'mine');
+  assert.equal(meta.inheritedTurns, 2);
+  assert.equal(meta.imported?.turns, 2);
+  assert.equal(meta.imported?.note, 'tests fail after the fix');
+  assert.equal(meta.placement, undefined);
+  assert.equal(meta.worktreeId, undefined);
+
+  const data = me.store.loadThread(meta.id);
+  assert.ok(data.events.every(e => e.sessionId === meta.id));
+  const first = data.events.find(e => e.type === 'turn.started');
+  assert.equal(
+    first?.type === 'turn.started' && first.text,
+    `why does ${me.repo}/src/pay.ts fail?`,
+  );
+
+  assert.ok(
+    existsSync(path.join(me.store.attachmentsDir(meta.id), 'shot.png')),
+  );
+
+  assert.ok(
+    existsSync(
+      path.join(
+        me.store.importedDir(meta.id),
+        'context',
+        'thread-context.json',
+      ),
+    ),
+  );
+});
+
+test('a damaged, foreign or newer file is refused with a reason, and nothing is left behind', async () => {
+  const {readThreadBundle, importThreadBundle} =
+    await import('../src/thread-bundle/import.ts');
+
+  assert.throws(() => readThreadBundle(enc.encode('not a zip')));
+  assert.throws(
+    () => readThreadBundle(zipSync({'a.txt': enc.encode('hi')})),
+    /no manifest/,
+  );
+
+  assert.throws(
+    () =>
+      readThreadBundle(
+        zipSync({
+          'manifest.json': enc.encode(
+            JSON.stringify({formatVersion: 99, app: {version: '9.0.0'}}),
+          ),
+        }),
+      ),
+    /newer version \(9\.0\.0\)/,
+  );
+
+  // A file that would land outside the thread's folders.
+  assert.throws(() =>
+    readThreadBundle(zipSync({'../../evil.sh': enc.encode('x')})),
+  );
+
+  const sam = await samsThread();
+  const {bytes} = await exportIt(sam);
+  const bundle = readThreadBundle(bytes);
+  bundle.files.set('thread.json', enc.encode('{"oops":1}'));
+  const me = await myApp();
+  const before = me.store.threads.length;
+  assert.throws(
+    () =>
+      importThreadBundle(
+        {store: me.store, settings: me.settings, homeDir: me.home},
+        bundle,
+        me.project.id,
+      ),
+    /damaged/,
+  );
+
+  assert.equal(me.store.threads.length, before);
+});
+
+test('re-exporting an import keeps where it came from first', async () => {
+  const sam = await samsThread();
+  const {bytes} = await exportIt(sam);
+  const me = await myApp();
+  const {readThreadBundle, importThreadBundle} =
+    await import('../src/thread-bundle/import.ts');
+
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const meta = importThreadBundle(
+    {store: me.store, settings: me.settings, homeDir: me.home},
+    readThreadBundle(bytes),
+    me.project.id,
+  );
+
+  const again = await exportIt({
+    ...sam,
+    home: me.home,
+    repo: me.repo,
+    store: me.store,
+    settings: new SettingsStore(testEnv(path.join(me.home, 'data'))),
+    thread: meta,
+  });
+
+  const manifest = readThreadBundle(again.bytes).manifest;
+  assert.equal(manifest.importedFrom?.threadId, sam.thread.id);
+  assert.equal(manifest.importedFrom?.importedFrom, undefined);
+  void readFileSync;
+});

@@ -23,6 +23,16 @@ export interface DesktopShell {
   openExternal(url: string): Promise<void>;
   /** Asks the user for folders; empty when they cancel. */
   pickFolders(defaultPath: string): Promise<string[]>;
+  /** Asks where to save a file, starting from `defaultPath`; null when they cancel. */
+  pickSaveFile?(
+    defaultPath: string,
+    filter: {name: string; extensions: string[]},
+  ): Promise<string | null>;
+  /** Asks for one file to open; null when they cancel. */
+  pickOpenFile?(filter: {
+    name: string;
+    extensions: string[];
+  }): Promise<string | null>;
   /** Whether the user is looking at the app right now, so a finished turn counts as seen. */
   isFocused(): boolean;
   /** Opens a file in the default web browser, whatever app its type would normally open in. */
@@ -95,6 +105,8 @@ export interface HostEnv {
   cloudOnly?: boolean;
   /** Absent on a headless host. */
   desktop?: DesktopShell;
+  /** The app running the host, named in thread exports; absent where there's no versioned app (tests). */
+  app?: {version: string; electron?: string};
 }
 
 /** The desktop shell, or an error saying the call needs the machine the user sits at. */

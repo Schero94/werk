@@ -1,0 +1,324 @@
+import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
+import {join, relative, sep} from 'node:path';
+
+import type {Catalog} from '@n8n-loop/core';
+import type {McpView, MemoryEntry, MemoryStore} from '@n8n-loop/protocol';
+import {
+  BUNDLE_FORMAT,
+  type BundleApp,
+  BundleManifest,
+  type BundleRepo,
+  type ThreadExportSummary,
+} from '@n8n-loop/protocol/host-api/thread-bundle';
+import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
+
+import {threadPreviewRoot} from '../preview-files';
+import type {SettingsStore} from '../stores/settings-store';
+import type {WorkspaceStore} from '../stores/workspace-store';
+import {bundleRuntime} from './runtime';
+import {Scrubber} from './scrub';
+import {type BundleFiles, writeZip} from './zip';
+
+export interface ExportDeps {
+  store: WorkspaceStore;
+  settings: SettingsStore;
+  catalog: Catalog;
+  mcp: McpView;
+  memory: Pick<MemoryStore, 'get'>;
+  homeDir: string;
+  dataDir: string;
+  app: BundleApp;
+  /** What the thread's Context page shows; may throw, e.g. when an MCP server is down. */
+  context: () => Promise<ThreadContext>;
+  /** Where a folder's repository stands, or null when it isn't one. */
+  repo: (
+    dir: string,
+  ) => Promise<{branch: string | null; commit: string} | null>;
+}
+
+/** A bundle ready to save, held while the user reviews it; `finishExport` adds their note and zips it. */
+export interface PreparedExport {
+  files: BundleFiles;
+  manifest: BundleManifest;
+  scrub: Scrubber;
+  summary: Omit<ThreadExportSummary, 'token'>;
+}
+
+/** Folders a preview build leaves that are big and never part of what the thread made. */
+const SKIP_DIRS = new Set(['node_modules', '.git', '.cache']);
+
+const MEMORY_ID =
+  /\bm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g;
+
+/**
+ * The whole thread as one `.loopthread` zip, cleaned (see `Scrubber`), and what's in it for the user to review. Anything
+ * that can't be read is left out and listed in the manifest's `missing`; only an unknown thread fails.
+ */
+export async function buildThreadExport(
+  deps: ExportDeps,
+  threadId: string,
+): Promise<PreparedExport> {
+  const {store} = deps;
+  const meta = store.thread(threadId);
+  if (!meta) throw new Error('Thread not found.');
+  const project = store.project(meta.projectId);
+  const mounts = store.mounts(meta.projectId, threadId).map(m => m.path);
+  const sourceFolders =
+    project?.sources.flatMap(s => (s.kind === 'folder' ? [s.path] : [])) ?? [];
+
+  const projects = [...new Set([...mounts, ...sourceFolders])];
+  const src = store.threadSources(threadId);
+  const scrub = new Scrubber(
+    {home: deps.homeDir, projects, thread: src.attachments},
+    [...deps.settings.secretValues()],
+  );
+
+  const files: BundleFiles = new Map();
+  const parts = new Map<string, number>();
+  const missing: string[] = [];
+  const encoder = new TextEncoder();
+
+  const add = (path: string, bytes: Uint8Array, part: string) => {
+    files.set(path, bytes);
+    parts.set(part, (parts.get(part) ?? 0) + bytes.byteLength);
+  };
+
+  const addJson = (path: string, value: unknown, part: string) =>
+    add(
+      path,
+      encoder.encode(JSON.stringify(scrub.json(value, path), null, 1)),
+      part,
+    );
+
+  // The conversation, and a running turn's progress as it's been written so far.
+  addJson('thread.json', src.saved, 'Conversation');
+  const running = src.journal.length > 0;
+  if (running)
+    add(
+      'journal.jsonl',
+      encoder.encode(
+        src.journal
+          .map(entry => JSON.stringify(scrub.json(entry, 'journal.jsonl')))
+          .join('\n'),
+      ),
+      'Conversation',
+    );
+
+  // Its own record, without where it lived on this computer.
+  addJson(
+    'meta.json',
+    {
+      title: meta.title,
+      createdAt: meta.createdAt,
+      updatedAt: meta.updatedAt,
+      modelId: meta.modelId,
+      contextLimit: meta.contextLimit,
+      placement: meta.placement ?? 'local',
+      worktree: Boolean(meta.worktreeId),
+      forkedFrom: meta.forkedFrom,
+      inheritedTurns: meta.inheritedTurns,
+    },
+    'Conversation',
+  );
+
+  addFolder(src.agents, 'agents', 'Subagents');
+  addFolder(src.turns, 'turns', 'File changes');
+  addFolder(src.attachments, 'attachments', 'Attachments');
+  const previewDir = mounts[0] && threadPreviewRoot(mounts[0], threadId);
+  if (previewDir) addFolder(previewDir, 'previews', 'Previews');
+  // An import being sent on keeps what it came with: who made it, and their settings and Context.
+  if (meta.imported) addFolder(src.imported, 'origin', 'Context');
+
+  // The Context page as the user sees it now.
+  let context: ThreadContext | undefined;
+
+  try {
+    context = await deps.context();
+    addJson('context/thread-context.json', context, 'Context');
+  } catch (err) {
+    missing.push(`Context page (${(err as Error).message})`);
+  }
+
+  try {
+    addJson(
+      'context/runtime.json',
+      bundleRuntime(deps.settings, deps.catalog, meta, deps.mcp),
+      'Settings',
+    );
+  } catch (err) {
+    missing.push(`settings (${(err as Error).message})`);
+  }
+
+  // The long-term memory entries the thread read, by the ids that appear in it.
+  const ids = new Set<string>();
+
+  for (const [path, bytes] of files) {
+    if (!path.endsWith('.json') && !path.endsWith('.jsonl')) continue;
+    for (const m of new TextDecoder().decode(bytes).matchAll(MEMORY_ID))
+      ids.add(m[0]);
+  }
+
+  const entries: MemoryEntry[] = [];
+
+  for (const id of ids) {
+    const entry = await deps.memory.get(id).catch(() => undefined);
+    if (entry) entries.push(entry);
+  }
+
+  if (entries.length) addJson('context/memory.json', entries, 'Context');
+  const log = join(deps.dataDir, 'startup.log');
+  if (existsSync(log)) addText('logs/startup.log', tail(log), 'Logs');
+
+  const repos: BundleRepo[] = [];
+
+  for (const [i, dir] of projects.entries()) {
+    const state = await deps.repo(dir).catch(() => null);
+    repos.push({
+      folder: i === 0 ? '$project' : `$project${i + 1}`,
+      branch: state?.branch ?? null,
+      commit: state?.commit ?? null,
+    });
+  }
+
+  const turns = src.saved.events.filter(e => e.type === 'turn.started').length;
+  // Where it came from first: the bundle it was imported from, or that bundle's own origin.
+  const previous = meta.imported
+    ? BundleManifest.safeParse(readJson(join(src.imported, 'manifest.json')))
+    : undefined;
+
+  const origin = previous?.success
+    ? (previous.data.importedFrom ?? omitOrigin(previous.data))
+    : undefined;
+
+  const manifest: BundleManifest = {
+    formatVersion: BUNDLE_FORMAT,
+    app: deps.app,
+    exportedAt: Date.now(),
+    threadId,
+    title: scrub.text(meta.title, 'title'),
+    turns: turns + (running ? journalTurns(src.journal) : 0),
+    running,
+    repos,
+    secretsRedacted: scrub.secrets,
+    missing,
+    ...(origin && {importedFrom: origin}),
+  };
+
+  const size = writeZip(files).byteLength;
+
+  return {
+    files,
+    manifest,
+    scrub,
+    summary: {
+      title: meta.title,
+      bytes: size,
+      parts: [...parts].map(([label, size]) => ({label, bytes: size})),
+      secretsRedacted: scrub.secrets,
+      personal: scrub.personal,
+      missing,
+      running,
+    },
+  };
+
+  function addText(path: string, text: string, part: string) {
+    add(path, encoder.encode(scrub.text(text, path)), part);
+  }
+
+  /** Every file under `dir` as `prefix/…`; text is cleaned, other files go as they are. */
+  function addFolder(dir: string, prefix: string, part: string) {
+    if (!existsSync(dir)) return;
+
+    for (const file of walk(dir)) {
+      const name = `${prefix}/${relative(dir, file).split(sep).join('/')}`;
+
+      try {
+        const raw = readFileSync(file);
+        const text = asText(raw);
+        if (text === null) add(name, raw, part);
+        else if (name.endsWith('.json')) {
+          try {
+            addJson(name, JSON.parse(text), part);
+          } catch {
+            addText(name, text, part);
+          }
+        } else addText(name, text, part);
+      } catch {
+        missing.push(`${name} (unreadable)`);
+      }
+    }
+  }
+}
+
+/** The `.loopthread` file's bytes, with what the user said went wrong, cleaned like the rest. */
+export function finishExport(
+  prepared: PreparedExport,
+  note: string | undefined,
+): Uint8Array {
+  const trimmed = note?.trim().slice(0, 10_000);
+  const manifest: BundleManifest = {
+    ...prepared.manifest,
+    ...(trimmed && {note: prepared.scrub.text(trimmed, 'note')}),
+  };
+
+  const files = new Map(prepared.files);
+  files.set(
+    'manifest.json',
+    new TextEncoder().encode(JSON.stringify(manifest, null, 1)),
+  );
+
+  return writeZip(files);
+}
+
+function walk(dir: string): string[] {
+  const out: string[] = [];
+
+  for (const entry of readdirSync(dir, {withFileTypes: true})) {
+    const path = join(dir, entry.name);
+    if (entry.isSymbolicLink()) continue;
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name)) out.push(...walk(path));
+    } else if (entry.isFile()) out.push(path);
+  }
+
+  return out;
+}
+
+/** The file as text, or null when it's binary (not valid UTF-8, or has NUL bytes). */
+function asText(bytes: Uint8Array): string | null {
+  if (bytes.includes(0)) return null;
+
+  try {
+    return new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function readJson(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+function omitOrigin(manifest: BundleManifest) {
+  const {importedFrom: _, ...rest} = manifest;
+
+  return rest;
+}
+
+/** The last 200 KB of a log, so an old install's log doesn't swell the file. */
+function tail(path: string): string {
+  const size = statSync(path).size;
+  const text = readFileSync(path, 'utf8');
+
+  return size > 200_000 ? text.slice(-200_000) : text;
+}
+
+/** Turns started in a running turn's journal that the saved file doesn't have yet. */
+function journalTurns(journal: readonly {events: {type: string}[]}[]): number {
+  return journal.flatMap(e => e.events).filter(e => e.type === 'turn.started')
+    .length;
+}

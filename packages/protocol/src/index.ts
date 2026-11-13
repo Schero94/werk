@@ -3,6 +3,11 @@ import {z} from 'zod';
 import {AppProposal} from './app.ts';
 import {MAX_REMEMBERED_RULES, PermissionRule} from './permissions.ts';
 import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
+import {
+  ApprovalPolicy,
+  MessageWhileRunning,
+  NetworkAccess,
+} from './settings.ts';
 
 export * from './app.ts';
 export * from './commands.ts';
@@ -185,6 +190,34 @@ const agentBase = {
   agentId: z.string(),
 };
 
+/**
+ * How a turn was set up to run: the model and the settings that decide what the agent may do. Recorded on
+ * `turn.started` when it differs from the thread's previous stamp, so a thread shows what each turn ran with even after
+ * the settings change. Never holds keys or endpoints.
+ */
+export const TurnRuntime = z.object({
+  model: z.object({
+    /** The app's id for the model, e.g. "anthropic/claude-sonnet-4-5". */
+    id: z.string(),
+    name: z.string(),
+    providerName: z.string(),
+  }),
+  /** The chosen reasoning level, or null when the model has none. */
+  effort: z.string().nullable(),
+  /** What the thread could send per call: the model's window, capped by the model's and thread's limits. */
+  contextWindow: z.number().int().positive().optional(),
+  policy: ApprovalPolicy,
+  network: NetworkAccess,
+  placement: z.enum(['local', 'cloud']),
+  /** The app ids of the models picked for subagents, the memory's Observer and quick jobs; null for the default. */
+  subagentModel: z.string().nullable(),
+  observerModel: z.string().nullable(),
+  smallModel: z.string().nullable(),
+  memoryWatch: z.enum(['on', 'shadow', 'off']),
+  messageWhileRunning: MessageWhileRunning,
+});
+export type TurnRuntime = z.infer<typeof TurnRuntime>;
+
 export const CoreEvent = z.discriminatedUnion('type', [
   /** Carries the user's message so a transcript can be rebuilt from events alone. */
   z.object({
@@ -195,6 +228,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     text: z.string(),
     attachments: z.array(Attachment).optional(),
     intent: MessageIntent.optional(),
+    /** How this turn ran, when that changed since the thread's previous stamp (see `TurnRuntime`). */
+    runtime: TurnRuntime.optional(),
   }),
   /**
    * The user steered the running turn: their message joined the conversation between two of the agent's steps, without

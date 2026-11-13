@@ -6,6 +6,8 @@ import {
   BrainIcon,
   CpuIcon,
   FileDiffIcon,
+  FileInputIcon,
+  LifeBuoyIcon,
   MessageSquareIcon,
   PanelLeftIcon,
   PlugIcon,
@@ -47,6 +49,10 @@ export interface AppCommandsInput {
   openSettings: (tab?: 'mcp') => void;
   selectModel: (id: string) => void;
   setEffort: (modelId: string, effort: string) => void;
+  /** Set when the open thread can be saved to a file as a problem report. */
+  reportProblem?: () => void;
+  /** Set when threads can be imported from a file here. */
+  importThread?: () => void;
 }
 
 /** Everything the Cmd+K palette offers, given what's open now. */
@@ -107,6 +113,26 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       icon: <TerminalIcon />,
       meta: '⌃`',
       run: a.toggleTerminal,
+    });
+
+  if (a.reportProblem)
+    actions.push({
+      id: 'report',
+      group: 'Actions',
+      label: 'Report a problem…',
+      keywords: 'bug issue debug export share save file',
+      icon: <LifeBuoyIcon />,
+      run: a.reportProblem,
+    });
+
+  if (a.importThread)
+    actions.push({
+      id: 'import',
+      group: 'Actions',
+      label: 'Import thread…',
+      keywords: 'open file loopthread',
+      icon: <FileInputIcon />,
+      run: a.importThread,
     });
   actions.push({
     id: 'sidebar',

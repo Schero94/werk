@@ -24,6 +24,7 @@ import type {
   WorkspaceStore,
 } from './stores/workspace-store';
 import {editsIn, type PathEdits} from './thread-commit';
+import {changedTurnRuntime, turnRuntime} from './turn-runtime';
 
 /** A thread that has been opened since launch. Its session is created lazily and dropped when settings change. */
 interface LiveThread {
@@ -191,6 +192,7 @@ export class ThreadRegistry {
       inputs,
       contextWindow,
       memoryModel,
+      placement,
     } = this.deps.runtime(meta.projectId, threadId);
 
     t.session = new Session({
@@ -221,6 +223,12 @@ export class ThreadRegistry {
       },
       history: [...t.history],
       firstSeq: (t.events.at(-1)?.seq ?? -1) + 1,
+      // Read at each turn: the policy and other app-wide settings change without the session being rebuilt.
+      runtime: () =>
+        changedTurnRuntime(
+          turnRuntime(this.deps.settings, {modelId, contextWindow, placement}),
+          this.live.get(threadId)?.events ?? [],
+        ),
       loadTools: () => this.deps.extraTools(meta.projectId, threadId),
       onEvent: event => this.onSessionEvent(threadId, event),
       onCheckpoint: checkpoint => this.journal(threadId, checkpoint),

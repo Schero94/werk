@@ -55,6 +55,10 @@ import {
 } from './inputs.ts';
 import type {invokeChannels, pushChannels} from './ipc-channels.ts';
 import type {
+  ThreadExportSummary,
+  ThreadImportPreview,
+} from './thread-bundle.ts';
+import type {
   AgentStaging,
   AgentTranscript,
   AppSettings,
@@ -155,6 +159,21 @@ export const invokes = {
   deleteThread: returns()(z.tuple([Id])),
   /** Copies a thread's first `turns` finished turns into a new thread and opens it. */
   forkThread: returns()(z.tuple([Id, z.number().int().min(1).max(100_000)])),
+  /**
+   * Builds a thread's export, cleaned of secrets and its folders, and holds it for the user to review; nothing is
+   * written yet. Save or discard it by the summary's token.
+   */
+  prepareThreadExport: returns<ThreadExportSummary>()(z.tuple([Id])),
+  /** Asks where to save a prepared export and writes it there, with the user's note; null when they cancel. */
+  saveThreadExport: returns<string | null>()(
+    z.tuple([Id, z.string().max(10_000)]),
+  ),
+  discardThreadExport: returns()(z.tuple([Id])),
+  /** Asks for a `.loopthread` file and reads it, holding it to import by the preview's token; null when they cancel. */
+  openThreadImport: returns<ThreadImportPreview | null>()(none),
+  /** Adds a read export to a project as a new thread and opens it. */
+  importThread: returns()(z.tuple([Id, Id])),
+  discardThreadImport: returns()(z.tuple([Id])),
   /** Archives the threads, stopping any that are running, or brings them back with `false`. */
   archiveThreads: returns()(z.tuple([z.array(Id).max(10_000), z.boolean()])),
   getSession: returns<SessionInfo>()(none),

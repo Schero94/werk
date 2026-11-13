@@ -13,6 +13,8 @@ type PushName = keyof typeof pushChannels;
 
 const LOCAL_ONLY_INVOKES = [
   'pickFolders',
+  'saveThreadExport',
+  'openThreadImport',
   'openAttachment',
   'openPlace',
   'openSkill',

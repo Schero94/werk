@@ -1,9 +1,21 @@
 import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {ArchiveIcon, CircleAlertIcon} from 'lucide-react';
+import {
+  ArchiveIcon,
+  CircleAlertIcon,
+  FileInputIcon,
+  LifeBuoyIcon,
+} from 'lucide-react';
 import {memo, useRef, useState} from 'react';
 
-import {SpinnerIcon} from '@/components/icons';
+import {MoreIcon, SpinnerIcon} from '@/components/icons';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
+import {canExport, openExport} from '@/features/thread-bundle';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -88,12 +100,20 @@ function ThreadRowInner({
                 void host.openThread(thread.id);
               }}
               onDoubleClick={startEditing}
-              title={
-                thread.placement === 'cloud'
-                  ? `${thread.title} · cloud sandbox`
-                  : thread.title
-              }
+              title={[
+                thread.title,
+                thread.placement === 'cloud' && 'cloud sandbox',
+                thread.imported && 'imported',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             >
+              {thread.imported && (
+                <FileInputIcon
+                  size={12}
+                  className="-ml-0.5 shrink-0 text-muted-soft"
+                />
+              )}
               <SidebarLabel
                 className={cn(
                   thread.unread && !active && 'font-medium text-ink',
@@ -104,6 +124,30 @@ function ThreadRowInner({
               <ThreadStatusMark thread={thread} />
             </SidebarRowMain>
             <SidebarRowActions>
+              {canExport() && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <SidebarAction
+                        title="Thread actions"
+                        aria-label={`Actions for ${thread.title}`}
+                      />
+                    }
+                  >
+                    <MoreIcon size={14} />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    sideOffset={6}
+                    className="min-w-48"
+                  >
+                    <DropdownMenuItem onClick={() => openExport(thread.id)}>
+                      <LifeBuoyIcon size={13} />
+                      Report a problem…
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               <SidebarAction
                 onClick={() => void host.archiveThreads([thread.id], true)}
                 title="Archive"

@@ -34,3 +34,38 @@ export function findSecrets(
 
   return kinds;
 }
+
+/**
+ * `text` with every secret `findSecrets` would find replaced by `placeholder`, and how many were. An assigned secret
+ * keeps its name, so `API_KEY=…` still reads as which setting it was.
+ */
+export function redactSecrets(
+  text: string,
+  known: readonly string[],
+  placeholder: string,
+): {text: string; count: number} {
+  let count = 0;
+  let out = text;
+
+  for (const value of known) {
+    if (value.length < 8 || !out.includes(value)) continue;
+    const parts = out.split(value);
+    count += parts.length - 1;
+    out = parts.join(placeholder);
+  }
+
+  for (const [kind, pattern] of PATTERNS) {
+    const global = new RegExp(pattern.source, `${pattern.flags}g`);
+
+    out = out.replace(global, match => {
+      if (match.includes(placeholder)) return match;
+      count++;
+      if (kind !== 'assigned secret') return placeholder;
+      const name = /^[^:=]*[:=]\s*["']?/.exec(match)?.[0] ?? '';
+
+      return `${name}${placeholder}`;
+    });
+  }
+
+  return {text: out, count};
+}

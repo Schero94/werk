@@ -12,6 +12,7 @@ import {basename, join} from 'node:path';
 import type {AgentRecord, AgentStore, SessionOptions} from '@n8n-loop/core';
 import type {CoreEvent} from '@n8n-loop/protocol';
 import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
 import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
 
 import {hostId} from '../host-id';
@@ -79,6 +80,8 @@ export interface ThreadMeta {
   forkedFrom?: string;
   /** How many of its first turns were copied from the thread it was forked from; their usage counts there. */
   inheritedTurns?: number;
+  /** Where it came from, when it was imported from someone's export; its first `imported.turns` turns ran there. */
+  imported?: ImportedFrom;
   /** How many of its events have been sent to a sync store. Nothing syncs yet; the cursor is kept for when it does. */
   lastSyncedSeq?: number;
   /**
@@ -595,6 +598,13 @@ export class WorkspaceStore {
       modelId: source.modelId,
       forkedFrom: sourceId,
       inheritedTurns: turns,
+      // A fork of an import still starts with their turns, so it keeps where they came from.
+      ...(source.imported && {
+        imported: {
+          ...source.imported,
+          turns: Math.min(turns, source.imported.turns),
+        },
+      }),
     };
 
     const attachments = this.attachmentsDir(sourceId);
@@ -604,6 +614,9 @@ export class WorkspaceStore {
     const agents = this.agentsDir(sourceId);
     if (existsSync(agents))
       cpSync(agents, this.agentsDir(id), {recursive: true});
+    const imported = this.importedDir(sourceId);
+    if (source.imported && existsSync(imported))
+      cpSync(imported, this.importedDir(id), {recursive: true});
     this.data.threads.push(thread);
     this.save();
     this.saveThread(id, data);
@@ -642,7 +655,112 @@ export class WorkspaceStore {
     rmSync(this.journalFile(id), {force: true});
     rmSync(this.attachmentsDir(id), {recursive: true, force: true});
     rmSync(this.agentsDir(id), {recursive: true, force: true});
+    rmSync(this.importedDir(id), {recursive: true, force: true});
     this.save();
+  }
+
+  /**
+   * Adds a thread imported from someone's export, in `projectId`'s Local checkout, owned by this host, under a new id.
+   * `build` writes its files (attachments, subagents, turn history, the bundle's context) into the folders it's given
+   * and returns the thread; it appears only once that's done, and when `build` throws nothing is left behind.
+   */
+  importThread(
+    projectId: string,
+    build: (dirs: {
+      id: string;
+      attachments: string;
+      agents: string;
+      turns: string;
+      imported: string;
+    }) => {
+      title: string;
+      modelId?: string;
+      contextLimit?: number;
+      imported: ImportedFrom;
+      interrupted: boolean;
+      data: ThreadData;
+    },
+  ): ThreadMeta {
+    this.refresh();
+    if (!this.project(projectId)) throw new Error('Project not found.');
+    const id = randomUUID();
+    const now = Date.now();
+    const dirs = {
+      id,
+      attachments: this.attachmentsDir(id),
+      agents: this.agentsDir(id),
+      turns: join(this.threadsDir, `${id}.turns`),
+      imported: this.importedDir(id),
+    };
+
+    let thread: ThreadMeta;
+
+    try {
+      const input = build(dirs);
+      thread = {
+        id,
+        projectId,
+        title: input.title.slice(0, MAX_TITLE) || 'Imported thread',
+        createdAt: now,
+        updatedAt: now,
+        ...(input.modelId && {modelId: input.modelId}),
+        ...(input.contextLimit && {contextLimit: input.contextLimit}),
+        inheritedTurns: input.imported.turns,
+        imported: input.imported,
+        ...(input.interrupted && {interrupted: true}),
+        unread: true,
+        owner: {hostId: hostId(this.dataDir), since: now},
+      };
+
+      // Listed first: saveThread only writes threads it knows.
+      this.data.threads.push(thread);
+      this.save();
+      this.saveThread(id, input.data);
+    } catch (err) {
+      if (this.data.threads.some(t => t.id === id)) {
+        this.data.threads = this.data.threads.filter(t => t.id !== id);
+        this.save();
+      }
+
+      for (const dir of [
+        dirs.attachments,
+        dirs.agents,
+        dirs.turns,
+        dirs.imported,
+      ])
+        rmSync(dir, {recursive: true, force: true});
+      rmSync(this.threadFile(id), {force: true});
+      throw err;
+    }
+
+    return thread;
+  }
+
+  /**
+   * Everything stored for a thread, as it stands on disk, for exporting it: the saved file and a running turn's journal
+   * as they are (nothing is recovered), and its folders.
+   */
+  threadSources(id: string): {
+    saved: ThreadData;
+    journal: JournalEntry[];
+    attachments: string;
+    agents: string;
+    turns: string;
+    imported: string;
+  } {
+    return {
+      saved: this.readThreadFile(id),
+      journal: readLines<JournalEntry>(this.journalFile(id)),
+      attachments: this.attachmentsDir(id),
+      agents: this.agentsDir(id),
+      turns: join(this.threadsDir, `${id}.turns`),
+      imported: this.importedDir(id),
+    };
+  }
+
+  /** What an imported thread brought with it: the exporter's manifest, settings and Context snapshot. */
+  importedDir(id: string): string {
+    return join(this.threadsDir, `${id}.imported`);
   }
 
   /** Each of the thread's turns' changes to its files, to rebuild them elsewhere. */

@@ -16,7 +16,11 @@ import {
 } from '@n8n-loop/protocol/host-api/artifacts';
 import type {AttachmentInput} from '@n8n-loop/protocol/host-api/inputs';
 import {previewPages} from '@n8n-loop/protocol/host-api/preview';
-import type {FileDiff, GitState} from '@n8n-loop/protocol/host-api/types';
+import type {
+  FileDiff,
+  GitState,
+  ThreadContext,
+} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {
@@ -264,19 +268,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       else ctx.queue.remove(threadId, id);
     },
 
-    async getThreadContext(threadId) {
-      const meta = store.thread(threadId);
-      if (!meta) throw new Error('Thread not found.');
-      const context = await ctx.threads.context(threadId);
-      const models = new Set(
-        context.memory.flat().flatMap(c => (c.model ? [c.model] : [])),
-      );
-
-      const memoryPricing = Object.fromEntries(
-        [...models].map(id => [id, ctx.modelPricing(id)]),
-      );
-
-      return {...context, pricing: ctx.pricing(threadId), memoryPricing};
+    getThreadContext(threadId) {
+      return threadContext(ctx, threadId);
     },
 
     listProjectArtifacts(projectId, except) {
@@ -644,6 +637,24 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 interface Folder {
   name: string;
   path: string;
+}
+
+/** What the thread's Context page shows: what its model is sent, with prices. */
+export async function threadContext(
+  ctx: AppContext,
+  threadId: string,
+): Promise<ThreadContext> {
+  if (!ctx.store.thread(threadId)) throw new Error('Thread not found.');
+  const context = await ctx.threads.context(threadId);
+  const models = new Set(
+    context.memory.flat().flatMap(c => (c.model ? [c.model] : [])),
+  );
+
+  const memoryPricing = Object.fromEntries(
+    [...models].map(id => [id, ctx.modelPricing(id)]),
+  );
+
+  return {...context, pricing: ctx.pricing(threadId), memoryPricing};
 }
 
 /** Commits on HEAD its upstream lacks, or, without one, that no remote branch has. */

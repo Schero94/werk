@@ -64,6 +64,29 @@ function desktopShell(
 
       return result.canceled ? [] : result.filePaths;
     },
+    async pickSaveFile(defaultPath, filter) {
+      const win = window.browserWindow;
+      if (!win) return null;
+      const result = await dialog.showSaveDialog(win, {
+        title: 'Export thread',
+        defaultPath,
+        filters: [filter],
+        properties: ['createDirectory', 'showOverwriteConfirmation'],
+      });
+
+      return result.canceled || !result.filePath ? null : result.filePath;
+    },
+    async pickOpenFile(filter) {
+      const win = window.browserWindow;
+      if (!win) return null;
+      const result = await dialog.showOpenDialog(win, {
+        title: 'Import thread',
+        properties: ['openFile'],
+        filters: [filter],
+      });
+
+      return result.canceled ? null : (result.filePaths[0] ?? null);
+    },
     isFocused: () => window.browserWindow?.isFocused() ?? false,
     inspectPage,
     async openInBrowser(path) {
@@ -93,5 +116,6 @@ export function electronEnv(
     images: electronImages,
     sandboxes: localSandboxes('auto'),
     desktop: desktopShell(window, browser),
+    app: {version: app.getVersion(), electron: process.versions.electron},
   };
 }

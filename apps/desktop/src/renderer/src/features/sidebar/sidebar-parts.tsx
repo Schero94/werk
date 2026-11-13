@@ -144,7 +144,9 @@ function SidebarRowActions({
           : 'bg-[linear-gradient(to_right,transparent,var(--color-surface-card)_10px)]',
         // Keyboard focus shows them; a click doesn't, so a thread just opened doesn't keep its actions up.
         'group-has-[:focus-visible]/row:flex group-hover/row:flex has-data-popup-open:flex',
-        'group-data-active/row:bg-[linear-gradient(to_right,transparent,var(--color-surface)_10px)]',
+        // The selected fill is see-through in some themes, so the fade lays it over the sidebar's own colour; on its
+        // own, the title would show through under the actions.
+        'group-data-active/row:bg-[linear-gradient(to_right,transparent,var(--color-surface)_10px),linear-gradient(to_right,transparent,var(--color-canvas)_10px)]',
         className,
       )}
       {...props}

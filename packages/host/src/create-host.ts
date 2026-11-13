@@ -6,6 +6,7 @@ import {AppContext} from './app-context';
 import {Dispatcher, type Handlers} from './dispatcher';
 import type {HostEnv} from './env';
 import {HostEvents} from './events';
+import {bundleHandlers} from './handlers/bundle-handlers';
 import {cloudHandlers} from './handlers/cloud-handlers';
 import {fileHandlers} from './handlers/file-handlers';
 import {mcpHandlers} from './handlers/mcp-handlers';
@@ -25,6 +26,7 @@ function hostHandlers(ctx: AppContext) {
     ...settingsHandlers(ctx),
     ...projectHandlers(ctx),
     ...threadHandlers(ctx),
+    ...bundleHandlers(ctx),
     ...mcpHandlers(ctx),
     ...skillHandlers(ctx),
     ...memoryHandlers(ctx),

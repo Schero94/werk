@@ -1,0 +1,90 @@
+import {APPROVAL_POLICIES, NETWORK_ACCESS} from '@n8n-loop/protocol';
+import type {BundleRuntime} from '@n8n-loop/protocol/host-api/thread-bundle';
+import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+
+import {capitalize, formatTokens} from '@/lib/model-format';
+
+export interface SettingDiff {
+  name: string;
+  theirs: string;
+  ours: string;
+  same: boolean;
+}
+
+const effortLabel = (e: string | null | undefined) =>
+  e ? capitalize(e) : 'None';
+
+/**
+ * Their settings at export next to ours now, for the settings that change what the agent does. `modelId` is the model
+ * the imported thread runs on here.
+ */
+export function compareSettings(
+  theirs: BundleRuntime,
+  settings: AppSettings,
+  modelId: string | null | undefined,
+): SettingDiff[] {
+  const model = settings.models.find(m => m.id === modelId);
+  const rows: Omit<SettingDiff, 'same'>[] = [
+    {name: 'Model', theirs: theirs.model.name, ours: model?.name ?? 'None'},
+    {
+      name: 'Effort',
+      theirs: effortLabel(theirs.effort),
+      ours: effortLabel(model?.effort),
+    },
+    {
+      name: 'Approvals',
+      theirs: APPROVAL_POLICIES[theirs.policy].label,
+      ours: APPROVAL_POLICIES[settings.policy].label,
+    },
+    {
+      name: 'Network',
+      theirs: NETWORK_ACCESS[theirs.network].label,
+      ours: NETWORK_ACCESS[settings.network].label,
+    },
+  ];
+
+  return rows.map(r => ({...r, same: r.theirs === r.ours}));
+}
+
+/** "macOS · n8n Loop 0.1.4", from what the exporting app recorded. */
+export function exporterApp(app: {version: string; os: string}): string {
+  const os =
+    {darwin: 'macOS', win32: 'Windows', linux: 'Linux'}[app.os] ?? app.os;
+
+  return `n8n Loop ${app.version} on ${os}`;
+}
+
+interface Repo {
+  folder: string;
+  branch: string | null;
+  commit: string | null;
+}
+
+/** "webhook-retries @ 9b0e771": where a repo's checkout stood at export, when the export knows. */
+export function repoAt(repo: Repo): string | null {
+  const at = [repo.branch, repo.commit?.slice(0, 7)]
+    .filter(Boolean)
+    .join(' @ ');
+
+  return at || null;
+}
+
+/** "relay on webhook-retries @ 9b0e771". */
+export function repoLine(repo: Repo): string | null {
+  const at = repoAt(repo);
+  if (!at) return null;
+  const name = repo.folder.split('/').at(-1) || repo.folder;
+
+  return `${name} on ${at}`;
+}
+
+export function windowLine(runtime: BundleRuntime): string {
+  return `${runtime.model.name}, ${formatTokens(runtime.contextWindow.effective)} window`;
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}

@@ -6,6 +6,7 @@ import type {
   PendingAction,
   PermissionRule,
   StepUsage,
+  TurnRuntime,
   TurnStatus,
   Usage,
 } from '@n8n-loop/protocol';
@@ -62,6 +63,8 @@ export type Item =
       intent?: MessageIntent;
       /** Sent to steer a running turn, so it's part of that turn rather than the start of one. */
       steered?: boolean;
+      /** The model and effort this turn switched to, when they differ from the thread's previous stamped turn. */
+      switchedTo?: {model: string; effort: string | null};
     }
   | {kind: 'assistant'; id: string; text: string}
   | {
@@ -175,6 +178,8 @@ export interface Transcript {
   turnSteps: StepUsage[];
   /** When the running or latest turn started, in ms since the epoch, if known. */
   turnStartedAt?: number;
+  /** How the latest stamped turn ran; later turns note where their model or effort changed from it. */
+  runtime?: TurnRuntime;
 }
 
 export type Action =
@@ -260,12 +265,20 @@ function coalesce(events: CoreEvent[]): CoreEvent[] {
 
 function applyEvent(state: Transcript, e: CoreEvent): Transcript {
   switch (e.type) {
-    case 'turn.started':
+    case 'turn.started': {
+      const prev = state.runtime;
+      const next = e.runtime;
+      const switched =
+        prev &&
+        next &&
+        (prev.model.id !== next.model.id || prev.effort !== next.effort);
+
       return {
         ...state,
         running: true,
         turnSteps: [],
         turnStartedAt: e.at,
+        runtime: next ?? prev,
         items: [
           // A new turn takes over from an interrupted or full one, so it can't be continued any more.
           ...state.items.map((item): Item =>
@@ -303,9 +316,13 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
             threadId: e.sessionId,
             attachments: e.attachments ?? [],
             intent: e.intent,
+            ...(switched && {
+              switchedTo: {model: next.model.name, effort: next.effort},
+            }),
           },
         ],
       };
+    }
 
     case 'turn.steered':
       return {

@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import type {ReactNode} from 'react';
 
 import {AttachmentChip} from '@/components/attachment-chip';
 import {CostTag} from '@/components/cost-tag';
@@ -213,6 +214,7 @@ export function TranscriptView({
   onCondense,
   keyFix,
   onAnswer,
+  header,
 }: {
   /** The thread shown. Its artifacts' cards come from the ArtifactsContext around it. */
   threadId?: string | null;
@@ -235,6 +237,8 @@ export function TranscriptView({
   /** Fixes a rejected API key from its error; absent shows the error without a fix. */
   keyFix?: KeyFix;
   onAnswer: Answer;
+  /** Shown above the first turn, e.g. where an imported thread came from; hidden while earlier turns aren't loaded. */
+  header?: ReactNode;
 }) {
   const end = useRef<HTMLDivElement>(null);
   // Stable callbacks, so memoized rows don't re-render when the parent passes new closures.
@@ -300,7 +304,11 @@ export function TranscriptView({
                   <JobIndexContext.Provider value={jobs}>
                     <StreamingContext.Provider value={streamingId}>
                       <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
-                        {hidden > 0 && <div ref={top} className="h-px" />}
+                        {hidden > 0 ? (
+                          <div ref={top} className="h-px" />
+                        ) : (
+                          header
+                        )}
                         {segments.slice(hidden).map(seg => (
                           <div
                             key={seg.key}
@@ -641,6 +649,13 @@ function GroupedItemBody({
           {item.steered && (
             <span className="px-1.5 type-caption text-muted-soft">
               Steered while working
+            </span>
+          )}
+          {item.switchedTo && (
+            <span className="px-1.5 type-caption text-muted-soft">
+              {item.switchedTo.effort
+                ? `${item.switchedTo.model} · ${item.switchedTo.effort}`
+                : item.switchedTo.model}
             </span>
           )}
         </div>

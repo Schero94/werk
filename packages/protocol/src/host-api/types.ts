@@ -13,6 +13,7 @@ export type {
   ModelReasoning,
   ModelSummary,
 } from '../index.ts';
+import type {ImportedFrom} from './thread-bundle.ts';
 
 /** A provider Rokura can connect to, for creating credentials. */
 export interface ProviderSummary {
@@ -212,6 +213,8 @@ export interface ThreadSummary {
   unread: boolean;
   /** Its turn was cut off because the app quit or crashed while it ran, and the user hasn't opened it since. */
   interrupted: boolean;
+  /** Where it came from, when it was imported from someone's `.loopthread` file (or forked from such a thread). */
+  imported?: ImportedFrom;
 }
 
 export interface Workspace {
