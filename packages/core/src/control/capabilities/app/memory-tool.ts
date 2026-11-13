@@ -11,7 +11,7 @@ import {
   isOutsideSource,
   memoryScopeKey,
   systemName,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import {

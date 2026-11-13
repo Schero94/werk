@@ -46,8 +46,8 @@ export type AppDomain = AppProposal['domain'];
 
 /** The names of the tools that change Rokura's own setup, by domain. */
 export const APP_TOOLS = {
-  mcp: 'rokura_mcp',
-  settings: 'rokura_settings',
+  mcp: 'loop_mcp',
+  settings: 'loop_settings',
   memory: 'memory',
 } as const satisfies Record<AppDomain, string>;
 

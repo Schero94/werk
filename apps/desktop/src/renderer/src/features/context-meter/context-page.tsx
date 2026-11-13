@@ -1,4 +1,4 @@
-import type {ThreadContext} from '@rokura/protocol/host-api/types';
+import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useMemo, useState} from 'react';
 
 import {UserMessageText} from '@/features/transcript';

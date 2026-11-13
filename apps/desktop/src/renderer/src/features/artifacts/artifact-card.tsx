@@ -2,7 +2,7 @@ import {
   DESKTOP_HEIGHT,
   DESKTOP_WIDTH,
   previewThumbUrl,
-} from '@rokura/protocol/host-api/preview';
+} from '@n8n-loop/protocol/host-api/preview';
 import {cn} from 'cn';
 import {Maximize2Icon} from 'lucide-react';
 

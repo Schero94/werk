@@ -12,14 +12,14 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {mock, test} from 'node:test';
 
-import type {CoreEvent} from '@rokura/protocol';
+import type {CoreEvent} from '@n8n-loop/protocol';
 import {
   previewKey,
   previewPages,
   previewThumbUrl,
   previewUrl,
   SHOW_PREVIEW,
-} from '@rokura/protocol/host-api/preview';
+} from '@n8n-loop/protocol/host-api/preview';
 
 // The protocol handler is captured, so the tests can ask it for files the way a preview frame would.
 let handler: ((req: Request) => Promise<Response>) | undefined;
@@ -36,7 +36,7 @@ mock.module('electron', {
 
 // Loaded after the mock, so they get it.
 const load = async () => ({
-  ...(await import('@rokura/host')),
+  ...(await import('@n8n-loop/host')),
   ...(await import('../src/main/preview-scheme.ts')),
   ...(await import('../src/renderer/src/features/transcript/group-items.ts')),
   ...(await import('../src/renderer/src/features/transcript/transcript-reducer.ts')),
@@ -122,7 +122,7 @@ test('previewPages groups iterations by their group, or else their title', () =>
 test('loading the tool keeps the previews folder out of git', async () => {
   const {project} = await setup();
   assert.equal(
-    readFileSync(path.join(project, '.rokura/previews/.gitignore'), 'utf8')
+    readFileSync(path.join(project, '.n8n-loop/previews/.gitignore'), 'utf8')
       .split('\n')
       .at(-2),
     '*',
@@ -214,12 +214,12 @@ test("previews only come from the thread's own folder", async () => {
   assert.equal(outside.ok, false);
   assert.match(
     outside.output,
-    /this thread's preview folder, \.rokura\/previews\/0d84a5f2/,
+    /this thread's preview folder, \.n8n-loop\/previews\/0d84a5f2/,
   );
 
   const other = path.join(
     project,
-    '.rokura/previews/11111111-1111-1111-1111-111111111111/x',
+    '.n8n-loop/previews/11111111-1111-1111-1111-111111111111/x',
   );
 
   mkdirSync(other, {recursive: true});

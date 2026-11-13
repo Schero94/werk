@@ -6,7 +6,7 @@ import {
   type McpServerConfig,
   type McpView,
   mcpSecretRefs,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {CircleAlertIcon} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 

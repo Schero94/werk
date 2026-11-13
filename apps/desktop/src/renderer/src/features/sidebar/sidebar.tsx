@@ -2,7 +2,7 @@ import type {
   Project,
   ThreadSummary,
   Workspace,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
   ChevronsDownUpIcon,

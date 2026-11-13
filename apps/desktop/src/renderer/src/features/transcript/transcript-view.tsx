@@ -1,6 +1,6 @@
-import type {Attachment} from '@rokura/protocol';
-import {attachmentUrl} from '@rokura/protocol/host-api/preview';
-import type {ModelPricing} from '@rokura/protocol/host-api/types';
+import type {Attachment} from '@n8n-loop/protocol';
+import {attachmentUrl} from '@n8n-loop/protocol/host-api/preview';
+import type {ModelPricing} from '@n8n-loop/protocol/host-api/types';
 import {
   CircleAlertIcon,
   CircleCheckIcon,

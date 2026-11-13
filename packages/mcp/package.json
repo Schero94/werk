@@ -1,5 +1,5 @@
 {
-  "name": "@rokura/mcp",
+  "name": "@n8n-loop/mcp",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -12,14 +12,14 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.0",
-    "@rokura/core": "workspace:*",
-    "@rokura/protocol": "workspace:*",
+    "@n8n-loop/core": "workspace:*",
+    "@n8n-loop/protocol": "workspace:*",
     "zod": "^4.6.5"
   },
   "devDependencies": {
     "@ai-sdk/provider": "^4.0.19",
-    "@rokura/config": "workspace:*",
-    "@rokura/sandbox": "workspace:*",
+    "@n8n-loop/config": "workspace:*",
+    "@n8n-loop/sandbox": "workspace:*",
     "ai": "^7.0.120"
   }
 }

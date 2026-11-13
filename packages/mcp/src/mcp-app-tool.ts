@@ -5,7 +5,7 @@ import {
   ok,
   type ProposalOf,
   type ToolResult,
-} from '@rokura/core';
+} from '@n8n-loop/core';
 import {
   CALL_TOOL,
   FIND_TOOLS,
@@ -19,7 +19,7 @@ import {
   type McpView,
   mcpCatalogInfo,
   mcpSecretRefs,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import type {McpService} from './service.ts';
@@ -96,7 +96,7 @@ const Input = z.object({
 
 type Input = z.infer<typeof Input>;
 
-const DESCRIPTION = `Manages the MCP servers connected to Rokura, the app you run in, the way the user would in its settings. Use it whenever the user wants to set up, check, fix, change or remove an MCP server; never edit ~/.rokura/mcp.json yourself. Servers are shared by every project.
+const DESCRIPTION = `Manages the MCP servers connected to n8n Loop, the app you run in, the way the user would in its settings. Use it whenever the user wants to set up, check, fix, change or remove an MCP server; never edit ~/.rokura/mcp.json yourself. Servers are shared by every project.
 - list, and status with a name: what's configured, whether it's connected and its tools. These run right away.
 - search_catalog with a query: known servers and how to set them up. Runs right away.
 - When the user is asking about one server, always pass its name (list, status) or the service (search_catalog query). If that server isn't working, the call shows the user a card instead and you get the outcome only once it's fixed or they cancel: a remote server that needs signing in gets a sign-in card that stays open, through failed attempts, until it connects; one that couldn't connect or is missing a secret gets a card that saves it again and asks for the secret. A list with no name never waits. Adding a server that already exists but isn't working does the same.

@@ -1,10 +1,10 @@
-import type {Sandbox} from '@rokura/protocol';
+import type {Sandbox} from '@n8n-loop/protocol';
 
 /**
- * The execution plane as core sees it. The contract lives in @rokura/protocol so implementations (@rokura/sandbox) and
+ * The execution plane as core sees it. The contract lives in @n8n-loop/protocol so implementations (@n8n-loop/sandbox) and
  * core both depend on it, never on each other.
  */
-export type {Sandbox} from '@rokura/protocol';
+export type {Sandbox} from '@n8n-loop/protocol';
 
 /**
  * The workspace as the intelligence plane may see it: it can look, and run the harness's own read-only lookups (git

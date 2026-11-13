@@ -1,4 +1,4 @@
-import type {MemoryEntry} from '@rokura/protocol';
+import type {MemoryEntry} from '@n8n-loop/protocol';
 
 /**
  * Long-term memory as the model sees it: entries rendered in the Agent Memory Repo's one-line style. The store holds

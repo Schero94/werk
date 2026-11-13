@@ -3,7 +3,7 @@ import {
   ApprovalPolicy,
   NETWORK_ACCESS,
   NetworkAccess,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {GitBranchIcon, GlobeIcon, WifiOffIcon} from 'lucide-react';
 import {createElement, type ReactElement} from 'react';
 

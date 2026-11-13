@@ -4,6 +4,7 @@
 **/.turbo
 .pnpm-store
 .rokura
+.n8n-loop
 .git
 apps/server/.env
 apps/server/.data

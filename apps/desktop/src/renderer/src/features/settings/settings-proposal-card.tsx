@@ -4,11 +4,11 @@ import {
   describeProposal,
   type ModelSummary,
   type SettingsRequest,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import type {
   AppSettings,
   ProviderSummary,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 import {CircleAlertIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 

@@ -3,8 +3,8 @@ import type {
   MemoryRevision,
   MemoryScope,
   MemoryStore,
-} from '@rokura/protocol';
-import {memoryScopeKey} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
+import {memoryScopeKey} from '@n8n-loop/protocol';
 
 /**
  * How memory is doing, from its own history: what got saved, what dreaming checked or corrected, and what the user

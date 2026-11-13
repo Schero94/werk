@@ -2,7 +2,7 @@ import type {Dirent} from 'node:fs';
 import {readdir, readFile, realpath} from 'node:fs/promises';
 import path from 'node:path';
 
-import {LOAD_SKILL, type SkillInfo} from '@rokura/protocol';
+import {LOAD_SKILL, type SkillInfo} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import type {ToolProvider} from '../providers.ts';

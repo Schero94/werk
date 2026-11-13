@@ -1,4 +1,4 @@
-import type {QueuedMessage} from '@rokura/protocol/host-api/types';
+import type {QueuedMessage} from '@n8n-loop/protocol/host-api/types';
 import {
   ArrowUpIcon,
   ClockIcon,

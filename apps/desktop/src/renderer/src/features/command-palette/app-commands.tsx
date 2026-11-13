@@ -1,4 +1,7 @@
-import type {AppSettings, ThreadSummary} from '@rokura/protocol/host-api/types';
+import type {
+  AppSettings,
+  ThreadSummary,
+} from '@n8n-loop/protocol/host-api/types';
 import {
   BrainIcon,
   CpuIcon,

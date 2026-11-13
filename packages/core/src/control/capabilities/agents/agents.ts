@@ -7,7 +7,7 @@ import {
   type TurnStatus,
   toolCallSubject,
   type Usage,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import type {LanguageModel, ModelMessage, ToolResultPart} from 'ai';
 import {z} from 'zod';
 
@@ -42,7 +42,7 @@ const pick = (...names: string[]): Tools =>
   Object.fromEntries(names.map(n => [n, builtinTools[n]!]));
 
 const SUBAGENT_INTRO =
-  "You are a Rokura subagent: the main agent handed you a task and is waiting for your report. You can't see its conversation or ask the user anything; all you know about the task is in the message you get.";
+  "You are an n8n Loop subagent: the main agent handed you a task and is waiting for your report. You can't see its conversation or ask the user anything; all you know about the task is in the message you get.";
 
 export const AGENT_TYPES: Record<string, AgentType> = {
   explore: {

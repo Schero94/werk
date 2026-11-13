@@ -2,7 +2,7 @@ import {existsSync, statSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {basename, extname, join, normalize, posix, resolve} from 'node:path';
 
-import {type ExtraTools, fail, ok, toolFromDef} from '@rokura/core';
+import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
 import {
   ATTACHMENT_KEY,
   DESKTOP_WIDTH,
@@ -12,8 +12,8 @@ import {
   previewKey,
   SHOW_PREVIEW,
   THUMB_PATH,
-} from '@rokura/protocol/host-api/preview';
-import {CloudSandbox, type Mount, type Sandbox} from '@rokura/sandbox';
+} from '@n8n-loop/protocol/host-api/preview';
+import {CloudSandbox, type Mount, type Sandbox} from '@n8n-loop/sandbox';
 import {z} from 'zod';
 
 import {kitAsset} from './canvas-assets';
@@ -125,7 +125,7 @@ export function previewTools({
         'sh',
         [
           '-c',
-          `mkdir -p "$1" && { [ -f "$1/.gitignore" ] || printf '%s\\n' "# Previews Rokura's agent builds: scratch files, never committed." '*' > "$1/.gitignore"; }`,
+          `mkdir -p "$1" && { [ -f "$1/.gitignore" ] || printf '%s\\n' "# Previews n8n Loop's agent builds: scratch files, never committed." '*' > "$1/.gitignore"; }`,
           'sh',
           dir,
         ],

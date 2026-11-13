@@ -1,10 +1,10 @@
-import type {CoreEvent, MessageIntent} from '@rokura/protocol';
+import type {CoreEvent, MessageIntent} from '@n8n-loop/protocol';
 import type {
   AppSettings,
   QueuedMessage,
   SessionInfo,
   Workspace,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {type PendingAttachment, toAttachmentInputs} from '@/features/composer';

@@ -8,9 +8,9 @@ import {
   modelInputs,
   resolveModel,
   titleModelConfig,
-} from '@rokura/core';
-import {allowedFolders} from '@rokura/protocol';
-import type {Sandbox, SandboxFactory} from '@rokura/sandbox';
+} from '@n8n-loop/core';
+import {allowedFolders} from '@n8n-loop/protocol';
+import type {Sandbox, SandboxFactory} from '@n8n-loop/sandbox';
 
 import type {CloudThreads} from './cloud';
 import {sourceProblem, worktreeProblem} from './sources';

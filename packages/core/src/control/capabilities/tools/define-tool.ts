@@ -2,7 +2,7 @@ import type {
   AgentEventInput,
   ApprovalPolicy,
   PendingAction,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import type {FlexibleSchema} from 'ai';
 import {toJSONSchema, type z} from 'zod';
 

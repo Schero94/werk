@@ -1,4 +1,4 @@
-import type {Placement} from '@rokura/protocol/host-api/types';
+import type {Placement} from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useSyncExternalStore} from 'react';
 
 /**

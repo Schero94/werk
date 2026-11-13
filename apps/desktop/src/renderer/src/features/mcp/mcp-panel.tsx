@@ -1,4 +1,4 @@
-import type {McpRequest, McpServerStatus, McpView} from '@rokura/protocol';
+import type {McpRequest, McpServerStatus, McpView} from '@n8n-loop/protocol';
 import {CircleAlertIcon} from 'lucide-react';
 import {useState} from 'react';
 

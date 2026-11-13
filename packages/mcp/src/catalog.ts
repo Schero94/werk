@@ -4,7 +4,7 @@ import {
   type McpCatalogQuery,
   type McpServerConfig,
   mcpSecretRefs,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import type {IconFinder} from './icons.ts';

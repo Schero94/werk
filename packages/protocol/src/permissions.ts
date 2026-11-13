@@ -72,7 +72,7 @@ export function describeRule(rule: PermissionRule): string {
             ? 'Remember things about this project'
             : 'Change long-term memory';
 
-      return `Change Rokura's ${m.domain} settings`;
+      return `Change n8n Loop's ${m.domain} settings`;
   }
 }
 

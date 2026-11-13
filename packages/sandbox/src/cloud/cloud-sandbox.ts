@@ -389,7 +389,7 @@ export class CloudSandbox implements Sandbox {
           dir,
         ).catch(() => '');
     } else if (branch) await run(['checkout', '-B', branch], dir);
-    await run(['config', 'user.name', 'Rokura'], dir);
+    await run(['config', 'user.name', 'n8n Loop'], dir);
     await run(['config', 'user.email', 'agent@rokura.local'], dir);
   }
 

@@ -3,7 +3,7 @@ import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, posix} from 'node:path';
 
-import type {CloudSandbox} from '@rokura/sandbox';
+import type {CloudSandbox} from '@n8n-loop/sandbox';
 
 import {localRepos} from './git';
 

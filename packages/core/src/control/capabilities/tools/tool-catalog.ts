@@ -1,4 +1,4 @@
-import {CALL_TOOL, FIND_TOOLS} from '@rokura/protocol';
+import {CALL_TOOL, FIND_TOOLS} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import type {CatalogEntry} from '../../../intelligence/context/catalog.ts';

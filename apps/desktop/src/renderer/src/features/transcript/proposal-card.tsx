@@ -2,7 +2,7 @@ import {
   type AppDomain,
   type AppProposal,
   isMcpServerRequest,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {type ComponentType, createContext, useContext} from 'react';
 
 import type {ProposalCardProps} from '@/components/proposal-card';

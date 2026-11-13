@@ -1,9 +1,9 @@
-import type {SharedChoice} from '@rokura/protocol/host-api/inputs';
+import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   AgentStaging,
   GitState,
   SharedFile,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';

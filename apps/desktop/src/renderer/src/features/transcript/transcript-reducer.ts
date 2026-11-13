@@ -8,7 +8,7 @@ import type {
   StepUsage,
   TurnStatus,
   Usage,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 
 /** A subagent's work as its parent's transcript shows it: on the `spawn_agent` call that runs it. */
 export interface AgentInfo {

@@ -1,6 +1,6 @@
 # Cloud host plus its web client. Build from the repo root:
-#   docker build -f apps/server/Dockerfile -t rokura-server .
-#   docker run -p 4317:4317 -e ROKURA_SECRET_KEY=... -v rokura-data:/data rokura-server
+#   docker build -f apps/server/Dockerfile -t n8n-loop-server .
+#   docker run -p 4317:4317 -e N8N_LOOP_SECRET_KEY=... -v n8n-loop-data:/data n8n-loop-server
 # Plain HTTP: put it behind Tailscale, or a proxy/platform that adds TLS.
 FROM node:24-slim
 RUN corepack enable && apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
@@ -9,12 +9,12 @@ WORKDIR /app
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 COPY . .
 RUN pnpm install --frozen-lockfile --ignore-scripts \
-  && pnpm --filter @rokura/desktop build:web
+  && pnpm --filter @n8n-loop/desktop build:web
 
-ENV ROKURA_DATA_DIR=/data \
-    ROKURA_WEB_DIR=/app/apps/desktop/out/web \
-    ROKURA_HOST=0.0.0.0 \
-    ROKURA_PORT=4317
+ENV N8N_LOOP_DATA_DIR=/data \
+    N8N_LOOP_WEB_DIR=/app/apps/desktop/out/web \
+    N8N_LOOP_HOST=0.0.0.0 \
+    N8N_LOOP_PORT=4317
 VOLUME /data
 EXPOSE 4317
 WORKDIR /app/apps/server

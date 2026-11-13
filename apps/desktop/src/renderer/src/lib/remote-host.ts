@@ -1,13 +1,13 @@
-import type {RokuraApi} from '@rokura/protocol/host-api/ipc';
+import type {N8nLoopApi} from '@n8n-loop/protocol/host-api/ipc';
 import {
   invokeChannels,
   pushChannels,
-} from '@rokura/protocol/host-api/ipc-channels';
+} from '@n8n-loop/protocol/host-api/ipc-channels';
 
 type Listener = (payload: unknown) => void;
 
 export interface RemoteHostOptions {
-  /** The host's address, e.g. `http://rokura.tailnet:4317`; empty for the page's own origin. */
+  /** The host's address, e.g. `http://n8n-loop.tailnet:4317`; empty for the page's own origin. */
   base: string;
   /** This device's token from pairing. */
   token: string;
@@ -27,7 +27,7 @@ export function remoteHost({
   base,
   token,
   onUnauthorized,
-}: RemoteHostOptions): RokuraApi {
+}: RemoteHostOptions): N8nLoopApi {
   const auth = {authorization: `Bearer ${token}`};
   const listeners = new Map<string, Set<Listener>>();
 
@@ -141,5 +141,5 @@ export function remoteHost({
     };
   }
 
-  return api as unknown as RokuraApi;
+  return api as unknown as N8nLoopApi;
 }

@@ -3,7 +3,7 @@ import type {
   CoreEvent,
   TurnStatus,
   Usage,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import type {LanguageModel, ModelMessage, ToolResultPart} from 'ai';
 
 import type {Sandbox} from '../../execution/sandbox.ts';

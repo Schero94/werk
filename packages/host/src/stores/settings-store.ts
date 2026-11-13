@@ -15,28 +15,28 @@ import {
   modelFromSpec,
   snapshotCatalog,
   validEffort,
-} from '@rokura/core';
-import type {AuthStore, SecretStore} from '@rokura/mcp';
+} from '@n8n-loop/core';
+import type {AuthStore, SecretStore} from '@n8n-loop/mcp';
 import {
   type AdapterId,
   type ApprovalPolicy,
   type NetworkAccess,
   PermissionRule,
   sameRule,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import type {
   AddModelInput,
   CredentialInput,
   CredentialUpdate,
   ModelUpdate,
   SettingsUpdate,
-} from '@rokura/protocol/host-api/inputs';
+} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   AppSettings,
   CredentialSummary,
   ModelSummary,
   ProviderSummary,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 
 import type {HostEnv} from '../env';
 import {fileVersion} from './file-version';

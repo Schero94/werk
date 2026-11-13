@@ -7,7 +7,7 @@ import path from 'node:path';
 import {after, test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import {appTools, mergeProviders, Session} from '@rokura/core';
+import {appTools, mergeProviders, Session} from '@n8n-loop/core';
 import type {
   ApprovalPolicy,
   ClientMsg,
@@ -15,8 +15,8 @@ import type {
   McpCatalogEntry,
   McpRequest,
   PendingAction,
-} from '@rokura/protocol';
-import {LocalSandbox} from '@rokura/sandbox';
+} from '@n8n-loop/protocol';
+import {LocalSandbox} from '@n8n-loop/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -47,7 +47,7 @@ const call = (input: object, id = 'c1') =>
     {
       type: 'tool-call',
       toolCallId: id,
-      toolName: 'rokura_mcp',
+      toolName: 'loop_mcp',
       input: JSON.stringify(input),
     },
     {
@@ -135,7 +135,7 @@ const finished = (events: CoreEvent[]) =>
 const approvals = (events: CoreEvent[]) =>
   events.flatMap(e => (e.type === 'approval.request' ? [e] : []));
 
-test('reads run without asking, and the prompt tells the agent to manage Rokura through the tool', async () => {
+test('reads run without asking, and the prompt tells the agent to manage n8n Loop through the tool', async () => {
   const {session, events, model} = setup(
     [call({action: 'list'}), done()],
     () => ({decision: 'reject'}),
@@ -146,10 +146,10 @@ test('reads run without asking, and the prompt tells the agent to manage Rokura 
   assert.match(finished(events)[0]?.output ?? '', /No MCP servers/);
   assert.match(
     JSON.stringify(model.doStreamCalls[0]?.prompt),
-    /Rokura's own setup.*rokura_mcp/,
+    /n8n Loop's own setup.*loop_mcp/,
   );
 
-  assert.ok(model.doStreamCalls[0]?.tools?.some(t => t.name === 'rokura_mcp'));
+  assert.ok(model.doStreamCalls[0]?.tools?.some(t => t.name === 'loop_mcp'));
 });
 
 test('adding a server is a proposal; the user saves its secret and it connects', async () => {
@@ -285,7 +285,7 @@ test("the catalog is searched without asking, and adding from it proposes the en
   assert.match(search?.output ?? '', /from_catalog/);
   assert.match(
     JSON.stringify(model.doStreamCalls[0]?.prompt),
-    /search rokura_mcp's catalog first/,
+    /search loop_mcp's catalog first/,
   );
 
   const [request] = approvals(events);

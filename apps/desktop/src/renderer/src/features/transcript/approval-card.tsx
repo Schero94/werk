@@ -1,4 +1,4 @@
-import {describeRule, type PermissionRule} from '@rokura/protocol';
+import {describeRule, type PermissionRule} from '@n8n-loop/protocol';
 import {useState} from 'react';
 
 import {CodePre} from '@/components/code-block';

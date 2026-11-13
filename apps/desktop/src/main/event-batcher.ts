@@ -1,4 +1,4 @@
-import type {CoreEvent} from '@rokura/protocol';
+import type {CoreEvent} from '@n8n-loop/protocol';
 
 /** Events that arrive many times a second while a reply or a tool streams. */
 const STREAMED = new Set<CoreEvent['type']>(['assistant.delta', 'tool.output']);

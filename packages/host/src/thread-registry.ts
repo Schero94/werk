@@ -7,12 +7,12 @@ import {
   modelView,
   requestPreamble,
   Session,
-} from '@rokura/core';
-import {type CoreEvent, memoryMarks, rulesForProject} from '@rokura/protocol';
+} from '@n8n-loop/core';
+import {type CoreEvent, memoryMarks, rulesForProject} from '@n8n-loop/protocol';
 import type {
   ThreadContext,
   ThreadStatus,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 
 import {attachmentReader} from './attachments';
 import type {Runtime} from './runtime';

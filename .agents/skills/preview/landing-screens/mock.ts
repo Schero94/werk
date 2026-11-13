@@ -1,5 +1,5 @@
-// Mock window.rokura for the landing page screenshots: one project with a finished thread, usage and models.
-import type {CoreEvent} from '@rokura/protocol';
+// Mock window.n8nLoop for the landing page screenshots: one project with a finished thread, usage and models.
+import type {CoreEvent} from '@n8n-loop/protocol';
 import type {
   AppSettings,
   SessionInfo,
@@ -694,7 +694,7 @@ const api: Record<string, unknown> = {
   },
 };
 
-(window as unknown as {rokura: unknown}).rokura = new Proxy(api, {
+(window as unknown as {n8nLoop: unknown}).n8nLoop = new Proxy(api, {
   get(target, name: string) {
     if (name in target) return target[name];
 

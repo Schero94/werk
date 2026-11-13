@@ -1,4 +1,4 @@
-import type {FileDiff} from '@rokura/protocol/host-api/types';
+import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
 import {useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';

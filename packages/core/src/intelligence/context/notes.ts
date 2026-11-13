@@ -1,4 +1,4 @@
-import type {Observation} from '@rokura/protocol';
+import type {Observation} from '@n8n-loop/protocol';
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import {OUTPUT} from '../../shared/constants.ts';

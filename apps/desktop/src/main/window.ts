@@ -2,9 +2,9 @@ import {existsSync, statSync} from 'node:fs';
 import {extname, join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-import type {Pushes} from '@rokura/protocol/host-api/ipc';
-import {pushChannels} from '@rokura/protocol/host-api/ipc-channels';
-import {PREVIEW_SCHEME} from '@rokura/protocol/host-api/preview';
+import type {Pushes} from '@n8n-loop/protocol/host-api/ipc';
+import {pushChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
+import {PREVIEW_SCHEME} from '@n8n-loop/protocol/host-api/preview';
 import {BrowserWindow, type IpcMainInvokeEvent, shell} from 'electron';
 
 /**

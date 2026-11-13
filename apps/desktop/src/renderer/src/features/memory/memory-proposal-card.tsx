@@ -2,7 +2,7 @@ import {
   type AppProposal,
   describeProposal,
   type MemoryScope,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {useState} from 'react';
 
 import {

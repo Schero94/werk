@@ -1,4 +1,4 @@
-import type {Placement, Project} from '@rokura/protocol/host-api/types';
+import type {Placement, Project} from '@n8n-loop/protocol/host-api/types';
 import {CloudIcon, GitBranchIcon, LaptopIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 

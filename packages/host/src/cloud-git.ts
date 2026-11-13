@@ -4,8 +4,8 @@ import type {
   AgentStaging,
   FileDiff,
   GitState,
-} from '@rokura/protocol/host-api/types';
-import type {CloudSandbox} from '@rokura/sandbox';
+} from '@n8n-loop/protocol/host-api/types';
+import type {CloudSandbox} from '@n8n-loop/sandbox';
 
 import {textNumstat} from './thread-commit';
 

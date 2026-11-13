@@ -1,9 +1,9 @@
-import type {SourceInput} from '@rokura/protocol/host-api/inputs';
+import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   Project,
   ProjectIcon,
   ThreadSummary,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 import {CircleAlertIcon} from 'lucide-react';
 import {type FormEvent, useEffect, useState} from 'react';
 

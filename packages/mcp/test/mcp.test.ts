@@ -7,9 +7,9 @@ import path from 'node:path';
 import {after, test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import {catalogTools, Session} from '@rokura/core';
-import type {CoreEvent} from '@rokura/protocol';
-import {LocalSandbox} from '@rokura/sandbox';
+import {catalogTools, Session} from '@n8n-loop/core';
+import type {CoreEvent} from '@n8n-loop/protocol';
+import {LocalSandbox} from '@n8n-loop/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -84,8 +84,8 @@ test('${NAME} values come from the lookup, and missing ones are listed', () => {
 
 test('servers saved through the service connect, and turning one off writes the global file', async () => {
   const {dir, globalFile, service} = setup();
-  // A project's own .rokura/mcp.json is ignored: servers are global only.
-  writeJson(path.join(dir, '.rokura', 'mcp.json'), {
+  // A project's own .n8n-loop/mcp.json is ignored: servers are global only.
+  writeJson(path.join(dir, '.n8n-loop', 'mcp.json'), {
     mcpServers: {local: server()},
   });
 
@@ -440,6 +440,6 @@ test("the agent is told about servers that couldn't start, so it can explain ins
   const body = sections?.[0]?.context ?? '';
   assert.match(
     body,
-    /- broken: couldn't start \(Command not found.*Rokura's settings/,
+    /- broken: couldn't start \(Command not found.*n8n Loop's settings/,
   );
 });

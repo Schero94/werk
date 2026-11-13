@@ -1,38 +1,38 @@
 ---
 name: preview
-description: Build a static, offline preview of desktop renderer components (real components, Tailwind theme, Monaco) with a mocked window.rokura, for show_preview.
+description: Build a static, offline preview of desktop renderer components (real components, Tailwind theme, Monaco) with a mocked window.n8nLoop, for show_preview.
 ---
 
 # Previewing desktop UI
 
-1. Make a folder `.rokura/previews/<thread>/<name>/` and copy `vite.config.mts` from this skill into it.
+1. Make a folder `.n8n-loop/previews/<thread>/<name>/` and copy `vite.config.mts` from this skill into it.
 2. Add `src/index.html` (a `#root` div, `html, body, #root { height: 100% }`, and `<script type="module" src="./main.tsx">`).
 3. Add `src/mock.ts` and `src/main.tsx`:
-   - In `mock.ts`, set `window.rokura` to a mock with just the calls the components make (see `src/shared/ipc.ts`
+   - In `mock.ts`, set `window.n8nLoop` to a mock with just the calls the components make (see `src/shared/ipc.ts`
      for names and result types). Return promises, with a short `setTimeout` so loading states show. Include the
      plain values from `src/preload/index.ts` too, e.g. `platform: "darwin"` (a Proxy must return it as a string,
      not a function).
    - Make `import "./mock"` the **first** import in `main.tsx`. ES imports run before the file's body, so a mock
-     assigned in `main.tsx` itself is too late for any module that reads `window.rokura` while loading, and every
+     assigned in `main.tsx` itself is too late for any module that reads `window.n8nLoop` while loading, and every
      page fails with "Cannot read properties of undefined".
    - `import "@/styles/index.css"`, call `applyTheme()` from `@/lib/theme`, and render the real components inside
      `<TooltipProvider>`. Wrap in `<div data-sidebar="open" className="group/app flex h-full flex-col">` when using
      the rail or sidebar.
    - Realistic data: a small tsx script can call main-process modules (e.g. `apps/desktop/src/main/github.ts`) and
      write a `fixture.json` next to the config; run it with `pnpm exec tsx <script>` from `apps/desktop`.
-4. Build from `apps/desktop`: `pnpm exec vite build --config ../../.rokura/previews/<thread>/<name>/vite.config.mts`.
+4. Build from `apps/desktop`: `pnpm exec vite build --config ../../.n8n-loop/previews/<thread>/<name>/vite.config.mts`.
 5. Check it renders before showing it, since show_preview doesn't report what the user sees. From `apps/desktop`:
    `pnpm exec electron --no-sandbox --user-data-dir=$TMPDIR/preview-check ../../.agents/skills/preview/check.cjs <abs out dir> [page.html]`.
-   It loads the page the way Rokura does (custom scheme, same CSP, sandboxed frame) and prints the stylesheets,
+   It loads the page the way n8n Loop does (custom scheme, same CSP, sandboxed frame) and prints the stylesheets,
    whether `.flex` elements compute to `display: flex`, the body font, and errors. `flex count 0` or `display=block`
    means the Tailwind utilities are missing.
-6. `show_preview` with `dir` set to `.rokura/previews/<thread>/<name>/out`. A shown card is a snapshot: rebuilding
+6. `show_preview` with `dir` set to `.n8n-loop/previews/<thread>/<name>/out`. A shown card is a snapshot: rebuilding
    afterwards doesn't change it, so show it again.
 
-Whole app: to preview the real `<App />` (window bar, rail, sidebar, transcript), mock `window.rokura` as a `Proxy`:
+Whole app: to preview the real `<App />` (window bar, rail, sidebar, transcript), mock `window.n8nLoop` as a `Proxy`:
 known calls return fixtures, `on*` calls store the listener and return an unsubscribe, anything else rejects. Push
 `onSessionChanged`/`onWorkspaceChanged` from `openThread`/`newThread` so sidebar clicks navigate. See
-`.rokura/previews/71f025d9-62b1-44c2-96cf-57bf45e8de31/structure/src/main.tsx`. For variants, give each page its own
+`.n8n-loop/previews/71f025d9-62b1-44c2-96cf-57bf45e8de31/structure/src/main.tsx`. For variants, give each page its own
 html with a `data-variant` attribute and list them in `build.rollupOptions.input`.
 
 Screenshots (e.g. for the landing page in `apps/web`): `landing-screens/` holds a whole-app mock with one page per
@@ -46,9 +46,9 @@ same tools without pnpm from `apps/desktop`: `node --import tsx <script>`, `npx 
 `npx electron …`. A fixture script kept in the preview folder sits outside the workspace packages, so import
 workspace code by relative path (`../../../../packages/core/src/index.ts`, and zod from
 `packages/core/node_modules/zod/index.js`) rather than by package name. For the context page, see
-`.rokura/previews/9c284c11-e6d8-4150-a8de-3d5e4c6ad044/context-page/make-fixture.ts`, which builds a fixture from a
+`.n8n-loop/previews/9c284c11-e6d8-4150-a8de-3d5e4c6ad044/context-page/make-fixture.ts`, which builds a fixture from a
 saved thread with the real system prompt and tools. For observational memory (observations, reflection, a resumed
-turn), `.rokura/previews/03ff546c-c45a-4ef3-bc06-b211f0af88b3/memory-context/make-fixture.ts` runs a real Session on
+turn), `.n8n-loop/previews/03ff546c-c45a-4ef3-bc06-b211f0af88b3/memory-context/make-fixture.ts` runs a real Session on
 mock models so the history carries real memory marks; agent sessions in fixture scripts need `policy: "yolo"`, or a
 write waits forever for approval.
 

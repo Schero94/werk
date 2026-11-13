@@ -1,5 +1,5 @@
 {
-  "name": "@rokura/server",
+  "name": "@n8n-loop/server",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -10,11 +10,11 @@
     "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
-    "@rokura/host": "workspace:*",
-    "@rokura/protocol": "workspace:*",
-    "@rokura/sandbox": "workspace:*"
+    "@n8n-loop/host": "workspace:*",
+    "@n8n-loop/protocol": "workspace:*",
+    "@n8n-loop/sandbox": "workspace:*"
   },
   "devDependencies": {
-    "@rokura/config": "workspace:*"
+    "@n8n-loop/config": "workspace:*"
   }
 }

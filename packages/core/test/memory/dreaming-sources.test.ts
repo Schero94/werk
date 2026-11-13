@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {MemoryEntry} from '@rokura/protocol';
+import type {MemoryEntry} from '@n8n-loop/protocol';
 
 import {
   alignLabels,
@@ -37,12 +37,14 @@ test('facts from outside or from code are checked sooner than what the user said
     ),
     7 * DAY,
   );
+
   assert.equal(
     recheckAfter(
       entry('a', {evidence: {kind: 'file-read', from: 'file:src/a.ts'}}),
     ),
     14 * DAY,
   );
+
   assert.equal(
     recheckAfter(entry('a', {evidence: {kind: 'user-said', from: 'user'}})),
     30 * DAY,
@@ -67,6 +69,7 @@ test('the source is shown around the turn an entry came from', () => {
     {length: 30},
     (_, i) => `[turn ${i + 1}] User: message ${i + 1}`,
   ).join('\n');
+
   const w = aroundTurn(text, 20, 200);
   assert.ok(w.includes('[turn 19]'));
   assert.ok(w.includes('[turn 20]'));
@@ -91,13 +94,16 @@ test('MOVE files an entry under a system and removes it here; LINK links both wa
     add.change.kind === 'add' && add.change.fields.evidence?.from,
     'mcp:hex',
   );
+
   assert.ok(
     out.some(p => p.change.kind === 'remove' && p.change.entryId === 'a'),
   );
+
   // a was claimed by the move, so only b gets its link.
   const links = out.filter(
     p => p.change.kind === 'update' && p.change.fields.links,
   );
+
   assert.deepEqual(
     links.map(p => p.change.kind === 'update' && p.change.entryId),
     ['b'],

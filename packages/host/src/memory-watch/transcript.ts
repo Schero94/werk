@@ -1,4 +1,4 @@
-import type {CoreEvent} from '@rokura/protocol';
+import type {CoreEvent} from '@n8n-loop/protocol';
 
 /** How much of each tool's input and output is kept: enough to check a fact read from it. */
 const INPUT_CHARS = 300;
@@ -14,6 +14,7 @@ export function toolSource(tool: string, input: unknown): string | undefined {
     string,
     unknown
   >;
+
   const str = (k: string) =>
     typeof i[k] === 'string' ? (i[k] as string) : undefined;
 

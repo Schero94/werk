@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {MemoryEntry, MemoryStore} from '@rokura/protocol';
+import type {MemoryEntry, MemoryStore} from '@n8n-loop/protocol';
 
 import {
   memoryLine,
@@ -167,6 +167,7 @@ test('open loads every entry of a topic with its saved file', async () => {
     out.output,
     /WAU query[\s\S]*select 1[\s\S]*Dashboards live in Hex/,
   );
+
   assert.doesNotMatch(out.output, /Uses pnpm/);
   await new Promise(r => setTimeout(r, 0));
   assert.deepEqual(read, [['q', 'r']]);

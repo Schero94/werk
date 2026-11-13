@@ -1,9 +1,9 @@
-import {renderMemory} from '@rokura/core';
+import {renderMemory} from '@n8n-loop/core';
 import {
   type MemoryScope,
   type MemoryStore,
   memoryScopeKey,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 
 import type {WorkspaceStore} from './stores/workspace-store';
 

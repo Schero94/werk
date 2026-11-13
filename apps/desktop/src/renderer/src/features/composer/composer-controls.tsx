@@ -1,5 +1,5 @@
-import type {ApprovalPolicy, NetworkAccess} from '@rokura/protocol';
-import type {AppSettings, SessionInfo} from '@rokura/protocol/host-api/types';
+import type {ApprovalPolicy, NetworkAccess} from '@n8n-loop/protocol';
+import type {AppSettings, SessionInfo} from '@n8n-loop/protocol/host-api/types';
 import {CheckIcon, ChevronDownIcon, ShieldCheckIcon} from 'lucide-react';
 
 import {ChipSelect} from '@/components/chip-select';

@@ -7,7 +7,7 @@ import type {
   CodeMatch,
   DirEntry,
   FileArtifact,
-} from '@rokura/protocol/host-api/artifacts';
+} from '@n8n-loop/protocol/host-api/artifacts';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

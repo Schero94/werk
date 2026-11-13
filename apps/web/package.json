@@ -1,5 +1,5 @@
 {
-  "name": "@rokura/web",
+  "name": "@n8n-loop/web",
   "private": true,
   "type": "module",
   "scripts": {

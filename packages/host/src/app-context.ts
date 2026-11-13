@@ -10,19 +10,19 @@ import {
   type SettingsHost,
   skillsForSession,
   snapshotCatalog,
-} from '@rokura/core';
+} from '@n8n-loop/core';
 import {
   type McpProject,
   McpRegistry,
   McpService,
   mcpAppTool,
-} from '@rokura/mcp';
-import {memoryScopeKey, type MemoryStore} from '@rokura/protocol';
+} from '@n8n-loop/mcp';
+import {memoryScopeKey, type MemoryStore} from '@n8n-loop/protocol';
 import type {
   ModelPricing,
   SessionInfo,
   Workspace,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 
 import {browserTools} from './browser';
 import {canvasTools} from './canvas';

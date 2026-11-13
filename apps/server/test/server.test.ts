@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, before, test} from 'node:test';
 
-import {localBoxes} from '@rokura/sandbox';
+import {localBoxes} from '@n8n-loop/sandbox';
 
 import {type CloudServer, createCloudServer} from '../src/server';
 

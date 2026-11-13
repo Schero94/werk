@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {threadUsage} from '@rokura/host';
-import type {CoreEvent} from '@rokura/protocol';
+import {threadUsage} from '@n8n-loop/host';
+import type {CoreEvent} from '@n8n-loop/protocol';
 
 import {
   activityLabel,

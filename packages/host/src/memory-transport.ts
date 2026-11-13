@@ -1,9 +1,9 @@
-import {pushCapability} from '@rokura/protocol/host-api/capabilities';
+import {pushCapability} from '@n8n-loop/protocol/host-api/capabilities';
 import type {
   InvokeName,
   InvokeResult,
   Pushes,
-} from '@rokura/protocol/host-api/ipc';
+} from '@n8n-loop/protocol/host-api/ipc';
 
 import type {DispatchOptions, Dispatcher} from './dispatcher.ts';
 import type {HostEvents, PushName} from './events.ts';

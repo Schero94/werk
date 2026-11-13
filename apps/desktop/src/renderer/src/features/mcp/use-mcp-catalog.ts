@@ -1,4 +1,4 @@
-import type {McpCatalog} from '@rokura/protocol';
+import type {McpCatalog} from '@n8n-loop/protocol';
 import {useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';

@@ -1,5 +1,9 @@
-import type {PendingAction, PermissionRule, RuleMatch} from '@rokura/protocol';
-import {MAX_REMEMBERED_RULES} from '@rokura/protocol';
+import type {
+  PendingAction,
+  PermissionRule,
+  RuleMatch,
+} from '@n8n-loop/protocol';
+import {MAX_REMEMBERED_RULES} from '@n8n-loop/protocol';
 
 import {
   chainParts,

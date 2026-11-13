@@ -1,6 +1,6 @@
-import type {AdapterId} from '@rokura/protocol';
-import type {CredentialInput} from '@rokura/protocol/host-api/inputs';
-import type {ProviderSummary} from '@rokura/protocol/host-api/types';
+import type {AdapterId} from '@n8n-loop/protocol';
+import type {CredentialInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {ProviderSummary} from '@n8n-loop/protocol/host-api/types';
 import {ChevronRightIcon, CircleAlertIcon, ShieldCheckIcon} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 

@@ -1,6 +1,6 @@
 /**
  * The execution contract: where an agent's actions take effect. Core's planes depend on this interface; packages such as
- * @rokura/sandbox implement it.
+ * @n8n-loop/sandbox implement it.
  */
 
 export interface ExecOptions {

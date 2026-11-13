@@ -10,9 +10,9 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {Tool} from '@rokura/core';
-import type {CoreEvent} from '@rokura/protocol';
-import {LocalSandbox} from '@rokura/sandbox';
+import type {Tool} from '@n8n-loop/core';
+import type {CoreEvent} from '@n8n-loop/protocol';
+import {LocalSandbox} from '@n8n-loop/sandbox';
 import {z} from 'zod';
 
 import {testEnv} from './host-env.ts';
@@ -155,7 +155,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
 
   assert.match(
     results,
-    /Interrupted: Rokura stopped while this call was running/,
+    /Interrupted: n8n Loop stopped while this call was running/,
   );
 
   const last = after.events.at(-1);
@@ -243,7 +243,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
   assert.equal(data.history.length, 3);
   assert.match(
     JSON.stringify(data.history[2]),
-    /Not run: Rokura stopped before this call ran/,
+    /Not run: n8n Loop stopped before this call ran/,
   );
 
   assert.deepEqual(

@@ -1,4 +1,4 @@
-import {parseMcpToolName, toolCallSubject} from '@rokura/protocol';
+import {parseMcpToolName, toolCallSubject} from '@n8n-loop/protocol';
 import {useEffect, useState} from 'react';
 
 import {CodePre} from '@/components/code-block';

@@ -8,15 +8,15 @@ import {
   minimalReasoning,
   resolveModel,
   titleModelConfig,
-} from '@rokura/core';
-import type {Attachment, CoreEvent} from '@rokura/protocol';
+} from '@n8n-loop/core';
+import type {Attachment, CoreEvent} from '@n8n-loop/protocol';
 import {
   artifactKind,
   type ThreadArtifact,
-} from '@rokura/protocol/host-api/artifacts';
-import type {AttachmentInput} from '@rokura/protocol/host-api/inputs';
-import {previewPages} from '@rokura/protocol/host-api/preview';
-import type {GitState} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/artifacts';
+import type {AttachmentInput} from '@n8n-loop/protocol/host-api/inputs';
+import {previewPages} from '@n8n-loop/protocol/host-api/preview';
+import type {GitState} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {

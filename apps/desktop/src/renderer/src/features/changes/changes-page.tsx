@@ -1,4 +1,4 @@
-import type {MessageIntent} from '@rokura/protocol';
+import type {MessageIntent} from '@n8n-loop/protocol';
 import {
   ArrowUpIcon,
   CheckIcon,

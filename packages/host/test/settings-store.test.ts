@@ -19,7 +19,7 @@ const env = testEnv(dir);
 
 async function load() {
   const {SettingsStore} = await import('../src/stores/settings-store.ts');
-  const {snapshotCatalog, listProviders} = await import('@rokura/core');
+  const {snapshotCatalog, listProviders} = await import('@n8n-loop/core');
 
   return {
     SettingsStore,

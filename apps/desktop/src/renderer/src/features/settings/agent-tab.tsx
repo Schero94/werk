@@ -4,9 +4,9 @@ import {
   NETWORK_ACCESS,
   type NetworkAccess,
   type PermissionRule,
-} from '@rokura/protocol';
-import type {SettingsUpdate} from '@rokura/protocol/host-api/inputs';
-import type {AppSettings, Project} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol';
+import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
+import type {AppSettings, Project} from '@n8n-loop/protocol/host-api/types';
 import {useEffect, useState} from 'react';
 
 import {XIcon} from '@/components/icons';

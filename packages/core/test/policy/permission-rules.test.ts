@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {PermissionRule} from '@rokura/protocol';
+import type {PermissionRule} from '@n8n-loop/protocol';
 
 import {checkRules, suggestRules} from '../../src/index.ts';
 

@@ -1,4 +1,4 @@
-import type {Placement, ThreadSummary} from '@rokura/protocol/host-api/types';
+import type {Placement, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {CloudIcon, LaptopIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 

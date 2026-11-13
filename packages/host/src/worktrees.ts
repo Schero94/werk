@@ -4,7 +4,7 @@ import type {
   BranchStatus,
   RepoBranchStatus,
   WorktreeRepo,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 
 import {type Git, localRepos, type Strategy} from './git';
 

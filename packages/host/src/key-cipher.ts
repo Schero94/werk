@@ -17,7 +17,7 @@ export const plainCipher: SecretCipher = {
 };
 
 /**
- * AES-256-GCM with a key the host is given, e.g. from `ROKURA_SECRET_KEY` or a secrets manager, for hosts without an
+ * AES-256-GCM with a key the host is given, e.g. from `N8N_LOOP_SECRET_KEY` or a secrets manager, for hosts without an
  * OS keychain. Values are `k1:` + base64(iv | tag | ciphertext).
  */
 export class KeyCipher implements SecretCipher {

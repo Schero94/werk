@@ -1,4 +1,4 @@
-import type {Project, ThreadSummary} from '@rokura/protocol/host-api/types';
+import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {CircleAlertIcon, PlugIcon} from 'lucide-react';
 import {useEffect, useRef, type ReactNode} from 'react';
 
@@ -375,6 +375,7 @@ function PixelDither() {
             0,
             1 - Math.hypot(width - x, (height - y) * 1.4) / reach,
           );
+
           const intensity = 0.12 + 0.75 * glow * glow;
           if (intensity <= (BAYER[(r % 4) * 4 + (c % 4)] ?? 0)) continue;
           ctx.globalAlpha = 0.25 + 0.75 * glow;

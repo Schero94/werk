@@ -1,13 +1,13 @@
 import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {dream, type MemoryModel} from '@rokura/core';
+import {dream, type MemoryModel} from '@n8n-loop/core';
 import {
   type MemoryScope,
   type MemoryStore,
   memoryScopeKey,
-} from '@rokura/protocol';
-import type {UsageEntry} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol';
+import type {UsageEntry} from '@n8n-loop/protocol/host-api/types';
 
 import type {HostEnv} from './env';
 import {writeFileAtomic} from './stores/durable-file';

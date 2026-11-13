@@ -2,7 +2,7 @@ import type {
   McpRequest,
   McpServerConfig,
   McpServerStatus,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {EllipsisIcon, GlobeIcon, LogOutIcon, RotateCwIcon} from 'lucide-react';
 import {useState} from 'react';
 

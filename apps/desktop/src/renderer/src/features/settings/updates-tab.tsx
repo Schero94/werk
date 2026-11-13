@@ -1,4 +1,4 @@
-import type {UpdateState} from '@rokura/protocol/host-api/ipc';
+import type {UpdateState} from '@n8n-loop/protocol/host-api/ipc';
 import {useEffect, useState} from 'react';
 
 import {

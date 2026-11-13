@@ -1,4 +1,4 @@
-import type {UsageEntry, UsageReport} from '@rokura/protocol/host-api/types';
+import type {UsageEntry, UsageReport} from '@n8n-loop/protocol/host-api/types';
 
 import {type Cost, stepCost} from '@/lib/cost';
 

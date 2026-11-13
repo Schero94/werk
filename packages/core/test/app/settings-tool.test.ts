@@ -10,8 +10,8 @@ import type {
   PendingAction,
   SettingsRequest,
   SettingsView,
-} from '@rokura/protocol';
-import {LocalSandbox} from '@rokura/sandbox';
+} from '@n8n-loop/protocol';
+import {LocalSandbox} from '@n8n-loop/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -31,7 +31,7 @@ const step = (chunks: LanguageModelV4StreamPart[]) => ({
   stream: simulateReadableStream({chunks}),
 });
 
-/** rokura_settings is deferred, so the model reaches it through the tool catalog. */
+/** loop_settings is deferred, so the model reaches it through the tool catalog. */
 const call = (input: object, id = 'c1') =>
   step([
     {
@@ -39,8 +39,8 @@ const call = (input: object, id = 'c1') =>
       toolCallId: id,
       toolName: 'call_tool',
       input: JSON.stringify({
-        namespace: 'rokura',
-        tool: 'rokura_settings',
+        namespace: 'loop',
+        tool: 'loop_settings',
         arguments: input,
       }),
     },
@@ -319,22 +319,22 @@ test("reads run without asking and show the thread's model, the policy and the k
   assert.match(output, /Claude Opus 4\.5 · Anthropic .* no API key/);
   // Deferred: not in the tool list, but in the catalog, and the call shows as the tool it ran.
   assert.ok(
-    !model.doStreamCalls[0]?.tools?.some(t => t.name === 'rokura_settings'),
+    !model.doStreamCalls[0]?.tools?.some(t => t.name === 'loop_settings'),
   );
 
   const [system, first] = model.doStreamCalls[0]?.prompt ?? [];
   assert.match(
     JSON.stringify(system),
-    /Rokura's own setup.*rokura_settings \(in the tool catalog's rokura namespace\)/,
+    /n8n Loop's own setup.*loop_settings \(in the tool catalog's loop namespace\)/,
   );
 
   assert.match(
     JSON.stringify(first),
-    /# Tool catalog\\n- rokura \(Rokura's settings: .*\): rokura_settings/,
+    /# Tool catalog\\n- loop \(n8n Loop's settings: .*\): loop_settings/,
   );
 
   assert.ok(
-    events.some(e => e.type === 'tool.started' && e.tool === 'rokura_settings'),
+    events.some(e => e.type === 'tool.started' && e.tool === 'loop_settings'),
   );
 });
 

@@ -12,7 +12,7 @@ import {
   STEERED,
   type TurnStatus,
   type Usage,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {
   APICallError,
   type LanguageModel,
@@ -1673,7 +1673,7 @@ function failure(message: string): ToolResult {
   return {ok: false, output: `Error: ${message}`, summary: message};
 }
 
-/** Errors a sandbox raises about itself carry `source: 'sandbox'` (see `SandboxError` in @rokura/sandbox). */
+/** Errors a sandbox raises about itself carry `source: 'sandbox'` (see `SandboxError` in @n8n-loop/sandbox). */
 function errorSource(err: unknown): 'sandbox' | undefined {
   return (err as {source?: unknown} | null)?.source === 'sandbox'
     ? 'sandbox'

@@ -8,8 +8,8 @@ import {
   type HostEnv,
   type ImageCodec,
   plainCipher,
-} from '@rokura/host';
-import {localSandboxes} from '@rokura/sandbox';
+} from '@n8n-loop/host';
+import {localSandboxes} from '@n8n-loop/sandbox';
 import {app, dialog, type NativeImage, nativeImage, shell} from 'electron';
 
 import {inspectPage} from './page-inspector';

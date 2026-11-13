@@ -9,7 +9,7 @@ import type {
   WorktreeRepo,
   WorktreeResult,
   WorktreeStatus,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {gitRoots, moving, refreshWorktreeBranches} from '../branch-sync';

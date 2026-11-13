@@ -4,31 +4,52 @@ import {
   mkdirSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import {copyFile} from 'node:fs/promises';
 import {dirname, isAbsolute, join, relative} from 'node:path';
 
-import type {Sandbox} from '@rokura/sandbox';
+import type {Sandbox} from '@n8n-loop/sandbox';
 
 /** Where threads build previews in a project folder; ignored by git through the .gitignore the app puts there. */
-export const PREVIEWS_DIR = join('.rokura', 'previews');
+export const PREVIEWS_DIR = join('.n8n-loop', 'previews');
+
+/** The project's folder from when the app was called Rokura; it moves to `.n8n-loop` the first time it's used. */
+const LEGACY_DIR = '.rokura';
+
+function migrateProjectFolder(projectDir: string): void {
+  const legacy = join(projectDir, LEGACY_DIR);
+  const dir = join(projectDir, '.n8n-loop');
+  if (existsSync(dir) || !existsSync(legacy)) return;
+
+  try {
+    renameSync(legacy, dir);
+  } catch {
+    // Left where it is; new previews go to the new folder.
+  }
+}
 
 /** The folder one thread's previews are built in, inside a project folder. */
 export const threadPreviewRoot = (
   projectDir: string,
   threadId: string,
-): string => join(projectDir, PREVIEWS_DIR, threadId);
+): string => {
+  migrateProjectFolder(projectDir);
+
+  return join(projectDir, PREVIEWS_DIR, threadId);
+};
 
 /** Keeps the previews folder out of git: its .gitignore ignores everything in it, itself included. */
 export function ensurePreviewsIgnored(projectDir: string): void {
+  migrateProjectFolder(projectDir);
   const file = join(projectDir, PREVIEWS_DIR, '.gitignore');
   if (existsSync(file)) return;
   mkdirSync(dirname(file), {recursive: true});
   writeFileSync(
     file,
-    "# Previews Rokura's agent builds: scratch files, never committed.\n*\n",
+    "# Previews n8n Loop's agent builds: scratch files, never committed.\n*\n",
   );
 }
 

@@ -3,7 +3,7 @@ import type {
   CatalogModelSummary,
   CredentialSummary,
   ModelSummary,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 import {InfoIcon, SearchIcon} from 'lucide-react';
 import {type FormEvent, useEffect, useState} from 'react';
 

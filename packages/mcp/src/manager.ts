@@ -19,8 +19,8 @@ import {
   type Tool,
   type ToolResult,
   type Tools,
-} from '@rokura/core';
-import type {McpServerConfig, McpServerState} from '@rokura/protocol';
+} from '@n8n-loop/core';
+import type {McpServerConfig, McpServerState} from '@n8n-loop/protocol';
 import {type JSONSchema7, jsonSchema} from 'ai';
 
 const CONNECT_TIMEOUT_MS = 60_000;

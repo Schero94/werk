@@ -1,14 +1,14 @@
-import type {StepUsage} from '@rokura/protocol';
+import type {StepUsage} from '@n8n-loop/protocol';
 import {
   APP_TOOLS,
   FIND_TOOLS,
   LOAD_SKILL,
   parseMcpToolName,
   SPAWN_AGENT,
-} from '@rokura/protocol';
-import {ARTIFACT_TOOLS} from '@rokura/protocol/host-api/artifacts';
-import {SHOW_CANVAS} from '@rokura/protocol/host-api/canvas';
-import {SHOW_PREVIEW} from '@rokura/protocol/host-api/preview';
+} from '@n8n-loop/protocol';
+import {ARTIFACT_TOOLS} from '@n8n-loop/protocol/host-api/artifacts';
+import {SHOW_CANVAS} from '@n8n-loop/protocol/host-api/canvas';
+import {SHOW_PREVIEW} from '@n8n-loop/protocol/host-api/preview';
 
 import type {Item} from './transcript-reducer';
 
@@ -324,6 +324,9 @@ export function progressLabel(tool: string): string {
 export const APP_TOOL_LABELS: Record<string, string> = {
   [APP_TOOLS.mcp]: 'checked MCP servers',
   [APP_TOOLS.settings]: 'checked settings',
+  // Their names before the rename, so older threads still read the same.
+  rokura_mcp: 'checked MCP servers',
+  rokura_settings: 'checked settings',
   [FIND_TOOLS]: 'looked up tools',
 };
 

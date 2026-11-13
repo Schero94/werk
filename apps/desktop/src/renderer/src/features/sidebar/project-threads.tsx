@@ -10,7 +10,7 @@ import type {
   Worktree,
   WorktreeResult,
   WorktreeStatus,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 import {
   ArrowDownToLineIcon,
   ChevronDownIcon,

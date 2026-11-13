@@ -1,4 +1,4 @@
-import type {FileArtifact} from '@rokura/protocol/host-api/artifacts';
+import type {FileArtifact} from '@n8n-loop/protocol/host-api/artifacts';
 import {cn} from 'cn';
 import {ExternalLinkIcon, RotateCwIcon, XIcon} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';

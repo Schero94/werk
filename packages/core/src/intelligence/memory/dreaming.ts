@@ -8,7 +8,7 @@ import {
   type MemoryProposalInput,
   type MemoryScope,
   type MemoryStore,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {generateText} from 'ai';
 
 import {ROLE} from '../../shared/constants.ts';
@@ -397,6 +397,7 @@ export function parseDream(
       /^(MERGE|STALE|REWRITE|RETOPIC|CORE|CONFIRM|FIX|WRONG|LINK|MOVE|ADD)\s+(.+)$/.exec(
         line,
       );
+
     if (!m) continue;
     const parts = m[2]!.split('|').map(s => s.trim());
 
@@ -497,6 +498,7 @@ export function parseDream(
               .filter(id => byId.has(id)),
           ),
         ];
+
         if (ids.length < 2) break;
 
         for (const id of ids) {
@@ -504,6 +506,7 @@ export function parseDream(
           const links = [
             ...new Set([...(e.links ?? []), ...ids.filter(o => o !== id)]),
           ].slice(0, 20);
+
           if (links.length === (e.links?.length ?? 0) || used.has(id)) continue;
           used.add(id);
           out.push({
@@ -541,6 +544,7 @@ export function parseDream(
           links: _l,
           ...fields
         } = e;
+
         out.push({
           scope: {kind: 'system', name},
           source: e.source,
@@ -566,6 +570,7 @@ export function parseDream(
           .split(',')
           .map(s => s.trim())
           .filter(t => recent.has(t));
+
         if (!topic || !text || !threads.length || added >= 2) break;
         added++;
         out.push({

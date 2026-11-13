@@ -2,7 +2,7 @@ import {
   type McpCatalogEntry,
   McpServerConfig,
   McpServerName,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {CircleAlertIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 

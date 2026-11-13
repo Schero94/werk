@@ -1,4 +1,4 @@
-import type {Usage} from '@rokura/protocol';
+import type {Usage} from '@n8n-loop/protocol';
 
 import type {Gate, ToolResult} from '../capabilities/tools/define-tool.ts';
 

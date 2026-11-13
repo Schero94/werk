@@ -1,8 +1,8 @@
 import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
-} from '@rokura/protocol/host-api/artifacts';
-import type {ToolTab} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/artifacts';
+import type {ToolTab} from '@n8n-loop/protocol/host-api/types';
 import {
   BotIcon,
   CheckIcon,

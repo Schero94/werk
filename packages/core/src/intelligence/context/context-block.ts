@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import type {ApprovalPolicy} from '@rokura/protocol';
+import type {ApprovalPolicy} from '@n8n-loop/protocol';
 import type {ModelMessage} from 'ai';
 
 import type {WorkspaceView} from '../../execution/sandbox.ts';

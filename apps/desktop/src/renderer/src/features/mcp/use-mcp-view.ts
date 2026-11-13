@@ -1,4 +1,4 @@
-import type {McpRequest, McpView} from '@rokura/protocol';
+import type {McpRequest, McpView} from '@n8n-loop/protocol';
 import {useCallback, useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';

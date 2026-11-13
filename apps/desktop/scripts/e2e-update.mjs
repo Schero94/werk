@@ -96,9 +96,11 @@ async function evaluate(expression) {
   const pages = await (
     await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)
   ).json();
+
   const ws = new WebSocket(
     pages.find(p => p.type === 'page').webSocketDebuggerUrl,
   );
+
   await new Promise(r => (ws.onopen = r));
   ws.send(
     JSON.stringify({
@@ -107,9 +109,11 @@ async function evaluate(expression) {
       params: {expression, awaitPromise: true, returnByValue: true},
     }),
   );
+
   const reply = await new Promise(
     r => (ws.onmessage = m => r(JSON.parse(m.data))),
   );
+
   ws.close();
 
   return reply.result?.result?.value;
@@ -120,7 +124,7 @@ let state;
 
 for (let i = 0; i < 60 && state?.status !== 'ready'; i++) {
   await sleep(2000);
-  state = await evaluate('window.rokura.updateState()').catch(() => undefined);
+  state = await evaluate('window.n8nLoop.updateState()').catch(() => undefined);
   if (state?.status === 'error') fail(`Updater error: ${state.error}`);
 }
 
@@ -137,7 +141,7 @@ if (!toast?.[0]?.text.includes(`${NEW} is ready`) || !toast[0].close)
 console.log(`  notification: ${toast[0].text.replace(/\n/g, ' | ')}`);
 
 step('Clicking Restart');
-await evaluate('window.rokura.updateInstall()').catch(() => undefined);
+await evaluate('window.n8nLoop.updateInstall()').catch(() => undefined);
 await new Promise(r => (child.exitCode !== null ? r() : child.once('exit', r)));
 for (let i = 0; i < 30 && version() !== NEW; i++) await sleep(1000);
 server.close();

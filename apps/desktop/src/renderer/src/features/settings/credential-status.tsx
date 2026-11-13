@@ -1,4 +1,4 @@
-import type {CredentialSummary} from '@rokura/protocol/host-api/types';
+import type {CredentialSummary} from '@n8n-loop/protocol/host-api/types';
 
 import {StatusDot, type StatusTone as Tone} from '@/components/status-dot';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';

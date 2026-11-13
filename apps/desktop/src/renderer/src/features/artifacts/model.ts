@@ -2,11 +2,11 @@ import {
   ARTIFACT_TOOLS,
   type ArtifactKind,
   artifactKind,
-} from '@rokura/protocol/host-api/artifacts';
+} from '@n8n-loop/protocol/host-api/artifacts';
 import {
   type PreviewPage,
   previewPages,
-} from '@rokura/protocol/host-api/preview';
+} from '@n8n-loop/protocol/host-api/preview';
 
 import type {Item} from '@/features/transcript/transcript-reducer';
 

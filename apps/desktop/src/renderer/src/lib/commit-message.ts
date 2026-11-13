@@ -1,4 +1,4 @@
-import type {MessageIntent} from '@rokura/protocol';
+import type {MessageIntent} from '@n8n-loop/protocol';
 
 /**
  * The message asking the agent to commit a thread's changes, which the app has staged already, and push them too when

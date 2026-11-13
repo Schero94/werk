@@ -5,7 +5,7 @@ import {
   type McpCatalogEntry,
   McpServerConfig,
   mcpSecretRefs,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 
 import {
   CURATED,

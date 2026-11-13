@@ -1,4 +1,4 @@
-import type {McpCatalogSecret} from '@rokura/protocol';
+import type {McpCatalogSecret} from '@n8n-loop/protocol';
 
 import {KeyIcon} from '@/components/icons';
 import {Input} from '@/components/ui/input';

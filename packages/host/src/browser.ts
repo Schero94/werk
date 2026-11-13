@@ -9,7 +9,7 @@ import {
   type Tool,
   toolFromDef,
   type ToolNamespace,
-} from '@rokura/core';
+} from '@n8n-loop/core';
 import {z} from 'zod';
 
 import type {BrowserControl, BrowserPage} from './env';
@@ -177,7 +177,7 @@ export function browserTools({
       {
         slot: 'app',
         title: 'Browser',
-        body: `Rokura has a built-in browser the user sees in a tab of this thread, with persistent sign-ins. Drive it with the tools in the tool catalog's ${NAMESPACE} namespace: browser_open a page, browser_read it to get its text and numbered refs, then browser_click or browser_type by ref, reading again after each change. Use it to check a web app you're working on, or a page that needs the user's sign-in; prefer an API, MCP server or plain fetch when one gives the same answer.`,
+        body: `n8n Loop has a built-in browser the user sees in a tab of this thread, with persistent sign-ins. Drive it with the tools in the tool catalog's ${NAMESPACE} namespace: browser_open a page, browser_read it to get its text and numbered refs, then browser_click or browser_type by ref, reading again after each change. Use it to check a web app you're working on, or a page that needs the user's sign-in; prefer an API, MCP server or plain fetch when one gives the same answer.`,
       },
     ],
   };

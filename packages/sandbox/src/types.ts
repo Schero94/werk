@@ -1,4 +1,4 @@
-// The contract this package implements lives in @rokura/protocol, so core depends on it rather than on this package.
+// The contract this package implements lives in @n8n-loop/protocol, so core depends on it rather than on this package.
 export type {
   DirEntry,
   ExecOptions,
@@ -10,7 +10,7 @@ export type {
   RunOptions,
   RunResult,
   Sandbox,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 
 export type IsolationMode = 'auto' | 'seatbelt' | 'none';
 

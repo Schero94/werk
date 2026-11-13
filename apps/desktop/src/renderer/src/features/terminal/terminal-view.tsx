@@ -1,4 +1,4 @@
-import type {TerminalSnapshot} from '@rokura/protocol/host-api/types';
+import type {TerminalSnapshot} from '@n8n-loop/protocol/host-api/types';
 import {FitAddon} from '@xterm/addon-fit';
 
 import '@xterm/xterm/css/xterm.css';

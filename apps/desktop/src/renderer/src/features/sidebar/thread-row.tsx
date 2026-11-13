@@ -1,4 +1,4 @@
-import type {ThreadSummary} from '@rokura/protocol/host-api/types';
+import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
 import {memo, useRef, useState} from 'react';
 

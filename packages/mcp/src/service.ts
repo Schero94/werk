@@ -1,7 +1,7 @@
 import os from 'node:os';
 
 import {auth} from '@modelcontextprotocol/sdk/client/auth.js';
-import type {ToolNamespace, ToolProvider} from '@rokura/core';
+import type {ToolNamespace, ToolProvider} from '@n8n-loop/core';
 import type {
   McpCatalog,
   McpCatalogEntry,
@@ -10,8 +10,8 @@ import type {
   McpServerConfig,
   McpServerStatus,
   McpView,
-} from '@rokura/protocol';
-import {mcpToolName} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
+import {mcpToolName} from '@n8n-loop/protocol';
 
 import {
   CURATED,
@@ -297,7 +297,7 @@ export class McpService {
       displayName: tool => mcpToolName(conn.server, tool),
     }));
 
-    const where = "Rokura's settings";
+    const where = "n8n Loop's settings";
     const lines = this.view().servers.flatMap(s => {
       switch (s.state) {
         case 'connected':
@@ -339,7 +339,7 @@ export class McpService {
   }
 
   /**
-   * Signs in to a server with OAuth: registers Rokura with it if needed, opens the sign-in page, waits
+   * Signs in to a server with OAuth: registers n8n Loop with it if needed, opens the sign-in page, waits
    * for the browser to come back to a local callback, saves the tokens and reconnects.
    */
   async signIn(name: string): Promise<void> {
@@ -476,7 +476,7 @@ export class McpService {
           server,
           key,
           blocked: {
-            error: `The saved ${unreadable.map(m => `\${${m}}`).join(', ')} couldn't be decrypted on this computer, perhaps because another build of Rokura saved it. Save it again.`,
+            error: `The saved ${unreadable.map(m => `\${${m}}`).join(', ')} couldn't be decrypted on this computer, perhaps because another build of n8n Loop saved it. Save it again.`,
             missingSecrets: unreadable,
           },
         };

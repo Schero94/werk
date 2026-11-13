@@ -3,7 +3,7 @@ import {accessSync, chmodSync, constants, existsSync, statSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 
-import type {TerminalSnapshot} from '@rokura/protocol/host-api/types';
+import type {TerminalSnapshot} from '@n8n-loop/protocol/host-api/types';
 import {type IPty, spawn} from 'node-pty';
 
 /** What a shell printed is kept up to this many characters, so a tab shown again later has recent output. */
@@ -202,6 +202,6 @@ function shellEnv(): Record<string, string> {
     ...env,
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
-    TERM_PROGRAM: 'Rokura',
+    TERM_PROGRAM: 'n8n Loop',
   };
 }

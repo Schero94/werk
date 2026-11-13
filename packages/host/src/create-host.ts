@@ -1,6 +1,6 @@
 import {join} from 'node:path';
 
-import {loadCatalog} from '@rokura/core';
+import {loadCatalog} from '@n8n-loop/core';
 
 import {AppContext} from './app-context';
 import {Dispatcher, type Handlers} from './dispatcher';

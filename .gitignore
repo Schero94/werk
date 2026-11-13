@@ -5,6 +5,7 @@ out/
 .stable/
 .turbo/
 .rokura/
+.n8n-loop/
 .env
 .env.local
 .env.cloud-test

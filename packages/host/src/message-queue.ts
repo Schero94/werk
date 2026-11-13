@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 
-import type {CoreEvent, TurnStatus} from '@rokura/protocol';
-import type {QueuedMessage} from '@rokura/protocol/host-api/types';
+import type {CoreEvent, TurnStatus} from '@n8n-loop/protocol';
+import type {QueuedMessage} from '@n8n-loop/protocol/host-api/types';
 
 /** A message as it goes out, with its attachments already saved with the thread. */
 export type OutgoingMessage = Pick<

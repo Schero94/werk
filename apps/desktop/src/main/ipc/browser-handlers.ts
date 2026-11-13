@@ -1,4 +1,4 @@
-import type {Handlers} from '@rokura/host';
+import type {Handlers} from '@n8n-loop/host';
 
 import type {AppBrowser} from '../browser';
 

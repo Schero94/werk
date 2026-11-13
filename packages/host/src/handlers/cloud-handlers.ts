@@ -5,7 +5,7 @@ import {join, posix, relative} from 'node:path';
 import type {
   SecretFileChoice,
   WorktreeRepo,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {

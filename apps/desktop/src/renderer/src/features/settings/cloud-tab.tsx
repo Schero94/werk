@@ -1,4 +1,4 @@
-import type {AppSettings} from '@rokura/protocol/host-api/types';
+import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
 import {useState} from 'react';
 
 import {

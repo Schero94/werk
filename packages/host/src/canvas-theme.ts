@@ -161,6 +161,7 @@ const SKIP = new Set([
   'dist',
   'out',
   'build',
+  '.n8n-loop',
   '.rokura',
   '.turbo',
   '.next',

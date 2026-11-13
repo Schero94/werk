@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {CoreEvent, MemoryEntry, MemoryScope} from '@rokura/protocol';
+import type {CoreEvent, MemoryEntry, MemoryScope} from '@n8n-loop/protocol';
 
 import {judge} from '../src/memory-watch/index.ts';
 import {plan} from '../src/memory-watch/policy.ts';
@@ -149,6 +149,7 @@ test('cleanup moves an entry about a system into its shared memory', () => {
     ),
     undefined,
   );
+
   assert.equal(
     judge(
       shared,
@@ -158,6 +159,7 @@ test('cleanup moves an entry about a system into its shared memory', () => {
     ),
     undefined,
   );
+
   assert.equal(
     judge(
       shared,
@@ -167,6 +169,7 @@ test('cleanup moves an entry about a system into its shared memory', () => {
     )?.changes[0]!.change.kind,
     'remove',
   );
+
   // Already there: left alone.
   assert.equal(
     judge(

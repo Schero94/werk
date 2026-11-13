@@ -31,7 +31,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @rokura/desktop run ${{ matrix.script }}
+      - run: pnpm --filter @n8n-loop/desktop run ${{ matrix.script }}
         env:
           # macOS signing + notarization. Without these secrets the mac build is unsigned.
           CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}

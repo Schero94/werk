@@ -1,13 +1,13 @@
 import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import {type ExtraTools, fail, ok, toolFromDef} from '@rokura/core';
-import {SHOW_CANVAS} from '@rokura/protocol/host-api/canvas';
+import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
+import {SHOW_CANVAS} from '@n8n-loop/protocol/host-api/canvas';
 import {
   DESKTOP_WIDTH,
   previewKey,
   previewUrl,
-} from '@rokura/protocol/host-api/preview';
+} from '@n8n-loop/protocol/host-api/preview';
 import {z} from 'zod';
 
 import {

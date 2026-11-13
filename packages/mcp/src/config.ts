@@ -1,17 +1,51 @@
 import {createHash} from 'node:crypto';
-import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import {McpConfigFile, McpServerConfig, McpServerName} from '@rokura/protocol';
+import {
+  McpConfigFile,
+  McpServerConfig,
+  McpServerName,
+} from '@n8n-loop/protocol';
 
-/** Where Rokura keeps user-wide files. `ROKURA_HOME` moves it, e.g. for tests. */
-export function rokuraHome(): string {
-  return process.env.ROKURA_HOME || path.join(os.homedir(), '.rokura');
+let migrated = false;
+
+/**
+ * Where n8n Loop keeps user-wide files, `~/.n8n-loop`. `N8N_LOOP_HOME` (or the older `ROKURA_HOME`) moves it, e.g.
+ * for tests. The folder from when the app was called Rokura, `~/.rokura`, moves there once.
+ */
+export function loopHome(): string {
+  const set = process.env.N8N_LOOP_HOME || process.env.ROKURA_HOME;
+  if (set) return set;
+  const dir = path.join(os.homedir(), '.n8n-loop');
+
+  if (!migrated) {
+    migrated = true;
+    const legacy = path.join(os.homedir(), '.rokura');
+
+    if (!existsSync(dir) && existsSync(legacy)) {
+      try {
+        renameSync(legacy, dir);
+      } catch {
+        return legacy;
+      }
+    }
+  }
+
+  return !existsSync(dir) && existsSync(path.join(os.homedir(), '.rokura'))
+    ? path.join(os.homedir(), '.rokura')
+    : dir;
 }
 
 export function globalMcpFile(): string {
-  return path.join(rokuraHome(), 'mcp.json');
+  return path.join(loopHome(), 'mcp.json');
 }
 
 export interface McpFile {

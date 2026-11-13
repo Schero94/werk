@@ -1,5 +1,5 @@
 export {McpRegistry, type McpRegistryOptions} from './catalog.ts';
-export {globalMcpFile, rokuraHome} from './config.ts';
+export {globalMcpFile, loopHome} from './config.ts';
 export {type McpAppToolOptions, mcpAppTool} from './mcp-app-tool.ts';
 export type {AuthStore} from './oauth.ts';
 export {

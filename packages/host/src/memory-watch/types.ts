@@ -1,4 +1,4 @@
-import type {MemoryLabel, MemoryModel} from '@rokura/core';
+import type {MemoryLabel, MemoryModel} from '@n8n-loop/core';
 import type {
   CoreEvent,
   MemoryArtifact,
@@ -8,7 +8,7 @@ import type {
   MemoryScope,
   MemoryStore,
   PermissionRule,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 
 import type {ProjectMemoryScopes} from '../long-term-memory';
 
@@ -137,8 +137,8 @@ export interface Detector<S = unknown> {
   reviewed?(state: S): void;
 }
 
-export type ReviewFn = typeof import('@rokura/core').reviewThread;
-export type ClassifyFn = typeof import('@rokura/core').classifyCandidates;
+export type ReviewFn = typeof import('@n8n-loop/core').reviewThread;
+export type ClassifyFn = typeof import('@n8n-loop/core').classifyCandidates;
 
 export interface MemoryWatchDeps {
   dataDir: string;

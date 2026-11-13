@@ -1,4 +1,4 @@
-import type {CloudProvider, SandboxFactory} from '@rokura/sandbox';
+import type {CloudProvider, SandboxFactory} from '@n8n-loop/sandbox';
 
 import type {PageInspector} from './canvas-check';
 

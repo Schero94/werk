@@ -1,4 +1,4 @@
-import type {CoreEvent} from '@rokura/protocol';
+import type {CoreEvent} from '@n8n-loop/protocol';
 import {useSyncExternalStore} from 'react';
 
 import {

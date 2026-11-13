@@ -5,13 +5,13 @@ import {
   type MemoryProposal,
   type MemoryRevision,
   type MemoryScope,
-} from '@rokura/protocol';
-import type {SettingsUpdate} from '@rokura/protocol/host-api/inputs';
+} from '@n8n-loop/protocol';
+import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   AppSettings,
   Project,
   ThreadSummary,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,

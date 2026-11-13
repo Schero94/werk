@@ -134,7 +134,7 @@ export const invokes = {
   getWorkspace: returns<Workspace>()(none),
   pickFolders: returns<string[]>()(none),
   createProject: returns()(z.tuple([ProjectInput])),
-  /** Opens the Personal project on ~/Rokura/Personal, creating the folder and the project when they don't exist. */
+  /** Opens the Personal project on ~/n8n Loop/Personal, creating the folder and the project when they don't exist. */
   createPersonalProject: returns()(none),
   updateProject: returns()(z.tuple([Id, ProjectInput])),
   deleteProject: returns()(z.tuple([Id])),
@@ -557,8 +557,8 @@ export type InvokeArgs<K extends InvokeName> = z.output<Invokes[K]['args']>;
 export type InvokeResult<K extends InvokeName> =
   Invokes[K] extends InvokeDef<z.ZodTuple, infer R> ? R : never;
 
-/** The API the preload script exposes to the renderer as `window.rokura`. */
-export type RokuraApi = {
+/** The API the preload script exposes to the renderer as `window.n8nLoop`. */
+export type N8nLoopApi = {
   platform: string;
   /** What this host can do; a client hides features the host can't serve. */
   capabilities: HostCapabilities;
@@ -574,14 +574,14 @@ export type RokuraApi = {
   ) => () => void;
 };
 
-/** The members of `RokuraApi` that need the user's own machine: native dialogs, terminals, dropped-file paths, dev tools. */
+/** The members of `N8nLoopApi` that need the user's own machine: native dialogs, terminals, dropped-file paths, dev tools. */
 export type LocalApiKey =
   | LocalInvokeName
   | `on${Capitalize<LocalPushName>}`
   | 'pathForFile';
 
 /** What any host serves, local or remote. */
-export type PortableApi = Omit<RokuraApi, LocalApiKey>;
+export type PortableApi = Omit<N8nLoopApi, LocalApiKey>;
 
 /** What only a host on the user's machine serves. */
-export type LocalApi = Pick<RokuraApi, LocalApiKey>;
+export type LocalApi = Pick<N8nLoopApi, LocalApiKey>;

@@ -1,5 +1,5 @@
-import type {Handlers} from '@rokura/host';
-import type {UpdateState} from '@rokura/protocol/host-api/ipc';
+import type {Handlers} from '@n8n-loop/host';
+import type {UpdateState} from '@n8n-loop/protocol/host-api/ipc';
 import {app, BrowserWindow} from 'electron';
 import {autoUpdater} from 'electron-updater';
 

@@ -1,4 +1,4 @@
-import type {ApprovalPolicy} from '@rokura/protocol';
+import type {ApprovalPolicy} from '@n8n-loop/protocol';
 
 export type Decision = 'allow' | 'ask' | 'deny';
 

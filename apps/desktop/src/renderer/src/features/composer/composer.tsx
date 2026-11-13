@@ -1,4 +1,4 @@
-import type {SkillInfo} from '@rokura/protocol';
+import type {SkillInfo} from '@n8n-loop/protocol';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {AttachmentChip} from '@/components/attachment-chip';
