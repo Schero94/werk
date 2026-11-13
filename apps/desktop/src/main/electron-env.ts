@@ -10,7 +10,14 @@ import {
   plainCipher,
 } from '@n8n-loop/host';
 import {localSandboxes} from '@n8n-loop/sandbox';
-import {app, dialog, type NativeImage, nativeImage, shell} from 'electron';
+import {
+  app,
+  dialog,
+  type NativeImage,
+  nativeImage,
+  Notification,
+  shell,
+} from 'electron';
 
 import {inspectPage} from './page-inspector';
 import type {MainWindow} from './window';
@@ -88,6 +95,22 @@ function desktopShell(
       return result.canceled ? null : (result.filePaths[0] ?? null);
     },
     isFocused: () => window.browserWindow?.isFocused() ?? false,
+    notify({title, body, onClick}) {
+      if (!Notification.isSupported()) return;
+      const note = new Notification({title, body});
+
+      note.on('click', () => {
+        // On macOS the window may have been closed while the app kept running.
+        if (!window.browserWindow) window.open();
+        const win = window.browserWindow;
+        if (win?.isMinimized()) win.restore();
+        win?.show();
+        win?.focus();
+        onClick?.();
+      });
+
+      note.show();
+    },
     inspectPage,
     async openInBrowser(path) {
       const browser = await app

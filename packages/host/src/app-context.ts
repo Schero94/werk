@@ -18,12 +18,14 @@ import {
   mcpAppTool,
 } from '@n8n-loop/mcp';
 import {memoryScopeKey, type MemoryStore} from '@n8n-loop/protocol';
+import type {Automation} from '@n8n-loop/protocol/host-api/automations';
 import type {
   ModelPricing,
   SessionInfo,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
 
+import {AutomationScheduler} from './automations';
 import {browserTools} from './browser';
 import {canvasTools} from './canvas';
 import {ThemeChoices} from './canvas-theme';
@@ -96,6 +98,8 @@ export class AppContext {
   readonly memoryWatch: MemoryWatch;
   /** Cloud threads' sandboxes, one box each. */
   readonly cloud: CloudThreads;
+  /** Saved prompts that run on a schedule, each run in a thread of its own. */
+  readonly automations: AutomationScheduler;
   /** The canvas style the user named for each project. */
   readonly themeChoices: ThemeChoices;
   /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */
@@ -238,7 +242,8 @@ export class AppContext {
 
         const [skills, mcp, memory] = await Promise.all([
           skillsForSession(project.dirs),
-          this.mcp.forSession(),
+          // An automation's run gets only the servers it was given.
+          this.mcp.forSession(store.thread(threadId)?.mcpServers),
           memoryOn(store, projectId)
             ? memoryTools({
                 store: this.memory,
@@ -301,8 +306,10 @@ export class AppContext {
         push('event', event);
         this.queue.onEvent(event);
       },
-      onThreadEvent: (threadId, event) =>
-        this.memoryWatch.onEvent(threadId, event),
+      onThreadEvent: (threadId, event) => {
+        this.memoryWatch.onEvent(threadId, event);
+        this.automations.onThreadEvent(threadId, event);
+      },
       onTurnFinished: threadId => {
         void this.snapshots.request(threadId);
         // The setup thread's first turn getting to the end means the machine is ready for every later cloud thread.
@@ -361,6 +368,83 @@ export class AppContext {
       cancel: threadId => this.threads.session(threadId).cancel(),
       onChanged: (threadId, queued) => push('queueChanged', {threadId, queued}),
     });
+
+    this.automations = new AutomationScheduler({
+      dataDir: env.dataDir,
+      projectExists: projectId => !!store.project(projectId),
+      startRun: automation => this.startAutomationRun(automation),
+      busy: threadId => this.threads.status(threadId) !== 'idle',
+      threadExists: threadId => !!store.thread(threadId),
+      events: threadId => this.threads.peekEvents(threadId),
+      automationOf: threadId => store.thread(threadId)?.automationId,
+      markUnread: threadId => {
+        if (this.isWatching(threadId)) return;
+        store.updateThread(threadId, {unread: true});
+        this.broadcastWorkspace();
+      },
+      notify: ({title, body, threadId}) => {
+        if (!env.desktop?.notify || env.desktop.isFocused()) return;
+        env.desktop.notify({
+          title,
+          body,
+          ...(threadId && {
+            onClick: () => {
+              const meta = store.thread(threadId);
+              if (meta) this.activate(meta.projectId, threadId);
+            },
+          }),
+        });
+      },
+      changed: () => push('automationsChanged', null),
+    });
+
+    this.automations.start();
+  }
+
+  /**
+   * Makes an automation's run: a thread in its project that keeps the automation's model, policy and MCP servers, and
+   * starts its turn without opening it. Throws, before making the thread, when the project can't run (no model or key).
+   */
+  private startAutomationRun(automation: Automation): string {
+    const {store, settings} = this;
+    const model = automation.modelId
+      ? settings.model(automation.modelId)
+      : settings.modelFor(null);
+
+    if (!model)
+      throw new Error(
+        automation.modelId
+          ? 'Its model was removed from Settings.'
+          : 'There is no model to run it on. Add one in Settings.',
+      );
+    // Throws, saying why, when the project has no folder or the model has no key.
+    this.runtime(automation.projectId, null);
+
+    const placement = this.env.cloudOnly ? 'cloud' : 'local';
+    const thread = store.createThread(
+      automation.projectId,
+      automation.name,
+      model.id,
+      undefined,
+      placement,
+      {
+        automationId: automation.id,
+        policy: automation.policy,
+        ...(automation.mcpServers && {mcpServers: automation.mcpServers}),
+      },
+    );
+
+    try {
+      this.startTurn(thread.id, {text: automation.prompt, attachments: []});
+    } catch (err) {
+      this.threads.discard(thread.id);
+      store.deleteThread(thread.id);
+      throw err;
+    }
+
+    this.broadcastWorkspace();
+
+    return thread.id;
   }
 
   /** The repositories a thread works in, wherever it runs. */

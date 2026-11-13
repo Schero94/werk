@@ -215,6 +215,8 @@ export interface ThreadSummary {
   interrupted: boolean;
   /** Where it came from, when it was imported from someone's `.loopthread` file (or forked from such a thread). */
   imported?: ImportedFrom;
+  /** The automation that started it, when it's an automation's run. */
+  automationId?: string;
 }
 
 export interface Workspace {

@@ -285,10 +285,11 @@ export class McpService {
   /**
    * Each connected server as a namespace of the tool catalog, loaded only when the model looks its tools up, plus a
    * context section naming every server and its state, so the agent can say why one isn't working instead of
-   * searching the workspace for config files.
+   * searching the workspace for config files. With `only`, just those servers (by name), as an automation picks them.
    */
-  async forSession(): Promise<ToolProvider> {
-    const conns = await this.connections();
+  async forSession(only?: readonly string[]): Promise<ToolProvider> {
+    const picked = (name: string) => !only || only.includes(name);
+    const conns = (await this.connections()).filter(c => picked(c.server));
     const deferred: ToolNamespace[] = conns.map(conn => ({
       name: conn.server,
       summary: mcpSummary(conn),
@@ -299,6 +300,8 @@ export class McpService {
 
     const where = "n8n Loop's settings";
     const lines = this.view().servers.flatMap(s => {
+      if (!picked(s.name)) return [];
+
       switch (s.state) {
         case 'connected':
           return [`- ${s.name}: connected; its tools are in the tool catalog`];

@@ -63,6 +63,9 @@ type ThreadHandlers = Pick<
   | 'sendMessage'
   | 'queueMessage'
   | 'queuedMessage'
+  | 'sendToThread'
+  | 'messageThread'
+  | 'markThreadsRead'
   | 'attachmentPreview'
   | 'attachmentImage'
   | 'openAttachment'
@@ -266,6 +269,32 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       if (action === 'send') ctx.queue.sendNow(threadId, id);
       else if (action === 'steer') ctx.queue.steer(threadId, id);
       else ctx.queue.remove(threadId, id);
+    },
+
+    sendToThread(threadId, msg) {
+      if (msg.type === 'session.message')
+        throw new Error('Messages are sent with messageThread.');
+      if (!store.thread(threadId)) throw new Error('Thread not found.');
+      run(ctx.threads.session(threadId).handle(msg));
+    },
+
+    messageThread(threadId, {text, attachments, intent}) {
+      if (!store.thread(threadId)) throw new Error('Thread not found.');
+      if (ctx.threads.running(threadId))
+        throw new Error('The agent is still working.');
+      ctx.startTurn(threadId, {
+        text,
+        attachments: saveAttachments(threadId, attachments),
+        ...(intent ? {intent} : {}),
+      });
+
+      return true;
+    },
+
+    markThreadsRead(ids, read) {
+      for (const id of ids)
+        if (store.thread(id)) store.updateThread(id, {unread: !read});
+      ctx.broadcastWorkspace();
     },
 
     getThreadContext(threadId) {

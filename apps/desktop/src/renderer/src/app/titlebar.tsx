@@ -1,5 +1,5 @@
 import type {Project} from '@n8n-loop/protocol/host-api/types';
-import {ChartColumnIcon} from 'lucide-react';
+import {CalendarClockIcon, ChartColumnIcon, InboxIcon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
 import {CostTag} from '@/components/cost-tag';
@@ -26,10 +26,17 @@ export function Titlebar({
   tabs,
   showingUsage = false,
   memory,
+  hub,
   cost,
   onShowCost,
   onNewThread,
 }: {
+  /** The Inbox or an Automations page is open: its section, the page under it, and the way back to the section. */
+  hub?: {
+    section: 'inbox' | 'automations';
+    page?: string;
+    onSection: () => void;
+  } | null;
   /** The settings tab being shown, or null outside settings. */
   settingsTab: SettingsTabId | null;
   /** A page under the settings tab, such as a provider; the tab's crumb then leads back to it. */
@@ -63,6 +70,36 @@ export function Titlebar({
           </span>
           <BreadcrumbSeparator />
           <BreadcrumbCurrent>{memory}</BreadcrumbCurrent>
+        </Breadcrumb>
+      ) : hub ? (
+        <Breadcrumb>
+          {hub.page ? (
+            <>
+              <button
+                type="button"
+                className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
+                onClick={hub.onSection}
+              >
+                <CalendarClockIcon size={14} />
+                <BreadcrumbText className="text-inherit">
+                  Automations
+                </BreadcrumbText>
+              </button>
+              <BreadcrumbSeparator />
+              <BreadcrumbCurrent>{hub.page}</BreadcrumbCurrent>
+            </>
+          ) : (
+            <span className={BREADCRUMB_ITEM}>
+              {hub.section === 'inbox' ? (
+                <InboxIcon size={14} />
+              ) : (
+                <CalendarClockIcon size={14} />
+              )}
+              <BreadcrumbText className="text-ink">
+                {hub.section === 'inbox' ? 'Inbox' : 'Automations'}
+              </BreadcrumbText>
+            </span>
+          )}
         </Breadcrumb>
       ) : showingUsage ? (
         <Breadcrumb>

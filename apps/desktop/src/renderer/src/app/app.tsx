@@ -33,6 +33,16 @@ import {
   versionAt,
 } from '@/features/artifacts';
 import {
+  HubNav,
+  HubPages,
+  type HubView,
+  inboxCounts,
+  inboxItems,
+  isHubView,
+  StartedBy,
+  useAutomations,
+} from '@/features/automations';
+import {
   AgentPanel,
   agentAsk,
   browsingNow,
@@ -197,6 +207,13 @@ export function App() {
     isBoolean,
   );
 
+  // The Inbox or an Automations page, shown over the thread like usage.
+  const [hub, setHub] = useStoredState<HubView | null>(
+    'rokura.hub',
+    null,
+    isHubView,
+  );
+
   const [settingsTab, setSettingsTab] = useStoredState<SettingsTabId>(
     'rokura.settingsTab',
     'models',
@@ -325,6 +342,7 @@ export function App() {
       if (!navigated) return;
       setShowSettings(false);
       setShowUsage(false);
+      setHub(null);
       setShowContext(false);
       setContextOpen(false);
       setShowChanges(false);
@@ -343,6 +361,7 @@ export function App() {
   const mcpIcons = useMcpIcons();
   const {view: skillsView} = useSkills(session?.projectId ?? null);
   const usage = useUsage(workspace);
+  const automations = useAutomations();
   const memory = useMemory();
   const contextThread =
     showContext && !showSettings && !showUsage && editor === undefined
@@ -588,6 +607,7 @@ export function App() {
       settingsProvider,
       memoryView,
       usage: showUsage,
+      hub,
       editor,
       changes: showChanges,
       context: showContext,
@@ -611,6 +631,7 @@ export function App() {
       setSettingsProvider(l.settingsProvider);
       setMemoryView(l.memoryView as MemoryView);
       setShowUsage(l.usage);
+      setHub(l.hub);
       setEditor(l.editor);
       setActiveTabId(l.tab && tabOpen(l.tab) ? l.tab : null);
     },
@@ -719,12 +740,22 @@ export function App() {
   const showingUsage =
     showUsage && !showSettings && editingProject === undefined;
 
+  // The Inbox and Automations pages cover the thread the same way.
+  const showingHub =
+    hub !== null &&
+    !showSettings &&
+    !showingUsage &&
+    editingProject === undefined;
+
+  const hubPage = showingHub ? hub : null;
+
   // The conflicts page belongs to one checkout, and shows (over the other pages) while that checkout is in view.
   const showingConflicts =
     conflictsFor !== null &&
     conflictsFor === (project ? placeKey(project.id, placeWorktreeId) : null) &&
     !showSettings &&
     !showingUsage &&
+    !showingHub &&
     editingProject === undefined;
 
   const showingNewArtifact =
@@ -733,6 +764,7 @@ export function App() {
     Boolean(project) &&
     !showSettings &&
     !showingUsage &&
+    !showingHub &&
     editingProject === undefined;
 
   const showingContextPage =
@@ -742,6 +774,7 @@ export function App() {
     Boolean(session.threadId) &&
     !showSettings &&
     !showingUsage &&
+    !showingHub &&
     editingProject === undefined;
 
   const showingChanges =
@@ -752,6 +785,7 @@ export function App() {
     Boolean(session.threadId) &&
     !showSettings &&
     !showingUsage &&
+    !showingHub &&
     editingProject === undefined;
 
   // Tabs sit over the thread; settings, usage and project editing cover them like everything else.
@@ -759,6 +793,7 @@ export function App() {
     Boolean(project) &&
     !showSettings &&
     !showingUsage &&
+    !showingHub &&
     editingProject === undefined;
 
   const activeTool = toolTabs.find(t => t.id === activeTabId);
@@ -786,12 +821,28 @@ export function App() {
     editingProject !== undefined ||
     showSettings ||
     showingUsage ||
+    showingHub ||
     showingConflicts ||
     showingNewArtifact ||
     showingContextPage ||
     showingChanges;
 
   const canAttach = ready && !showingProjectPage && !showingTab;
+
+  const inbox = inboxCounts(inboxItems(automations, workspace));
+
+  const openHub = (next: HubView) => {
+    setShowSettings(false);
+    setShowUsage(false);
+    setEditor(undefined);
+    setHub(next);
+  };
+
+  // From the Inbox or an automation to one of its runs.
+  const openRunThread = (id: string) => {
+    setHub(null);
+    void host.openThread(id);
+  };
 
   // Settings overlays the current view, so closing it returns to where the user was.
   const openSettings = (tab?: SettingsTabId) => {
@@ -1173,6 +1224,21 @@ export function App() {
               setSettingsTab(tab);
             }}
             memory={showingMemory ? memoryLabel : null}
+            hub={
+              hubPage && {
+                section: hubPage.page === 'inbox' ? 'inbox' : 'automations',
+                page:
+                  hubPage.page === 'automation'
+                    ? automations?.automations.find(a => a.id === hubPage.id)
+                        ?.name
+                    : hubPage.page === 'edit'
+                      ? hubPage.id
+                        ? 'Edit'
+                        : 'New automation'
+                      : undefined,
+                onSection: () => openHub({page: 'automations'}),
+              }
+            }
             projectTab={editingProject ? projectTab : null}
             projectSettings={editingProject ?? undefined}
             project={project}
@@ -1273,6 +1339,7 @@ export function App() {
             cost={
               !showSettings &&
               !showingUsage &&
+              !showingHub &&
               !editingProject &&
               session.pricing &&
               transcript.steps.length > 0
@@ -1295,6 +1362,7 @@ export function App() {
               // Back to the conversation from any page shown over it.
               setShowSettings(false);
               setShowUsage(false);
+              setHub(null);
               setEditor(undefined);
             }}
             onMemory={openMemory}
@@ -1354,7 +1422,28 @@ export function App() {
                   }}
                 />
               }
-              onOpenThread={() => setShowUsage(false)}
+              hubNav={
+                <HubNav
+                  page={
+                    hubPage?.page === 'inbox'
+                      ? 'inbox'
+                      : hubPage
+                        ? 'automations'
+                        : null
+                  }
+                  unread={inbox.unread}
+                  waiting={inbox.waiting}
+                  enabled={
+                    automations?.automations.filter(a => a.enabled).length ?? 0
+                  }
+                  onInbox={() => openHub({page: 'inbox'})}
+                  onAutomations={() => openHub({page: 'automations'})}
+                />
+              }
+              onOpenThread={() => {
+                setShowUsage(false);
+                setHub(null);
+              }}
               onOpenConflicts={openConflicts}
               onOpenTerminal={
                 local ? target => void openArtifactsAt(target) : undefined
@@ -1504,6 +1593,17 @@ export function App() {
                           void host.openThread(id);
                         }}
                       />
+                    ) : hubPage ? (
+                      <McpIconsContext.Provider value={mcpIcons}>
+                        <HubPages
+                          hub={hubPage}
+                          onHub={openHub}
+                          view={automations}
+                          workspace={workspace}
+                          settings={settings}
+                          onOpenThread={openRunThread}
+                        />
+                      </McpIconsContext.Provider>
                     ) : showingConflicts ? (
                       <ConflictsPage
                         conflicts={conflicts}
@@ -1753,7 +1853,14 @@ export function App() {
                           keyFix={keyFix}
                           onAnswer={answer}
                           header={
-                            session.threadId && thread?.imported ? (
+                            session.threadId && thread?.automationId ? (
+                              <StartedBy
+                                threadId={session.threadId}
+                                automationId={thread.automationId}
+                                view={automations}
+                                onOpen={id => openHub({page: 'automation', id})}
+                              />
+                            ) : session.threadId && thread?.imported ? (
                               <ImportedBanner
                                 key={session.threadId}
                                 threadId={session.threadId}

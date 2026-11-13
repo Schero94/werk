@@ -1,4 +1,4 @@
-import type {CoreEvent, TurnRuntime} from '@n8n-loop/protocol';
+import type {ApprovalPolicy, CoreEvent, TurnRuntime} from '@n8n-loop/protocol';
 
 import type {Runtime} from './runtime';
 import type {SettingsStore} from './stores/settings-store';
@@ -7,6 +7,8 @@ import type {SettingsStore} from './stores/settings-store';
 export function turnRuntime(
   settings: SettingsStore,
   runtime: Pick<Runtime, 'modelId' | 'contextWindow' | 'placement'>,
+  /** The thread's own policy, when it has one (an automation's run). */
+  policy?: ApprovalPolicy,
 ): TurnRuntime {
   const model = settings.model(runtime.modelId);
 
@@ -18,7 +20,7 @@ export function turnRuntime(
     },
     effort: model?.effort ?? null,
     ...(runtime.contextWindow ? {contextWindow: runtime.contextWindow} : {}),
-    policy: settings.policy,
+    policy: policy ?? settings.policy,
     network: settings.network,
     placement: runtime.placement,
     subagentModel: settings.subagentModel?.id ?? null,

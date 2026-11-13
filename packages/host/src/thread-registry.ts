@@ -208,7 +208,8 @@ export class ThreadRegistry {
       ),
       modelInputs: inputs,
       ...(contextWindow ? {contextWindow} : {}),
-      policy: this.deps.settings.policy,
+      // An automation's run keeps the policy it was given; other threads follow the app's.
+      policy: meta.policy ?? this.deps.settings.policy,
       permissions: {
         rules: () => rulesForProject(this.deps.settings.rules, meta.projectId),
         // A folder outside the workspace is allowed for this project, not every project.
@@ -226,7 +227,11 @@ export class ThreadRegistry {
       // Read at each turn: the policy and other app-wide settings change without the session being rebuilt.
       runtime: () =>
         changedTurnRuntime(
-          turnRuntime(this.deps.settings, {modelId, contextWindow, placement}),
+          turnRuntime(
+            this.deps.settings,
+            {modelId, contextWindow, placement},
+            meta.policy,
+          ),
           this.live.get(threadId)?.events ?? [],
         ),
       loadTools: () => this.deps.extraTools(meta.projectId, threadId),

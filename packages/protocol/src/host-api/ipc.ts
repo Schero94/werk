@@ -25,6 +25,11 @@ import type {
   FileArtifact,
   ThreadArtifact,
 } from './artifacts.ts';
+import {
+  type Automation,
+  AutomationInput,
+  type AutomationsView,
+} from './automations.ts';
 import type {
   HostCapabilities,
   LocalInvokeName,
@@ -197,6 +202,22 @@ export const invokes = {
   queuedMessage: returns()(
     z.tuple([Id, Id, z.enum(['send', 'steer', 'remove'])]),
   ),
+  /** Approvals and cancels for a thread that isn't the open one, e.g. a run answered from the Inbox. */
+  sendToThread: returns()(z.tuple([Id, ClientMsg])),
+  /** Starts a turn in a thread that isn't the open one, e.g. a reply from the Inbox. Resolves like `sendMessage`. */
+  messageThread: returns<boolean>()(z.tuple([Id, MessageInput])),
+  /** Marks threads read, or (`false`) unread again. */
+  markThreadsRead: returns()(z.tuple([z.array(Id).max(10_000), z.boolean()])),
+  /** Every automation and its recent runs. */
+  listAutomations: returns<AutomationsView>()(none),
+  /** Creates an automation (null id) or replaces one's settings. */
+  saveAutomation: returns<Automation>()(
+    z.tuple([Id.nullable(), AutomationInput]),
+  ),
+  /** Deletes an automation; its past runs stay as threads. */
+  deleteAutomation: returns()(z.tuple([Id])),
+  /** Runs an automation now, whatever its schedule. Resolves to the run's thread, or null when it couldn't start. */
+  runAutomation: returns<string | null>()(z.tuple([Id])),
   /** A small data URL of an attached image in a thread, or null when it can't be shown. */
   attachmentPreview: returns<string | null>()(
     z.tuple([Id, Attachment.shape.id]),
@@ -532,6 +553,8 @@ export interface Pushes {
   mcpChanged: null;
   /** Long-term memory or its pending changes changed; Memory views should fetch again. */
   memoryChanged: null;
+  /** An automation or a run changed; automation views should fetch again. */
+  automationsChanged: null;
   /** A shell printed something; `end` counts its characters so far, to line up with a snapshot. */
   terminalData: {id: string; data: string; end: number};
   /** A shell exited by itself. */

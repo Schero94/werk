@@ -26,6 +26,12 @@ description: Build a static, offline preview of desktop renderer components (rea
    It loads the page the way n8n Loop does (custom scheme, same CSP, sandboxed frame) and prints the stylesheets,
    whether `.flex` elements compute to `display: flex`, the body font, and errors. `flex count 0` or `display=block`
    means the Tailwind utilities are missing.
+   Vite doesn't typecheck. To check the preview against the real components' props, give it a `tsconfig.json` that
+   extends `apps/desktop/tsconfig.web.json` with `baseUrl` at `apps/desktop` and paths for `@/*`, `react`
+   (`./node_modules/@types/react`), `@n8n-loop/protocol` (`../../packages/protocol/src/index.ts`) and `*`
+   (`./node_modules/*`); see `.n8n-loop/previews/3be43510-5aa1-471c-a0af-f8d09c81af6f/automations/tsconfig.json`. Run
+   `npx tsc -p <that tsconfig> | grep previews` from `apps/desktop`. Its `walk.cjs` clicks through views and prints
+   each one's text and any errors.
 6. `show_preview` with `dir` set to `.n8n-loop/previews/<thread>/<name>/out`. A shown card is a snapshot: rebuilding
    afterwards doesn't change it, so show it again.
 

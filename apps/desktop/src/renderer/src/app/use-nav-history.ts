@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 
+import type {HubView} from '@/features/automations';
 import {host} from '@/lib/host';
 
 import type {ProjectEditor} from './use-project-editor';
@@ -20,6 +21,8 @@ export interface NavLocation {
   settingsProvider: string | null;
   memoryView: string;
   usage: boolean;
+  /** The Inbox or an Automations page, or null. */
+  hub: HubView | null;
   editor: ProjectEditor | undefined;
   changes: boolean;
   context: boolean;
@@ -35,7 +38,9 @@ function visible(l: NavLocation): string {
         : {settings: l.settingsTab, provider: l.settingsProvider}
       : l.usage
         ? {usage: true}
-        : {tab: l.tab, changes: l.changes, context: l.context};
+        : l.hub
+          ? {hub: l.hub}
+          : {tab: l.tab, changes: l.changes, context: l.context};
 
   return JSON.stringify({thread: l.thread, ...page});
 }

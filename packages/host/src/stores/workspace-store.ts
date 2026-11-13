@@ -10,7 +10,7 @@ import {
 import {basename, join} from 'node:path';
 
 import type {AgentRecord, AgentStore, SessionOptions} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {ApprovalPolicy, CoreEvent} from '@n8n-loop/protocol';
 import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
 import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
@@ -89,7 +89,19 @@ export interface ThreadMeta {
    * host that made it; absent on threads from before this was recorded, which this host owns.
    */
   owner?: {hostId: string; since: number};
+  /** The automation that started it, when it's an automation's run. */
+  automationId?: string;
+  /** What it may do without asking, in place of the app's policy; set on automations' runs. */
+  policy?: ApprovalPolicy;
+  /** The MCP servers it gets, by name, in place of every enabled one; set on automations' runs. */
+  mcpServers?: string[];
 }
+
+/** What an automation's run sets on its thread when it's made. */
+export type ThreadRunOptions = Pick<
+  ThreadMeta,
+  'automationId' | 'policy' | 'mcpServers'
+>;
 
 export interface ThreadData {
   history: History;
@@ -521,6 +533,7 @@ export class WorkspaceStore {
     modelId?: string,
     worktreeId?: string,
     placement: 'local' | 'cloud' = 'local',
+    run?: ThreadRunOptions,
   ): ThreadMeta {
     this.refresh();
     const now = Date.now();
@@ -540,6 +553,9 @@ export class WorkspaceStore {
       ...(placement === 'cloud' && {placement: 'cloud' as const}),
       ...(worktreeId && {worktreeId}),
       owner: {hostId: hostId(this.dataDir), since: now},
+      ...(run?.automationId && {automationId: run.automationId}),
+      ...(run?.policy && {policy: run.policy}),
+      ...(run?.mcpServers && {mcpServers: run.mcpServers}),
     };
 
     this.data.threads.push(thread);

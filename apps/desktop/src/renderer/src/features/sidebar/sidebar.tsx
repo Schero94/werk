@@ -93,11 +93,14 @@ export function Sidebar({
   contextView,
   changesView,
   usage,
+  hubNav,
   onOpenThread,
   onOpenConflicts,
   onOpenTerminal,
   onOpenCloudSettings,
 }: {
+  /** The Inbox and Automations rows, above Projects. */
+  hubNav?: ReactNode;
   workspace: Workspace;
   creatingProject: boolean;
   onNewProject: () => void;
@@ -352,6 +355,7 @@ export function Sidebar({
     <SidebarFrame>
       <SidebarTop />
       <SidebarScroll>
+        {hubNav}
         <div className="group/projects mt-3 mb-1 flex items-center justify-between pr-1">
           <SidebarSection className="m-0">Projects</SidebarSection>
           <SidebarAction

@@ -6,6 +6,7 @@ import {AppContext} from './app-context';
 import {Dispatcher, type Handlers} from './dispatcher';
 import type {HostEnv} from './env';
 import {HostEvents} from './events';
+import {automationHandlers} from './handlers/automation-handlers';
 import {bundleHandlers} from './handlers/bundle-handlers';
 import {cloudHandlers} from './handlers/cloud-handlers';
 import {fileHandlers} from './handlers/file-handlers';
@@ -34,6 +35,7 @@ function hostHandlers(ctx: AppContext) {
     ...usageHandlers(ctx),
     ...worktreeHandlers(ctx),
     ...cloudHandlers(ctx),
+    ...automationHandlers(ctx),
   };
 }
 
@@ -105,6 +107,7 @@ export function createHost({
         .filter(t => context.threads.status(t.id) !== 'idle')
         .map(t => t.id);
 
+      context.automations.stop();
       context.threads.shutdown();
       await Promise.race([
         context.snapshots.flush(busy),

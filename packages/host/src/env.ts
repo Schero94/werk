@@ -35,6 +35,8 @@ export interface DesktopShell {
   }): Promise<string | null>;
   /** Whether the user is looking at the app right now, so a finished turn counts as seen. */
   isFocused(): boolean;
+  /** Shows a system notification; `onClick` runs when the user clicks it, after the window comes to the front. */
+  notify?(note: {title: string; body: string; onClick?: () => void}): void;
   /** Opens a file in the default web browser, whatever app its type would normally open in. */
   openInBrowser(path: string): Promise<void>;
   /** Draws a page in a hidden window and runs a check in it, so a canvas is checked before the user sees it. */
