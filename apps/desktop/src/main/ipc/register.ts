@@ -4,16 +4,18 @@ import {invokeChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
 import {type IpcMainInvokeEvent, ipcMain} from 'electron';
 
 /**
- * Electron IPC as one transport for the host: every call in the contract gets a channel, calls from anything but the
- * app's own window are rejected, and the dispatcher parses the arguments and runs the handler.
+ * Electron IPC as one transport for the host: every call in the contract gets a channel, calls the sender may not make
+ * (anything but the app's own pages, or a call outside what that page is for) are rejected, and the dispatcher parses
+ * the arguments and runs the handler.
  */
 export function ipcAdapter(
   dispatcher: Dispatcher,
-  trusted: (e: IpcMainInvokeEvent) => boolean,
+  trusted: (e: IpcMainInvokeEvent, name: InvokeName) => boolean,
 ): void {
   for (const name of Object.keys(invokes) as InvokeName[]) {
     ipcMain.handle(invokeChannels[name], (e, ...raw: unknown[]) => {
-      if (!trusted(e)) throw new Error('Blocked IPC from an untrusted sender.');
+      if (!trusted(e, name))
+        throw new Error('Blocked IPC from an untrusted sender.');
 
       return dispatcher.callSync(name, raw);
     });

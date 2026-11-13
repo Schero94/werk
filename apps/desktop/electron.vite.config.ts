@@ -30,7 +30,16 @@ export default defineConfig({
   },
   renderer: {
     // electron-vite doesn't minify by default; the renderer parses all of its code at startup, so smaller is cheaper.
-    build: {minify: true},
+    build: {
+      minify: true,
+      rollupOptions: {
+        input: {
+          index: path.resolve(root, 'src/renderer/index.html'),
+          // The find bar's own page, laid over the window by main (main/find.ts).
+          find: path.resolve(root, 'src/renderer/find.html'),
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(root, 'src/renderer/src'),

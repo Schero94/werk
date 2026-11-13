@@ -17,6 +17,29 @@ export const APP_ICON =
     join(__dirname, '../../../resources/icon.png'),
   ].find(p => existsSync(p)) ?? join(__dirname, '../../resources/icon.png');
 
+/** The preload every page of the app's own renderer gets. */
+export const PRELOAD = join(__dirname, '../preload/index.js');
+
+/** Loads one of the renderer's pages: from the dev server in a dev build, from the built files otherwise. */
+export function loadRendererPage(
+  contents: Electron.WebContents,
+  page: 'index.html' | 'find.html',
+): void {
+  if (process.env.ELECTRON_RENDERER_URL)
+    void contents.loadURL(
+      new URL(page, `${process.env.ELECTRON_RENDERER_URL}/`).href,
+    );
+  else void contents.loadFile(join(__dirname, '../renderer', page));
+}
+
+/** Whether a URL is one of the renderer's own pages. */
+export function isRendererUrl(url: string): boolean {
+  if (process.env.ELECTRON_RENDERER_URL)
+    return url.startsWith(process.env.ELECTRON_RENDERER_URL);
+
+  return url.startsWith(pathToFileURL(join(__dirname, '../renderer/')).href);
+}
+
 /** Local files a link may open: ones that only get viewed. Scripts, apps and anything executable stay blocked. */
 const VIEWABLE = new Set(
   '.html .htm .pdf .png .jpg .jpeg .gif .webp .svg .txt .md .csv .json'.split(
@@ -78,7 +101,7 @@ export class MainWindow {
         ? {trafficLightPosition: {x: 16, y: 13}}
         : {}),
       webPreferences: {
-        preload: join(__dirname, '../preload/index.js'),
+        preload: PRELOAD,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -106,7 +129,7 @@ export class MainWindow {
 
     if (process.env.ELECTRON_RENDERER_URL)
       void win.loadURL(process.env.ELECTRON_RENDERER_URL);
-    else void win.loadFile(join(__dirname, '../renderer/index.html'));
+    else loadRendererPage(win.webContents, 'index.html');
 
     win.once('ready-to-show', () => (isDev ? win.showInactive() : win.show()));
 
@@ -135,9 +158,7 @@ export class MainWindow {
   isTrustedSender = (e: IpcMainInvokeEvent): boolean => {
     const url = e.senderFrame?.url;
     if (!url || e.senderFrame !== this.win?.webContents.mainFrame) return false;
-    if (process.env.ELECTRON_RENDERER_URL)
-      return url.startsWith(process.env.ELECTRON_RENDERER_URL);
 
-    return url.startsWith(pathToFileURL(join(__dirname, '../renderer/')).href);
+    return isRendererUrl(url);
   };
 }

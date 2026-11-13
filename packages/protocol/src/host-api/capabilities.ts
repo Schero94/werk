@@ -33,6 +33,11 @@ const LOCAL_ONLY_INVOKES = [
   'browserGo',
   'browserSetBounds',
   'browserThumb',
+  'findOpen',
+  'findQuery',
+  'findStep',
+  'findClose',
+  'findRefresh',
   'devData',
   'devDataUse',
   'devDataDelete',
@@ -49,6 +54,8 @@ const LOCAL_ONLY_PUSHES = [
   'tabsChanged',
   'fullscreenChanged',
   'browserChanged',
+  'findShow',
+  'findResult',
   'updateChanged',
 ] as const satisfies readonly PushName[];
 

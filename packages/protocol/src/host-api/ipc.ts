@@ -108,6 +108,9 @@ const BrowserId = z
   .regex(/^browser:[\w-]+$/)
   .max(200);
 
+/** Longest find query; Chrome's own find bar takes about this much. */
+const FIND_MAX = 1000;
+
 const Paths = z.array(z.string().min(1).max(4096)).max(10_000);
 
 export const invokes = {
@@ -460,6 +463,21 @@ export const invokes = {
         .nullable(),
     ]),
   ),
+  /**
+   * Opens the find bar over the app window (null) or a browser tab, with `seed` as its query when it isn't blank (the
+   * text the user had selected); otherwise the last query.
+   */
+  findOpen: returns()(
+    z.tuple([BrowserId.nullable(), z.string().max(FIND_MAX)]),
+  ),
+  /** The find bar's query changed: a new search from the top. An empty one clears the highlights. */
+  findQuery: returns()(z.tuple([z.string().max(FIND_MAX), z.boolean()])),
+  /** The next (true) or previous (false) match of the current search; nothing while the bar is closed. */
+  findStep: returns()(z.tuple([z.boolean()])),
+  /** Closes the find bar, leaving the current match selected, as Chrome does. */
+  findClose: returns()(none),
+  /** What the window shows changed (thread, tab, page): searches it again while the bar is open over it. */
+  findRefresh: returns()(none),
   /** Dev build only: the saved databases and which one is in use. */
   devData: returns<DevDataState>()(none),
   /** Dev build only: switches to a saved database, a new empty one ("fresh"), or the shared folder (null), then reloads. */
@@ -510,8 +528,18 @@ export interface Pushes {
     closed?: boolean;
     touched?: boolean;
   };
+  /** To the find bar: it was opened, with the query to show and search for. */
+  findShow: {query: string};
+  /** To the find bar: where the search stands, after each search or step. */
+  findResult: FindResult;
   /** An update check started, found something, made progress, finished downloading or failed. */
   updateChanged: UpdateState;
+}
+
+/** Where a find-in-page search stands: the match picked out (1-based, 0 when none) and how many there are. */
+export interface FindResult {
+  active: number;
+  matches: number;
 }
 
 /**

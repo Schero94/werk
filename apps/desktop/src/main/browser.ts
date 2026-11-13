@@ -2,8 +2,9 @@ import {randomUUID} from 'node:crypto';
 
 import type {BrowserControl, BrowserPage} from '@n8n-loop/host';
 import type {BrowserState, BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
-import {session, shell, WebContentsView} from 'electron';
+import {session, shell, type WebContents, WebContentsView} from 'electron';
 
+import {type FindKey, findKey} from './find-keys';
 import type {MainWindow} from './window';
 
 /** Sign-ins and cookies persist across launches, apart from the app's own pages. */
@@ -117,8 +118,22 @@ export class AppBrowser {
   private readonly tabs = new Map<string, BrowserTabView>();
   /** Per thread, the tab the agent acts in. */
   private readonly current = new Map<string, string>();
+  /** Find's keys pressed in a tab's page, which the app's renderer never sees; true when find used the key. */
+  onFindKey: ((id: string, key: FindKey) => boolean) | null = null;
+  /** A tab was shown somewhere, hidden (null) or closed (null). */
+  onPlaced: ((id: string, bounds: Bounds | null) => void) | null = null;
 
   constructor(private readonly window: MainWindow) {}
+
+  /** A tab's page, or null when the tab is closed or has no page yet. */
+  contents(id: string): WebContents | null {
+    return this.tabs.get(id)?.contents() ?? null;
+  }
+
+  /** Where a tab's page sits in the window, or null when it's hidden or closed. */
+  boundsOf(id: string): Bounds | null {
+    return this.tabs.get(id)?.placed() ?? null;
+  }
 
   list(): BrowserTab[] {
     return [...this.tabs.values()].map(t => t.info());
@@ -126,12 +141,17 @@ export class AppBrowser {
 
   open(threadId: string): BrowserTab {
     const id = `browser:${randomUUID()}`;
-    const tab = new BrowserTabView(id, threadId, this.window, (info, how) =>
-      this.window.push('browserChanged', {
-        tab: info,
-        ...(how === 'reveal' ? {reveal: true} : {}),
-        ...(how === 'touched' ? {touched: true} : {}),
-      }),
+    const tab = new BrowserTabView(
+      id,
+      threadId,
+      this.window,
+      (info, how) =>
+        this.window.push('browserChanged', {
+          tab: info,
+          ...(how === 'reveal' ? {reveal: true} : {}),
+          ...(how === 'touched' ? {touched: true} : {}),
+        }),
+      key => this.onFindKey?.(id, key) ?? false,
     );
 
     this.tabs.set(id, tab);
@@ -157,6 +177,7 @@ export class AppBrowser {
 
     const info = tab.info();
     tab.dispose();
+    this.onPlaced?.(id, null);
     this.window.push('browserChanged', {tab: info, closed: true});
   }
 
@@ -174,6 +195,7 @@ export class AppBrowser {
     if (!tab) return;
     if (bounds) this.current.set(tab.threadId, id);
     tab.setBounds(bounds);
+    this.onPlaced?.(id, tab.placed());
   }
 
   /** A small picture of a tab's page, for the chat's peek while it's hidden; null when there's nothing to show. */
@@ -247,7 +269,21 @@ class BrowserTabView {
       tab: BrowserTab,
       how?: 'reveal' | 'touched',
     ) => void,
+    private readonly onFindKey: (key: FindKey) => boolean,
   ) {}
+
+  contents(): WebContents | null {
+    const wc = this.view?.webContents;
+
+    return wc && !wc.isDestroyed() ? wc : null;
+  }
+
+  /** Where the page shows, or null while it's hidden. */
+  placed(): Bounds | null {
+    const b = this.bounds;
+
+    return b && b.width >= 1 && b.height >= 1 && this.view ? b : null;
+  }
 
   info(): BrowserTab {
     return {id: this.id, threadId: this.threadId, ...this.state()};
@@ -533,6 +569,13 @@ class BrowserTabView {
         e.preventDefault();
         if (/^mailto:/i.test(e.url)) void shell.openExternal(e.url);
       }
+    });
+
+    // Cmd+F and friends reach the page, not the app's renderer, while it has focus; find takes them here, as Chrome's
+    // find bar does over any page.
+    wc.on('before-input-event', (e, input) => {
+      const key = findKey(input, process.platform);
+      if (key && this.onFindKey(key)) e.preventDefault();
     });
 
     // The user using the page themselves; the agent's own input events come while it acts, so they don't count.
