@@ -117,8 +117,11 @@ export function reasoningControl(
   return null;
 }
 
+/** Effort levels a newly added model prefers, best first. */
+const PREFERRED_EFFORTS = ['medium', 'high', 'low'];
+
 /**
- * The effort a newly added model starts with: the lowest level that still reasons.
+ * The effort a newly added model starts with: medium, else high, else low, else the lowest level that still reasons.
  * "none" and "minimal" turn reasoning off or close to it, so they are skipped unless nothing else exists.
  * A toggle starts off, since the only other choice is full reasoning.
  */
@@ -129,6 +132,7 @@ export function defaultEffort(
   if (reasoning.via === 'toggle') return 'off';
 
   return (
+    PREFERRED_EFFORTS.find(l => reasoning.levels.includes(l)) ??
     reasoning.levels.find(l => !NO_REASONING_LEVELS.has(l)) ??
     reasoning.levels[0] ??
     null

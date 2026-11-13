@@ -284,7 +284,7 @@ export class Session {
 
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
-    this.opts = {policy: 'ask', maxSteps: 100, ...opts};
+    this.opts = {policy: 'ask', maxSteps: 200, ...opts};
     this.tools = opts.tools ?? builtinTools;
     this.seq = firstSeq ?? 0;
     if (history) this.messages.push(...history);

@@ -123,9 +123,19 @@ test('reasoning options reduce to one control, preferring effort', () => {
   assert.deepEqual(budget.budgets, [1024, 3999, 3999]);
 });
 
-test('default effort is the lowest level that still reasons', () => {
+test('default effort is medium, else high, else low, else the lowest level that still reasons', () => {
+  assert.equal(
+    defaultEffort({via: 'effort', levels: ['low', 'medium', 'high', 'max']}),
+    'medium',
+  );
+
   assert.equal(
     defaultEffort({via: 'effort', levels: ['none', 'low', 'high']}),
+    'high',
+  );
+
+  assert.equal(
+    defaultEffort({via: 'effort', levels: ['minimal', 'low', 'xhigh']}),
     'low',
   );
 
@@ -147,11 +157,16 @@ test('default effort is the lowest level that still reasons', () => {
 test('the bundled snapshot has the preset providers with sane defaults', () => {
   const catalog = snapshotCatalog();
   const sonnet = configFromCatalog(catalog, 'anthropic', 'claude-sonnet-5-5')!;
-  assert.equal(sonnet.effort, 'low');
+  assert.equal(sonnet.effort, 'medium');
+  assert.equal(
+    sonnet.contextLimit,
+    sonnet.contextWindow > 200_000 ? 200_000 : undefined,
+  );
+
   assert.equal(sonnet.adapter, 'anthropic');
   assert.equal(sonnet.envKey, 'ANTHROPIC_API_KEY');
   const gpt = configFromCatalog(catalog, 'openai', 'gpt-5.5')!;
-  assert.equal(gpt.effort, 'low');
+  assert.equal(gpt.effort, 'medium');
   assert.ok(gpt.contextWindow > 100_000);
   assert.ok(
     !catalog.anthropic!.models.some(
@@ -204,7 +219,7 @@ test('resolveModel maps effort to provider options and explains missing keys', (
   assert.deepEqual(
     resolveModel(gpt, {providers: {openai: 'k'}}, {}).providerOptions,
     {
-      openai: {reasoningEffort: 'low'},
+      openai: {reasoningEffort: 'medium'},
     },
   );
 
@@ -214,7 +229,7 @@ test('resolveModel maps effort to provider options and explains missing keys', (
   assert.deepEqual(
     resolveModel({...gpt, effort: 'bogus'}, {model: 'k'}, {}).providerOptions,
     {
-      openai: {reasoningEffort: 'low'},
+      openai: {reasoningEffort: 'medium'},
     },
   );
 });
