@@ -44,6 +44,7 @@ export const invokeChannels = {
   getAgentTranscript: 'thread:agent',
   listProjectArtifacts: 'thread:project-artifacts',
   getFileDiff: 'thread:file-diff',
+  getFileDiffs: 'thread:file-diffs',
   getGitState: 'thread:git-state',
   commitChanges: 'thread:commit',
   getSharedChanges: 'thread:shared-changes',

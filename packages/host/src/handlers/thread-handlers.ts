@@ -16,7 +16,7 @@ import {
 } from '@n8n-loop/protocol/host-api/artifacts';
 import type {AttachmentInput} from '@n8n-loop/protocol/host-api/inputs';
 import {previewPages} from '@n8n-loop/protocol/host-api/preview';
-import type {GitState} from '@n8n-loop/protocol/host-api/types';
+import type {FileDiff, GitState} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {
@@ -67,6 +67,7 @@ type ThreadHandlers = Pick<
   | 'getAgentTranscript'
   | 'listProjectArtifacts'
   | 'getFileDiff'
+  | 'getFileDiffs'
   | 'getGitState'
   | 'commitChanges'
   | 'getSharedChanges'
@@ -414,40 +415,27 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     async getFileDiff(threadId, path) {
       const cloud = cloudGit(threadId);
       if (cloud) return cloud.diff(path);
-      const folders = threadFolders(threadId);
-      const file = locateFile(folders, path);
-      if (!file) throw new Error(`${path} is outside the project's folders.`);
-      const modified = existsSync(file.absolute)
-        ? readFileSync(file.absolute, 'utf8')
-        : '';
 
-      const original = await gitHead(file.root, file.absolute);
+      return localDiff(threadId, path, threadFolders(threadId), () =>
+        otherThreads(threadId),
+      );
+    },
 
-      // When other threads edited the file too, show only this thread's part of it, if it can be told apart.
-      if (modified !== '') {
-        const own = ownFileText(
-          folders,
-          file.absolute,
-          original,
-          ctx.threads.peekEvents(threadId),
-          otherThreads(threadId),
-        );
+    async getFileDiffs(threadId, paths) {
+      const cloud = cloudGit(threadId);
+      const folders = cloud ? [] : threadFolders(threadId);
+      let others: OtherThread[] | undefined;
+      const lazyOthers = () => (others ??= otherThreads(threadId));
 
-        if (own !== null && own !== modified) {
-          return {
-            original,
-            modified: own,
-            ...(await textNumstat(original, own)),
-            othersExcluded: true,
-          };
-        }
-      }
-
-      return {
-        original,
-        modified,
-        ...(await lineCounts(file.root, file.absolute, original, modified)),
-      };
+      // A few at a time: each spawns git, and a thread can touch hundreds of files.
+      return mapLimit(paths, DIFF_CONCURRENCY, path =>
+        (cloud
+          ? cloud.diff(path)
+          : localDiff(threadId, path, folders, lazyOthers)
+        ).catch((err: unknown) => ({
+          error: err instanceof Error ? err.message : String(err),
+        })),
+      );
     },
 
     attachmentPreview(threadId, id) {
@@ -483,6 +471,48 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return stagePendingPage(html);
     },
   };
+
+  /** A local thread's file diff against HEAD; see getFileDiff. */
+  async function localDiff(
+    threadId: string,
+    path: string,
+    folders: Folder[],
+    others: () => OtherThread[],
+  ): Promise<FileDiff> {
+    const file = locateFile(folders, path);
+    if (!file) throw new Error(`${path} is outside the project's folders.`);
+    const modified = existsSync(file.absolute)
+      ? readFileSync(file.absolute, 'utf8')
+      : '';
+
+    const original = await gitHead(file.root, file.absolute);
+
+    // When other threads edited the file too, show only this thread's part of it, if it can be told apart.
+    if (modified !== '') {
+      const own = ownFileText(
+        folders,
+        file.absolute,
+        original,
+        ctx.threads.peekEvents(threadId),
+        others(),
+      );
+
+      if (own !== null && own !== modified) {
+        return {
+          original,
+          modified: own,
+          ...(await textNumstat(original, own)),
+          othersExcluded: true,
+        };
+      }
+    }
+
+    return {
+      original,
+      modified,
+      ...(await lineCounts(file.root, file.absolute, original, modified)),
+    };
+  }
 
   /**
    * Replaces a new thread's title, its first message cut short, with one a small model writes.
@@ -626,29 +656,36 @@ async function unpushed(root: string): Promise<number> {
 }
 
 async function gitState(folders: Folder[], paths: string[]): Promise<GitState> {
-  const repos = new Map<string, boolean>();
-  const uncommittedPaths = (
-    await Promise.all(
-      paths.map(async path => {
-        const file = locateFile(folders, path);
-        if (!file) return null;
-        if (!repos.has(file.root))
-          repos.set(file.root, await isRepo(file.root));
-        // Outside git there is no commit to compare with, so the change stays listed.
-        if (!repos.get(file.root)) return path;
-        const rel = relative(file.root, file.absolute).split('\\').join('/');
-        const out = await git(file.root, [
-          'status',
-          '--porcelain',
-          '--untracked-files=all',
-          '--',
-          rel,
-        ]).catch(() => 'x');
+  const located = paths.map(path => ({path, file: locateFile(folders, path)}));
+  const roots = [
+    ...new Set(located.flatMap(l => (l.file ? [l.file.root] : []))),
+  ];
 
-        return out.trim() ? path : null;
-      }),
-    )
-  ).filter((p): p is string => p !== null);
+  const repos = new Map<string, boolean>();
+  // One `git status` per folder, not per file: a thread can touch hundreds of files.
+  const dirty = new Map<string, Set<string> | null>();
+
+  await Promise.all(
+    roots.map(async root => {
+      repos.set(root, await isRepo(root));
+      if (repos.get(root)) dirty.set(root, await changedFiles(root));
+    }),
+  );
+
+  const uncommittedPaths = located
+    .filter(({file}) => {
+      if (!file) return false;
+      // Outside git there is no commit to compare with, so the change stays listed.
+      if (!repos.get(file.root)) return true;
+      const changed = dirty.get(file.root);
+      // When status failed, keep the file listed rather than hide a change.
+      if (!changed) return true;
+
+      return changed.has(
+        relative(file.root, file.absolute).split('\\').join('/'),
+      );
+    })
+    .map(l => l.path);
 
   let uncommitted = 0;
 
@@ -676,6 +713,69 @@ async function gitState(folders: Folder[], paths: string[]): Promise<GitState> {
 
   return {uncommitted, uncommittedPaths, unpushed: ahead, canPush, hasRemote};
 }
+
+/**
+ * Files with uncommitted changes under a folder, relative to it, untracked ones included; null when git fails. Renames
+ * list both names.
+ */
+async function changedFiles(root: string): Promise<Set<string> | null> {
+  try {
+    const prefix = (await git(root, ['rev-parse', '--show-prefix'])).trim();
+    const out = await git(root, [
+      'status',
+      '--porcelain',
+      '-z',
+      '--untracked-files=all',
+      '--',
+      '.',
+    ]);
+
+    const files = new Set<string>();
+    const fields = out.split('\0');
+
+    for (let i = 0; i < fields.length; i++) {
+      const entry = fields[i]!;
+      if (entry.length < 4) continue;
+      const status = entry.slice(0, 2);
+      const names = [entry.slice(3)];
+      // A rename or copy is followed by its source name in its own field.
+      if (status.includes('R') || status.includes('C'))
+        names.push(fields[++i] ?? '');
+
+      for (const name of names)
+        if (name.startsWith(prefix)) files.add(name.slice(prefix.length));
+    }
+
+    return files;
+  } catch {
+    return null;
+  }
+}
+
+/** `fn` over `items` with at most `limit` running at once, results in input order. */
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]!);
+    }
+  };
+
+  await Promise.all(
+    Array.from({length: Math.min(limit, items.length)}, worker),
+  );
+
+  return results;
+}
+
+const DIFF_CONCURRENCY = 8;
 
 /** Turns can run for minutes, so the IPC call doesn't wait for them; progress arrives as events. */
 function run(turn: Promise<void>): void {

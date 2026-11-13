@@ -197,6 +197,10 @@ export const invokes = {
   ),
   /** The before and after text of a file a thread changed, given its path as the agent wrote it. */
   getFileDiff: returns<FileDiff>()(z.tuple([Id, z.string().min(1).max(4096)])),
+  /** getFileDiff for many files in one call, in the same order; a file that fails gets its error instead. */
+  getFileDiffs: returns<(FileDiff | {error: string})[]>()(
+    z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)]),
+  ),
   /** Whether a thread's changed files (paths as the agent wrote them) are committed and pushed. */
   getGitState: returns<GitState>()(
     z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)]),

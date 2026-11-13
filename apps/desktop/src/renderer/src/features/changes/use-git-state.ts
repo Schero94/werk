@@ -4,7 +4,7 @@ import type {
   GitState,
   SharedFile,
 } from '@n8n-loop/protocol/host-api/types';
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -35,6 +35,9 @@ export interface GitActions {
 
 /** Each thread's last known git state, so switching back shows it at once instead of the previous thread's. */
 const stateCache = new Map<string, GitState | null>();
+
+/** How long edits must pause before git is asked again, so a run of edits refreshes once. */
+const REFRESH_DELAY_MS = 400;
 
 /** Whether the thread's changed files are committed and pushed, and the actions that get them there. */
 export function useGitState(
@@ -70,6 +73,7 @@ export function useGitState(
   const [version, setVersion] = useState(0);
   const paths = changes.map(c => c.path).join('\n');
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
+  const shownThread = useRef<string | null>(null);
 
   useEffect(() => {
     setError(null);
@@ -81,12 +85,16 @@ export function useGitState(
         .then(s => live && setState(s))
         .catch(() => live && setState(null));
 
-    void refresh();
+    // A thread just opened refreshes at once; edits during a turn wait for a pause.
+    const opened = shownThread.current !== threadId;
+    shownThread.current = threadId;
+    const timer = setTimeout(refresh, opened ? 0 : REFRESH_DELAY_MS);
     // The user may commit or push outside the app; pick that up when they come back to it.
     window.addEventListener('focus', refresh);
 
     return () => {
       live = false;
+      clearTimeout(timer);
       window.removeEventListener('focus', refresh);
     };
     // `edits` and `running` only trigger a refresh.

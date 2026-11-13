@@ -15,7 +15,14 @@ import {
   LoaderIcon,
   SparklesIcon,
 } from 'lucide-react';
-import {type FormEvent, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  type FormEvent,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -223,6 +230,41 @@ export function ChangesPage({
   );
 }
 
+/** How far outside the view a file's diff starts loading, so scrolling rarely meets a placeholder. */
+const NEAR_MARGIN = '800px 0px';
+
+/** Whether the element has come near the view while `active`; it stays true after, so a mounted diff isn't torn down. */
+function useNearView(
+  ref: RefObject<HTMLElement | null>,
+  active: boolean,
+): boolean {
+  const [near, setNear] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!active || near || !el) return;
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(e => e.isIntersecting)) setNear(true);
+      },
+      {rootMargin: NEAR_MARGIN},
+    );
+
+    observer.observe(el);
+
+    return () => observer.disconnect();
+  }, [ref, active, near]);
+
+  return near;
+}
+
+/** Roughly the height a diff will take, from its changed lines and the context shown around them. */
+function placeholderHeight(change: FileChange, diff: LoadedDiff): number {
+  const {additions, deletions} = lineStats(change, diff);
+
+  return Math.min(additions + deletions + 7, 400) * 19;
+}
+
 export const anchor = (path: string) => `diff-${path.replace(/[^\w-]/g, '_')}`;
 
 function FileCard({
@@ -275,6 +317,7 @@ function FileCard({
       );
   };
 
+  const near = useNearView(section, open);
   const status = fileStatus(diff);
   const isNew = status === 'new';
   const isDeleted = status === 'deleted';
@@ -368,6 +411,9 @@ function FileCard({
             <p className="px-4 py-6 text-center type-small text-error-ink">
               {diff.error}
             </p>
+          ) : !near && !draft && comments.length === 0 ? (
+            // Off screen, a placeholder about the diff's size stands in: an editor per file stalls a page of hundreds.
+            <div style={{height: placeholderHeight(change, diff)}} />
           ) : (
             <DiffViewer
               path={change.path}
