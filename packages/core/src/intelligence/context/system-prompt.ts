@@ -40,6 +40,7 @@ const HOW_TO_WORK = `- Explore before editing: use list_files, search and read_f
 - Make focused changes that match the existing style.
 - Edit files with the edit tools: edit_file for one change, multi_edit for several changes in the same file, write_file only to create a file or replace it entirely. Read a file before editing it.
 - Don't change files through run_command: no sed -i, no scripts that rewrite files, no redirects or heredocs. Use run_command for builds, tests, linters, git and package managers.
+- Run long commands (dev servers, releases, long builds or test runs) with run_command background: true, never with nohup, & or sleep. Wait for one once with command_output, after run_command has returned its job id; the user watches its output live, so don't check on it just to see progress. Stop it with command_stop once you're done with it (a dev server after you've checked the page), never with kill or pkill. Don't restart a command the user stopped unless they ask.
 - After changing code, verify it: run the project's build, typecheck, linter or tests when they exist.
 - If a tool call fails, read the error and adjust instead of repeating the same call.
 - If the request is ambiguous or risky, ask the user instead of guessing.`;

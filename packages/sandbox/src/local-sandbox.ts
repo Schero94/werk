@@ -42,6 +42,7 @@ export class LocalSandbox implements Sandbox {
   };
   private readonly useSeatbelt: boolean;
   readonly canEscalate: boolean;
+  readonly longRunning = true;
   private readonly network: NetworkMode;
   private readonly maxOutputBytes: number;
   /** Folders outside the mounts the user allowed, absolute and symlink-resolved. */
@@ -271,10 +272,14 @@ export class LocalSandbox implements Sandbox {
       child.kill('SIGKILL');
     };
 
-    const timer = setTimeout(() => {
-      timedOut = true;
-      kill();
-    }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const limit = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const timer =
+      limit > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            kill();
+          }, limit)
+        : undefined;
 
     opts.signal?.addEventListener('abort', kill, {once: true});
 

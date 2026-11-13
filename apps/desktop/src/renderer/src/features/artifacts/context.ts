@@ -26,6 +26,8 @@ export interface ArtifactsContextValue {
   open: (at: ArtifactAt) => void;
   /** Opens a project file as an artifact in its own tab; absent hides Open as artifact. */
   openFile?: (path: string) => void;
+  /** Opens a run_command call's output full size in its own tab; absent hides Open in tab. */
+  openCommand?: (callId: string, command: string) => void;
 }
 
 export const ArtifactsContext = createContext<ArtifactsContextValue>({

@@ -3,6 +3,7 @@ import {
   type DurableCandidate,
   type ExtraTools,
   estimateContextBreakdown,
+  Jobs,
   MEMORY_EVENT,
   modelView,
   requestPreamble,
@@ -60,6 +61,8 @@ export interface ThreadRegistryDeps {
   onThreadEvent?(threadId: string, event: CoreEvent): void;
   /** A thread's turn finished, just before the status change is reported. */
   onTurnFinished(threadId: string): void;
+  /** Something happened in a thread the user should look at outside a turn, e.g. a background command failed. */
+  onAttention?(threadId: string): void;
   /** A thread's status changed, or it started a turn. */
   onStatusChanged(): void;
   /** A thread's transcript changed outside a turn, e.g. a backfilled context breakdown. */
@@ -77,6 +80,8 @@ export const KEEP_LOADED = 5;
  */
 export class ThreadRegistry {
   private readonly live = new Map<string, LiveThread>();
+  /** Each thread's background commands; kept apart from `live`, since they outlast its sessions and its eviction. */
+  private readonly jobs = new Map<string, Jobs>();
   private quitting = false;
   private readonly edits = new Map<string, {key: string; edits: PathEdits[]}>();
 
@@ -195,6 +200,7 @@ export class ThreadRegistry {
       providerOptions,
       modelHarness,
       sandbox,
+      jobs: this.jobsOf(threadId),
       readAttachment: attachmentReader(
         this.deps.store.attachmentsDir(threadId),
       ),
@@ -296,7 +302,22 @@ export class ThreadRegistry {
     if (t) this.invalidateLive(t);
   }
 
+  /** How many background commands are running, in every thread: the app asks before quitting stops them. */
+  runningJobs(): number {
+    let n = 0;
+    for (const jobs of this.jobs.values()) n += jobs.running().length;
+
+    return n;
+  }
+
+  /** Stops a thread's background commands, e.g. when it's archived. */
+  stopJobs(id: string): void {
+    this.jobs.get(id)?.stopAll();
+  }
+
   discard(id: string): void {
+    this.stopJobs(id);
+    this.jobs.delete(id);
     this.live.get(id)?.session?.cancel();
     this.live.delete(id);
     this.edits.delete(id);
@@ -311,6 +332,54 @@ export class ThreadRegistry {
     for (const [id] of running) this.journal(id);
     this.quitting = true;
     for (const [, t] of running) t.session?.cancel();
+    // They can't outlive the app; the next launch marks them as ended when it closed.
+    for (const jobs of this.jobs.values()) jobs.stopAll();
+  }
+
+  private jobsOf(threadId: string): Jobs {
+    let jobs = this.jobs.get(threadId);
+
+    if (!jobs) {
+      jobs = new Jobs();
+      this.jobs.set(threadId, jobs);
+    }
+
+    return jobs;
+  }
+
+  /**
+   * Background commands the thread's saved events show as running, that aren't running here: they ended when an earlier
+   * run of the app closed or crashed. Each gets an ending event, so its row stops showing it as running, and the agent
+   * is told at its next turn.
+   */
+  private endLostJobs(threadId: string, events: CoreEvent[]): boolean {
+    const open = new Map<string, Extract<CoreEvent, {type: 'job.updated'}>>();
+
+    for (const e of events) {
+      if (e.type !== 'job.updated') continue;
+      if (e.state === 'running') open.set(e.jobId, e);
+      else open.delete(e.jobId);
+    }
+
+    const jobs = this.jobsOf(threadId);
+    let seq = (events.at(-1)?.seq ?? -1) + 1;
+    let changed = false;
+
+    for (const e of open.values()) {
+      if (jobs.get(e.jobId)?.running) continue;
+      jobs.markLost({id: e.jobId, command: e.command, logFile: e.logFile});
+      events.push({
+        ...e,
+        seq: seq++,
+        state: 'ended',
+        waiting: false,
+        endedAt: Date.now(),
+      });
+
+      changed = true;
+    }
+
+    return changed;
   }
 
   /** The thread, reloaded if it is idle and another running copy of the app has saved it since. */
@@ -342,6 +411,7 @@ export class ThreadRegistry {
       };
 
       this.live.set(id, t);
+      if (this.endLostJobs(id, t.events)) this.persist(id);
       void this.backfillContextBreakdown(id, t);
       this.evict(id);
     }
@@ -364,6 +434,7 @@ export class ThreadRegistry {
         t.session?.running ||
         t.session?.memorySettled ||
         t.stale ||
+        this.jobs.get(id)?.running().length ||
         t.saved < t.events.length ||
         t.unsavedFrom !== undefined;
 
@@ -380,6 +451,21 @@ export class ThreadRegistry {
     t.events.push(event);
     this.deps.onEvent(event);
     this.deps.onThreadEvent?.(threadId, event);
+
+    // A background command's output and endings arrive between turns too; they don't make the thread busy.
+    if (
+      (event.type === 'job.updated' || event.type === 'tool.output') &&
+      !t.session?.running
+    ) {
+      if (event.type === 'job.updated' && event.state !== 'running') {
+        this.persist(threadId);
+        // A command that failed after its turn ended is news the user should see, like a finished turn.
+        if (event.state === 'exited' && event.exitCode !== 0)
+          this.deps.onAttention?.(threadId);
+      }
+
+      return;
+    }
 
     const status: ThreadStatus =
       event.type === 'turn.finished'

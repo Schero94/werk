@@ -3,6 +3,7 @@ import path from 'node:path';
 import type {ApprovalPolicy} from '@n8n-loop/protocol';
 import type {ModelMessage} from 'ai';
 
+import {describeJobs, type Job} from '../../execution/jobs.ts';
 import type {WorkspaceView} from '../../execution/sandbox.ts';
 import {type CatalogEntry, catalogContext} from './catalog.ts';
 import type {PromptSection} from './system-prompt.ts';
@@ -19,6 +20,7 @@ const TITLES = {
   git: 'Git status',
   catalog: 'Tool catalog',
   instructions: 'Project instructions',
+  jobs: 'Background commands',
 } as const;
 
 const INSTRUCTIONS_PREAMBLE =
@@ -45,11 +47,13 @@ export interface ContextInputs {
   sections?: readonly PromptSection[];
   /** The tool catalog's namespaces; without them (e.g. for subagents) there's no catalog. */
   namespaces?: readonly CatalogEntry[];
+  /** The thread's commands running in the background; listed so the agent always has their ids. */
+  jobs?: readonly Job[];
 }
 
 /** The context as it stands. Snapshots are only gathered when asked for, since they take a moment (git). */
 export async function buildContext(
-  {sandbox, policy, sections = [], namespaces}: ContextInputs,
+  {sandbox, policy, sections = [], namespaces, jobs = []}: ContextInputs,
   {snapshots}: {snapshots: boolean},
 ): Promise<ContextSection[]> {
   const mounts = sandbox.mounts;
@@ -137,6 +141,12 @@ export async function buildContext(
       kind: 'rules',
     });
   }
+
+  if (jobs.length)
+    out.push({
+      title: TITLES.jobs,
+      body: `Started by you and still running; wait with command_output, stop with command_stop.\n${describeJobs(jobs)}`,
+    });
 
   return out;
 }

@@ -154,6 +154,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         if (archived) {
           if (ctx.threads.status(id) !== 'idle')
             run(ctx.threads.session(id).handle({type: 'session.cancel'}));
+          ctx.threads.stopJobs(id);
           if (store.activeThreadId === id) leftActive = meta;
         }
 

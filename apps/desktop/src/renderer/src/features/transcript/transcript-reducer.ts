@@ -35,6 +35,22 @@ export interface AgentInfo {
   model?: string;
 }
 
+/** A command left running in the background, on the `run_command` call that started it. */
+export interface JobInfo {
+  id: string;
+  state: 'running' | 'exited' | 'stopped' | 'ended';
+  /** When it started, in ms since the epoch: the row's clock counts from it, so it's right after a reload. */
+  startedAt: number;
+  endedAt?: number;
+  exitCode?: number | null;
+  stoppedBy?: 'user' | 'agent';
+  /** The agent is waiting for it. */
+  waiting: boolean;
+  /** What it printed: streamed while it runs; after a reload, the end of it that came with its ending. */
+  output: string;
+  logFile?: string;
+}
+
 export type Item =
   | {
       kind: 'user';
@@ -60,6 +76,8 @@ export type Item =
       writing?: boolean;
       /** The subagent a `spawn_agent` call runs. */
       agent?: AgentInfo;
+      /** The command a `run_command` call left running in the background. */
+      job?: JobInfo;
     }
   | {
       kind: 'approval';
@@ -410,10 +428,49 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
 
     case 'tool.output':
       return update(state, e.callId, item =>
-        item.kind === 'tool'
-          ? {...item, output: (item.output + e.chunk).slice(-MAX_TOOL_OUTPUT)}
-          : item,
+        item.kind !== 'tool'
+          ? item
+          : item.job
+            ? {
+                ...item,
+                job: {
+                  ...item.job,
+                  output: (item.job.output + e.chunk).slice(-MAX_TOOL_OUTPUT),
+                },
+              }
+            : {
+                ...item,
+                output: (item.output + e.chunk).slice(-MAX_TOOL_OUTPUT),
+              },
       );
+
+    case 'job.updated':
+      return update(state, e.callId, item => {
+        if (item.kind !== 'tool') return item;
+        // It starts with what its call streamed before returning; the call's result replaces that output.
+        const output = item.job?.output ?? item.output;
+        const tail = e.output ?? '';
+
+        return {
+          ...item,
+          job: {
+            id: e.jobId,
+            state: e.state,
+            startedAt: e.startedAt,
+            waiting:
+              e.state === 'running' &&
+              (e.waiting ?? item.job?.waiting ?? false),
+            // Streamed output is lost from saved threads; the ending's tail stands in for it then.
+            output: tail.length > output.length ? tail : output,
+            ...(e.endedAt !== undefined && {endedAt: e.endedAt}),
+            ...(e.exitCode !== undefined && {exitCode: e.exitCode}),
+            ...(e.stoppedBy && {stoppedBy: e.stoppedBy}),
+            ...((e.logFile ?? item.job?.logFile) && {
+              logFile: e.logFile ?? item.job?.logFile,
+            }),
+          },
+        };
+      });
 
     case 'tool.finished':
       return update(state, e.callId, item =>

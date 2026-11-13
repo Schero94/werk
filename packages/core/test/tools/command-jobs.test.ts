@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+
+import type {CoreEventInput} from '@n8n-loop/protocol';
+import {LocalSandbox} from '@n8n-loop/sandbox';
+
+import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
+import {forModel, Jobs, jobNotes} from '../../src/execution/jobs.ts';
+import {
+  buildContext,
+  renderReminder,
+  stateOf,
+} from '../../src/intelligence/context/context-block.ts';
+
+function setup() {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-jobs-'));
+  const sandbox = new LocalSandbox({root: dir, isolation: 'none'});
+  const jobs = new Jobs();
+  const events: CoreEventInput[] = [];
+  jobs.onEvent = e => events.push(e);
+  let n = 0;
+  const ctx = (signal = AbortSignal.timeout(30_000)) => ({
+    sandbox,
+    signal,
+    onOutput: () => {},
+    callId: `call_${n++}`,
+    jobs,
+  });
+
+  return {sandbox, jobs, events, ctx};
+}
+
+const run = builtinTools.run_command!.run;
+const output = builtinTools.command_output!.run;
+const stop = builtinTools.command_stop!.run;
+
+const jobId = (text: string) => /job (job_[0-9a-f]+)/.exec(text)![1]!;
+
+test('a background command returns its job id at once, and command_output waits for it to end', async () => {
+  const {jobs, events, ctx} = setup();
+  const started = await run(
+    {command: 'echo first; sleep 2; echo second; exit 3', background: true},
+    ctx(),
+  );
+
+  assert.match(started.output, /^Started as job job_/);
+  assert.match(started.output, /first/);
+  const id = jobId(started.output);
+  assert.ok(jobs.get(id)?.running);
+
+  const done = await output({job: id, wait_ms: 10_000}, ctx());
+  assert.match(done.output, /second/);
+  assert.doesNotMatch(
+    done.output,
+    /first/,
+    'only what is new since the last read',
+  );
+
+  assert.match(done.output, /exited 3 after/);
+
+  // Its output after the call returned went to the thread, and its states were reported.
+  assert.ok(
+    events.some(e => e.type === 'tool.output' && e.chunk.includes('second')),
+  );
+
+  const states = events.flatMap(e =>
+    e.type === 'job.updated' ? [e.state] : [],
+  );
+
+  assert.equal(states[0], 'running');
+  assert.equal(states.at(-1), 'exited');
+});
+
+test('a foreground command that outlasts its limit keeps running as a job instead of being killed', async () => {
+  const {jobs, ctx} = setup();
+  const r = await run({command: 'sleep 30', timeout_ms: 1000}, ctx());
+
+  assert.ok(r.ok);
+  assert.match(
+    r.output,
+    /Still running after 0:01, so it keeps running as job/,
+  );
+
+  const id = jobId(r.output);
+  assert.ok(jobs.get(id)?.running);
+
+  const stopped = await stop({job: id}, ctx());
+  assert.match(stopped.output, /was stopped after/);
+  assert.equal(jobs.get(id)?.running, false);
+});
+
+test("a short foreground command doesn't become a job", async () => {
+  const {jobs, ctx} = setup();
+  const r = await run({command: 'echo hi'}, ctx());
+
+  assert.match(r.output, /^hi\n+\[exit code 0\]$/);
+  assert.equal(jobs.running().length, 0);
+});
+
+test('stopping the turn stops a foreground command but not a background one', async () => {
+  const {jobs, ctx} = setup();
+  const bg = await run({command: 'sleep 30', background: true}, ctx());
+  const id = jobId(bg.output);
+
+  const abort = new AbortController();
+  setTimeout(() => abort.abort(), 300);
+  const fg = await run({command: 'sleep 30'}, ctx(abort.signal));
+
+  assert.equal(fg.ok, false);
+  assert.match(fg.output, /\[stopped\]$/);
+  assert.ok(jobs.get(id)?.running);
+  jobs.stopAll();
+  await jobs.get(id)!.done;
+});
+
+test('a wait returns early when the user sends a message', async () => {
+  const {jobs, ctx} = setup();
+  const id = jobId(
+    (await run({command: 'sleep 30', background: true}, ctx())).output,
+  );
+
+  setTimeout(() => jobs.wake(), 200);
+  const at = Date.now();
+  const r = await output({job: id, wait_ms: 20_000}, ctx());
+
+  assert.ok(Date.now() - at < 5000);
+  assert.match(r.output, /user sent a message/);
+  jobs.stopAll();
+});
+
+test('a job the user stopped is reported once, at the next turn', async () => {
+  const {jobs, ctx} = setup();
+  const id = jobId(
+    (await run({command: 'echo out; sleep 30', background: true}, ctx()))
+      .output,
+  );
+
+  assert.ok(jobs.stop(id, 'user'));
+  await jobs.get(id)!.done;
+  const notes = jobNotes(jobs);
+  const note = await notes.check({moment: 'turn'});
+
+  assert.match(note!.text, /was stopped by the user/);
+  assert.match(note!.text, /Don't restart/);
+  assert.equal(await notes.check({moment: 'step'}), undefined);
+});
+
+test('a thread runs at most four jobs at once', async () => {
+  const {jobs, ctx} = setup();
+  for (let i = 0; i < 4; i++)
+    await run({command: 'sleep 30', background: true}, ctx());
+
+  await assert.rejects(
+    run({command: 'sleep 30', background: true}, ctx()),
+    /already running in the background/,
+  );
+
+  jobs.stopAll();
+});
+
+test('without jobs, background commands are refused rather than run in the foreground', async () => {
+  const {sandbox} = setup();
+  await assert.rejects(
+    run(
+      {command: 'echo hi', background: true},
+      {sandbox, signal: AbortSignal.timeout(5000), onOutput: () => {}},
+    ),
+    /can't run in the background here/,
+  );
+});
+
+test('without an id, the tools use the only running job, and name every job when there are several', async () => {
+  const {jobs, ctx} = setup();
+  await run({command: 'echo one; sleep 1', background: true}, ctx());
+
+  // One running: no id needed, and the wait lasts until it ends without being told how long.
+  const done = await output({}, ctx());
+  assert.match(done.output, /one/);
+  assert.match(done.output, /exited 0 after/);
+  assert.match(done.summary!, /^sleep 1 exited 0 after 0:0\d$/);
+
+  // None running: a wait reads the one that ran last; a stop has nothing to stop.
+  assert.match((await output({}, ctx())).output, /exited 0 after/);
+  await assert.rejects(stop({}, ctx()), /No commands are running/);
+
+  await run({command: 'sleep 30', background: true}, ctx());
+  await run({command: 'pnpm --version; sleep 30', background: true}, ctx());
+  await assert.rejects(
+    output({wait_ms: 0}, ctx()),
+    /2 commands are running; say which with job:\n- job_\w+: `sleep 30` \(since \d\d:\d\d\)\n- job_\w+: `pnpm --version; sleep 30`/,
+  );
+
+  jobs.stopAll();
+});
+
+test('a wrong id is told which jobs are running, and to wait for the id first', async () => {
+  const {jobs, ctx} = setup();
+  await run({command: 'sleep 30', background: true}, ctx());
+
+  await assert.rejects(
+    output({job: 'job_nope'}, ctx()),
+    /No job "job_nope". Running:\n- job_\w+: `sleep 30`.*\nA job's id is in the result of the run_command/s,
+  );
+
+  jobs.stopAll();
+});
+
+test('summaries name the command, not the job id', async () => {
+  const {jobs, ctx} = setup();
+  const started = await run(
+    {command: 'zsh -c "sleep 30" # ./scripts/serve.sh', background: true},
+    ctx(),
+  );
+
+  assert.match(started.summary!, /running in the background$/);
+  assert.doesNotMatch(started.summary!, /job_/);
+
+  const r = await stop({}, ctx());
+  assert.doesNotMatch(r.summary!, /job_/);
+  assert.match(r.summary!, /was stopped after/);
+  jobs.stopAll();
+});
+
+test('the context lists running jobs while there are any, and says when there are none left', async () => {
+  const {sandbox, jobs, ctx} = setup();
+  const context = () =>
+    buildContext(
+      {sandbox, policy: 'yolo', jobs: jobs.running()},
+      {snapshots: false},
+    );
+
+  const none = await context();
+  assert.ok(!none.some(s => s.title === 'Background commands'));
+
+  await run({command: 'sleep 30', background: true}, ctx());
+  const one = await context();
+  const reminder = renderReminder(stateOf(none), one);
+  assert.match(
+    reminder!,
+    /# Background commands\n.*command_stop\.\n- job_\w+: `sleep 30` \(since \d\d:\d\d\)/,
+  );
+
+  // Nothing about it changes while it runs, so it isn't told again.
+  assert.equal(renderReminder(stateOf(one), await context()), undefined);
+
+  jobs.stopAll();
+  await jobs.latest()!.done;
+  assert.match(
+    renderReminder(stateOf(one), await context())!,
+    /Background commands/,
+  );
+});
+
+test('the model reads output without colours, with progress lines at their last state', () => {
+  assert.equal(
+    forModel('\x1b[32mok\x1b[0m\n10%\r50%\r100%\ndone\r\n'),
+    'ok\n100%\ndone\n',
+  );
+});

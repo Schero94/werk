@@ -1,3 +1,4 @@
+import {commandOutput, commandStop} from './command-jobs.ts';
 import {type Tool, toolFromDef} from './define-tool.ts';
 import {editFile} from './edit-file.ts';
 import {listFiles} from './list-files.ts';
@@ -16,6 +17,8 @@ export const tools = {
   multi_edit: multiEdit,
   write_file: writeFile,
   run_command: runCommand,
+  command_output: commandOutput,
+  command_stop: commandStop,
 };
 
 export type ToolName = keyof typeof tools;

@@ -1,5 +1,6 @@
 export {ArtifactCard} from './artifact-card';
 export {ArtifactView} from './artifact-view';
+export {type CommandCall, CommandView} from './command-view';
 export {
   type ArtifactFix,
   ArtifactsContext,
@@ -16,4 +17,5 @@ export {
   isExplorerTabId,
   useExplorerTab,
 } from './use-explorer-tab';
+export {isCommandTabId, useCommandTabs} from './use-command-tabs';
 export {isFileTabId, useFileTabs} from './use-file-tabs';

@@ -318,6 +318,11 @@ export class AppContext {
         if (!this.isWatching(threadId))
           store.updateThread(threadId, {unread: true});
       },
+      onAttention: threadId => {
+        if (this.isWatching(threadId)) return;
+        store.updateThread(threadId, {unread: true});
+        this.broadcastWorkspace();
+      },
       // Several threads changing at once (or a turn ending, then being marked unread) go out as one workspace push.
       onStatusChanged: () => {
         if (this.statusPushPending) return;

@@ -22,6 +22,7 @@ import {
   type ToolResultPart,
 } from 'ai';
 
+import {type Jobs, jobNotes} from '../../execution/jobs.ts';
 import type {Sandbox} from '../../execution/sandbox.ts';
 import {isToolOutput} from '../../execution/tool-output.ts';
 import {
@@ -164,6 +165,11 @@ export interface SessionOptions {
   /** Shapes each call for `model`: prompt, tools, messages, request options. From `resolveModel`; the base harness by default. */
   modelHarness?: ModelHarness;
   sandbox: Sandbox;
+  /**
+   * The thread's background commands, kept by the host across the sessions it builds for the thread. Without it (or on
+   * a sandbox that isn't `longRunning`), commands end with their call. Subagents never get it.
+   */
+  jobs?: Jobs;
   policy?: ApprovalPolicy;
   /** Maximum model calls per user turn. */
   maxSteps?: number;
@@ -304,7 +310,11 @@ export class Session {
         window: this.opts.contextWindow,
       })),
       stepBudgetNotes(this.opts.maxSteps),
+      ...(this.jobs ? [jobNotes(this.jobs)] : []),
     ];
+
+    // Job events outside a turn (output, an ending) go out as this session's, continuing its numbering.
+    if (this.jobs) this.jobs.onEvent = event => this.emit(event);
 
     this.notes = new NoteLedger(sources);
     // Resuming a turn that never finished: its calls without results were cut off mid-run.
@@ -313,6 +323,11 @@ export class Session {
 
   get running(): boolean {
     return this.abort !== undefined;
+  }
+
+  /** The thread's background commands, where this session's sandbox can run them. */
+  private get jobs(): Jobs | undefined {
+    return this.opts.sandbox.longRunning ? this.opts.jobs : undefined;
   }
 
   /**
@@ -351,6 +366,10 @@ export class Session {
         return;
       case 'session.cancel':
         this.cancel();
+
+        return;
+      case 'job.stop':
+        this.opts.jobs?.stop(msg.jobId, 'user');
 
         return;
     }
@@ -422,6 +441,8 @@ export class Session {
     if (attachments.length && !this.opts.readAttachment)
       throw new Error("This session can't receive attachments");
     this.steers.push({text, attachments});
+    // An agent waiting on a command gets the message now rather than when the wait ends.
+    this.jobs?.wake();
 
     return true;
   }
@@ -684,6 +705,7 @@ export class Session {
         namespaces: this.opts.loadTools
           ? (this.extra.deferred ?? [])
           : undefined,
+        jobs: this.jobs?.running(),
       },
       {snapshots: !before},
     );
@@ -1483,6 +1505,7 @@ export class Session {
       sandbox: this.opts.sandbox,
       signal,
       callId: toolCallId,
+      ...(this.jobs && {jobs: this.jobs}),
       onOutput: chunk =>
         this.emit({type: 'tool.output', callId: toolCallId, chunk}),
       spawn: child => this.spawn(child),

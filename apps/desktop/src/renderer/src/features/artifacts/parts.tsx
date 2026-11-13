@@ -14,6 +14,7 @@ import {
   FolderTreeIcon,
   GlobeIcon,
   PresentationIcon,
+  SquareTerminalIcon,
 } from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
@@ -21,7 +22,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 
 import type {ArtifactVersion} from './model';
 
-/** A page the agent built, a canvas it drew, a project file the user opened, or a browser tab. */
+/** A page the agent built, a canvas it drew, a project file the user opened, a browser tab or a command's output. */
 export function ArtifactIcon({
   kind,
   size = 14,
@@ -40,7 +41,9 @@ export function ArtifactIcon({
           ? GlobeIcon
           : kind === 'explorer'
             ? FolderTreeIcon
-            : AppWindowIcon;
+            : kind === 'command'
+              ? SquareTerminalIcon
+              : AppWindowIcon;
 
   return (
     <Icon

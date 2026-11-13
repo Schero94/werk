@@ -11,14 +11,16 @@ import {
   HostEvents,
 } from '@n8n-loop/host';
 import type {Pushes} from '@n8n-loop/protocol/host-api/ipc';
-import {app, BrowserWindow} from 'electron';
+import {app, BrowserWindow, dialog} from 'electron';
 
 import {AppBrowser} from './browser';
 import {DevData} from './dev-data';
 import {electronEnv} from './electron-env';
 import {EventBatcher} from './event-batcher';
+import {AppFind} from './find';
 import {browserHandlers} from './ipc/browser-handlers';
 import {devDataHandlers} from './ipc/dev-data-handlers';
+import {findHandlers} from './ipc/find-handlers';
 import {ipcAdapter} from './ipc/register';
 import {terminalHandlers} from './ipc/terminal-handlers';
 import {handlePreviews, registerPreviewScheme} from './preview-scheme';
@@ -75,6 +77,8 @@ registerPreviewScheme();
 const window = new MainWindow();
 // Lives as long as the app, across the dev build's host rebuilds, so the page and its sign-ins stay put.
 const browser = new AppBrowser(window);
+// Find in page (Cmd+F), over the window or a browser tab; lives as long as the browser does.
+const find = new AppFind(window, browser);
 // The window is one subscriber to what the host pushes; a remote client would be another.
 const events = new HostEvents();
 let host: Host | undefined;
@@ -131,6 +135,7 @@ function boot(): Host {
   appHandlers = {
     ...terminalHandlers(built.context, tabs, shells),
     ...browserHandlers(browser),
+    ...findHandlers(find),
     ...devDataHandlers(devData, restart),
     ...updater.handlers(),
   };
@@ -143,7 +148,12 @@ const QUIT_SNAPSHOT_MS = 5000;
 
 async function shutdown(): Promise<void> {
   terminals?.shutdown();
-  if (quitting) browser.dispose();
+
+  if (quitting) {
+    find.dispose();
+    browser.dispose();
+  }
+
   await host?.dispose(QUIT_SNAPSHOT_MS);
 }
 
@@ -176,7 +186,12 @@ app.whenReady().then(() => {
     () => ({...host?.handlers, ...appHandlers}) as Handlers,
   );
 
-  ipcAdapter(dispatcher, window.isTrustedSender);
+  // The find bar's page may only drive find; the window's may make every call.
+  ipcAdapter(
+    dispatcher,
+    (e, name) => window.isTrustedSender(e) || find.isBarCall(e, name),
+  );
+
   const contents = window.browserWindow?.webContents;
   contents?.once('did-finish-load', () => mark('page-loaded'));
   // The renderer's first paint; after it the user sees the app.
@@ -196,11 +211,38 @@ let quitting = false;
 /** Longest a quit may take in all; past it the app exits anyway rather than linger as an invisible process. */
 const QUIT_HARD_MS = QUIT_SNAPSHOT_MS + 3000;
 
+/** Asks before quitting stops commands the agent left running in the background; false when the user stays. */
+function confirmStopJobs(): boolean {
+  const running = host?.context.threads.runningJobs() ?? 0;
+  if (!running) return true;
+  const options = {
+    type: 'question' as const,
+    buttons: ['Quit and stop them', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    message:
+      running === 1
+        ? 'A command is still running.'
+        : `${running} commands are still running.`,
+    detail:
+      'Quitting stops them. The agent is told they ended when you open the thread again.',
+  };
+
+  const win = window.browserWindow;
+
+  return (
+    (win
+      ? dialog.showMessageBoxSync(win, options)
+      : dialog.showMessageBoxSync(options)) === 0
+  );
+}
+
 app.on('before-quit', event => {
   if (quitReady) return;
   // Hold the quit until the last snapshots are written, then quit for real.
   event.preventDefault();
   if (quitting) return;
+  if (!confirmStopJobs()) return;
   quitting = true;
   // MCP servers and terminals have no deadline of their own; a hung one mustn't keep the app alive.
   setTimeout(() => app.exit(0), QUIT_HARD_MS).unref();

@@ -6,6 +6,7 @@
 export interface ExecOptions {
   /** Workspace path to run in; defaults to the first mount. */
   cwd?: string;
+  /** 0 for no limit, where `Sandbox.longRunning` says it's allowed. */
   timeoutMs?: number;
   signal?: AbortSignal;
   onChunk?: (chunk: string) => void;
@@ -108,6 +109,11 @@ export interface Sandbox {
   outsideFolder?(workspacePath: string): string | undefined;
   /** Lets file tools reach, and shell commands write, an absolute folder outside the mounts. */
   allowFolder?(dir: string): void;
+  /**
+   * `exec` can run without a time limit (`timeoutMs: 0`) and streams output as it prints, so a command can be left
+   * running in the background.
+   */
+  readonly longRunning?: boolean;
   /** Commands run under OS isolation that `ExecOptions.unsandboxed` can lift. */
   readonly canEscalate?: boolean;
 }

@@ -10,6 +10,7 @@ import {ARTIFACT_TOOLS} from '@n8n-loop/protocol/host-api/artifacts';
 import {SHOW_CANVAS} from '@n8n-loop/protocol/host-api/canvas';
 import {SHOW_PREVIEW} from '@n8n-loop/protocol/host-api/preview';
 
+import {JOB_TOOLS, jobOfCall} from './job-refs';
 import type {Item} from './transcript-reducer';
 
 export type ToolItem = Extract<Item, {kind: 'tool'}>;
@@ -244,6 +245,16 @@ function groupActivity(items: Item[]): Grouped[] {
     }
 
     const last = out.at(-1);
+    // A wait on or stop of a background command started in this same run of calls shows on that command's row
+    // (its "agent is waiting" and how it ended), so it isn't a row of its own.
+    if (
+      item.kind === 'tool' &&
+      JOB_TOOLS.has(item.tool) &&
+      item.status !== 'error' &&
+      last?.kind === 'activity' &&
+      startedIn(last.items, item)
+    )
+      continue;
     if (last?.kind === 'activity') last.items.push(item as ActivityItem);
     else
       out.push({
@@ -256,10 +267,27 @@ function groupActivity(items: Item[]): Grouped[] {
   return out;
 }
 
+/** Whether the background command a wait or stop acted on was started by one of these calls. */
+function startedIn(items: readonly ActivityItem[], call: ToolItem): boolean {
+  const waitingId = items.find(
+    (i): i is ToolItem =>
+      i.kind === 'tool' && i.job?.state === 'running' && i.job.waiting,
+  )?.job?.id;
+
+  const id = jobOfCall(call, waitingId);
+
+  return (
+    id !== undefined &&
+    items.some(i => i.kind === 'tool' && (i as ToolItem).job?.id === id)
+  );
+}
+
 export const TOOL_VERBS: Record<string, [string, string]> = {
   read_file: ['read', 'file'],
   list_files: ['listed', 'folder'],
   run_command: ['ran', 'command'],
+  command_output: ['waited on', 'command'],
+  command_stop: ['stopped', 'command'],
   search: ['searched', 'time'],
   grep: ['searched', 'time'],
   write_file: ['wrote', 'file'],
@@ -285,6 +313,8 @@ const TOOL_PROGRESS: Record<string, string> = {
   read_file: 'reading file',
   list_files: 'listing folder',
   run_command: 'running command',
+  command_output: 'waiting on command',
+  command_stop: 'stopping command',
   search: 'searching',
   grep: 'searching',
   write_file: 'writing file',

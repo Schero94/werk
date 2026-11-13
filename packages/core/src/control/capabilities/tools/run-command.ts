@@ -1,5 +1,6 @@
 import {z} from 'zod';
 
+import {clock, type Job} from '../../../execution/jobs.ts';
 import {
   INLINE_CHARS,
   spillLargeOutput,
@@ -12,6 +13,17 @@ import {defineTool} from './define-tool.ts';
 
 /** Most of a command's output kept in memory to save; beyond it, the saved file has the sandbox's head and tail. */
 const MAX_KEPT_CHARS = 16 * 1024 * 1024;
+/** How long a foreground command runs when the call gives no limit; the sandbox's own default. */
+const DEFAULT_TIMEOUT_MS = 120_000;
+/** How long a background start waits before returning, to report a command that fails right away. */
+const START_GRACE_MS = 1500;
+
+/** Told to the model when it detaches a command itself, where it could have run it as a job. */
+const DETACH_HINT =
+  '[Next time, run long commands with background: true instead of nohup or &: the app keeps them, streams their ' +
+  'output to the user and can stop them, and command_output waits for them without sleep.]';
+
+const DETACHES = /\bnohup\b|&\s*(?:$|;|disown)|\bsetsid\b/m;
 
 /** Told to the model when a sandboxed command failed and its output looks like the sandbox refused it. */
 const DENIED_HINT =
@@ -22,7 +34,11 @@ const DENIED_HINT =
 export const runCommand = defineTool({
   description:
     'Run a shell command and return its combined stdout/stderr and exit code. ' +
-    'Use for builds, tests, git and package managers. Commands are non-interactive.',
+    'Use for builds, tests, git and package managers. Commands are non-interactive.\n' +
+    'Long-running commands (dev servers, releases, long builds or test runs): pass background: true. The command keeps ' +
+    'running after the call returns its job id, the user sees its output live, and command_output waits for it or ' +
+    'reads what it printed. Never detach commands yourself with nohup or & and poll a log with sleep. A foreground ' +
+    'command still running at timeout_ms becomes a background job instead of being killed.',
   schema: z.object({
     command: z.string().min(1),
     cwd: z
@@ -31,7 +47,21 @@ export const runCommand = defineTool({
       .describe(
         'Workspace directory to run in (default: the first workspace folder)',
       ),
-    timeout_ms: z.number().int().min(1000).max(600_000).optional(),
+    timeout_ms: z
+      .number()
+      .int()
+      .min(1000)
+      .max(600_000)
+      .optional()
+      .describe(
+        'How long to wait for it (default 120000). Where background commands are available, one still running then keeps running as a job.',
+      ),
+    background: z
+      .boolean()
+      .optional()
+      .describe(
+        'Start it and return its job id right away, leaving it running. Check on it with command_output; stop it with command_stop.',
+      ),
     outside_sandbox: z
       .boolean()
       .optional()
@@ -70,9 +100,72 @@ export const runCommand = defineTool({
   },
   paths: ({cwd}) => (cwd ? [cwd] : []),
   async run(
-    {command, cwd, timeout_ms, outside_sandbox},
-    {sandbox, signal, onOutput, callId},
+    {command, cwd, timeout_ms, outside_sandbox, background},
+    {sandbox, signal, onOutput, callId, jobs},
   ) {
+    const unsandboxed = Boolean(outside_sandbox && sandbox.canEscalate);
+    const hint = DETACHES.test(command) && jobs ? `\n${DETACH_HINT}` : '';
+
+    if (jobs) {
+      const job = jobs.start(sandbox, {
+        callId: callId ?? '',
+        command,
+        cwd,
+        unsandboxed,
+        onOutput,
+      });
+
+      const limit = background
+        ? START_GRACE_MS
+        : (timeout_ms ?? DEFAULT_TIMEOUT_MS);
+
+      const ended = await raceJob(job, limit, signal);
+
+      if (ended === 'aborted') {
+        // Stopping the turn stops a command the turn is waiting on; one already in the background keeps running.
+        job.stop();
+        await job.done;
+      }
+
+      if (job.running) {
+        job.detach();
+        const so = job.read();
+        const why = background
+          ? `Started as job ${job.id}.`
+          : `Still running after ${clock(limit)}, so it keeps running as job ${job.id}.`;
+
+        return {
+          ok: true,
+          output: `${why} The user watches its output live. Wait for it once with command_output (job: "${job.id}"); stop it with command_stop when you're done with it. All of its output goes to ${job.logFile}.${
+            so.trim()
+              ? `\n\nOutput so far:\n${await shownOutput(so, callId, false)}`
+              : ''
+          }`,
+          summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → running in the background`,
+        };
+      }
+
+      const r = job.result!;
+      const status =
+        ended === 'aborted' ? 'stopped' : `exit code ${r.exitCode}`;
+
+      const whole = r.truncated && job.whole ? job.whole : r.output;
+      const shown = await shownOutput(whole, callId, r.truncated);
+      const denied =
+        r.sandboxDenied && sandbox.canEscalate ? `\n${DENIED_HINT}` : '';
+
+      return {
+        ok: ended !== 'aborted',
+        output: `${shown || '(no output)'}\n\n[${status}]${denied}${hint}`,
+        summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → ${status}`,
+      };
+    }
+
+    if (background)
+      throw new Error(
+        "Commands can't run in the background here; run it in the foreground with a timeout_ms that fits it.",
+      );
+
     // The sandbox keeps only the start and end of a long output; keep all of it here, so it can be saved whole.
     let full = '';
     let overflow = false;
@@ -83,7 +176,6 @@ export const runCommand = defineTool({
       else overflow = true;
     };
 
-    const unsandboxed = Boolean(outside_sandbox && sandbox.canEscalate);
     const r = await sandbox.exec(command, {
       cwd,
       timeoutMs: timeout_ms,
@@ -103,9 +195,10 @@ export const runCommand = defineTool({
           })
         : whole;
 
-    const hint =
+    const denied =
       r.sandboxDenied && sandbox.canEscalate ? `\n${DENIED_HINT}` : '';
-    const output = `${shown || '(no output)'}\n\n[${status}]${hint}`;
+
+    const output = `${shown || '(no output)'}\n\n[${status}]${denied}`;
 
     // The call fails only if it couldn't run the command to the end; the command's own exit code is its result.
     return {
@@ -115,3 +208,41 @@ export const runCommand = defineTool({
     };
   },
 });
+
+/** Waits for a job to end, at most `ms`, or until `signal` aborts. */
+async function raceJob(
+  job: Job,
+  ms: number,
+  signal: AbortSignal,
+): Promise<'ended' | 'timeout' | 'aborted'> {
+  if (signal.aborted) return 'aborted';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+
+  try {
+    return await Promise.race([
+      job.done.then(() => 'ended' as const),
+      new Promise<'timeout'>(resolve => {
+        timer = setTimeout(() => resolve('timeout'), ms);
+      }),
+      new Promise<'aborted'>(resolve => {
+        onAbort = () => resolve('aborted');
+        signal.addEventListener('abort', onAbort, {once: true});
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    if (onAbort) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+/** A command's output as the model gets it: whole when it's small, else its ends and the path of the rest. */
+function shownOutput(
+  output: string,
+  callId: string | undefined,
+  force: boolean,
+): Promise<string> | string {
+  return output.length > INLINE_CHARS || force
+    ? spillLargeOutput(output, {id: callId, preview: 'ends', force})
+    : output;
+}

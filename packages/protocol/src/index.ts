@@ -5,6 +5,7 @@ import {MAX_REMEMBERED_RULES, PermissionRule} from './permissions.ts';
 import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
 
 export * from './app.ts';
+export * from './commands.ts';
 export * from './mcp.ts';
 export * from './long-term-memory.ts';
 export * from './memory.ts';
@@ -150,6 +151,8 @@ export const ClientMsg = z.discriminatedUnion('type', [
     remember: z.array(PermissionRule).max(MAX_REMEMBERED_RULES).optional(),
   }),
   z.object({type: z.literal('session.cancel')}),
+  /** Stops a command running in the background. Stopping the turn doesn't; this does. */
+  z.object({type: z.literal('job.stop'), jobId: z.string()}),
 ]);
 export type ClientMsg = z.infer<typeof ClientMsg>;
 
@@ -249,6 +252,31 @@ export const CoreEvent = z.discriminatedUnion('type', [
     summary: z.string(),
     /** The result the model saw, possibly truncated. Absent when the tool never ran. */
     output: z.string().optional(),
+  }),
+  /**
+   * A command that runs in the background changed state: it started (the call returned while it kept running), the agent
+   * began or stopped waiting on it, or it ended. Its output keeps arriving as `tool.output` of the call that started it,
+   * after that call finished; the ending event carries the tail of it, which outlasts the saved thread.
+   */
+  z.object({
+    ...base,
+    type: z.literal('job.updated'),
+    callId: z.string(),
+    jobId: z.string(),
+    command: z.string(),
+    /** When the command started, in ms since the epoch. */
+    startedAt: z.number(),
+    /** `ended`: the app closed or crashed while it ran, so how it would have ended isn't known. */
+    state: z.enum(['running', 'exited', 'stopped', 'ended']),
+    exitCode: z.number().int().nullable().optional(),
+    stoppedBy: z.enum(['user', 'agent']).optional(),
+    endedAt: z.number().optional(),
+    /** The agent is waiting for it to end or print more. */
+    waiting: z.boolean().optional(),
+    /** The end of the output, on the event that ends it. */
+    output: z.string().optional(),
+    /** The file holding all of its output. */
+    logFile: z.string().optional(),
   }),
   /** How many tokens the conversation occupies in the model's context window, after each model call. */
   z.object({

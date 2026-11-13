@@ -1,18 +1,31 @@
-import {parseMcpToolName, toolCallSubject} from '@n8n-loop/protocol';
-import {useEffect, useState} from 'react';
+import {
+  parseMcpToolName,
+  shortCommand,
+  toolCallSubject,
+} from '@n8n-loop/protocol';
+import {useContext, useEffect, useRef, useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
 import {FileTree} from '@/components/file-tree';
 import {ChevronRightIcon, SpinnerIcon, XIcon} from '@/components/icons';
 // From its own file: the changes index pulls in file-changes, which imports this feature back.
+import {useArtifacts} from '@/features/artifacts/context';
 import {ChangeCard, ExcerptCard} from '@/features/changes/change-card';
 import {McpLogo} from '@/features/mcp';
 import {CommandTerminal} from '@/features/terminal';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {type EditStrings, multiEditStrings} from './edit-input';
 import {APP_TOOL_LABELS, progressLabel} from './group-items';
-import type {Item} from './transcript-reducer';
+import {
+  JOB_TOOLS,
+  JobIndexContext,
+  type JobRef,
+  jobOfCall,
+  showJobRow,
+} from './job-refs';
+import type {Item, JobInfo} from './transcript-reducer';
 
 // Results line up with the status icon's left edge, i.e. the summary's left padding.
 const RESULT_MARGIN = 'mt-1.5 mr-0 mb-2 ml-1.5';
@@ -54,6 +67,8 @@ const TOOL_LABELS: Record<string, string> = {
   browser_navigate: 'Browse',
   browser_eval: 'Script',
   browser_screenshot: 'Screenshot',
+  command_output: 'Wait',
+  command_stop: 'Stop',
 };
 
 /** A tool's label: its short name when it has one, else its ID with words split and capitalized. */
@@ -92,14 +107,35 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
   // diff is a Monaco editor, too heavy to build for every call in a long thread.
   const [opened, setOpened] = useState(false);
   const path = toolCallSubject(item.input) ?? '';
+  const {openCommand} = useArtifacts();
+  const command = item.tool === 'run_command' ? commandInput(item.input) : null;
+  const shown = command ? commandState(item) : null;
+  const job = shown?.job;
+  const status = shown?.status ?? item.status;
+  const details = useRef<HTMLDetailsElement>(null);
+  const jobs = useContext(JobIndexContext);
+  // A wait or stop names the command it acted on, and links to that command's row.
+  const actedOn = JOB_TOOLS.has(item.tool)
+    ? jobOfCall(item, jobs.waitingId)
+    : undefined;
+
+  const ref = actedOn ? jobs.byId.get(actedOn) : undefined;
+  // A command left running in the background opens once, so its output streams in view.
+  const jobId = job?.state === 'running' ? job.id : undefined;
+  useEffect(() => {
+    if (jobId && details.current && !details.current.open)
+      details.current.open = true;
+  }, [jobId]);
 
   return (
     <details
+      ref={details}
+      data-job-id={job?.id}
       className="group/tool type-small"
       onToggle={e => e.currentTarget.open && setOpened(true)}
     >
       <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft [&::-webkit-details-marker]:hidden">
-        {item.status === 'error' && (
+        {status === 'error' && (
           <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-warning-soft text-warning-ink">
             <XIcon size={12} />
           </span>
@@ -141,12 +177,33 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
               <span className="animate-thinking font-sans font-normal text-muted-soft">
                 {capitalize(progressLabel(item.tool))}
               </span>
+            ) : JOB_TOOLS.has(item.tool) ? (
+              jobCallSubject(item, ref)
             ) : (
               toolSubject(item.tool, item.input) || item.summary
             )}
           </span>
         )}
-        {item.status === 'running' && <RunningIndicator />}
+        {job ? (
+          <JobStatus job={job} />
+        ) : (
+          item.status === 'running' && <RunningIndicator />
+        )}
+        {actedOn && ref && (
+          <button
+            type="button"
+            onClick={e => {
+              e.preventDefault();
+              showJobRow(actedOn, ref, openCommand);
+            }}
+            className={cn(
+              'shrink-0 cursor-pointer rounded-(--radius-sm) px-1.5 py-px text-[11.5px] text-muted-soft transition-colors hover:bg-surface-strong hover:text-ink',
+              item.status !== 'running' && 'ml-auto',
+            )}
+          >
+            Show command
+          </button>
+        )}
         <ChevronRightIcon
           size={12}
           className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100"
@@ -154,13 +211,16 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
       </summary>
       {!opened ? null : item.tool === 'read_file' && item.status === 'ok' ? (
         <FileExcerpt output={item.output} path={path} />
-      ) : item.tool === 'run_command' && commandInput(item.input) ? (
+      ) : command ? (
         <div className={RESULT_MARGIN}>
           <CommandTerminal
-            {...commandInput(item.input)!}
-            output={item.output}
-            running={item.status === 'running'}
-            failed={item.status === 'error'}
+            {...command}
+            output={shown!.output}
+            running={status === 'running'}
+            failed={status === 'error'}
+            onOpenTab={
+              openCommand && (() => openCommand(item.id, command.command))
+            }
           />
         </div>
       ) : item.tool === 'list_files' && item.status === 'ok' ? (
@@ -182,6 +242,98 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
   );
 }
 
+/**
+ * What a wait or stop acted on: the command's short name while it runs, then the tool's summary ("Waited for
+ * fake-build.sh · exited 0 after 0:36"), which names it too.
+ */
+function jobCallSubject(
+  item: Extract<Item, {kind: 'tool'}>,
+  ref: JobRef | undefined,
+): string {
+  const name = ref ? shortCommand(ref.command) : undefined;
+  if (item.status === 'running') return name ?? 'background command';
+
+  return item.summary ?? name ?? '';
+}
+
+/**
+ * A background command's state at the row's right end: a "background" tag, then while it runs a live dot, the time
+ * since it started (from the job, so it's right after a reload), whether the agent is waiting on it, and Stop.
+ */
+function JobStatus({job}: {job: JobInfo}) {
+  const running = job.state === 'running';
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+
+    return () => clearInterval(timer);
+  }, [running]);
+
+  const ended =
+    job.state === 'exited'
+      ? `exit ${job.exitCode ?? '?'}`
+      : job.state === 'stopped'
+        ? job.stoppedBy === 'user'
+          ? 'stopped'
+          : 'stopped by the agent'
+        : 'ended when the app closed';
+
+  return (
+    <span className="ml-auto inline-flex shrink-0 items-center gap-2 text-muted-soft">
+      <span className="rounded-(--radius-sm) bg-surface-strong px-1.5 py-px text-[10.5px] font-medium tracking-wide text-muted-ink uppercase">
+        background
+      </span>
+      {running ? (
+        <>
+          {job.waiting && (
+            <span className="text-[11.5px]">agent is waiting</span>
+          )}
+          <span className="relative inline-flex size-2">
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
+            <span className="relative inline-flex size-2 rounded-full bg-success" />
+          </span>
+          <span className="font-mono text-[11.5px] tabular-nums">
+            {clock(now - job.startedAt)}
+          </span>
+          <button
+            type="button"
+            onClick={e => {
+              // Inside the summary: stopping mustn't also open or close the row.
+              e.preventDefault();
+              stopJob(job.id);
+            }}
+            className="cursor-pointer rounded-(--radius-sm) border border-hairline px-1.5 py-px text-[11.5px] text-muted-ink transition-colors hover:border-danger hover:text-danger"
+          >
+            Stop
+          </button>
+        </>
+      ) : (
+        <span
+          className={cn(
+            'font-mono text-[11.5px]',
+            job.state === 'exited' && job.exitCode !== 0 && 'text-danger',
+          )}
+        >
+          {ended}
+          {job.endedAt !== undefined &&
+            ` · ${clock(job.endedAt - job.startedAt)}`}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** "3:25", "1:02:07": how long a command has run. */
+export function clock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, '0');
+
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
 /** A running call's spinner and the seconds since this row mounted, at the row's right end. */
 function RunningIndicator() {
   const [start] = useState(() => Date.now());
@@ -200,6 +352,40 @@ function RunningIndicator() {
       </span>
     </span>
   );
+}
+
+/**
+ * What a run_command call's terminal shows: the call's own result, or for a command left running in the background,
+ * what the command printed and how it ended.
+ */
+export function commandState(item: Extract<Item, {kind: 'tool'}>): {
+  output: string;
+  status: 'running' | 'ok' | 'error';
+  job?: JobInfo;
+} {
+  const {job} = item;
+  if (!job) return {output: item.output, status: item.status};
+  if (job.state === 'running')
+    return {output: job.output, status: 'running', job};
+  const ending =
+    job.state === 'exited'
+      ? `exit code ${job.exitCode ?? 'null'}`
+      : job.state === 'stopped'
+        ? job.stoppedBy === 'user'
+          ? 'stopped by you'
+          : 'stopped by the agent'
+        : 'ended when the app closed';
+
+  return {
+    output: `${job.output.replace(/\s+$/, '') || '(no output)'}\n\n[${ending}]`,
+    status: job.state === 'exited' && job.exitCode !== 0 ? 'error' : 'ok',
+    job,
+  };
+}
+
+/** Stops a command running in the background. */
+export function stopJob(jobId: string): void {
+  void host.send({type: 'job.stop', jobId});
 }
 
 /** A run_command call's command and working directory, or null when the input isn't one. */

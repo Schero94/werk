@@ -17,13 +17,17 @@ import {
   type ArtifactsContextValue,
   ArtifactView,
   collectArtifacts,
+  type CommandCall,
+  CommandView,
   EXPLORER_TAB_ID,
   ExplorerView,
   FileView,
   isArtifactTabId,
+  isCommandTabId,
   isExplorerTabId,
   isFileTabId,
   useArtifactTabs,
+  useCommandTabs,
   useExplorerTab,
   useFileTabs,
   versionAt,
@@ -74,6 +78,7 @@ import {
   observationsAt,
   windowAt,
 } from '@/features/context-meter';
+import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {CloudSetup, NewThread, StartError, Welcome} from '@/features/home';
 import {McpIconsContext, useMcpIcons} from '@/features/mcp';
 import {
@@ -102,7 +107,12 @@ import {
   ToolView,
   usePlaceTabs,
 } from '@/features/tabs';
-import {awaitingUser} from '@/features/transcript';
+import {
+  awaitingUser,
+  commandInput,
+  commandState,
+  JobBar,
+} from '@/features/transcript';
 import {
   KeyErrorCard,
   KeyFixContext,
@@ -390,6 +400,33 @@ export function App() {
   // Project files the user opened from the transcript as artifacts.
   const fileTabs = useFileTabs(threadId);
   const openFileTab = fileTabs.open;
+  // Commands' output the user opened full size from the transcript.
+  const commandTabs = useCommandTabs(threadId);
+  const openCommandTab = commandTabs.open;
+  // What each open command tab shows: its call as the transcript has it now, live while it runs.
+  const commandCalls = useMemo(() => {
+    const calls = new Map<string, CommandCall>();
+    if (commandTabs.tabs.length === 0) return calls;
+    const wanted = new Set(commandTabs.tabs.map(t => t.callId));
+
+    for (const item of transcript.items) {
+      if (item.kind !== 'tool' || !wanted.has(item.id)) continue;
+      const input = commandInput(item.input);
+
+      if (input) {
+        const {output, status, job} = commandState(item);
+        calls.set(item.id, {
+          ...input,
+          output,
+          status,
+          ...(job?.state === 'running' && {jobId: job.id}),
+        });
+      }
+    }
+
+    return calls;
+  }, [commandTabs.tabs, transcript.items]);
+
   // The project's files, browsed IDE-style with the sidebar as the tree.
   const explorer = useExplorerTab(threadId);
   const openExplorer = explorer.open;
@@ -409,6 +446,14 @@ export function App() {
   );
 
   // While the agent works in the browser and the chat is in front, a peek over the chat opens its page.
+  const jobsRunning = useMemo(
+    () =>
+      transcript.items.some(
+        i => i.kind === 'tool' && i.job?.state === 'running',
+      ),
+    [transcript.items],
+  );
+
   const peekBrowser = browsingNow(transcript.items, transcript.running)
     ? (browserTabs.tabs.find(t => t.id === agentBrowserId) ??
       browserTabs.tabs.at(-1))
@@ -443,6 +488,9 @@ export function App() {
             );
           }
         : undefined,
+      openCommand: threadId
+        ? (callId, command) => setActiveTabId(openCommandTab(callId, command))
+        : undefined,
     }),
     [
       threadId,
@@ -451,6 +499,7 @@ export function App() {
       artifactFix,
       openArtifactTab,
       openFileTab,
+      openCommandTab,
       openExplorer,
       cloudThread,
       setActiveTabId,
@@ -518,6 +567,7 @@ export function App() {
     browserTabs.tabs.some(t => t.id === tab) ||
     artifactTabs.tabs.some(t => t.id === tab) ||
     fileTabs.tabs.some(t => t.id === tab) ||
+    commandTabs.tabs.some(t => t.id === tab) ||
     toolTabs.some(t => t.id === tab);
 
   const history = useNavHistory(
@@ -602,6 +652,19 @@ export function App() {
 
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
+
+  // Cmd+F finds in the window, as in Chrome; an open search follows the window to whatever it shows next.
+  useFindShortcut(
+    JSON.stringify([
+      session?.threadId ?? null,
+      activeTabId,
+      showSettings,
+      railPage,
+      showUsage,
+      showChanges,
+      editor ? [editor.projectId, editor.tab] : null,
+    ]),
+  );
 
   // A terminal tab to bring to the front once its checkout is in view. Going to another thread puts the conversation in
   // front first, so the tab waits until the checkout it belongs to is the one shown.
@@ -694,13 +757,20 @@ export function App() {
   const showingTool = showingThreadArea && Boolean(activeTool);
   const activeArtifact = artifactTabs.tabs.find(t => t.id === activeTabId);
   const activeFile = fileTabs.tabs.find(t => t.id === activeTabId);
+  const activeCommand = commandTabs.tabs.find(t => t.id === activeTabId);
   const activeBrowser = browserTabs.tabs.find(t => t.id === activeTabId);
   const activeExplorer =
     explorer.isOpen && activeTabId !== null && isExplorerTabId(activeTabId);
 
   const showingArtifact =
     showingThreadArea &&
-    Boolean(activeArtifact || activeFile || activeBrowser || activeExplorer);
+    Boolean(
+      activeArtifact ||
+      activeFile ||
+      activeCommand ||
+      activeBrowser ||
+      activeExplorer,
+    );
 
   // A tab other than the conversation is in front, covering it.
   const showingTab = showingTool || showingArtifact;
@@ -888,6 +958,7 @@ export function App() {
       const order = [
         ...artifactTabs.tabs.map(t => t.id),
         ...fileTabs.tabs.map(t => t.id),
+        ...commandTabs.tabs.map(t => t.id),
         ...browserTabs.tabs.map(t => t.id),
         ...(explorer.isOpen ? [EXPLORER_TAB_ID] : []),
         ...toolTabs.map(t => t.id),
@@ -899,6 +970,7 @@ export function App() {
     if (isBrowserTabId(id)) browserTabs.close(id);
     else if (isArtifactTabId(id)) artifactTabs.close(id);
     else if (isFileTabId(id)) fileTabs.close(id);
+    else if (isCommandTabId(id)) commandTabs.close(id);
     else if (isExplorerTabId(id)) explorer.close();
     else if (place && local)
       void local
@@ -1151,6 +1223,11 @@ export function App() {
                       id: t.id,
                       title: t.title,
                       kind: 'file' as const,
+                    })),
+                    ...commandTabs.tabs.map(t => ({
+                      id: t.id,
+                      title: t.title,
+                      kind: 'command' as const,
                     })),
                     ...browserTabs.tabs.map(t => ({
                       id: t.id,
@@ -1438,6 +1515,11 @@ export function App() {
                             title: t.title,
                             kind: 'file' as const,
                           })),
+                          ...commandTabs.tabs.map(t => ({
+                            id: t.id,
+                            title: t.title,
+                            kind: 'command' as const,
+                          })),
                           ...(explorer.isOpen
                             ? [
                                 {
@@ -1679,6 +1761,13 @@ export function App() {
                     )}
                 </div>
 
+                {jobsRunning && !showingProjectPage && project && hasItems && (
+                  // In the flow above the message box, not over the transcript, whose end it would hide.
+                  <ComposerDock className="pb-0">
+                    <JobBar items={transcript.items} />
+                  </ComposerDock>
+                )}
+
                 {!showingProjectPage &&
                   project &&
                   session.error &&
@@ -1739,6 +1828,7 @@ export function App() {
               {/* Every open artifact stays mounted, like tool tabs, so its page keeps its state between visits. */}
               {(artifactTabs.tabs.length +
                 fileTabs.tabs.length +
+                commandTabs.tabs.length +
                 browserTabs.tabs.length >
                 0 ||
                 explorer.isOpen) && (
@@ -1786,6 +1876,24 @@ export function App() {
                       >
                         <FileView
                           tab={t}
+                          active={active}
+                          onBack={() => selectTab(null)}
+                          onClose={() => closeTab(t.id)}
+                        />
+                      </div>
+                    );
+                  })}
+                  {commandTabs.tabs.map(t => {
+                    const active = showingArtifact && t.id === activeTabId;
+
+                    return (
+                      <div
+                        key={t.id}
+                        className={cn('absolute inset-0', !active && 'hidden')}
+                      >
+                        <CommandView
+                          tab={t}
+                          call={commandCalls.get(t.callId)}
                           active={active}
                           onBack={() => selectTab(null)}
                           onClose={() => closeTab(t.id)}

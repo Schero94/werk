@@ -29,6 +29,14 @@ export type {
 } from './control/capabilities/app/settings-tool.ts';
 export {estimateContextBreakdown} from './control/loop/estimate.ts';
 export {
+  Job,
+  type JobState,
+  Jobs,
+  type LostJob,
+  MAX_RUNNING_JOBS,
+  type StoppedBy,
+} from './execution/jobs.ts';
+export {
   type RequestPreamble,
   requestPreamble,
 } from './control/request-context.ts';

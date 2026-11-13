@@ -12,11 +12,13 @@ export type ArtifactKind =
   | 'canvas'
   | 'file'
   | 'browser'
-  | 'explorer';
+  | 'explorer'
+  | 'command';
 
 /**
  * What users call each kind. A file is one of the project's own files the user opened from the transcript; a browser
- * is a tab of the app's built-in browser, opened by the user or the agent; the explorer browses the project's files.
+ * is a tab of the app's built-in browser, opened by the user or the agent; the explorer browses the project's files;
+ * a command is a run_command call's output, full size.
  */
 export const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = {
   preview: 'Preview',
@@ -24,6 +26,7 @@ export const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = {
   file: 'File',
   browser: 'Browser',
   explorer: 'Files',
+  command: 'Command',
 };
 
 /**

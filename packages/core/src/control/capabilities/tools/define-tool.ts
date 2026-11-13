@@ -6,6 +6,7 @@ import type {
 import type {FlexibleSchema} from 'ai';
 import {toJSONSchema, type z} from 'zod';
 
+import type {Jobs} from '../../../execution/jobs.ts';
 import type {Sandbox, WorkspaceView} from '../../../execution/sandbox.ts';
 import type {ToolSpec, ToolSpecs} from '../../../intelligence/tool-view.ts';
 import type {Spawn} from '../../loop/types.ts';
@@ -30,6 +31,8 @@ export interface RunContext {
   callId?: string;
   /** The action the user approved for this call, possibly changed from the one the tool asked about. */
   approved?: PendingAction;
+  /** The thread's background commands; absent where commands can't outlive their call (subagents, cloud sandboxes). */
+  jobs?: Jobs;
 }
 
 /**

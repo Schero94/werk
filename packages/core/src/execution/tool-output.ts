@@ -6,7 +6,7 @@ import path from 'node:path';
 import {clip, safeSlice} from '../shared/text.ts';
 
 /** Where outputs too large to hand the model whole are saved, for it to page through with read_file. */
-const TOOL_OUTPUT_DIR = path.join(os.tmpdir(), 'rokura-tool-output');
+export const TOOL_OUTPUT_DIR = path.join(os.tmpdir(), 'rokura-tool-output');
 
 /** Outputs up to this size go to the model whole. */
 export const INLINE_CHARS = 40_000;
