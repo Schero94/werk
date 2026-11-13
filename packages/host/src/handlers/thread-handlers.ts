@@ -14,6 +14,10 @@ import {
   artifactKind,
   type ThreadArtifact,
 } from '@rokura/protocol/host-api/artifacts';
+import {
+  CodeGuideInput,
+  SHOW_CODE_GUIDE,
+} from '@rokura/protocol/host-api/code-guide';
 import type {AttachmentInput} from '@rokura/protocol/host-api/inputs';
 import {previewPages} from '@rokura/protocol/host-api/preview';
 import type {GitState} from '@rokura/protocol/host-api/types';
@@ -26,6 +30,7 @@ import {
   saveAttachment,
 } from '../attachments';
 import {CloudGit} from '../cloud-git';
+import {readCodeGuide} from '../code-guide';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {forkThreadData} from '../fork';
@@ -65,6 +70,7 @@ type ThreadHandlers = Pick<
   | 'stagePendingPage'
   | 'getThreadContext'
   | 'getAgentTranscript'
+  | 'getCodeGuide'
   | 'listProjectArtifacts'
   | 'getFileDiff'
   | 'getGitState'
@@ -270,6 +276,12 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       );
 
       return {...context, pricing: ctx.pricing(threadId), memoryPricing};
+    },
+
+    getCodeGuide(threadId, callId) {
+      if (!store.thread(threadId)) throw new Error('Thread not found.');
+
+      return readCodeGuide(store.attachmentsDir(threadId), callId);
     },
 
     listProjectArtifacts(projectId, except) {
@@ -719,7 +731,17 @@ export function artifactsIn(
     if (e.type !== 'tool.finished' || !e.ok) continue;
     const call = calls.get(e.callId);
     if (!call) continue;
-    const {title, group} = previewPages(call.input);
+    const parsed =
+      call.tool === SHOW_CODE_GUIDE
+        ? CodeGuideInput.safeParse(call.input)
+        : undefined;
+
+    if (parsed && !parsed.success) continue;
+    const guide = parsed?.data;
+    const {title, group} = guide
+      ? {title: guide.title, group: guide.group ?? guide.title}
+      : previewPages(call.input);
+
     const prior = byGroup.get(group);
     // Delete first so the group moves to where its newest version was shown.
     byGroup.delete(group);

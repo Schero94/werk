@@ -32,6 +32,7 @@ import {browserTools} from './browser';
 import {canvasTools} from './canvas';
 import {ThemeChoices} from './canvas-theme';
 import {CloudThreads} from './cloud';
+import {codeGuideTools} from './code-guide';
 import {Dreamer} from './dreaming';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
@@ -275,6 +276,7 @@ export class AppContext {
           skills,
           mcp,
           askUserTools(),
+          codeGuideTools({threadDir: store.attachmentsDir(threadId)}),
           canvasTools({
             threadId,
             threadDir: store.attachmentsDir(threadId),

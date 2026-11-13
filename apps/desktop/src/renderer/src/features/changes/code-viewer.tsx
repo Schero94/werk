@@ -17,14 +17,22 @@ export function CodeViewer({
   code,
   startLine = 1,
   fill = false,
+  scroll = true,
+  highlight,
 }: {
   path: string;
   code: string;
   startLine?: number;
   /** Fills its box and scrolls inside it, for a whole file in its own tab, instead of growing with its content. */
   fill?: boolean;
+  /** Let a parent walkthrough own scrolling and grow to show all lines. */
+  scroll?: boolean;
+  /** Absolute file lines to highlight in a guided excerpt. */
+  highlight?: {startLine: number; endLine: number};
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const highlightStart = highlight?.startLine;
+  const highlightEnd = highlight?.endLine;
 
   useEffect(() => {
     const model = monaco.editor.createModel(code, languageFor(path));
@@ -42,13 +50,29 @@ export function CodeViewer({
         vertical: 'auto',
         horizontal: 'hidden',
         alwaysConsumeMouseWheel: false,
-        handleMouseWheel: true,
+        handleMouseWheel: scroll,
       },
     });
 
+    if (highlightStart !== undefined && highlightEnd !== undefined) {
+      editor.createDecorationsCollection([
+        {
+          range: new monaco.Range(
+            highlightStart - startLine + 1,
+            1,
+            highlightEnd - startLine + 1,
+            1,
+          ),
+          options: {
+            linesDecorationsClassName: 'code-guide-gutter',
+          },
+        },
+      ]);
+    }
+
     const fit = () => {
       if (host.current)
-        host.current.style.height = `${Math.min(MAX_HEIGHT, Math.max(editor.getContentHeight(), 20))}px`;
+        host.current.style.height = `${Math.min(scroll ? MAX_HEIGHT : Infinity, Math.max(editor.getContentHeight(), 20))}px`;
     };
 
     if (fill) {
@@ -70,7 +94,7 @@ export function CodeViewer({
       editor.dispose();
       model.dispose();
     };
-  }, [path, code, startLine, fill]);
+  }, [path, code, startLine, fill, scroll, highlightStart, highlightEnd]);
 
   return <div ref={host} className={fill ? 'size-full' : 'w-full'} />;
 }
