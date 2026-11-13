@@ -1,9 +1,10 @@
-import type {Placement, Project} from '@rokura/protocol/host-api/types';
+import type {Placement, Project} from '@n8n-loop/protocol/host-api/types';
 import {CloudIcon, GitBranchIcon, LaptopIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {TerminalIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {SourceIcon, sourceDetail} from '@/features/projects';
 import {host} from '@/lib/host';
 
@@ -93,12 +94,7 @@ export function WorkspaceLine({
             </span>
           </span>
         )}
-        {(cloud || canSwitch) && (
-          <PlacementSwitch
-            placement={placement}
-            onChange={canSwitch ? onPlacement : undefined}
-          />
-        )}
+        {(cloud || canSwitch) && <PlacementSwitch placement={placement} />}
       </p>
       {onOpenTerminal && (
         <Button
@@ -120,14 +116,8 @@ export function WorkspaceLine({
   );
 }
 
-/** Shows where the thread runs; clicking flips a blank thread between this computer and a cloud sandbox. */
-function PlacementSwitch({
-  placement,
-  onChange,
-}: {
-  placement: Placement;
-  onChange?: (placement: Placement) => void;
-}) {
+/** Shows where the thread runs. Moving a thread to a cloud sandbox is coming soon, so a blank thread can't switch yet. */
+function PlacementSwitch({placement}: {placement: Placement}) {
   const cloud = placement === 'cloud';
   const Icon = cloud ? CloudIcon : LaptopIcon;
   const label = cloud ? 'Cloud sandbox' : 'This computer';
@@ -138,7 +128,7 @@ function PlacementSwitch({
     </>
   );
 
-  if (!onChange)
+  if (cloud)
     return (
       <span
         className="inline-flex items-center gap-[5px]"
@@ -149,17 +139,15 @@ function PlacementSwitch({
     );
 
   return (
-    <button
-      type="button"
-      className="inline-flex items-center gap-[5px] hover:text-ink"
-      title={
-        cloud
-          ? 'Runs in its own cloud sandbox. Click to run on this computer instead.'
-          : 'Runs on this computer. Click to run in a cloud sandbox instead.'
-      }
-      onClick={() => onChange(cloud ? 'local' : 'cloud')}
-    >
-      {content}
-    </button>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span className="inline-flex cursor-not-allowed items-center gap-[5px] opacity-60" />
+        }
+      >
+        {content}
+      </TooltipTrigger>
+      <TooltipContent>Cloud sandboxes are coming soon</TooltipContent>
+    </Tooltip>
   );
 }

@@ -2,7 +2,7 @@ import {existsSync, statSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {basename, extname, join, normalize, posix, resolve} from 'node:path';
 
-import {type ExtraTools, fail, ok, toolFromDef} from '@rokura/core';
+import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
 import {
   ATTACHMENT_KEY,
   DESKTOP_WIDTH,
@@ -12,8 +12,8 @@ import {
   previewKey,
   SHOW_PREVIEW,
   THUMB_PATH,
-} from '@rokura/protocol/host-api/preview';
-import {CloudSandbox, type Mount, type Sandbox} from '@rokura/sandbox';
+} from '@n8n-loop/protocol/host-api/preview';
+import {CloudSandbox, type Mount, type Sandbox} from '@n8n-loop/sandbox';
 import {z} from 'zod';
 
 import {kitAsset} from './canvas-assets';
@@ -80,7 +80,7 @@ const schema = z.object({
     ),
 });
 
-const DESCRIPTION = `Show a web page you built in the chat, for the user to open full size and try. Build it into a folder in this thread's preview folder first; this tool only shows it, in a sandbox without network access. Pass several pages to compare versions, and the same group to show a new iteration of an earlier preview.`;
+const DESCRIPTION = `Show a web page you built in the chat, for the user to open full size and try. Use it for anything that shows how an app, screen or component looks or behaves (a UI you changed, a mockup, design options), even a quick one: a single plain index.html with no build is fine. Build it into a folder in this thread's preview folder first; this tool only shows it, in a sandbox without network access. Pass several pages to compare versions, and the same group to show a new iteration of an earlier preview.`;
 
 /** Fixed, so it can sit in the system prompt; the thread's own folder is in the context. */
 const SECTION = `${SHOW_PREVIEW} shows a page you built in the chat, live, for the user to try. Use it when seeing or clicking through something helps more than describing it: a UI you built or changed, design options to compare, a richer explanation that needs the project's own components, or a designed page the user asked for. For quick diagrams of code, architecture or data inside the conversation, use show_canvas instead: it needs no build.
@@ -125,7 +125,7 @@ export function previewTools({
         'sh',
         [
           '-c',
-          `mkdir -p "$1" && { [ -f "$1/.gitignore" ] || printf '%s\\n' "# Previews Rokura's agent builds: scratch files, never committed." '*' > "$1/.gitignore"; }`,
+          `mkdir -p "$1" && { [ -f "$1/.gitignore" ] || printf '%s\\n' "# Previews n8n Loop's agent builds: scratch files, never committed." '*' > "$1/.gitignore"; }`,
           'sh',
           dir,
         ],

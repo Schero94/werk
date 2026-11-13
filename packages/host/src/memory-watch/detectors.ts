@@ -1,4 +1,4 @@
-import type {CoreEvent, PendingAction} from '@rokura/protocol';
+import type {CoreEvent, PendingAction} from '@n8n-loop/protocol';
 
 import {WATCH_LIMITS} from './limits';
 import type {Detector} from './types';
@@ -90,8 +90,10 @@ const describe = (a: PendingAction): string | undefined =>
       ? `write ${a.path}`
       : a.kind === 'mcp'
         ? `call ${a.server}/${a.tool}`
-        : // Questions and changes to Rokura itself aren't the agent's work going wrong.
-          undefined;
+        : a.kind === 'external'
+          ? `reach ${a.directory}`
+          : // Questions and changes to Rokura itself aren't the agent's work going wrong.
+            undefined;
 
 const review = (note: string) =>
   ({

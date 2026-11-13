@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {rankBM25, searchWords} from '@rokura/core';
+import {rankBM25, searchWords} from '@n8n-loop/core';
 import {
   type MemoryActor,
   type MemoryChange,
@@ -20,7 +20,7 @@ import {
   MemorySecretError,
   type MemoryStore,
   PROPOSAL_TTL_MS,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 
 import type {HostEnv} from '../env';
 import {findSecrets} from '../secret-scan';

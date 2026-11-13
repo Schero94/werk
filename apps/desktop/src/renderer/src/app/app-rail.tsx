@@ -19,11 +19,11 @@ export function AppRail({
   onSettings: () => void;
 }) {
   return (
-    // The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome].
+    // Transparent so the window shows through; the shorthand also clears the paper layers the mailchimp theme gives [data-chrome].
     <nav
       data-chrome="rail"
       aria-label="Sections"
-      className="flex w-14 shrink-0 flex-col items-center gap-3 pt-2.5 [background:var(--color-floor)]"
+      className="flex w-14 shrink-0 flex-col items-center gap-3 pt-2.5 [background:transparent]"
     >
       <RailButton
         active={view === 'chat'}
@@ -72,9 +72,9 @@ function RailButton({
     >
       <span
         className={cn(
-          'flex size-8.5 items-center justify-center rounded-[9px] transition-[background-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) group-hover/rail:bg-floor-hover group-focus-visible/rail:outline-3 group-focus-visible/rail:outline-focus-ring group-focus-visible/rail:outline-solid',
+          'flex size-8.5 items-center justify-center rounded-[9px] transition-[background-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) group-hover/rail:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] group-focus-visible/rail:outline-3 group-focus-visible/rail:outline-focus-ring group-focus-visible/rail:outline-solid',
           active &&
-            'bg-surface shadow-(--shadow-card-edge) group-hover/rail:bg-surface',
+            'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] shadow-(--shadow-card-edge) group-hover/rail:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_13%)]',
         )}
       >
         {icon}

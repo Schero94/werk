@@ -1,4 +1,4 @@
-import type {Project} from '@rokura/protocol/host-api/types';
+import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {ChartColumnIcon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 

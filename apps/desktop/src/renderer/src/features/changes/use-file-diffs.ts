@@ -1,5 +1,5 @@
-import type {FileDiff} from '@rokura/protocol/host-api/types';
-import {useEffect, useState} from 'react';
+import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
+import {useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -22,6 +22,9 @@ export function fileStatus(
 /** Each thread's last loaded diffs, so switching back shows them at once instead of the previous thread's. */
 const diffCache = new Map<string, Map<string, LoadedDiff>>();
 
+/** How long edits must pause before diffs reload, so a run of edits loads once instead of once per edit. */
+const RELOAD_DELAY_MS = 400;
+
 /** Each changed file's before and after text, loaded once for the review page and the sidebar's tree. */
 export function useFileDiffs(
   threadId: string | null,
@@ -43,32 +46,69 @@ export function useFileDiffs(
       ? entry.diffs
       : (threadId && diffCache.get(threadId)) || new Map();
 
-  const paths = changes.map(c => c.path).join('\n');
-  // Another edit to a file already listed changes its hunks, not its path, and should load it again.
-  const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
+  // Each file's edit count: another edit to a listed file changes its hunks, not its path, and should load it again.
+  const signature = changes.map(c => `${c.hunks.length}\t${c.path}`).join('\n');
+  /** What the last load covered, so the next one fetches only the files edited since. */
+  const loaded = useRef<{
+    threadId: string | null;
+    version: number;
+    edits: Map<string, string>;
+  }>({threadId: null, version, edits: new Map()});
 
-  // `edits` and `version` only trigger a reload
   useEffect(() => {
-    if (!threadId || !paths) return setEntry({threadId, diffs: new Map()});
+    if (!threadId || !signature) {
+      loaded.current = {threadId, version, edits: new Map()};
+
+      return setEntry({threadId, diffs: new Map()});
+    }
+
+    const current = new Map(
+      signature.split('\n').map(line => {
+        const tab = line.indexOf('\t');
+
+        return [line.slice(tab + 1), line.slice(0, tab)] as const;
+      }),
+    );
+
+    const prev = loaded.current;
+    const fresh = prev.threadId !== threadId || prev.version !== version;
+    const stale = [...current].flatMap(([path, edits]) =>
+      fresh || prev.edits.get(path) !== edits ? [path] : [],
+    );
+
+    if (stale.length === 0) return;
     let live = true;
 
-    for (const path of paths.split('\n')) {
-      host
-        .getFileDiff(threadId, path)
-        .then((d): LoadedDiff => d)
-        .catch((err): LoadedDiff => ({error: ipcErrorMessage(err)}))
-        .then(d => {
-          if (!live) return;
-          const next = new Map(diffCache.get(threadId) ?? []).set(path, d);
-          diffCache.set(threadId, next);
-          setEntry({threadId, diffs: next});
-        });
-    }
+    // A thread opened fresh loads at once; edits arriving during a turn wait for a pause.
+    const timer = setTimeout(
+      () => {
+        host
+          .getFileDiffs(threadId, stale)
+          .then(
+            (ds): LoadedDiff[] => ds,
+            (err): LoadedDiff[] =>
+              stale.map(() => ({error: ipcErrorMessage(err)})),
+          )
+          .then(ds => {
+            if (!live) return;
+            const next = new Map(diffCache.get(threadId) ?? []);
+            stale.forEach((path, i) => next.set(path, ds[i]!));
+            // Files the thread no longer lists drop out.
+            for (const path of next.keys())
+              if (!current.has(path)) next.delete(path);
+            diffCache.set(threadId, next);
+            loaded.current = {threadId, version, edits: current};
+            setEntry({threadId, diffs: next});
+          });
+      },
+      fresh && prev.threadId !== threadId ? 0 : RELOAD_DELAY_MS,
+    );
 
     return () => {
       live = false;
+      clearTimeout(timer);
     };
-  }, [threadId, paths, edits, version]);
+  }, [threadId, signature, version]);
 
   return diffs;
 }

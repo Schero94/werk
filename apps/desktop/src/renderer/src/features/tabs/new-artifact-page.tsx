@@ -1,14 +1,12 @@
 import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
-  type ThreadArtifact,
-} from '@rokura/protocol/host-api/artifacts';
-import {FileTextIcon, SearchIcon} from 'lucide-react';
-import {type KeyboardEvent, type ReactNode, useEffect, useState} from 'react';
+} from '@n8n-loop/protocol/host-api/artifacts';
+import {SearchIcon} from 'lucide-react';
+import {type KeyboardEvent, type ReactNode, useState} from 'react';
 
 import {TerminalIcon} from '@/components/icons';
 import {ArtifactIcon} from '@/features/artifacts';
-import {host} from '@/lib/host';
 
 /** One of the thread's artifacts, as the page lists it. */
 export interface ArtifactChoice {
@@ -26,9 +24,7 @@ export interface OpenTabChoice {
 }
 
 /** Kinds that are coming: listed so the palette shows where it's going, but not selectable yet. */
-const SOON = [
-  {key: 'file', icon: <FileTextIcon size={16} />, title: 'Open file'},
-];
+const SOON: {key: string; icon: ReactNode; title: string}[] = [];
 
 const ROW =
   'flex w-full cursor-pointer items-center gap-3 rounded-(--radius-sm) px-3 py-2 text-left outline-none transition-colors duration-(--duration-fast)';
@@ -38,23 +34,17 @@ const ROW =
  * every artifact the thread has shown, open or not.
  */
 export function NewArtifactPage({
-  projectId,
-  threadId,
   openTabs,
   onOpenTab,
-  onOpenOther,
   folders,
   artifacts,
   onNewTerminal,
   onNewBrowser,
   onOpenArtifact,
+  onOpenExplorer,
 }: {
-  projectId: string | null;
-  threadId: string | null;
   openTabs: OpenTabChoice[];
   onOpenTab: (id: string) => void;
-  /** Opens another thread of the project, and its artifact there. */
-  onOpenOther: (threadId: string, group: string) => void;
   folders: string[];
   artifacts: ArtifactChoice[];
   /** Absent when the host can't run terminals. */
@@ -62,22 +52,11 @@ export function NewArtifactPage({
   /** Absent when the host has no built-in browser, or the thread isn't saved yet. */
   onNewBrowser?: () => void;
   onOpenArtifact: (group: string) => void;
+  /** Absent when the thread isn't saved yet. */
+  onOpenExplorer?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
-  const [others, setOthers] = useState<ThreadArtifact[]>([]);
-  useEffect(() => {
-    if (!projectId) return;
-    let live = true;
-    host
-      .listProjectArtifacts(projectId, threadId)
-      .then(list => live && setOthers(list))
-      .catch(() => undefined);
-
-    return () => {
-      live = false;
-    };
-  }, [projectId, threadId]);
 
   const q = query.trim().toLowerCase();
   const matches = (s: string) => s.toLowerCase().includes(q);
@@ -101,6 +80,14 @@ export function NewArtifactPage({
       note: '',
       run: onNewBrowser,
     });
+  if (onOpenExplorer)
+    create.push({
+      key: 'explorer',
+      icon: <ArtifactIcon kind="explorer" size={16} />,
+      title: 'File explorer',
+      note: '',
+      run: onOpenExplorer,
+    });
   const tabs: Item[] = openTabs.map(t => ({
     key: t.id,
     icon: <ArtifactIcon kind={t.kind} size={16} />,
@@ -117,22 +104,13 @@ export function NewArtifactPage({
     run: () => onOpenArtifact(a.group),
   }));
 
-  const elsewhere: Item[] = others.map(a => ({
-    key: `${a.threadId}:${a.group}`,
-    icon: <ArtifactIcon kind={a.kind} size={16} />,
-    title: a.title,
-    note: `${ARTIFACT_KIND_LABEL[a.kind]} · ${a.threadTitle}`,
-    run: () => onOpenOther(a.threadId, a.group),
-  }));
-
   const found = (i: Item) => matches(i.title) || matches(i.note);
 
   const shownCreate = create.filter(i => matches(i.title));
   const shownExisting = [...tabs, ...existing].filter(found);
-  const shownElsewhere = elsewhere.filter(found);
 
   const shownSoon = SOON.filter(s => matches(s.title));
-  const all = [...shownCreate, ...shownExisting, ...shownElsewhere];
+  const all = [...shownCreate, ...shownExisting];
   const current = Math.min(active, all.length - 1);
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -199,11 +177,6 @@ export function NewArtifactPage({
               No previews, canvases or tabs in this thread yet.
             </p>
           )}
-        </Section>
-      )}
-      {shownElsewhere.length > 0 && (
-        <Section title="Other threads">
-          {render(shownElsewhere, shownCreate.length + shownExisting.length)}
         </Section>
       )}
       {q && all.length + shownSoon.length === 0 && (

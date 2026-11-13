@@ -12,11 +12,12 @@ export type ArtifactKind =
   | 'canvas'
   | 'code-guide'
   | 'file'
-  | 'browser';
+  | 'browser'
+  | 'explorer';
 
 /**
  * What users call each kind. A file is one of the project's own files the user opened from the transcript; a browser
- * is a tab of the app's built-in browser, opened by the user or the agent.
+ * is a tab of the app's built-in browser, opened by the user or the agent; the explorer browses the project's files.
  */
 export const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = {
   preview: 'Preview',
@@ -24,6 +25,7 @@ export const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = {
   'code-guide': 'Code guide',
   file: 'File',
   browser: 'Browser',
+  explorer: 'Files',
 };
 
 /**
@@ -37,6 +39,19 @@ export type FileArtifact = {relative: string; folder: string} & (
   | {type: 'image'; url: string}
   | {type: 'unsupported'; reason: string}
 );
+
+/** One entry of a project folder, as the file explorer lists it. */
+export interface DirEntry {
+  name: string;
+  dir: boolean;
+}
+
+/** A line that matched a code search: path as "folder-name/rest", 1-based line, the line's text (trimmed). */
+export interface CodeMatch {
+  path: string;
+  line: number;
+  text: string;
+}
 
 /** An artifact another thread showed: its newest version, for listing and opening it there. */
 export interface ThreadArtifact {

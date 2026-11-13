@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import type {ApprovalPolicy} from '@rokura/protocol';
+import type {ApprovalPolicy} from '@n8n-loop/protocol';
 import type {ModelMessage} from 'ai';
 
 import type {WorkspaceView} from '../../execution/sandbox.ts';
@@ -105,13 +105,18 @@ export async function buildContext(
     }
   }
 
-  for (const s of sections) {
-    if (!s.context) continue;
+  const bodies = await Promise.all(
+    sections.map(s => (s.refreshContext ? s.refreshContext() : s.context)),
+  );
+
+  sections.forEach((s, i) => {
+    const body = bodies[i];
+    if (!body) return;
     const kind =
       s.slot === 'skills' ? 'skills' : s.slot === 'mcp' ? 'mcp' : undefined;
 
-    out.push({title: s.title, body: s.context, ...(kind ? {kind} : {})});
-  }
+    out.push({title: s.title, body, ...(kind ? {kind} : {})});
+  });
 
   if (namespaces)
     out.push({

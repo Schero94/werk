@@ -1,5 +1,5 @@
-import type {SourceInput} from '@rokura/protocol/host-api/inputs';
-import type {Source, SourceKind} from '@rokura/protocol/host-api/types';
+import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {Source, SourceKind} from '@n8n-loop/protocol/host-api/types';
 
 import {BranchIcon, FolderIcon} from '@/components/icons';
 import {local} from '@/lib/host';

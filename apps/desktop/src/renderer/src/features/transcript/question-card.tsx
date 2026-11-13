@@ -3,7 +3,7 @@ import {
   describeQuestions,
   type Question,
   type QuestionAnswer,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {
   type KeyboardEvent,
   useEffect,

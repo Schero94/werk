@@ -1,5 +1,11 @@
-import {APPROVAL_POLICIES, ApprovalPolicy} from '@rokura/protocol';
-import {createElement} from 'react';
+import {
+  APPROVAL_POLICIES,
+  ApprovalPolicy,
+  NETWORK_ACCESS,
+  NetworkAccess,
+} from '@n8n-loop/protocol';
+import {GitBranchIcon, GlobeIcon, WifiOffIcon} from 'lucide-react';
+import {createElement, type ReactElement} from 'react';
 
 import {AutonomyIcon} from '@/components/icons';
 
@@ -20,4 +26,22 @@ export const POLICIES: {
   value,
   ...APPROVAL_POLICIES[value],
   icon: ({size}) => createElement(AutonomyIcon, {level: LEVELS[value], size}),
+}));
+
+const NETWORK_ICONS: Record<NetworkAccess, typeof GlobeIcon> = {
+  off: WifiOffIcon,
+  git: GitBranchIcon,
+  full: GlobeIcon,
+};
+
+/** The network settings for commands, with an icon each. */
+export const NETWORK_OPTIONS: {
+  value: NetworkAccess;
+  label: string;
+  detail: string;
+  icon: (props: {size?: number}) => ReactElement;
+}[] = NetworkAccess.options.map(value => ({
+  value,
+  ...NETWORK_ACCESS[value],
+  icon: ({size}) => createElement(NETWORK_ICONS[value], {size}),
 }));

@@ -1,6 +1,6 @@
-import type {Dispatcher} from '@rokura/host';
-import {invokes, type InvokeName} from '@rokura/protocol/host-api/ipc';
-import {invokeChannels} from '@rokura/protocol/host-api/ipc-channels';
+import type {Dispatcher} from '@n8n-loop/host';
+import {invokes, type InvokeName} from '@n8n-loop/protocol/host-api/ipc';
+import {invokeChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
 import {type IpcMainInvokeEvent, ipcMain} from 'electron';
 
 /**

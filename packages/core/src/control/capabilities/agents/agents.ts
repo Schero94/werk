@@ -7,7 +7,7 @@ import {
   type TurnStatus,
   toolCallSubject,
   type Usage,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import type {LanguageModel, ModelMessage, ToolResultPart} from 'ai';
 import {z} from 'zod';
 
@@ -42,7 +42,7 @@ const pick = (...names: string[]): Tools =>
   Object.fromEntries(names.map(n => [n, builtinTools[n]!]));
 
 const SUBAGENT_INTRO =
-  "You are a Rokura subagent: the main agent handed you a task and is waiting for your report. You can't see its conversation or ask the user anything; all you know about the task is in the message you get.";
+  "You are an n8n Loop subagent: the main agent handed you a task and is waiting for your report. You can't see its conversation or ask the user anything; all you know about the task is in the message you get.";
 
 export const AGENT_TYPES: Record<string, AgentType> = {
   explore: {
@@ -56,7 +56,7 @@ export const AGENT_TYPES: Record<string, AgentType> = {
 - Your final message is all the main agent gets, so make it the report: lead with the answer, cite places as path:line instead of pasting long code, and say what you couldn't find or aren't sure of. Keep it under about 400 words unless the task asks for more.`,
     },
     tools: pick('read_file', 'list_files', 'search', 'run_command'),
-    maxSteps: 100,
+    maxSteps: 200,
   },
 };
 

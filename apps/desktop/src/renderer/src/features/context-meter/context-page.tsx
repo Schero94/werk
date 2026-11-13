@@ -1,6 +1,7 @@
-import type {ThreadContext} from '@rokura/protocol/host-api/types';
+import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useMemo, useState} from 'react';
 
+import {UserMessageText} from '@/features/transcript';
 import {usdCents} from '@/lib/cost';
 import {cn} from '@/lib/utils';
 
@@ -87,8 +88,8 @@ function TurnView({info, context}: {info: TurnInfo; context: ThreadContext}) {
   return (
     <>
       {/* The message this is about, as it reads in the thread. */}
-      <div className="my-2 max-w-[80%] self-end rounded-[16px] bg-surface-card px-3.5 py-2 text-[14.5px] leading-[1.65] text-body-strong">
-        <span className="line-clamp-3">{info.text || '(empty message)'}</span>
+      <div className="my-2 flex max-w-[80%] flex-col items-end self-end">
+        <UserMessageText text={info.text || '(empty message)'} />
       </div>
 
       {!step || !scoped ? (

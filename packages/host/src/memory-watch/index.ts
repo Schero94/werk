@@ -3,7 +3,7 @@ import {
   type DurableCandidate,
   type MemoryLabel,
   reviewThread,
-} from '@rokura/core';
+} from '@n8n-loop/core';
 import {
   type CoreEvent,
   type MemoryEntry,
@@ -11,7 +11,7 @@ import {
   type MemoryScope,
   isOutsideSource,
   memoryDetailsText,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 
 import {DETECTORS} from './detectors';
 import {POST_GUARDS, PRE_GUARDS} from './guards';

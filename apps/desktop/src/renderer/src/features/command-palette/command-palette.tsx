@@ -1,0 +1,372 @@
+import {cn} from 'cn';
+import {ChevronDownIcon, ChevronRightIcon} from 'lucide-react';
+import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
+
+import {
+  CommandFooter,
+  CommandItem,
+  CommandLabel,
+  CommandMeta,
+  CommandNote,
+  CommandSearch,
+} from '@/components/ui/command';
+import {Dialog, DialogContent} from '@/components/ui/dialog';
+
+/** One row of the palette. Give `items` instead of `run` to open a nested list (e.g. the model picker). */
+export interface PaletteCommand {
+  id: string;
+  group: string;
+  label: string;
+  labelClassName?: string;
+  icon?: ReactNode;
+  /** Shown on the right: a shortcut, a project name, the current value. */
+  meta?: ReactNode;
+  keywords?: string;
+  run?: () => void;
+  items?: () => PaletteCommand[] | Promise<PaletteCommand[]>;
+  /** Search placeholder once `items` is open. */
+  placeholder?: string;
+  /**
+   * Once `items` is open, more rows for what's typed, found elsewhere (the explorer searches file contents). Shown
+   * under the filtered items, under their own group's header.
+   */
+  search?: (query: string) => Promise<PaletteCommand[]>;
+  /** A second, quieter line under the label, e.g. where a code match is. */
+  detail?: ReactNode;
+  /** More to show under the row when it's expanded (Tab, or its chevron), e.g. the code around a match. */
+  expand?: () => Promise<ReactNode>;
+}
+
+/** Subsequence match, scored so prefix and word-start hits rank first. Returns -1 for no match. */
+export function score(query: string, text: string): number {
+  const q = query.toLowerCase().trim();
+  if (!q) return 0;
+  const t = text.toLowerCase();
+  const at = t.indexOf(q);
+  if (at === 0) return 1000;
+  if (at > 0) return (/\s|\//.test(t[at - 1]!) ? 800 : 500) - at;
+  let i = 0;
+  let s = 0;
+
+  for (let j = 0; j < t.length && i < q.length; j++)
+    if (t[j] === q[i]) {
+      s += j === 0 || /\s|\//.test(t[j - 1]!) ? 10 : 1;
+      i++;
+    }
+
+  return i === q.length ? s : -1;
+}
+
+export function CommandPalette({
+  open,
+  onOpenChange,
+  commands,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  commands: () => PaletteCommand[];
+}) {
+  const [query, setQuery] = useState('');
+  const [stack, setStack] = useState<PaletteCommand[]>([]);
+  const [active, setActive] = useState(0);
+  // Rows opened with Tab or their chevron, and what each shows once loaded.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [details, setDetails] = useState<ReadonlyMap<string, ReactNode>>(
+    new Map(),
+  );
+
+  const list = useRef<HTMLDivElement>(null);
+
+  // Each opening starts fresh, at the top level with an empty search.
+  const [wasOpen, setWasOpen] = useState(open);
+
+  if (open !== wasOpen) {
+    setWasOpen(open);
+
+    if (open) {
+      setQuery('');
+      setStack([]);
+      setActive(0);
+      setExpanded(new Set());
+      setDetails(new Map());
+    }
+  }
+
+  const parent = stack.at(-1);
+  // A nested list may load (the explorer reads a folder), so it lands in state; undefined while it loads.
+  const [loaded, setLoaded] = useState<
+    {for: PaletteCommand; items: PaletteCommand[] | {error: string}} | undefined
+  >();
+
+  useEffect(() => {
+    if (!parent?.items) return;
+    let live = true;
+    Promise.resolve()
+      .then(() => parent.items!())
+      .then(
+        items => live && setLoaded({for: parent, items}),
+        (err: unknown) =>
+          live && setLoaded({for: parent, items: {error: String(err)}}),
+      );
+
+    return () => {
+      live = false;
+    };
+  }, [parent]);
+
+  const nested = parent && loaded?.for === parent ? loaded.items : undefined;
+  let empty = 'Empty';
+  if (parent && !nested) empty = 'Loading…';
+  else if (nested && !Array.isArray(nested)) empty = nested.error;
+  else if (query.trim()) empty = 'No matches';
+  else if (parent?.search) empty = 'Empty. Type to search inside files.';
+  const source = useMemo(
+    () =>
+      parent ? (Array.isArray(nested) ? nested : []) : open ? commands() : [],
+    [parent, nested, commands, open],
+  );
+
+  // The open list's own search, run a moment after typing stops.
+  const [found, setFound] = useState<{
+    for: string;
+    items: PaletteCommand[] | {error: string};
+  }>();
+
+  const term = query.trim();
+  const searchKey = parent?.search && term.length >= 2 ? term : '';
+  useEffect(() => {
+    if (!searchKey || !parent?.search) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      parent.search!(searchKey).then(
+        items => live && setFound({for: searchKey, items}),
+        (err: unknown) =>
+          live &&
+          setFound({
+            for: searchKey,
+            items: {
+              error: err instanceof Error ? err.message : String(err),
+            },
+          }),
+      );
+    }, 200);
+
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [parent, searchKey]);
+
+  const results =
+    searchKey && found?.for === searchKey ? found.items : undefined;
+
+  const searching = Boolean(searchKey) && !results;
+
+  const shown = useMemo(() => {
+    if (!term) return source;
+
+    const ranked = source
+      .map(c => ({c, s: score(term, `${c.label} ${c.keywords ?? ''}`)}))
+      .filter(x => x.s >= 0)
+      .sort((a, b) => b.s - a.s)
+      .map(x => x.c);
+
+    return Array.isArray(results) ? [...ranked, ...results] : ranked;
+  }, [source, term, results]);
+
+  const searchGroups = new Set(
+    Array.isArray(results) ? results.map(r => r.group) : [],
+  );
+
+  useEffect(() => setActive(0), [query, parent]);
+  useEffect(() => {
+    list.current
+      ?.querySelector(`[data-index="${active}"]`)
+      ?.scrollIntoView({block: 'nearest'});
+  }, [active]);
+
+  const choose = (c: PaletteCommand | undefined) => {
+    if (!c) return;
+
+    if (c.items) {
+      setStack(s => [...s, c]);
+      setQuery('');
+
+      return;
+    }
+
+    onOpenChange(false);
+    c.run?.();
+  };
+
+  const toggle = (c: PaletteCommand | undefined) => {
+    if (!c?.expand) return;
+    // One open at a time: opening a row closes the others.
+    setExpanded(expanded.has(c.id) ? new Set() : new Set([c.id]));
+    if (details.has(c.id)) return;
+    c.expand().then(
+      node => setDetails(d => new Map(d).set(c.id, node)),
+      (err: unknown) =>
+        setDetails(d =>
+          new Map(d).set(
+            c.id,
+            <CommandNote>
+              {err instanceof Error ? err.message : String(err)}
+            </CommandNote>,
+          ),
+        ),
+    );
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const n = shown.length;
+
+    if (e.key === 'Tab' && shown[active]?.expand) {
+      e.preventDefault();
+      toggle(shown[active]);
+    } else if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) {
+      e.preventDefault();
+      setActive(a => (n ? (a + 1) % n : 0));
+    } else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) {
+      e.preventDefault();
+      setActive(a => (n ? (a - 1 + n) % n : 0));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      choose(shown[active]);
+    } else if (e.key === 'Backspace' && !query && stack.length) {
+      e.preventDefault();
+      setStack(s => s.slice(0, -1));
+    } else if (e.key === 'Escape' && stack.length) {
+      e.preventDefault();
+      e.stopPropagation();
+      setStack(s => s.slice(0, -1));
+      setQuery('');
+    }
+  };
+
+  // Group headers only when not searching, where the filtered rows are one ranked list; search results keep theirs.
+  let lastGroup: string | undefined;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        flush
+        showCloseButton={false}
+        overlayClassName="bg-black/45 backdrop-blur-[2px]"
+        // Glass: a see-through surface that blurs and brightens what's behind, with a light top edge and inner sheen.
+        className="top-[18%] translate-y-0 bg-black/50 bg-linear-to-b from-white/[0.04] to-transparent shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_24px_64px_-12px_rgb(0_0_0/0.45)] ring-white/12 backdrop-blur-2xl backdrop-saturate-150 sm:max-w-160"
+        onKeyDown={onKeyDown}
+      >
+        {parent && (
+          <div className="flex items-center gap-1 px-3 pt-2.5 text-xs text-muted-ink">
+            {stack.map(s => (
+              <span key={s.id} className="flex items-center gap-1">
+                {s.label}
+                <ChevronRightIcon className="size-3" />
+              </span>
+            ))}
+          </div>
+        )}
+        <CommandSearch
+          autoFocus
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          placeholder={
+            parent?.placeholder ?? 'Type a command or search threads…'
+          }
+        />
+        {/* No scrollbar track: the app's is 10px and invisible until scrolling, which left the rows lopsided. */}
+        <div
+          ref={list}
+          className="max-h-90 overflow-y-auto p-1 [&::-webkit-scrollbar]:w-0"
+        >
+          {shown.length === 0 && !searching && (
+            <CommandNote>{empty}</CommandNote>
+          )}
+          {shown.map((c, i) => {
+            const header =
+              (!term || searchGroups.has(c.group)) && c.group !== lastGroup
+                ? c.group
+                : undefined;
+
+            lastGroup = c.group;
+
+            return (
+              <div key={c.id}>
+                {header && <CommandLabel>{header}</CommandLabel>}
+                <div className="relative">
+                  <CommandItem
+                    data-index={i}
+                    active={i === active}
+                    className={cn(
+                      'data-active:bg-ink/12 data-active:text-ink data-active:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)] data-active:[&_svg]:text-ink',
+                      c.detail && 'h-auto py-1.5',
+                      c.expand && 'pr-9',
+                    )}
+                    onMouseMove={() => setActive(i)}
+                    onClick={() => choose(c)}
+                  >
+                    {c.icon}
+                    <span className="flex min-w-0 flex-1 flex-col text-left">
+                      <span className={cn('truncate', c.labelClassName)}>
+                        {c.label}
+                      </span>
+                      {c.detail && (
+                        <span className="truncate text-xs text-muted-ink">
+                          {c.detail}
+                        </span>
+                      )}
+                    </span>
+                    {c.meta && <CommandMeta>{c.meta}</CommandMeta>}
+                    {c.items && (
+                      <ChevronRightIcon className="size-3.5 text-muted-ink" />
+                    )}
+                  </CommandItem>
+                  {c.expand && (
+                    // Beside the row, not in it: a button can't hold another. Tab does the same from the keyboard.
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      aria-label={expanded.has(c.id) ? 'Collapse' : 'Expand'}
+                      className="absolute top-1.5 right-1.5 cursor-pointer rounded-(--radius-xs) p-1.5 text-muted-ink hover:bg-ink/10 hover:text-ink"
+                      onMouseMove={() => setActive(i)}
+                      onClick={() => toggle(c)}
+                    >
+                      <ChevronDownIcon
+                        className={cn(
+                          'size-3.5 transition-transform',
+                          !expanded.has(c.id) && '-rotate-90',
+                        )}
+                      />
+                    </button>
+                  )}
+                </div>
+                {expanded.has(c.id) && (
+                  // Edge to edge: out past the list's padding to the palette's sides.
+                  <div className="-mx-1 mt-1 mb-1">
+                    {details.get(c.id) ?? <CommandNote>Loading…</CommandNote>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {searching && <CommandNote>Searching files…</CommandNote>}
+          {results && !Array.isArray(results) && (
+            <CommandNote>{results.error}</CommandNote>
+          )}
+        </div>
+        <CommandFooter
+          className="bg-white/[0.03]"
+          keys={[
+            ['↑↓', 'Navigate'],
+            ['↵', shown[active]?.expand ? 'Open' : 'Run'],
+            ...(shown[active]?.expand
+              ? [['⇥', 'Expand'] as [string, string]]
+              : []),
+            [stack.length ? '⌫' : 'esc', stack.length ? 'Back' : 'Close'],
+          ]}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -3,7 +3,7 @@ import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@rokura/protocol';
+import type {CoreEvent} from '@n8n-loop/protocol';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {
@@ -66,7 +66,7 @@ test('a subagent works in its own context and only its report reaches the parent
 
   // The child got the brief, its own prompt, and only read-only tools.
   const childCall = model.doStreamCalls[1]!;
-  assert.match(JSON.stringify(childCall.prompt), /Rokura subagent/);
+  assert.match(JSON.stringify(childCall.prompt), /n8n Loop subagent/);
   assert.match(JSON.stringify(childCall.prompt), /Where is login defined\?/);
   assert.deepEqual(childCall.tools?.map(t => t.name).sort(), [
     'list_files',
@@ -174,7 +174,7 @@ test('an interrupted subagent resumes from its saved history', async () => {
   const childPrompt = JSON.stringify(model.doStreamCalls[1]!.prompt);
   assert.match(
     childPrompt,
-    /Interrupted: Rokura stopped while this call was running/,
+    /Interrupted: n8n Loop stopped while this call was running/,
   );
 
   assert.match(childPrompt, /You were interrupted before you finished/);

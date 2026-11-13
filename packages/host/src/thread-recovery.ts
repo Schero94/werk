@@ -3,8 +3,8 @@ import {
   type Checkpoint,
   closeUnansweredCalls,
   lastCalls,
-} from '@rokura/core';
-import type {CoreEvent, Usage} from '@rokura/protocol';
+} from '@n8n-loop/core';
+import type {CoreEvent, Usage} from '@n8n-loop/protocol';
 
 import type {ThreadData} from './stores/workspace-store';
 

@@ -1,4 +1,4 @@
-import type {Project} from '@rokura/protocol/host-api/types';
+import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FileDiffIcon,
@@ -7,6 +7,7 @@ import {
   LayersIcon,
 } from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
+import type {CSSProperties} from 'react';
 
 import {PaperclipIcon, SpinnerIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
@@ -16,10 +17,14 @@ import {
   type ArtifactsContextValue,
   ArtifactView,
   collectArtifacts,
+  EXPLORER_TAB_ID,
+  ExplorerView,
   FileView,
   isArtifactTabId,
+  isExplorerTabId,
   isFileTabId,
   useArtifactTabs,
+  useExplorerTab,
   useFileTabs,
   versionAt,
 } from '@/features/artifacts';
@@ -48,6 +53,8 @@ import {
   useFileDiffs,
   useGitState,
 } from '@/features/changes';
+import {appCommands} from '@/features/command-palette/app-commands';
+import {CommandPalette} from '@/features/command-palette/command-palette';
 import {
   Composer,
   ComposerControls,
@@ -82,7 +89,12 @@ import {
   SettingsPage,
   type SettingsTabId,
 } from '@/features/settings';
-import {Sidebar, useSidebarOpen} from '@/features/sidebar';
+import {
+  Sidebar,
+  SidebarResizeHandle,
+  useSidebarOpen,
+  useSidebarWidth,
+} from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
 import {
   NewArtifactPage,
@@ -91,11 +103,17 @@ import {
   usePlaceTabs,
 } from '@/features/tabs';
 import {awaitingUser} from '@/features/transcript';
+import {
+  KeyErrorCard,
+  KeyFixContext,
+} from '@/features/transcript/key-error-card';
+import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsageCard, UsagePage, useUsage} from '@/features/usage';
 import {totalCost} from '@/lib/cost';
 import {host, local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
+import {AppLoading} from './app-loading';
 import {AppRail} from './app-rail';
 import {LiveTranscriptView} from './live-transcript-view';
 import {Titlebar} from './titlebar';
@@ -124,7 +142,7 @@ const CONDENSE_MESSAGE =
 
 /** What the model is told when the user continues an interrupted turn; the transcript shows a marker instead. */
 const RESUME_MESSAGE =
-  'Your previous turn was interrupted because Rokura closed while you were working. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
+  'Your previous turn was interrupted because n8n Loop closed while you were working. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
 
 /**
  * What the model is told when the user continues a turn they stopped; the transcript shows a divider instead.
@@ -256,6 +274,7 @@ export function App() {
   };
 
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
+  const sidebarWidth = useSidebarWidth();
   // The tab in front: an artifact of the thread, a tool tab of its checkout, or null for the conversation.
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   // The tool tab last in front, which Ctrl+` returns to.
@@ -289,6 +308,7 @@ export function App() {
       setShowSettings(false);
       setShowUsage(false);
       setShowContext(false);
+      setContextOpen(false);
       setShowChanges(false);
       setShowNewArtifactState(false);
       setActiveTabId(null);
@@ -302,7 +322,7 @@ export function App() {
   const draftKey = session?.threadId ?? `new:${session?.projectId ?? ''}`;
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
-  const mcpIcons = useMcpIcons(session?.projectId ?? undefined);
+  const mcpIcons = useMcpIcons();
   const {view: skillsView} = useSkills(session?.projectId ?? null);
   const usage = useUsage(workspace);
   const memory = useMemory();
@@ -370,6 +390,12 @@ export function App() {
   // Project files the user opened from the transcript as artifacts.
   const fileTabs = useFileTabs(threadId);
   const openFileTab = fileTabs.open;
+  // The project's files, browsed IDE-style with the sidebar as the tree.
+  const explorer = useExplorerTab(threadId);
+  const openExplorer = explorer.open;
+  const cloudThread =
+    workspace?.threads.find(t => t.id === threadId)?.placement === 'cloud';
+
   // Built-in browser tabs, opened by the user or when the agent opens a page. The agent's pages don't take the
   // front: the chat stays put and its peek shows what the agent is doing, opening the tab when the user clicks it.
   // The browser tab the agent last acted in, which the chat's peek opens.
@@ -397,8 +423,25 @@ export function App() {
       onDraft: draft,
       fix: artifactFix,
       open: at => setActiveTabId(openArtifactTab(at)),
+      // A project file opens in the explorer, picked in its tree; a cloud thread has no explorer, so it gets a tab.
       openFile: threadId
-        ? path => setActiveTabId(openFileTab(path))
+        ? path => {
+            if (cloudThread) {
+              setActiveTabId(openFileTab(path));
+
+              return;
+            }
+
+            void host.findFile(path).then(
+              found =>
+                setActiveTabId(
+                  found
+                    ? openExplorer(`${found.folder}/${found.relative}`)
+                    : openFileTab(path),
+                ),
+              () => setActiveTabId(openFileTab(path)),
+            );
+          }
         : undefined,
     }),
     [
@@ -408,6 +451,8 @@ export function App() {
       artifactFix,
       openArtifactTab,
       openFileTab,
+      openExplorer,
+      cloudThread,
       setActiveTabId,
     ],
   );
@@ -542,6 +587,22 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
+  // Cmd+K (Ctrl+K elsewhere) opens the command palette. Capture phase, so a focused terminal doesn't take it.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = navigator.platform.startsWith('Mac') ? e.metaKey : e.ctrlKey;
+      if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPaletteOpen(open => !open);
+    };
+
+    window.addEventListener('keydown', onKey, true);
+
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
   // A terminal tab to bring to the front once its checkout is in view. Going to another thread puts the conversation in
   // front first, so the tab waits until the checkout it belongs to is the one shown.
   const [pendingTab, setPendingTab] = useState<{
@@ -562,7 +623,7 @@ export function App() {
 
   const cloudProgress = useCloudProgress(session?.threadId ?? null);
 
-  if (!settings || !workspace || !session) return null;
+  if (!settings || !workspace || !session) return <AppLoading />;
   if (onboarding)
     return (
       <Onboarding
@@ -634,8 +695,12 @@ export function App() {
   const activeArtifact = artifactTabs.tabs.find(t => t.id === activeTabId);
   const activeFile = fileTabs.tabs.find(t => t.id === activeTabId);
   const activeBrowser = browserTabs.tabs.find(t => t.id === activeTabId);
+  const activeExplorer =
+    explorer.isOpen && activeTabId !== null && isExplorerTabId(activeTabId);
+
   const showingArtifact =
-    showingThreadArea && Boolean(activeArtifact || activeFile || activeBrowser);
+    showingThreadArea &&
+    Boolean(activeArtifact || activeFile || activeBrowser || activeExplorer);
 
   // A tab other than the conversation is in front, covering it.
   const showingTab = showingTool || showingArtifact;
@@ -782,10 +847,9 @@ export function App() {
   };
 
   /**
-   * From the sidebar: goes to a checkout (its latest thread, or a new one there) and brings its terminal to the front,
-   * the one last used there, or a new one when it has none.
+   * From the sidebar: goes to a checkout (its latest thread, or a new one there) and opens the artefacts page there.
    */
-  const openTerminalAt = async (target: {
+  const openArtifactsAt = async (target: {
     projectId: string;
     worktreeId: string | null;
   }) => {
@@ -797,24 +861,11 @@ export function App() {
     setShowContext(false);
 
     try {
-      const terminals = (await local.getTabs(target)).filter(
-        t => t.kind === 'terminal',
-      );
-
-      const tab =
-        terminals.find(t => t.id === lastToolTab.current) ??
-        terminals.at(-1) ??
-        (await local.openTerminalTab(target));
-
       const here =
         project?.id === target.projectId &&
         placeWorktreeId === target.worktreeId;
 
-      setPendingTab({
-        place: placeKey(target.projectId, target.worktreeId),
-        id: tab.id,
-      });
-
+      setShowNewArtifact(true);
       if (here) return;
       const latest = workspace.threads.find(
         t =>
@@ -838,6 +889,7 @@ export function App() {
         ...artifactTabs.tabs.map(t => t.id),
         ...fileTabs.tabs.map(t => t.id),
         ...browserTabs.tabs.map(t => t.id),
+        ...(explorer.isOpen ? [EXPLORER_TAB_ID] : []),
         ...toolTabs.map(t => t.id),
       ];
 
@@ -847,6 +899,7 @@ export function App() {
     if (isBrowserTabId(id)) browserTabs.close(id);
     else if (isArtifactTabId(id)) artifactTabs.close(id);
     else if (isFileTabId(id)) fileTabs.close(id);
+    else if (isExplorerTabId(id)) explorer.close();
     else if (place && local)
       void local
         .closeTab(place, id)
@@ -857,6 +910,7 @@ export function App() {
     <Composer
       draftKey={draftKey}
       docked={docked}
+      focusOnMount={!session?.threadId}
       skills={skillsView?.skills}
       disabled={!ready}
       running={transcript.running}
@@ -951,12 +1005,67 @@ export function App() {
     />
   );
 
+  // Leaves overlays and pages so whatever the palette opens is what's in front.
+  const toThread = () => {
+    setShowSettings(false);
+    setShowUsage(false);
+    setEditor(undefined);
+    setShowChanges(false);
+    setShowContext(false);
+  };
+
+  const paletteCommands = () =>
+    appCommands({
+      settings,
+      modelId: session.modelId,
+      threads: workspace?.threads ?? [],
+      currentThreadId: session.threadId ?? null,
+      projectName: id => workspace?.projects.find(p => p.id === id)?.name,
+      openExplorer:
+        session.threadId && !cloudThread
+          ? path => {
+              toThread();
+              setActiveTabId(openExplorer(path));
+            }
+          : undefined,
+      openChanges:
+        session.threadId && changes.length > 0
+          ? () => {
+              toThread();
+              setActiveTabId(null);
+              setShowChanges(true);
+            }
+          : undefined,
+      toggleTerminal:
+        project && local ? () => toggleTerminal.current() : undefined,
+      newThread: project
+        ? () => {
+            toThread();
+            newThread();
+          }
+        : undefined,
+      openThread: id => {
+        toThread();
+        void host.openThread(id);
+      },
+      toggleSidebar,
+      openMemory,
+      openSettings,
+      selectModel: id => void host.selectModel(id).then(setSettings),
+      setEffort: (id, effort) =>
+        void host.updateModel(id, {effort}).then(setSettings),
+    });
+
   return (
     // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
     <ArtifactsContext.Provider value={artifactsContext}>
       <div
         data-sidebar={sidebarOpen ? 'open' : 'hidden'}
-        className="group/app flex h-full flex-col"
+        className={cn(
+          'group/app flex h-full flex-col',
+          sidebarWidth.resizing && 'cursor-col-resize select-none',
+        )}
+        style={{'--sidebar-width': `${sidebarWidth.width}px`} as CSSProperties}
       >
         <WindowBar
           sidebarOpen={sidebarOpen}
@@ -1048,6 +1157,15 @@ export function App() {
                       title: browserTitle(t),
                       kind: 'browser' as const,
                     })),
+                    ...(explorer.isOpen
+                      ? [
+                          {
+                            id: EXPLORER_TAB_ID,
+                            title: 'Files',
+                            kind: 'explorer' as const,
+                          },
+                        ]
+                      : []),
                   ]}
                   tabs={toolTabs}
                   activeId={showingTab ? activeTabId : null}
@@ -1096,9 +1214,17 @@ export function App() {
           {/* Stays mounted so it can slide; inert keeps the hidden sidebar out of tab order. The shell animates its
           width while the sidebar keeps its own, so content slides out instead of reflowing. */}
           <div
-            className="relative mb-2 w-[264px] shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0 group-data-[sidebar=hidden]/app:shadow-none"
+            className={cn(
+              'relative mb-2 w-(--sidebar-width) shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0 group-data-[sidebar=hidden]/app:shadow-none',
+              sidebarWidth.resizing && 'transition-none',
+            )}
             inert={!sidebarOpen}
           >
+            <SidebarResizeHandle
+              width={sidebarWidth.width}
+              onWidth={sidebarWidth.setWidth}
+              onResizing={sidebarWidth.setResizing}
+            />
             <Sidebar
               workspace={workspace}
               creatingProject={editingProject === null}
@@ -1142,7 +1268,7 @@ export function App() {
               onOpenThread={() => setShowUsage(false)}
               onOpenConflicts={openConflicts}
               onOpenTerminal={
-                local ? target => void openTerminalAt(target) : undefined
+                local ? target => void openArtifactsAt(target) : undefined
               }
               changesView={
                 showingChanges
@@ -1301,8 +1427,6 @@ export function App() {
                       />
                     ) : showingNewArtifact ? (
                       <NewArtifactPage
-                        projectId={project?.id ?? null}
-                        threadId={threadId}
                         openTabs={[
                           ...browserTabs.tabs.map(t => ({
                             id: t.id,
@@ -1314,15 +1438,19 @@ export function App() {
                             title: t.title,
                             kind: 'file' as const,
                           })),
+                          ...(explorer.isOpen
+                            ? [
+                                {
+                                  id: EXPLORER_TAB_ID,
+                                  title: 'Files',
+                                  kind: 'explorer' as const,
+                                },
+                              ]
+                            : []),
                         ]}
                         onOpenTab={id => {
                           setShowNewArtifact(false);
                           setActiveTabId(id);
-                        }}
-                        onOpenOther={(otherThread, group) => {
-                          setShowNewArtifact(false);
-                          setOpenAfterSwitch({threadId: otherThread, group});
-                          void host.openThread(otherThread);
                         }}
                         folders={
                           project?.sources
@@ -1355,6 +1483,14 @@ export function App() {
                                   .open()
                                   .then(id => id && setActiveTabId(id))
                                   .catch((err: unknown) => console.error(err));
+                              }
+                            : undefined
+                        }
+                        onOpenExplorer={
+                          threadId && placement !== 'cloud'
+                            ? () => {
+                                setShowNewArtifact(false);
+                                setActiveTabId(explorer.open());
                               }
                             : undefined
                         }
@@ -1425,11 +1561,36 @@ export function App() {
                       <StartError
                         error={session.error}
                         source={session.errorSource}
+                        card={
+                          session.errorSource === 'settings' &&
+                          isAuthError(session.error) ? (
+                            <KeyFixContext.Provider
+                              value={
+                                keyFix && {
+                                  ...keyFix,
+                                  save: async (apiKey: string) =>
+                                    setSettings(
+                                      await host.testModelKey(
+                                        threadModel!.id,
+                                        apiKey,
+                                      ),
+                                    ),
+                                }
+                              }
+                            >
+                              <KeyErrorCard
+                                text={session.error}
+                                offer
+                                resends={false}
+                              />
+                            </KeyFixContext.Provider>
+                          ) : undefined
+                        }
                         onOpenSettings={() =>
                           openSettings(
                             session.errorSource === 'cloud'
                               ? 'cloud'
-                              : undefined,
+                              : 'models',
                           )
                         }
                         onEditProject={editProject}
@@ -1445,15 +1606,20 @@ export function App() {
                         onOpenSettings={() => openSettings('cloud')}
                       />
                     ) : !hasItems ? (
-                      <NewThread
-                        project={project}
-                        projects={workspace.projects}
-                        onProject={id => {
-                          if (id !== project.id) void host.newThread(id);
-                        }}
-                        onNewProject={() => openProject(null)}
-                        composer={composer(true)}
-                      />
+                      <McpIconsContext.Provider value={mcpIcons}>
+                        <NewThread
+                          project={project}
+                          projects={workspace.projects}
+                          onProject={id => {
+                            if (id !== project.id) void host.newThread(id);
+                          }}
+                          onNewProject={() => openProject(null)}
+                          composer={composer(true)}
+                          threads={workspace.threads}
+                          onOpenThread={id => void host.openThread(id)}
+                          onOpenMcpSettings={() => openSettings('mcp')}
+                        />
+                      </McpIconsContext.Provider>
                     ) : (
                       <McpIconsContext.Provider value={mcpIcons}>
                         <LiveTranscriptView
@@ -1518,10 +1684,35 @@ export function App() {
                   session.error &&
                   hasItems && (
                     <ComposerDock>
-                      <Alert variant="destructive">
-                        <CircleAlertIcon />
-                        <AlertDescription>{session.error}</AlertDescription>
-                      </Alert>
+                      {session.errorSource === 'settings' &&
+                      isAuthError(session.error) ? (
+                        // Saving a key here only fixes the session; there's no failed message to send again.
+                        <KeyFixContext.Provider
+                          value={
+                            keyFix && {
+                              ...keyFix,
+                              save: async (apiKey: string) =>
+                                setSettings(
+                                  await host.testModelKey(
+                                    threadModel!.id,
+                                    apiKey,
+                                  ),
+                                ),
+                            }
+                          }
+                        >
+                          <KeyErrorCard
+                            text={session.error}
+                            offer
+                            resends={false}
+                          />
+                        </KeyFixContext.Provider>
+                      ) : (
+                        <Alert variant="destructive">
+                          <CircleAlertIcon />
+                          <AlertDescription>{session.error}</AlertDescription>
+                        </Alert>
+                      )}
                     </ComposerDock>
                   )}
 
@@ -1546,10 +1737,11 @@ export function App() {
               )}
 
               {/* Every open artifact stays mounted, like tool tabs, so its page keeps its state between visits. */}
-              {artifactTabs.tabs.length +
+              {(artifactTabs.tabs.length +
                 fileTabs.tabs.length +
                 browserTabs.tabs.length >
-                0 && (
+                0 ||
+                explorer.isOpen) && (
                 <div
                   className={cn(
                     'absolute inset-0 overflow-hidden',
@@ -1601,6 +1793,24 @@ export function App() {
                       </div>
                     );
                   })}
+                  {explorer.isOpen && (
+                    <div
+                      className={cn(
+                        'absolute inset-0',
+                        !(showingArtifact && activeExplorer) && 'hidden',
+                      )}
+                    >
+                      {/* Keyed by thread so each thread's explorer starts at its own project. */}
+                      <ExplorerView
+                        key={threadId}
+                        active={showingArtifact && activeExplorer}
+                        reveal={explorer.reveal}
+                        sidebarHost={sidebarOpen ? artifactSidebarHost : null}
+                        onBack={() => selectTab(null)}
+                        onClose={() => closeTab(EXPLORER_TAB_ID)}
+                      />
+                    </div>
+                  )}
                   {browserTabs.tabs.map(t => {
                     const active = showingArtifact && t.id === activeTabId;
 
@@ -1641,6 +1851,11 @@ export function App() {
           </div>
         </div>
       </div>
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        commands={paletteCommands}
+      />
     </ArtifactsContext.Provider>
   );
 }

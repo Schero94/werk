@@ -1,8 +1,8 @@
-import {memoryMarks, type StepUsage} from '@rokura/protocol';
+import {memoryMarks, type StepUsage} from '@n8n-loop/protocol';
 import type {
   ContextMessage,
   ThreadContext,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 
 import {type Cost, stepCost} from '@/lib/cost';
 

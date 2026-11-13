@@ -4,9 +4,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {invokeCapability} from '@rokura/protocol/host-api/capabilities';
-import type {InvokeName} from '@rokura/protocol/host-api/ipc';
-import {LocalSandbox} from '@rokura/sandbox';
+import {invokeCapability} from '@n8n-loop/protocol/host-api/capabilities';
+import type {InvokeName} from '@n8n-loop/protocol/host-api/ipc';
+import {LocalSandbox} from '@n8n-loop/sandbox';
 
 import {connectInMemory, createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';

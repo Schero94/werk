@@ -7,8 +7,8 @@ import {
 } from 'node:http';
 import {extname, join, normalize, sep} from 'node:path';
 
-import type {Dispatcher, HostEvents} from '@rokura/host';
-import {pushCapability} from '@rokura/protocol/host-api/capabilities';
+import type {Dispatcher, HostEvents} from '@n8n-loop/host';
+import {pushCapability} from '@n8n-loop/protocol/host-api/capabilities';
 
 import type {DeviceStore} from './devices';
 

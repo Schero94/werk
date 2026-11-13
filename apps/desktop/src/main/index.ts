@@ -1,4 +1,4 @@
-import {existsSync} from 'node:fs';
+import {existsSync, renameSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {
@@ -9,8 +9,8 @@ import {
   type Handlers,
   type Host,
   HostEvents,
-} from '@rokura/host';
-import type {Pushes} from '@rokura/protocol/host-api/ipc';
+} from '@n8n-loop/host';
+import type {Pushes} from '@n8n-loop/protocol/host-api/ipc';
 import {app, BrowserWindow} from 'electron';
 
 import {AppBrowser} from './browser';
@@ -25,14 +25,36 @@ import {handlePreviews, registerPreviewScheme} from './preview-scheme';
 import {finishAfterLoopProbe, mark} from './startup-trace';
 import {Tabs} from './tabs';
 import {Terminals} from './terminals';
+import {Updater} from './updater';
 import {APP_ICON, MainWindow} from './window';
 
 mark('main-loaded');
 
-// Dev and stable builds share data by default; ROKURA_SEPARATE_DATA=1 gives the dev server instance its own.
+// The data folder is "n8n Loop"; the one from when the app was called Rokura moves there once, so threads and
+// settings carry over. If the move fails (say the folder is in use), the old folder keeps being used.
+// An explicit --user-data-dir (tests, scripts/e2e-update.mjs) wins, so a test copy never touches real data.
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  const appData = app.getPath('appData');
+  const dataDir = join(appData, 'n8n Loop');
+  const legacyDir = join(appData, 'Rokura');
+  let dir = dataDir;
+
+  if (!existsSync(dataDir) && existsSync(legacyDir)) {
+    try {
+      renameSync(legacyDir, dataDir);
+    } catch {
+      dir = legacyDir;
+    }
+  }
+
+  app.setPath('userData', dir);
+}
+
+// Dev and stable builds share data by default; N8N_LOOP_SEPARATE_DATA=1 (or ROKURA_SEPARATE_DATA=1) gives the dev server instance its own.
 if (
   process.env.ELECTRON_RENDERER_URL &&
-  process.env.ROKURA_SEPARATE_DATA === '1'
+  (process.env.N8N_LOOP_SEPARATE_DATA ?? process.env.ROKURA_SEPARATE_DATA) ===
+    '1'
 ) {
   app.setPath('userData', `${app.getPath('userData')} Dev`);
 }
@@ -70,6 +92,16 @@ events.subscribe((name, payload) => {
   }
 });
 
+// Lives as long as the app; installing an update quits it the same way a normal quit does.
+const updater = new Updater(
+  state => events.push('updateChanged', state),
+  async () => {
+    quitting = true;
+    await shutdown();
+    quitReady = true;
+  },
+);
+
 let terminals: Terminals | undefined;
 let appHandlers: AppHandlers | undefined;
 
@@ -100,6 +132,7 @@ function boot(): Host {
     ...terminalHandlers(built.context, tabs, shells),
     ...browserHandlers(browser),
     ...devDataHandlers(devData, restart),
+    ...updater.handlers(),
   };
 
   return built;
@@ -150,6 +183,7 @@ app.whenReady().then(() => {
   window.browserWindow?.once('ready-to-show', () => mark('first-paint'));
   // Main-process time spent answering the renderer's first calls (thread, usage) shows up as stalls here.
   finishAfterLoopProbe(6000);
+  updater.start();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) window.open();

@@ -1,4 +1,4 @@
-import type {DevDataState} from '@rokura/protocol/host-api/types';
+import type {DevDataState} from '@n8n-loop/protocol/host-api/types';
 import {
   CheckIcon,
   DatabaseIcon,

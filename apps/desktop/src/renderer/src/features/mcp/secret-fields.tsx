@@ -1,4 +1,4 @@
-import type {McpCatalogSecret} from '@rokura/protocol';
+import type {McpCatalogSecret} from '@n8n-loop/protocol';
 
 import {KeyIcon} from '@/components/icons';
 import {Input} from '@/components/ui/input';
@@ -15,11 +15,14 @@ export function SecretFields({
   values,
   onChange,
   disabled,
+  saved = [],
 }: {
   asks: SecretAsk[];
   values: Record<string, string>;
   onChange: (values: Record<string, string>) => void;
   disabled?: boolean;
+  /** Secrets already stored: their fields replace the value, and may stay empty to keep it. */
+  saved?: string[];
 }) {
   if (asks.length === 0) return null;
 
@@ -65,7 +68,9 @@ export function SecretFields({
             className="w-64"
             value={values[s.name] ?? ''}
             onChange={e => onChange({...values, [s.name]: e.target.value})}
-            placeholder="Paste the value"
+            placeholder={
+              saved.includes(s.name) ? 'Paste a new value' : 'Paste the value'
+            }
             autoComplete="off"
             disabled={disabled}
           />

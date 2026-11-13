@@ -1,4 +1,4 @@
-import type {RepoIdentity} from '@rokura/protocol/host-api/types';
+import type {RepoIdentity} from '@n8n-loop/protocol/host-api/types';
 
 import {defaultBranch, git, repoRoot} from './git';
 import type {WorkspaceStore} from './stores/workspace-store';

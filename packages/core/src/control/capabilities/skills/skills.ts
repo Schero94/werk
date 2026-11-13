@@ -2,7 +2,7 @@ import {readdir, readFile, realpath} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import type {SkillInfo, SkillScope, SkillsView} from '@rokura/protocol';
+import type {SkillInfo, SkillScope, SkillsView} from '@n8n-loop/protocol';
 
 /** The folder, inside a project folder or the home folder, holding one folder per skill. */
 const SKILL_FOLDER = path.join('.agents', 'skills');

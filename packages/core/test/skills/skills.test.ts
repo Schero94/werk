@@ -88,7 +88,7 @@ test('skills are listed per root, by name, once each, with broken ones as proble
   const base = mkdtempSync(path.join(tmpdir(), 'rokura-skills-'));
   const home = path.join(base, 'home');
   const project = path.join(base, 'project');
-  process.env.ROKURA_HOME = path.join(home, '.rokura');
+  process.env.N8N_LOOP_HOME = path.join(home, '.n8n-loop');
 
   writeSkill(
     path.join(home, '.agents', 'skills'),
@@ -118,8 +118,8 @@ test('skills are listed per root, by name, once each, with broken ones as proble
 
   // Only .agents/skills counts.
   writeSkill(
-    path.join(home, '.rokura', 'skills'),
-    'rokura-only',
+    path.join(home, '.n8n-loop', 'skills'),
+    'loop-only',
     '---\ndescription: Ignored.\n---\n',
   );
 

@@ -5,9 +5,13 @@ import {
   type MemoryProposal,
   type MemoryRevision,
   type MemoryScope,
-} from '@rokura/protocol';
-import type {SettingsUpdate} from '@rokura/protocol/host-api/inputs';
-import type {AppSettings, ThreadSummary} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol';
+import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
+import type {
+  AppSettings,
+  Project,
+  ThreadSummary,
+} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -205,9 +209,17 @@ export function MemoryPage({
 
   const lookup = useMemo<ThreadLookup>(() => {
     const titles = new Map(threads.map(t => [t.id, t.title]));
+    const projects = new Map(data.projects.map(p => [p.id, p]));
+    const projectOf = new Map(
+      threads.map(t => [t.id, projects.get(t.projectId)]),
+    );
 
-    return {title: id => titles.get(id), open: onOpenThread};
-  }, [threads, onOpenThread]);
+    return {
+      title: id => titles.get(id),
+      projectOf: id => projectOf.get(id),
+      open: onOpenThread,
+    };
+  }, [threads, data.projects, onOpenThread]);
 
   return (
     <ThreadsContext.Provider value={lookup}>
@@ -233,6 +245,8 @@ export function MemoryPage({
 
 interface ThreadLookup {
   title: (id: string) => string | undefined;
+  /** The project the thread ran in, when it still exists. */
+  projectOf: (id: string) => Project | undefined;
   open: (id: string) => void;
 }
 
@@ -469,7 +483,12 @@ function PlaceView({
             </SettingsGroupHead>
             <SettingsCard>
               {list.map(e => (
-                <EntryRow key={e.id} entry={e} onOpenThread={onOpenThread} />
+                <EntryRow
+                  key={e.id}
+                  entry={e}
+                  place={place}
+                  onOpenThread={onOpenThread}
+                />
               ))}
             </SettingsCard>
           </SettingsGroup>
@@ -660,11 +679,18 @@ function ClampedText({
 
 function EntryRow({
   entry,
+  place,
   onOpenThread,
 }: {
   entry: MemoryEntry;
+  /** The memory this entry belongs to, named at the row's bottom left with its icon. */
+  place: MemoryPlace;
   onOpenThread: (threadId: string) => void;
 }) {
+  const lookup = useContext(ThreadsContext);
+  // Your own memories came from a thread in some project: name that project, not "You".
+  const threadId = threadIdOf(entry.source);
+  const project = (threadId && lookup?.projectOf(threadId)) || place.project;
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(entry.text);
   const [history, setHistory] = useState<MemoryRevision[] | null>(null);
@@ -718,11 +744,25 @@ function EntryRow({
               muted={archived}
             />
           )}
-          {(entry.pinned ||
-            entry.confidence === 'inferred' ||
-            archived ||
-            error) && (
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+            <span className="flex min-w-0 items-center gap-1.5 type-small text-muted-ink">
+              {project ? (
+                <>
+                  <ProjectGlyph icon={project.icon} size={13} />
+                  <span className="truncate">{project.name}</span>
+                </>
+              ) : (
+                <>
+                  {place.scope.kind === 'system' ? (
+                    <BlocksIcon size={13} />
+                  ) : (
+                    <UserRoundIcon size={13} />
+                  )}
+                  <span className="truncate">{place.name}</span>
+                </>
+              )}
+            </span>
+            <span className="flex flex-wrap items-center gap-1.5">
               {entry.pinned && (
                 <Capsule tone="accent">
                   <PinIcon /> Pinned
@@ -734,8 +774,8 @@ function EntryRow({
                 <Capsule>Expired</Capsule>
               )}
               <ErrorLine error={error} />
-            </div>
-          )}
+            </span>
+          </div>
         </div>
 
         {!editing && (

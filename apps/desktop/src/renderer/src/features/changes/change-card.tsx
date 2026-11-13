@@ -1,11 +1,30 @@
 import {Fragment} from 'react';
 
+import {useArtifacts} from '@/features/artifacts/context';
+
 import {DiffStat, FilePath} from './diff-stat';
 import {CodeViewer, DiffViewer} from './lazy-viewers';
 
 export interface SnippetEdit {
   oldString: string;
   newString: string;
+}
+
+/** The header's path; clicking it opens the whole file in its own tab next to the chat, when there's a thread to open it in. */
+export function OpenablePath({path}: {path: string}) {
+  const {openFile} = useArtifacts();
+  if (!openFile || !path) return <FilePath path={path} />;
+
+  return (
+    <button
+      type="button"
+      className="flex min-w-0 cursor-pointer rounded text-left hover:underline focus-visible:underline"
+      title={`Open ${path}`}
+      onClick={() => openFile(path)}
+    >
+      <FilePath path={path} />
+    </button>
+  );
 }
 
 const lines = (text: string) => (text === '' ? [] : text.split('\n'));
@@ -32,7 +51,7 @@ export function ExcerptCard({
   return (
     <section className={CARD}>
       <header className={HEADER}>
-        <FilePath path={path} />
+        <OpenablePath path={path} />
         <span className="ml-auto shrink-0 font-mono text-[12px] whitespace-nowrap text-muted-ink">
           {endLine > startLine
             ? `Lines ${startLine}–${endLine}`
@@ -90,7 +109,7 @@ export function ChangeCard({
         <span className="shrink-0">
           <DiffStat {...editStats(edits)} />
         </span>
-        <FilePath path={path} />
+        <OpenablePath path={path} />
         {edits.length > 1 && (
           <span className="ml-auto shrink-0 type-caption whitespace-nowrap text-muted-ink">
             {edits.length} edits

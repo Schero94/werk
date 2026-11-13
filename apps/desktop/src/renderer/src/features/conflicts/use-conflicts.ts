@@ -1,4 +1,4 @@
-import type {ConflictState} from '@rokura/protocol/host-api/types';
+import type {ConflictState} from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';

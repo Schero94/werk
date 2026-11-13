@@ -1,9 +1,9 @@
-import type {SourceInput} from '@rokura/protocol/host-api/inputs';
+import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   Project,
   ProjectIcon,
   ThreadSummary,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 import {CircleAlertIcon} from 'lucide-react';
 import {type FormEvent, useEffect, useState} from 'react';
 
@@ -43,7 +43,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
-import {McpPanel} from '@/features/mcp';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
@@ -278,8 +277,6 @@ export function ProjectPage({
               onClose();
             }}
           />
-        ) : tab === 'mcp' ? (
-          <McpPanel projectId={project.id} />
         ) : (
           <>
             <PageForm onSubmit={onSubmit}>

@@ -1,4 +1,4 @@
-import {latestObservation} from '@rokura/core';
+import {latestObservation} from '@n8n-loop/core';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

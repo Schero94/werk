@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 
-import type {CoreEvent, TurnStatus} from '@rokura/protocol';
-import type {QueuedMessage} from '@rokura/protocol/host-api/types';
+import type {CoreEvent, TurnStatus} from '@n8n-loop/protocol';
+import type {QueuedMessage} from '@n8n-loop/protocol/host-api/types';
 
 /** A message as it goes out, with its attachments already saved with the thread. */
 export type OutgoingMessage = Pick<
@@ -39,21 +39,23 @@ export class MessageQueue {
     return this.threads.get(threadId)?.messages ?? [];
   }
 
-  /** Queues the message, or sends it at once when the thread is idle with nothing waiting. */
-  add(threadId: string, message: OutgoingMessage): void {
+  /**
+   * Queues the message, or sends it at once when the thread is idle with nothing waiting.
+   * Returns the queued message's id, or null when it went out at once.
+   */
+  add(threadId: string, message: OutgoingMessage): string | null {
     if (!this.deps.running(threadId) && this.list(threadId).length === 0) {
       this.deps.start(threadId, message);
 
-      return;
+      return null;
     }
 
-    this.queue(threadId).messages.push({
-      ...message,
-      id: randomUUID(),
-      steering: false,
-    });
+    const id = randomUUID();
+    this.queue(threadId).messages.push({...message, id, steering: false});
 
     this.changed(threadId);
+
+    return id;
   }
 
   /** Sends the message as the next turn, stopping the running one first. */
@@ -63,6 +65,8 @@ export class MessageQueue {
     if (!q || !message || message.steering) return;
     if (this.deps.running(threadId)) {
       q.sendNext = id;
+      message.interrupting = true;
+      this.changed(threadId);
       this.deps.cancel(threadId);
     } else this.send(threadId, id);
   }
@@ -85,7 +89,8 @@ export class MessageQueue {
   /** Drops a waiting message; one already handed to the running turn can't be taken back. */
   remove(threadId: string, id: string): void {
     const q = this.threads.get(threadId);
-    if (!q?.messages.some(m => m.id === id && !m.steering)) return;
+    if (!q?.messages.some(m => m.id === id && !m.steering && !m.interrupting))
+      return;
     q.messages = q.messages.filter(m => m.id !== id);
     if (q.sendNext === id) q.sendNext = undefined;
     this.changed(threadId);
@@ -115,8 +120,13 @@ export class MessageQueue {
   private turnFinished(threadId: string, status: TurnStatus): void {
     const q = this.threads.get(threadId);
     if (!q) return;
+
     // Steered messages the turn ended before taking go back to waiting.
-    for (const m of q.messages) m.steering = false;
+    for (const m of q.messages) {
+      m.steering = false;
+      m.interrupting = false;
+    }
+
     const sendNext = q.sendNext;
     q.sendNext = undefined;
     const next =

@@ -1,28 +1,30 @@
 import os from 'node:os';
 
 import {auth} from '@modelcontextprotocol/sdk/client/auth.js';
-import type {ToolNamespace, ToolProvider} from '@rokura/core';
+import type {ToolNamespace, ToolProvider} from '@n8n-loop/core';
 import type {
   McpCatalog,
   McpCatalogEntry,
   McpCatalogQuery,
   McpRequest,
-  McpScope,
   McpServerConfig,
   McpServerStatus,
   McpView,
-} from '@rokura/protocol';
-import {mcpToolName} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
+import {mcpToolName} from '@n8n-loop/protocol';
 
-import {type McpCatalogOptions, McpCatalogSource} from './catalog.ts';
+import {
+  CURATED,
+  curatedIcon,
+  type McpCatalogOptions,
+  McpCatalogSource,
+} from './catalog.ts';
 import {
   expandConfig,
+  fileServers,
   globalMcpFile,
   hash,
-  isOverride,
   type McpFile,
-  mergeServers,
-  projectMcpFiles,
   type ResolvedServer,
   readMcpFile,
   updateMcpFile,
@@ -39,34 +41,24 @@ import {
   authKey,
   FileAuthStore,
   isSignedIn,
+  markNeedsSignIn,
+  needsSignIn,
   OAuthCallbackServer,
   OAuthProvider,
   savedRedirect,
 } from './oauth.ts';
-import {
-  FileTrustStore,
-  noSecrets,
-  type SecretStore,
-  type TrustStore,
-} from './trust.ts';
+import {noSecrets, type SecretStore} from './secrets.ts';
 
-/** A project as MCP sees it: an id for its connections and the folders that may hold `.rokura/mcp.json`. */
+/** A project: its id and its folders. */
 export interface McpProject {
   id: string;
   dirs: readonly string[];
 }
 
-/** A server by where it's configured and its name. */
-export interface McpRef {
-  scope: McpScope;
-  name: string;
-}
-
 export interface McpServiceOptions {
   globalFile?: string;
-  trust?: TrustStore;
   secrets?: SecretStore;
-  /** Start servers as soon as they're configured or trusted, so clients can show their status. Otherwise they start with a session. */
+  /** Start servers as soon as they're configured, so clients can show their status. Otherwise they start with a session. */
   autoStart?: boolean;
   /** A server's state changed; clients should fetch their view again. */
   onChange?: () => void;
@@ -115,17 +107,19 @@ interface SignIn {
 /** A server and how it would launch; without a launch, `blocked` says why it can't start. */
 type Plan = {server: ResolvedServer; key: string} & (
   | {launch: Launch; launchHash: string; blocked?: undefined}
-  | {launch?: undefined; blocked: 'disabled' | 'untrusted' | {error: string}}
+  | {
+      launch?: undefined;
+      blocked: 'disabled' | {error: string; missingSecrets?: string[]};
+    }
 );
 
 /**
- * MCP for a host that runs agents: reads and edits the global and project config files, decides
- * which servers may start, keeps their connections, and hands their tools to sessions. Every
+ * MCP for a host that runs agents: reads and edits the config file (servers are shared by every
+ * project), decides which may start, keeps their connections, and hands their tools to sessions. Every
  * client (desktop, mobile) goes through `handle` and `view`, whatever the transport.
  */
 export class McpService {
   readonly globalFile: string;
-  private readonly trust: TrustStore;
   private readonly secrets: SecretStore;
   private readonly manager: McpManager;
   private readonly autoStart: boolean;
@@ -140,7 +134,6 @@ export class McpService {
 
   constructor(opts: McpServiceOptions = {}) {
     this.globalFile = opts.globalFile ?? globalMcpFile();
-    this.trust = opts.trust ?? new FileTrustStore();
     this.secrets = opts.secrets ?? noSecrets;
     this.autoStart = opts.autoStart ?? false;
     this.auth = opts.auth ?? new FileAuthStore();
@@ -170,47 +163,38 @@ export class McpService {
     return this.catalogSource.entry(id);
   }
 
-  view(project: McpProject | null): McpView {
-    const files = this.files(project);
-    const servers = this.plan(project, files).map(p => this.status(p));
+  view(): McpView {
+    const file = this.file();
+    const servers = this.plan(file).map(p => this.status(p));
 
     return {
-      projectId: project?.id ?? null,
       servers,
       secrets: this.secrets.names(),
-      untrustedFiles: this.untrusted(files.project).map(f => f.file),
-      problems: [files.global, ...files.project].flatMap(f =>
-        f.error ? [{file: f.file, error: f.error}] : [],
-      ),
+      problems: file.error ? [{file: file.file, error: file.error}] : [],
       globalFile: this.globalFile,
-      projectFile: project ? (projectMcpFiles(project.dirs)[0] ?? null) : null,
       canSaveSecrets: Boolean(this.secrets.set),
     };
   }
 
-  /** One server as `view` shows it, or undefined when there's none of that name in the scope. */
-  server(ref: McpRef, project: McpProject | null): McpServerStatus | undefined {
-    return this.view(project).servers.find(
-      s => s.scope === ref.scope && s.name === ref.name,
-    );
+  /** One server as `view` shows it, or undefined when there's none of that name. */
+  server(name: string): McpServerStatus | undefined {
+    return this.view().servers.find(s => s.name === name);
   }
 
   /** Starts the server if it may run and waits up to `timeoutMs` for it to connect or fail, then returns its status. */
   async settle(
-    ref: McpRef,
-    project: McpProject | null,
+    name: string,
     timeoutMs: number,
   ): Promise<McpServerStatus | undefined> {
-    if (ref.scope === 'project' && !project) return undefined;
-    await this.sync(project, true);
-    const conn = this.manager.get(this.key(ref.scope, ref.name, project));
+    await this.sync(true);
+    const conn = this.manager.get(this.key(name));
     if (conn)
       await Promise.race([
         conn.ready,
         new Promise(resolve => setTimeout(resolve, timeoutMs).unref()),
       ]);
 
-    return this.server(ref, project);
+    return this.server(name);
   }
 
   /** The `${NAME}` values of a config that no saved secret or environment variable provides. */
@@ -219,25 +203,23 @@ export class McpService {
       .missing;
   }
 
-  /** Applies a client's request. `project` is the project named by `projectId`, resolved by the host. */
-  async handle(req: McpRequest, project: McpProject | null): Promise<void> {
+  /** Applies a client's request. */
+  async handle(req: McpRequest): Promise<void> {
     switch (req.type) {
       case 'mcp.list':
         return;
 
       case 'mcp.save': {
-        const file = this.fileFor(req.scope, req.name, project);
-        this.edit(file, project, servers => {
+        updateMcpFile(this.globalFile, servers => {
           servers[req.name] = req.config;
         });
 
-        await this.manager.close(this.key(req.scope, req.name, project));
+        await this.manager.close(this.key(req.name));
         break;
       }
 
       case 'mcp.remove': {
-        const file = this.fileFor(req.scope, req.name, project);
-        this.edit(file, project, servers => {
+        updateMcpFile(this.globalFile, servers => {
           delete servers[req.name];
         });
 
@@ -245,47 +227,30 @@ export class McpService {
       }
 
       case 'mcp.setDisabled': {
-        if (req.scope === 'global' && project) {
-          // Turns a global server off for this project only.
-          const file = projectMcpFiles(project.dirs)[0]!;
-          this.edit(file, project, servers => {
-            if (req.disabled) servers[req.name] = {disabled: true};
-            else delete servers[req.name];
-          });
-        } else {
-          const file = this.fileFor(req.scope, req.name, project);
-          this.edit(file, project, servers => {
-            const entry = servers[req.name];
-            if (!entry || typeof entry !== 'object')
-              throw new Error(`No server named "${req.name}".`);
-            if (req.disabled) (entry as {disabled?: boolean}).disabled = true;
-            else delete (entry as {disabled?: boolean}).disabled;
-          });
-        }
+        updateMcpFile(this.globalFile, servers => {
+          const entry = servers[req.name];
+          if (!entry || typeof entry !== 'object')
+            throw new Error(`No server named "${req.name}".`);
+          if (req.disabled) (entry as {disabled?: boolean}).disabled = true;
+          else delete (entry as {disabled?: boolean}).disabled;
+        });
 
         break;
       }
 
       case 'mcp.restart':
-        await this.manager.close(this.key(req.scope, req.name, project));
+        await this.manager.close(this.key(req.name));
         break;
       case 'mcp.signIn':
         // Finishing takes the user minutes in the browser; progress shows up in the view.
-        this.signIn(req, project).catch(() => {});
+        this.signIn(req.name).catch(() => {});
 
         return;
 
       case 'mcp.signOut': {
-        const url = this.planFor(req, project).launch?.config.url;
+        const url = this.planFor(req.name).launch?.config.url;
         if (url) this.auth.set(authKey(url), null);
-        await this.manager.close(this.key(req.scope, req.name, project));
-        break;
-      }
-
-      case 'mcp.trust': {
-        if (!project) throw new Error('Project not found.');
-        for (const f of this.files(project).project)
-          if (f.defines) this.trust.trust(f.file, f.hash);
+        await this.manager.close(this.key(req.name));
         break;
       }
 
@@ -299,12 +264,12 @@ export class McpService {
       }
     }
 
-    await this.sync(project, this.autoStart);
+    await this.sync(this.autoStart);
   }
 
-  /** Starts the project's enabled, trusted servers and returns the ones that connected, once each has connected or failed. */
-  async connections(project: McpProject): Promise<Connection[]> {
-    const plans = await this.sync(project, true, true);
+  /** Starts the enabled servers and returns the ones that connected, once each has connected or failed. */
+  async connections(): Promise<Connection[]> {
+    const plans = await this.sync(true, true);
     const out: Connection[] = [];
 
     for (const p of plans) {
@@ -322,8 +287,8 @@ export class McpService {
    * context section naming every server and its state, so the agent can say why one isn't working instead of
    * searching the workspace for config files.
    */
-  async forSession(project: McpProject): Promise<ToolProvider> {
-    const conns = await this.connections(project);
+  async forSession(): Promise<ToolProvider> {
+    const conns = await this.connections();
     const deferred: ToolNamespace[] = conns.map(conn => ({
       name: conn.server,
       summary: mcpSummary(conn),
@@ -332,30 +297,33 @@ export class McpService {
       displayName: tool => mcpToolName(conn.server, tool),
     }));
 
-    const lines = this.view(project).servers.flatMap(s => {
-      const where =
-        s.scope === 'global' ? "Rokura's settings" : "this project's settings";
-
+    const where = "n8n Loop's settings";
+    const lines = this.view().servers.flatMap(s => {
       switch (s.state) {
         case 'connected':
           return [`- ${s.name}: connected; its tools are in the tool catalog`];
         case 'disabled':
           return [];
-        case 'untrusted':
-          return [
-            `- ${s.name}: not started; the user must trust this project's .rokura/mcp.json on the project page`,
-          ];
         case 'error':
           return [
             `- ${s.name}: couldn't start (${s.error?.split('\n')[0]}). The user can fix it in ${where}.`,
           ];
-        case 'needs-auth':
         case 'authorizing':
           return [
-            `- ${s.name}: not connected until the user signs in with the Sign in button in ${where}`,
+            `- ${s.name}: the user is signing in in their browser; it connects when they finish`,
+          ];
+        case 'needs-auth':
+          return [
+            s.signedIn
+              ? `- ${s.name}: its sign-in expired; the user must sign in again with the Sign in button in ${where}`
+              : `- ${s.name}: not connected until the user signs in with the Sign in button in ${where}`,
+          ];
+        case 'idle':
+          return [
+            `- ${s.name}: ${s.signedIn ? 'signed in; ' : ''}connects with the next message, nothing to do`,
           ];
         default:
-          return [`- ${s.name}: not connected yet`];
+          return [`- ${s.name}: connecting`];
       }
     });
 
@@ -371,16 +339,13 @@ export class McpService {
   }
 
   /**
-   * Signs in to a server with OAuth: registers Rokura with it if needed, opens the sign-in page, waits
+   * Signs in to a server with OAuth: registers n8n Loop with it if needed, opens the sign-in page, waits
    * for the browser to come back to a local callback, saves the tokens and reconnects.
    */
-  async signIn(
-    ref: {scope: 'global' | 'project'; name: string},
-    project: McpProject | null,
-  ): Promise<void> {
-    const plan = this.planFor(ref, project);
+  async signIn(name: string): Promise<void> {
+    const plan = this.planFor(name);
     const url = plan.launch?.config.url;
-    if (!url) throw new Error(`"${ref.name}" isn't a server you sign in to.`);
+    if (!url) throw new Error(`"${name}" isn't a server you sign in to.`);
     const state: SignIn = {pending: true};
     this.signIns.set(plan.key, state);
     this.onChange();
@@ -423,18 +388,8 @@ export class McpService {
     }
 
     await this.manager.close(plan.key);
-    await this.sync(project, true);
+    await this.sync(true);
     await this.manager.get(plan.key)?.ready;
-  }
-
-  /** Stops a project's own servers, e.g. when it's deleted; global ones keep serving other projects. */
-  async closeProject(projectId: string): Promise<void> {
-    const prefix = `project:${projectId}:`;
-    await Promise.all(
-      this.manager
-        .keys()
-        .flatMap(k => (k.startsWith(prefix) ? [this.manager.close(k)] : [])),
-    );
   }
 
   close(): Promise<void> {
@@ -443,16 +398,11 @@ export class McpService {
     return this.manager.closeAll();
   }
 
-  private planFor(
-    ref: {scope: 'global' | 'project'; name: string},
-    project: McpProject | null,
-  ): Plan {
-    const key = this.key(ref.scope, ref.name, project);
-    const plan = this.plan(project, this.files(project)).find(
-      p => p.key === key,
-    );
+  private planFor(name: string): Plan {
+    const key = this.key(name);
+    const plan = this.plan(this.file()).find(p => p.key === key);
 
-    if (!plan) throw new Error(`No server named "${ref.name}".`);
+    if (!plan) throw new Error(`No server named "${name}".`);
 
     return plan;
   }
@@ -473,24 +423,16 @@ export class McpService {
    * Stops connections whose server was removed, disabled or changed. With `start`, connects the
    * servers that should run; failed ones are only retried with `retry`.
    */
-  private async sync(
-    project: McpProject | null,
-    start: boolean,
-    retry = false,
-  ): Promise<Plan[]> {
-    const plans = this.plan(project, this.files(project));
+  private async sync(start: boolean, retry = false): Promise<Plan[]> {
+    const plans = this.plan(this.file());
     const wanted = new Map(
       plans.flatMap(p => (p.launch ? [[p.key, p.launchHash] as const] : [])),
     );
 
-    const ours = (key: string) =>
-      key.startsWith('global:') ||
-      (project && key.startsWith(`project:${project.id}:`));
-
     await Promise.all(
       this.manager
         .keys()
-        .filter(k => ours(k) && this.manager.get(k)?.hash !== wanted.get(k))
+        .filter(k => this.manager.get(k)?.hash !== wanted.get(k))
         .map(k => this.manager.close(k)),
     );
 
@@ -512,40 +454,33 @@ export class McpService {
     return plans;
   }
 
-  private files(project: McpProject | null): {
-    global: McpFile;
-    project: McpFile[];
-  } {
-    return {
-      global: readMcpFile(this.globalFile, 'global'),
-      project: project
-        ? projectMcpFiles(project.dirs).map(f => readMcpFile(f, 'project'))
-        : [],
-    };
-  }
-
-  private untrusted(files: readonly McpFile[]): McpFile[] {
-    return files.filter(
-      f => f.defines && !this.trust.isTrusted(f.file, f.hash),
-    );
+  private file(): McpFile {
+    return readMcpFile(this.globalFile);
   }
 
   /** Each server, and how it would launch or why it can't. */
-  private plan(
-    project: McpProject | null,
-    files: {global: McpFile; project: McpFile[]},
-  ): Plan[] {
-    const untrusted = new Set(this.untrusted(files.project).map(f => f.file));
-
-    return mergeServers(files.global, files.project).map((server): Plan => {
-      const key = this.key(server.scope, server.name, project);
+  private plan(file: McpFile): Plan[] {
+    return fileServers(file).map((server: ResolvedServer): Plan => {
+      const key = this.key(server.name);
       if (server.disabled) return {server, key, blocked: 'disabled'};
-      if (server.scope === 'project' && untrusted.has(server.file))
-        return {server, key, blocked: 'untrusted'};
       const {config, missing} = expandConfig(
         server.config,
         n => this.secrets.get(n) ?? process.env[n],
       );
+
+      // Saved but unreadable: the keychain wouldn't decrypt it, e.g. it was saved by another build of the app.
+      const unreadable = missing.filter(m => this.secrets.names().includes(m));
+
+      if (unreadable.length > 0) {
+        return {
+          server,
+          key,
+          blocked: {
+            error: `The saved ${unreadable.map(m => `\${${m}}`).join(', ')} couldn't be decrypted on this computer, perhaps because another build of n8n Loop saved it. Save it again.`,
+            missingSecrets: unreadable,
+          },
+        };
+      }
 
       if (missing.length > 0) {
         const what = this.secrets.set
@@ -557,16 +492,12 @@ export class McpService {
           key,
           blocked: {
             error: `${what} for ${missing.map(m => `\${${m}}`).join(', ')}.`,
+            missingSecrets: missing,
           },
         };
       }
 
-      const cwd =
-        server.scope === 'project' && project?.dirs[0]
-          ? project.dirs[0]
-          : os.homedir();
-
-      const launch = {config, cwd};
+      const launch = {config, cwd: os.homedir()};
 
       return {server, key, launch, launchHash: hash(launch)};
     });
@@ -576,11 +507,10 @@ export class McpService {
     const {server} = p;
     const base = {
       name: server.name,
-      scope: server.scope,
       config: server.config,
-      overridesGlobal: server.overridesGlobal,
-      disabledInProject: server.disabledInProject,
-      icon: server.config.url ? this.icons?.get(server.config.url) : undefined,
+      icon:
+        curatedIcon(server.config) ??
+        (server.config.url ? this.icons?.get(server.config.url) : undefined),
       signedIn: false,
       tools: [] as McpServerStatus['tools'],
     };
@@ -588,7 +518,14 @@ export class McpService {
     if (!p.launch) {
       return typeof p.blocked === 'string'
         ? {...base, state: p.blocked}
-        : {...base, state: 'error', error: p.blocked.error};
+        : {
+            ...base,
+            state: 'error',
+            error: p.blocked.error,
+            ...(p.blocked.missingSecrets?.length
+              ? {missingSecrets: p.blocked.missingSecrets}
+              : {}),
+          };
     }
 
     const url = p.launch.config.url;
@@ -597,7 +534,17 @@ export class McpService {
     if (signIn?.pending)
       return {...base, state: 'authorizing', authorizationUrl: signIn.url};
     const conn = this.manager.get(p.key);
-    if (!conn || conn.hash !== p.launchHash) return {...base, state: 'idle'};
+    if (url && conn?.state === 'needs-auth')
+      markNeedsSignIn(this.auth, authKey(url));
+    if (!conn || conn.hash !== p.launchHash)
+      return {
+        ...base,
+        // Like opencode and Codex: a server known to want a sign-in says so up front, not after it fails.
+        state:
+          url && !base.signedIn && wantsSignIn(this.auth, p.launch.config)
+            ? 'needs-auth'
+            : 'idle',
+      };
 
     return {
       ...base,
@@ -607,55 +554,33 @@ export class McpService {
     };
   }
 
-  private key(
-    scope: 'global' | 'project',
-    name: string,
-    project: McpProject | null,
-  ): string {
-    if (scope === 'global') return `global:${name}`;
-    if (!project) throw new Error('Project servers need a project.');
-
-    return `project:${project.id}:${name}`;
+  private key(name: string): string {
+    return `global:${name}`;
   }
+}
 
-  /** The file a server of this scope lives in: the one defining it, or where new ones go. */
-  private fileFor(
-    scope: 'global' | 'project',
-    name: string,
-    project: McpProject | null,
-  ): string {
-    if (scope === 'global') return this.globalFile;
-    if (!project) throw new Error('Project servers need a project.');
-    const files = this.files(project).project;
-    const defining = files.find(f => {
-      const entry = f.servers[name];
+/** Curated servers that sign in with OAuth, by the URL their sign-in is saved under. */
+const OAUTH_SERVERS = new Set(
+  CURATED.flatMap(e =>
+    e.auth === 'oauth' && e.config.url ? [authKey(e.config.url)] : [],
+  ),
+);
 
-      return entry && !isOverride(entry);
-    });
+/**
+ * Whether a remote server will want a sign-in before it's tried: the catalog says it uses OAuth, or it
+ * asked for one before. A token header means it doesn't sign in.
+ */
+function wantsSignIn(
+  auth: AuthStore,
+  config: {url?: string; headers?: Record<string, string>},
+): boolean {
+  if (!config.url) return false;
+  const hasToken = Object.keys(config.headers ?? {}).some(
+    h => h.toLowerCase() === 'authorization',
+  );
 
-    return defining?.file ?? projectMcpFiles(project.dirs)[0]!;
-  }
+  if (hasToken) return false;
+  const key = authKey(config.url);
 
-  /**
-   * Edits a config file. A project file the user already trusted (or that defined nothing) stays
-   * trusted after Rokura edits it; an untrusted one stays untrusted, so editing can't approve what's in it.
-   */
-  private edit(
-    file: string,
-    project: McpProject | null,
-    update: (servers: Record<string, unknown>) => void,
-  ): void {
-    const isProjectFile = project
-      ? projectMcpFiles(project.dirs).includes(file)
-      : false;
-
-    const before = isProjectFile ? readMcpFile(file, 'project') : undefined;
-    const wasTrusted = before
-      ? !before.defines || this.trust.isTrusted(file, before.hash)
-      : true;
-
-    updateMcpFile(file, update);
-    if (isProjectFile && wasTrusted)
-      this.trust.trust(file, readMcpFile(file, 'project').hash);
-  }
+  return OAUTH_SERVERS.has(key) || needsSignIn(auth, key);
 }

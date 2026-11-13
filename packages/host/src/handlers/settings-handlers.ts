@@ -3,8 +3,8 @@ import {
   minimalReasoning,
   resolveModel,
   testModelConnection,
-} from '@rokura/core';
-import type {SettingsRequest} from '@rokura/protocol';
+} from '@n8n-loop/core';
+import type {SettingsRequest} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

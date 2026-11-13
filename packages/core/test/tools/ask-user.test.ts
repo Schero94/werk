@@ -7,7 +7,7 @@ import type {
   CoreEvent,
   PendingAction,
   Question,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {askUserTools, Session} from '../../src/index.ts';

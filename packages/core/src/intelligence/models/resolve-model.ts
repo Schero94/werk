@@ -18,11 +18,7 @@ export function resolveModel(
   const found = findApiKey(config, keys, env);
 
   if (!found) {
-    const hint = config.envKey
-      ? ` Add one in Settings or set ${config.envKey}.`
-      : ' Add one in Settings.';
-
-    throw new Error(`No API key for ${config.providerName}.${hint}`);
+    throw new Error(`No API key for ${config.providerName}.`);
   }
 
   const adapter = adapters[config.adapter];

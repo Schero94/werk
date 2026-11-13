@@ -1,4 +1,4 @@
-import {describeProposal, describeQuestions} from '@rokura/protocol';
+import {describeProposal, describeQuestions} from '@n8n-loop/protocol';
 
 import {
   CheckIcon,

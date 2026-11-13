@@ -1,4 +1,4 @@
-import {CALL_TOOL, FIND_TOOLS} from '@rokura/protocol';
+import {CALL_TOOL, FIND_TOOLS} from '@n8n-loop/protocol';
 
 /** A namespace of deferred tools as the model is told about it: its name and its tools' names. */
 export interface CatalogEntry {

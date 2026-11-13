@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {MemoryAbout, MemoryKind, MemoryModel} from '@rokura/core';
-import type {CoreEvent, MemoryScope, PermissionRule} from '@rokura/protocol';
+import type {MemoryAbout, MemoryKind, MemoryModel} from '@n8n-loop/core';
+import type {CoreEvent, MemoryScope, PermissionRule} from '@n8n-loop/protocol';
 
 import {readMemoryStats} from '../src/memory-stats.ts';
 import {

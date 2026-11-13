@@ -1,4 +1,4 @@
-import {parseMcpToolName, toolCallSubject} from '@rokura/protocol';
+import {parseMcpToolName, toolCallSubject} from '@n8n-loop/protocol';
 import {useEffect, useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
@@ -61,15 +61,28 @@ function toolLabel(tool: string): string {
   return TOOL_LABELS[tool] ?? capitalize(tool.replace(/_/g, ' '));
 }
 
-/** What the call acted on: the command, the search pattern, or the path. */
-function toolSubject(input: unknown): string {
+/** The line range a read_file call asked for, e.g. ":40-89" or ":40+"; empty when it read from the top with no limit. */
+function readRange(input: unknown): string {
+  if (!input || typeof input !== 'object') return '';
+  const {offset, limit} = input as Record<string, unknown>;
+  const start = typeof offset === 'number' && offset > 0 ? offset : 1;
+  if (typeof limit === 'number' && limit > 0)
+    return `:${start}-${start + limit - 1}`;
+
+  return start > 1 ? `:${start}+` : '';
+}
+
+/** What the call acted on: the command, the search pattern, or the path (with the line range for reads). */
+function toolSubject(tool: string, input: unknown): string {
   if (input && typeof input === 'object') {
     const {command, pattern} = input as Record<string, unknown>;
     if (typeof command === 'string') return command.split('\n')[0]!;
     if (typeof pattern === 'string') return pattern;
   }
 
-  return toolCallSubject(input) ?? '';
+  const subject = toolCallSubject(input) ?? '';
+
+  return tool === 'read_file' && subject ? subject + readRange(input) : subject;
 }
 
 export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
@@ -129,7 +142,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
                 {capitalize(progressLabel(item.tool))}
               </span>
             ) : (
-              toolSubject(item.input) || item.summary
+              toolSubject(item.tool, item.input) || item.summary
             )}
           </span>
         )}

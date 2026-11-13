@@ -1,4 +1,4 @@
-import type {BrowserTab} from '@rokura/protocol/host-api/ipc';
+import type {BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
 import {cn} from 'cn';
 import {ArrowLeftIcon, ArrowRightIcon, RotateCwIcon, XIcon} from 'lucide-react';
 import {
@@ -208,6 +208,7 @@ export function BrowserView({
       attributes: true,
       attributeFilter: ['style'],
     });
+
     // The sidebar resizing moves the slot without resizing it.
     const timer = setInterval(report, 500);
 

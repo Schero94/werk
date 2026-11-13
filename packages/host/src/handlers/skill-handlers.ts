@@ -1,4 +1,4 @@
-import {listSkills, skillRoots} from '@rokura/core';
+import {listSkills, skillRoots} from '@n8n-loop/core';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

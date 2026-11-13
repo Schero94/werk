@@ -17,7 +17,7 @@ import {
   conflictState,
   finishConflicts,
   resolveConflict,
-} from '@rokura/host';
+} from '@n8n-loop/host';
 
 import {
   choose,

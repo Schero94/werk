@@ -1,13 +1,13 @@
 {
-  "name": "rokura",
+  "name": "n8n-loop",
   "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "desktop": "pnpm --filter @rokura/desktop dev",
-    "desktop:isolated": "ROKURA_SEPARATE_DATA=1 pnpm desktop",
-    "desktop:stable": "pnpm --filter @rokura/desktop stable",
-    "desktop:build": "turbo run build --filter=@rokura/desktop",
+    "desktop": "pnpm --filter @n8n-loop/desktop dev",
+    "desktop:isolated": "N8N_LOOP_SEPARATE_DATA=1 pnpm desktop",
+    "desktop:stable": "pnpm --filter @n8n-loop/desktop stable",
+    "desktop:build": "turbo run build --filter=@n8n-loop/desktop",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "lint": "oxlint && oxfmt --check",
@@ -34,7 +34,7 @@
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx,mjs,cjs,mts,cts}": [
-      "oxlint --fix",
+      "oxlint --fix --no-error-on-unmatched-pattern",
       "oxfmt --no-error-on-unmatched-pattern"
     ],
     "*.{json,md,css,html,yml,yaml}": "oxfmt --no-error-on-unmatched-pattern"

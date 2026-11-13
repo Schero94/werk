@@ -1,7 +1,7 @@
 import {existsSync, readFileSync, realpathSync, statSync} from 'node:fs';
 import {isAbsolute, join, relative, resolve} from 'node:path';
 
-import {type MemoryScope, memoryScopeKey} from '@rokura/protocol';
+import {type MemoryScope, memoryScopeKey} from '@n8n-loop/protocol';
 
 import {projectMemoryScopes} from './long-term-memory';
 import {sandboxMounts} from './sources';
@@ -37,6 +37,7 @@ export function readMemorySource(
       const file = isAbsolute(path)
         ? resolve(path)
         : resolve(join(mount.path, path));
+
       if (!existsSync(file)) continue;
 
       try {

@@ -1,9 +1,5 @@
 import {z} from 'zod';
 
-/** Where a server is configured: for every project, or for one. */
-export const McpScope = z.enum(['global', 'project']);
-export type McpScope = z.infer<typeof McpScope>;
-
 export const McpServerName = z
   .string()
   .regex(
@@ -16,7 +12,6 @@ const vars = z.record(z.string(), z.string());
 /**
  * One entry of `mcpServers`, in the format other MCP clients use. A server is started with `command`
  * or reached at `url`. Values may contain `${NAME}`, filled from saved secrets or the environment.
- * A project entry with only `disabled: true` turns off the global server of the same name there.
  */
 export const McpServerConfig = z
   .looseObject({
@@ -31,10 +26,7 @@ export const McpServerConfig = z
     c => !(c.command && c.url),
     'A server has either a command or a url, not both.',
   )
-  .refine(
-    c => c.command || c.url || c.disabled,
-    'A server needs a command or a url.',
-  );
+  .refine(c => c.command || c.url, 'A server needs a command or a url.');
 export type McpServerConfig = z.infer<typeof McpServerConfig>;
 
 /** The contents of an `mcp.json` file. Unknown top-level keys are kept when Rokura rewrites it. */
@@ -43,13 +35,12 @@ export const McpConfigFile = z.looseObject({
 });
 
 /**
- * `idle`: starts with the next message. `untrusted`: a project server waiting for the user to trust the project's config.
+ * `idle`: starts with the next message.
  * `needs-auth`: the server wants the user to sign in; `authorizing`: waiting for them to finish in the browser.
  * `starting`, `connected` and `error` describe the running connection.
  */
 export const McpServerState = z.enum([
   'disabled',
-  'untrusted',
   'idle',
   'starting',
   'connected',
@@ -61,13 +52,8 @@ export type McpServerState = z.infer<typeof McpServerState>;
 
 export const McpServerStatus = z.object({
   name: McpServerName,
-  scope: McpScope,
   /** The config as written, before `${NAME}` values are filled in. */
   config: McpServerConfig,
-  /** A project server that replaces the global one of the same name. */
-  overridesGlobal: z.boolean(),
-  /** A global server this project turned off. */
-  disabledInProject: z.boolean(),
   state: McpServerState,
   /** The logo of the site behind a URL server, as a data URL, once the host has found it. */
   icon: z.string().optional(),
@@ -76,25 +62,22 @@ export const McpServerStatus = z.object({
   /** While `authorizing`: the page to finish signing in, for clients that open it themselves. */
   authorizationUrl: z.string().optional(),
   error: z.string().optional(),
+  /** `${NAME}` values the config needs that no saved secret or environment variable provides. */
+  missingSecrets: z.array(z.string()).optional(),
   tools: z.array(
     z.object({name: z.string(), description: z.string().optional()}),
   ),
 });
 export type McpServerStatus = z.infer<typeof McpServerStatus>;
 
-/** Everything a client shows about MCP for one project, or for no project (global settings). */
+/** Everything a client shows about MCP. Servers are configured once, for every project. */
 export const McpView = z.object({
-  projectId: z.string().nullable(),
   servers: z.array(McpServerStatus),
   /** Names of saved secrets; their values never leave the host. */
   secrets: z.array(z.string()),
-  /** The project's config files that changed since they were trusted, or were never trusted. */
-  untrustedFiles: z.array(z.string()),
   /** Config files that couldn't be read, with the reason. */
   problems: z.array(z.object({file: z.string(), error: z.string()})),
   globalFile: z.string(),
-  /** Where new project servers are written, or null without a project. */
-  projectFile: z.string().nullable(),
   /** Whether secrets can be saved on this host; otherwise they come from environment variables. */
   canSaveSecrets: z.boolean(),
 });
@@ -107,19 +90,15 @@ export const McpSecretName = z
     'Secret names look like environment variables.',
   );
 
-const target = {
-  scope: McpScope,
-  projectId: z.string().optional(),
-  name: McpServerName,
-};
+const target = {name: McpServerName};
 
 /** Requests any client (desktop, mobile) sends to the host that runs the agent. */
 export const McpRequest = z.discriminatedUnion('type', [
-  z.object({type: z.literal('mcp.list'), projectId: z.string().optional()}),
-  /** Adds the server, or replaces it if one with this name exists in the scope. */
+  z.object({type: z.literal('mcp.list')}),
+  /** Adds the server, or replaces it if one with this name exists. */
   z.object({type: z.literal('mcp.save'), ...target, config: McpServerConfig}),
   z.object({type: z.literal('mcp.remove'), ...target}),
-  /** Turns a server off (or back on) in its own scope, or turns a global server off for one project. */
+  /** Turns a server off (or back on). */
   z.object({
     type: z.literal('mcp.setDisabled'),
     ...target,
@@ -130,8 +109,6 @@ export const McpRequest = z.discriminatedUnion('type', [
   /** Starts signing in to a server that uses OAuth; the host opens (or hands out) the sign-in page. */
   z.object({type: z.literal('mcp.signIn'), ...target}),
   z.object({type: z.literal('mcp.signOut'), ...target}),
-  /** Trusts the project's config files as they are now, so their servers may start. */
-  z.object({type: z.literal('mcp.trust'), projectId: z.string()}),
   /** Saves a secret for `${NAME}` values, or deletes it when `value` is null. */
   z.object({
     type: z.literal('mcp.setSecret'),
@@ -140,6 +117,16 @@ export const McpRequest = z.discriminatedUnion('type', [
   }),
 ]);
 export type McpRequest = z.infer<typeof McpRequest>;
+
+/** A request about one configured server. */
+export type McpServerRequest = Exclude<
+  McpRequest,
+  {type: 'mcp.list' | 'mcp.setSecret'}
+>;
+
+export function isMcpServerRequest(r: McpRequest): r is McpServerRequest {
+  return r.type !== 'mcp.list' && r.type !== 'mcp.setSecret';
+}
 
 /** A `${NAME}` value a catalog entry's config needs, and where the user gets it. */
 export const McpCatalogSecret = z.object({
@@ -187,10 +174,14 @@ export const McpCatalogEntry = McpCatalogInfo.extend({
 );
 export type McpCatalogEntry = z.infer<typeof McpCatalogEntry>;
 
-/** Looks up catalog entries: matches for `query`, the entry with `id`, or the curated list with neither. */
+/**
+ * Looks up catalog entries: matches for `query`, the entry with `id`, or the curated list with neither.
+ * `url` asks for the logo of a server added by hand, returned as `icon`.
+ */
 export const McpCatalogQuery = z.object({
   query: z.string().max(200).optional(),
   id: z.string().max(200).optional(),
+  url: z.string().max(2000).optional(),
 });
 export type McpCatalogQuery = z.infer<typeof McpCatalogQuery>;
 
@@ -201,6 +192,8 @@ export type McpCatalogQuery = z.infer<typeof McpCatalogQuery>;
 export const McpCatalog = z.object({
   entries: z.array(McpCatalogEntry),
   registry: z.enum(['off', 'searching', 'done', 'unavailable']),
+  /** The logo for the queried `url`, once the host has found it. */
+  icon: z.string().optional(),
 });
 export type McpCatalog = z.infer<typeof McpCatalog>;
 

@@ -5,7 +5,7 @@ const config = readConfig();
 const server = createCloudServer(config);
 
 server.http.listen(config.port, config.host, () => {
-  console.log(`Rokura cloud host on http://${config.host}:${config.port}`);
+  console.log(`n8n Loop cloud host on http://${config.host}:${config.port}`);
   console.log(`Data in ${config.dataDir}`);
 
   // Pairing needs a code from somewhere a device can't reach on its own: the server's log.

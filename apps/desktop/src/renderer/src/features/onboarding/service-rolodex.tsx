@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useState, useSyncExternalStore} from 'react';
 import {
   type SimpleIcon,
   siFigma,
@@ -14,6 +14,8 @@ import {
   siStripe,
   siSupabase,
 } from 'simple-icons';
+
+import {getColorMode, subscribeTheme} from '@/lib/theme';
 
 /** Popular services people connect over MCP. Bundled, so the welcome screen needs no network. */
 const SERVICES: SimpleIcon[] = [
@@ -33,13 +35,25 @@ const SERVICES: SimpleIcon[] = [
 
 const TICK_MS = 1800;
 
+/** Perceived brightness (0–255) of a brand colour, to spot marks too dark to read on a dark surface. */
+const brightness = (hex: string) => {
+  const n = parseInt(hex, 16);
+
+  return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000;
+};
+
 export function Mark({icon, size = 16}: {icon: SimpleIcon; size?: number}) {
+  const mode = useSyncExternalStore(subscribeTheme, getColorMode);
+  // Near-black brand marks (GitHub, Notion, Stripe…) vanish on dark surfaces, so they take the text colour there.
+  const useInk = mode === 'dark' && brightness(icon.hex) < 110;
+
   return (
     <svg
       viewBox="0 0 24 24"
       width={size}
       height={size}
-      fill={`#${icon.hex}`}
+      className={useInk ? 'text-ink' : undefined}
+      fill={useInk ? 'currentColor' : `#${icon.hex}`}
       aria-hidden="true"
     >
       <path d={icon.path} />

@@ -1,4 +1,4 @@
-import type {AppProposal} from '@rokura/protocol';
+import type {AppProposal} from '@n8n-loop/protocol';
 import type {ComponentProps, ReactNode} from 'react';
 
 import {cn} from '@/lib/utils';
@@ -7,6 +7,8 @@ import {cn} from '@/lib/utils';
 export interface ProposalCardProps<P extends AppProposal = AppProposal> {
   proposal: P;
   status: 'pending' | 'approved' | 'rejected';
+  /** Once approved: whether this card shows its target live, or just what it did because a newer card does. */
+  live?: boolean;
   /** The tool call applying it: still running, or how it went. */
   result?: {status: 'running' | 'ok' | 'error'; summary?: string};
   /** Approves (with `revised` when the user changed the proposal) or declines it. */

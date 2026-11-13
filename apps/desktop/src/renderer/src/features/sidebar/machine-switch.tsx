@@ -1,7 +1,8 @@
-import type {Placement, ThreadSummary} from '@rokura/protocol/host-api/types';
+import type {Placement, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {CloudIcon, LaptopIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 
 /** The most urgent thing a hidden machine's threads need, as a dot, so switching away never hides a waiting thread. */
@@ -58,6 +59,28 @@ export function MachineSwitch({
                   : t.placement !== 'cloud',
               ),
             );
+
+        // Cloud is coming soon: its icon is disabled and says so on hover.
+        if (side === 'cloud')
+          return (
+            <Tooltip key={side}>
+              <TooltipTrigger render={<span className="flex shrink-0" />}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={false}
+                  aria-disabled
+                  disabled
+                  aria-label="Cloud, coming soon"
+                  onPointerDown={e => e.stopPropagation()}
+                  className="relative flex size-5 cursor-not-allowed items-center justify-center rounded-(--radius-xs) text-muted-soft opacity-40"
+                >
+                  <Icon size={12} />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>Coming soon</TooltipContent>
+            </Tooltip>
+          );
 
         return (
           <button

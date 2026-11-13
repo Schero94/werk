@@ -1,8 +1,8 @@
-import type {RokuraApi} from '@rokura/protocol/host-api/ipc';
+import type {N8nLoopApi} from '@n8n-loop/protocol/host-api/ipc';
 import {
   invokeChannels,
   pushChannels,
-} from '@rokura/protocol/host-api/ipc-channels';
+} from '@n8n-loop/protocol/host-api/ipc-channels';
 import {
   contextBridge,
   type IpcRendererEvent,
@@ -40,4 +40,4 @@ for (const [name, channel] of Object.entries(pushChannels)) {
   };
 }
 
-contextBridge.exposeInMainWorld('rokura', api as RokuraApi);
+contextBridge.exposeInMainWorld('n8nLoop', api as N8nLoopApi);

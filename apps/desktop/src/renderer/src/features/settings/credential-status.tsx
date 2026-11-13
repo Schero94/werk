@@ -1,22 +1,7 @@
-import type {CredentialSummary} from '@rokura/protocol/host-api/types';
+import type {CredentialSummary} from '@n8n-loop/protocol/host-api/types';
 
+import {StatusDot, type StatusTone as Tone} from '@/components/status-dot';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-
-type Tone = 'good' | 'bad' | 'warn' | 'idle';
-
-const RING: Record<Tone, string> = {
-  good: 'bg-emerald-500/20',
-  bad: 'bg-red-500/20',
-  warn: 'bg-amber-500/20',
-  idle: 'bg-ink/10',
-};
-
-const DOT: Record<Tone, string> = {
-  good: 'bg-emerald-500/70',
-  bad: 'bg-red-500/70',
-  warn: 'bg-amber-500/70',
-  idle: 'bg-ink/30',
-};
 
 /** What a credential's connection check says, in words and as a tone. */
 export function credentialStatus(c: CredentialSummary): {
@@ -50,11 +35,9 @@ export function CredentialStatusDot({
     <Tooltip>
       <TooltipTrigger
         render={<span role="img" aria-label={label} />}
-        className={`flex size-3 items-center justify-center rounded-full ${RING[tone]} ${
-          pulse ? 'animate-pulse' : ''
-        }`}
+        className="flex"
       >
-        <span className={`size-1.5 rounded-full ${DOT[tone]}`} />
+        <StatusDot tone={tone} pulse={pulse} />
       </TooltipTrigger>
       <TooltipContent className="max-w-64">{label}</TooltipContent>
     </Tooltip>

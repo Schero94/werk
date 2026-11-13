@@ -7,12 +7,12 @@ import {
   modelView,
   requestPreamble,
   Session,
-} from '@rokura/core';
-import {type CoreEvent, memoryMarks} from '@rokura/protocol';
+} from '@n8n-loop/core';
+import {type CoreEvent, memoryMarks, rulesForProject} from '@n8n-loop/protocol';
 import type {
   ThreadContext,
   ThreadStatus,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 
 import {attachmentReader} from './attachments';
 import type {Runtime} from './runtime';
@@ -202,8 +202,16 @@ export class ThreadRegistry {
       ...(contextWindow ? {contextWindow} : {}),
       policy: this.deps.settings.policy,
       permissions: {
-        rules: () => this.deps.settings.rules,
-        remember: rules => this.deps.settings.addRules(rules),
+        rules: () => rulesForProject(this.deps.settings.rules, meta.projectId),
+        // A folder outside the workspace is allowed for this project, not every project.
+        remember: rules =>
+          this.deps.settings.addRules(
+            rules.map(r =>
+              r.match.kind === 'external'
+                ? {...r, match: {...r.match, project: meta.projectId}}
+                : r,
+            ),
+          ),
       },
       history: [...t.history],
       firstSeq: (t.events.at(-1)?.seq ?? -1) + 1,

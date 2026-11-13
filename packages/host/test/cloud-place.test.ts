@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {localBoxes} from '@rokura/sandbox';
+import {localBoxes} from '@n8n-loop/sandbox';
 
 import {createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';

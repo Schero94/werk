@@ -1,15 +1,15 @@
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import {type ExtraTools, fail, ok, toolFromDef} from '@rokura/core';
+import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
 import {
   CodeGuideInput,
   CodeGuideSnapshot,
   MAX_GUIDE_BYTES,
   MAX_GUIDE_FILE_BYTES,
   SHOW_CODE_GUIDE,
-} from '@rokura/protocol/host-api/code-guide';
-import {previewKey} from '@rokura/protocol/host-api/preview';
+} from '@n8n-loop/protocol/host-api/code-guide';
+import {previewKey} from '@n8n-loop/protocol/host-api/preview';
 
 const snapshotPath = (threadDir: string, callId: string) =>
   join(threadDir, 'code-guides', `${previewKey(callId)}.json`);

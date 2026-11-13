@@ -1,4 +1,4 @@
-import type {ModelReasoning} from '@rokura/protocol/host-api/types';
+import type {ModelReasoning} from '@n8n-loop/protocol/host-api/types';
 
 /** 1_050_000 -> "1.05M", 200_000 -> "200K" */
 export function formatTokens(n: number): string {

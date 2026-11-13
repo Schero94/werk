@@ -3,12 +3,12 @@ import {mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {basename, extname, join} from 'node:path';
 
-import type {AttachmentReader} from '@rokura/core';
-import type {Attachment} from '@rokura/protocol';
+import type {AttachmentReader} from '@n8n-loop/core';
+import type {Attachment} from '@n8n-loop/protocol';
 import {
   type AttachmentInput,
   MAX_ATTACHMENT_BYTES,
-} from '@rokura/protocol/host-api/inputs';
+} from '@n8n-loop/protocol/host-api/inputs';
 
 import type {DesktopShell, ImageCodec} from './env';
 

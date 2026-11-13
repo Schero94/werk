@@ -2,7 +2,7 @@ import type {
   McpRequest,
   McpServerConfig,
   McpServerStatus,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {EllipsisIcon, GlobeIcon, LogOutIcon, RotateCwIcon} from 'lucide-react';
 import {useState} from 'react';
 
@@ -15,6 +15,7 @@ import {
   ItemRow,
   ItemText,
 } from '@/components/item-row';
+import {StatusDot, type StatusTone} from '@/components/status-dot';
 import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -25,47 +26,51 @@ import {
 import {Switch} from '@/components/ui/switch';
 import {cn} from '@/lib/utils';
 
+import {SecretFields, saveSecrets} from './secret-fields';
 import {ToolList} from './tool-list';
 
 export interface ServerRowActions {
   restart: () => void;
   signIn: () => void;
   signOut: () => void;
-  toggle?: () => void;
-  edit?: () => void;
-  remove?: () => void;
+  toggle: () => void;
+  edit: () => void;
+  remove: () => void;
 }
 
-/** What the user can do with a server they see from `projectId` (null: the global settings). */
+/** What the user can do with a server. */
 export function serverRowActions(
   s: McpServerStatus,
-  projectId: string | null,
   run: (req: McpRequest) => unknown,
   edit: (s: McpServerStatus) => void,
 ): ServerRowActions {
-  const ref = {scope: s.scope, ...(projectId ? {projectId} : {}), name: s.name};
-  const own = projectId === null || s.scope === 'project';
+  const ref = {name: s.name};
 
   return {
     restart: () => void run({type: 'mcp.restart', ...ref}),
     signIn: () => void run({type: 'mcp.signIn', ...ref}),
     signOut: () => void run({type: 'mcp.signOut', ...ref}),
-    toggle:
-      own || s.disabledInProject || s.state !== 'disabled'
-        ? () =>
-            void run({
-              type: 'mcp.setDisabled',
-              ...ref,
-              disabled: s.state !== 'disabled',
-            })
-        : undefined,
-    edit: own ? () => edit(s) : undefined,
-    remove: own
-      ? () =>
-          confirm(`Remove the MCP server "${s.name}"?`) &&
-          void run({type: 'mcp.remove', ...ref})
-      : undefined,
+    toggle: () =>
+      void run({
+        type: 'mcp.setDisabled',
+        ...ref,
+        disabled: s.state !== 'disabled',
+      }),
+    edit: () => edit(s),
+    remove: () =>
+      confirm(`Remove the MCP server "${s.name}"?`) &&
+      void run({type: 'mcp.remove', ...ref}),
   };
+}
+
+/** Whether the "More" menu would show anything; an empty one opens as a blank sliver. */
+function hasMenuItems(s: McpServerStatus, actions: ServerRowActions) {
+  return (
+    s.state === 'connected' ||
+    (s.signedIn && s.state !== 'authorizing') ||
+    Boolean(actions.edit) ||
+    Boolean(actions.remove)
+  );
 }
 
 const LINK =
@@ -73,15 +78,16 @@ const LINK =
 
 export type Tone = 'good' | 'attention' | 'bad' | 'quiet';
 
-const TONE_DOT: Record<Tone, string> = {
-  good: 'bg-success-ink',
-  attention: 'bg-warning-ink',
-  bad: 'bg-error-ink',
-  quiet: 'bg-muted-ink/50',
+/** The same dot colours the provider cards use. */
+export const DOT_TONE: Record<Tone, StatusTone> = {
+  good: 'good',
+  attention: 'warn',
+  bad: 'bad',
+  quiet: 'idle',
 };
 
 /** What a server is doing, in words for someone who doesn't know what MCP is. */
-function describe(s: McpServerStatus): {
+export function describe(s: McpServerStatus): {
   tone: Tone;
   label: string;
   hint?: string;
@@ -98,12 +104,7 @@ function describe(s: McpServerStatus): {
         hint: 'Connects when you send a message',
       };
     case 'disabled':
-      return {
-        tone: 'quiet',
-        label: s.disabledInProject ? 'Off in this project' : 'Off',
-      };
-    case 'untrusted':
-      return {tone: 'attention', label: 'Waiting for your approval'};
+      return {tone: 'quiet', label: 'Off'};
     case 'needs-auth':
       return {
         tone: s.error ? 'bad' : 'attention',
@@ -165,7 +166,10 @@ export function ServerTile({
   return (
     <ItemIcon
       className={cn(
-        photo && 'relative overflow-hidden bg-transparent',
+        photo
+          ? 'relative overflow-hidden bg-transparent'
+          : // Like the provider avatars, so a server without a logo still looks finished.
+            'border border-hairline-soft bg-surface text-ink',
         off && 'opacity-60 grayscale',
         className,
       )}
@@ -178,17 +182,56 @@ export function ServerTile({
 export function ServerRow({
   server: s,
   actions,
+  canSaveSecrets = false,
+  readOnly = false,
   className,
 }: {
   server: McpServerStatus;
   actions: ServerRowActions;
+  /** Ask for missing `${NAME}` values right in the row. */
+  canSaveSecrets?: boolean;
+  /** Show the state only, with no buttons: another card is the place to act. */
+  readOnly?: boolean;
   className?: string;
 }) {
   const [open, setOpen] = useState<'tools' | 'details' | null>(null);
+  const [secretValues, setSecretValues] = useState<Record<string, string>>({});
+  const [savingSecrets, setSavingSecrets] = useState(false);
+  const asks =
+    canSaveSecrets && !readOnly && s.state === 'error'
+      ? (s.missingSecrets ?? []).map(name => ({name}))
+      : [];
+
+  const needsSecrets = asks.length > 0;
+
+  const submitSecrets = async () => {
+    setSavingSecrets(true);
+
+    try {
+      await saveSecrets(asks, secretValues);
+      setSecretValues({});
+      actions.restart();
+    } finally {
+      setSavingSecrets(false);
+    }
+  };
+
   const toggleOpen = (what: 'tools' | 'details') =>
     setOpen(o => (o === what ? null : what));
 
-  const {tone, label, hint} = describe(s);
+  const described = describe(s);
+  // A missing token is something for the user to do, not a failure.
+  const tone: Tone = needsSecrets ? 'attention' : described.tone;
+  const label = needsSecrets
+    ? asks.length === 1
+      ? 'Needs a token'
+      : 'Needs tokens'
+    : described.label;
+
+  const hint = needsSecrets
+    ? 'Paste the value below. It is saved encrypted on this computer.'
+    : described.hint;
+
   const off = s.state === 'disabled';
   const where =
     s.config.url ?? [s.config.command, ...(s.config.args ?? [])].join(' ');
@@ -198,7 +241,7 @@ export function ServerRow({
   const primary =
     s.state === 'needs-auth'
       ? {label: 'Sign in', run: actions.signIn}
-      : s.state === 'error'
+      : s.state === 'error' && !needsSecrets
         ? {label: 'Try again', run: actions.restart}
         : null;
 
@@ -211,23 +254,17 @@ export function ServerRow({
             {s.name}
           </ItemName>
           <span className="flex min-w-0 items-center gap-1.5 type-caption text-muted-ink [--text-caption-size:11px]">
-            <span
-              className={`size-1.5 shrink-0 rounded-full ${TONE_DOT[tone]}`}
+            <StatusDot
+              tone={DOT_TONE[tone]}
+              pulse={s.state === 'starting' || s.state === 'authorizing'}
             />
             <span
               className={cn('truncate', tone === 'bad' && 'text-error-ink')}
             >
               {label}
             </span>
-            {(hint || s.overridesGlobal) && (
-              <InfoHint size={12}>
-                {hint}
-                {hint && s.overridesGlobal && ' '}
-                {s.overridesGlobal &&
-                  `Replaces the ${s.name} server from settings in this project.`}
-              </InfoHint>
-            )}
-            {s.state === 'error' && s.error && (
+            {hint && <InfoHint size={12}>{hint}</InfoHint>}
+            {s.state === 'error' && s.error && !needsSecrets && (
               <>
                 <span aria-hidden>·</span>
                 <button
@@ -253,7 +290,7 @@ export function ServerRow({
                 </button>
               </>
             )}
-            {s.state === 'authorizing' && (
+            {s.state === 'authorizing' && !readOnly && (
               <>
                 <span aria-hidden>·</span>
                 <button type="button" className={LINK} onClick={actions.signIn}>
@@ -263,59 +300,92 @@ export function ServerRow({
             )}
           </span>
         </ItemText>
-        {primary && (
+        {primary && !readOnly && (
           <Button size="sm" variant="outline" onClick={primary.run}>
             {primary.label}
           </Button>
         )}
-        {actions.toggle && (
+        {actions.toggle && !readOnly && (
           <Switch
             checked={!off}
             aria-label={`${s.name} on`}
             onCheckedChange={actions.toggle}
           />
         )}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                title="More"
-                aria-label={`More for ${s.name}`}
-              />
-            }
-          >
-            <EllipsisIcon size={15} />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-44">
-            {s.state === 'connected' && (
-              <DropdownMenuItem onClick={actions.restart}>
-                <RotateCwIcon />
-                Reconnect
-              </DropdownMenuItem>
-            )}
-            {s.signedIn && s.state !== 'authorizing' && (
-              <DropdownMenuItem onClick={actions.signOut}>
-                <LogOutIcon />
-                Sign out
-              </DropdownMenuItem>
-            )}
-            {actions.edit && (
-              <DropdownMenuItem onClick={actions.edit}>
-                <PencilIcon size={13} />
-                Edit
-              </DropdownMenuItem>
-            )}
-            {actions.remove && (
-              <DropdownMenuItem variant="destructive" onClick={actions.remove}>
-                <XIcon size={13} />
-                Remove
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {!readOnly && hasMenuItems(s, actions) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  title="More"
+                  aria-label={`More for ${s.name}`}
+                />
+              }
+            >
+              <EllipsisIcon size={15} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-44">
+              {s.state === 'connected' && (
+                <DropdownMenuItem onClick={actions.restart}>
+                  <RotateCwIcon />
+                  Reconnect
+                </DropdownMenuItem>
+              )}
+              {s.signedIn && s.state !== 'authorizing' && (
+                <DropdownMenuItem onClick={actions.signOut}>
+                  <LogOutIcon />
+                  Sign out
+                </DropdownMenuItem>
+              )}
+              {actions.edit && (
+                <DropdownMenuItem onClick={actions.edit}>
+                  <PencilIcon size={13} />
+                  Edit
+                </DropdownMenuItem>
+              )}
+              {actions.remove && (
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={actions.remove}
+                >
+                  <XIcon size={13} />
+                  Remove
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </ItemMain>
+
+      {needsSecrets && (
+        <form
+          className="ml-12 flex flex-col gap-2.5"
+          onSubmit={e => {
+            e.preventDefault();
+            void submitSecrets();
+          }}
+        >
+          <SecretFields
+            asks={asks}
+            values={secretValues}
+            onChange={setSecretValues}
+            disabled={savingSecrets}
+          />
+          <div>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={
+                savingSecrets || !asks.every(a => secretValues[a.name]?.trim())
+              }
+            >
+              Save and connect
+            </Button>
+          </div>
+        </form>
+      )}
 
       {open === 'details' && s.error && (
         <pre className="ml-12 max-h-40 overflow-auto rounded-(--radius-control) bg-surface-card px-3 py-2 whitespace-pre-wrap font-mono text-[11px] text-error-ink">

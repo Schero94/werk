@@ -19,6 +19,27 @@ export type PageInspector = (opts: {
 /** Most boxes a first view should show; more goes behind steps or a second picture. */
 const MAX_BOXES = 9;
 
+/** What app UI is made of: controls and layout chrome. */
+const UI_MARKUP =
+  /<(?:button|input|select|textarea|form|nav|aside|header|dialog)\b|\b(?:class|id)\s*=\s*["'][^"']*\b(?:sidebar|navbar|toolbar|topbar|titlebar|composer|modal|dialog|tabs?|menu|btn|button|input|chat|message|avatar|app-shell|window)\b/gi;
+
+/** The kit's explaining parts: diagrams, charts, sequences, boxes, findings. */
+const KIT_MARKUP =
+  /canvas\.(?:diagram|chart|sequence|compare|steps)\s*\(|class\s*=\s*["'][^"']*\b(?:node|finding|mermaid|group|steps)\b|<pre[^>]*class\s*=\s*["'][^"']*mermaid|<table\b|<svg\b/i;
+
+/** UI elements a canvas can hold before it reads as a mockup. */
+const MAX_UI_MARKUP = 6;
+
+/**
+ * A mockup of an app screen rather than an explanation: lots of controls and
+ * chrome and none of the kit's explaining parts. That belongs in show_preview.
+ */
+export function looksLikeAppUi(html: string): boolean {
+  if (KIT_MARKUP.test(html)) return false;
+
+  return (html.match(UI_MARKUP)?.length ?? 0) > MAX_UI_MARKUP;
+}
+
 /** Problems visible in the HTML itself. */
 export function checkSource(html: string): string[] {
   const issues: string[] = [];

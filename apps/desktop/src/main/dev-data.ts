@@ -8,7 +8,7 @@ import {
 } from 'node:fs';
 import {join} from 'node:path';
 
-import type {DevDataState} from '@rokura/protocol/host-api/types';
+import type {DevDataState} from '@n8n-loop/protocol/host-api/types';
 import {app} from 'electron';
 
 /**

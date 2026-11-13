@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 
-import type {BrowserControl, BrowserPage} from '@rokura/host';
-import type {BrowserState, BrowserTab} from '@rokura/protocol/host-api/ipc';
+import type {BrowserControl, BrowserPage} from '@n8n-loop/host';
+import type {BrowserState, BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
 import {session, shell, WebContentsView} from 'electron';
 
 import type {MainWindow} from './window';

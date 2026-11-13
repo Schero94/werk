@@ -1,6 +1,6 @@
-import type {Project} from '@rokura/protocol/host-api/types';
-import {CircleAlertIcon} from 'lucide-react';
-import type {ReactNode} from 'react';
+import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import {CircleAlertIcon, PlugIcon} from 'lucide-react';
+import {useEffect, useRef, type ReactNode} from 'react';
 
 import {
   BranchIcon,
@@ -34,6 +34,7 @@ import {
   SettingsGroupHead,
   SettingsGroupTitle,
 } from '@/components/settings-group';
+import {StatusDot} from '@/components/status-dot';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {
@@ -43,8 +44,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {McpLogo} from '@/features/mcp';
+import {DOT_TONE, describe} from '@/features/mcp/server-row';
+import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
+import {useMcpView} from '@/features/mcp/use-mcp-view';
 import {ProjectGlyph} from '@/features/projects';
+import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {local} from '@/lib/host';
+import {relativeTime} from '@/lib/relative-time';
 
 interface Step {
   title: string;
@@ -146,10 +153,13 @@ export function Welcome({onCreateProject}: {onCreateProject: () => void}) {
 export function StartError({
   error,
   source,
+  card,
   onOpenSettings,
   onEditProject,
 }: {
   error: string;
+  /** Replaces the plain alert, e.g. the API key card that fixes the error in place. */
+  card?: ReactNode;
   source: 'project' | 'settings' | 'cloud' | null;
   onOpenSettings: () => void;
   onEditProject: () => void;
@@ -164,10 +174,12 @@ export function StartError({
         <h1 className="max-w-[620px] type-display text-ink">
           n8n Loop can't start yet.
         </h1>
-        <Alert variant="destructive" className="max-w-[560px]">
-          <CircleAlertIcon />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
+        {card ?? (
+          <Alert variant="destructive" className="max-w-[560px]">
+            <CircleAlertIcon />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
         {source === 'project' ? (
           <Button size="lg" onClick={onEditProject}>
             <FolderIcon />
@@ -184,6 +196,210 @@ export function StartError({
   );
 }
 
+const RECENT_LIMIT = 5;
+const TOOLS_LIMIT = 5;
+const SUGGESTED_LIMIT = 3;
+
+/** Recent threads when the project has some, else the MCP tools the agent can use. */
+function StartingPoints({
+  threads,
+  onOpenThread,
+  onOpenMcpSettings,
+}: {
+  threads: ThreadSummary[];
+  onOpenThread: (threadId: string) => void;
+  onOpenMcpSettings: () => void;
+}) {
+  if (threads.length > 0)
+    return (
+      <ListSection label="Recent threads">
+        {threads.map(t => (
+          <ListRow key={t.id} onClick={() => onOpenThread(t.id)}>
+            <span className="flex-1 truncate text-ink">
+              {t.title || 'Untitled thread'}
+            </span>
+            <ThreadStatusMark thread={t} />
+            <span className="shrink-0 text-muted-ink tabular-nums">
+              {relativeTime(t.updatedAt)}
+            </span>
+          </ListRow>
+        ))}
+      </ListSection>
+    );
+
+  return <Tools onOpenMcpSettings={onOpenMcpSettings} />;
+}
+
+function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
+  const {view} = useMcpView();
+  const servers = (view?.servers ?? []).filter(s => s.state !== 'disabled');
+  // The curated list is only worth fetching when there's nothing connected to show.
+  const catalog = useMcpCatalog({}, view !== null && servers.length === 0);
+
+  // Hidden while loading, so the page doesn't flicker from one list to the other.
+  if (!view) return null;
+
+  if (servers.length > 0) {
+    const shown = [...servers]
+      .sort(
+        (a, b) =>
+          Number(a.state !== 'connected') - Number(b.state !== 'connected'),
+      )
+      .slice(0, TOOLS_LIMIT);
+
+    return (
+      <ListSection label="Connected tools">
+        {shown.map(s => {
+          const {tone, label} = describe(s);
+
+          return (
+            <ListRow key={s.name} onClick={onOpenMcpSettings}>
+              <McpLogo server={s.name} size={16} />
+              <span className="flex-1 truncate text-ink">{s.name}</span>
+              <span
+                className={`shrink-0 truncate ${tone === 'bad' ? 'text-error-ink' : 'text-muted-ink'}`}
+              >
+                {label}
+              </span>
+              <StatusDot
+                tone={DOT_TONE[tone]}
+                pulse={s.state === 'starting' || s.state === 'authorizing'}
+              />
+            </ListRow>
+          );
+        })}
+        <ListRow muted onClick={onOpenMcpSettings}>
+          Manage tools in Settings →
+        </ListRow>
+      </ListSection>
+    );
+  }
+
+  if (!catalog) return null;
+
+  return (
+    <ListSection label="No tools connected yet">
+      {catalog.entries.slice(0, SUGGESTED_LIMIT).map(e => (
+        <ListRow key={e.id} onClick={onOpenMcpSettings}>
+          {e.icon ? (
+            <img src={e.icon} alt="" width={16} height={16} />
+          ) : (
+            <PlugIcon size={16} className="text-muted-ink" />
+          )}
+          <span className="flex-1 truncate text-ink">Connect {e.name}</span>
+          <span className="shrink-0 truncate text-muted-ink">
+            {e.description}
+          </span>
+        </ListRow>
+      ))}
+      <ListRow muted onClick={onOpenMcpSettings}>
+        Browse all tools in Settings →
+      </ListRow>
+    </ListSection>
+  );
+}
+
+function ListSection({label, children}: {label: string; children: ReactNode}) {
+  return (
+    <section className="flex flex-col text-left">
+      <span className="mb-1 type-eyebrow uppercase text-muted-ink">
+        {label}
+      </span>
+      <div className="flex flex-col divide-y divide-hairline/50">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function ListRow({
+  onClick,
+  muted,
+  children,
+}: {
+  onClick: () => void;
+  muted?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex min-w-0 cursor-pointer items-center gap-2.5 py-2 text-left text-[13px] outline-none hover:text-ink focus-visible:underline ${muted ? 'text-muted-ink' : ''}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** 4×4 Bayer matrix, as thresholds in 0..1, for ordered dithering. */
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(
+  v => (v + 0.5) / 16,
+);
+
+/** Grid pitch and dot size, in CSS pixels. */
+const CELL = 5;
+const DOT = 2;
+
+/**
+ * A pixelated, dithered dot grid behind the empty thread: dense and bright in the bottom-right corner,
+ * thinning out to a sparse grid across the page. Tinted with the theme's primary colour.
+ */
+function PixelDither() {
+  const ref = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+
+    const draw = () => {
+      const {width, height} = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = getComputedStyle(canvas).color;
+      const cols = Math.ceil(width / CELL);
+      const rows = Math.ceil(height / CELL);
+      const reach = Math.hypot(width, height) * 0.55;
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const x = c * CELL;
+          const y = r * CELL;
+          // Glow from the bottom-right corner, with a floor so the whole page keeps a faint grid.
+          const glow = Math.max(
+            0,
+            1 - Math.hypot(width - x, (height - y) * 1.4) / reach,
+          );
+
+          const intensity = 0.12 + 0.75 * glow * glow;
+          if (intensity <= (BAYER[(r % 4) * 4 + (c % 4)] ?? 0)) continue;
+          ctx.globalAlpha = 0.25 + 0.75 * glow;
+          ctx.fillRect(x, y, DOT, DOT);
+        }
+      }
+    };
+
+    draw();
+    const observer = new ResizeObserver(draw);
+    observer.observe(canvas);
+
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <canvas
+      ref={ref}
+      aria-hidden
+      className="pointer-events-none absolute inset-0 -z-10 size-full text-primary opacity-[0.18]"
+    />
+  );
+}
+
 /** An empty thread: the project it works in, the composer front and centre, and a way back to recent work. */
 export function NewThread({
   project,
@@ -191,8 +407,16 @@ export function NewThread({
   onProject,
   onNewProject,
   composer,
+  threads,
+  onOpenThread,
+  onOpenMcpSettings,
 }: {
   project: Project;
+  /** Every thread; the page lists this project's most recent ones. */
+  threads: ThreadSummary[];
+  onOpenThread: (threadId: string) => void;
+  /** Opens Settings on the MCP tab. */
+  onOpenMcpSettings: () => void;
   /** Projects the thread could start in instead; picking one starts it there. */
   projects: Project[];
   onProject: (projectId: string) => void;
@@ -203,7 +427,8 @@ export function NewThread({
 }) {
   return (
     // The greeting fills the page and the composer sits at the bottom, where the docked one will be once it starts.
-    <div className="flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col pt-8">
+    <div className="relative isolate flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col pt-8">
+      <PixelDither />
       <div className="flex flex-1 flex-col items-center justify-center gap-5 py-10 text-center">
         <Mascot size={88} />
         <h1 className="text-[20px] leading-tight font-normal text-ink">
@@ -236,6 +461,20 @@ export function NewThread({
           </DropdownMenu>
           ?
         </h1>
+      </div>
+
+      {/* Reserves a scrollbar gutter like the composer's dock, so both centre alike; the extra inset keeps the list just inside the composer's edges. */}
+      <div className="w-full overflow-hidden [scrollbar-gutter:stable]">
+        <div className="mx-auto w-full max-w-(--content-width) px-8 pb-4">
+          <StartingPoints
+            threads={threads
+              .filter(t => t.projectId === project.id && t.archivedAt === null)
+              .sort((a, b) => b.updatedAt - a.updatedAt)
+              .slice(0, RECENT_LIMIT)}
+            onOpenThread={onOpenThread}
+            onOpenMcpSettings={onOpenMcpSettings}
+          />
+        </div>
       </div>
 
       {composer}

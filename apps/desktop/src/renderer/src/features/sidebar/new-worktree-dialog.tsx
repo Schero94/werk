@@ -1,5 +1,5 @@
-import type {CreateWorktreeInput} from '@rokura/protocol/host-api/inputs';
-import type {BranchChoice, Placement} from '@rokura/protocol/host-api/types';
+import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {BranchChoice, Placement} from '@n8n-loop/protocol/host-api/types';
 import {
   CircleAlertIcon,
   CloudIcon,

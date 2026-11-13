@@ -10,7 +10,7 @@ import type {
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 
-import {rokuraHome} from './config.ts';
+import {loopHome} from './config.ts';
 
 /** Saved OAuth registrations and tokens, by server URL. Desktop encrypts them; `FileAuthStore` keeps a private file. */
 export interface AuthStore {
@@ -19,9 +19,7 @@ export interface AuthStore {
 }
 
 export class FileAuthStore implements AuthStore {
-  constructor(
-    private readonly file = path.join(rokuraHome(), 'mcp-auth.json'),
-  ) {}
+  constructor(private readonly file = path.join(loopHome(), 'mcp-auth.json')) {}
 
   get(key: string): string | undefined {
     return this.read()[key];
@@ -53,6 +51,27 @@ interface Saved {
   /** The redirect the client was registered with; another one needs a new registration. */
   redirectUrl?: string;
   tokens?: OAuthTokens;
+  /** The server once turned n8n Loop away for lack of a sign-in, so without tokens it's known to need one. */
+  needsSignIn?: boolean;
+}
+
+const loadSaved = (store: AuthStore, key: string): Saved => {
+  try {
+    return JSON.parse(store.get(key) ?? '{}') as Saved;
+  } catch {
+    return {};
+  }
+};
+
+/** Whether the server at `key` is known to want a sign-in. */
+export const needsSignIn = (store: AuthStore, key: string) =>
+  Boolean(loadSaved(store, key).needsSignIn);
+
+/** Remembers that the server at `key` wants a sign-in, so it says so before the next connection attempt. */
+export function markNeedsSignIn(store: AuthStore, key: string): void {
+  const saved = loadSaved(store, key);
+  if (saved.needsSignIn) return;
+  store.set(key, JSON.stringify({...saved, needsSignIn: true}));
 }
 
 /** Sign-in for one server URL, so the same server used by several projects is signed in once. */
@@ -83,7 +102,7 @@ export class OAuthProvider implements OAuthClientProvider {
 
   get clientMetadata(): OAuthClientMetadata {
     return {
-      client_name: 'Rokura',
+      client_name: 'n8n Loop',
       redirect_uris: [this.redirect],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
@@ -256,7 +275,7 @@ export class OAuthCallbackServer {
         .end(
           page(
             code
-              ? 'Signed in. You can close this tab and go back to Rokura.'
+              ? 'Signed in. You can close this tab and go back to n8n Loop.'
               : "Sign-in didn't finish.",
           ),
         );
@@ -293,5 +312,5 @@ export class OAuthCallbackServer {
 }
 
 function page(message: string): string {
-  return `<!doctype html><meta charset="utf-8"><title>Rokura</title><body style="font:16px system-ui;display:grid;place-items:center;height:90vh;color:#333"><p>${message}</p>`;
+  return `<!doctype html><meta charset="utf-8"><title>n8n Loop</title><body style="font:16px system-ui;display:grid;place-items:center;height:90vh;color:#333"><p>${message}</p>`;
 }

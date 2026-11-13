@@ -5,7 +5,7 @@ import {
   type McpCatalogEntry,
   McpServerConfig,
   mcpSecretRefs,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 
 import {
   CURATED,
@@ -14,6 +14,7 @@ import {
   registryEntry,
   searchCurated,
 } from '../src/catalog.ts';
+import type {IconFinder} from '../src/icons.ts';
 
 test('every curated entry is a valid catalog entry whose secrets are the ones its config uses', () => {
   const source = new McpCatalogSource();
@@ -308,4 +309,45 @@ test('when the registry fails or is slow, the curated entries are still there', 
   );
 
   slow.release();
+});
+
+test("searching for Slack finds Slack's own server first, with a user token", () => {
+  const [first] = new McpCatalogSource().list({query: 'slack'}).entries;
+
+  assert.equal(first?.id, 'slack');
+  assert.equal(first?.source, 'curated');
+  assert.equal(first?.config.url, 'https://mcp.slack.com/mcp');
+  assert.deepEqual(
+    first?.secrets.map(s => s.name),
+    ['SLACK_USER_TOKEN'],
+  );
+});
+
+test('a url query returns the logo for a server added by hand, once one is found', () => {
+  const asked: string[] = [];
+  const icons = {
+    get(url: string) {
+      asked.push(url);
+
+      return url.includes('slack.com') ? 'data:image/png;base64,AA' : undefined;
+    },
+  } as unknown as IconFinder;
+
+  const source = new McpCatalogSource({icons});
+
+  assert.deepEqual(source.list({url: 'https://mcp.slack.com/mcp'}), {
+    entries: [],
+    registry: 'off',
+    icon: 'data:image/png;base64,AA',
+  });
+
+  assert.deepEqual(source.list({url: 'https://mcp.example.com/mcp'}), {
+    entries: [],
+    registry: 'off',
+  });
+
+  assert.deepEqual(asked, [
+    'https://mcp.slack.com/mcp',
+    'https://mcp.example.com/mcp',
+  ]);
 });

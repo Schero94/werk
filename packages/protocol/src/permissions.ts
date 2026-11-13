@@ -3,8 +3,11 @@ import {z} from 'zod';
 /**
  * What a permission rule matches, one shape per kind of action the agent asks about:
  * - `exec`: a shell command. `pnpm test` matches that command only; `pnpm test *` also matches it with anything after.
+ *   An allow rule with `outsideSandbox` also lets it run outside the sandbox; one without never does.
  * - `write`: a file path in the workspace, as a glob: `*` within a folder, `**` across folders, e.g. `docs/**`.
  * - `mcp`: a server's tool, or all of its tools with `*`.
+ * - `external`: an absolute folder outside the workspace, and everything in it, in `project` only (every project when
+ *   absent). Allowed folders of a project are open to its threads from the start, shell commands included.
  * - `app`: a kind of change to Rokura's own setup. For memory, `scope` narrows it to one kind of memory, e.g. the
  *   user's own, so the agent can keep personal preferences without asking while project facts still ask.
  */
@@ -12,12 +15,18 @@ export const RuleMatch = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('exec'),
     command: z.string().trim().min(1).max(500),
+    outsideSandbox: z.boolean().optional(),
   }),
   z.object({kind: z.literal('write'), path: z.string().trim().min(1).max(500)}),
   z.object({
     kind: z.literal('mcp'),
     server: z.string().min(1).max(100),
     tool: z.string().min(1).max(200),
+  }),
+  z.object({
+    kind: z.literal('external'),
+    directory: z.string().trim().min(1).max(1000),
+    project: z.string().min(1).max(200).optional(),
   }),
   z.object({
     kind: z.literal('app'),
@@ -46,11 +55,15 @@ export function describeRule(rule: PermissionRule): string {
 
   switch (m.kind) {
     case 'exec':
-      return `Run \`${m.command}\``;
+      return m.outsideSandbox
+        ? `Run \`${m.command}\` outside the sandbox`
+        : `Run \`${m.command}\``;
     case 'write':
       return `Write \`${m.path}\``;
     case 'mcp':
       return m.tool === '*' ? `Any ${m.server} tool` : `${m.server}: ${m.tool}`;
+    case 'external':
+      return `Use files in \`${m.directory}\``;
     case 'app':
       if (m.domain === 'memory')
         return m.scope === 'user'
@@ -59,9 +72,32 @@ export function describeRule(rule: PermissionRule): string {
             ? 'Remember things about this project'
             : 'Change long-term memory';
 
-      return `Change Rokura's ${m.domain} settings`;
+      return `Change n8n Loop's ${m.domain} settings`;
   }
 }
+
+/** The rules that apply in a project: all but the folder rules saved for other projects. */
+export const rulesForProject = (
+  rules: readonly PermissionRule[],
+  projectId: string,
+): PermissionRule[] =>
+  rules.filter(
+    r =>
+      r.match.kind !== 'external' ||
+      !r.match.project ||
+      r.match.project === projectId,
+  );
+
+/** The folders outside the workspace a project's threads may always use. */
+export const allowedFolders = (
+  rules: readonly PermissionRule[],
+  projectId: string,
+): string[] =>
+  rulesForProject(rules, projectId).flatMap(r =>
+    r.decision === 'allow' && r.match.kind === 'external'
+      ? [r.match.directory]
+      : [],
+  );
 
 export const sameRule = (a: PermissionRule, b: PermissionRule): boolean =>
   JSON.stringify(a) === JSON.stringify(b);

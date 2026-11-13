@@ -6,7 +6,7 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import {LocalSandbox} from '@rokura/sandbox';
+import {LocalSandbox} from '@n8n-loop/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -30,7 +30,7 @@ const sandboxIn = (dir: string) =>
 test('the system prompt holds fixed guidance in a fixed order, and nothing about the project', () => {
   const prompt = buildSystemPrompt(
     [
-      {slot: 'app', title: "Rokura's own setup", body: 'app'},
+      {slot: 'app', title: "n8n Loop's own setup", body: 'app'},
       {slot: 'mcp', title: 'MCP servers', context: '- fx: connected'},
       {
         slot: 'skills',
@@ -50,7 +50,7 @@ test('the system prompt holds fixed guidance in a fixed order, and nothing about
     '# Context',
     '# Tool catalog',
     '# Skills',
-    "# Rokura's own setup",
+    "# n8n Loop's own setup",
   ]);
 
   assert.doesNotMatch(

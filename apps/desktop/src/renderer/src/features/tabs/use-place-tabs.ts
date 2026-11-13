@@ -1,4 +1,4 @@
-import type {ToolTab} from '@rokura/protocol/host-api/types';
+import type {ToolTab} from '@n8n-loop/protocol/host-api/types';
 import {useEffect, useState} from 'react';
 
 import {local as localApi} from '@/lib/host';

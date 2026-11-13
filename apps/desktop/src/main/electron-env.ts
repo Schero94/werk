@@ -3,51 +3,17 @@ import {homedir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 
-import type {
-  DesktopShell,
-  HostEnv,
-  ImageCodec,
-  SecretCipher,
-} from '@rokura/host';
-import {localSandboxes} from '@rokura/sandbox';
 import {
-  app,
-  dialog,
-  type NativeImage,
-  nativeImage,
-  safeStorage,
-  shell,
-} from 'electron';
+  type DesktopShell,
+  type HostEnv,
+  type ImageCodec,
+  plainCipher,
+} from '@n8n-loop/host';
+import {localSandboxes} from '@n8n-loop/sandbox';
+import {app, dialog, type NativeImage, nativeImage, shell} from 'electron';
 
 import {inspectPage} from './page-inspector';
 import type {MainWindow} from './window';
-
-/** Secrets encrypted with the OS keychain, base64-encoded: the format settings have always used on desktop. */
-export const keychainCipher: SecretCipher = {
-  encrypt(value) {
-    if (!safeStorage.isEncryptionAvailable())
-      throw new Error('OS encryption is unavailable; cannot store API keys.');
-
-    // On Linux without a keyring, Electron falls back to a fixed, publicly known key: effectively plaintext.
-    if (
-      process.platform === 'linux' &&
-      safeStorage.getSelectedStorageBackend() === 'basic_text'
-    ) {
-      throw new Error(
-        "No system keyring found (e.g. GNOME Keyring or KWallet), so keys can't be stored securely. Use environment variables instead.",
-      );
-    }
-
-    return safeStorage.encryptString(value).toString('base64');
-  },
-  decrypt(value) {
-    try {
-      return safeStorage.decryptString(Buffer.from(value, 'base64'));
-    } catch {
-      return undefined;
-    }
-  },
-};
 
 function fit(image: NativeImage, edge: number): NativeImage {
   const {width, height} = image.getSize();
@@ -122,7 +88,8 @@ export function electronEnv(
   return {
     dataDir: app.getPath('userData'),
     homeDir: homedir(),
-    cipher: keychainCipher,
+    // Secrets live in auth.json, readable only by the user; the OS keychain is never used.
+    cipher: plainCipher,
     images: electronImages,
     sandboxes: localSandboxes('auto'),
     desktop: desktopShell(window, browser),

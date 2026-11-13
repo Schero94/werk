@@ -7,7 +7,7 @@ import type {
   LanguageModelV4CallOptions,
   LanguageModelV4Prompt,
 } from '@ai-sdk/provider';
-import type {CoreEvent} from '@rokura/protocol';
+import type {CoreEvent} from '@n8n-loop/protocol';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 

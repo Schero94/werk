@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {MemorySecretError, type MemoryScope} from '@rokura/protocol';
+import {MemorySecretError, type MemoryScope} from '@n8n-loop/protocol';
 
 import {JsonMemoryStore} from '../src/stores/memory-store.ts';
 import {testEnv} from './host-env.ts';
@@ -54,6 +54,7 @@ test('a note kept from a thread remembers the thread, still as the user', async 
     undefined,
     'thread:t9',
   );
+
   const plain = await store.apply(user, add('Prefers tabs'), 'user');
 
   assert.equal(kept?.source, 'thread:t9');

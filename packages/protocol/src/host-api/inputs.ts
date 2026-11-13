@@ -4,6 +4,7 @@ import {
   ApprovalPolicy,
   MAX_ATTACHMENTS,
   MessageIntent,
+  MessageWhileRunning,
   NetworkAccess,
 } from '../index.ts';
 import {MAX_PROJECT_IMAGE_CHARS, PROJECT_COLORS} from './types.ts';
@@ -49,6 +50,7 @@ export const SettingsUpdate = z.strictObject({
   subagentModelId: Id.nullable().optional(),
   observerModelId: Id.nullable().optional(),
   pushSnapshots: z.boolean().optional(),
+  messageWhileRunning: MessageWhileRunning.optional(),
   memoryAskFirst: z.boolean().optional(),
   turnHistoryMB: z.number().int().min(0).max(1000).optional(),
   /** Empty or null clears the saved value. */

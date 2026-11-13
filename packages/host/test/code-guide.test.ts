@@ -8,8 +8,8 @@ import {
   CodeGuideInput,
   MAX_GUIDE_FILE_BYTES,
   SHOW_CODE_GUIDE,
-} from '@rokura/protocol/host-api/code-guide';
-import {LocalSandbox} from '@rokura/sandbox';
+} from '@n8n-loop/protocol/host-api/code-guide';
+import {LocalSandbox} from '@n8n-loop/sandbox';
 
 import {codeGuideTools, readCodeGuide} from '../src/code-guide.ts';
 import {artifactsIn} from '../src/handlers/thread-handlers.ts';

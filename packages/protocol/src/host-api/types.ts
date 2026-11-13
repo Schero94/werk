@@ -548,6 +548,8 @@ export interface QueuedMessage {
   intent?: MessageIntent;
   /** Handed to the running turn to steer it; it leaves the queue once the agent takes it in. */
   steering: boolean;
+  /** The running turn is being stopped to send it; it leaves the queue when it goes out. */
+  interrupting?: boolean;
 }
 
 /**

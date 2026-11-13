@@ -2,15 +2,15 @@ import {
   ARTIFACT_TOOLS,
   type ArtifactKind,
   artifactKind,
-} from '@rokura/protocol/host-api/artifacts';
+} from '@n8n-loop/protocol/host-api/artifacts';
 import {
   CodeGuideInput,
   SHOW_CODE_GUIDE,
-} from '@rokura/protocol/host-api/code-guide';
+} from '@n8n-loop/protocol/host-api/code-guide';
 import {
   type PreviewPage,
   previewPages,
-} from '@rokura/protocol/host-api/preview';
+} from '@n8n-loop/protocol/host-api/preview';
 
 import type {Item} from '../transcript/transcript-reducer';
 

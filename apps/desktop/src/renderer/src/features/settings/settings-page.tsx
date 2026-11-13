@@ -1,4 +1,4 @@
-import type {AppSettings} from '@rokura/protocol/host-api/types';
+import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
 
 import {Page, PageBody} from '@/components/page';
 import {SettingsHeader} from '@/components/settings-group';
@@ -13,6 +13,7 @@ import {
   ModelsTab,
 } from './models-tab';
 import {SETTINGS_TABS, type SettingsTabId} from './settings-tabs';
+import {UpdatesTab} from './updates-tab';
 
 export function SettingsPage({
   settings,
@@ -60,10 +61,11 @@ export function SettingsPage({
         {tab === 'agent' && (
           <AgentTab settings={settings} blurb={current.blurb} onSave={onSave} />
         )}
-        {tab === 'mcp' && <McpPanel projectId={null} />}
+        {tab === 'mcp' && <McpPanel />}
         {tab === 'cloud' && (
           <CloudTab settings={settings} blurb={current.blurb} onSave={onSave} />
         )}
+        {tab === 'updates' && <UpdatesTab blurb={current.blurb} />}
       </PageBody>
     </Page>
   );

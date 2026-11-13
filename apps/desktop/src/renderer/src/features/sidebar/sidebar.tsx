@@ -2,7 +2,7 @@ import type {
   Project,
   ThreadSummary,
   Workspace,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
   ChevronsDownUpIcon,
@@ -37,13 +37,7 @@ import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {
-  toggleFoldAll,
-  useAllFolded,
-  useMachineSide,
-  useSwitchable,
-} from './machine-side';
-import {MachineSwitch} from './machine-switch';
+import {toggleFoldAll, useAllFolded} from './machine-side';
 import {ProjectThreads} from './project-threads';
 import {
   SidebarAction,
@@ -63,39 +57,11 @@ const NO_THREADS: ThreadSummary[] = [];
 import {useProjectSort} from './use-project-sort';
 
 /**
- * The right end of a project's row: its actions on hover, and for a project with a Cloud, the Local / Cloud switch,
- * which stays put at the edge while the actions appear to its left.
+ * The right end of a project's row: its actions on hover.
+ * The Local / Cloud switch (MachineSwitch) is hidden for now; opening a thread still brings its side into view.
  */
-function ProjectRowTail({
-  projectId,
-  open,
-  threads,
-  children,
-}: {
-  projectId: string;
-  open: boolean;
-  threads: ThreadSummary[];
-  children: ReactNode;
-}) {
-  const [side, setSide] = useMachineSide(projectId);
-  const shown = useSwitchable(projectId) && open;
-
-  if (!shown) return <SidebarRowActions header>{children}</SidebarRowActions>;
-
-  return (
-    <>
-      <SidebarRowActions header className="right-[48px] gap-px">
-        {children}
-        <span aria-hidden className="mx-1 h-3.5 w-px bg-hairline" />
-      </SidebarRowActions>
-      <span
-        data-machine-switch
-        className="absolute inset-y-0 right-1 flex items-center"
-      >
-        <MachineSwitch value={side} onChange={setSide} threads={threads} />
-      </span>
-    </>
-  );
+function ProjectRowTail({children}: {children: ReactNode}) {
+  return <SidebarRowActions header>{children}</SidebarRowActions>;
 }
 
 const moveProject = (id: string, index: number) =>
@@ -471,11 +437,7 @@ export function Sidebar({
                     )}
                   </SidebarRowMain>
                   {/* A project row's icons stay muted, even on a hovered action. */}
-                  <ProjectRowTail
-                    projectId={project.id}
-                    open={open}
-                    threads={threads}
-                  >
+                  <ProjectRowTail>
                     <ProjectMenu
                       project={project}
                       threadIds={threads.map(t => t.id)}

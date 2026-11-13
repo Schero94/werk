@@ -1,4 +1,4 @@
-import type {ApprovalPolicy} from '@rokura/protocol';
+import type {ApprovalPolicy} from '@n8n-loop/protocol';
 
 export type Decision = 'allow' | 'ask' | 'deny';
 
@@ -43,6 +43,24 @@ export function decideWrite(policy: ApprovalPolicy): Decision {
   if (policy === 'read-only') return 'deny';
 
   return policy === 'auto' || policy === 'yolo' ? 'allow' : 'ask';
+}
+
+/**
+ * Reaching a folder outside the workspace is asked about under every policy but "yolo"; "read-only" asks too, since
+ * reading there is fine and writes are still refused by the write check that follows.
+ */
+export function decideExternal(policy: ApprovalPolicy): Decision {
+  return policy === 'yolo' ? 'allow' : 'ask';
+}
+
+/**
+ * Running a command outside the sandbox, with the user's full permissions, is asked about under every policy but
+ * "yolo", whatever the command; "read-only" refuses it.
+ */
+export function decideOutsideSandbox(policy: ApprovalPolicy): Decision {
+  if (policy === 'yolo') return 'allow';
+
+  return policy === 'read-only' ? 'deny' : 'ask';
 }
 
 /**

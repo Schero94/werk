@@ -1,4 +1,4 @@
-import type {ContextBreakdown} from '@rokura/protocol';
+import type {ContextBreakdown} from '@n8n-loop/protocol';
 
 import {ComposerTab} from '@/components/composer-tab';
 import {ChevronRightIcon, ComposeIcon} from '@/components/icons';
@@ -108,16 +108,16 @@ export function ContextPanel({
     <ComposerTab
       role="region"
       aria-label="Context usage"
-      className="animate-context-open gap-2.5 px-4 pt-3.5 pb-[32px]"
+      className="animate-context-open gap-3 px-4 pt-3.5 pb-[32px]"
     >
       <div className="flex items-baseline gap-2">
         <span className="type-small font-medium text-ink">Context</span>
         <span
           className="type-small text-muted-ink tabular-nums"
-          title={`${compact(free)} free`}
+          title={`~${compact(contextTokens)} of ${compact(contextWindow)}`}
         >
-          <span className={LEVEL_COLOR[level]}>{percent}%</span> · ~
-          {compact(contextTokens)} of {compact(contextWindow)}
+          <span className={LEVEL_COLOR[level]}>{percent}%</span> ·{' '}
+          {compact(free)} free
         </span>
         <button
           type="button"
@@ -129,45 +129,37 @@ export function ContextPanel({
         </button>
       </div>
 
-      <div
-        className="flex h-1.5 gap-px overflow-hidden rounded-(--radius-pill) bg-surface-card"
-        aria-hidden
-      >
-        {rows.map(row => (
-          <div
-            key={row.key}
-            className={cn('h-full min-w-0.5', SLICE_COLOR[row.key])}
-            style={{width: `${(row.tokens / contextWindow) * 100}%`}}
-          />
-        ))}
-      </div>
-
       {rows.length > 0 && (
-        // One wrapping line: colour, name and size. What each part is, and its share, show on hover.
-        <ul className="flex list-none flex-wrap gap-x-4 gap-y-1 p-0 type-caption text-muted-ink">
+        // Two aligned columns: colour, name, size and share of what's used, so the parts are easy to compare.
+        <ul className="grid list-none grid-cols-2 gap-x-8 gap-y-1.5 p-0 type-caption tabular-nums">
           {rows.map(row => (
             <li
               key={row.key}
-              title={`${row.hint} · ${share(row.tokens, contextTokens)}`}
-              className="inline-flex items-center gap-1.5 tabular-nums"
+              title={row.hint}
+              className="flex items-center gap-2"
             >
               <span
-                className={cn('size-2 rounded-[2px]', SLICE_COLOR[row.key])}
+                className={cn(
+                  'size-2 shrink-0 rounded-[2px]',
+                  SLICE_COLOR[row.key],
+                )}
               />
-              {row.label}
-              <span className="text-ink">{compact(row.tokens)}</span>
+              <span className="text-muted-ink">{row.label}</span>
               {row.key === 'mcp' &&
                 (breakdown?.mcpServers?.length ?? 0) > 1 &&
                 breakdown?.mcpServers?.map(server => (
                   <span
                     key={server.server}
-                    title={server.server}
-                    className="inline-flex items-center gap-1 text-muted-soft"
+                    title={`${server.server} ${compact(server.tokens)}`}
+                    className="inline-flex text-muted-soft"
                   >
                     <McpLogo server={server.server} />
-                    {compact(server.tokens)}
                   </span>
                 ))}
+              <span className="ml-auto text-ink">{compact(row.tokens)}</span>
+              <span className="w-9 text-right text-muted-soft">
+                {share(row.tokens, contextTokens)}
+              </span>
             </li>
           ))}
         </ul>

@@ -24,6 +24,7 @@ export const search = defineTool({
       .describe("Only search files matching this glob, e.g. '*.ts'"),
     ignore_case: z.boolean().optional(),
   }),
+  paths: ({path: p}) => (p ? [p] : []),
   async run(
     {pattern, path: p = '.', glob, ignore_case},
     {sandbox, signal, callId},

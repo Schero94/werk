@@ -1,16 +1,21 @@
 import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import {type ExtraTools, fail, ok, toolFromDef} from '@rokura/core';
-import {SHOW_CANVAS} from '@rokura/protocol/host-api/canvas';
+import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
+import {SHOW_CANVAS} from '@n8n-loop/protocol/host-api/canvas';
 import {
   DESKTOP_WIDTH,
   previewKey,
   previewUrl,
-} from '@rokura/protocol/host-api/preview';
+} from '@n8n-loop/protocol/host-api/preview';
 import {z} from 'zod';
 
-import {CHECK_SCRIPT, checkSource, type PageInspector} from './canvas-check';
+import {
+  CHECK_SCRIPT,
+  checkSource,
+  looksLikeAppUi,
+  type PageInspector,
+} from './canvas-check';
 import {canvasDocument, KIT_REFERENCE} from './canvas-kit';
 import {
   NAMED_THEMES,
@@ -55,7 +60,7 @@ const schema = z.object({
     ),
 });
 
-const DESCRIPTION = `Teach the user something visually: show a page you write as HTML in the chat. Use whatever form explains it best: a flowchart, sequence or architecture diagram, a line, bar or scatter chart, current vs proposed architecture, an annotated walkthrough, a table. The app wraps it in its design kit (theme, layout classes, arrows, flowchart, chart and sequence helpers, a step player), so plain HTML looks like the app. No build step; runs sandboxed without network access.`;
+const DESCRIPTION = `Explain code, data or architecture visually: show a page you write as HTML in the chat. Not for how an app, screen or component looks or behaves (mockups, UI ideas, design options): build those and use show_preview. Use whatever form explains it best: a flowchart, sequence or architecture diagram, a line, bar or scatter chart, current vs proposed architecture, an annotated walkthrough, a table. The app wraps it in its design kit (theme, layout classes, arrows, flowchart, chart and sequence helpers, a step player), so plain HTML looks like the app. No build step; runs sandboxed without network access.`;
 
 /** Fixed, so it can sit in the system prompt. */
 const SECTION = `${SHOW_CANVAS} is your whiteboard. Its job is to help the user understand: when a picture would teach faster than prose, draw it instead of writing paragraphs, and never draw in ASCII.
@@ -69,6 +74,7 @@ const SECTION = `${SHOW_CANVAS} is your whiteboard. Its job is to help the user 
 - Be accurate. Explore first and base every box, arrow, step and number on what you read or measured, with file paths where they help. Never invent data for a chart; say where the numbers came from.
 - Lay it out for a 1280px-wide window. To revise, call it again with the same group.
 - Keep your reply short: what the canvas shows and the few things worth acting on. Don't repeat its contents.
+- Before you draw, ask: is the picture a screen, component, layout or control of an app? Then it's not a canvas, even a quick one: build it and use show_preview.
 - The canvas explains; it doesn't stand in for a UI. When the question is how something could look or feel, people judge best by trying it, so prototype it with show_preview.
 - The canvas is for quick explanations inside the conversation, in the app's look. When the user asks for an HTML page or visual, something to share or open outside the chat, or names a design guideline or brand to follow, write a free-form page and show it with show_preview instead.
 - In Mermaid labels, don't use double quotes or HTML; write plain words.
@@ -97,6 +103,10 @@ export function canvasTools({
     async run(input, ctx) {
       if (!ctx.callId)
         return fail('This call has no id to keep the canvas under.');
+      if (looksLikeAppUi(input.html))
+        return fail(
+          "This looks like a mockup of an app's UI (controls and layout chrome, no diagram, chart or table), which the canvas isn't for. Build it as a page in this thread's preview folder, with the project's real components where you can or plain HTML for a quick mockup, and show it with show_preview.",
+        );
       const dir = join(threadDir, 'previews', previewKey(ctx.callId));
       const theme = await resolveTheme({
         choice: input.theme,

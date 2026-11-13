@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@rokura/protocol';
-import {LocalSandbox} from '@rokura/sandbox';
+import type {CoreEvent} from '@n8n-loop/protocol';
+import {LocalSandbox} from '@n8n-loop/sandbox';
 
 import {connectInMemory, createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';

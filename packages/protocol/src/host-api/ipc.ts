@@ -19,7 +19,12 @@ import {
   SkillsQuery,
   type SkillsView,
 } from '../index.ts';
-import type {FileArtifact, ThreadArtifact} from './artifacts.ts';
+import type {
+  CodeMatch,
+  DirEntry,
+  FileArtifact,
+  ThreadArtifact,
+} from './artifacts.ts';
 import type {
   HostCapabilities,
   LocalInvokeName,
@@ -130,7 +135,7 @@ export const invokes = {
   getWorkspace: returns<Workspace>()(none),
   pickFolders: returns<string[]>()(none),
   createProject: returns()(z.tuple([ProjectInput])),
-  /** Opens the Personal project on ~/Rokura/Personal, creating the folder and the project when they don't exist. */
+  /** Opens the Personal project on ~/n8n Loop/Personal, creating the folder and the project when they don't exist. */
   createPersonalProject: returns()(none),
   updateProject: returns()(z.tuple([Id, ProjectInput])),
   deleteProject: returns()(z.tuple([Id])),
@@ -197,6 +202,10 @@ export const invokes = {
   ),
   /** The before and after text of a file a thread changed, given its path as the agent wrote it. */
   getFileDiff: returns<FileDiff>()(z.tuple([Id, z.string().min(1).max(4096)])),
+  /** getFileDiff for many files in one call, in the same order; a file that fails gets its error instead. */
+  getFileDiffs: returns<(FileDiff | {error: string})[]>()(
+    z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)]),
+  ),
   /** Whether a thread's changed files (paths as the agent wrote them) are committed and pushed. */
   getGitState: returns<GitState>()(
     z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)]),
@@ -389,6 +398,18 @@ export const invokes = {
   ),
   /** Reads a file of the open project to show in a tab, as an artifact. */
   readFile: returns<FileArtifact>()(z.tuple([z.string().min(1).max(4096)])),
+  /**
+   * What's in a folder of the open project, for the file explorer: "" lists the project's folders, "folder-name/rest"
+   * a folder inside one. Folders first, then files, each by name.
+   */
+  listDir: returns<DirEntry[]>()(z.tuple([z.string().max(4096)])),
+  /**
+   * Lines containing the text (case-insensitive unless it has capitals) in a folder of the open project, given as for
+   * listDir. Honours .gitignore; capped at a couple hundred matches.
+   */
+  searchCode: returns<CodeMatch[]>()(
+    z.tuple([z.string().max(4096), z.string().min(1).max(500)]),
+  ),
   /** Token use across every thread, by day, with each thread's prices. */
   getUsage: returns<UsageReport>()(none),
   /** The tabs beside the threads of a checkout: the project's main one, or a worktree. */
@@ -454,6 +475,12 @@ export const invokes = {
   devDataReveal: returns()(none),
   /** Dev build only: forces the native light or dark appearance (window glass, menus), or follows the system. */
   devAppearance: returns()(z.tuple([z.enum(['light', 'dark', 'system'])])),
+  /** The installed version and where the app is with its next update. */
+  updateState: returns<UpdateState>()(none),
+  /** Looks for a newer release now; one that's found downloads in the background. */
+  updateCheck: returns<UpdateState>()(none),
+  /** Restarts into a downloaded update. */
+  updateInstall: returns()(none),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 export interface Pushes {
@@ -488,6 +515,30 @@ export interface Pushes {
     closed?: boolean;
     touched?: boolean;
   };
+  /** An update check started, found something, made progress, finished downloading or failed. */
+  updateChanged: UpdateState;
+}
+
+/**
+ * The app's own updates. `disabled` in builds that can't update themselves (the dev build); `ready` once a new
+ * version has downloaded and installs on restart or the next quit.
+ */
+export interface UpdateState {
+  version: string;
+  status:
+    | 'disabled'
+    | 'idle'
+    | 'checking'
+    | 'latest'
+    | 'downloading'
+    | 'ready'
+    | 'installing'
+    | 'error';
+  /** The version being downloaded or ready to install. */
+  next?: string;
+  /** Download progress, 0 to 100. */
+  percent?: number;
+  error?: string;
 }
 
 /** A built-in browser tab: it belongs to one thread, like an artifact. */
@@ -515,8 +566,8 @@ export type InvokeArgs<K extends InvokeName> = z.output<Invokes[K]['args']>;
 export type InvokeResult<K extends InvokeName> =
   Invokes[K] extends InvokeDef<z.ZodTuple, infer R> ? R : never;
 
-/** The API the preload script exposes to the renderer as `window.rokura`. */
-export type RokuraApi = {
+/** The API the preload script exposes to the renderer as `window.n8nLoop`. */
+export type N8nLoopApi = {
   platform: string;
   /** What this host can do; a client hides features the host can't serve. */
   capabilities: HostCapabilities;
@@ -532,14 +583,14 @@ export type RokuraApi = {
   ) => () => void;
 };
 
-/** The members of `RokuraApi` that need the user's own machine: native dialogs, terminals, dropped-file paths, dev tools. */
+/** The members of `N8nLoopApi` that need the user's own machine: native dialogs, terminals, dropped-file paths, dev tools. */
 export type LocalApiKey =
   | LocalInvokeName
   | `on${Capitalize<LocalPushName>}`
   | 'pathForFile';
 
 /** What any host serves, local or remote. */
-export type PortableApi = Omit<RokuraApi, LocalApiKey>;
+export type PortableApi = Omit<N8nLoopApi, LocalApiKey>;
 
 /** What only a host on the user's machine serves. */
-export type LocalApi = Pick<RokuraApi, LocalApiKey>;
+export type LocalApi = Pick<N8nLoopApi, LocalApiKey>;

@@ -1,5 +1,5 @@
-import {MAX_ATTACHMENTS} from '@rokura/protocol';
-import type {AttachmentInput} from '@rokura/protocol/host-api/inputs';
+import {MAX_ATTACHMENTS} from '@n8n-loop/protocol';
+import type {AttachmentInput} from '@n8n-loop/protocol/host-api/inputs';
 import {useCallback, useState} from 'react';
 
 import {local} from '@/lib/host';

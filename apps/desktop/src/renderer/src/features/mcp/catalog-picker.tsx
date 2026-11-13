@@ -1,4 +1,4 @@
-import type {McpCatalogEntry} from '@rokura/protocol';
+import type {McpCatalogEntry} from '@n8n-loop/protocol';
 import {SearchIcon} from 'lucide-react';
 import {useState} from 'react';
 

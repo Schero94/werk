@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {PermissionRule} from '@rokura/protocol';
+import type {PermissionRule} from '@n8n-loop/protocol';
 
 import {checkRules, suggestRules} from '../../src/index.ts';
 
@@ -17,6 +17,26 @@ test('an exec prefix rule matches the command with anything after, and nothing e
   assert.equal(checkRules(rules, exec('pnpm test --watch')), 'allow');
   assert.equal(checkRules(rules, exec('pnpm testx')), null);
   assert.equal(checkRules(rules, exec('pnpm build')), null);
+});
+
+test('running outside the sandbox needs a rule saved for that, and offers one', () => {
+  const outside = {...exec('hex query run'), outsideSandbox: true};
+  const escalated: PermissionRule = {
+    decision: 'allow',
+    match: {kind: 'exec', command: 'hex query *', outsideSandbox: true},
+  };
+
+  assert.equal(checkRules([allowExec('hex query *')], outside), null);
+  assert.equal(checkRules([escalated], outside), 'allow');
+  assert.equal(checkRules([escalated], exec('hex query run')), 'allow');
+  assert.deepEqual(suggestRules(outside), [escalated]);
+  assert.equal(
+    checkRules(
+      [escalated, {decision: 'deny', match: {kind: 'exec', command: 'hex *'}}],
+      outside,
+    ),
+    'deny',
+  );
 });
 
 test('an allow rule only covers a chain when every part is allowed or safe', () => {

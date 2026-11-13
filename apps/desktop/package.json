@@ -1,8 +1,8 @@
 {
-  "name": "@rokura/desktop",
-  "version": "0.1.0",
+  "name": "@n8n-loop/desktop",
+  "version": "0.1.4",
   "private": true,
-  "description": "Rokura, a coding agent for your repositories",
+  "description": "n8n Loop, a coding agent for your repositories",
   "author": "Riqwan",
   "main": "./out/main/index.js",
   "scripts": {
@@ -10,6 +10,8 @@
     "build": "electron-vite build",
     "dist": "electron-vite build && electron-builder",
     "dist:mac": "electron-vite build && electron-builder --mac",
+    "release:mac": "node scripts/release-mac.mjs",
+    "e2e:update": "node scripts/e2e-update.mjs",
     "dist:win": "electron-vite build && electron-builder --win",
     "dist:linux": "electron-vite build && electron-builder --linux",
     "build:web": "vite build -c vite.web.config.ts",
@@ -20,6 +22,7 @@
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "node-pty": "^1.1.0"
   },
   "devDependencies": {
@@ -27,12 +30,11 @@
     "@fontsource-variable/fraunces": "^5.3.0",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/source-serif-4": "^5.3.0",
-    "@rokura/config": "workspace:*",
-    "@rokura/core": "workspace:*",
-    "@rokura/host": "workspace:*",
-    "@rokura/mcp": "workspace:*",
-    "@rokura/protocol": "workspace:*",
-    "@rokura/sandbox": "workspace:*",
+    "@n8n-loop/config": "workspace:*",
+    "@n8n-loop/core": "workspace:*",
+    "@n8n-loop/host": "workspace:*",
+    "@n8n-loop/protocol": "workspace:*",
+    "@n8n-loop/sandbox": "workspace:*",
     "@tailwindcss/vite": "^4.3.3",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -61,5 +63,5 @@
     "vite": "^7.3.6",
     "zod": "^4.6.5"
   },
-  "productName": "Rokura"
+  "productName": "n8n Loop"
 }

@@ -8,7 +8,7 @@ import type {
   StepUsage,
   TurnStatus,
   Usage,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 
 /** A subagent's work as its parent's transcript shows it: on the `spawn_agent` call that runs it. */
 export interface AgentInfo {
@@ -193,7 +193,14 @@ export function reduce(state: Transcript, action: Action): Transcript {
         running: false,
         items: [
           ...state.items,
-          {kind: 'notice', id: localId(), tone: 'error', text: action.text},
+          {
+            kind: 'notice',
+            id: localId(),
+            tone: 'error',
+            text: action.text,
+            // A missing or rejected key gets the same fixable card as a failed turn.
+            ...(isAuthError(action.text) && {authFailed: {offer: true}}),
+          },
         ],
       };
     case 'event':

@@ -26,6 +26,7 @@ export const listFiles = defineTool({
       .describe('Directory in the workspace (default: the workspace root)'),
     glob: z.string().optional(),
   }),
+  paths: ({path: dir}) => (dir ? [dir] : []),
   async run({path: dir = '.', glob}, {sandbox, signal}) {
     const locations = sandbox.locate(dir);
     const files: string[] = [];

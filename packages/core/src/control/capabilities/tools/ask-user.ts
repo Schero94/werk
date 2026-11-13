@@ -6,7 +6,7 @@ import {
   type PendingAction,
   Question,
   type QuestionAnswer,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import type {ToolProvider} from '../providers.ts';

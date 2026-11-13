@@ -3,8 +3,8 @@ import {
   type MemoryProposal,
   type MemoryScope,
   memoryScopeKey,
-} from '@rokura/protocol';
-import type {Project} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol';
+import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 
 import {host} from '@/lib/host';

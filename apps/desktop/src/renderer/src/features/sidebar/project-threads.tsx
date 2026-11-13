@@ -10,7 +10,7 @@ import type {
   Worktree,
   WorktreeResult,
   WorktreeStatus,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 import {
   ArrowDownToLineIcon,
   ChevronDownIcon,
@@ -25,7 +25,7 @@ import {
   KeyRoundIcon,
   LaptopIcon,
   RefreshCwIcon,
-  SquareTerminalIcon,
+  LayersIcon,
   XIcon,
 } from 'lucide-react';
 import {type ReactNode, useCallback, useEffect, useRef, useState} from 'react';
@@ -75,7 +75,6 @@ import {sideNeed} from './machine-switch';
 import {NewWorktreeDialog} from './new-worktree-dialog';
 import {
   SidebarAction,
-  SidebarLabel,
   SidebarMeta,
   SidebarRow,
   SidebarRowActions,
@@ -431,9 +430,10 @@ export function ProjectThreads({
     const repos = status?.current.repos ?? [];
     const split = new Set(repos.map(r => r.branch)).size > 1;
     /** Local's branch picker: for one repository when they're on different branches, else for all of them. */
-    const picker = (repo?: RepoBranchStatus) => (
+    const picker = (repo?: RepoBranchStatus, asTitle = false) => (
       <BranchPicker
         key={repo?.name ?? ''}
+        asTitle={asTitle}
         projectId={project.id}
         placement={pl}
         repo={repo?.name}
@@ -477,6 +477,8 @@ export function ProjectThreads({
         <PlaceHeader
           kind={pl}
           name={main}
+          // One branch for all repositories: the branch, with its picker, stands in for the name, like a worktree's.
+          title={split ? undefined : picker(undefined, true)}
           tooltip={[
             pl === 'cloud'
               ? "Cloud · the project's cloud machine"
@@ -493,13 +495,11 @@ export function ProjectThreads({
                 ]),
           ].join('\n')}
           branch={
-            // Repositories on different branches get a line and a picker each; otherwise one picker switches them all.
-            split ? (
+            // Repositories on different branches get a line and a picker each under the name.
+            split && (
               <div className="flex min-w-0 flex-col">
                 {repos.map(r => picker(r))}
               </div>
-            ) : (
-              picker()
             )
           }
           {...foldOf(pl, mainThreads)}
@@ -753,7 +753,6 @@ export function ProjectThreads({
                 merged,
                 blocked,
                 placement: pl,
-                cloudReady: project.cloud?.state === 'ready',
                 onRename: () => setRenaming(w.id),
                 openConflicts: openConflicts && (() => openConflicts(w.id, pl)),
                 openTerminal: pl === 'local' ? openTerminal?.(w.id) : undefined,
@@ -1022,7 +1021,6 @@ function worktreeMenu({
   merged,
   blocked,
   placement,
-  cloudReady,
   onRename,
   openConflicts,
   openTerminal,
@@ -1043,8 +1041,6 @@ function worktreeMenu({
   blocked: boolean;
   /** The machine it's on. */
   placement: Placement;
-  /** The project's Cloud is set up, so a local worktree can be sent there. */
-  cloudReady: boolean;
   onRename: () => void;
   openConflicts?: () => void;
   /** Goes to the worktree and brings a terminal tab there to the front. */
@@ -1053,40 +1049,21 @@ function worktreeMenu({
   const usable = !busy && !worktree.problem;
   const target = defaultBranch ?? 'the default branch';
   const main = placement === 'cloud' ? 'Cloud' : 'Local';
-  // Moving work between the machines: no push to origin, the other side is left as it is.
-  const move =
-    placement === 'cloud' ? (
-      <DropdownMenuItem
-        disabled={!usable}
-        onClick={() =>
-          void run(
-            () => host.openCloudWorktreeLocally(project.id, worktree.id),
-            null,
-          )
-        }
-      >
-        <LaptopIcon size={13} />
-        Bring commits to this computer
-      </DropdownMenuItem>
-    ) : (
-      cloudReady && (
-        <DropdownMenuItem
-          disabled={!usable}
-          onClick={() =>
-            void run(
-              () => host.sendWorktreeToCloud(project.id, worktree.id),
-              null,
-              false,
-              undefined,
-              'cloud',
-            )
-          }
-        >
-          <CloudIcon size={13} />
-          Run in the cloud
-        </DropdownMenuItem>
-      )
-    );
+  // Bringing a Cloud worktree's work here: no push to origin, Cloud is left as it is.
+  const move = placement === 'cloud' && (
+    <DropdownMenuItem
+      disabled={!usable}
+      onClick={() =>
+        void run(
+          () => host.openCloudWorktreeLocally(project.id, worktree.id),
+          null,
+        )
+      }
+    >
+      <LaptopIcon size={13} />
+      Bring commits to this computer
+    </DropdownMenuItem>
+  );
 
   const remove = (
     <DropdownMenuItem
@@ -1251,8 +1228,8 @@ function placeItems(
       <DropdownMenuSeparator />
       {openTerminal && (
         <DropdownMenuItem onClick={openTerminal}>
-          <SquareTerminalIcon size={13} />
-          Open terminal
+          <LayersIcon size={13} />
+          Open Artefacts
         </DropdownMenuItem>
       )}
       {local && (
@@ -1398,6 +1375,7 @@ function useWorktreeStatus(
 function PlaceHeader({
   kind,
   name,
+  title,
   tooltip,
   branch,
   renaming,
@@ -1416,6 +1394,8 @@ function PlaceHeader({
 }: {
   kind: 'local' | 'worktree' | 'cloud';
   name: string;
+  /** Shown in place of the name, with a branch icon: Local's branch picker when all its repositories share a branch. */
+  title?: ReactNode;
   tooltip: string;
   /** The branch, on a line under the name: Local's picker, or a worktree's label. */
   branch: ReactNode;
@@ -1440,8 +1420,13 @@ function PlaceHeader({
 }) {
   const [draft, setDraft] = useState(name);
   const need = folded ? sideNeed(threads) : null;
-  const Icon =
-    kind === 'local' ? LaptopIcon : kind === 'cloud' ? CloudIcon : GitForkIcon;
+  const Icon = title
+    ? GitBranchIcon
+    : kind === 'local'
+      ? LaptopIcon
+      : kind === 'cloud'
+        ? CloudIcon
+        : GitForkIcon;
 
   const trouble = problem ?? (status?.missing ? 'Folder missing' : null);
   // The branch gets its own line, so neither it nor the name squeezes the other. Renaming keeps the row one line.
@@ -1503,7 +1488,9 @@ function PlaceHeader({
         ) : (
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="flex h-5 min-w-0 items-center gap-1.5">
-              {onStartRename ? (
+              {title ? (
+                title
+              ) : onStartRename ? (
                 <button
                   type="button"
                   className="min-w-0 shrink cursor-default truncate text-left font-medium"
@@ -1594,6 +1581,7 @@ function PlaceHeader({
  * Branches are loaded each time it opens.
  */
 function BranchPicker({
+  asTitle = false,
   projectId,
   placement,
   repo,
@@ -1606,6 +1594,8 @@ function BranchPicker({
   onGoTo,
   onNewWorktree,
 }: {
+  /** Drawn as the place's name rather than a line under it: no icon of its own, in the name's type. */
+  asTitle?: boolean;
   projectId: string;
   /** Whose branches: Local's, or Cloud's on the project's machine. */
   placement: Placement;
@@ -1710,11 +1700,13 @@ function BranchPicker({
         disabled={disabled}
         title={repo ? `${repo}'s branches` : 'Branches'}
         className={cn(
-          BRANCH_LINE,
-          '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 text-muted-ink hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
+          asTitle
+            ? 'flex h-5 min-w-0 items-center gap-1 font-medium text-body-strong'
+            : cn(BRANCH_LINE, 'text-muted-ink'),
+          '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
         )}
       >
-        <GitBranchIcon size={10} className="shrink-0" />
+        {!asTitle && <GitBranchIcon size={10} className="shrink-0" />}
         {repo && <span className="shrink-0 text-muted-soft">{repo}</span>}
         <span className="truncate">{current ?? 'detached HEAD'}</span>
         {repoCount > 1 && (
@@ -1979,22 +1971,6 @@ function ThreadList({
 
   return (
     <>
-      {drafting && (
-        <li className={indent}>
-          <SidebarRow active>
-            <span
-              className={cn(
-                'flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 pr-2 text-left type-small',
-                pad,
-              )}
-            >
-              <SidebarLabel className="text-muted-ink italic">
-                New thread
-              </SidebarLabel>
-            </span>
-          </SidebarRow>
-        </li>
-      )}
       {ordered.slice(0, THREAD_LIMIT).map(thread => (
         <ThreadRow
           key={thread.id}

@@ -1,6 +1,6 @@
 import {join} from 'node:path';
 
-import type {UsageReport} from '@rokura/protocol/host-api/types';
+import type {UsageReport} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

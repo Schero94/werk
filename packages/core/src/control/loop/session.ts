@@ -12,7 +12,7 @@ import {
   STEERED,
   type TurnStatus,
   type Usage,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 import {
   APICallError,
   type LanguageModel,
@@ -23,6 +23,7 @@ import {
 } from 'ai';
 
 import type {Sandbox} from '../../execution/sandbox.ts';
+import {isToolOutput} from '../../execution/tool-output.ts';
 import {
   type AttachmentReader,
   type ModelInputs,
@@ -100,6 +101,7 @@ import {
   type ToolResult,
 } from '../capabilities/tools/define-tool.ts';
 import {builtinTools, type Tools} from '../capabilities/tools/registry.ts';
+import {decideExternal} from '../policy/approval-policy.ts';
 import {
   checkRules,
   type Permissions,
@@ -282,7 +284,7 @@ export class Session {
 
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
-    this.opts = {policy: 'ask', maxSteps: 100, ...opts};
+    this.opts = {policy: 'ask', maxSteps: 200, ...opts};
     this.tools = opts.tools ?? builtinTools;
     this.seq = firstSeq ?? 0;
     if (history) this.messages.push(...history);
@@ -1351,7 +1353,71 @@ export class Session {
       ? this.tools[call.toolName]
       : undefined;
 
-    return Boolean(def?.policy.concurrent && !call.error);
+    if (!def?.policy.concurrent || call.error) return false;
+    // A call that will ask to reach outside the workspace runs alone, so its question is asked on its own.
+    const parsed = def.spec.parse(call.input);
+
+    return !parsed.ok || !this.outsidePaths(def, parsed.input).length;
+  }
+
+  /** The paths a call reaches outside the workspace and the folders it allowed so far, with the folder each needs. */
+  private outsidePaths(
+    def: Tool,
+    input: unknown,
+  ): {path: string; directory: string}[] {
+    const sandbox = this.opts.sandbox;
+    if (!sandbox.outsideFolder || !def.policy.paths) return [];
+
+    return def.policy.paths(input).flatMap(path => {
+      const directory = sandbox.outsideFolder!(path);
+
+      return directory ? [{path, directory}] : [];
+    });
+  }
+
+  /**
+   * Asks to reach a folder outside the workspace when the call needs one, and lets the sandbox reach it once allowed.
+   * Returns why the call can't run, or null when it can.
+   */
+  private async allowOutside(
+    def: Tool,
+    input: unknown,
+    callId: string,
+  ): Promise<{summary: string; reason: string} | null> {
+    for (const {path, directory} of this.outsidePaths(def, input)) {
+      // Saved tool outputs are read where they are, without asking.
+      if (await isToolOutput(path)) continue;
+      const action: PendingAction = {kind: 'external', path, directory};
+      const ruled = this.opts.permissions
+        ? checkRules(this.opts.permissions.rules(), action)
+        : null;
+
+      if (ruled === 'deny')
+        return {
+          summary: 'Blocked by a deny rule',
+          reason: "The user's saved permission rules don't allow this action.",
+        };
+
+      if ((ruled ?? decideExternal(this.opts.policy)) === 'ask') {
+        const decision = await this.requestApproval(
+          {decision: 'ask', action},
+          callId,
+        );
+
+        if (!decision.approved) {
+          const note = decision.note ? ` User's note: ${decision.note}` : '';
+
+          return {
+            summary: 'Rejected by user',
+            reason: `The user didn't allow access to ${directory}, outside the workspace.${note}`,
+          };
+        }
+      }
+
+      this.opts.sandbox.allowFolder?.(directory);
+    }
+
+    return null;
   }
 
   private async runTool(
@@ -1441,6 +1507,19 @@ export class Session {
     };
 
     try {
+      const refused = await this.allowOutside(def, input, toolCallId);
+
+      if (refused) {
+        this.emit({
+          type: 'tool.finished',
+          callId: toolCallId,
+          ok: false,
+          summary: refused.summary,
+        });
+
+        return reply({type: OUTPUT.executionDenied, reason: refused.reason});
+      }
+
       const own = def.policy.approval
         ? await def.policy.approval(input, policyCtx)
         : null;
@@ -1594,7 +1673,7 @@ function failure(message: string): ToolResult {
   return {ok: false, output: `Error: ${message}`, summary: message};
 }
 
-/** Errors a sandbox raises about itself carry `source: 'sandbox'` (see `SandboxError` in @rokura/sandbox). */
+/** Errors a sandbox raises about itself carry `source: 'sandbox'` (see `SandboxError` in @n8n-loop/sandbox). */
 function errorSource(err: unknown): 'sandbox' | undefined {
   return (err as {source?: unknown} | null)?.source === 'sandbox'
     ? 'sandbox'

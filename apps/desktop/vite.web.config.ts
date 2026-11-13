@@ -9,7 +9,7 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * The web client: the desktop renderer built for a browser, talking to a cloud host over HTTP (`src/web.tsx`). The
- * cloud host serves `out/web` when started with `ROKURA_WEB_DIR` pointing at it.
+ * cloud host serves `out/web` when started with `N8N_LOOP_WEB_DIR` pointing at it.
  */
 export default defineConfig({
   root: path.resolve(root, 'src/renderer'),

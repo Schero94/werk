@@ -115,8 +115,6 @@ test("app proposals carry a domain's own request, and approvals may carry the us
       domain: 'mcp',
       request: {
         type: 'mcp.save',
-        scope: 'project',
-        projectId: 'p1',
         name: 'langsmith',
         config: {command: 'uvx'},
       },
@@ -135,7 +133,7 @@ test("app proposals carry a domain's own request, and approvals may carry the us
 
   const bad = {
     ...action,
-    proposal: {...action.proposal, request: {type: 'mcp.save', scope: 'x'}},
+    proposal: {...action.proposal, request: {type: 'mcp.save', name: 'x'}},
   };
 
   assert.equal(PendingAction.safeParse(bad).success, false);
@@ -153,7 +151,7 @@ test("app proposals carry a domain's own request, and approvals may carry the us
     false,
   );
 
-  assert.equal(APP_TOOLS.mcp, 'rokura_mcp');
+  assert.equal(APP_TOOLS.mcp, 'loop_mcp');
 });
 
 test('settings proposals never carry an API key; clients send keys straight to the host', () => {
@@ -221,7 +219,7 @@ test('settings proposals never carry an API key; clients send keys straight to t
     'Switch to Claude Opus 4.5 (max effort)',
   );
 
-  assert.equal(APP_TOOLS.settings, 'rokura_settings');
+  assert.equal(APP_TOOLS.settings, 'loop_settings');
 });
 
 test('secret references are found in every part of a server config', () => {
@@ -282,7 +280,6 @@ test('catalog entries describe exactly the secrets their config needs, and propo
     domain: 'mcp',
     request: {
       type: 'mcp.save',
-      scope: 'global',
       name: 'github',
       config: entry.config,
     },

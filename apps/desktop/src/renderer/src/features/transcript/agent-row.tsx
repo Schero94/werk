@@ -1,7 +1,7 @@
 import type {
   AgentTranscript,
   ModelPricing,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 import {BotIcon, ChevronRightIcon} from 'lucide-react';
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
 

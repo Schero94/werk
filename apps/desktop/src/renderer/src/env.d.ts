@@ -1,7 +1,7 @@
-import type {RokuraApi} from '@rokura/protocol/host-api/ipc';
+import type {N8nLoopApi} from '@n8n-loop/protocol/host-api/ipc';
 
 declare global {
   interface Window {
-    rokura: RokuraApi;
+    n8nLoop: N8nLoopApi;
   }
 }

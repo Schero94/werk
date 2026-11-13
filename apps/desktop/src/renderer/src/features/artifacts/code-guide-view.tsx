@@ -1,4 +1,4 @@
-import type {CodeGuideSnapshot} from '@rokura/protocol/host-api/code-guide';
+import type {CodeGuideSnapshot} from '@n8n-loop/protocol/host-api/code-guide';
 import {cn} from 'cn';
 import {
   ArrowLeftIcon,

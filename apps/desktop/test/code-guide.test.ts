@@ -4,11 +4,11 @@ import {test} from 'node:test';
 import {
   ARTIFACT_TOOLS,
   artifactKind,
-} from '@rokura/protocol/host-api/artifacts';
+} from '@n8n-loop/protocol/host-api/artifacts';
 import {
   type CodeGuideSnapshot,
   SHOW_CODE_GUIDE,
-} from '@rokura/protocol/host-api/code-guide';
+} from '@n8n-loop/protocol/host-api/code-guide';
 
 import {
   activeGuideReference,

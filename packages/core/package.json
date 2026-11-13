@@ -1,5 +1,5 @@
 {
-  "name": "@rokura/core",
+  "name": "@n8n-loop/core",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -14,14 +14,14 @@
     "@ai-sdk/anthropic": "^4.0.67",
     "@ai-sdk/openai": "^4.0.79",
     "@ai-sdk/openai-compatible": "^3.0.61",
-    "@rokura/protocol": "workspace:*",
+    "@n8n-loop/protocol": "workspace:*",
     "ai": "^7.0.120",
     "minisearch": "^7.2.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
     "@ai-sdk/provider": "^4.0.19",
-    "@rokura/config": "workspace:*",
-    "@rokura/sandbox": "workspace:*"
+    "@n8n-loop/config": "workspace:*",
+    "@n8n-loop/sandbox": "workspace:*"
   }
 }

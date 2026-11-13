@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {LocalSandbox} from '@rokura/sandbox';
+import {LocalSandbox} from '@n8n-loop/sandbox';
 
 import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
 import {

@@ -1,17 +1,18 @@
 import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
-} from '@rokura/protocol/host-api/artifacts';
+} from '@n8n-loop/protocol/host-api/artifacts';
 import {
   DESKTOP_HEIGHT,
   DESKTOP_WIDTH,
   type PreviewPage,
-} from '@rokura/protocol/host-api/preview';
+} from '@n8n-loop/protocol/host-api/preview';
 import {cn} from 'cn';
 import {
   AppWindowIcon,
   FileCode2Icon,
   FileTextIcon,
+  FolderTreeIcon,
   GlobeIcon,
   PresentationIcon,
 } from 'lucide-react';
@@ -40,7 +41,9 @@ export function ArtifactIcon({
           ? FileTextIcon
           : kind === 'browser'
             ? GlobeIcon
-            : AppWindowIcon;
+            : kind === 'explorer'
+              ? FolderTreeIcon
+              : AppWindowIcon;
 
   return (
     <Icon

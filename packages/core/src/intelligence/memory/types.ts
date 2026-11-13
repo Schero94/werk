@@ -1,4 +1,4 @@
-import type {Observation, StepUsage} from '@rokura/protocol';
+import type {Observation, StepUsage} from '@n8n-loop/protocol';
 import type {LanguageModel} from 'ai';
 
 import type {MEMORY_EVENT} from '../../shared/constants.ts';
@@ -6,7 +6,7 @@ import type {ProviderOptions} from '../models/model-config.ts';
 import type {DurableCandidate} from './long-term.ts';
 
 /** The marks the memory leaves on the history; shared with the apps that show them. */
-export type {Observation, Resume} from '@rokura/protocol';
+export type {Observation, Resume} from '@n8n-loop/protocol';
 
 /** What the Observer and the Reflector write: the log, and their hints for continuing. */
 export type Memory = Pick<

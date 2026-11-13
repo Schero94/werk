@@ -3,9 +3,21 @@ import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto';
 import type {SecretCipher} from './env.ts';
 
 const PREFIX = 'k1:';
+const PLAIN = 'plain:';
 
 /**
- * AES-256-GCM with a key the host is given, e.g. from `ROKURA_SECRET_KEY` or a secrets manager, for hosts without an
+ * No encryption: secrets are kept as they are, protected by `auth.json` being readable only by the user, like opencode's
+ * and Codex's `auth.json`. The desktop app's cipher, so it never touches the OS keychain. The prefix tells these apart
+ * from values it once encrypted with the keychain, which it can't read any more.
+ */
+export const plainCipher: SecretCipher = {
+  encrypt: value => PLAIN + value,
+  decrypt: value =>
+    value.startsWith(PLAIN) ? value.slice(PLAIN.length) : undefined,
+};
+
+/**
+ * AES-256-GCM with a key the host is given, e.g. from `N8N_LOOP_SECRET_KEY` or a secrets manager, for hosts without an
  * OS keychain. Values are `k1:` + base64(iv | tag | ciphertext).
  */
 export class KeyCipher implements SecretCipher {

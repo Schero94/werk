@@ -45,6 +45,7 @@ export const invokeChannels = {
   getCodeGuide: 'thread:code-guide',
   listProjectArtifacts: 'thread:project-artifacts',
   getFileDiff: 'thread:file-diff',
+  getFileDiffs: 'thread:file-diffs',
   getGitState: 'thread:git-state',
   commitChanges: 'thread:commit',
   getSharedChanges: 'thread:shared-changes',
@@ -92,6 +93,8 @@ export const invokeChannels = {
   findFile: 'file:find',
   openFile: 'file:open',
   readFile: 'file:read',
+  listDir: 'file:list-dir',
+  searchCode: 'file:search-code',
   getUsage: 'usage:get',
   getTabs: 'tabs:list',
   openTerminalTab: 'tabs:open-terminal',
@@ -114,6 +117,9 @@ export const invokeChannels = {
   devDataDelete: 'devdata:delete',
   devDataReveal: 'devdata:reveal',
   devAppearance: 'devdata:appearance',
+  updateState: 'update:state',
+  updateCheck: 'update:check',
+  updateInstall: 'update:install',
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */
@@ -131,4 +137,5 @@ export const pushChannels = {
   cloudProgress: 'cloud:progress',
   fullscreenChanged: 'window:fullscreen-changed',
   browserChanged: 'browser:changed',
+  updateChanged: 'update:changed',
 } as const;

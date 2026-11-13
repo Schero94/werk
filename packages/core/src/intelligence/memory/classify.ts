@@ -1,4 +1,4 @@
-import {systemName} from '@rokura/protocol';
+import {systemName} from '@n8n-loop/protocol';
 import {generateText, Output} from 'ai';
 import {z} from 'zod';
 

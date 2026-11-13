@@ -1,4 +1,5 @@
 import {LinkIcon} from 'lucide-react';
+import {type ClipboardEvent, type RefObject, useEffect} from 'react';
 
 import {cn} from '@/lib/utils';
 
@@ -34,12 +35,78 @@ export function linkLabel(url: string, title?: string): string {
 
 /** Classes shared by the chip in sent messages and the one built in the composer, so both look the same. */
 export const linkChipClass = {
-  root: 'group/chip relative inline-flex max-w-full cursor-pointer items-baseline gap-1 rounded-[6px] bg-blue-500/10 px-1.5 align-baseline text-blue-600 no-underline transition-colors duration-(--duration-fast) hover:bg-blue-500/15 dark:text-blue-400',
-  icon: 'inline-block shrink-0 -translate-y-px self-center opacity-80',
-  label:
-    'truncate underline decoration-blue-500/50 decoration-1 underline-offset-[3px]',
-  arrow: 'shrink-0 text-[0.85em]',
+  // Plain inline, so it never copies as separate lines. Native selection would only paint its text and leave the icon
+  // and padding as gaps, so that's hidden and the whole chip takes the selection colour instead while the selection
+  // covers it (useChipSelection sets data-selected). Copying gives the full URL (copyWithUrls).
+  root: 'group/chip relative inline cursor-pointer rounded-[6px] box-decoration-clone bg-blue-500/10 px-1.5 align-baseline text-blue-600 no-underline transition-colors duration-(--duration-fast) hover:bg-blue-500/15 dark:text-blue-400 selection:bg-transparent data-selected:bg-(--color-selection) data-selected:text-ink',
+  icon: 'mr-1 inline-block -translate-y-px align-middle opacity-80',
+  label: 'underline decoration-blue-500/50 decoration-1 underline-offset-[3px]',
+  arrow: 'ml-1 text-[0.85em]',
 };
+
+const CHIP_SELECTOR = '[data-link-url], [data-url]';
+
+const chipUrl = (chip: HTMLElement) =>
+  chip.dataset.linkUrl ?? chip.dataset.url ?? '';
+
+/** Plain text of the selection inside `root`, with every link chip it touches written as its full URL. */
+export function selectedTextWithUrls(root: HTMLElement): string | null {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0)
+    return null;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return null;
+
+  const common = range.commonAncestorContainer;
+  const inside = (
+    common instanceof HTMLElement ? common : common.parentElement
+  )?.closest<HTMLElement>(CHIP_SELECTOR);
+
+  if (inside) return chipUrl(inside);
+
+  const fragment = document.createDocumentFragment();
+  for (let i = 0; i < selection.rangeCount; i++)
+    fragment.append(selection.getRangeAt(i).cloneContents());
+  // A chip cut by the selection's edge is cloned with its attributes, so it still gives the whole URL.
+  for (const chip of fragment.querySelectorAll<HTMLElement>(CHIP_SELECTOR))
+    chip.replaceWith(chipUrl(chip));
+  for (const button of fragment.querySelectorAll('button')) button.remove();
+
+  return fragment.textContent ?? '';
+}
+
+/** onCopy for a box holding link chips: copies plain text with the chips' full URLs. */
+export function copyWithUrls(e: ClipboardEvent<HTMLElement>): boolean {
+  const text = selectedTextWithUrls(e.currentTarget);
+  if (text === null) return false;
+  e.preventDefault();
+  e.clipboardData.setData('text/plain', text);
+
+  return true;
+}
+
+/** Marks the link chips inside `ref` that the selection covers, so each takes the selection colour whole. */
+export function useChipSelection(ref: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const update = () => {
+      const root = ref.current;
+      if (!root) return;
+      const selection = window.getSelection();
+      const active = !!selection && !selection.isCollapsed;
+
+      for (const chip of root.querySelectorAll<HTMLElement>(CHIP_SELECTOR)) {
+        chip.toggleAttribute(
+          'data-selected',
+          active && selection.containsNode(chip, true),
+        );
+      }
+    };
+
+    document.addEventListener('selectionchange', update);
+
+    return () => document.removeEventListener('selectionchange', update);
+  }, [ref]);
+}
 
 /** An "L2" link chip in a sent message: icon, underlined short label and ↗; hover shows the URL, click opens it. */
 export function LinkChip({url, title}: {url: string; title?: string}) {
@@ -49,6 +116,7 @@ export function LinkChip({url, title}: {url: string; title?: string}) {
       target="_blank"
       rel="noreferrer"
       title={url}
+      data-link-url={url}
       className={linkChipClass.root}
     >
       <LinkIcon size={12} className={linkChipClass.icon} aria-hidden />

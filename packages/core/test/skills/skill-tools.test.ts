@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {LOAD_SKILL} from '@rokura/protocol';
+import {LOAD_SKILL} from '@n8n-loop/protocol';
 
 import {skillsForSession} from '../../src/control/capabilities/skills/skill-tools.ts';
 import type {RunContext} from '../../src/control/capabilities/tools/define-tool.ts';
@@ -72,6 +72,22 @@ test('without skills the tool and its guidance stay, so the first skill only cha
     withNone.tools[LOAD_SKILL]?.spec.description,
     withOne.tools[LOAD_SKILL]?.spec.description,
   );
+});
+
+test('a skill saved mid-session shows up when the context is read again, and can be loaded', async () => {
+  const {home, project} = setup();
+  const {tools, sections} = await skillsForSession([project], home);
+  write(
+    path.join(project, '.agents/skills/deploy/SKILL.md'),
+    '---\ndescription: Ships it.\n---\nProject.',
+  );
+
+  assert.equal(
+    await sections?.[0]?.refreshContext?.(),
+    '- deploy: Ships it. (this project)',
+  );
+
+  assert.ok((await tools[LOAD_SKILL]!.run({name: 'deploy'}, ctx)).ok);
 });
 
 test("load_skill returns the instructions and files, and only reads inside the skill's folder", async () => {

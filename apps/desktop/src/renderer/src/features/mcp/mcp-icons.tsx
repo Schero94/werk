@@ -4,18 +4,15 @@ import {createContext, useContext, useEffect, useState} from 'react';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-/** Server logos by name, for the servers the current project can use. */
+/** Server logos by name. */
 export const McpIconsContext = createContext<Record<string, string>>({});
 
-export function useMcpIcons(
-  projectId: string | undefined,
-): Record<string, string> {
+export function useMcpIcons(): Record<string, string> {
   const [icons, setIcons] = useState<Record<string, string>>({});
   useEffect(() => {
-    if (!projectId) return;
     const refresh = () =>
       void host
-        .mcp({type: 'mcp.list', projectId})
+        .mcp({type: 'mcp.list'})
         .then(view =>
           setIcons(
             Object.fromEntries(
@@ -28,7 +25,7 @@ export function useMcpIcons(
     refresh();
 
     return host.onMcpChanged(refresh);
-  }, [projectId]);
+  }, []);
 
   return icons;
 }

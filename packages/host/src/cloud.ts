@@ -9,7 +9,7 @@ import {
   CloudSandbox,
   daytona,
   type MachineFile,
-} from '@rokura/sandbox';
+} from '@n8n-loop/sandbox';
 
 import type {HostEnv} from './env';
 import {Git, git} from './git';

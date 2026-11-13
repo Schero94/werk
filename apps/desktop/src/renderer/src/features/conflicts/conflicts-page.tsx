@@ -1,7 +1,7 @@
 import type {
   ConflictCheckout,
   ConflictFile,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 import {
   CheckIcon,
   GitMergeIcon,

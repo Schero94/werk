@@ -1,12 +1,15 @@
 import {
   type ApprovalPolicy,
   describeRule,
+  type MessageWhileRunning,
   NETWORK_ACCESS,
-  NetworkAccess,
+  type NetworkAccess,
   type PermissionRule,
-} from '@rokura/protocol';
-import type {SettingsUpdate} from '@rokura/protocol/host-api/inputs';
-import type {AppSettings} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol';
+import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
+import type {AppSettings, Project} from '@n8n-loop/protocol/host-api/types';
+import {CornerDownRightIcon, ListEndIcon, OctagonXIcon} from 'lucide-react';
+import {useEffect, useState} from 'react';
 
 import {XIcon} from '@/components/icons';
 import {
@@ -23,10 +26,49 @@ import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
 import {host} from '@/lib/host';
 
-import {POLICIES} from './policies';
+import {NETWORK_OPTIONS, POLICIES} from './policies';
+
+const MESSAGE_MODES: {
+  value: MessageWhileRunning;
+  label: string;
+  detail: string;
+  icon: typeof ListEndIcon;
+}[] = [
+  {
+    value: 'steer',
+    icon: CornerDownRightIcon,
+    label: 'Steer',
+    detail:
+      'The message joins the running turn, and the agent sees it at its next step.',
+  },
+  {
+    value: 'queue',
+    icon: ListEndIcon,
+    label: 'Queue',
+    detail: 'The message waits and is sent when the running turn finishes.',
+  },
+  {
+    value: 'interrupt',
+    icon: OctagonXIcon,
+    label: 'Interrupt',
+    detail: 'The running turn is stopped and the message is sent right away.',
+  },
+];
 
 const removeRule = (rule: PermissionRule) =>
   host.settings({type: 'settings.removeRule', rule});
+
+function useProjects(): Project[] {
+  const [projects, setProjects] = useState<Project[]>([]);
+
+  useEffect(() => {
+    void host.getWorkspace().then(w => setProjects(w.projects));
+
+    return host.onWorkspaceChanged(w => setProjects(w.projects));
+  }, []);
+
+  return projects;
+}
 
 export type Save = (update: SettingsUpdate) => Promise<void>;
 
@@ -40,6 +82,17 @@ export function AgentTab({
   onSave: Save;
 }) {
   const current = POLICIES.find(p => p.value === settings.policy);
+  const projects = useProjects();
+
+  const outcome = (rule: PermissionRule) => {
+    const verdict =
+      rule.decision === 'allow' ? 'Always allowed' : 'Always denied';
+
+    if (rule.match.kind !== 'external' || !rule.match.project) return verdict;
+    const id = rule.match.project;
+
+    return `${verdict} in ${projects.find(p => p.id === id)?.name ?? 'a removed project'}`;
+  };
 
   return (
     <>
@@ -91,9 +144,37 @@ export function AgentTab({
               onValueChange={value =>
                 void onSave({network: value as NetworkAccess})
               }
-              options={NetworkAccess.options.map(value => ({
-                value,
-                label: NETWORK_ACCESS[value].label,
+              options={NETWORK_OPTIONS.map(n => ({
+                value: n.value,
+                label: n.label,
+                icon: <n.icon size={12} />,
+              }))}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Message while the agent is working"
+            description={
+              MESSAGE_MODES.find(m => m.value === settings.messageWhileRunning)
+                ?.detail
+            }
+          >
+            <SettingsSelect
+              title="Message while the agent is working"
+              label={
+                MESSAGE_MODES.find(
+                  m => m.value === settings.messageWhileRunning,
+                )?.label ?? settings.messageWhileRunning
+              }
+              value={settings.messageWhileRunning}
+              aria-label="Message while the agent is working"
+              onValueChange={value =>
+                void onSave({messageWhileRunning: value as MessageWhileRunning})
+              }
+              options={MESSAGE_MODES.map(m => ({
+                value: m.value,
+                label: m.label,
+                description: m.detail,
+                icon: <m.icon size={12} />,
               }))}
             />
           </SettingsRow>
@@ -131,9 +212,7 @@ export function AgentTab({
               <SettingsRow
                 key={JSON.stringify(rule)}
                 title={describeRule(rule)}
-                description={
-                  rule.decision === 'allow' ? 'Always allowed' : 'Always denied'
-                }
+                description={outcome(rule)}
               >
                 <Button
                   variant="ghost"

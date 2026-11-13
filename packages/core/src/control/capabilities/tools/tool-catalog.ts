@@ -1,4 +1,4 @@
-import {CALL_TOOL, FIND_TOOLS} from '@rokura/protocol';
+import {CALL_TOOL, FIND_TOOLS} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import type {CatalogEntry} from '../../../intelligence/context/catalog.ts';
@@ -251,6 +251,13 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
         return null; // run says what's wrong
 
       return target.tool.policy.approval(target.parsed.input, ctx);
+    },
+    paths(input) {
+      const target = resolve(input);
+      if (!target.ok || !target.parsed.ok || !target.tool.policy.paths)
+        return [];
+
+      return target.tool.policy.paths(target.parsed.input);
     },
     async run(input, ctx) {
       const target = resolve(input);

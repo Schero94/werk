@@ -1,4 +1,4 @@
-import type {ThreadSummary} from '@rokura/protocol/host-api/types';
+import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
 import {memo, useRef, useState} from 'react';
 
@@ -119,7 +119,7 @@ function ThreadRowInner({
   );
 }
 
-function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
+export function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
   if (thread.status === 'running')
     return <SpinnerIcon size={12} className="shrink-0 text-muted-ink" />;
   if (thread.status === 'waiting')

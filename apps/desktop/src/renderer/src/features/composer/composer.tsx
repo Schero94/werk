@@ -1,4 +1,4 @@
-import type {SkillInfo} from '@rokura/protocol';
+import type {SkillInfo} from '@n8n-loop/protocol';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {AttachmentChip} from '@/components/attachment-chip';
@@ -91,6 +91,7 @@ export function Composer({
   right,
   below,
   docked = true,
+  focusOnMount = !docked,
   awaiting = null,
   skills,
 }: {
@@ -121,6 +122,8 @@ export function Composer({
   below?: React.ReactNode;
   /** False when the composer sits in the page instead of the bottom dock. */
   docked?: boolean;
+  /** Focus the box when it mounts; defaults to true only when not docked. */
+  focusOnMount?: boolean;
   /** What the agent is stopped on in the transcript, waiting for the user; changes the hint in the box. */
   awaiting?: 'answers' | 'approval' | null;
 }) {
@@ -204,7 +207,7 @@ export function Composer({
           key={draftKey}
           ref={input}
           initial={segments}
-          autoFocus={!docked}
+          autoFocus={focusOnMount}
           disabled={disabled}
           placeholder={
             disabled

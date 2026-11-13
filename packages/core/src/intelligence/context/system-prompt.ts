@@ -16,6 +16,8 @@ export interface PromptSection {
   body?: string;
   /** Facts for the context block, given again in a reminder when they change. */
   context?: string;
+  /** Reads `context` again; called at each turn, so a change shows up in the next reminder. */
+  refreshContext?: () => Promise<string>;
   /**
    * A bullet for "How to work", without the leading "- ", for habits that only apply while these tools are offered.
    * It goes right after the first bullet, which is about exploring the code.
@@ -32,7 +34,7 @@ export interface AgentRole {
 }
 
 const INTRO =
-  "You are Rokura, a coding agent working inside the user's repository. You read code, make changes and run commands using the tools provided.";
+  "You are n8n Loop, a coding agent working inside the user's repository. You read code, make changes and run commands using the tools provided.";
 
 const HOW_TO_WORK = `- Explore before editing: use list_files, search and read_file to understand the relevant code. Never guess at file contents.
 - Make focused changes that match the existing style.
@@ -52,7 +54,7 @@ const REPLY = `Your final message is read by someone who didn't watch you work. 
 - Say once, briefly, what you didn't check or aren't sure of, instead of hedging every point.
 - After changing code, say what you changed and how you verified it.`;
 
-const CONTEXT = `Rokura adds context to user messages. The first one starts with a <context> block: the environment, the workspace, the project's instructions and what's available to you. When any of that changes, a later user message starts with a <system_reminder> block giving the new version, which replaces the old. Heed both, but don't mention them to the user: Rokura added them, the user didn't type them.`;
+const CONTEXT = `n8n Loop adds context to user messages. The first one starts with a <context> block: the environment, the workspace, the project's instructions and what's available to you. When any of that changes, a later user message starts with a <system_reminder> block giving the new version, which replaces the old. Heed both, but don't mention them to the user: n8n Loop added them, the user didn't type them.`;
 
 const DEFAULT_ROLE: AgentRole = {
   intro: INTRO,

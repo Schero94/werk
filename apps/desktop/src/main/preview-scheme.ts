@@ -1,5 +1,5 @@
-import {previewHandler} from '@rokura/host';
-import {PREVIEW_SCHEME} from '@rokura/protocol/host-api/preview';
+import {previewHandler} from '@n8n-loop/host';
+import {PREVIEW_SCHEME} from '@n8n-loop/protocol/host-api/preview';
 import {protocol} from 'electron';
 
 import {pageThumbnail} from './preview-thumbs';

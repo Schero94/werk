@@ -3,7 +3,7 @@ import {
   type Handlers,
   type Place,
   sandboxMounts,
-} from '@rokura/host';
+} from '@n8n-loop/host';
 
 import type {Tabs} from '../tabs';
 import type {Terminals} from '../terminals';

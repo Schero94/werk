@@ -6,7 +6,7 @@
  * The kit's reference for the agent is KIT_REFERENCE, in the tool's system prompt section.
  */
 
-import {kitUrl} from '@rokura/protocol/host-api/preview';
+import {kitUrl} from '@n8n-loop/protocol/host-api/preview';
 
 const KIT_CSS = `
 @font-face { font-family: "Inter Variable"; src: url("${kitUrl('inter.woff2')}") format("woff2"); font-weight: 100 900; font-display: swap; }

@@ -1,7 +1,7 @@
 import type {Server} from 'node:http';
 
-import {type AppHandlers, createHost, type Host} from '@rokura/host';
-import type {CloudProvider} from '@rokura/sandbox';
+import {type AppHandlers, createHost, type Host} from '@n8n-loop/host';
+import type {CloudProvider} from '@n8n-loop/sandbox';
 
 import {DeviceStore} from './devices';
 import {type ServerConfig, serverEnv} from './env';

@@ -1,4 +1,4 @@
-import {checkRules} from '@rokura/core';
+import {checkRules} from '@n8n-loop/core';
 import {
   GOAL_DAYS,
   isOutsideSource,
@@ -8,7 +8,7 @@ import {
   type MemoryEvidence,
   type MemoryScope,
   type PermissionRule,
-} from '@rokura/protocol';
+} from '@n8n-loop/protocol';
 
 import type {ProjectMemoryScopes} from '../long-term-memory';
 import {WATCH_LIMITS} from './limits';

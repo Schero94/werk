@@ -1,4 +1,4 @@
-import {describeRule, type PermissionRule} from '@rokura/protocol';
+import {describeRule, type PermissionRule} from '@n8n-loop/protocol';
 import {useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
@@ -56,22 +56,47 @@ export function ApprovalCard({
           title={
             <span className="block truncate">
               {action.kind === 'exec'
-                ? pending
-                  ? 'Run this command?'
-                  : 'Command'
+                ? action.outsideSandbox
+                  ? pending
+                    ? 'Run this command outside the sandbox?'
+                    : 'Command outside the sandbox'
+                  : pending
+                    ? 'Run this command?'
+                    : 'Command'
                 : action.kind === 'mcp'
                   ? `${pending ? 'Use' : 'Used'} ${action.tool} from ${action.server}${pending ? '?' : ''}`
-                  : `${pending ? 'Apply' : 'Change to'} ${action.path}`}
+                  : action.kind === 'external'
+                    ? pending
+                      ? 'Allow access outside the workspace?'
+                      : 'Access outside the workspace'
+                    : `${pending ? 'Apply' : 'Change to'} ${action.path}`}
             </span>
           }
           aside={!pending && <Outcome approved={item.status === 'approved'} />}
         />
         {action.kind === 'exec' ? (
-          <CodePre className="px-2.5 py-2">{action.command}</CodePre>
+          <div className="flex flex-col gap-1.5 text-[12px] text-muted-ink">
+            {action.outsideSandbox && (
+              <span>
+                The sandbox blocked it
+                {action.reason ? `: ${action.reason}` : '.'} Outside the sandbox
+                it can change any of your files.
+              </span>
+            )}
+            <CodePre className="px-2.5 py-2">{action.command}</CodePre>
+          </div>
         ) : action.kind === 'mcp' ? (
           <CodePre className="max-h-60 overflow-auto px-2.5 py-2">
             {JSON.stringify(action.input, null, 2)}
           </CodePre>
+        ) : action.kind === 'external' ? (
+          <div className="flex flex-col gap-1.5 text-[12px] text-muted-ink">
+            <span>
+              The agent wants <code className="font-mono">{action.path}</code>.
+              Allowing it lets this thread read and write files in:
+            </span>
+            <CodePre className="px-2.5 py-2">{action.directory}</CodePre>
+          </div>
         ) : (
           <CodePre className="max-h-80 overflow-auto px-2.5 py-2">
             {action.preview.split('\n').map((line, i) => (
@@ -105,7 +130,11 @@ export function ApprovalCard({
                     )
                   }
                 />
-                <span className="shrink-0">Don't ask again:</span>
+                <span className="shrink-0">
+                  {rule.match.kind === 'external'
+                    ? 'Always allow in this project:'
+                    : "Don't ask again:"}
+                </span>
                 {editable(rule) ? (
                   <Input
                     className="h-6 min-w-0 flex-1 bg-surface font-mono text-[12px]"
@@ -154,7 +183,9 @@ export function ApprovalCard({
 
 /** Commands and paths can be widened or narrowed before saving, e.g. `pnpm test *` to `pnpm *`. */
 const editable = (r: PermissionRule) =>
-  r.match.kind === 'exec' || r.match.kind === 'write';
+  r.match.kind === 'exec' ||
+  r.match.kind === 'write' ||
+  r.match.kind === 'external';
 
 function ruleText(r: PermissionRule): string {
   const m = r.match;
@@ -163,13 +194,16 @@ function ruleText(r: PermissionRule): string {
     ? m.command
     : m.kind === 'write'
       ? m.path
-      : describeRule(r);
+      : m.kind === 'external'
+        ? m.directory
+        : describeRule(r);
 }
 
 function withText(r: PermissionRule, text: string): PermissionRule {
   const m = r.match;
   if (m.kind === 'exec') return {...r, match: {...m, command: text}};
   if (m.kind === 'write') return {...r, match: {...m, path: text}};
+  if (m.kind === 'external') return {...r, match: {...m, directory: text}};
 
   return r;
 }

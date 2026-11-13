@@ -11,11 +11,11 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 // only package.json `dependencies` stay external and get copied into the installer, so that list is kept to native
 // modules (node-pty); everything else is a devDependency and bundled, which keeps the installed app small.
 const bundled = [
-  '@rokura/core',
-  '@rokura/host',
-  '@rokura/mcp',
-  '@rokura/protocol',
-  '@rokura/sandbox',
+  '@n8n-loop/core',
+  '@n8n-loop/host',
+  '@n8n-loop/mcp',
+  '@n8n-loop/protocol',
+  '@n8n-loop/sandbox',
 ];
 
 export default defineConfig({

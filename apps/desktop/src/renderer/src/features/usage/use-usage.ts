@@ -1,4 +1,4 @@
-import type {UsageReport, Workspace} from '@rokura/protocol/host-api/types';
+import type {UsageReport, Workspace} from '@n8n-loop/protocol/host-api/types';
 import {useEffect, useMemo, useState} from 'react';
 
 import {host} from '@/lib/host';

@@ -1,4 +1,4 @@
-import type {FileArtifact} from '@rokura/protocol/host-api/artifacts';
+import type {FileArtifact} from '@n8n-loop/protocol/host-api/artifacts';
 import {cn} from 'cn';
 import {ExternalLinkIcon, RotateCwIcon, XIcon} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
@@ -28,7 +28,8 @@ export function FileView({
   active: boolean;
   /** Brings the conversation to the front, leaving the tab open. */
   onBack: () => void;
-  onClose: () => void;
+  /** Absent when the file is shown inside another tab, such as the explorer. */
+  onClose?: () => void;
 }) {
   const [file, setFile] = useState<FileArtifact | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -164,9 +165,11 @@ export function FileView({
             <ExternalLinkIcon size={14} />
           </IconButton>
         )}
-        <IconButton label="Close tab" onClick={onClose} className="size-7">
-          <XIcon size={15} />
-        </IconButton>
+        {onClose && (
+          <IconButton label="Close tab" onClick={onClose} className="size-7">
+            <XIcon size={15} />
+          </IconButton>
+        )}
       </div>
       <div className="relative min-h-0 flex-1">{body}</div>
     </div>

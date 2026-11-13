@@ -11,6 +11,7 @@ import {
   menuLabelClass,
   menuPopupClass,
 } from '@/components/ui/menu-styles';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 
 export interface SettingsOption {
@@ -20,6 +21,8 @@ export interface SettingsOption {
   icon?: ReactNode;
   /** A second, muted line under the label explaining the choice. */
   description?: string;
+  /** Keep the description on one line, cut short with an ellipsis if it's too long. */
+  singleLineDescription?: boolean;
   /** Tint the row as risky, e.g. a mode with no safeguards. */
   danger?: boolean;
 }
@@ -33,6 +36,7 @@ export function SettingsSelect({
   icon,
   label,
   title,
+  tooltip,
   small,
   iconOnly,
   variant = 'filled',
@@ -50,6 +54,8 @@ export function SettingsSelect({
   icon?: ReactNode;
   label: ReactNode;
   title?: string;
+  /** A short hover label (a word or two) shown as a tooltip instead of the native title. */
+  tooltip?: string;
   small?: boolean;
   /** Show only the icon on the trigger; the labels stay in the menu (and the title names the choice). */
   iconOnly?: boolean;
@@ -91,6 +97,7 @@ export function SettingsSelect({
                 className={cn(
                   'type-caption',
                   o.danger ? 'text-danger/80' : 'text-muted-ink',
+                  o.singleLineDescription && 'truncate',
                 )}
               >
                 {o.description}
@@ -107,32 +114,43 @@ export function SettingsSelect({
     </MenuPrimitive.RadioGroup>
   );
 
+  const trigger = (
+    <MenuPrimitive.Trigger
+      disabled={disabled}
+      title={tooltip ? undefined : title}
+      aria-label={ariaLabel}
+      className={cn(
+        'group/select inline-flex max-w-56 items-center gap-2 rounded-(--radius-control) text-ink transition-colors duration-(--duration-fast) outline-none',
+        'focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50',
+        variant === 'filled'
+          ? 'bg-surface-card hover:bg-surface-strong data-popup-open:bg-surface-strong'
+          : 'hover:bg-surface-card data-popup-open:bg-surface-card',
+        small
+          ? 'h-7 pr-2 pl-1.5 type-caption'
+          : 'h-8 pr-2.5 pl-2 type-small font-medium',
+      )}
+    >
+      {(chosen?.icon ?? icon) && (
+        <OptionIcon>{chosen?.icon ?? icon}</OptionIcon>
+      )}
+      {!iconOnly && <span className="min-w-0 truncate">{label}</span>}
+      <ChevronDownIcon
+        size={14}
+        className="shrink-0 text-muted-ink transition-transform duration-(--duration-fast) group-data-popup-open/select:rotate-180"
+      />
+    </MenuPrimitive.Trigger>
+  );
+
   return (
     <MenuPrimitive.Root>
-      <MenuPrimitive.Trigger
-        disabled={disabled}
-        title={title}
-        aria-label={ariaLabel}
-        className={cn(
-          'group/select inline-flex max-w-56 items-center gap-2 rounded-(--radius-control) text-ink transition-colors duration-(--duration-fast) outline-none',
-          'focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50',
-          variant === 'filled'
-            ? 'bg-surface-card hover:bg-surface-strong data-popup-open:bg-surface-strong'
-            : 'hover:bg-surface-card data-popup-open:bg-surface-card',
-          small
-            ? 'h-7 pr-2 pl-1.5 type-caption'
-            : 'h-8 pr-2.5 pl-2 type-small font-medium',
-        )}
-      >
-        {(chosen?.icon ?? icon) && (
-          <OptionIcon>{chosen?.icon ?? icon}</OptionIcon>
-        )}
-        {!iconOnly && <span className="min-w-0 truncate">{label}</span>}
-        <ChevronDownIcon
-          size={14}
-          className="shrink-0 text-muted-ink transition-transform duration-(--duration-fast) group-data-popup-open/select:rotate-180"
-        />
-      </MenuPrimitive.Trigger>
+      {tooltip ? (
+        <Tooltip>
+          <TooltipTrigger render={trigger} />
+          <TooltipContent>{tooltip}</TooltipContent>
+        </Tooltip>
+      ) : (
+        trigger
+      )}
       <MenuPrimitive.Portal>
         <MenuPrimitive.Positioner
           className="isolate z-50 outline-none"

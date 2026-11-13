@@ -9,10 +9,10 @@ import {
 } from 'node:fs';
 import {basename, join} from 'node:path';
 
-import type {AgentRecord, AgentStore, SessionOptions} from '@rokura/core';
-import type {CoreEvent} from '@rokura/protocol';
-import type {ProjectInput} from '@rokura/protocol/host-api/inputs';
-import type {Project, RepoIdentity} from '@rokura/protocol/host-api/types';
+import type {AgentRecord, AgentStore, SessionOptions} from '@n8n-loop/core';
+import type {CoreEvent} from '@n8n-loop/protocol';
+import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
 
 import {hostId} from '../host-id';
 import {threadPreviewRoot} from '../preview-files';

@@ -10,23 +10,19 @@ import {
   type SettingsHost,
   skillsForSession,
   snapshotCatalog,
-} from '@rokura/core';
+} from '@n8n-loop/core';
 import {
   type McpProject,
   McpRegistry,
   McpService,
   mcpAppTool,
-} from '@rokura/mcp';
-import {
-  type McpRequest,
-  memoryScopeKey,
-  type MemoryStore,
-} from '@rokura/protocol';
+} from '@n8n-loop/mcp';
+import {memoryScopeKey, type MemoryStore} from '@n8n-loop/protocol';
 import type {
   ModelPricing,
   SessionInfo,
   Workspace,
-} from '@rokura/protocol/host-api/types';
+} from '@n8n-loop/protocol/host-api/types';
 
 import {browserTools} from './browser';
 import {canvasTools} from './canvas';
@@ -239,12 +235,11 @@ export class AppContext {
       },
       extraTools: async (projectId, threadId) => {
         const project = this.mcpProject(projectId) ?? {id: projectId, dirs: []};
-        const onChanged = (req: McpRequest) =>
-          invalidateSessions(this, req, project);
+        const onChanged = () => invalidateSessions(this);
 
         const [skills, mcp, memory] = await Promise.all([
           skillsForSession(project.dirs),
-          this.mcp.forSession(project),
+          this.mcp.forSession(),
           memoryOn(store, projectId)
             ? memoryTools({
                 store: this.memory,
@@ -298,7 +293,7 @@ export class AppContext {
               ]
             : []),
           appTools({
-            mcp: mcpAppTool({service: this.mcp, project, onChanged}),
+            mcp: mcpAppTool({service: this.mcp, onChanged}),
             settings: {host: this.settingsHost, threadId},
           }),
           ...(memory ? [memory] : []),
@@ -411,7 +406,7 @@ export class AppContext {
     );
   }
 
-  /** The project's folders, where its `.rokura/mcp.json` files and skills folders live. */
+  /** The project's folders, where its skills folders live. */
   mcpProject(projectId: string): McpProject | undefined {
     const project = this.store.project(projectId);
 

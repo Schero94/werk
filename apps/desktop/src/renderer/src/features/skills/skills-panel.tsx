@@ -1,4 +1,4 @@
-import type {SkillInfo} from '@rokura/protocol';
+import type {SkillInfo} from '@n8n-loop/protocol';
 import {CircleAlertIcon, SearchIcon} from 'lucide-react';
 import {useState} from 'react';
 

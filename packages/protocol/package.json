@@ -1,5 +1,5 @@
 {
-  "name": "@rokura/protocol",
+  "name": "@n8n-loop/protocol",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -15,6 +15,6 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@rokura/config": "workspace:*"
+    "@n8n-loop/config": "workspace:*"
   }
 }

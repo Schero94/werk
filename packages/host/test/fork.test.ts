@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {type CoreEvent, STEERED} from '@rokura/protocol';
+import {type CoreEvent, STEERED} from '@n8n-loop/protocol';
 
 import {forkThreadData} from '../src/fork.ts';
 import type {History} from '../src/stores/workspace-store.ts';
