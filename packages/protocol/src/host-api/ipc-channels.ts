@@ -42,6 +42,7 @@ export const invokeChannels = {
   stagePendingPage: 'attachment:stage-page',
   getThreadContext: 'thread:context',
   getAgentTranscript: 'thread:agent',
+  getCodeGuide: 'thread:code-guide',
   listProjectArtifacts: 'thread:project-artifacts',
   getFileDiff: 'thread:file-diff',
   getFileDiffs: 'thread:file-diffs',

@@ -30,6 +30,7 @@ import type {
   LocalInvokeName,
   LocalPushName,
 } from './capabilities.ts';
+import type {CodeGuideSnapshot} from './code-guide.ts';
 import {
   AddModelInput,
   CreateWorktreeInput,
@@ -191,7 +192,11 @@ export const invokes = {
   getAgentTranscript: returns<AgentTranscript | null>()(
     z.tuple([Id, z.string().regex(/^[\w-]{1,100}$/)]),
   ),
-  /** Previews and canvases the project's other recent threads showed, newest thread first; `except` is left out. */
+  /** Saved source and guidance for a successful code-guide call. */
+  getCodeGuide: returns<CodeGuideSnapshot>()(
+    z.tuple([Id, z.string().min(1).max(1000)]),
+  ),
+  /** Artifacts the project's other recent threads showed, newest thread first; `except` is left out. */
   listProjectArtifacts: returns<ThreadArtifact[]>()(
     z.tuple([Id, Id.nullable()]),
   ),

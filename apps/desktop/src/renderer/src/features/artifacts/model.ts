@@ -4,21 +4,29 @@ import {
   artifactKind,
 } from '@n8n-loop/protocol/host-api/artifacts';
 import {
+  CodeGuideInput,
+  SHOW_CODE_GUIDE,
+} from '@n8n-loop/protocol/host-api/code-guide';
+import {
   type PreviewPage,
   previewPages,
 } from '@n8n-loop/protocol/host-api/preview';
 
-import type {Item} from '@/features/transcript/transcript-reducer';
+import type {Item} from '../transcript/transcript-reducer';
 
-/** One call of show_preview or show_canvas: a version of its artifact. */
-export interface ArtifactVersion {
+/** One successful presentation call: a version of its artifact. */
+interface VersionBase {
   callId: string;
   /** 1-based, in the order they were shown. */
   n: number;
   title: string;
-  kind: ArtifactKind;
-  pages: PreviewPage[];
 }
+
+export type ArtifactVersion = VersionBase &
+  (
+    | {kind: 'code-guide'; guide: CodeGuideInput; pages: []}
+    | {kind: Exclude<ArtifactKind, 'code-guide'>; pages: PreviewPage[]}
+  );
 
 /** Every version the thread showed under one group, oldest first. */
 export interface Artifact {
@@ -46,15 +54,24 @@ export function collectArtifacts(items: Item[]): Artifacts {
       !ARTIFACT_TOOLS.has(item.tool)
     )
       continue;
-    const {title, group, pages} = previewPages(item.input);
+    const parsedGuide =
+      item.tool === SHOW_CODE_GUIDE
+        ? CodeGuideInput.safeParse(item.input)
+        : undefined;
+
+    if (parsedGuide && !parsedGuide.success) continue;
+    const guide = parsedGuide?.data;
+    const {title, group, pages} = guide
+      ? {title: guide.title, group: guide.group ?? guide.title, pages: []}
+      : previewPages(item.input);
+
     const artifact = byGroup.get(group) ?? {group, versions: []};
-    artifact.versions.push({
-      callId: item.id,
-      n: artifact.versions.length + 1,
-      title,
-      kind: artifactKind(item.tool)!,
-      pages,
-    });
+    const base = {callId: item.id, n: artifact.versions.length + 1, title};
+    const kind = artifactKind(item.tool)!;
+    if (guide)
+      artifact.versions.push({...base, kind: 'code-guide', guide, pages: []});
+    else if (kind !== 'code-guide')
+      artifact.versions.push({...base, kind, pages});
 
     byGroup.set(group, artifact);
     groupOf.set(item.id, group);

@@ -44,6 +44,7 @@ import {
   SidebarTop,
 } from '@/features/sidebar';
 
+import {CodeGuideView} from './code-guide-view';
 import {useArtifacts} from './context';
 import {
   type Artifact,
@@ -492,6 +493,12 @@ function VersionsPanel({
               )}
             </SidebarSection>
             <div className="flex flex-col gap-2 px-1">
+              {x.kind === 'code-guide' && (
+                <SidebarNav onClick={() => onPick(x.n, 0)}>
+                  <ArtifactIcon kind="code-guide" />
+                  {x.title}
+                </SidebarNav>
+              )}
               {x.pages.map((p, i) => {
                 const active = x.n === v.n && i === index;
                 const base =
@@ -572,15 +579,7 @@ function VersionsPanel({
  * compare with a slider; a side panel, over the app's sidebar when it's open, reaches every version. A tab that
  * follows the newest version moves to each new one as the assistant shows it.
  */
-export function ArtifactView({
-  artifact,
-  at,
-  active,
-  sidebarHost,
-  onMove,
-  onBack,
-  onClose,
-}: {
+interface ArtifactViewProps {
   artifact: Artifact;
   at: ArtifactAt;
   /** The tab is in front; only then does its panel take the sidebar. */
@@ -591,7 +590,27 @@ export function ArtifactView({
   /** Brings the conversation to the front, leaving the tab open. */
   onBack: () => void;
   onClose: () => void;
-}) {
+}
+
+export function ArtifactView(props: ArtifactViewProps) {
+  const version = versionAt(props.artifact, props.at.n);
+
+  return version.kind === 'code-guide' ? (
+    <CodeGuideView {...props} version={version} />
+  ) : (
+    <PageArtifactView {...props} />
+  );
+}
+
+function PageArtifactView({
+  artifact,
+  at,
+  active,
+  sidebarHost,
+  onMove,
+  onBack,
+  onClose,
+}: ArtifactViewProps) {
   const {threadId, onDraft} = useArtifacts();
   const v = versionAt(artifact, at.n);
   const index = Math.min(at.page, v.pages.length - 1);

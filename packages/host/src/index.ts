@@ -25,6 +25,7 @@ export {
   snapshotFolder,
   threadPreviewRoot,
 } from './preview-files.ts';
+export {codeGuideTools, readCodeGuide} from './code-guide.ts';
 export {sandboxMounts} from './sources.ts';
 export {threadUsage} from './usage.ts';
 export {Dispatcher, type DispatchOptions, type Handlers} from './dispatcher.ts';

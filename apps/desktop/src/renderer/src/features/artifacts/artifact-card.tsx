@@ -6,6 +6,7 @@ import {
 import {cn} from 'cn';
 import {Maximize2Icon} from 'lucide-react';
 
+import {CodeGuideCard} from './code-guide-card';
 import {useArtifacts} from './context';
 import {latest} from './model';
 import {
@@ -38,6 +39,15 @@ export function ArtifactCard({callId}: {callId: string}) {
   // The newest version's card opens the tab following new versions; an older one's pins it.
   const show = (page: number) =>
     open({group, n: v === newest ? null : v.n, page});
+
+  if (v.kind === 'code-guide')
+    return (
+      <CodeGuideCard
+        version={v}
+        replacedBy={v !== newest ? newest.n : undefined}
+        onOpen={() => show(0)}
+      />
+    );
 
   if (v !== newest)
     return (
