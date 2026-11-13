@@ -279,71 +279,11 @@ export function DiffViewer(props: Props) {
         host.current.getBoundingClientRect().top +
         side.getBottomForLineNumber(sel.endLineNumber);
 
-      // Room for the find widget under the sticky header.
+      // Clear of the sticky header and the find bar under it.
       if (top >= visibleTop(scroller) + 48 && bottom <= view.bottom - 16)
         return;
       scroller.scrollBy({top: top - view.top - view.height / 3});
     });
-
-    // Monaco puts its find widget at the editor's top, which scrolls off with the page. It's moved down to stay
-    // just under the sticky header while any of the editor is in view.
-    const pinFind = () => {
-      const widget = side
-        .getDomNode()
-        ?.querySelector<HTMLElement>('.find-widget');
-
-      if (!widget || !host.current) return;
-
-      // Closed, it sits above the editor's top edge, hidden by the clip; left pinned it would show in the code.
-      if (!widget.classList.contains('visible')) {
-        widget.style.marginTop = '';
-
-        return;
-      }
-
-      const scroller = scrollParent(host.current);
-      if (!scroller) return;
-      const box = host.current.getBoundingClientRect();
-      const room = box.height - widget.offsetHeight;
-      const shift = Math.min(
-        Math.max(0, visibleTop(scroller) - box.top),
-        Math.max(0, room),
-      );
-
-      // margin, not transform or top: Monaco uses those to show, hide and place the widget.
-      widget.style.marginTop = shift ? `${shift}px` : '';
-    };
-
-    const pinScroller = scrollParent(host.current!);
-    pinScroller?.addEventListener('scroll', pinFind, {passive: true});
-    side.onDidChangeCursorSelection(() => requestAnimationFrame(pinFind));
-    // Opening and closing only toggle the widget's class (it's created on first open), so pinning follows that:
-    // otherwise it opened at the editor's top, off screen when the page was scrolled down.
-    const watchWidget = new MutationObserver(r => onWidgetChange(r));
-    const editorDom = side.getDomNode();
-    if (editorDom)
-      watchWidget.observe(editorDom, {
-        subtree: true,
-        childList: true,
-        attributeFilter: ['class'],
-      });
-
-    // Filters before pinFind's layout reads: Monaco changes classes often (cursor blink, scrolling).
-    const onWidgetChange = (records: MutationRecord[]) => {
-      if (
-        records.some(
-          r =>
-            (r.target as Element).classList?.contains('find-widget') ||
-            [...r.addedNodes].some(
-              n =>
-                n instanceof Element &&
-                (n.matches('.find-widget') ||
-                  !!n.querySelector('.find-widget')),
-            ),
-        )
-      )
-        pinFind();
-    };
 
     const glyph = side.createDecorationsCollection();
     const hoverable = [
@@ -629,8 +569,6 @@ export function DiffViewer(props: Props) {
 
     return () => {
       document.removeEventListener('copy', onCopy);
-      pinScroller?.removeEventListener('scroll', pinFind);
-      watchWidget.disconnect();
       el.removeEventListener('mousemove', onMove);
       el.removeEventListener('mouseleave', onLeave);
       el.removeEventListener('mousedown', blockMenu, true);

@@ -38,6 +38,7 @@ const LOCAL_ONLY_INVOKES = [
   'findStep',
   'findClose',
   'findRefresh',
+  'findEditorResult',
   'devData',
   'devDataUse',
   'devDataDelete',
@@ -56,6 +57,7 @@ const LOCAL_ONLY_PUSHES = [
   'browserChanged',
   'findShow',
   'findResult',
+  'findEditor',
   'updateChanged',
 ] as const satisfies readonly PushName[];
 

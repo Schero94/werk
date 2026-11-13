@@ -465,10 +465,11 @@ export const invokes = {
   ),
   /**
    * Opens the find bar over the app window (null) or a browser tab, with `seed` as its query when it isn't blank (the
-   * text the user had selected); otherwise the last query.
+   * text the user had selected); otherwise the last query. `editor`: the window's focused code editor is searched,
+   * through its own find (every line of the file, not only those on screen), instead of the page.
    */
   findOpen: returns()(
-    z.tuple([BrowserId.nullable(), z.string().max(FIND_MAX)]),
+    z.tuple([BrowserId.nullable(), z.string().max(FIND_MAX), z.boolean()]),
   ),
   /** The find bar's query changed: a new search from the top. An empty one clears the highlights. */
   findQuery: returns()(z.tuple([z.string().max(FIND_MAX), z.boolean()])),
@@ -478,6 +479,10 @@ export const invokes = {
   findClose: returns()(none),
   /** What the window shows changed (thread, tab, page): searches it again while the bar is open over it. */
   findRefresh: returns()(none),
+  /** From the window: where a search in its code editor stands (see `findEditor`), for the find bar. */
+  findEditorResult: returns()(
+    z.tuple([z.number().int().min(0), z.number().int().min(0)]),
+  ),
   /** Dev build only: the saved databases and which one is in use. */
   devData: returns<DevDataState>()(none),
   /** Dev build only: switches to a saved database, a new empty one ("fresh"), or the shared folder (null), then reloads. */
@@ -532,6 +537,8 @@ export interface Pushes {
   findShow: {query: string};
   /** To the find bar: where the search stands, after each search or step. */
   findResult: FindResult;
+  /** To the window: the find bar drives a search in the code editor it was opened from. */
+  findEditor: FindEditorCommand;
   /** An update check started, found something, made progress, finished downloading or failed. */
   updateChanged: UpdateState;
 }
@@ -541,6 +548,15 @@ export interface FindResult {
   active: number;
   matches: number;
 }
+
+/**
+ * A search in the window's code editor: a new query, the next or previous match, or the end of it (`focus`: back to the
+ * editor, as when the user closed the bar).
+ */
+export type FindEditorCommand =
+  | {type: 'search'; query: string; matchCase: boolean}
+  | {type: 'step'; forward: boolean}
+  | {type: 'close'; focus: boolean};
 
 /**
  * The app's own updates. `disabled` in builds that can't update themselves (the dev build); `ready` once a new

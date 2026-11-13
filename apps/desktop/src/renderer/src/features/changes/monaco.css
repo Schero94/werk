@@ -1,0 +1,5 @@
+/* The app's find bar searches code editors through Monaco's find (features/find/editor-find.ts), which reveals
+   Monaco's own find widget as it starts; the bar stands in for it, so it never shows. */
+.monaco-editor .find-widget {
+  display: none !important;
+}

@@ -6,9 +6,16 @@ import 'monaco-editor/esm/vs/basic-languages/monaco.contribution';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 
+import {trackEditor} from '@/features/find/editor-find';
+
+import './monaco.css';
+
 (self as typeof self & {MonacoEnvironment: Environment}).MonacoEnvironment = {
   getWorker: () => new EditorWorker(),
 };
+
+// The app's find bar searches the focused editor (Cmd+F), in place of Monaco's own find widget.
+monaco.editor.onDidCreateEditor(trackEditor);
 
 export {monaco};
 

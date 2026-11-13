@@ -4,6 +4,15 @@ import {test} from 'node:test';
 import {invokes} from '@n8n-loop/protocol/host-api/ipc';
 
 import {FIND_VIEW, findBarBounds, findKey} from '../src/main/find-keys.ts';
+import {
+  editorSelection,
+  type FindableEditor,
+  focusedEditor,
+  onEditorFindResult,
+  runEditorFind,
+  targetEditor,
+  trackEditor,
+} from '../src/renderer/src/features/find/editor-find.ts';
 import {findShortcut} from '../src/renderer/src/features/find/find-shortcut.ts';
 
 const input = (key: string, mods: Partial<Record<string, boolean>> = {}) => ({
@@ -101,9 +110,10 @@ test('the app window opens find on Cmd+F, except where an editor or terminal has
 
   assert.equal(findShortcut(key('f', {ctrlKey: true}), false), 'open');
   assert.equal(findShortcut(key('f', {ctrlKey: true}), true), null);
+  // Code editors use the app's find, not Monaco's own.
   assert.equal(
     findShortcut(key('f', {metaKey: true}, inside('.monaco-editor')), true),
-    null,
+    'open',
   );
 
   assert.equal(
@@ -118,13 +128,163 @@ test('find calls are checked for shape', () => {
   const parse = (name: keyof typeof invokes, ...args: unknown[]) =>
     invokes[name].args.parse(args);
 
-  assert.deepEqual(parse('findOpen', null, 'dash'), [null, 'dash']);
-  assert.deepEqual(parse('findOpen', 'browser:abc-1', ''), [
+  assert.deepEqual(parse('findOpen', null, 'dash', true), [null, 'dash', true]);
+  assert.deepEqual(parse('findOpen', 'browser:abc-1', '', false), [
     'browser:abc-1',
     '',
+    false,
   ]);
-  assert.throws(() => parse('findOpen', 'thread-1', ''));
+
+  assert.throws(() => parse('findOpen', 'thread-1', '', false));
+  assert.throws(() => parse('findOpen', null, ''));
+  assert.throws(() => parse('findEditorResult', -1, 3));
   assert.throws(() => parse('findQuery', 'x'.repeat(1001), false));
   assert.throws(() => parse('findQuery', 'x', 'yes'));
   assert.throws(() => parse('findStep', 1));
+});
+
+/** A Monaco editor and its find controller, as far as editor-find uses them, over a file of `lines`. */
+function fakeEditor(lines: string[]) {
+  const listeners = new Set<() => void>();
+
+  let disposed = () => {};
+
+  let matches: number[] = [];
+
+  interface State {
+    isRevealed: boolean;
+    searchString: string;
+    matchCase: boolean;
+    matchesCount: number;
+    matchesPosition: number;
+    change(s: Partial<State>, moveCursor: boolean): void;
+    onFindReplaceStateChange(l: () => void): {dispose(): void};
+  }
+
+  const state: State = {
+    isRevealed: false,
+    searchString: '',
+    matchCase: false,
+    matchesCount: 0,
+    matchesPosition: 0,
+    change(s, moveCursor) {
+      Object.assign(state, s);
+      if (!state.isRevealed) return;
+      const q = state.matchCase
+        ? state.searchString
+        : state.searchString.toLowerCase();
+
+      matches = q
+        ? lines.flatMap((l, i) =>
+            (state.matchCase ? l : l.toLowerCase()).includes(q) ? [i] : [],
+          )
+        : [];
+
+      state.matchesCount = matches.length;
+      state.matchesPosition = moveCursor && matches.length ? 1 : 0;
+      for (const l of listeners) l();
+    },
+    onFindReplaceStateChange(l: () => void) {
+      listeners.add(l);
+
+      return {dispose: () => listeners.delete(l)};
+    },
+  };
+
+  const step = (by: number) => {
+    const n = state.matchesCount;
+    if (n)
+      state.matchesPosition = ((state.matchesPosition - 1 + by + n) % n) + 1;
+
+    return true;
+  };
+
+  const calls: string[] = [];
+  const controller = {
+    start: async (_o: object, s: object) => {
+      calls.push('start');
+      state.change({...s, isRevealed: true}, false);
+    },
+    getState: () => state,
+    moveToNextMatch: () => step(1),
+    moveToPrevMatch: () => step(-1),
+    closeFindWidget: () => {
+      calls.push('close+focus');
+      state.change({isRevealed: false}, false);
+    },
+  };
+
+  let focused = false;
+  const editor: FindableEditor & {focus(on: boolean): void; dispose(): void} = {
+    hasTextFocus: () => focused,
+    getSelection: () => ({
+      isEmpty: () => false,
+      startLineNumber: 2,
+      endLineNumber: 2,
+    }),
+    getModel: () => ({getValueInRange: () => 'needle'}),
+    getContribution: id =>
+      id === 'editor.contrib.findController' ? controller : null,
+    onDidDispose: l => {
+      disposed = l;
+
+      return {dispose: () => {}};
+    },
+    focus: on => (focused = on),
+    dispose: () => disposed(),
+  };
+
+  return {editor, state, calls};
+}
+
+test('the find bar searches the whole of a focused code editor through its own find', async () => {
+  const results: string[] = [];
+  onEditorFindResult(r => results.push(`${r.active}/${r.matches}`));
+  // Matches far apart: Monaco only draws the lines on screen, but its find sees them all.
+  const lines = Array.from({length: 2000}, (_, i) =>
+    i % 500 === 7 ? 'a Needle here' : 'hay',
+  );
+
+  const {editor, state, calls} = fakeEditor(lines);
+  const other = fakeEditor(['x']);
+  trackEditor(editor);
+  trackEditor(other.editor);
+
+  assert.equal(focusedEditor(), null);
+  editor.focus(true);
+  assert.equal(focusedEditor(), editor);
+  assert.equal(editorSelection(editor), 'needle');
+
+  targetEditor(editor);
+  await runEditorFind({type: 'search', query: 'needle', matchCase: false});
+  assert.deepEqual(calls, ['start']);
+  assert.equal(results.at(-1), '1/4');
+  await runEditorFind({type: 'step', forward: false});
+  assert.equal(results.at(-1), '4/4');
+  await runEditorFind({type: 'step', forward: true});
+  assert.equal(results.at(-1), '1/4');
+  await runEditorFind({type: 'search', query: 'needle', matchCase: true});
+  assert.equal(results.at(-1), '0/0');
+  // A started search isn't started again.
+  assert.deepEqual(calls, ['start']);
+
+  // Esc on the bar: the editor's search ends and it takes the focus back.
+  await runEditorFind({type: 'close', focus: true});
+  assert.deepEqual(calls, ['start', 'close+focus']);
+  assert.equal(state.isRevealed, false);
+
+  // With no editor targeted, a search finds nothing rather than touching another editor.
+  await runEditorFind({type: 'search', query: 'x', matchCase: false});
+  assert.equal(results.at(-1), '0/0');
+  assert.equal(other.state.isRevealed, false);
+
+  // The editor going away while searched ends the search.
+  targetEditor(editor);
+  await runEditorFind({type: 'search', query: 'needle', matchCase: false});
+  assert.equal(results.at(-1), '1/4');
+  editor.dispose();
+  assert.equal(results.at(-1), '0/0');
+  editor.focus(true);
+  assert.equal(focusedEditor(), null);
+  onEditorFindResult(() => {});
 });

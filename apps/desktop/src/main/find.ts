@@ -1,4 +1,8 @@
-import type {InvokeName, Pushes} from '@n8n-loop/protocol/host-api/ipc';
+import type {
+  FindResult,
+  InvokeName,
+  Pushes,
+} from '@n8n-loop/protocol/host-api/ipc';
 import {pushChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
 import {
   type BrowserWindow,
@@ -30,6 +34,9 @@ const BAR_CALLS: ReadonlySet<InvokeName> = new Set([
  * The bar is its own page, in a view laid over the window, not part of the page it searches: Chromium's find matches
  * text in inputs too, so a bar inside the app would count its own query as a match, and picking out a match would
  * take the focus out of the bar.
+ *
+ * Opened from a code editor, the bar searches it instead, through Monaco's own find in the window's renderer: Monaco
+ * only draws the lines on screen, so Chromium's find would miss the rest of the file.
  */
 export class AppFind {
   private bar: WebContentsView | null = null;
@@ -40,6 +47,8 @@ export class AppFind {
   private open = false;
   /** The browser tab searched, or null for the app window. */
   private target: string | null = null;
+  /** The window's focused code editor is searched, not its page. */
+  private editor = false;
   private query = '';
   private matchCase = false;
   /** The latest search, so results of earlier ones (fast typing, another target) are dropped. */
@@ -69,15 +78,25 @@ export class AppFind {
     return isRendererUrl(e.senderFrame.url);
   };
 
-  /** Shows the bar over the window (null) or a browser tab, with the selected text or the last query. */
-  async show(target: string | null, seed: string): Promise<void> {
+  /**
+   * Shows the bar over the window (null) or a browser tab, with the selected text or the last query; `editor` searches
+   * the window's focused code editor instead of its page.
+   */
+  async show(
+    target: string | null,
+    seed: string,
+    editor = false,
+  ): Promise<void> {
     if (target && !this.browser.boundsOf(target)) return;
-    if (this.open && this.target !== target) this.stop('clearSelection');
+    const inEditor = target === null && editor;
+    if (this.open && (this.target !== target || this.editor !== inEditor))
+      this.stop('clearSelection');
     const bar = this.ensureBar();
     if (!bar) return;
 
     this.open = true;
     this.target = target;
+    this.editor = inEditor;
     this.place();
     bar.setVisible(true);
     bar.webContents.focus();
@@ -101,20 +120,38 @@ export class AppFind {
     this.find(false, forward);
   }
 
-  /** Searches the window again after it changed what it shows, while the bar is open over it. */
+  /**
+   * Searches the window again after it changed what it shows, while the bar is open over it. A search in a code editor
+   * becomes one of the page: the editor went out of view with what the window showed.
+   */
   refresh(): void {
-    if (!this.open || this.target !== null || !this.query) return;
-    this.find(true, true);
+    if (!this.open || this.target !== null) return;
+
+    if (this.editor) {
+      this.stop('clearSelection');
+      this.editor = false;
+    }
+
+    if (this.query) this.find(true, true);
+  }
+
+  /** Where the search in the window's code editor stands, for the bar. */
+  editorResult(result: FindResult): void {
+    if (this.open && this.editor) this.send('findResult', result);
   }
 
   /** Hides the bar and gives the focus back to the page searched, keeping the current match selected. */
   close(): void {
     if (!this.open) return;
     const page = this.contents();
-    this.stop('keepSelection');
+    const editor = this.editor;
+    if (!editor) this.stop('keepSelection');
     this.open = false;
+    this.editor = false;
     this.bar?.setVisible(false);
     page?.focus();
+    // After the window has the focus, so the editor can take it back inside it; it keeps the match selected.
+    if (editor) this.window.push('findEditor', {type: 'close', focus: true});
   }
 
   dispose(): void {
@@ -129,7 +166,7 @@ export class AppFind {
 
   private onBrowserKey(id: string, key: FindKey): boolean {
     if (key === 'open') {
-      void this.show(id, '');
+      void this.show(id, '', false);
 
       return true;
     }
@@ -147,6 +184,17 @@ export class AppFind {
    * one, the reverse of what the name suggests.
    */
   private find(newSearch: boolean, forward: boolean): void {
+    if (this.editor) {
+      this.window.push(
+        'findEditor',
+        newSearch
+          ? {type: 'search', query: this.query, matchCase: this.matchCase}
+          : {type: 'step', forward},
+      );
+
+      return;
+    }
+
     const page = this.contents();
 
     if (!page) {
@@ -197,6 +245,13 @@ export class AppFind {
 
   private stop(action: 'clearSelection' | 'keepSelection'): void {
     this.latest = null;
+
+    if (this.editor) {
+      this.window.push('findEditor', {type: 'close', focus: false});
+
+      return;
+    }
+
     const page = this.contents();
 
     try {

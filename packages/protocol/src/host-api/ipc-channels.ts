@@ -116,6 +116,7 @@ export const invokeChannels = {
   findStep: 'find:step',
   findClose: 'find:close',
   findRefresh: 'find:refresh',
+  findEditorResult: 'find:editor-result',
   devData: 'devdata:get',
   devDataUse: 'devdata:use',
   devDataDelete: 'devdata:delete',
@@ -143,5 +144,6 @@ export const pushChannels = {
   browserChanged: 'browser:changed',
   findShow: 'find:show',
   findResult: 'find:result',
+  findEditor: 'find:editor',
   updateChanged: 'update:changed',
 } as const;

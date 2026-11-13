@@ -2,6 +2,13 @@ import {useEffect} from 'react';
 
 import {local} from '@/lib/host';
 
+import {
+  editorSelection,
+  focusedEditor,
+  onEditorFindResult,
+  runEditorFind,
+  targetEditor,
+} from './editor-find';
 import {findShortcut} from './find-shortcut';
 
 /** The selected text, when it's a short single line worth searching for, as Chrome seeds its bar. */
@@ -12,7 +19,8 @@ function selectedText(): string {
 }
 
 /**
- * Cmd+F (Ctrl+F elsewhere) opens the find bar over the window; Cmd+G and Cmd+Shift+G step through its matches.
+ * Cmd+F (Ctrl+F elsewhere) opens the find bar over the window; Cmd+G and Cmd+Shift+G step through its matches. In a
+ * code editor it searches the editor's whole file, in place of Monaco's own find.
  * `view` names what the window shows; when it changes, an open search runs again over the new content.
  * Only on the user's own machine: the find bar is a view main lays over the window.
  */
@@ -25,16 +33,28 @@ export function useFindShortcut(view: string): void {
     const onKey = (e: KeyboardEvent) => {
       const action = findShortcut(e, mac);
       if (!action) return;
+      // Before Monaco sees it, so its own find widget never opens.
       e.preventDefault();
       e.stopPropagation();
-      if (action === 'open') void api.findOpen(null, selectedText());
-      else void api.findStep(action === 'next');
+      if (action !== 'open') return void api.findStep(action === 'next');
+      const editor = focusedEditor();
+
+      if (editor) {
+        targetEditor(editor);
+        void api.findOpen(null, editorSelection(editor), true);
+      } else void api.findOpen(null, selectedText(), false);
     };
 
     // Capture phase, like Cmd+K, so a focused control doesn't swallow it first.
     window.addEventListener('keydown', onKey, true);
+    onEditorFindResult(r => void api.findEditorResult(r.active, r.matches));
+    const offEditor = api.onFindEditor(command => void runEditorFind(command));
 
-    return () => window.removeEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      onEditorFindResult(() => {});
+      offEditor();
+    };
   }, []);
 
   useEffect(() => {
