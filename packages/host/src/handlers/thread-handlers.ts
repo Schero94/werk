@@ -244,11 +244,16 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       if (!threadId)
         throw new Error('There is no thread to queue the message in.');
       const saved = saveAttachments(threadId, attachments);
-      ctx.queue.add(threadId, {
+      const id = ctx.queue.add(threadId, {
         text,
         attachments: saved,
         ...(intent ? {intent} : {}),
       });
+
+      // What a message sent mid-turn does is the user's choice; plain queueing is the add above.
+      const mode = settings.messageWhileRunning;
+      if (id && mode === 'steer') ctx.queue.steer(threadId, id);
+      else if (id && mode === 'interrupt') ctx.queue.sendNow(threadId, id);
     },
 
     queuedMessage(threadId, id, action) {

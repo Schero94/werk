@@ -1,12 +1,14 @@
 import {
   type ApprovalPolicy,
   describeRule,
+  type MessageWhileRunning,
   NETWORK_ACCESS,
   type NetworkAccess,
   type PermissionRule,
 } from '@n8n-loop/protocol';
 import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
 import type {AppSettings, Project} from '@n8n-loop/protocol/host-api/types';
+import {CornerDownRightIcon, ListEndIcon, OctagonXIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {XIcon} from '@/components/icons';
@@ -25,6 +27,33 @@ import {Switch} from '@/components/ui/switch';
 import {host} from '@/lib/host';
 
 import {NETWORK_OPTIONS, POLICIES} from './policies';
+
+const MESSAGE_MODES: {
+  value: MessageWhileRunning;
+  label: string;
+  detail: string;
+  icon: typeof ListEndIcon;
+}[] = [
+  {
+    value: 'steer',
+    icon: CornerDownRightIcon,
+    label: 'Steer',
+    detail:
+      'The message joins the running turn, and the agent sees it at its next step.',
+  },
+  {
+    value: 'queue',
+    icon: ListEndIcon,
+    label: 'Queue',
+    detail: 'The message waits and is sent when the running turn finishes.',
+  },
+  {
+    value: 'interrupt',
+    icon: OctagonXIcon,
+    label: 'Interrupt',
+    detail: 'The running turn is stopped and the message is sent right away.',
+  },
+];
 
 const removeRule = (rule: PermissionRule) =>
   host.settings({type: 'settings.removeRule', rule});
@@ -119,6 +148,33 @@ export function AgentTab({
                 value: n.value,
                 label: n.label,
                 icon: <n.icon size={12} />,
+              }))}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Message while the agent is working"
+            description={
+              MESSAGE_MODES.find(m => m.value === settings.messageWhileRunning)
+                ?.detail
+            }
+          >
+            <SettingsSelect
+              title="Message while the agent is working"
+              label={
+                MESSAGE_MODES.find(
+                  m => m.value === settings.messageWhileRunning,
+                )?.label ?? settings.messageWhileRunning
+              }
+              value={settings.messageWhileRunning}
+              aria-label="Message while the agent is working"
+              onValueChange={value =>
+                void onSave({messageWhileRunning: value as MessageWhileRunning})
+              }
+              options={MESSAGE_MODES.map(m => ({
+                value: m.value,
+                label: m.label,
+                description: m.detail,
+                icon: <m.icon size={12} />,
               }))}
             />
           </SettingsRow>

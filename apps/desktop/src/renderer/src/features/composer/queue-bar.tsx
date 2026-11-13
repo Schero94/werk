@@ -39,7 +39,7 @@ export function QueueBar({
             i > 0 && 'border-t border-hairline',
           )}
         >
-          {m.steering ? (
+          {m.steering || m.interrupting ? (
             <LoaderIcon
               size={12}
               className="shrink-0 animate-spin text-muted-ink"
@@ -59,8 +59,10 @@ export function QueueBar({
               {m.attachments.length}
             </span>
           )}
-          {m.steering ? (
-            <span className="shrink-0 px-2 text-muted-ink">Steering…</span>
+          {m.steering || m.interrupting ? (
+            <span className="shrink-0 px-2 text-muted-ink">
+              {m.interrupting ? 'Sending…' : 'Steering…'}
+            </span>
           ) : (
             <>
               {running && (

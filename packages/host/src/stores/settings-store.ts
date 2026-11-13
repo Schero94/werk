@@ -20,6 +20,7 @@ import type {AuthStore, SecretStore} from '@n8n-loop/mcp';
 import {
   type AdapterId,
   type ApprovalPolicy,
+  type MessageWhileRunning,
   type NetworkAccess,
   PermissionRule,
   sameRule,
@@ -75,6 +76,8 @@ interface StoredSettings {
   observerModelId?: string | null;
   /** Push thread snapshots to origin; off when absent. */
   pushSnapshots?: boolean;
+  /** What a message sent while the agent runs does; `steer` when absent. */
+  messageWhileRunning?: MessageWhileRunning;
   /** Memory changes wait for the user's approval; saved at once when absent. */
   memoryAskFirst?: boolean;
   /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
@@ -238,6 +241,10 @@ export class SettingsStore {
     return this.model(this.data.subagentModelId);
   }
 
+  get messageWhileRunning(): MessageWhileRunning {
+    return this.data.messageWhileRunning ?? 'steer';
+  }
+
   get pushSnapshots(): boolean {
     return this.data.pushSnapshots ?? false;
   }
@@ -352,6 +359,8 @@ export class SettingsStore {
     this.refresh();
     if (u.policy !== undefined) this.data.policy = u.policy;
     if (u.network !== undefined) this.data.network = u.network;
+    if (u.messageWhileRunning !== undefined)
+      this.data.messageWhileRunning = u.messageWhileRunning;
     if (u.pushSnapshots !== undefined)
       this.data.pushSnapshots = u.pushSnapshots;
     if (u.memoryAskFirst !== undefined)
@@ -715,6 +724,7 @@ export class SettingsStore {
       subagentModelId: this.subagentModel?.id ?? null,
       observerModelId: this.observerModel?.id ?? null,
       pushSnapshots: this.pushSnapshots,
+      messageWhileRunning: this.messageWhileRunning,
       memoryAskFirst: this.memoryAskFirst,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
       daytona: {

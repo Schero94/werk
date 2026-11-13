@@ -113,6 +113,10 @@ export const CredentialSummary = z.object({
 });
 export type CredentialSummary = z.infer<typeof CredentialSummary>;
 
+/** What a message sent while the agent is working does: join the running turn, wait for it, or stop it. */
+export const MessageWhileRunning = z.enum(['steer', 'queue', 'interrupt']);
+export type MessageWhileRunning = z.infer<typeof MessageWhileRunning>;
+
 /** Rokura's settings as every client shows them. Keys never leave the host. */
 export const SettingsView = z.object({
   policy: ApprovalPolicy,
@@ -131,6 +135,8 @@ export const SettingsView = z.object({
   observerModelId: z.string().nullable(),
   /** Push worktree threads' snapshots (`refs/rokura/<thread>`) to the repository's origin after each turn. */
   pushSnapshots: z.boolean(),
+  /** What a message sent while the agent is working does. */
+  messageWhileRunning: MessageWhileRunning,
   /** Memory changes wait in Memory for the user's approval; off saves them at once. */
   memoryAskFirst: z.boolean(),
   /** How much of each thread's per-turn changes is kept to rebuild it elsewhere, in MB; 0 keeps none. */
