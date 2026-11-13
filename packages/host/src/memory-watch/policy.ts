@@ -206,6 +206,11 @@ export function plan({
       },
     }) === 'allow';
 
+  // Past its day's budget the agent still writes, but every write waits for the user.
+  const agentOverBudget =
+    candidate.source === 'agent' &&
+    ctx.ledger.agentDayCount() >= WATCH_LIMITS.agentPerDay;
+
   const byAgent = candidate.source === 'agent' && agentSavesFreely === true;
   // Moving a fact to another memory than the source chose is a judgement the user should see. Text from outside
   // never reaches the user's own memory without them.
@@ -228,6 +233,7 @@ export function plan({
   const autoSave =
     label !== undefined &&
     !guessedPreference &&
+    !agentOverBudget &&
     (projectSaves ||
       userSaid ||
       (byAgent && !moved && !(outside && scope.kind === 'user')));
@@ -242,17 +248,19 @@ export function plan({
             ? `Saved to ${scope.name}'s shared memory; it can be undone.`
             : "Saved to the project's memory; it can be undone."
         : 'The user lets the agent save memory without asking.'
-    : !label
-      ? 'Not labelled by the classifier; needs the user.'
-      : guessedPreference
-        ? 'A preference inferred from one thread; needs the user.'
-        : moved
-          ? `Belongs in ${about === 'user' ? "the user's own" : about === 'system' ? `${system}'s shared` : "the project's"} memory; needs the user.`
-          : scope.kind === 'user'
-            ? "The user's own memory always needs the user."
-            : near
-              ? 'Updates a similar entry; needs the user.'
-              : 'Needs the user.';
+    : agentOverBudget
+      ? `Past today's ${WATCH_LIMITS.agentPerDay} agent saves; needs the user.`
+      : !label
+        ? 'Not labelled by the classifier; needs the user.'
+        : guessedPreference
+          ? 'A preference inferred from one thread; needs the user.'
+          : moved
+            ? `Belongs in ${about === 'user' ? "the user's own" : about === 'system' ? `${system}'s shared` : "the project's"} memory; needs the user.`
+            : scope.kind === 'user'
+              ? "The user's own memory always needs the user."
+              : near
+                ? 'Updates a similar entry; needs the user.'
+                : 'Needs the user.';
 
   return {kind: 'propose', scope, change, autoSave, why};
 }

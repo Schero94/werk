@@ -42,10 +42,12 @@ const State = z.object({
     z.string(),
     z.object({source: z.enum(SOURCES), text: z.string()}),
   ),
-  /** Candidates let through on `day`, and per thread. */
+  /** Background candidates let through on `day`, and per thread. */
   day: z.string(),
   dayCount: z.number().int().min(0),
   threads: z.record(z.string(), z.number().int().min(0)),
+  /** The agent's own writes on `day`; counted apart, so background suggestions never use the agent's share. */
+  agentDayCount: z.number().int().min(0).default(0),
   usage: z.object({
     inputTokens: z.number().min(0),
     outputTokens: z.number().min(0),
@@ -63,6 +65,7 @@ const empty = (day: string): State => ({
   day,
   dayCount: 0,
   threads: {},
+  agentDayCount: 0,
   usage: {inputTokens: 0, outputTokens: 0, calls: 0},
 });
 
@@ -139,6 +142,7 @@ export class Ledger implements LedgerView {
     if (this.state.day === day) return;
     this.state.day = day;
     this.state.dayCount = 0;
+    this.state.agentDayCount = 0;
   }
 
   // LedgerView
@@ -151,6 +155,12 @@ export class Ledger implements LedgerView {
     this.roll();
 
     return this.state.dayCount;
+  }
+
+  agentDayCount(): number {
+    this.roll();
+
+    return this.state.agentDayCount;
   }
 
   feedback(source: WatchSource): {approved: number; rejected: number} {
@@ -169,7 +179,7 @@ export class Ledger implements LedgerView {
       this.auditLines = this.compactAudit();
   }
 
-  /** A candidate reached the store: it counts against its thread's and the day's budget. */
+  /** A candidate reached the store: the agent's count against its own day; the rest against the thread's and the day's. */
   admitted(
     threadId: string,
     proposalId: string | undefined,
@@ -177,8 +187,13 @@ export class Ledger implements LedgerView {
     text: string,
   ): void {
     this.roll();
-    this.state.threads[threadId] = this.threadCount(threadId) + 1;
-    this.state.dayCount++;
+
+    if (source === 'agent') this.state.agentDayCount++;
+    else {
+      this.state.threads[threadId] = this.threadCount(threadId) + 1;
+      this.state.dayCount++;
+    }
+
     if (proposalId) this.state.open[proposalId] = {source, text};
     this.save();
   }

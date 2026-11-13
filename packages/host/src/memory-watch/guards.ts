@@ -47,20 +47,25 @@ const budget: Guard = {
   name: 'budget',
   stage: 'admission',
   phase: 'pre',
+  // Background sources only: past its own day's budget, the agent's writes become cards instead (see the policy).
   check: ({candidate, ledger}) =>
-    ledger.threadCount(candidate.threadId) >= WATCH_LIMITS.perThread
-      ? drop('This thread used its budget.')
-      : ledger.dayCount() >= WATCH_LIMITS.perDay
-        ? drop("Today's budget is used.")
-        : PASS,
+    candidate.source === 'agent'
+      ? PASS
+      : ledger.threadCount(candidate.threadId) >= WATCH_LIMITS.perThread
+        ? drop('This thread used its budget.')
+        : ledger.dayCount() >= WATCH_LIMITS.perDay
+          ? drop("Today's budget is used.")
+          : PASS,
 };
 
 const inbox: Guard = {
   name: 'inbox',
   stage: 'admission',
   phase: 'pre',
-  // Counts only the watch's own suggestions; dreaming's and the user's don't use its share.
-  check: ({pending}) =>
+  // Counts only the watch's own suggestions; dreaming's and the user's don't use its share. The agent's writes are
+  // deliberate and the agent hears the outcome, so they never wait on the inbox.
+  check: ({candidate, pending}) =>
+    candidate.source !== 'agent' &&
     pending.filter(p => p.origin === 'agent' && p.source.startsWith('thread:'))
       .length >= WATCH_LIMITS.inboxCap
       ? drop('The inbox is full; waiting for the user.')

@@ -33,6 +33,7 @@ const ctx = (
   ledger: {
     threadCount: () => 0,
     dayCount: () => 0,
+    agentDayCount: () => 0,
     feedback: () => ({approved: 0, rejected: 0}),
     rejected: () => false,
   },

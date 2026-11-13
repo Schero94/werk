@@ -20,6 +20,7 @@ const repo: MemoryScope = {kind: 'repo', remote: 'github.com/acme/api'};
 const ledger = (over: Partial<LedgerView> = {}): LedgerView => ({
   threadCount: () => 0,
   dayCount: () => 0,
+  agentDayCount: () => 0,
   feedback: () => ({approved: 0, rejected: 0}),
   rejected: () => false,
   ...over,
@@ -94,6 +95,31 @@ test('guard budget', () => {
       ctx('a b c', {ledger: ledger({dayCount: () => WATCH_LIMITS.perDay})}),
     ),
     false,
+  );
+});
+
+test('guard budget and inbox: the agent has no per-thread cap and never waits on the inbox', () => {
+  const agent = {...ctx('x').candidate, source: 'agent' as const};
+  const spent = ledger({
+    threadCount: () => WATCH_LIMITS.perThread,
+    dayCount: () => WATCH_LIMITS.perDay,
+    agentDayCount: () => WATCH_LIMITS.agentPerDay,
+  });
+
+  assert.equal(
+    passes('budget', ctx('a b c', {candidate: agent, ledger: spent})),
+    true,
+  );
+
+  const full = Array.from({length: WATCH_LIMITS.inboxCap}, () => ({
+    origin: 'agent',
+    source: 'thread:t0',
+  })) as unknown as GuardContext['pending'];
+
+  assert.equal(passes('inbox', ctx('a b c', {pending: full})), false);
+  assert.equal(
+    passes('inbox', ctx('a b c', {candidate: agent, pending: full})),
+    true,
   );
 });
 
@@ -321,6 +347,22 @@ test('policy: the agent saves freely only when labelled and in the scope it chos
 
   const saved = run({kind: 'preference', about: 'user', why: ''}, 'user');
   assert.equal(saved.kind === 'propose' && saved.autoSave, true);
+
+  // Past the day's agent budget the same write becomes a card, never a drop.
+  const over = plan({
+    ctx: ctx('Prefers short replies always', {
+      candidate: {...agent, scope: 'user'},
+      label: {kind: 'preference', about: 'user', why: ''},
+      ledger: ledger({agentDayCount: () => WATCH_LIMITS.agentPerDay}),
+    }),
+    scopes: {project: repo, alsoRead: []},
+    rules: [],
+    agentSavesFreely: true,
+  });
+
+  assert.ok(
+    over.kind === 'propose' && !over.autoSave && /agent saves/.test(over.why),
+  );
 
   const moved = run({kind: 'preference', about: 'user', why: ''}, 'project');
   assert.equal(moved.kind === 'propose' && moved.autoSave, false);

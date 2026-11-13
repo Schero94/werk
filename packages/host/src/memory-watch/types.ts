@@ -108,6 +108,7 @@ export interface Guard {
 export interface LedgerView {
   threadCount(threadId: string): number;
   dayCount(): number;
+  agentDayCount(): number;
   feedback(source: WatchSource): {approved: number; rejected: number};
   rejected(text: string): boolean;
 }

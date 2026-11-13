@@ -1,9 +1,14 @@
 /** The watch's limits in one place, so tests and a later settings page see the same numbers. */
 export const WATCH_LIMITS = {
-  /** Candidates that may reach the store per thread, and per day overall. */
+  /** Background suggestions that may reach the store per thread, and per day overall. */
   perThread: 3,
   perDay: 20,
-  /** Past this many pending proposals, background sources wait for the user to catch up. */
+  /**
+   * The agent's own writes per day, across threads. They have no per-thread cap: each is a deliberate call the user
+   * can see and undo. Past this, they still reach the user, as cards, so a runaway loop can't fill memory unseen.
+   */
+  agentPerDay: 100,
+  /** Past this many pending proposals, background sources wait for the user to catch up. The agent's don't. */
   inboxCap: 15,
   maxChars: 140,
   /** All of a candidate's details together, as `key: value` lines. */
