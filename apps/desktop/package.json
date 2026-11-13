@@ -1,6 +1,6 @@
 {
   "name": "@n8n-loop/desktop",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "description": "n8n Loop, a coding agent for your repositories",
   "author": "Riqwan",
