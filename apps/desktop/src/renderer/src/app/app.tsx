@@ -987,6 +987,7 @@ export function App() {
       disabled={!ready}
       running={transcript.running}
       awaiting={awaitingUser(transcript.items)}
+      whileRunning={settings?.messageWhileRunning}
       sending={sending}
       restored={restored}
       onRestored={clearRestored}

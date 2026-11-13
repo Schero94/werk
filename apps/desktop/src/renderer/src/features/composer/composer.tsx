@@ -1,4 +1,4 @@
-import type {SkillInfo} from '@n8n-loop/protocol';
+import type {MessageWhileRunning, SkillInfo} from '@n8n-loop/protocol';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {AttachmentChip} from '@/components/attachment-chip';
@@ -72,6 +72,28 @@ function PendingChip({
   );
 }
 
+/** What sending does while the agent works, per the user's setting: the box's hint and the send button's title. */
+const WHILE_RUNNING: Record<
+  MessageWhileRunning,
+  {placeholder: string; later: string; title: string}
+> = {
+  steer: {
+    placeholder: 'Steer the agent while it works…',
+    later: 'or steer the agent',
+    title: 'Steer (Enter)',
+  },
+  queue: {
+    placeholder: 'Queue a message for when the agent is done…',
+    later: 'or queue a message for later',
+    title: 'Queue (Enter)',
+  },
+  interrupt: {
+    placeholder: 'Interrupt the agent with a new message…',
+    later: 'or interrupt with a new message',
+    title: 'Interrupt (Enter)',
+  },
+};
+
 /** Unsent text per thread (with its link chips), so switching threads and back keeps what was typed. */
 const textDrafts = new Map<string, Segment[]>();
 
@@ -93,8 +115,11 @@ export function Composer({
   docked = true,
   focusOnMount = !docked,
   awaiting = null,
+  whileRunning = 'steer',
   skills,
 }: {
+  /** What a message sent while the agent works does, so the hints say so. */
+  whileRunning?: MessageWhileRunning;
   /** Skills offered when the user types `/`. */
   skills?: SkillInfo[];
   /** Which thread's draft the box shows; each keeps its own unsent text. */
@@ -156,6 +181,7 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null);
   const canSend = Boolean(text.trim() || attachments.items.length);
   const queueing = running && onQueue !== undefined;
+  const mode = WHILE_RUNNING[whileRunning];
 
   const submit = () => {
     if (!canSend || disabled || (running && !onQueue)) return;
@@ -213,9 +239,9 @@ export function Composer({
             disabled
               ? 'Starting the agent…'
               : queueing && awaiting
-                ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, or queue a message for later…`
+                ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
                 : queueing
-                  ? 'Queue a message for when the agent is done…'
+                  ? mode.placeholder
                   : 'Describe a task…'
           }
           onChange={onInputChange}
@@ -263,7 +289,7 @@ export function Composer({
                 )}
                 onClick={submit}
                 disabled={disabled || !canSend}
-                title={running ? 'Queue (Enter)' : 'Send (Enter)'}
+                title={running ? mode.title : 'Send (Enter)'}
               >
                 <ArrowUpIcon />
               </Button>
