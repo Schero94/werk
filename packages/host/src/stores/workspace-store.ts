@@ -73,6 +73,8 @@ export interface ThreadMeta {
   archivedAt?: number;
   /** A turn finished while the user wasn't looking at the thread, and they haven't opened it since. */
   unread?: boolean;
+  /** Its turn was cut off because the app quit or crashed while it ran, and the user hasn't opened it since. */
+  interrupted?: boolean;
   /** The thread this one was forked from, if it was. */
   forkedFrom?: string;
   /** How many of its first turns were copied from the thread it was forked from; their usage counts there. */
@@ -151,6 +153,40 @@ export class WorkspaceStore {
 
     this.checkActive();
     mkdirSync(this.threadsDir, {recursive: true});
+    this.markInterrupted();
+  }
+
+  /**
+   * Flags the threads whose turn was running when the app last stopped, so the sidebar can say so before they're opened.
+   * Their journal is still there: a turn that finishes folds it into the thread's file and removes it.
+   */
+  private markInterrupted(): void {
+    let changed = false;
+
+    for (const t of this.data.threads) {
+      if (t.interrupted || !existsSync(this.journalFile(t.id))) continue;
+      const journal = readLines<JournalEntry>(this.journalFile(t.id));
+      if (!journal.length || this.writtenElsewhere(t.id, journal)) continue;
+      t.interrupted = true;
+      changed = true;
+    }
+
+    if (changed) this.save();
+  }
+
+  /** Whether another running copy of the app is writing this turn's journal right now. */
+  private writtenElsewhere(id: string, journal: JournalEntry[]): boolean {
+    const writer = journal.at(-1)?.pid;
+    // A recent write is required too, as a process id may have been reused by now.
+    const recent =
+      Date.now() - fileVersion(this.journalFile(id)) < LIVE_JOURNAL_MS;
+
+    return (
+      writer !== undefined &&
+      writer !== process.pid &&
+      recent &&
+      isAlive(writer)
+    );
   }
 
   /**
@@ -520,6 +556,7 @@ export class WorkspaceStore {
         | 'contextLimit'
         | 'archivedAt'
         | 'unread'
+        | 'interrupted'
         | 'cloudBoxId'
       >
     >,
@@ -625,19 +662,8 @@ export class WorkspaceStore {
   loadThread(id: string): ThreadData {
     const saved = this.readThreadFile(id);
     const journal = readLines<JournalEntry>(this.journalFile(id));
-    const writer = journal.at(-1)?.pid;
-    // Another running copy of the app is writing this turn right now; show what's saved without closing it. A recent
-    // write is required too, as a process id may have been reused by now.
-    const recent =
-      Date.now() - fileVersion(this.journalFile(id)) < LIVE_JOURNAL_MS;
-
-    if (
-      writer !== undefined &&
-      writer !== process.pid &&
-      recent &&
-      isAlive(writer)
-    )
-      return saved;
+    // Another running copy of the app is writing this turn right now; show what's saved without closing it.
+    if (this.writtenElsewhere(id, journal)) return saved;
     const {recovered, ...data} = recoverThread(saved, journal);
     if (recovered) this.saveThread(id, data);
     if (journal.length) this.clearJournal(id);

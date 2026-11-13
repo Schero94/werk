@@ -435,6 +435,7 @@ export class AppContext {
           status: this.threads.status(t.id),
           archivedAt: t.archivedAt ?? null,
           unread: t.unread ?? false,
+          interrupted: t.interrupted ?? false,
         }))
         .sort((a, b) => b.updatedAt - a.updatedAt),
       activeProjectId: store.activeProjectId,
@@ -553,8 +554,10 @@ export class AppContext {
     placement: 'local' | 'cloud' = this.env.cloudOnly ? 'cloud' : 'local',
   ): void {
     this.store.setActive(projectId, threadId, worktreeId, placement);
-    if (threadId && this.store.thread(threadId)?.unread)
-      this.store.updateThread(threadId, {unread: false});
+    const meta = threadId ? this.store.thread(threadId) : undefined;
+    // Opening the thread shows what happened, so it's no longer news; an interrupted turn says so in the transcript.
+    if (threadId && (meta?.unread || meta?.interrupted))
+      this.store.updateThread(threadId, {unread: false, interrupted: false});
     this.broadcastWorkspace();
     this.broadcastSession();
   }
@@ -570,8 +573,9 @@ export class AppContext {
   /** The window came to the front: the open thread's finished turn is now seen. */
   windowFocused(): void {
     const threadId = this.store.activeThreadId;
-    if (!threadId || !this.store.thread(threadId)?.unread) return;
-    this.store.updateThread(threadId, {unread: false});
+    const meta = threadId ? this.store.thread(threadId) : undefined;
+    if (!threadId || !(meta?.unread || meta?.interrupted)) return;
+    this.store.updateThread(threadId, {unread: false, interrupted: false});
     this.broadcastWorkspace();
   }
 }

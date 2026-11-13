@@ -1,5 +1,5 @@
 import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {ArchiveIcon} from 'lucide-react';
+import {ArchiveIcon, CircleAlertIcon} from 'lucide-react';
 import {memo, useRef, useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
@@ -128,6 +128,15 @@ export function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
         className="size-1.5 shrink-0 rounded-full bg-attention shadow-[0_0_0_2px_var(--color-attention-ring)]"
         title="Needs approval"
       />
+    );
+  if (thread.interrupted)
+    return (
+      <span
+        className="flex shrink-0 text-danger"
+        title="Interrupted when n8n Loop closed. Open it to continue"
+      >
+        <CircleAlertIcon size={12} />
+      </span>
     );
   if (thread.unread)
     return (

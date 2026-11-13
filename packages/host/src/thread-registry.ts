@@ -389,7 +389,10 @@ export class ThreadRegistry {
           : 'running';
 
     if (event.type === 'turn.started')
-      this.deps.store.updateThread(threadId, {updatedAt: Date.now()});
+      this.deps.store.updateThread(threadId, {
+        updatedAt: Date.now(),
+        interrupted: false,
+      });
     // Waiting for an answer can take a while; record now that the call hasn't run, in case the app stops meanwhile.
     if (event.type === 'approval.request') this.journal(threadId);
 

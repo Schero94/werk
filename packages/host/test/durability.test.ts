@@ -142,7 +142,14 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
   await hanging;
 
   // The app "crashes" here: nothing was saved at the end of the turn. A fresh start reads what's on disk.
-  const after = new WorkspaceStore(null, dir).loadThread(thread.id);
+  const restarted = new WorkspaceStore(null, dir);
+  assert.equal(
+    restarted.thread(thread.id)?.interrupted,
+    true,
+    'the sidebar can flag the thread before it is opened',
+  );
+
+  const after = restarted.loadThread(thread.id);
 
   const roles = after.history.map(m => m.role);
   assert.deepEqual(roles, ['user', 'assistant', 'tool']);

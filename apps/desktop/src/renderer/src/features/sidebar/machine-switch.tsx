@@ -17,6 +17,11 @@ export function sideNeed(threads: ThreadSummary[]) {
       dot: 'bg-muted-ink shadow-[0_0_0_1.5px_var(--color-canvas)]',
       text: 'a thread is running',
     };
+  if (threads.some(t => t.interrupted))
+    return {
+      dot: 'bg-danger shadow-[0_0_0_1.5px_var(--color-canvas)]',
+      text: 'a thread was interrupted',
+    };
   if (threads.some(t => t.unread))
     return {
       dot: 'bg-unread shadow-[0_0_0_1.5px_var(--color-canvas)]',

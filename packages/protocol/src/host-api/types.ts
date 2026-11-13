@@ -210,6 +210,8 @@ export interface ThreadSummary {
   archivedAt: number | null;
   /** A turn finished while the user wasn't looking at the thread, and they haven't opened it since. */
   unread: boolean;
+  /** Its turn was cut off because the app quit or crashed while it ran, and the user hasn't opened it since. */
+  interrupted: boolean;
 }
 
 export interface Workspace {
