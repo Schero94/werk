@@ -28,6 +28,7 @@ import {Markdown} from '@/components/markdown';
 import {Mascot} from '@/components/mascot';
 import {Alert, AlertDescription, AlertTitle} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
+import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactCard} from '@/features/artifacts';
 import {totalCost} from '@/lib/cost';
@@ -182,6 +183,168 @@ function MemoryDivider({item}: {item: MemoryItem}) {
       </TooltipTrigger>
       <TooltipContent>{hint}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/**
+ * What a turn's memory events add up to, for its footer: the times the agent continued from memory, the memory's size
+ * after the last save, and whether a save is under way. Null when there's nothing worth a chip: saves alone only change
+ * what the agent would resume from, which the context page already shows.
+ */
+function memorySummary(memory: MemoryItem[]): {
+  resumes: MemoryItem[];
+  /** The memory's size after the save before each resume, by the resume's index. */
+  memoryAt: (number | undefined)[];
+  memoryNow?: number;
+  memoryFirst?: number;
+  saves: number;
+  observing: boolean;
+} | null {
+  const resumes: MemoryItem[] = [];
+  const memoryAt: (number | undefined)[] = [];
+  let memoryNow: number | undefined;
+  let memoryFirst: number | undefined;
+  let saves = 0;
+
+  for (const m of memory) {
+    if (m.phase === 'observed') {
+      saves++;
+      memoryFirst ??= m.tokensBefore ?? m.tokensAfter;
+      if (m.tokensAfter !== undefined) memoryNow = m.tokensAfter;
+    } else if (m.phase === 'resumed') {
+      resumes.push(m);
+      memoryAt.push(memoryNow);
+    }
+  }
+
+  const observing = memory.at(-1)?.phase === 'observing';
+  if (resumes.length === 0 && !observing) return null;
+
+  return {resumes, memoryAt, memoryNow, memoryFirst, saves, observing};
+}
+
+/**
+ * One chip for all of a turn's memory events: how many times the context was refreshed from memory, with a log of each
+ * on click. Hidden until the turn is hovered, like the time; kept while a save is under way.
+ */
+function MemoryChip({
+  summary,
+}: {
+  summary: NonNullable<ReturnType<typeof memorySummary>>;
+}) {
+  const {resumes, memoryAt, memoryNow, memoryFirst, saves, observing} = summary;
+
+  if (resumes.length === 0)
+    return (
+      <div className="flex items-center gap-1.5 py-1 type-caption text-muted-soft">
+        <BrainIcon size={12} className="shrink-0 opacity-70" />
+        <span className="animate-pulse">Saving memory…</span>
+      </div>
+    );
+
+  const allFull = resumes.every(r => r.limit);
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            className={cn(
+              'flex cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-1.5 py-1 type-caption text-muted-soft transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-muted-ink data-popup-open:opacity-100',
+              !observing && 'opacity-0 group-hover/turn:opacity-100',
+            )}
+          />
+        }
+      >
+        <HistoryIcon size={12} className="shrink-0 opacity-70" />
+        <span>
+          {resumes.length === 1
+            ? 'Resumed from memory'
+            : `Context refreshed ${resumes.length}×`}
+        </span>
+        {observing ? (
+          <>
+            <span aria-hidden className="opacity-50">
+              ·
+            </span>
+            <span className="animate-pulse">saving…</span>
+          </>
+        ) : (
+          memoryNow !== undefined && (
+            <>
+              <span aria-hidden className="opacity-50">
+                ·
+              </span>
+              <span className="tabular-nums opacity-70">
+                memory {kilo(memoryNow)}
+              </span>
+            </>
+          )
+        )}
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80">
+        <div className="flex flex-col gap-2">
+          <div className="type-small font-medium text-ink">
+            {resumes.length === 1
+              ? 'Resumed from memory once this turn'
+              : `Context refreshed ${resumes.length} times this turn`}
+          </div>
+          <p className="type-caption text-muted-ink">
+            {allFull
+              ? 'Each time the context window filled up, the agent continued from its memory instead.'
+              : 'The agent continued from its memory when the context window filled up or the cache expired.'}{' '}
+            The full history is kept.
+          </p>
+          <table className="w-full type-caption tabular-nums">
+            <thead>
+              <tr className="text-muted-soft">
+                <th className="py-1 text-left font-normal">#</th>
+                {!allFull && (
+                  <th className="py-1 text-left font-normal">Why</th>
+                )}
+                <th className="py-1 text-right font-normal">Context</th>
+                <th className="py-1 text-right font-normal">Memory</th>
+              </tr>
+            </thead>
+            <tbody className="text-muted-ink">
+              {resumes.map((r, i) => (
+                <tr key={r.id} className="border-t border-hairline-soft">
+                  <td className="py-1">{i + 1}</td>
+                  {!allFull && (
+                    <td className="py-1">
+                      {r.limit ? 'context full' : 'cache expired'}
+                    </td>
+                  )}
+                  <td className="py-1 text-right">
+                    {r.tokensAfter === undefined ? (
+                      '–'
+                    ) : (
+                      <>
+                        {r.tokensBefore !== undefined &&
+                          `${kilo(r.tokensBefore)} → `}
+                        <span className="text-ink">{kilo(r.tokensAfter)}</span>
+                      </>
+                    )}
+                  </td>
+                  <td className="py-1 text-right">
+                    {memoryAt[i] === undefined ? '–' : kilo(memoryAt[i])}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {saves > 0 &&
+            memoryFirst !== undefined &&
+            memoryNow !== undefined && (
+              <div className="type-caption text-muted-soft">
+                Memory grew {kilo(memoryFirst)} → {kilo(memoryNow)} over {saves}{' '}
+                {saves === 1 ? 'save' : 'saves'}.
+              </div>
+            )}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -343,10 +506,10 @@ export function TranscriptView({
                               ))}
                               {((seg.fork &&
                                 (onFork || seg.at !== undefined)) ||
-                                seg.memory.length > 0) && (
+                                memorySummary(seg.memory)) && (
                                 <TurnFooter
                                   at={seg.fork ? seg.at : undefined}
-                                  memory={seg.memory}
+                                  memory={memorySummary(seg.memory)}
                                   onFork={
                                     onFork && seg.fork
                                       ? () => onFork(seg.fork as number)
@@ -1070,7 +1233,7 @@ function TurnFooter({
 }: {
   at?: number;
   onFork?: () => void;
-  memory: MemoryItem[];
+  memory: ReturnType<typeof memorySummary>;
 }) {
   return (
     <div className="-mt-1 flex flex-wrap items-start gap-x-3 gap-y-1">
@@ -1092,9 +1255,7 @@ function TurnFooter({
           </time>
         )}
       </div>
-      {memory.map(m => (
-        <MemoryDivider key={m.id} item={m} />
-      ))}
+      {memory && <MemoryChip summary={memory} />}
     </div>
   );
 }
