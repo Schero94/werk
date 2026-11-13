@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import {
+  expandedFor,
+  groupKeys,
+  isOpen,
+  newExpanded,
+  setOpen,
+  toolKey,
+  workedOpen,
+} from '../src/renderer/src/features/transcript/expanded.ts';
+import {
+  type Grouped,
+  groupItems,
+} from '../src/renderer/src/features/transcript/group-items.ts';
+import type {Item} from '../src/renderer/src/features/transcript/transcript-reducer.ts';
+
+type Worked = Extract<Grouped, {kind: 'worked'}>;
+type Activity = Extract<Grouped, {kind: 'activity'}>;
+
+const tool = (id: string, command = `echo ${id}`): Item => ({
+  kind: 'tool',
+  id,
+  tool: 'run_command',
+  input: {command},
+  output: id,
+  status: 'ok',
+});
+
+const user: Item = {
+  kind: 'user',
+  id: 'u',
+  text: 'Fix it',
+  threadId: 't',
+  attachments: [],
+};
+
+const say = (id: string): Item => ({kind: 'assistant', id, text: id});
+const end: Item = {kind: 'turn-end', id: 'end', steps: [], durationMs: 1000};
+
+// While running: an activity group, a message, another activity group, and the final reply still streaming.
+const live = [user, tool('a'), tool('b'), say('mid'), tool('c'), say('reply')];
+
+const activities = (grouped: Grouped[]) =>
+  grouped.filter((g): g is Activity => g.kind === 'activity');
+
+const worked = (items: Item[]): Worked => {
+  const found = groupItems(items).find((g): g is Worked => g.kind === 'worked');
+  assert.ok(found, 'the turn folds');
+
+  return found;
+};
+
+test('the fold stays closed when nothing was opened', () => {
+  assert.equal(workedOpen(newExpanded(), worked([...live, end])), false);
+});
+
+test('a row opened while the turn ran opens the fold, and stays open in it', () => {
+  const store = newExpanded();
+  const [first] = activities(groupItems(live));
+  assert.ok(first);
+  setOpen(store, groupKeys(first.items), true);
+  setOpen(store, [toolKey('b')], true);
+
+  const folded = worked([...live, end]);
+  assert.equal(workedOpen(store, folded), true);
+  const [inside] = activities(folded.items);
+  assert.equal(isOpen(store, groupKeys(inside?.items ?? [])), true);
+  assert.equal(isOpen(store, [toolKey('b')]), true);
+});
+
+test('an activity group that grows after it was opened still counts as open', () => {
+  const store = newExpanded();
+  const [first] = activities(groupItems([user, tool('a')]));
+  setOpen(store, groupKeys(first?.items ?? []), true);
+
+  const [grown] = activities(groupItems([user, tool('a'), tool('b')]));
+  assert.equal(isOpen(store, groupKeys(grown?.items ?? [])), true);
+});
+
+test('closing what was opened lets the turn fold closed', () => {
+  const store = newExpanded();
+  setOpen(store, [toolKey('c')], true);
+  setOpen(store, [toolKey('c')], false);
+  assert.equal(workedOpen(store, worked([...live, end])), false);
+});
+
+test("the user's own choice for a fold wins over what's open inside", () => {
+  const store = newExpanded();
+  const folded = worked([...live, end]);
+  setOpen(store, [toolKey('a')], true);
+  store.worked.set(folded.id, false);
+  assert.equal(workedOpen(store, folded), false);
+  store.worked.set(folded.id, true);
+  setOpen(store, [toolKey('a')], false);
+  assert.equal(workedOpen(store, folded), true);
+});
+
+test('each thread keeps its own store, for the 16 most recently viewed', () => {
+  const first = expandedFor('thread-0');
+  setOpen(first, [toolKey('x')], true);
+  assert.equal(expandedFor('thread-0'), first);
+  assert.notEqual(expandedFor('thread-1'), first);
+
+  for (let i = 1; i <= 16; i++) expandedFor(`thread-${i}`);
+  assert.equal(isOpen(expandedFor('thread-0'), [toolKey('x')]), false);
+});

@@ -3,7 +3,7 @@ import type {
   ModelPricing,
 } from '@n8n-loop/protocol/host-api/types';
 import {BotIcon, ChevronRightIcon} from 'lucide-react';
-import {type ReactNode, useEffect, useMemo, useState} from 'react';
+import {type ReactNode, useContext, useEffect, useMemo, useState} from 'react';
 
 import {CostTag} from '@/components/cost-tag';
 import {CheckIcon, SpinnerIcon, XIcon} from '@/components/icons';
@@ -21,6 +21,12 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
+import {
+  ExpandedContext,
+  isOpen,
+  setOpen as keepOpen,
+  toolKey,
+} from './expanded';
 import {formatDuration, type ToolItem} from './group-items';
 import {type AgentInfo, emptyTranscript, reduce} from './transcript-reducer';
 import {TranscriptView} from './transcript-view';
@@ -185,7 +191,10 @@ function ModelChip({name}: {name: string}) {
 
 /** `model` is set when the card's subagents ran on different models, so each row names its own. */
 function AgentRow({agent: a, model}: {agent: AgentView; model?: string}) {
-  const [open, setOpen] = useState(false);
+  // Kept in the transcript's store too, so the row stays open when the finished turn's fold remounts it.
+  const expanded = useContext(ExpandedContext);
+  const key = toolKey(a.call.id);
+  const [open, setOpen] = useState(() => isOpen(expanded, [key]));
   const [showTranscript, setShowTranscript] = useState(false);
   const {agent, status} = a;
   const running = status === 'running';
@@ -213,7 +222,10 @@ function AgentRow({agent: a, model}: {agent: AgentView; model?: string}) {
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen(o => !o)}
+        onClick={() => {
+          keepOpen(expanded, [key], !open);
+          setOpen(!open);
+        }}
         className={cn(
           'group flex w-full cursor-pointer gap-2.5 px-3 py-2.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft/60',
           subtitle ? 'items-start' : 'items-center',

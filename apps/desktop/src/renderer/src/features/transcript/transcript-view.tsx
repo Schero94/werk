@@ -14,6 +14,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -42,6 +43,14 @@ import {
   CommitRequestCard,
   commitOutcomes,
 } from './commit-request';
+import {
+  type Expanded,
+  ExpandedContext,
+  expandedFor,
+  newExpanded,
+  setWorked,
+  workedOpen,
+} from './expanded';
 import {
   formatDuration,
   type GroupCache,
@@ -257,10 +266,18 @@ export function TranscriptView({
     [],
   );
 
-  useFollowEnd(end, items, `${threadId}:${lastUser}`, atEnd);
+  const follow = useFollowEnd(end, items, `${threadId}:${lastUser}`, atEnd);
+
+  // What the user opened, kept per thread so it survives the fold and coming back to the thread.
+  const expanded = useMemo(
+    () => (threadId ? expandedFor(threadId) : newExpanded()),
+    [threadId],
+  );
 
   const groupCache = useRef<GroupCache | null>(null);
   const grouped = useMemo(() => groupItemsCached(items, groupCache), [items]);
+  const lastWorked = grouped.findLast(g => g.kind === 'worked')?.id;
+  useKeepReading(end, follow, expanded, threadId, lastWorked);
   const lastItem = items.at(-1);
   const streamingId =
     running && lastItem?.kind === 'assistant' ? lastItem.id : undefined;
@@ -290,84 +307,132 @@ export function TranscriptView({
   }, [hidden]);
 
   return (
-    <ResumeContext.Provider value={running ? undefined : onResume}>
-      <ContinueStoppedContext.Provider
-        value={
-          running || !onContinue ? undefined : {lastId: stopId, onContinue}
-        }
-      >
-        <RetryContext.Provider value={running ? undefined : onRetry}>
-          <CondenseContext.Provider value={running ? undefined : onCondense}>
-            <KeyFixContext.Provider value={running ? undefined : keyFix}>
-              <CommitsContext.Provider value={commits}>
-                <LiveProposals.Provider value={liveProposals}>
-                  <JobIndexContext.Provider value={jobs}>
-                    <StreamingContext.Provider value={streamingId}>
-                      <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
-                        {hidden > 0 ? (
-                          <div ref={top} className="h-px" />
-                        ) : (
-                          header
-                        )}
-                        {segments.slice(hidden).map(seg => (
-                          <div
-                            key={seg.key}
-                            className="group/turn flex flex-col gap-3"
-                          >
-                            {seg.items.map(item => (
-                              <GroupedItem
-                                key={item.id}
-                                item={item}
-                                pricing={pricing}
-                                onShowCost={showCost}
-                                onAnswer={answer}
-                              />
-                            ))}
-                            {((seg.fork && (onFork || seg.at !== undefined)) ||
-                              seg.memory.length > 0) && (
-                              <TurnFooter
-                                at={seg.fork ? seg.at : undefined}
-                                memory={seg.memory}
-                                onFork={
-                                  onFork && seg.fork
-                                    ? () => onFork(seg.fork as number)
-                                    : undefined
-                                }
-                              />
-                            )}
-                          </div>
-                        ))}
-                        {running && (
-                          <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
-                            {awaiting ? (
-                              <>
-                                <Mascot size={24} animated={false} />
-                                <span>
-                                  {awaiting === 'answers'
-                                    ? 'Waiting for your answers'
-                                    : 'Waiting for your approval'}
-                                </span>
-                              </>
-                            ) : (
-                              <>
-                                <Mascot size={24} expression="thinking" />
-                                <WorkingLabel />
-                              </>
-                            )}
-                          </div>
-                        )}
-                        <div ref={end} />
-                      </div>
-                    </StreamingContext.Provider>
-                  </JobIndexContext.Provider>
-                </LiveProposals.Provider>
-              </CommitsContext.Provider>
-            </KeyFixContext.Provider>
-          </CondenseContext.Provider>
-        </RetryContext.Provider>
-      </ContinueStoppedContext.Provider>
-    </ResumeContext.Provider>
+    <ExpandedContext.Provider value={expanded}>
+      <ResumeContext.Provider value={running ? undefined : onResume}>
+        <ContinueStoppedContext.Provider
+          value={
+            running || !onContinue ? undefined : {lastId: stopId, onContinue}
+          }
+        >
+          <RetryContext.Provider value={running ? undefined : onRetry}>
+            <CondenseContext.Provider value={running ? undefined : onCondense}>
+              <KeyFixContext.Provider value={running ? undefined : keyFix}>
+                <CommitsContext.Provider value={commits}>
+                  <LiveProposals.Provider value={liveProposals}>
+                    <JobIndexContext.Provider value={jobs}>
+                      <StreamingContext.Provider value={streamingId}>
+                        <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
+                          {hidden > 0 ? (
+                            <div ref={top} className="h-px" />
+                          ) : (
+                            header
+                          )}
+                          {segments.slice(hidden).map(seg => (
+                            <div
+                              key={seg.key}
+                              className="group/turn flex flex-col gap-3"
+                            >
+                              {seg.items.map(item => (
+                                <GroupedItem
+                                  key={item.id}
+                                  item={item}
+                                  pricing={pricing}
+                                  onShowCost={showCost}
+                                  onAnswer={answer}
+                                />
+                              ))}
+                              {((seg.fork &&
+                                (onFork || seg.at !== undefined)) ||
+                                seg.memory.length > 0) && (
+                                <TurnFooter
+                                  at={seg.fork ? seg.at : undefined}
+                                  memory={seg.memory}
+                                  onFork={
+                                    onFork && seg.fork
+                                      ? () => onFork(seg.fork as number)
+                                      : undefined
+                                  }
+                                />
+                              )}
+                            </div>
+                          ))}
+                          {running && (
+                            <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
+                              {awaiting ? (
+                                <>
+                                  <Mascot size={24} animated={false} />
+                                  <span>
+                                    {awaiting === 'answers'
+                                      ? 'Waiting for your answers'
+                                      : 'Waiting for your approval'}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <Mascot size={24} expression="thinking" />
+                                  <WorkingLabel />
+                                </>
+                              )}
+                            </div>
+                          )}
+                          <div ref={end} />
+                        </div>
+                      </StreamingContext.Provider>
+                    </JobIndexContext.Provider>
+                  </LiveProposals.Provider>
+                </CommitsContext.Provider>
+              </KeyFixContext.Provider>
+            </CondenseContext.Provider>
+          </RetryContext.Provider>
+        </ContinueStoppedContext.Provider>
+      </ResumeContext.Provider>
+    </ExpandedContext.Provider>
   );
+}
+
+/**
+ * When a turn ends while the user is scrolled up reading it, opens its new "Worked for…" block, so what they were
+ * reading doesn't fold away, and keeps it at the same place on screen. Runs before paint, so the closed fold never shows.
+ */
+function useKeepReading(
+  end: React.RefObject<HTMLElement | null>,
+  follow: FollowEnd,
+  expanded: Expanded,
+  threadId: string | null,
+  lastWorked: string | undefined,
+): void {
+  const seen = useRef({threadId, lastWorked});
+  useLayoutEffect(() => {
+    const prev = seen.current;
+    seen.current = {threadId, lastWorked};
+    // Only a turn folding in this thread while it's shown; not opening a thread, or loading it.
+    if (
+      prev.threadId !== threadId ||
+      !lastWorked ||
+      lastWorked === prev.lastWorked ||
+      follow.following() ||
+      expanded.worked.has(lastWorked)
+    )
+      return;
+
+    const block = end.current?.parentElement?.querySelector<HTMLDetailsElement>(
+      `[data-worked="${CSS.escape(lastWorked)}"]`,
+    );
+
+    if (!block) return;
+
+    setWorked(expanded, lastWorked, true);
+    // Already open when something inside was.
+    block.open = true;
+    // The work now sits below the block's summary, where it started before. If the reader was inside it, move them
+    // down by as much, so the same lines stay in view.
+    const scroller = follow.scroller();
+    const first = block.querySelector(':scope > div')?.firstElementChild;
+    if (!scroller || !first) return;
+    const top = block.getBoundingClientRect().top;
+    if (top < scroller.getBoundingClientRect().top)
+      scroller.scrollTop += first.getBoundingClientRect().top - top;
+  }, [end, follow, expanded, threadId, lastWorked]);
 }
 
 /** One turn of the transcript, ending at its fork point, so hovering anywhere in it reveals the fork button. */
@@ -470,6 +535,12 @@ const GROUP_KINDS = new Set([
   'preview',
 ]);
 
+/** Whether the transcript is following its end, and the element it scrolls in, once found. */
+interface FollowEnd {
+  following: () => boolean;
+  scroller: () => Element | null;
+}
+
 /** How close to the bottom, in pixels, still counts as reading the latest. */
 const FOLLOW_SLACK = 32;
 
@@ -482,9 +553,15 @@ function useFollowEnd(
   items: unknown,
   restart: string,
   onAtEnd?: () => void,
-): void {
+): FollowEnd {
   const following = useRef(true);
   const scrollerRef = useRef<Element | null>(null);
+  // Read from effects only; one stable object, so effects that take it don't re-run.
+  const [follow] = useState<FollowEnd>(() => ({
+    following: () => following.current,
+    scroller: () => scrollerRef.current,
+  }));
+
   const atEnd = useRef(onAtEnd);
   atEnd.current = onAtEnd;
   useEffect(() => {
@@ -530,6 +607,8 @@ function useFollowEnd(
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
     else end.current?.scrollIntoView({block: 'end'});
   }, [items, end]);
+
+  return follow;
 }
 
 /**
@@ -799,8 +878,20 @@ function WorkedGroup({
   const cost =
     pricing && item.steps.length > 0 ? totalCost(item.steps, pricing) : null;
 
+  // Folds closed unless the user opened something inside while the turn ran, or chose to open or close it before.
+  const expanded = useContext(ExpandedContext);
+
   return (
-    <details className="group/worked border-b border-hairline pb-2">
+    <details
+      data-worked={item.id}
+      className="group/worked border-b border-hairline pb-2"
+      open={workedOpen(expanded, item)}
+      onToggle={e => {
+        // React also runs this for every <details> nested inside.
+        if (e.target === e.currentTarget)
+          setWorked(expanded, item.id, e.currentTarget.open);
+      }}
+    >
       <summary className="flex cursor-pointer list-none items-center gap-1.5 px-1.5 py-[3px] type-small text-muted-soft transition-[color] duration-(--duration-fast) ease-(--ease-out) hover:text-ink [&::-webkit-details-marker]:hidden">
         {item.durationMs === undefined
           ? 'Worked'

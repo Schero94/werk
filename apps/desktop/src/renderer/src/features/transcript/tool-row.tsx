@@ -17,6 +17,7 @@ import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {type EditStrings, multiEditStrings} from './edit-input';
+import {ExpandedContext, isOpen, setOpen, toolKey} from './expanded';
 import {APP_TOOL_LABELS, progressLabel} from './group-items';
 import {
   JOB_TOOLS,
@@ -105,7 +106,10 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
   const appLabel = APP_TOOL_LABELS[item.tool];
   // The result mounts on first open and stays: React renders closed <details> content anyway, and an edit's
   // diff is a Monaco editor, too heavy to build for every call in a long thread.
-  const [opened, setOpened] = useState(false);
+  // Open state lives in the transcript's store, so the row stays open when the finished turn's fold remounts it.
+  const expanded = useContext(ExpandedContext);
+  const keys = [toolKey(item.id)];
+  const [opened, setOpened] = useState(() => isOpen(expanded, keys));
   const path = toolCallSubject(item.input) ?? '';
   const {openCommand} = useArtifacts();
   const command = item.tool === 'run_command' ? commandInput(item.input) : null;
@@ -132,7 +136,13 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
       ref={details}
       data-job-id={job?.id}
       className="group/tool type-small"
-      onToggle={e => e.currentTarget.open && setOpened(true)}
+      open={isOpen(expanded, keys)}
+      onToggle={e => {
+        // React also runs this for <details> nested in the result.
+        if (e.target !== e.currentTarget) return;
+        setOpen(expanded, keys, e.currentTarget.open);
+        if (e.currentTarget.open) setOpened(true);
+      }}
     >
       <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft [&::-webkit-details-marker]:hidden">
         {status === 'error' && (

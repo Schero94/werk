@@ -1,4 +1,5 @@
 import {describeProposal, describeQuestions} from '@n8n-loop/protocol';
+import {useContext} from 'react';
 
 import {
   CheckIcon,
@@ -9,6 +10,7 @@ import {
 import {McpLogo} from '@/features/mcp';
 import {cn} from '@/lib/utils';
 
+import {ExpandedContext, groupKeys, isOpen, setOpen} from './expanded';
 import {type ActivityItem, activityLabel} from './group-items';
 import {ToolRow} from './tool-row';
 import type {Item} from './transcript-reducer';
@@ -20,9 +22,20 @@ export function ActivityGroup({items}: {items: ActivityItem[]}) {
 
   const running = tools.some(t => t.status === 'running');
   const failed = tools.filter(t => t.status === 'error').length;
+  // Keyed by every item, so the group still counts as open after the finished turn's fold regroups it.
+  const expanded = useContext(ExpandedContext);
+  const keys = groupKeys(items);
 
   return (
-    <details className="group/activity">
+    <details
+      className="group/activity"
+      open={isOpen(expanded, keys)}
+      onToggle={e => {
+        // React also runs this for the tool rows' <details> inside.
+        if (e.target === e.currentTarget)
+          setOpen(expanded, keys, e.currentTarget.open);
+      }}
+    >
       <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-(--radius-sm) px-1.5 py-[3px] type-small text-muted-soft transition-[color] duration-(--duration-fast) ease-(--ease-out) hover:text-ink [&::-webkit-details-marker]:hidden">
         <ChevronRightIcon
           size={12}

@@ -59,5 +59,11 @@ already turned into absolute paths: match both forms. A walkthrough panel above 
 `.n8n-loop/previews/00fea80c-6600-4135-b20f-ad177f0db212/export-flow/` (its `walk.cjs` presses Next through every
 step in Electron and prints what's on screen, a quick check without viewing screenshots).
 
+Proposed behaviour inside real components (a few lines changed, not a whole module): a `transform` plugin
+(`enforce: 'pre'`) that string-replaces exact snippets in the real files and throws when one is missing, gated at
+runtime by the page's `data-variant`, so one build serves "Today" and "Proposed". See
+`.n8n-loop/previews/10c85231-9ceb-40ce-86fa-44992def49fe/keep-open/` (its `walk.cjs` plays scenarios and prints what's
+open). React fires a `<details>`' `onToggle` for nested `<details>` too: check `e.target === e.currentTarget`.
+
 Notes: the preview has no network, so remote images (avatars) fall back to initials. Bare imports in the preview's
 own files resolve from the renderer's dependencies through the config's `resolve-from-desktop` plugin.
