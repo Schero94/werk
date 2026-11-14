@@ -57,7 +57,7 @@ import {
 } from './group-items';
 import {jobIndex, JobIndexContext} from './job-refs';
 import {KeyErrorCard, type KeyFix, KeyFixContext} from './key-error-card';
-import {LearnedChip, UsedChip, useLearned} from './memory-marks';
+import {MemoryMarks, useLearned} from './memory-marks';
 import {learnedByTurn} from './memory-turns';
 import {LiveProposals, liveProposalIds, ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
@@ -496,40 +496,57 @@ export function TranscriptView({
                           ) : (
                             header
                           )}
-                          {segments.slice(hidden).map(seg => (
-                            <div
-                              key={seg.key}
-                              className="group/turn flex flex-col gap-3"
-                            >
-                              {seg.items.map(item => (
-                                <GroupedItem
-                                  key={item.id}
-                                  item={item}
-                                  pricing={pricing}
-                                  onShowCost={showCost}
-                                  onAnswer={answer}
-                                />
-                              ))}
-                              {((seg.fork &&
-                                (onFork || seg.at !== undefined)) ||
-                                memorySummary(seg.memory) ||
-                                seg.recalled ||
-                                learnedIn.has(seg.key)) && (
-                                <TurnFooter
-                                  at={seg.fork ? seg.at : undefined}
-                                  memory={memorySummary(seg.memory)}
-                                  threadId={threadId}
-                                  recalled={seg.recalled}
-                                  learned={learnedIn.get(seg.key)}
-                                  onFork={
-                                    onFork && seg.fork
-                                      ? () => onFork(seg.fork as number)
-                                      : undefined
-                                  }
-                                />
-                              )}
-                            </div>
-                          ))}
+                          {segments.slice(hidden).map(seg => {
+                            // Memory marks sit beside the turn's cost; a plain reply has no work block, so its footer shows them.
+                            const workedId = seg.items.findLast(
+                              i => i.kind === 'worked',
+                            )?.id;
+
+                            const marks: Marks = {
+                              threadId,
+                              recalled: seg.recalled,
+                              learned: learnedIn.get(seg.key),
+                            };
+
+                            const footerMarks =
+                              workedId === undefined &&
+                              (seg.recalled || learnedIn.has(seg.key));
+
+                            return (
+                              <div
+                                key={seg.key}
+                                className="group/turn flex flex-col gap-3"
+                              >
+                                {seg.items.map(item => (
+                                  <GroupedItem
+                                    key={item.id}
+                                    item={item}
+                                    pricing={pricing}
+                                    onShowCost={showCost}
+                                    onAnswer={answer}
+                                    marks={
+                                      item.id === workedId ? marks : undefined
+                                    }
+                                  />
+                                ))}
+                                {((seg.fork &&
+                                  (onFork || seg.at !== undefined)) ||
+                                  memorySummary(seg.memory) ||
+                                  footerMarks) && (
+                                  <TurnFooter
+                                    at={seg.fork ? seg.at : undefined}
+                                    memory={memorySummary(seg.memory)}
+                                    marks={footerMarks ? marks : undefined}
+                                    onFork={
+                                      onFork && seg.fork
+                                        ? () => onFork(seg.fork as number)
+                                        : undefined
+                                    }
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
                           {running && (
                             <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
                               {awaiting ? (
@@ -817,12 +834,29 @@ function AssistantText({id, text}: {id: string; text: string}) {
   return <Markdown text={text} streaming={streaming} />;
 }
 
+/** What long-term memory gave a turn and took from it. */
+interface Marks {
+  threadId: string | null;
+  recalled?: RecalledEntry[];
+  learned?: MemoryLearned[];
+}
+
 interface GroupedItemProps {
   item: Grouped;
   pricing: ModelPricing | null;
   onShowCost?: (turnsAfter: number) => void;
   onAnswer: Answer;
+  /** For a turn's work block, shown beside its cost. */
+  marks?: Marks;
 }
+
+const sameMarks = (a?: Marks, b?: Marks) =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.threadId === b.threadId &&
+    a.recalled === b.recalled &&
+    a.learned === b.learned);
 
 const GroupedItem = memo(
   GroupedItemBody,
@@ -830,6 +864,7 @@ const GroupedItem = memo(
     a.pricing === b.pricing &&
     a.onShowCost === b.onShowCost &&
     a.onAnswer === b.onAnswer &&
+    sameMarks(a.marks, b.marks) &&
     sameGrouped(a.item, b.item),
 );
 
@@ -838,6 +873,7 @@ function GroupedItemBody({
   pricing,
   onShowCost,
   onAnswer,
+  marks,
 }: GroupedItemProps) {
   switch (item.kind) {
     case 'worked':
@@ -847,6 +883,7 @@ function GroupedItemBody({
           pricing={pricing}
           onShowCost={onShowCost}
           onAnswer={onAnswer}
+          marks={marks}
         />
       );
     case 'activity':
@@ -1043,11 +1080,13 @@ function WorkedGroup({
   pricing,
   onShowCost,
   onAnswer,
+  marks,
 }: {
   item: Extract<Grouped, {kind: 'worked'}>;
   pricing: ModelPricing | null;
   onShowCost?: (turnsAfter: number) => void;
   onAnswer: Answer;
+  marks?: Marks;
 }) {
   const cost =
     pricing && item.steps.length > 0 ? totalCost(item.steps, pricing) : null;
@@ -1074,15 +1113,18 @@ function WorkedGroup({
           size={12}
           className="shrink-0 transition-transform duration-(--duration-fast) ease-(--ease-out) group-open/worked:rotate-90"
         />
-        {cost !== null && (
-          <CostTag
-            usd={cost}
-            className="ml-auto opacity-70"
-            onClick={onShowCost && (() => onShowCost(item.turnsAfter))}
-          >
-            Cost of this message
-          </CostTag>
-        )}
+        <span className="ml-auto flex items-center gap-2">
+          {marks && <MemoryMarks {...marks} />}
+          {cost !== null && (
+            <CostTag
+              usd={cost}
+              className="opacity-70"
+              onClick={onShowCost && (() => onShowCost(item.turnsAfter))}
+            >
+              Cost of this message
+            </CostTag>
+          )}
+        </span>
       </summary>
       <div className="mt-2 flex flex-col gap-3">
         {item.items.map(child => (
@@ -1176,24 +1218,20 @@ function ContextFullNotice({text, offer}: {text: string; offer: boolean}) {
 
 /**
  * Sits under a finished reply: the fork button and when the turn finished, hidden until the turn is hovered so they
- * don't compete with the conversation, and what long-term memory gave the turn and took from it, which stay in view:
- * seeing that is how the user knows what the agent knows about them.
+ * don't compete with the conversation. A turn without a work block also shows its memory marks here, which stay in
+ * view: seeing them is how the user knows what the agent knows about them.
  */
 function TurnFooter({
   at,
   onFork,
   memory,
-  threadId,
-  recalled,
-  learned,
+  marks,
 }: {
   at?: number;
   onFork?: () => void;
   memory: ReturnType<typeof memorySummary>;
-  threadId: string | null;
-  /** What the turn was given from long-term memory, and what it taught it: always shown, unlike the rest. */
-  recalled?: RecalledEntry[];
-  learned?: MemoryLearned[];
+  /** What a turn without a work block was given from long-term memory and taught it: always shown, unlike the rest. */
+  marks?: Marks;
 }) {
   return (
     <div className="-mt-1 flex flex-wrap items-start gap-x-3 gap-y-1">
@@ -1216,10 +1254,7 @@ function TurnFooter({
         )}
       </div>
       {memory && <MemoryChip summary={memory} />}
-      {threadId && recalled?.length ? (
-        <UsedChip threadId={threadId} entries={recalled} />
-      ) : null}
-      {learned?.length ? <LearnedChip learned={learned} /> : null}
+      {marks && <MemoryMarks {...marks} className="ml-auto py-1" />}
     </div>
   );
 }
