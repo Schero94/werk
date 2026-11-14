@@ -5,7 +5,7 @@ One memory concept with two layers, stored as records in a `MemoryStore` (not fi
 - **Thread memory** (exists): observational memory, the Observer and Reflector in `packages/core/src/intelligence/memory/`. Lossy, belongs to one thread, keeps a long thread inside the context window.
 - **Long-term memory** (new): a small set of stable facts every future thread sees. Stored as entry records with metadata and links. Cognition's Agent Memory Repo format (Markdown) is only an import/export and prompt rendering, never the source of truth.
 
-The Observer finds candidates, dreaming (the Reflector across threads) consolidates them, the user approves them in Pending. Nothing reaches long-term memory without approval, except entries matched by explicit auto-approve rules.
+The Observer and the memory watch's reviews find candidates, the watch decides what becomes of each, and dreaming (the Reflector across threads) consolidates what was saved. A project's memory saves directly and can be undone; the user's own waits for them unless they let memory save without asking. See "Learning loop" below for how a candidate earns its place and how entries reach the turns that need them.
 
 ## What changed since the first draft
 
@@ -106,6 +106,27 @@ The prompt section is _rendered_ from entries (pinned and most-used first, ~2k t
 - Owner lease per memory scope (same idea as the thread lease) so only one host dreams at a time.
 - Input: `<durable>` candidates + the store. Output: proposals only (new, merge, `stale`, promote to AGENTS.md or a skill).
 - Runs on the memory model from `runtime.ts`; cost under the memory line in `usage.ts`.
+
+## Learning loop (Nov 14, 2026)
+
+Why: on the live store, 544 of 623 candidates in a day were dropped by a first-come budget before being looked at, a preference restated seven times counted once, 23 of 31 saved entries were facts the code already answers, and every turn got the same recency-ordered index whatever the work was.
+
+| Step       | What happens                                                                                                                                                                                                                                                                 | Where                                                               |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Capture    | Every background candidate that passes the safety and shape guards is a sighting. A copy of an entry strengthens it. What the budget holds back is kept as a signal, not dropped; the budget takes the best known of a batch first and never holds back the user's own words | `packages/host/src/memory-watch/evidence.ts`, `index.ts` (`gate`)   |
+| Promote    | Kept on first sight: what the user said, a correction, a fail-then-pass command, a gotcha, anything else seen or read. A guess, and a fact about where code lives, wait until `repeatThreads` (2) conversations show them                                                    | `ready()` in `packages/host/src/memory-watch/index.ts`              |
+| Infer      | The Observer and reviews may suggest a habit the user shows without stating it (`[user]` without `[said]`). It is a signal until a second conversation shows it, then saved marked inferred (or sent to the inbox when "ask me first" is on)                                 | `prompts.ts`, `review.ts`, `policy.ts` (`shownAgain`)               |
+| Cue        | The classifier gives each entry 3 to 6 `cues`: words a request or command would contain when it matters. Dreaming fills them in for entries that have none (`CUES`)                                                                                                          | `classify.ts`, `dreaming.ts`, `MemoryFields.cues`                   |
+| Recall     | At each turn's start (with the user's message) and after each step (commands run, MCP servers called), entries are scored on cues, topic, text and details, rare words counting more, times strength. Up to 3 per turn and 2 per step are told in a reminder, once a thread  | `packages/core/src/intelligence/memory/recall.ts`, `memory-tool.ts` |
+| Strengthen | Per entry: the conversations that showed it and how often it was recalled, fading over 90 days. Used to rank recall and shown to dreaming (`[seen in N conversations]`) for the core set                                                                                     | `strengthOf()` in `evidence.ts`                                     |
+| Summarise  | Dreaming writes one `profile` entry in the user's own memory (2 to 4 sentences from their entries), always core                                                                                                                                                              | `PROFILE` in `dreaming.ts`                                          |
+| Feedback   | Rejecting a proposal or removing an entry by hand tombstones its text; approving one carries its sightings to the entry                                                                                                                                                      | `memory-handlers.ts`, `MemoryWatch.removedByUser`                   |
+
+Failure contracts: memory stays a side effect. A recall or evidence error never reaches the turn (note sources are caught by the ledger; the watch logs and moves on). Losing `memory/evidence.json` loses counts only. Signals are stored only after the secrets and personal-data scans pass.
+
+Not done yet: in-thread "Learned" and "Used" indicators, a view of signals in the Memory page, weakening an entry when the user corrects the agent right after it was recalled, a real-model eval over saved threads (`replayThreads`), embeddings.
+
+One-time import: `importLegacyMemory` (`packages/host/src/memory-import.ts`) takes in the memory of a data folder the rename left behind and moves entries to a repository's new remote.
 
 ## Cloud and mobile
 

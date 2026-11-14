@@ -45,6 +45,8 @@ export interface DreamerDeps {
   readSource?(scope: MemoryScope, from: string): Promise<string | undefined>;
   /** Threads worked in since the last run in a scope's projects, newest first. */
   recentThreads?(scope: MemoryScope, since: number): Promise<string[]>;
+  /** In how many conversations each entry was seen, by id (memory watch's evidence). */
+  seen?(): Record<string, number>;
 }
 
 /**
@@ -142,6 +144,7 @@ export class Dreamer {
             runId,
             ...(this.deps.transcript && {transcript: this.deps.transcript}),
             ...(this.deps.readSource && {readSource: this.deps.readSource}),
+            ...(this.deps.seen && {seen: async () => this.deps.seen!()}),
             ...(this.deps.recentThreads && {
               recentThreads: () => this.deps.recentThreads!(scope, since),
             }),

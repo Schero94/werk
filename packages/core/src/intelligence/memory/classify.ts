@@ -1,4 +1,4 @@
-import {systemName, topicName} from '@n8n-loop/protocol';
+import {MAX_MEMORY_CUES, systemName, topicName} from '@n8n-loop/protocol';
 import {generateText, Output} from 'ai';
 import {z} from 'zod';
 
@@ -63,6 +63,8 @@ Say whether it mixes subjects: true when it states facts about two or more diffe
 
 Pick its topic: the one in <topics> it fits best, or a new short one (lowercase words joined by -, e.g. git-workflow, testing, answers) when none fits. Name what it is about; avoid catch-alls like general or misc.
 
+Give its cues: 3 to 6 single words a future request or shell command would contain when this statement matters, so it can be brought up then (for "only commit staged changes": commit, git, stage, push; for "dislikes bordered tables": ui, design, table, layout, page). Prefer the words of the task over the words of the statement, and leave out words every request has.
+
 Also say whether it states the same thing as one of the numbered memory entries (its number, or 0 when none), and give a one-sentence reason.`;
 
 /** Who or what a statement is about, so it lands in the right memory or none. */
@@ -99,6 +101,8 @@ export interface MemoryLabel {
   mixed?: boolean;
   /** The topic it belongs under, an existing one where it fits. */
   topic?: string;
+  /** Words a request would contain when it matters; see `MemoryFields.cues`. */
+  cues?: string[];
   why: string;
 }
 
@@ -129,6 +133,9 @@ const LabelSchema = z.object({
     .describe(
       'An existing topic it fits, else a new one: lowercase words joined by -.',
     ),
+  cues: z
+    .array(z.string())
+    .describe('3 to 6 single words a request would contain when it matters.'),
   why: z.string().describe('One sentence.'),
 });
 
@@ -172,15 +179,27 @@ export async function classifyCandidates(
   };
 }
 
+/** Cues as memory keeps them: single lowercase words, each once, no more than an entry may hold. */
+export function cueWords(raw: readonly string[] | undefined): string[] {
+  return [
+    ...new Set(
+      (raw ?? [])
+        .flatMap(c => c.toLowerCase().split(/[^a-z0-9]+/))
+        .filter(w => w.length >= 2 && w.length <= 40),
+    ),
+  ].slice(0, MAX_MEMORY_CUES);
+}
+
 /** The model's labels in item order, with `sameAs` turned into an entry id; throws unless each item has exactly one. */
 export function alignLabels(
   raw: readonly (Omit<
     z.infer<typeof LabelSchema>,
-    'system' | 'mixed' | 'topic'
+    'system' | 'mixed' | 'topic' | 'cues'
   > & {
     system?: string;
     mixed?: boolean;
     topic?: string;
+    cues?: readonly string[];
   })[],
   count: number,
   memory: readonly {id: string}[],
@@ -195,6 +214,7 @@ export function alignLabels(
     const entry = l.sameAs > 0 ? memory[l.sameAs - 1] : undefined;
     const system = l.about === 'system' ? systemName(l.system) : undefined;
     const topic = topicName(l.topic);
+    const cues = cueWords(l.cues);
     out[i] = {
       kind: l.kind,
       // A system without a usable name can't be filed anywhere.
@@ -204,6 +224,7 @@ export function alignLabels(
       ...(entry && {sameAs: entry.id}),
       ...(l.mixed && {mixed: true}),
       ...(topic && {topic}),
+      ...(cues.length && {cues}),
     };
   }
 

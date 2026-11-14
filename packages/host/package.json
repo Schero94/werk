@@ -16,7 +16,9 @@
     "@n8n-loop/mcp": "workspace:*",
     "@n8n-loop/protocol": "workspace:*",
     "@n8n-loop/sandbox": "workspace:*",
+    "fflate": "^0.8.3",
     "mermaid": "^11.17.2",
+    "smol-toml": "^1.9.1",
     "zod": "^4.6.5"
   },
   "devDependencies": {

@@ -31,4 +31,18 @@ export const WATCH_LIMITS = {
   memoryForModel: 200,
   keepDecisions: 500,
   keepTombstones: 1000,
+  /**
+   * Conversations a guess, or a fact about where code lives, must show up in before it becomes memory. What the user
+   * said, a correction, a gotcha and a convention read from a file or command are kept on first sight.
+   */
+  repeatThreads: 2,
+  /** Signals (candidates seen but not saved yet) kept, the newest; one seen in a single conversation for this many days. */
+  keepSignals: 400,
+  signalDays: 45,
+  /** Signals shown to the classifier next to memory, so a rewording is matched to what it restates. */
+  signalsForModel: 40,
+  /** Conversations remembered per entry as having shown it. */
+  keepThreads: 20,
+  /** How long until an entry nothing has touched counts for less when ranking what to recall. */
+  fadeMs: 90 * 24 * 60 * 60_000,
 } as const;

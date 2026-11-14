@@ -124,7 +124,6 @@ export {
   type Unanswered,
 } from './control/loop/history.ts';
 export {
-  admissibleDurable,
   type DurableCandidate,
   MEMORY_CONTEXT_CHARS,
   type MemorySection,
@@ -133,6 +132,15 @@ export {
   parseDurable,
   renderMemory,
 } from './intelligence/memory/long-term.ts';
+export {
+  callsSubject,
+  RECALL_PER_STEP,
+  RECALL_PER_TURN,
+  type Recalled,
+  type RecallInput,
+  recallMemory,
+  recallNote,
+} from './intelligence/memory/recall.ts';
 export {
   DREAM_SYSTEM,
   type DreamInput,
@@ -152,6 +160,7 @@ export {
   type ClassifyItem,
   type ClassifyResult,
   classifyCandidates,
+  cueWords,
   KEEPABLE,
   MEMORY_ABOUT,
   MEMORY_KINDS,

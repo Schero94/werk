@@ -218,7 +218,7 @@ test('candidates in one batch see each other: the second copy is dropped', async
   );
 });
 
-test('the classifier’s sameAs turns a candidate into an update; pinned entries are left alone', async () => {
+test('the classifier’s sameAs counts a restatement for its entry; new details still update it; pinned entries are left alone', async () => {
   const {memory} = fresh();
   const entry = await memory.apply(
     repo,
@@ -235,7 +235,14 @@ test('the classifier’s sameAs turns a candidate into an update; pinned entries
   const text = 'Desktop tests run on node:test through tsx';
   // The classifier knows the entry's id only once it exists, so this watch is made after it.
   const watch = freshOn(memory, classifier({}, {[text]: entry!.id}).fn);
-  const [d] = await watch.submit([cand(text)]);
+  // Said again in other words: nothing to change, but the entry was seen in one more conversation.
+  const [again] = await watch.submit([cand(text)]);
+  assert.equal(again!.action, 'noted');
+  assert.equal((await memory.proposals()).length, 0);
+  assert.equal(watch.seen()[entry!.id], 1);
+
+  const details = [{key: 'runner', value: 'tsx'}];
+  const [d] = await watch.submit([cand(text, {details})]);
   assert.equal(d!.action, 'inbox');
   const [p] = await memory.proposals();
   assert.equal(p!.change.kind, 'update');
@@ -247,8 +254,10 @@ test('the classifier’s sameAs turns a candidate into an update; pinned entries
     'user',
   );
 
-  const [pinned] = await watch.submit([cand(text, {threadId: 't2'})]);
+  const [pinned] = await watch.submit([cand(text, {threadId: 't2', details})]);
+
   assert.equal(pinned!.why, 'Would change a pinned entry.');
+  assert.equal(watch.seen()[entry!.id], 2);
 });
 
 test('budgets: per thread', async () => {
@@ -264,10 +273,12 @@ test('budgets: per thread', async () => {
 
   assert.deepEqual(
     out.map(d => d.action),
-    ['inbox', 'inbox', 'inbox', 'dropped'],
+    ['inbox', 'inbox', 'inbox', 'noted'],
   );
 
   assert.equal(out[3]!.guard, 'budget');
+  // Held back, not lost: it waits as a signal.
+  assert.ok(watch.signals().some(s => s.text === 'Delta uses electron shell'));
 });
 
 test('a source rejected too often is paused', async () => {

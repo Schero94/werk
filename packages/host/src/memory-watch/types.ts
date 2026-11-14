@@ -53,7 +53,11 @@ export type GuardStage =
   | 'quality'
   | 'dedup'
   | 'policy';
-export type WatchAction = 'saved' | 'inbox' | 'dropped';
+/**
+ * `noted`: not saved, but kept as evidence (see ./evidence): counted for the entry it restates, or held as a signal
+ * until more conversations show it or the budget allows it.
+ */
+export type WatchAction = 'saved' | 'inbox' | 'dropped' | 'noted';
 
 export interface WatchDecision {
   at: number;
@@ -91,6 +95,8 @@ export interface GuardContext {
   secrets: Iterable<string>;
   /** Absent before classification, and when no model could label it. */
   label?: MemoryLabel;
+  /** In how many conversations it has been seen, this one included; absent for the agent's own writes. */
+  threads?: number;
 }
 
 /**

@@ -317,6 +317,65 @@ export class JsonMemoryStore implements MemoryStore {
     return entry;
   }
 
+  /**
+   * Takes in entries from another copy of the store (an earlier data folder) as they were: ids, dates and status kept,
+   * each recorded in the history. Entries whose id is already here, or that look like they hold a secret, are left
+   * out. Returns the ones taken in.
+   */
+  adopt(entries: readonly MemoryEntry[], reason: string): MemoryEntry[] {
+    this.refresh();
+    const ids = new Set(this.data.entries.map(e => e.id));
+    const taken: MemoryEntry[] = [];
+
+    for (const entry of entries) {
+      if (ids.has(entry.id)) continue;
+
+      try {
+        this.scan(entry.text, entry.details, entry.artifact?.body);
+      } catch {
+        continue;
+      }
+
+      ids.add(entry.id);
+      this.record(null, entry, 'user', reason);
+      this.data.entries.push(entry);
+      taken.push(entry);
+    }
+
+    if (taken.length) this.save();
+
+    return taken;
+  }
+
+  /**
+   * Moves every entry of one scope to another, e.g. when a repository's remote changed and its memory would
+   * otherwise be left where no project reads it. Returns how many moved.
+   */
+  rescope(from: MemoryScope, to: MemoryScope, reason: string): number {
+    this.refresh();
+    const key = memoryScopeKey(from);
+    if (key === memoryScopeKey(to)) return 0;
+    const now = Date.now();
+    let moved = 0;
+
+    this.data.entries = this.data.entries.map(e => {
+      if (memoryScopeKey(e.scope) !== key) return e;
+      const after = {...e, scope: to, updatedAt: now, version: e.version + 1};
+      this.record(e, after, 'user', reason);
+      moved++;
+
+      return after;
+    });
+
+    for (const p of this.data.proposals)
+      if (p.status === 'pending' && memoryScopeKey(p.scope) === key)
+        p.scope = to;
+
+    if (moved) this.save();
+
+    return moved;
+  }
+
   /** Validates a change against the current entries without making it. */
   private check(scope: MemoryScope, change: MemoryChange): void {
     if (change.kind === 'add')

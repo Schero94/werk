@@ -2,6 +2,7 @@ import {
   isOutsideSource,
   MAX_MEMORY_DETAILS,
   memorySourceKind,
+  PROFILE_TOPIC,
   systemName,
   type MemoryDetail,
   type MemoryEntry,
@@ -12,6 +13,7 @@ import {
 import {generateText} from 'ai';
 
 import {ROLE} from '../../shared/constants.ts';
+import {cueWords} from './classify.ts';
 import type {MemoryModel, MemoryUsage} from './types.ts';
 
 /**
@@ -24,14 +26,16 @@ import type {MemoryModel, MemoryUsage} from './types.ts';
 
 export const DREAM_SYSTEM = `You maintain an agent's long-term memory: short facts about a user and their codebases, kept between conversations.
 
-You get the entries of one scope, one per line as "<id> | <topic> | <text>", followed by [from <where it was read>] and [read <n>x] when known, where the text may end in {key: value; ...} with the entry's exact details. Details are kept for you (a merge combines them), so write only the summary text, never the {...} part. Propose the fewest changes that make it cleaner and more correct:
+You get the entries of one scope, one per line as "<id> | <topic> | <text>", followed by [from <where it was read>], [read <n>x], [seen in <n> conversations] and [cues: <words>] when known, where the text may end in {key: value; ...} with the entry's exact details. Details are kept for you (a merge combines them), so write only the summary text, never the {...} part. Propose the fewest changes that make it cleaner and more correct:
 - MERGE entries that say the same thing, or that belong together, into one: "MERGE <id>, <id>, ... | <topic> | <merged text>". The first id is kept and rewritten; the others are removed.
 - STALE an entry another one contradicts or supersedes, keeping the newer: "STALE <id> | <why>".
 - REWRITE an entry that is unclear, too long or not self-contained: "REWRITE <id> | <topic> | <text>".
 - RETOPIC an entry filed under the wrong topic: "RETOPIC <id> | <topic>".
-- CORE the few entries (at most 8) any future conversation most needs up front: "CORE <id>, <id>, ...". Entries not listed lose that place. Prefer user preferences and project-wide conventions over one-off details, and entries that are read often.
+- CORE the few entries (at most 8) any future conversation most needs up front: "CORE <id>, <id>, ...". Entries not listed lose that place. Prefer user preferences and project-wide conventions over one-off details, and entries that are read often or seen in several conversations.
 - LINK entries that are about the same thing but should stay separate: "LINK <id>, <id>, ...".
 - MOVE an entry that is about an outside system (a data tool, a service, a product used across projects) rather than this scope, to that system's shared memory: "MOVE <id> | system:<name>", the name lowercase words joined by -, e.g. system:hex.
+- CUES for an entry that has none: "CUES <id> | <word>, <word>, ...", 3 to 6 single words a future request or shell command would contain when the entry matters (for "only commit staged changes": commit, git, stage, push), so it can be brought up then. Prefer the words of the task over the words of the entry.
+- PROFILE, only when the scope line says "scope: user" and there are at least 5 entries: "PROFILE <text>", two to four plain sentences, under 400 characters, on how this user works and likes to be answered, for an agent meeting them for the first time. Use only what the entries say. The entry under topic profile is the current one: leave it out of every other change, and write PROFILE only when there is none or it no longer fits the entries.
 
 Some conversations come under "## Recent <thread id>" with no entries attached. Look across them and the entries for a pattern no single entry states (the same mistake twice, a preference shown again and again) and add it: "ADD <topic> | <text> | <thread id>, ...", naming the conversations that show it. At most 2 per run, and only what they clearly show.
 
@@ -63,6 +67,8 @@ export interface DreamInput {
   readSource?(scope: MemoryScope, from: string): Promise<string | undefined>;
   /** Recent threads in this scope, for finding patterns across conversations. */
   recentThreads?(): Promise<string[]>;
+  /** In how many conversations each entry was seen, by id, so what keeps coming up is kept up front. */
+  seen?(): Promise<Record<string, number>>;
   /** Makes changes to the user's own memory directly too; by default those wait for approval. */
   applyUserScope?: boolean;
   signal?: AbortSignal;
@@ -166,6 +172,9 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
     .catch(() => ({}) as Awaited<ReturnType<MemoryStore['reads']>>);
 
   const readsOf = (id: string) => reads[id]?.count ?? 0;
+  const seen: Record<string, number> = await Promise.resolve()
+    .then(() => input.seen?.() ?? {})
+    .catch(() => ({}));
 
   // The most urgent first: overdue for its kind of source, weighted by how often it's read.
   const fileOf = (e: MemoryEntry) =>
@@ -270,6 +279,7 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
       {
         role: ROLE.user,
         content: [
+          `scope: ${scope.kind}`,
           entries
             .map(e => {
               const details = e.details?.length
@@ -278,8 +288,16 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
 
               const from = e.evidence?.from ? ` [from ${e.evidence.from}]` : '';
               const read = readsOf(e.id) ? ` [read ${readsOf(e.id)}x]` : '';
+              const often =
+                (seen[e.id] ?? 0) > 1
+                  ? ` [seen in ${seen[e.id]} conversations]`
+                  : '';
 
-              return `${e.id} | ${e.topic} | ${e.text.replace(/\s+/g, ' ')}${details}${from}${read}`;
+              const cues = e.cues?.length
+                ? ` [cues: ${e.cues.join(', ')}]`
+                : '';
+
+              return `${e.id} | ${e.topic} | ${e.text.replace(/\s+/g, ' ')}${details}${from}${read}${often}${cues}`;
             })
             .join('\n'),
           ...sections,
@@ -316,8 +334,9 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
       input.applyUserScope === true;
 
     try {
-      // Bookkeeping (checked, core, links) never needs asking; the rest does only in the user's own memory.
-      if (direct || isBookkeeping(p)) {
+      // Bookkeeping (checked, core, links, cues) never needs asking, nor does the profile, which only sums up what
+      // the user's entries already say; the rest does only in the user's own memory.
+      if (direct || isBookkeeping(p) || p.reason === PROFILE_REASON) {
         await store.apply(p.scope, p.change, actor, p.reason);
         applied++;
       } else {
@@ -343,7 +362,10 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
 const tail = (s: string, n: number) =>
   s.length <= n ? s : `…${s.slice(s.length - n)}`;
 
-const BOOKKEEPING = new Set(['checkedAt', 'evidence', 'core', 'links']);
+const BOOKKEEPING = new Set(['checkedAt', 'evidence', 'core', 'links', 'cues']);
+const PROFILE_REASON = 'Sums up how the user works, from their entries.';
+/** Fewer entries than this say too little about a user to sum up. */
+const PROFILE_MIN_ENTRIES = 5;
 
 /** Changes that only record a check or the core set, never what an entry says. */
 const isBookkeeping = (p: MemoryProposalInput) =>
@@ -383,8 +405,16 @@ export function parseDream(
     return v && TOPIC.test(v) && v.length <= 60 ? v : undefined;
   };
 
+  // The profile is only ever changed by PROFILE, so a tidy-up never merges or drops it.
+  const profile = entries.find(
+    e => scope.kind === 'user' && e.topic === PROFILE_TOPIC,
+  );
+
   const claim = (ids: string[]) => {
-    if (!ids.length || ids.some(id => !byId.has(id) || used.has(id)))
+    if (
+      !ids.length ||
+      ids.some(id => !byId.has(id) || used.has(id) || id === profile?.id)
+    )
       return false;
     for (const id of ids) used.add(id);
 
@@ -394,7 +424,7 @@ export function parseDream(
   for (const raw of text.split('\n')) {
     const line = raw.replace(/^\s*[-*]\s*/, '').trim();
     const m =
-      /^(MERGE|STALE|REWRITE|RETOPIC|CORE|CONFIRM|FIX|WRONG|LINK|MOVE|ADD)\s+(.+)$/.exec(
+      /^(MERGE|STALE|REWRITE|RETOPIC|CORE|CONFIRM|FIX|WRONG|LINK|MOVE|ADD|CUES|PROFILE)\s+(.+)$/.exec(
         line,
       );
 
@@ -595,6 +625,59 @@ export function parseDream(
         break;
       }
 
+      case 'CUES': {
+        const e = byId.get(parts[0]!);
+        const cues = cueWords((parts[1] ?? '').split(','));
+        // Only fills them in: cues an entry already has were chosen when it was saved, or by the user.
+        if (!e || e.cues?.length || cues.length < 2) break;
+        out.push({
+          ...base,
+          change: {kind: 'update', entryId: e.id, fields: {cues}},
+          reason: 'Notes when it applies.',
+        });
+
+        break;
+      }
+
+      case 'PROFILE': {
+        const text = m[2]!.trim().slice(0, 500);
+        const others = entries.filter(e => e.id !== profile?.id).length;
+        if (
+          scope.kind !== 'user' ||
+          others < PROFILE_MIN_ENTRIES ||
+          text === profile?.text ||
+          out.some(p => p.reason === PROFILE_REASON)
+        )
+          break;
+        out.push(
+          profile
+            ? {
+                ...base,
+                change: {kind: 'update', entryId: profile.id, fields: {text}},
+                reason: PROFILE_REASON,
+              }
+            : {
+                ...base,
+                change: {
+                  kind: 'add',
+                  fields: {
+                    text,
+                    topic: PROFILE_TOPIC,
+                    core: true,
+                    confidence: 'inferred',
+                    evidence: {
+                      kind: 'other',
+                      note: 'A summary of the entries about the user.',
+                    },
+                  },
+                },
+                reason: PROFILE_REASON,
+              },
+        );
+
+        break;
+      }
+
       case 'CORE': {
         core = parts[0]!
           .split(',')
@@ -679,6 +762,8 @@ export function parseDream(
   // The core set: only when the model named one, and only what changes.
   if (core) {
     const want = new Set(core);
+    // The profile always leads, whatever the model listed.
+    if (profile) want.add(profile.id);
     // Not for entries this run removes or marks stale.
     const gone = new Set(
       out.flatMap(p =>

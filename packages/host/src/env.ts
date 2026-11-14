@@ -94,6 +94,11 @@ export interface HostEnv {
   dataDir: string;
   /** The user's home folder, e.g. for the Personal project. */
   homeDir: string;
+  /**
+   * Data folders of earlier copies of the app that weren't moved to `dataDir` (it already existed). What can be
+   * taken in from them without clashing is, once: today, long-term memory.
+   */
+  legacyDataDirs?: string[];
   cipher: SecretCipher;
   images: ImageCodec;
   /** Where threads run: seatbelt on the desktop, unisolated in tests, a container on a cloud host. */

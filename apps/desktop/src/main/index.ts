@@ -35,6 +35,9 @@ mark('main-loaded');
 // The data folder is "n8n Loop"; the one from when the app was called Rokura moves there once, so threads and
 // settings carry over. If the move fails (say the folder is in use), the old folder keeps being used.
 // An explicit --user-data-dir (tests, scripts/e2e-update.mjs) wins, so a test copy never touches real data.
+/** The old folder, when it's still there next to the new one: it was never moved, so the host takes in its memory. */
+let leftBehind: string | undefined;
+
 if (!app.commandLine.hasSwitch('user-data-dir')) {
   const appData = app.getPath('appData');
   const dataDir = join(appData, 'n8n Loop');
@@ -50,6 +53,7 @@ if (!app.commandLine.hasSwitch('user-data-dir')) {
   }
 
   app.setPath('userData', dir);
+  if (dir === dataDir && existsSync(legacyDir)) leftBehind = legacyDir;
 }
 
 // Dev and stable builds share data by default; N8N_LOOP_SEPARATE_DATA=1 (or ROKURA_SEPARATE_DATA=1) gives the dev server instance its own.
@@ -116,7 +120,10 @@ let appHandlers: AppHandlers | undefined;
 function boot(): Host {
   // Built on every boot: the dev build can switch the data folder between boots.
   const built = createHost({
-    env: electronEnv(window, browser.control),
+    env: {
+      ...electronEnv(window, browser.control),
+      ...(leftBehind && {legacyDataDirs: [leftBehind]}),
+    },
     events,
   });
 

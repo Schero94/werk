@@ -1,3 +1,4 @@
+import type {NoteSource} from '../../intelligence/context/notes.ts';
 import type {PromptSection} from '../../intelligence/context/system-prompt.ts';
 import type {Tools} from './tools/registry.ts';
 import {catalogTools, type ToolNamespace} from './tools/tool-catalog.ts';
@@ -14,6 +15,11 @@ export interface ToolProvider {
   deferred?: ToolNamespace[];
   /** What the model should know about these tools: guidance for the system prompt, facts for the context. */
   sections?: PromptSection[];
+  /**
+   * Things to tell the model once, as they come up: asked at each turn's start with the user's message, and between
+   * steps with the calls just made (see `NoteSource`).
+   */
+  notes?: NoteSource[];
   /**
    * Tells the session when the provider's tools changed (a server connected, a skill was added). The session applies
    * the change when its next turn starts, never mid-turn, so a turn's prompt and tool list stay the same throughout.
@@ -58,12 +64,14 @@ export function mergeProviders(...parts: ToolProvider[]): ToolProvider {
   if (dupes.length) throw new ToolNameClash(dupes);
   const sections = parts.flatMap(p => p.sections ?? []);
   const deferred = parts.flatMap(p => p.deferred ?? []);
+  const notes = parts.flatMap(p => p.notes ?? []);
   const watchers = parts.flatMap(p => (p.onChange ? [p.onChange] : []));
 
   return {
     tools: Object.assign({}, ...parts.map(p => p.tools)),
     ...(deferred.length ? {deferred} : {}),
     ...(sections.length ? {sections} : {}),
+    ...(notes.length ? {notes} : {}),
     ...(watchers.length
       ? {
           onChange: (changed: () => void) => {

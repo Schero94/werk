@@ -14,7 +14,19 @@ import {renderNotes} from './context-block.ts';
 /** When notes are given: at the start of a turn, on the user's message, or between steps, on the tool results. */
 export type NoteMoment = 'turn' | 'step';
 
-interface NoteCheck {
+/** A tool call of the step that just ended, for sources that react to what the agent did. */
+export interface NoteCall {
+  tool: string;
+  input: unknown;
+}
+
+/** What the moment is about: the user's message at a turn's start, the calls just made between steps. */
+export interface NoteSubject {
+  text?: string;
+  calls?: readonly NoteCall[];
+}
+
+interface NoteCheck extends NoteSubject {
   moment: NoteMoment;
   /** The step that just ended, between steps. */
   step?: number;
@@ -33,6 +45,11 @@ export interface NoteSource {
   id: string;
   /** When it's asked. */
   at: readonly NoteMoment[];
+  /**
+   * Its notes are also given alongside the whole context (a thread's first message, or after a resume), where other
+   * sources' notes are left out because the context already says all they would.
+   */
+  withContext?: boolean;
   check(check: NoteCheck): Note | undefined | Promise<Note | undefined>;
 }
 
@@ -44,12 +61,15 @@ export class NoteLedger {
 
   /**
    * The notes due at `moment`, in the sources' order, and what's been told once they are. `told` is the record as of
-   * now, from `toldIn`.
+   * now, from `toldIn`. With `whole`, the whole context is being given: every source is still asked (so each can
+   * mark where the turn starts), but only those marked `withContext` have their notes kept.
    */
   async collect(
     moment: NoteMoment,
     told: Told,
     step?: number,
+    subject: NoteSubject = {},
+    whole = false,
   ): Promise<{notes: string[]; told: Told}> {
     const due = this.sources.filter(s => s.at.includes(moment));
     const notes = await Promise.all(
@@ -57,6 +77,7 @@ export class NoteLedger {
         Promise.resolve(
           s.check({
             moment,
+            ...subject,
             ...(step === undefined ? {} : {step}),
             ...(s.id in told ? {last: told[s.id]} : {}),
           }),
@@ -68,7 +89,7 @@ export class NoteLedger {
     const texts: string[] = [];
 
     notes.forEach((note, i) => {
-      if (!note) return;
+      if (!note || (whole && !due[i]!.withContext)) return;
       next[due[i]!.id] = note.key;
       texts.push(note.text);
     });

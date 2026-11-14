@@ -29,7 +29,7 @@ export function memoryHandlers(ctx: AppContext): MemoryHandlers {
     memoryProposals: scopes => memory.proposals(scopes),
     memoryApprove: async (id, revised) => {
       const entry = await memory.approve(id, 'user', revised);
-      ctx.memoryWatch.feedback(id, true);
+      ctx.memoryWatch.feedback(id, true, entry?.id);
 
       return entry;
     },
@@ -38,8 +38,23 @@ export function memoryHandlers(ctx: AppContext): MemoryHandlers {
       // Memory watch learns from it: the text isn't suggested again, and a source rejected often is paused.
       ctx.memoryWatch.feedback(id, false);
     },
-    memoryApply: (scope, change, source) =>
-      memory.apply(scope, change, 'user', undefined, source),
+    memoryApply: async (scope, change, source) => {
+      // Removing an entry by hand says it shouldn't have been learned: memory watch won't suggest it again.
+      const removed =
+        change.kind === 'remove' ? await memory.get(change.entryId) : undefined;
+
+      const entry = await memory.apply(
+        scope,
+        change,
+        'user',
+        undefined,
+        source,
+      );
+
+      if (removed) ctx.memoryWatch.removedByUser(removed);
+
+      return entry;
+    },
     memoryHistory: id => memory.history(id),
     memoryRevert: (id, version) => memory.revert(id, version, 'user'),
     memoryCleanup: projectId => ctx.memoryWatch.cleanup(projectId),

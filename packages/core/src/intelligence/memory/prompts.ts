@@ -49,7 +49,7 @@ const DURABLE_FORMAT = `<durable>
 const DURABLE_GUIDELINES = `=== DURABLE FACTS ===
 
 Last, in <durable>, list facts from the new messages that will still be true and useful in future, unrelated conversations: the user's stated preferences and habits ([user]), and stable facts about the codebase, its commands and conventions ([project]). One line each, tagged, self-contained.
-- Mark with [said] what the user stated in their own words. A [user] line without [said] is dropped: never infer a preference from the agent's work
+- Mark with [said] what the user stated in their own words. A [user] line without [said] is only for a way of working the user's own messages show without stating it (a correction, a choice between options, the same kind of request again), worded as the general habit; it is kept as a hint until other conversations show it too. Never infer a preference from the agent's work
 - Write the lasting rule, not the request: a request about something in this conversation ("rewrite this plan with X") is only worth keeping as the general way the user wants things ("Plans should include X"), and only if it reads as how they always want it
 - Only what is known: never what wasn't found, what is still open, guesses, plans or the state of the current task
 - One subject per line: never combine facts about two different tools, systems or parts of the codebase

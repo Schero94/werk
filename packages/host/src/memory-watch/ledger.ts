@@ -42,7 +42,7 @@ const State = z.object({
     z.string(),
     z.object({source: z.enum(SOURCES), text: z.string()}),
   ),
-  /** Background candidates let through on `day`, and per thread. */
+  /** Background candidates let through on `day`, overall and per thread. */
   day: z.string(),
   dayCount: z.number().int().min(0),
   threads: z.record(z.string(), z.number().int().min(0)),
@@ -143,11 +143,15 @@ export class Ledger implements LedgerView {
     this.state.day = day;
     this.state.dayCount = 0;
     this.state.agentDayCount = 0;
+    // A thread's share is a day's too: a long-running thread keeps learning, a little each day.
+    this.state.threads = {};
   }
 
   // LedgerView
 
   threadCount(threadId: string): number {
+    this.roll();
+
     return this.state.threads[threadId] ?? 0;
   }
 
@@ -217,6 +221,15 @@ export class Ledger implements LedgerView {
     this.save();
 
     return true;
+  }
+
+  /** Texts never to suggest again: what the user removed from memory themselves, or rejected in an earlier copy. */
+  reject(texts: readonly string[]): void {
+    const known = new Set(this.state.tombstones);
+    const fresh = texts.map(normalize).filter(t => t && !known.has(t));
+    if (!fresh.length) return;
+    this.state.tombstones.push(...new Set(fresh));
+    this.save();
   }
 
   used(usage: {inputTokens: number; outputTokens: number}): void {
