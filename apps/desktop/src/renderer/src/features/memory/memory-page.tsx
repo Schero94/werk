@@ -1277,15 +1277,17 @@ function PendingRow({
           </Button>
         </div>
       ) : (
-        <>
+        // The date and the actions share one cell, so the row keeps room for the wider actions and the text
+        // truncates before them instead of running under them.
+        <div className="grid shrink-0 justify-items-end *:col-start-1 *:row-start-1">
           <span
-            className="shrink-0 pt-0.5 type-caption whitespace-nowrap text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-0 group-hover/entry:opacity-0"
+            className="pt-0.5 type-caption whitespace-nowrap text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-0 group-hover/entry:opacity-0"
             title={day(proposal.createdAt)}
           >
             {shortDay(proposal.createdAt)}
           </span>
-          {/* Quiet until the row is hovered or focused, over the label, like the memory lists. */}
-          <div className="absolute top-3 -right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">
+          {/* Quiet until the row is hovered or focused, over the date, like the memory lists. */}
+          <div className="-mt-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">
             {change.kind !== 'remove' && !unworded && (
               <Button
                 size="icon-sm"
@@ -1330,7 +1332,7 @@ function PendingRow({
                     : 'Keep'}
             </Button>
           </div>
-        </>
+        </div>
       )}
     </div>
   );
