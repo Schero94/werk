@@ -484,14 +484,6 @@ export function App() {
   );
 
   // While the agent works in the browser and the chat is in front, a peek over the chat opens its page.
-  const jobsRunning = useMemo(
-    () =>
-      transcript.items.some(
-        i => i.kind === 'tool' && i.job?.state === 'running',
-      ),
-    [transcript.items],
-  );
-
   const peekBrowser = browsingNow(transcript.items, transcript.running)
     ? (browserTabs.tabs.find(t => t.id === agentBrowserId) ??
       browserTabs.tabs.at(-1))
@@ -1083,6 +1075,8 @@ export function App() {
       }
       above={
         <>
+          {/* First, so the commands stack above the queue and changes like the other tabs. */}
+          <JobBar items={transcript.items} />
           {cloudProgress && (
             <div className="flex items-center gap-2 px-3 py-1.5 type-small text-muted-ink">
               <SpinnerIcon size={12} />
@@ -1903,13 +1897,6 @@ export function App() {
                       </div>
                     )}
                 </div>
-
-                {jobsRunning && !showingProjectPage && project && hasItems && (
-                  // In the flow above the message box, not over the transcript, whose end it would hide.
-                  <ComposerDock className="pb-0">
-                    <JobBar items={transcript.items} />
-                  </ComposerDock>
-                )}
 
                 {!showingProjectPage &&
                   project &&

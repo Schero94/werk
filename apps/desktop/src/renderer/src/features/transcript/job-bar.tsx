@@ -1,7 +1,9 @@
 import {shortCommand} from '@n8n-loop/protocol';
 import {useEffect, useMemo, useState} from 'react';
 
+import {TAB_ACTION as ACTION, ComposerTab} from '@/components/composer-tab';
 import {useArtifacts} from '@/features/artifacts/context';
+import {cn} from '@/lib/utils';
 
 import {jobIndex, showJobRow} from './job-refs';
 import {clock, stopJob} from './tool-row';
@@ -52,9 +54,9 @@ export function runningJobs(items: readonly Item[]): RunningJob[] {
 }
 
 /**
- * The thread's background commands, pinned above the message box while they run, so a dev server or a release
- * scrolled far up the transcript stays in sight: each shows its latest line, how long it has run, Show (its row in
- * the transcript) and Stop.
+ * The thread's background commands, in a tab above the message box while they run (like the queue and changes bars),
+ * so a dev server or a release scrolled far up the transcript stays in sight: each shows its latest line, how long it
+ * has run, Show (its row in the transcript) and Stop.
  */
 export function JobBar({
   items,
@@ -76,58 +78,64 @@ export function JobBar({
   if (!live) return null;
 
   return (
-    <div className="pointer-events-auto flex w-full min-w-0 animate-in flex-col overflow-hidden rounded-[12px] bg-surface shadow-(--shadow-md) ring-1 ring-hairline-soft duration-200 fade-in-0">
+    // A tab per command, so two of them stack with the same rounded edges as the tabs below.
+    <>
       {jobs.map(job => {
         const ref = index.byId.get(job.id);
 
         return (
-          <div
+          <ComposerTab
             key={job.id}
-            className="flex min-w-0 items-center gap-2.5 border-hairline-soft py-1 pr-1 pl-3 type-small not-last:border-b"
+            className="animate-in duration-200 fade-in-0"
           >
-            <span className="relative inline-flex size-2 shrink-0">
-              <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
-              <span className="relative inline-flex size-2 rounded-full bg-success" />
-            </span>
-            <span
-              className="shrink-0 font-mono text-[12px] font-medium text-ink"
-              title={job.command}
-            >
-              {shortCommand(job.command)}
-            </span>
-            <span
-              className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-soft"
-              title={job.latest}
-            >
-              {job.latest}
-            </span>
-            {job.waiting && (
-              <span className="shrink-0 text-[11.5px] text-muted-soft">
-                agent is waiting
+            <div className="flex min-w-0 items-center gap-1.5 py-1 pr-2 pl-4">
+              {/* In a 12px slot, so it lines up with the icons of the tabs below. */}
+              <span className="inline-flex size-3 shrink-0 items-center justify-center">
+                <span className="relative inline-flex size-2">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-diff-insert-ink opacity-60" />
+                  <span className="relative inline-flex size-2 rounded-full bg-diff-insert-ink" />
+                </span>
               </span>
-            )}
-            <span className="shrink-0 font-mono text-[11.5px] text-muted-soft tabular-nums">
-              {clock(now - job.startedAt)}
-            </span>
-            {ref && (
+              <span
+                className="shrink-0 py-1 font-mono text-[11.5px] font-medium"
+                title={job.command}
+              >
+                {shortCommand(job.command)}
+              </span>
+              <span
+                className="ml-1 min-w-0 flex-1 truncate font-mono text-[11px] text-muted-ink"
+                title={job.latest}
+              >
+                {job.latest}
+              </span>
+              {job.waiting && (
+                <span className="shrink-0 pl-1 text-muted-ink">
+                  agent is waiting
+                </span>
+              )}
+              <span className="shrink-0 px-1 font-mono text-[11px] text-muted-ink tabular-nums">
+                {clock(now - job.startedAt)}
+              </span>
+              {ref && (
+                <button
+                  type="button"
+                  className={ACTION}
+                  onClick={() => showJobRow(job.id, ref, openCommand)}
+                >
+                  Show
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => showJobRow(job.id, ref, openCommand)}
-                className="shrink-0 cursor-pointer rounded-(--radius-sm) px-1.5 py-0.5 text-[11.5px] text-muted-ink transition-colors hover:bg-surface-strong hover:text-ink"
+                className={cn(ACTION, 'hover:text-danger')}
+                onClick={() => stopJob(job.id)}
               >
-                Show
+                Stop
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => stopJob(job.id)}
-              className="shrink-0 cursor-pointer rounded-(--radius-sm) border border-hairline px-1.5 py-px text-[11.5px] text-muted-ink transition-colors hover:border-danger hover:text-danger"
-            >
-              Stop
-            </button>
-          </div>
+            </div>
+          </ComposerTab>
         );
       })}
-    </div>
+    </>
   );
 }
