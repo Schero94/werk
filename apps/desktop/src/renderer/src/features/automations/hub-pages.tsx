@@ -1,14 +1,15 @@
-import type {
-  Automation,
-  AutomationInput,
-  AutomationsView,
+import {
+  type Automation,
+  type AutomationInput,
+  type AutomationsView,
+  STILL_GOING,
 } from '@n8n-loop/protocol/host-api/automations';
 import type {AppSettings, Workspace} from '@n8n-loop/protocol/host-api/types';
 import {useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
-import {notify} from '@/lib/notify';
+import {dismissNotice, notify, showNotice} from '@/lib/notify';
 
 import {AutomationPage} from './automation-page';
 import {AutomationsPage} from './automations-page';
@@ -65,6 +66,34 @@ export function HubPages({
         notify(enabled ? `${a.name} is on its schedule` : `${a.name} paused`),
     );
 
+  /** Run now. While the last run is still going, offers to start another alongside it. */
+  const runNow = (a: Automation, anyway = false) =>
+    void host
+      .runAutomation(a.id, anyway)
+      .then(() => notify(`Started ${a.name}`))
+      .catch((err: unknown) => {
+        const message = ipcErrorMessage(err);
+        if (anyway || !message.includes(STILL_GOING))
+          return notify(message, 'error');
+
+        const id = showNotice({
+          tone: 'warning',
+          title: STILL_GOING,
+          lines: ['Run it again anyway? Both runs carry on.'],
+          duration: 8000,
+          actions: [
+            {
+              label: 'Run again',
+              primary: true,
+              onClick: () => {
+                dismissNotice(id);
+                runNow(a, true);
+              },
+            },
+          ],
+        });
+      });
+
   switch (hub.page) {
     case 'inbox':
       return (
@@ -105,12 +134,7 @@ export function HubPages({
           onBack={() => onHub({page: 'automations'})}
           onEdit={() => onHub({page: 'edit', id: a.id})}
           onToggle={on => toggle(a, on)}
-          onRunNow={() =>
-            void host
-              .runAutomation(a.id)
-              .then(() => notify(`Started ${a.name}`))
-              .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'))
-          }
+          onRunNow={() => runNow(a)}
           onDelete={() => {
             if (
               !confirm(
