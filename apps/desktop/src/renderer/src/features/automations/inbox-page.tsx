@@ -39,6 +39,8 @@ import {
   type Answer,
   emptyTranscript,
   type Item,
+  ProposalCard,
+  QuestionCard,
   reduce,
 } from '@/features/transcript';
 import {host} from '@/lib/host';
@@ -54,7 +56,6 @@ import {
   modelName,
   ProjectMeta,
   RUN_STATE,
-  runLine,
   ServerStack,
   shortWhen,
   when,
@@ -68,7 +69,10 @@ const FILTERS: {value: Filter; label: string}[] = [
   {value: 'waiting', label: 'Needs you'},
 ];
 
-/** Automation results, newest first, with a reading pane: read, approve and reply without opening each thread. */
+/**
+ * Automation results and threads waiting for you, newest first, with a reading pane: read, approve and reply without
+ * opening each thread.
+ */
 export function InboxPage({
   items,
   projects,
@@ -83,9 +87,9 @@ export function InboxPage({
   projects: readonly Project[];
   models: readonly ModelSummary[];
   defaultModelId: string | null;
-  /** The run open in the reading pane. */
+  /** The entry open in the reading pane, by its id. */
   selected: string | null;
-  onSelect: (runId: string | null) => void;
+  onSelect: (id: string | null) => void;
   onOpenAutomation: (id: string) => void;
   onOpenThread: (threadId: string) => void;
 }) {
@@ -99,11 +103,11 @@ export function InboxPage({
   const groups = (['Today', 'Yesterday', 'Earlier'] as const)
     .map(label => ({
       label,
-      items: shown.filter(i => dayGroup(i.run.startedAt) === label),
+      items: shown.filter(i => dayGroup(i.at) === label),
     }))
     .filter(g => g.items.length > 0);
 
-  const open = items.find(i => i.run.id === selected);
+  const open = items.find(i => i.id === selected);
   const projectOf = (id: string) => projects.find(p => p.id === id);
 
   // Opening a result reads it, like opening a thread.
@@ -123,9 +127,9 @@ export function InboxPage({
   const archive = (item: InboxItem) => {
     if (!item.thread) return;
     void host.archiveThreads([item.thread.id], true);
-    const rest = shown.filter(i => i.run.id !== item.run.id);
-    const at = shown.findIndex(i => i.run.id === item.run.id);
-    onSelect(rest[Math.min(at, rest.length - 1)]?.run.id ?? null);
+    const rest = shown.filter(i => i.id !== item.id);
+    const at = shown.findIndex(i => i.id === item.id);
+    onSelect(rest[Math.min(at, rest.length - 1)]?.id ?? null);
   };
 
   return (
@@ -157,7 +161,7 @@ export function InboxPage({
               title={
                 items.length === 0 ? 'Nothing here yet' : "You're all caught up"
               }
-              detail="Automation results land here as runs finish."
+              detail="Automation results land here as runs finish, and threads that need you as they ask."
             />
           )}
           {groups.map(g => (
@@ -165,18 +169,16 @@ export function InboxPage({
               <SidebarSection className="px-2.5">{g.label}</SidebarSection>
               <div className="flex flex-col">
                 {g.items.map(item => {
-                  const {run, automation, state, unread} = item;
-                  const active = run.id === selected;
-                  const p = projectOf(automation.projectId);
+                  const {id, title, state, unread} = item;
+                  const active = id === selected;
+                  const p = projectOf(item.projectId);
 
                   return (
                     <button
-                      key={run.id}
+                      key={id}
                       type="button"
-                      onClick={() => onSelect(run.id)}
-                      title={
-                        p ? `${automation.name} · ${p.name}` : automation.name
-                      }
+                      onClick={() => onSelect(id)}
+                      title={p ? `${title} · ${p.name}` : title}
                       className={cn(
                         'flex w-full cursor-pointer items-center gap-2.5 rounded-(--radius-sm) px-2 py-1.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card',
                         active && 'bg-surface-card',
@@ -186,8 +188,10 @@ export function InboxPage({
                       <span className="flex size-5 shrink-0 items-center justify-center text-muted-ink">
                         {p ? (
                           <ProjectGlyph icon={p.icon} size={14} />
-                        ) : (
+                        ) : item.kind === 'run' ? (
                           <CalendarClockIcon size={13} />
+                        ) : (
+                          <MessageSquareIcon size={13} />
                         )}
                       </span>
                       <span className="flex min-w-0 flex-1 flex-col">
@@ -200,7 +204,7 @@ export function InboxPage({
                                 : 'font-medium text-body-strong',
                             )}
                           >
-                            {automation.name}
+                            {title}
                           </SidebarLabel>
                           {unread && state !== 'waiting' && (
                             <ThreadStatusMark
@@ -209,7 +213,7 @@ export function InboxPage({
                               }
                             />
                           )}
-                          <SidebarMeta>{shortWhen(run.startedAt)}</SidebarMeta>
+                          <SidebarMeta>{shortWhen(item.at)}</SidebarMeta>
                         </span>
                         <span className="flex min-w-0 items-center gap-1.5 type-caption">
                           {/* The sidebar's marks: the attention dot for approvals, the danger alert for failures. */}
@@ -230,7 +234,7 @@ export function InboxPage({
                               unread ? 'text-body-strong' : 'text-muted-ink',
                             )}
                           >
-                            {runLine(run, state)}
+                            {item.line}
                           </span>
                         </span>
                       </span>
@@ -255,11 +259,15 @@ export function InboxPage({
           </div>
         ) : (
           <ReadingPane
-            key={open.run.id}
+            key={open.id}
             item={open}
-            project={projectOf(open.automation.projectId)}
-            model={modelName(models, open.automation.modelId, defaultModelId)}
-            onOpenAutomation={() => onOpenAutomation(open.automation.id)}
+            project={projectOf(open.projectId)}
+            model={
+              open.kind === 'run'
+                ? modelName(models, open.automation.modelId, defaultModelId)
+                : null
+            }
+            onOpenAutomation={onOpenAutomation}
             onOpenThread={onOpenThread}
             onArchive={() => archive(open)}
           />
@@ -318,16 +326,18 @@ function ReadingPane({
 }: {
   item: InboxItem;
   project: Project | undefined;
-  model: string;
-  onOpenAutomation: () => void;
+  /** The automation's model; a thread of the user's own shows its own in the thread. */
+  model: string | null;
+  onOpenAutomation: (id: string) => void;
   onOpenThread: (threadId: string) => void;
   onArchive: () => void;
 }) {
-  const {run, automation, thread, state} = item;
+  const {thread, state} = item;
+  const run = item.kind === 'run' ? item.run : null;
   const read = useRunThread(thread);
   const answerText =
     read?.digest.answer ||
-    run.error ||
+    run?.error ||
     read?.digest.error ||
     (thread ? '' : 'This run couldn’t start.');
 
@@ -350,7 +360,16 @@ function ReadingPane({
         ...(approved && remember?.length ? {remember} : {}),
       });
 
-      notify(approved ? 'Approved · the run carried on' : 'Denied');
+      const kind = read?.pending.find(p => p.id === requestId)?.action.kind;
+      notify(
+        kind === 'question'
+          ? approved
+            ? 'Answered · it carried on'
+            : 'Skipped'
+          : approved
+            ? 'Approved · it carried on'
+            : 'Denied',
+      );
     } catch (err) {
       notify(ipcErrorMessage(err));
     }
@@ -358,33 +377,41 @@ function ReadingPane({
 
   const tookMs =
     read?.digest.durationMs ??
-    (run.finishedAt ? run.finishedAt - run.startedAt : null);
+    (run?.finishedAt ? run.finishedAt - run.startedAt : null);
 
-  // Questions and app proposals have cards that need the whole thread.
-  const cards = read?.pending.filter(
-    p => p.action.kind !== 'question' && p.action.kind !== 'app',
-  );
+  // A thread of the user's own that's flagged as failed was cut off when the app closed.
+  const label =
+    item.kind === 'thread' && state === 'failed'
+      ? 'Interrupted'
+      : RUN_STATE[state].label;
 
-  const elsewhere = (read?.pending.length ?? 0) > (cards?.length ?? 0);
+  const open =
+    item.kind === 'run'
+      ? () => onOpenAutomation(item.automation.id)
+      : () => onOpenThread(item.thread.id);
 
   return (
     <div className="mx-auto flex max-w-[680px] animate-[rise-in_250ms_var(--ease-out)] flex-col gap-6 px-8 pt-8 pb-10">
       <div className="flex items-start gap-3">
         <ItemIcon>
-          <CalendarClockIcon size={16} />
+          {item.kind === 'run' ? (
+            <CalendarClockIcon size={16} />
+          ) : (
+            <MessageSquareIcon size={16} />
+          )}
         </ItemIcon>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <button
             type="button"
-            onClick={onOpenAutomation}
+            onClick={open}
             className="cursor-pointer self-start type-body-strong text-ink hover:underline"
           >
-            {automation.name}
+            {item.title}
           </button>
           <span className="flex items-center gap-2 type-caption text-muted-ink">
             <StatusDot tone={RUN_STATE[state].tone} />
-            {RUN_STATE[state].label} · {when(run.startedAt)}
-            {run.caughtUp && ' · caught up after n8n Loop opened'}
+            {label} · {when(item.at)}
+            {run?.caughtUp && ' · caught up after n8n Loop opened'}
           </span>
         </div>
         {thread && (
@@ -410,22 +437,15 @@ function ReadingPane({
         )}
       </div>
 
-      {/* The transcript's own approval card, so answering here is the same as in the thread. */}
-      {cards?.map(p => (
-        <ApprovalCard key={p.id} item={p} onAnswer={answer} />
-      ))}
-      {elsewhere && thread && (
-        <p className="type-small text-muted-ink">
-          It asked you something.{' '}
-          <button
-            type="button"
-            className="cursor-pointer text-ink underline"
-            onClick={() => onOpenThread(thread.id)}
-          >
-            Open the thread
-          </button>{' '}
-          to answer.
-        </p>
+      {/* The transcript's own cards, so answering here is the same as in the thread: approvals, questions and proposals. */}
+      {read?.pending.map(p =>
+        p.action.kind === 'question' ? (
+          <QuestionCard key={p.id} item={p} onAnswer={answer} />
+        ) : p.action.kind === 'app' ? (
+          <ProposalCard key={p.id} item={p} onAnswer={answer} />
+        ) : (
+          <ApprovalCard key={p.id} item={p} onAnswer={answer} />
+        ),
       )}
 
       {answerText ? (
@@ -437,13 +457,15 @@ function ReadingPane({
       )}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-hairline-soft pt-4">
-        <Meta icon={<SparklesIcon size={12} />}>{model}</Meta>
+        {model && <Meta icon={<SparklesIcon size={12} />}>{model}</Meta>}
         <ProjectMeta project={project} />
         {tookMs !== null && (
           <Meta icon={<ClockIcon size={12} />}>{duration(tookMs)}</Meta>
         )}
         <span className="flex-1" />
-        <ServerStack names={automation.mcpServers} />
+        {item.kind === 'run' && (
+          <ServerStack names={item.automation.mcpServers} />
+        )}
       </div>
 
       {thread && state !== 'waiting' && (

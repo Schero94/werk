@@ -43,6 +43,7 @@ import {
   memoryOn,
   projectMemoryScopes,
 } from './long-term-memory';
+import {importLegacyMemory} from './memory-import';
 import {readMemorySource} from './memory-source';
 import {MemoryWatch} from './memory-watch';
 import {eventsTranscript} from './memory-watch/transcript';
@@ -146,7 +147,8 @@ export class AppContext {
       onChange: () => push('mcpChanged', null),
     });
 
-    this.memory = new JsonMemoryStore(env, () => settings.secretValues());
+    const memory = new JsonMemoryStore(env, () => settings.secretValues());
+    this.memory = memory;
     this.memory.watch(() => push('memoryChanged', null));
     this.dreamer = new Dreamer({
       env,
@@ -164,6 +166,8 @@ export class AppContext {
           .filter(s => s.kind === 'system'),
       ],
       readSource: async (scope, from) => readMemorySource(store, scope, from),
+      // Asked when a run starts, by which time the watch exists.
+      seen: () => this.memoryWatch.seen(),
       recentThreads: async (scope, since) =>
         store.threads
           .filter(t => t.updatedAt >= since && !t.archivedAt)
@@ -220,6 +224,31 @@ export class AppContext {
       },
     });
 
+    // Memory an earlier copy of the app's data left behind, taken in once.
+    for (const legacyDir of env.legacyDataDirs ?? [])
+      void importLegacyMemory({
+        legacyDir,
+        dataDir: env.dataDir,
+        memory,
+        watch: this.memoryWatch,
+        remotes: store.projects.flatMap(p =>
+          p.sources.flatMap(s =>
+            s.kind === 'folder' && s.repo?.remote
+              ? [{path: s.path, remote: s.repo.remote}]
+              : [],
+          ),
+        ),
+      })
+        .then(done => {
+          if (done)
+            console.info(
+              `[memory] took in ${done.entries} entries from ${legacyDir} (${done.moved} moved to a renamed repository, ${done.rejections} rejections).`,
+            );
+        })
+        .catch(error =>
+          console.warn(`[memory] could not take in ${legacyDir}:`, error),
+        );
+
     this.snapshots = new ThreadSnapshots(store, settings, threadId =>
       this.threadRepos(threadId),
     );
@@ -254,6 +283,8 @@ export class AppContext {
                 askFirst: () => settings.memoryAskFirst,
                 gate: write =>
                   this.memoryWatch.fromAgent({...write, projectId, threadId}),
+                strength: () => this.memoryWatch.strengths(),
+                onRecalled: ids => this.memoryWatch.recalled(ids),
                 ...projectMemoryScopes(store, projectId),
               })
             : undefined,

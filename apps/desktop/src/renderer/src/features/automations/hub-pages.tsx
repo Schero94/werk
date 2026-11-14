@@ -39,8 +39,8 @@ export function HubPages({
   const defaultModelId = settings.defaultModelId ?? null;
 
   // The Inbox opens on the newest result when nothing (or a gone one) is picked.
-  const first = items[0]?.run.id ?? null;
-  const known = items.some(i => i.run.id === selected);
+  const first = items[0]?.id ?? null;
+  const known = items.some(i => i.id === selected);
   useEffect(() => {
     if (hub.page === 'inbox' && view && !known && selected !== first)
       setSelected(first);
