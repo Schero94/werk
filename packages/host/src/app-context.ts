@@ -44,7 +44,7 @@ import {
   projectMemoryScopes,
 } from './long-term-memory';
 import {importLegacyMemory} from './memory-import';
-import {readMemorySource} from './memory-source';
+import {goneFromCode, readMemorySource} from './memory-source';
 import {MemoryWatch} from './memory-watch';
 import {eventsTranscript} from './memory-watch/transcript';
 import {MessageQueue, type OutgoingMessage} from './message-queue';
@@ -166,6 +166,7 @@ export class AppContext {
           .filter(s => s.kind === 'system'),
       ],
       readSource: async (scope, from) => readMemorySource(store, scope, from),
+      gone: (scope, entries) => goneFromCode(store, scope, entries),
       // Asked when a run starts, by which time the watch exists.
       seen: () => this.memoryWatch.seen(),
       recentThreads: async (scope, since) =>
@@ -284,7 +285,12 @@ export class AppContext {
                 gate: write =>
                   this.memoryWatch.fromAgent({...write, projectId, threadId}),
                 strength: () => this.memoryWatch.strengths(),
-                onRecalled: ids => this.memoryWatch.recalled(ids),
+                // Read with a message too short to say what it is about. "New thread" says nothing either.
+                subject: () => {
+                  const title = store.thread(threadId)?.title;
+
+                  return title && title !== 'New thread' ? title : undefined;
+                },
                 ...projectMemoryScopes(store, projectId),
               })
             : undefined,

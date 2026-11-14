@@ -1,7 +1,9 @@
 import {latestObservation} from '@n8n-loop/core';
+import type {MemoryLearned} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
+import {projectMemoryScopes} from '../long-term-memory';
 
 type MemoryHandlers = Pick<
   Handlers,
@@ -13,6 +15,9 @@ type MemoryHandlers = Pick<
   | 'memoryApply'
   | 'memoryHistory'
   | 'memoryRevert'
+  | 'memoryLearned'
+  | 'memoryUndo'
+  | 'memoryNotRelevant'
   | 'memoryThreadNotes'
   | 'memoryCleanup'
 >;
@@ -57,7 +62,73 @@ export function memoryHandlers(ctx: AppContext): MemoryHandlers {
     },
     memoryHistory: id => memory.history(id),
     memoryRevert: (id, version) => memory.revert(id, version, 'user'),
-    memoryCleanup: projectId => ctx.memoryWatch.cleanup(projectId),
+    memoryLearned: async threadId => {
+      const changes = await memory.changes({
+        actor: `thread:${threadId}`,
+        limit: 500,
+      });
+
+      // Newest first: the latest change per entry is what the thread taught it.
+      const latest = new Map<string, (typeof changes)[number]>();
+      for (const r of changes)
+        if (!latest.has(r.entryId)) latest.set(r.entryId, r);
+      const learned: MemoryLearned[] = [];
+
+      for (const r of latest.values()) {
+        // Removals aren't something learned, and bookkeeping (a check, the core set) changes no text.
+        if (!r.after || (r.before && r.before.text === r.after.text)) continue;
+        const now = await memory.get(r.entryId);
+        // Gone since, e.g. undone or merged into another: nothing left to show.
+        if (!now || now.status !== 'active') continue;
+        learned.push({
+          entryId: r.entryId,
+          version: r.version,
+          kind: r.before ? 'updated' : 'added',
+          text: r.after.text,
+          scope: r.after.scope,
+          at: r.at,
+          background: /\(memory watch: /.test(r.reason ?? ''),
+          inferred: r.after.confidence === 'inferred',
+          current: now.version === r.version,
+        });
+      }
+
+      return learned.sort((a, b) => a.at - b.at);
+    },
+    memoryUndo: async (id, version) => {
+      const before = await memory.get(id);
+      const entry = await memory.undo(id, version, 'user');
+      // Undoing an add says it shouldn't have been learned: it isn't suggested again.
+      if (before && !entry) ctx.memoryWatch.removedByUser(before);
+
+      return entry;
+    },
+    memoryNotRelevant: (_threadId, entryId) =>
+      ctx.memoryWatch.notRelevant(entryId),
+    memoryCleanup: async projectId => {
+      // Filing first (topics, cues, merges, what the code no longer has), so the check that follows sees memory as
+      // it will be. A run already under way, or no model to call, leaves this at nothing done.
+      const s = projectMemoryScopes(ctx.store, projectId);
+      const systems = (await memory.scopes())
+        .map(x => x.scope)
+        .filter(x => x.kind === 'system');
+
+      const tidied = await ctx.dreamer
+        .tidy([{kind: 'user'}, s.project, ...s.alsoRead, ...systems])
+        .catch(error => {
+          console.warn('[memory] tidy-up failed:', error);
+
+          return {proposed: 0, applied: 0, checked: 0};
+        });
+
+      const report = await ctx.memoryWatch.cleanup(projectId);
+
+      return {
+        ...report,
+        proposed: report.proposed + tidied.proposed,
+        tidied: tidied.applied,
+      };
+    },
     memoryThreadNotes: threadId => {
       // Saved after each observation, so the file is current enough for a view.
       if (!ctx.store.threads.some(t => t.id === threadId)) return null;

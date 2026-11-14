@@ -16,8 +16,9 @@ import type {WatchCandidate} from './types';
  *
  *   - a signal is a candidate not saved yet (a guess, a fact about where code lives, or one the budget held back),
  *     with the conversations it was seen in. Seen in enough of them, it is promoted to memory;
- *   - a tally per saved entry of the conversations that restated it and how often it was recalled, which is what its
- *     strength comes from: what keeps coming up is recalled first and kept up front.
+ *   - a tally per saved entry of the conversations that restated it and of what became of the turns it was recalled
+ *     in, which is what its strength comes from: what keeps coming up and goes well is recalled first and kept up
+ *     front; what the user corrects the agent after, or says had nothing to do with the work, falls back.
  *
  * It is the watch's own state, like the ledger: never shown to the agent, and losing it only forgets the counts.
  */
@@ -49,6 +50,12 @@ const Tally = z.object({
   threads: z.array(z.string()),
   /** Times it was brought up in a thread because the work touched it. */
   recalled: z.number().int().min(0),
+  /** Of those, the turns that then ran to their end without the user stepping in. */
+  used: z.number().int().min(0).default(0),
+  /** And the turns the user interrupted or stopped: a hint, not proof, that it didn't help. */
+  corrected: z.number().int().min(0).default(0),
+  /** Times the user said it had nothing to do with the thread it was brought up in. */
+  dismissed: z.number().int().min(0).default(0),
   lastAt: z.number(),
 });
 
@@ -69,19 +76,37 @@ const SIGNAL_PREFIX = 'sg_';
 export const isSignalId = (id: string | undefined): id is string =>
   id?.startsWith(SIGNAL_PREFIX) === true;
 
+/** What a turn the user stepped into, and their saying an entry didn't belong, weigh against a turn that went well. */
+const CORRECTED = 0.5;
+const DISMISSED = 3;
+
 /**
- * How much an entry has earned its place, as a multiplier around 1: more for each conversation that showed it and for
- * being recalled, less the longer ago that was. An entry nothing is known about counts as 1.
+ * How much an entry has earned its place, as a multiplier around 1: more for each conversation that showed it and
+ * each turn it was recalled in that went well, less the longer ago that was, and less again when the turns it was
+ * recalled in were corrected or the user said it didn't belong. Being recalled earns nothing by itself: that only
+ * says its words matched. An entry nothing is known about counts as 1.
  */
-export function strengthOf(t: Tally | undefined, now: number): number {
+export function strengthOf(
+  t: z.input<typeof Tally> | undefined,
+  now: number,
+): number {
   if (!t) return 1;
+  const used = t.used ?? 0;
   const earned =
-    1 + 0.35 * Math.log1p(t.threads.length) + 0.1 * Math.log1p(t.recalled);
+    1 + 0.35 * Math.log1p(t.threads.length) + 0.15 * Math.log1p(used);
 
   const fresh =
     0.6 + 0.4 * 0.5 ** (Math.max(0, now - t.lastAt) / WATCH_LIMITS.fadeMs);
 
-  return earned * fresh;
+  // The share of its recalls that went well, starting from the benefit of the doubt.
+  const trust =
+    (1 + used) /
+    (1 +
+      used +
+      CORRECTED * (t.corrected ?? 0) +
+      DISMISSED * (t.dismissed ?? 0));
+
+  return earned * fresh * Math.max(0.2, trust);
 }
 
 export class Evidence {
@@ -297,6 +322,9 @@ export class Evidence {
     return (this.state.entries[entryId] ??= {
       threads: [],
       recalled: 0,
+      used: 0,
+      corrected: 0,
+      dismissed: 0,
       lastAt: this.now(),
     });
   }
@@ -312,17 +340,38 @@ export class Evidence {
     this.save();
   }
 
-  /** Entries were brought up in a thread because its work touched them. */
+  /** Entries were brought up in a thread because its work touched them. What came of it is told to `outcome`. */
   recalled(entryIds: readonly string[]): void {
+    if (!entryIds.length) return;
+    for (const id of entryIds) this.tally(id).recalled++;
+    this.save();
+  }
+
+  /**
+   * The turn entries were recalled in ended: it ran to its end (`used`, which also keeps them fresh), or the user
+   * interrupted or stopped it (`corrected`).
+   */
+  outcome(entryIds: readonly string[], what: 'used' | 'corrected'): void {
     if (!entryIds.length) return;
 
     for (const id of entryIds) {
       const t = this.tally(id);
-      t.recalled++;
-      t.lastAt = this.now();
+      t[what]++;
+      if (what === 'used') t.lastAt = this.now();
     }
 
     this.save();
+  }
+
+  /** The user said an entry had nothing to do with the thread it was brought up in. */
+  notRelevant(entryId: string): void {
+    this.tally(entryId).dismissed++;
+    this.save();
+  }
+
+  /** What is counted for an entry; for tests and a later view of what is being learned. */
+  tallyOf(entryId: string): Tally | undefined {
+    return this.state.entries[entryId];
   }
 
   /** An entry is gone; so is what was counted for it. */

@@ -1,4 +1,4 @@
-import type {Observation} from '@n8n-loop/protocol';
+import type {Observation, RecalledEntry} from '@n8n-loop/protocol';
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import {OUTPUT} from '../../shared/constants.ts';
@@ -20,7 +20,10 @@ export interface NoteCall {
   input: unknown;
 }
 
-/** What the moment is about: the user's message at a turn's start, the calls just made between steps. */
+/**
+ * What the moment is about: the user's message at a turn's start, the calls just made between steps. `text` is only
+ * what the user wrote: a message the app wrote for them (continue, retry) has none.
+ */
 export interface NoteSubject {
   text?: string;
   calls?: readonly NoteCall[];
@@ -38,6 +41,8 @@ interface Note {
   /** What was told, recorded for the next check's `last`; e.g. the threshold a warning was given for. */
   key: string;
   text: string;
+  /** Long-term memory entries the note brings up, so the thread can show which were used. */
+  recalled?: RecalledEntry[];
 }
 
 export interface NoteSource {
@@ -70,7 +75,7 @@ export class NoteLedger {
     step?: number,
     subject: NoteSubject = {},
     whole = false,
-  ): Promise<{notes: string[]; told: Told}> {
+  ): Promise<{notes: string[]; told: Told; recalled: RecalledEntry[]}> {
     const due = this.sources.filter(s => s.at.includes(moment));
     const notes = await Promise.all(
       due.map(s =>
@@ -87,14 +92,16 @@ export class NoteLedger {
 
     const next = {...told};
     const texts: string[] = [];
+    const recalled: RecalledEntry[] = [];
 
     notes.forEach((note, i) => {
       if (!note || (whole && !due[i]!.withContext)) return;
       next[due[i]!.id] = note.key;
       texts.push(note.text);
+      recalled.push(...(note.recalled ?? []));
     });
 
-    return {notes: texts, told: next};
+    return {notes: texts, told: next, recalled};
   }
 }
 

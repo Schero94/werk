@@ -5,6 +5,7 @@ import type {
   MessageIntent,
   PendingAction,
   PermissionRule,
+  RecalledEntry,
   StepUsage,
   TurnRuntime,
   TurnStatus,
@@ -137,6 +138,8 @@ export type Item =
       steps: StepUsage[];
       /** When the turn finished, in ms since the epoch. Absent in threads saved before turn start times were recorded. */
       at?: number;
+      /** Long-term memory entries brought up for the agent during the turn, in the order they were. */
+      recalled?: RecalledEntry[];
     };
 
 /** Answers an approval; `revised` carries the action as the user changed it, for actions that allow it. */
@@ -176,6 +179,8 @@ export interface Transcript {
   steps: StepUsage[];
   /** The model calls of the running turn. */
   turnSteps: StepUsage[];
+  /** Long-term memory entries brought up for the agent in the running turn. */
+  turnRecalled?: RecalledEntry[];
   /** When the running or latest turn started, in ms since the epoch, if known. */
   turnStartedAt?: number;
   /** How the latest stamped turn ran; later turns note where their model or effort changed from it. */
@@ -277,6 +282,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         ...state,
         running: true,
         turnSteps: [],
+        turnRecalled: undefined,
         turnStartedAt: e.at,
         runtime: next ?? prev,
         items: [
@@ -337,6 +343,19 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
             attachments: e.attachments ?? [],
             steered: true,
           },
+        ],
+      };
+
+    // Shown with the turn once it ends (see `turn-end`), not as a row: it says what the agent was given, not what
+    // it did.
+    case 'memory.recalled':
+      return {
+        ...state,
+        turnRecalled: [
+          ...(state.turnRecalled ?? []),
+          ...e.entries.filter(
+            x => !state.turnRecalled?.some(have => have.id === x.id),
+          ),
         ],
       };
 
@@ -611,7 +630,13 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
 
         const items = start === -1 ? state.items : state.items.slice(0, start);
 
-        return {...state, running: false, turnSteps: [], items};
+        return {
+          ...state,
+          running: false,
+          turnSteps: [],
+          turnRecalled: undefined,
+          items,
+        };
       }
 
       const usage = {
@@ -707,6 +732,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         durationMs: e.durationMs,
         steps: state.turnSteps,
         at,
+        ...(state.turnRecalled?.length && {recalled: state.turnRecalled}),
       });
 
       return {
@@ -716,6 +742,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         usage,
         lastTurn: e.usage,
         turnSteps: [],
+        turnRecalled: undefined,
       };
     }
 

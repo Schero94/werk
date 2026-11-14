@@ -1,4 +1,8 @@
-import type {Attachment} from '@n8n-loop/protocol';
+import type {
+  Attachment,
+  MemoryLearned,
+  RecalledEntry,
+} from '@n8n-loop/protocol';
 import {attachmentUrl} from '@n8n-loop/protocol/host-api/preview';
 import type {ModelPricing} from '@n8n-loop/protocol/host-api/types';
 import {GaugeIcon, HistoryIcon, SquareIcon} from 'lucide-react';
@@ -53,6 +57,8 @@ import {
 } from './group-items';
 import {jobIndex, JobIndexContext} from './job-refs';
 import {KeyErrorCard, type KeyFix, KeyFixContext} from './key-error-card';
+import {LearnedChip, UsedChip, useLearned} from './memory-marks';
+import {learnedByTurn} from './memory-turns';
 import {LiveProposals, liveProposalIds, ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
 import {ReviewMessageCard} from './review-message';
@@ -440,6 +446,12 @@ export function TranscriptView({
     running && lastItem?.kind === 'assistant' ? lastItem.id : undefined;
 
   const segments = useMemo(() => segmentsOf(grouped), [grouped]);
+  const learned = useLearned(threadId);
+  const learnedIn = useMemo(
+    () => learnedByTurn(learned, segments),
+    [learned, segments],
+  );
+
   const stopId = useMemo(() => lastStopId(items), [items]);
   const commits = useMemo(
     () => ({outcomes: commitOutcomes(items), running}),
@@ -500,10 +512,15 @@ export function TranscriptView({
                               ))}
                               {((seg.fork &&
                                 (onFork || seg.at !== undefined)) ||
-                                memorySummary(seg.memory)) && (
+                                memorySummary(seg.memory) ||
+                                seg.recalled ||
+                                learnedIn.has(seg.key)) && (
                                 <TurnFooter
                                   at={seg.fork ? seg.at : undefined}
                                   memory={memorySummary(seg.memory)}
+                                  threadId={threadId}
+                                  recalled={seg.recalled}
+                                  learned={learnedIn.get(seg.key)}
                                   onFork={
                                     onFork && seg.fork
                                       ? () => onFork(seg.fork as number)
@@ -601,6 +618,8 @@ interface Segment {
   at?: number;
   /** Memory changes during or right after the turn, shown in its footer on hover rather than as rows. */
   memory: MemoryItem[];
+  /** Long-term memory entries brought up for the agent during the turn. */
+  recalled?: RecalledEntry[];
 }
 
 type MemoryItem = Extract<Item, {kind: 'memory'}>;
@@ -624,6 +643,7 @@ function segmentsOf(grouped: Grouped[]): Segment[] {
       if (current) {
         current.fork = item.turns;
         current.at = item.at;
+        current.recalled = item.recalled;
       }
 
       current = null;
@@ -1155,17 +1175,25 @@ function ContextFullNotice({text, offer}: {text: string; offer: boolean}) {
 }
 
 /**
- * Sits under a finished reply: the fork button and when the turn finished. Hidden until the turn is hovered, so it
- * doesn't compete with the conversation.
+ * Sits under a finished reply: the fork button and when the turn finished, hidden until the turn is hovered so they
+ * don't compete with the conversation, and what long-term memory gave the turn and took from it, which stay in view:
+ * seeing that is how the user knows what the agent knows about them.
  */
 function TurnFooter({
   at,
   onFork,
   memory,
+  threadId,
+  recalled,
+  learned,
 }: {
   at?: number;
   onFork?: () => void;
   memory: ReturnType<typeof memorySummary>;
+  threadId: string | null;
+  /** What the turn was given from long-term memory, and what it taught it: always shown, unlike the rest. */
+  recalled?: RecalledEntry[];
+  learned?: MemoryLearned[];
 }) {
   return (
     <div className="-mt-1 flex flex-wrap items-start gap-x-3 gap-y-1">
@@ -1188,6 +1216,10 @@ function TurnFooter({
         )}
       </div>
       {memory && <MemoryChip summary={memory} />}
+      {threadId && recalled?.length ? (
+        <UsedChip threadId={threadId} entries={recalled} />
+      ) : null}
+      {learned?.length ? <LearnedChip learned={learned} /> : null}
     </div>
   );
 }

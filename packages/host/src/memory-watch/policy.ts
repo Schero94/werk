@@ -119,7 +119,12 @@ export function plan({
       ? label.about
       : undefined;
 
-  const about = labelled ?? candidate.scope;
+  // A task detail is worth keeping while the work lasts: as a goal, which expires on its own.
+  const goal = label?.kind === 'task-detail';
+  const meant = labelled ?? candidate.scope;
+  // Work in progress belongs to the project it is in, even worded as what the user wants ("wants the panel to show
+  // a preview"): in the user's own memory it would follow them into every other project.
+  const about = goal && meant === 'user' ? 'project' : meant;
   const system =
     about === 'system'
       ? labelled === 'system'
@@ -147,8 +152,6 @@ export function plan({
   // Text from an MCP server or a web page could be anyone's.
   const outside = isOutsideSource(candidate.from);
 
-  // A task detail is worth keeping while the work lasts: as a goal, which expires on its own.
-  const goal = label?.kind === 'task-detail';
   // The source's topic wins; else the classifier's, for new entries only, so an update never moves an entry.
   const topic = candidate.topic ?? (near ? undefined : label?.topic);
   // When it applies, for recall: the classifier's words, kept unless the entry already has its own.

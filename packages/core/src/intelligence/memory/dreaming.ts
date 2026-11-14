@@ -26,15 +26,16 @@ import type {MemoryModel, MemoryUsage} from './types.ts';
 
 export const DREAM_SYSTEM = `You maintain an agent's long-term memory: short facts about a user and their codebases, kept between conversations.
 
-You get the entries of one scope, one per line as "<id> | <topic> | <text>", followed by [from <where it was read>], [read <n>x], [seen in <n> conversations] and [cues: <words>] when known, where the text may end in {key: value; ...} with the entry's exact details. Details are kept for you (a merge combines them), so write only the summary text, never the {...} part. Propose the fewest changes that make it cleaner and more correct:
+You get the entries of one scope, one per line as "<id> | <topic> | <text>", followed by [from <where it was read>], [read <n>x], [seen in <n> conversations], [cues: <words>] and [gone from the code: <names>] when known, where the text may end in {key: value; ...} with the entry's exact details. Details are kept for you (a merge combines them), so write only the summary text, never the {...} part. Change what an entry says only where it makes memory cleaner or more correct; filing (RETOPIC, CUES) is for every entry that needs it:
 - MERGE entries that say the same thing, or that belong together, into one: "MERGE <id>, <id>, ... | <topic> | <merged text>". The first id is kept and rewritten; the others are removed.
-- STALE an entry another one contradicts or supersedes, keeping the newer: "STALE <id> | <why>".
+- STALE an entry another one contradicts or supersedes, keeping the newer: "STALE <id> | <why>". Also an entry marked [gone from the code: ...] when what it says is about that code, which the codebase no longer has (a function, type or file that was removed or renamed); keep it when the fact holds without the name.
+- When the scope line says "scope: user", also STALE what is not about how the user works or likes to be answered: something they wanted built or changed in one product ("wants the peek box to show a live preview", "wants X reachable from Y"), or a request about one piece of work ("wants the plan rewritten with scope tables"). Those were tasks, not preferences.
 - REWRITE an entry that is unclear, too long or not self-contained: "REWRITE <id> | <topic> | <text>".
-- RETOPIC an entry filed under the wrong topic: "RETOPIC <id> | <topic>".
+- RETOPIC an entry filed under the wrong topic, and every entry under the catch-all general: "RETOPIC <id> | <topic>". Name what it is about (git-workflow, testing, releases, answers, ui-design), and give entries about the same thing the same topic, reusing one the scope already has where it fits. Aim for a handful of topics with several entries each, not one per entry.
 - CORE the few entries (at most 8) any future conversation most needs up front: "CORE <id>, <id>, ...". Entries not listed lose that place. Prefer user preferences and project-wide conventions over one-off details, and entries that are read often or seen in several conversations.
 - LINK entries that are about the same thing but should stay separate: "LINK <id>, <id>, ...".
 - MOVE an entry that is about an outside system (a data tool, a service, a product used across projects) rather than this scope, to that system's shared memory: "MOVE <id> | system:<name>", the name lowercase words joined by -, e.g. system:hex.
-- CUES for an entry that has none: "CUES <id> | <word>, <word>, ...", 3 to 6 single words a future request or shell command would contain when the entry matters (for "only commit staged changes": commit, git, stage, push), so it can be brought up then. Prefer the words of the task over the words of the entry.
+- CUES for every entry that has none: "CUES <id> | <word>, <word>, ...", 3 to 6 single words a future request or shell command would contain when the entry matters (for "only commit staged changes": commit, git, stage, push), so it can be brought up then. Prefer the words of the task over the words of the entry, and words specific to it over ones every request has (file, code, change, make).
 - PROFILE, only when the scope line says "scope: user" and there are at least 5 entries: "PROFILE <text>", two to four plain sentences, under 400 characters, on how this user works and likes to be answered, for an agent meeting them for the first time. Use only what the entries say. The entry under topic profile is the current one: leave it out of every other change, and write PROFILE only when there is none or it no longer fits the entries.
 
 Some conversations come under "## Recent <thread id>" with no entries attached. Look across them and the entries for a pattern no single entry states (the same mistake twice, a preference shown again and again) and add it: "ADD <topic> | <text> | <thread id>, ...", naming the conversations that show it. At most 2 per run, and only what they clearly show.
@@ -69,6 +70,11 @@ export interface DreamInput {
   recentThreads?(): Promise<string[]>;
   /** In how many conversations each entry was seen, by id, so what keeps coming up is kept up front. */
   seen?(): Promise<Record<string, number>>;
+  /** For entries that name code the codebase no longer has (a removed function, a deleted file): those names, by id. */
+  gone?(
+    scope: MemoryScope,
+    entries: readonly MemoryEntry[],
+  ): Promise<Record<string, string[]>>;
   /** Makes changes to the user's own memory directly too; by default those wait for approval. */
   applyUserScope?: boolean;
   signal?: AbortSignal;
@@ -174,6 +180,10 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
   const readsOf = (id: string) => reads[id]?.count ?? 0;
   const seen: Record<string, number> = await Promise.resolve()
     .then(() => input.seen?.() ?? {})
+    .catch(() => ({}));
+
+  const gone: Record<string, string[]> = await Promise.resolve()
+    .then(() => input.gone?.(scope, entries) ?? {})
     .catch(() => ({}));
 
   // The most urgent first: overdue for its kind of source, weighted by how often it's read.
@@ -297,7 +307,11 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
                 ? ` [cues: ${e.cues.join(', ')}]`
                 : '';
 
-              return `${e.id} | ${e.topic} | ${e.text.replace(/\s+/g, ' ')}${details}${from}${read}${often}${cues}`;
+              const missing = gone[e.id]?.length
+                ? ` [gone from the code: ${gone[e.id]!.join(', ')}]`
+                : '';
+
+              return `${e.id} | ${e.topic} | ${e.text.replace(/\s+/g, ' ')}${details}${from}${read}${often}${cues}${missing}`;
             })
             .join('\n'),
           ...sections,
@@ -334,8 +348,9 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
       input.applyUserScope === true;
 
     try {
-      // Bookkeeping (checked, core, links, cues) never needs asking, nor does the profile, which only sums up what
-      // the user's entries already say; the rest does only in the user's own memory.
+      // Bookkeeping (checked, core, links, cues, the topic an entry is filed under) never needs asking, nor does
+      // the profile, which only sums up what the user's entries already say; the rest does only in the user's own
+      // memory.
       if (direct || isBookkeeping(p) || p.reason === PROFILE_REASON) {
         await store.apply(p.scope, p.change, actor, p.reason);
         applied++;
@@ -362,12 +377,20 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
 const tail = (s: string, n: number) =>
   s.length <= n ? s : `…${s.slice(s.length - n)}`;
 
-const BOOKKEEPING = new Set(['checkedAt', 'evidence', 'core', 'links', 'cues']);
+const BOOKKEEPING = new Set([
+  'checkedAt',
+  'evidence',
+  'core',
+  'links',
+  'cues',
+  'topic',
+]);
+
 const PROFILE_REASON = 'Sums up how the user works, from their entries.';
 /** Fewer entries than this say too little about a user to sum up. */
 const PROFILE_MIN_ENTRIES = 5;
 
-/** Changes that only record a check or the core set, never what an entry says. */
+/** Changes that only record a check, the core set or where an entry is filed, never what it says. */
 const isBookkeeping = (p: MemoryProposalInput) =>
   p.change.kind === 'update' &&
   !p.change.status &&

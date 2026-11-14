@@ -245,6 +245,7 @@ export class JsonMemoryStore implements MemoryStore {
 
     return readLines<MemoryRevision>(this.historyFile)
       .filter(r => r.at >= since)
+      .filter(r => !query.actor || r.actor === query.actor)
       .filter(r => {
         const e = r.after ?? r.before;
 

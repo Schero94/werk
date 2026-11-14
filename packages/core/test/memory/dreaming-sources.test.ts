@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {MemoryEntry} from '@n8n-loop/protocol';
+import type {
+  MemoryChange,
+  MemoryEntry,
+  MemoryProposalInput,
+  MemoryScope,
+  MemoryStore,
+} from '@n8n-loop/protocol';
+import {MockLanguageModelV4} from 'ai/test';
 
 import {
   alignLabels,
   aroundTurn,
   checkPriority,
+  dream,
   parseDream,
   recheckAfter,
 } from '../../src/index.ts';
@@ -159,4 +167,102 @@ test('a system label needs a usable name, else it is elsewhere', () => {
   assert.equal(hex!.about, 'system');
   assert.equal(hex!.system, 'hex');
   assert.equal(none!.about, 'elsewhere');
+});
+
+// Tidying: what a run is told about each entry, and which of its changes wait for the user
+
+/** A model that answers with `lines`, and a store that records what was applied and what was proposed. */
+function tidy(entries: MemoryEntry[], lines: string[]) {
+  const applied: MemoryChange[] = [];
+  const proposed: MemoryChange[] = [];
+  const model = new MockLanguageModelV4({
+    doGenerate: async () => ({
+      content: [{type: 'text', text: lines.join('\n')}],
+      finishReason: {unified: 'stop', raw: 'stop'},
+      usage: {
+        inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+        outputTokens: {total: 5, text: 5, reasoning: 0},
+      },
+      warnings: [],
+    }),
+  });
+
+  const store = {
+    find: async () => entries,
+    reads: async () => ({}),
+    proposals: async () => [],
+    apply: async (_scope: MemoryScope, change: MemoryChange) => {
+      applied.push(change);
+
+      return null;
+    },
+    propose: async (p: MemoryProposalInput) => {
+      proposed.push(p.change);
+    },
+  } as unknown as MemoryStore;
+
+  const asked = () =>
+    JSON.stringify(model.doGenerateCalls.at(-1)?.prompt ?? '');
+
+  return {model, store, applied, proposed, asked};
+}
+
+test('a run is told which entries name code that is gone, and marks them out of date', async () => {
+  const a = entry('a', {text: 'Memory is filtered by `pickLastingFacts()`'});
+  const b = entry('b', {text: 'Tests run with pnpm test'});
+  const t = tidy([a, b], ['STALE a | names code that is gone']);
+  const result = await dream({
+    store: t.store,
+    scope: a.scope,
+    model: {model: t.model},
+    runId: 'x',
+    gone: async () => ({a: ['pickLastingFacts']}),
+  });
+
+  assert.match(t.asked(), /\[gone from the code: pickLastingFacts\]/);
+  assert.doesNotMatch(t.asked(), /pnpm test \[gone/);
+  // A project's memory is changed directly; it can be undone from the entry's history.
+  assert.deepEqual(t.applied, [
+    {kind: 'update', entryId: 'a', fields: {}, status: 'stale'},
+  ]);
+
+  assert.equal(result.applied, 1);
+});
+
+test('in the user’s own memory, filing is done directly and what changes an entry waits for them', async () => {
+  const user: MemoryScope = {kind: 'user'};
+  const a = entry('a', {scope: user, text: 'Only commit staged changes'});
+  const b = entry('b', {
+    scope: user,
+    text: 'Wants approvals reachable from the browser view',
+  });
+
+  const t = tidy(
+    [a, b],
+    [
+      'RETOPIC a | git-workflow',
+      'CUES a | commit, git, stage, push',
+      'STALE b | a feature they wanted, not a way of working',
+    ],
+  );
+
+  await dream({
+    store: t.store,
+    scope: user,
+    model: {model: t.model},
+    runId: 'x',
+  });
+
+  assert.deepEqual(t.applied, [
+    {kind: 'update', entryId: 'a', fields: {topic: 'git-workflow'}},
+    {
+      kind: 'update',
+      entryId: 'a',
+      fields: {cues: ['commit', 'git', 'stage', 'push']},
+    },
+  ]);
+
+  assert.deepEqual(t.proposed, [
+    {kind: 'update', entryId: 'b', fields: {}, status: 'stale'},
+  ]);
 });

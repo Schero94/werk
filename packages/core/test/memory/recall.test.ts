@@ -5,7 +5,12 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import type {MemoryEntry, MemoryScope, MemoryStore} from '@n8n-loop/protocol';
+import type {
+  CoreEvent,
+  MemoryEntry,
+  MemoryScope,
+  MemoryStore,
+} from '@n8n-loop/protocol';
 import {LocalSandbox} from '@n8n-loop/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
@@ -80,15 +85,19 @@ test('recall needs two of an entry’s words, or one cue; one shared word is not
 
 test('recall ranks what the message is most about first, and strength breaks near ties', () => {
   assert.deepEqual(texts('commit and push this'), [staged.text]);
-  assert.deepEqual(texts('commit the staged files'), [staged.text, hooks.text]);
+  // The entry more of the message is about comes first.
+  assert.deepEqual(texts('commit the staged files, hooks run oxlint'), [
+    hooks.text,
+    staged.text,
+  ]);
 
   const boosted = recallMemory({
     entries: all,
-    text: 'commit the staged files',
-    strength: id => (id === hooks.id ? 3 : 1),
+    text: 'commit the staged files, hooks run oxlint',
+    strength: id => (id === staged.id ? 3 : 1),
   });
 
-  assert.equal(boosted[0]!.entry.id, hooks.id);
+  assert.equal(boosted[0]!.entry.id, staged.id);
 });
 
 test('an outside system’s entries come up only when the work touches it', () => {
@@ -100,7 +109,7 @@ test('an outside system’s entries come up only when the work touches it', () =
 
 test('recall leaves out what the caller excludes and what is not active', () => {
   assert.deepEqual(
-    texts('commit the staged files', {
+    texts('commit the staged files, hooks run oxlint', {
       exclude: (e: MemoryEntry) => e.id === staged.id,
     }),
     [hooks.text],
@@ -123,7 +132,207 @@ test('a step’s calls say which systems were touched and which commands ran', (
       {tool: 'run_command', input: {command: 'git commit -m "x"'}},
       {tool: 'read_file', input: {path: 'src/memory.ts'}},
     ]),
-    {text: 'git commit -m "x"', systems: ['hex', 'linear']},
+    {text: 'git commit', systems: ['hex', 'linear']},
+  );
+});
+
+const actions = (command: string) =>
+  callsSubject([{tool: 'run_command', input: {command}}]).text;
+
+test('a command counts for what it does, not the paths it does it to', () => {
+  // Looking around is not something a convention or gotcha is about.
+  assert.equal(
+    actions(
+      'cd apps/desktop/src/renderer/src && grep -n "className=" components/ui/menu.tsx | head -20',
+    ),
+    '',
+  );
+
+  assert.equal(
+    actions('cd packages/host && pnpm test test/memory-watch.test.ts 2>&1'),
+    'pnpm test',
+  );
+
+  assert.equal(
+    actions('CI=1 npx vite build --config ../../previews/vite.config.mts'),
+    'npx vite build',
+  );
+
+  // Quoted text and what a heredoc carries are the command's data.
+  assert.equal(
+    actions(
+      'git add -A && git commit -m "Fix the menu styles" && git push origin main',
+    ),
+    'git add\ngit commit\ngit push origin',
+  );
+
+  assert.equal(
+    actions("git commit -F - <<'EOF'\nThreads can now be archived\nEOF"),
+    'git commit',
+  );
+});
+
+// Precision: entries and messages modelled on real threads, where sharing words used to be enough
+
+const screenshots = entry(
+  'Reports UI issues with screenshots; expects quick visual fixes and reports back when something is still wrong',
+  {scope: user},
+);
+
+const evals = entry(
+  'Prefers monitoring long-running eval workflows with periodic status checks and summary results after completion',
+  {scope: user},
+);
+
+const menus = entry(
+  'Renderer menus share styles in apps/desktop/src/renderer/src/components/ui/menu-styles.ts; use these for new floating lists.',
+);
+
+const scanner = entry(
+  'Personal data scanner: email regex and Luhn-checked card numbers; in packages/host/src/pii-scan.ts',
+);
+
+const hostTests = entry(
+  'Host tests run with `pnpm test` in packages/host (node --test); `vitest run` does not work there.',
+);
+
+const typecheck = entry(
+  'Desktop typecheck: cd apps/desktop && npx tsc --noEmit -p .; lint single files with npx oxlint <file>.',
+);
+
+const engine = entry(
+  'Engine v2 is in development and disabled by default; not on production; defaults to v1 for new workflows',
+);
+
+const opus = entry(
+  "Use the full model ID 'anthropic/claude-opus-5-5', not the shorthand 'anthropic/opus-5-5'.",
+);
+
+const rows = entry(
+  'Job processor sets execution status to running when a worker picks up the job',
+);
+
+const real = [
+  ...all,
+  screenshots,
+  evals,
+  menus,
+  scanner,
+  hostTests,
+  typecheck,
+  engine,
+  opus,
+  rows,
+];
+
+const recalls = (
+  text: string,
+  extra: Partial<Parameters<typeof recallMemory>[0]> = {},
+) => recallMemory({entries: real, text, ...extra}).map(r => r.entry.text);
+
+test('a message brings up the entries it is about', () => {
+  assert.deepEqual(
+    recalls('Default context window should be 200k for every model'),
+    [models.text],
+  );
+
+  assert.deepEqual(recalls('is engine v2 on production?'), [engine.text]);
+  assert.deepEqual(
+    recalls('so if we change the model to opus, what is the command?'),
+    [opus.text],
+  );
+
+  assert.deepEqual(recalls('Tidy the settings page layout a bit'), [
+    tables.text,
+  ]);
+});
+
+test('sharing a few common words with an entry is not being about it', () => {
+  // "reports back", "come back with a report".
+  assert.deepEqual(
+    recalls('yes, do deep research and come back with a simple report'),
+    [],
+  );
+
+  // "long", "status", "check" spread over a question about something else.
+  assert.deepEqual(recalls('how long did the whole thing take?'), []);
+  assert.deepEqual(
+    recalls('can we check and come back with more confidence?'),
+    [],
+  );
+
+  // What the app writes for the user when a turn is retried.
+  assert.deepEqual(
+    recalls(
+      'Your previous turn failed partway because of an error calling the model, not because of anything you did. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.',
+    ),
+    [],
+  );
+});
+
+test('a long message about something else does not bring up an entry it merely contains words of', () => {
+  assert.deepEqual(
+    recalls(
+      'I want to be able to create automations here: every morning I want to run a thing on a schedule. It should sit above projects in the sidebar and have its own page with a list of runs, each with its status, and a way to pause one. Draft me a preview of how the page and the row for each automation could look before you build anything.',
+    ),
+    [],
+  );
+});
+
+test('what the user pasted is not what they asked', () => {
+  assert.deepEqual(
+    recalls(
+      'Pulling main failed:\n```\nerror: cannot pull with rebase: You have unstaged changes.\nerror: Please commit or stash them.\n```\nWork out why and get the branch up to date.',
+    ),
+    [],
+  );
+});
+
+test('paths in a command do not bring up every entry that names a file', () => {
+  const step = (command: string) =>
+    recallMemory({
+      entries: real,
+      ...callsSubject([{tool: 'run_command', input: {command}}]),
+      limit: 2,
+    }).map(r => r.entry.text);
+
+  assert.deepEqual(
+    step(
+      'ls apps packages apps/desktop/src apps/desktop/src/renderer/src/components/ui packages/host/src | head -100',
+    ),
+    [],
+  );
+
+  assert.deepEqual(
+    step(
+      'sed -n 1,80p packages/host/src/pii-scan.ts; cat apps/desktop/package.json',
+    ),
+    [],
+  );
+
+  assert.deepEqual(step('git commit -m "Tidy the renderer menu styles"'), [
+    staged.text,
+  ]);
+
+  assert.deepEqual(
+    step('cd apps/desktop && npx tsc --noEmit -p . && npx oxlint src/main'),
+    [typecheck.text],
+  );
+});
+
+test('a message too short to say what it is about is read with the thread’s subject', () => {
+  assert.deepEqual(recalls('ok do it'), []);
+  assert.deepEqual(
+    recalls('ok do it', {context: 'Is engine v2 enabled on production yet'}),
+    [engine.text],
+  );
+
+  // A message that says enough is read on its own.
+  assert.deepEqual(
+    recalls('Rename the sidebar section and move the icon left', {
+      context: 'Is engine v2 enabled on production yet',
+    }),
+    [],
   );
 });
 
@@ -196,7 +405,7 @@ test('entries the context already shows in full are not told again', async () =>
   const [source] = (await provider([{...staged, core: true}, hooks])).notes!;
   const note = await source!.check({
     moment: 'turn',
-    text: 'commit staged files',
+    text: 'commit staged files, hooks run oxlint',
   });
 
   assert.doesNotMatch(note!.text, /never stage files yourself/);
@@ -265,6 +474,63 @@ test('a thread’s first message carries what memory holds about it, and a later
   assert.doesNotMatch(second!, /Only commit staged changes/);
   // Already told in this thread.
   assert.doesNotMatch(third!, /From long-term memory/);
+});
+
+test('the thread says which entries were brought up, and a message the app wrote brings up none', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-recall-'));
+  const tools = await provider(all);
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model: new MockLanguageModelV4({doStream: [reply('ok'), reply('ok')]}),
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    loadTools: async () => tools,
+    onEvent: e => events.push(e),
+  });
+
+  // Written by the app when a turn is retried: the same words every time, whatever the thread is about.
+  await session.handle({
+    type: 'session.message',
+    text: 'Your previous turn failed. Commit and push again from where you left off.',
+    intent: {kind: 'resume', after: 'failed'},
+  });
+
+  assert.equal(events.filter(e => e.type === 'memory.recalled').length, 0);
+  assert.doesNotMatch(userTexts(session.history)[0]!, /From long-term memory/);
+
+  await session.handle({type: 'session.message', text: 'Please commit this'});
+  const recalled = events.filter(e => e.type === 'memory.recalled');
+  assert.equal(recalled.length, 1);
+  assert.deepEqual(recalled[0]!.moment, 'turn');
+  assert.deepEqual(recalled[0]!.entries, [
+    {id: staged.id, text: staged.text, where: 'yours'},
+  ]);
+
+  // After the turn started, so it belongs to that turn.
+  const started = events.findLastIndex(e => e.type === 'turn.started');
+  assert.ok(events.indexOf(recalled[0]!) > started);
+});
+
+test('a turn stopped before the agent does anything is still taken back when memory brought something up', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-recall-'));
+  const tools = await provider(all);
+  const events: CoreEvent[] = [];
+  const session: Session = new Session({
+    model: new MockLanguageModelV4({doStream: [reply('never seen')]}),
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    // The user stops while the tools are still loading, before the model has been called.
+    loadTools: async () => {
+      session.cancel();
+
+      return tools;
+    },
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle({type: 'session.message', text: 'Please commit this'});
+  assert.equal(events.filter(e => e.type === 'memory.recalled').length, 1);
+  const finished = events.at(-1);
+  assert.equal(finished?.type === 'turn.finished' && finished.withdrawn, true);
+  assert.equal(session.history.length, 0);
 });
 
 // Cues and the profile, from the classifier and dreaming

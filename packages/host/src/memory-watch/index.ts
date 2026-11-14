@@ -82,6 +82,10 @@ interface ThreadState {
   turn?: number;
   /** Where each running tool call reads from, by call id. */
   calls?: Map<string, string>;
+  /** Entries brought up for the agent in the current turn, to count what came of it when the turn ends. */
+  recalled?: Set<string>;
+  /** The user interrupted the current turn. */
+  steered?: boolean;
 }
 
 /** How many threads' watch state is held; the least recently active idle ones beyond it are dropped. */
@@ -170,9 +174,17 @@ export class MemoryWatch {
     this.ledger.reject(texts);
   }
 
-  /** Entries were brought up in a thread because its work touched them. */
-  recalled(entryIds: readonly string[]): void {
-    this.evidence.recalled(entryIds);
+  /**
+   * The user said an entry brought up in a thread had nothing to do with it: the clearest sign recall got it wrong,
+   * so it counts for much less from now on.
+   */
+  notRelevant(entryId: string): void {
+    this.evidence.notRelevant(entryId);
+  }
+
+  /** What is counted for an entry: the conversations that showed it, and what became of its recalls. */
+  tally(entryId: string) {
+    return this.evidence.tallyOf(entryId);
   }
 
   /** How much each entry has earned its place, by id; see `strengthOf`. */
@@ -266,6 +278,7 @@ export class MemoryWatch {
     if (this.stopped || this.deps.mode() === 'off') return;
     const t = this.thread(threadId);
     this.record(t, event);
+    this.follow(t, event);
 
     for (const d of DETECTORS) {
       const out = d.onEvent(event, t.detectors.get(d.name));
@@ -327,6 +340,44 @@ export class MemoryWatch {
         if (t.assistant) this.push(t, `Agent: ${t.assistant}`);
         t.assistant = '';
         break;
+    }
+  }
+
+  /**
+   * Follows what becomes of the entries recalled in a turn. A turn that runs to its end counts for them; one the
+   * user interrupts, or stops after the agent started work, counts against them, a little: the user stepping in is
+   * a hint that what the agent was told didn't help, not proof. Turns that failed or ran out of room say nothing.
+   */
+  private follow(t: ThreadState, event: CoreEvent): void {
+    switch (event.type) {
+      case 'turn.started':
+        t.recalled = undefined;
+        t.steered = false;
+        break;
+
+      case 'memory.recalled': {
+        const ids = event.entries.map(e => e.id);
+        if (this.deps.mode() === 'on') this.evidence.recalled(ids);
+        t.recalled = new Set([...(t.recalled ?? []), ...ids]);
+        break;
+      }
+
+      case 'turn.steered':
+        t.steered = true;
+        break;
+
+      case 'turn.finished': {
+        const ids = [...(t.recalled ?? [])];
+        const steered = t.steered;
+        t.recalled = undefined;
+        t.steered = false;
+        if (!ids.length || this.deps.mode() !== 'on') break;
+        if (steered || (event.status === 'cancelled' && !event.withdrawn))
+          this.evidence.outcome(ids, 'corrected');
+        else if (event.status === 'completed')
+          this.evidence.outcome(ids, 'used');
+        break;
+      }
     }
   }
 

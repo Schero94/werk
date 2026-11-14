@@ -25,6 +25,8 @@ Keep only stable facts: the user's preferences and ways of working (scope "user"
 
 Write the lasting rule, not the request: when the user asks for something about this conversation's work ("rewrite this plan with X"), keep only the general way they want things ("Plans should include X"), and only when it reads as how they always want it.
 
+A scope "user" fact is about how the user works or wants to be answered, in any project. What they want a product to do or look like ("wants the panel to show a live preview", "expects approvals to be reachable from the browser view") is the work being done, not a preference: leave it out.
+
 Keep only what is known: never what wasn't found, what is still open, or a guess.
 
 One subject per fact: never combine facts about two different tools, systems or parts of the codebase in one sentence.

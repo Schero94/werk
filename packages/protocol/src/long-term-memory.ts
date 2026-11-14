@@ -224,6 +224,38 @@ export interface MemoryEntry extends MemoryFields {
 /** Who made a change: the user, or what acted for them. */
 export type MemoryActor = 'user' | `thread:${string}` | `dream:${string}`;
 
+/**
+ * An entry as a thread shows it where it was brought up for the agent (recalled): enough to read it and to say it
+ * didn't belong, without asking the store.
+ */
+export const RecalledEntry = z.object({
+  id: z.string().max(100),
+  text: z.string().max(MAX_MEMORY_TEXT),
+  /** Whose memory it is from: the user's own, the project's, or an outside system's by name. */
+  where: z.string().max(80),
+  inferred: z.boolean().optional(),
+});
+export type RecalledEntry = z.infer<typeof RecalledEntry>;
+
+/**
+ * Something a thread taught long-term memory: an entry it added or changed, by the agent's memory tool or noticed in
+ * the background. What the user sees as "Learned" in the thread, and can undo there.
+ */
+export interface MemoryLearned {
+  entryId: string;
+  /** The version of the entry this change made; what an undo takes back. */
+  version: number;
+  kind: 'added' | 'updated';
+  text: string;
+  scope: MemoryScope;
+  at: number;
+  /** Noticed in the background, after the turn it came from, rather than saved by the agent during one. */
+  background: boolean;
+  inferred: boolean;
+  /** Still the entry's latest state, so undoing it takes back exactly this and nothing made since. */
+  current: boolean;
+}
+
 /** One change to an entry. `after` is null when it was removed; `before` is null when it was added. */
 export interface MemoryRevision {
   entryId: string;
@@ -347,6 +379,8 @@ export const MemoryChangesQuery = z.object({
   since: z.number().int().nonnegative().optional(),
   /** Only these scopes; every scope when absent. */
   scopes: z.array(MemoryScope).max(50).optional(),
+  /** Only changes this actor made, e.g. `thread:<id>` for what a thread taught memory. */
+  actor: z.string().max(200).optional(),
   limit: z.number().int().min(1).max(500).optional(),
 });
 export type MemoryChangesQuery = z.infer<typeof MemoryChangesQuery>;

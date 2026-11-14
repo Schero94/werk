@@ -3,6 +3,7 @@ import {join} from 'node:path';
 
 import {dream, type MemoryModel} from '@n8n-loop/core';
 import {
+  type MemoryEntry,
   type MemoryScope,
   type MemoryStore,
   memoryScopeKey,
@@ -23,6 +24,8 @@ const EVERY_MS = 24 * 60 * 60_000;
 const CHECK_MS = 60 * 60_000;
 /** A run that hasn't finished by then is taken to have died, and another copy may start one. */
 const LEASE_MS = 30 * 60_000;
+/** Entries checked against their source per scope when the user asks for a tidy-up; a nightly run checks fewer. */
+const TIDY_CHECKS = 20;
 
 interface DreamState {
   lastRun?: number;
@@ -47,6 +50,21 @@ export interface DreamerDeps {
   recentThreads?(scope: MemoryScope, since: number): Promise<string[]>;
   /** In how many conversations each entry was seen, by id (memory watch's evidence). */
   seen?(): Record<string, number>;
+  /** The code each entry names that the scope's folders no longer have, by entry id. */
+  gone?(
+    scope: MemoryScope,
+    entries: readonly MemoryEntry[],
+  ): Promise<Record<string, string[]>>;
+}
+
+/** What a run changed. */
+export interface DreamReport {
+  /** Changes waiting for the user. */
+  proposed: number;
+  /** Changes made directly. */
+  applied: number;
+  /** Entries checked against the thread or file they came from. */
+  checked: number;
 }
 
 /**
@@ -99,16 +117,34 @@ export class Dreamer {
 
   /** Dreams over every scope now, unless another copy holds the lease. Returns how many changes it made or proposed. */
   async runOnce(now = Date.now()): Promise<number> {
-    if (this.running) return 0;
+    const report = await this.run(now);
+
+    return report.proposed + report.applied;
+  }
+
+  /**
+   * Tidies some scopes now, because the user asked: the same pass as the daily one, checking more entries against
+   * their source. The daily run still happens when it's due.
+   */
+  tidy(scopes: readonly MemoryScope[], now = Date.now()): Promise<DreamReport> {
+    return this.run(now, scopes);
+  }
+
+  private async run(
+    now: number,
+    only?: readonly MemoryScope[],
+  ): Promise<DreamReport> {
+    const none = {proposed: 0, applied: 0, checked: 0};
+    if (this.running) return none;
     const state = this.read();
     if (
       state.lease &&
       state.lease.owner !== this.owner &&
       state.lease.until > now
     )
-      return 0;
+      return none;
     const model = this.deps.model();
-    if (!model) return 0;
+    if (!model) return none;
 
     this.running = true;
     writeFileAtomic(
@@ -131,7 +167,7 @@ export class Dreamer {
     try {
       const since = state.lastRun ?? now - EVERY_MS;
 
-      for (const scope of await this.deps.scopes()) {
+      for (const scope of only ?? (await this.deps.scopes())) {
         const key = memoryScopeKey(scope);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -144,6 +180,9 @@ export class Dreamer {
             runId,
             ...(this.deps.transcript && {transcript: this.deps.transcript}),
             ...(this.deps.readSource && {readSource: this.deps.readSource}),
+            ...(this.deps.gone && {gone: this.deps.gone}),
+            // Asked for by the user: worth looking at more of the backlog than a nightly run does.
+            ...(only && {maxChecks: TIDY_CHECKS}),
             ...(this.deps.seen && {seen: async () => this.deps.seen!()}),
             ...(this.deps.recentThreads && {
               recentThreads: () => this.deps.recentThreads!(scope, since),
@@ -197,7 +236,10 @@ export class Dreamer {
       writeFileAtomic(
         this.file,
         JSON.stringify({
-          lastRun: now,
+          // A tidy-up of a few scopes doesn't stand in for the daily run over all of them.
+          ...(only
+            ? state.lastRun !== undefined && {lastRun: state.lastRun}
+            : {lastRun: now}),
           usage: usage.filter(u => u.day >= oldest),
         }),
       );
@@ -208,6 +250,6 @@ export class Dreamer {
         `[memory] dreaming checked ${checked} entries, made ${applied} changes, proposed ${proposed}`,
       );
 
-    return proposed + applied;
+    return {proposed, applied, checked};
   }
 }

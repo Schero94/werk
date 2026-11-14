@@ -3,6 +3,7 @@ import {
   type MemoryChange,
   type MemoryEntry,
   MAX_MEMORY_DETAILS,
+  MAX_MEMORY_TEXT,
   MemoryArtifact,
   MemoryDetail,
   MEMORY_SUMMARY_CHARS,
@@ -24,6 +25,7 @@ import {
   callsSubject,
   RECALL_PER_STEP,
   RECALL_PER_TURN,
+  recalledFrom,
   recallMemory,
   recallNote,
 } from '../../../intelligence/memory/recall.ts';
@@ -125,6 +127,11 @@ export interface MemoryToolsOptions {
   strength?: () => Record<string, number> | Promise<Record<string, number>>;
   /** Told which entries were brought up in the thread as its work touched them. */
   onRecalled?: (entryIds: string[]) => void;
+  /**
+   * What the thread is about in a few words (its title), read with a message too short to say so itself ("do it",
+   * "now the other one").
+   */
+  subject?: () => string | undefined;
 }
 
 /** How many recalled entries a thread remembers having been told, so none is told twice. */
@@ -252,6 +259,7 @@ export async function memoryTools(
           ...(systemScopes.length ? await loadSystems() : []),
         ],
         ...subject,
+        ...(moment === 'turn' && {context: opts.subject?.() ?? ''}),
         strength: id => strength[id] ?? 1,
         // Goals, pinned and core entries are in the context in full already.
         exclude: e =>
@@ -268,6 +276,12 @@ export async function memoryTools(
           .slice(-RECALLED_KEPT)
           .join(','),
         text: recallNote(picked),
+        recalled: picked.map(e => ({
+          id: e.id,
+          text: e.text.slice(0, MAX_MEMORY_TEXT),
+          where: recalledFrom(e),
+          ...(e.confidence === 'inferred' && {inferred: true}),
+        })),
       };
     },
   };

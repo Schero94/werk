@@ -10,6 +10,7 @@ import {
   type McpView,
   MemoryChange,
   type MemoryEntry,
+  type MemoryLearned,
   type MemoryProposal,
   MemoryQuery,
   type MemoryRevision,
@@ -432,13 +433,35 @@ export const invokes = {
   memoryRevert: returns<MemoryEntry | null>()(
     z.tuple([Id, z.number().int().min(1)]),
   ),
+  /**
+   * What a thread taught long-term memory, oldest first: entries it added or changed that are still there. The
+   * latest change per entry.
+   */
+  memoryLearned: returns<MemoryLearned[]>()(z.tuple([Id])),
+  /**
+   * Takes back one change to an entry: an added entry is removed (and not suggested again), a changed one goes back
+   * to how it was before.
+   */
+  memoryUndo: returns<MemoryEntry | null>()(
+    z.tuple([Id, z.number().int().min(1)]),
+  ),
+  /**
+   * The user says an entry brought up in a thread had nothing to do with it: it counts for less when ranking what
+   * to bring up from now on.
+   */
+  memoryNotRelevant: returns()(z.tuple([Id, Id])),
   /** A thread's observation log (its short-term memory), or null before the Observer first ran. Read-only. */
   memoryThreadNotes: returns<string | null>()(z.tuple([Id])),
-  /** Checks a project's and the user's memory against today's rules; what fails waits in the inbox as proposals. */
+  /**
+   * Tidies a project's, the user's and the shared memories: files entries under topics, notes when each applies,
+   * merges duplicates and marks what the code no longer has (`tidied` changes, made directly and undoable), then
+   * checks what's left against today's rules; what fails waits in the inbox as proposals.
+   */
   memoryCleanup: returns<{
     checked: number;
     proposed: number;
     skipped: number;
+    tidied: number;
   }>()(z.tuple([Id])),
   /** Where a path the agent mentioned is in the open project, or null when it isn't an existing file there. */
   findFile: returns<{folder: string; relative: string} | null>()(

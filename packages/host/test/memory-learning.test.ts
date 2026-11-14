@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,7 @@ import type {MemoryKind, MemoryModel} from '@n8n-loop/core';
 import type {MemoryEntry, MemoryScope} from '@n8n-loop/protocol';
 
 import {importLegacyMemory} from '../src/memory-import.ts';
+import {codeNames, goneFromCode} from '../src/memory-source.ts';
 import {strengthOf} from '../src/memory-watch/evidence.ts';
 import {
   type ClassifyFn,
@@ -17,6 +19,7 @@ import {
 } from '../src/memory-watch/index.ts';
 import {WATCH_LIMITS} from '../src/memory-watch/limits.ts';
 import {JsonMemoryStore} from '../src/stores/memory-store.ts';
+import type {WorkspaceStore} from '../src/stores/workspace-store.ts';
 import {testEnv} from './host-env.ts';
 
 const repo: MemoryScope = {kind: 'repo', remote: 'github.com/acme/api'};
@@ -150,6 +153,108 @@ test('a habit the user shows becomes memory once a second conversation shows it,
   assert.equal(watch.signals().length, 0);
 });
 
+test('something the user wants built is the project’s work for now, not a preference that follows them everywhere', async () => {
+  const text = 'Wants approvals reachable from the browser view';
+  const {memory, watch} = fresh({
+    classify: classifier({[text]: 'task-detail'}).fn,
+  });
+
+  const [d] = await watch.submit([
+    cand(text, {scope: 'user', from: 'user', source: 'observer'}),
+  ]);
+
+  assert.equal(d!.action, 'saved');
+  assert.equal((await memory.find({scopes: [user]})).length, 0);
+  const [entry] = await memory.find({scopes: [repo]});
+  assert.equal(entry!.text, text);
+  // A goal: shown while the work lasts, then it expires on its own.
+  assert.equal(entry!.kind, 'goal');
+  assert.ok(entry!.expires! > Date.now());
+});
+
+test('what a thread taught memory can be listed by the thread, and undone', async () => {
+  const {memory, watch} = fresh();
+  await watch.submit([cand('Tests run with pnpm -F core test')]);
+  await watch.submit([
+    cand('Releases are cut from the release branch', {threadId: 't2'}),
+  ]);
+
+  const mine = await memory.changes({actor: 'thread:t1'});
+  assert.deepEqual(
+    mine.map(r => r.after?.text),
+    ['Tests run with pnpm -F core test'],
+  );
+
+  // Undoing the add removes the entry; the other thread's is untouched.
+  await memory.undo(mine[0]!.entryId, mine[0]!.version, 'user');
+  assert.deepEqual(
+    (await memory.find({scopes: [repo]})).map(e => e.text),
+    ['Releases are cut from the release branch'],
+  );
+});
+
+test('code an entry names is found by how it is written, and looked up in the project’s folders', async () => {
+  assert.deepEqual(
+    codeNames({
+      text: 'Memory is filtered by `pickLastingFacts()`; see `packages/host/src/pii-scan.ts`',
+      details: [{key: 'type', value: '`ProviderSummary`'}],
+    }),
+    {
+      symbols: ['pickLastingFacts', 'ProviderSummary'],
+      paths: ['packages/host/src/pii-scan.ts'],
+    },
+  );
+
+  // Commands, flags, values and plain words settle nothing about the code.
+  assert.deepEqual(
+    codeNames({
+      text: 'Run `pnpm test` with `--maxWorkers=1`; mode is `provider`, set `N8N_MODEL`, data in `~/Library/x.json`',
+    }),
+    {symbols: [], paths: []},
+  );
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-gone-'));
+  mkdirSync(path.join(dir, 'src'));
+  writeFileSync(
+    path.join(dir, 'src', 'memory.ts'),
+    'export function keepDurable() {}\n',
+  );
+
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', dir, ...args], {stdio: 'ignore'});
+
+  git('init', '-q');
+  git('add', '-A');
+
+  const store = {
+    projects: [
+      {
+        id: 'p1',
+        sources: [
+          {kind: 'folder', name: 'api', path: dir, repo: {remote: repo.remote}},
+        ],
+      },
+    ],
+  } as unknown as WorkspaceStore;
+
+  const entries = [
+    {id: 'a', text: 'Filtering is done by `pickLastingFacts()`'},
+    {
+      id: 'b',
+      text: 'Durable facts pass through `keepDurable` in `src/memory.ts`',
+    },
+    {id: 'c', text: 'The old filter lived in `src/filters/durable.ts`'},
+  ];
+
+  assert.deepEqual(await goneFromCode(store, repo, entries), {
+    a: ['pickLastingFacts'],
+    c: ['src/filters/durable.ts'],
+  });
+
+  // The user's own memory has no folders to look in, so nothing is concluded.
+  assert.deepEqual(await goneFromCode(store, user, entries), {});
+});
+
 test('with ask-first on, a habit shown twice waits in the inbox, and approving it keeps what was seen', async () => {
   const text = 'Prefers working previews over diagrams';
   const {memory, watch} = fresh({
@@ -256,22 +361,91 @@ test('an entry the user removes by hand is not learned again', async () => {
   assert.equal(watch.seen()[entry!.id], undefined);
 });
 
-test('strength grows with the conversations that showed an entry and with recall, and fades when untouched', async () => {
+test('strength grows with the conversations that showed an entry and the turns it helped in, and fades when untouched', () => {
   const now = 1_800_000_000_000;
   const once = {threads: ['a'], recalled: 0, lastAt: now};
-  const often = {threads: ['a', 'b', 'c'], recalled: 4, lastAt: now};
+  const often = {threads: ['a', 'b', 'c'], recalled: 4, used: 4, lastAt: now};
   assert.equal(strengthOf(undefined, now), 1);
   assert.ok(strengthOf(often, now) > strengthOf(once, now));
   assert.ok(
     strengthOf(often, now + 2 * WATCH_LIMITS.fadeMs) < strengthOf(often, now),
   );
 
+  // Being recalled earns nothing: that only says its words matched.
+  assert.equal(strengthOf({...once, recalled: 9}, now), strengthOf(once, now));
+
+  // A turn the user stepped into counts against it a little; their saying it didn't belong, a lot.
+  const corrected = strengthOf({...once, recalled: 1, corrected: 1}, now);
+  const dismissed = strengthOf({...once, recalled: 1, dismissed: 1}, now);
+  assert.ok(corrected < strengthOf(once, now));
+  assert.ok(dismissed < corrected);
+  // And turns that went well make up for a correction.
+  assert.ok(
+    strengthOf({...once, recalled: 5, used: 4, corrected: 1}, now) > corrected,
+  );
+});
+
+/** A turn of thread `t1` in which `ids` were brought up for the agent, ending as `end` says. */
+function turn(
+  watch: MemoryWatch,
+  ids: string[],
+  end: {status: 'completed' | 'cancelled' | 'failed'; steer?: boolean},
+) {
+  const base = {sessionId: 't1', seq: 0};
+  watch.onEvent('t1', {...base, type: 'turn.started', text: 'Run the tests'});
+  watch.onEvent('t1', {
+    ...base,
+    type: 'memory.recalled',
+    moment: 'turn',
+    entries: ids.map(id => ({id, text: 'x', where: 'project'})),
+  });
+
+  if (end.steer)
+    watch.onEvent('t1', {
+      ...base,
+      type: 'turn.steered',
+      at: 1,
+      text: 'No, not like that',
+    });
+
+  watch.onEvent('t1', {
+    ...base,
+    type: 'turn.finished',
+    status: end.status,
+    usage: {inputTokens: 0, outputTokens: 0},
+    durationMs: 1,
+  });
+}
+
+test('what becomes of the turn an entry was recalled in counts for or against it', async () => {
   const {memory, watch} = fresh();
   await watch.submit([cand('Tests run with pnpm -F core test')]);
   const [entry] = await memory.find({scopes: [repo]});
-  const before = watch.strengths()[entry!.id]!;
-  watch.recalled([entry!.id]);
-  assert.ok(watch.strengths()[entry!.id]! > before);
+  const id = entry!.id;
+  const start = watch.strengths()[id]!;
+
+  // Ran to its end: it was used.
+  turn(watch, [id], {status: 'completed'});
+  assert.deepEqual([watch.tally(id)!.recalled, watch.tally(id)!.used], [1, 1]);
+
+  const helped = watch.strengths()[id]!;
+  assert.ok(helped > start);
+
+  // The user interrupted, or stopped the agent after it started: a hint it didn't help.
+  turn(watch, [id], {status: 'completed', steer: true});
+  turn(watch, [id], {status: 'cancelled'});
+  assert.equal(watch.tally(id)!.corrected, 2);
+  const corrected = watch.strengths()[id]!;
+  assert.ok(corrected < helped);
+
+  // A turn that failed says nothing either way, and neither does a turn it wasn't recalled in.
+  turn(watch, [id], {status: 'failed'});
+  turn(watch, [], {status: 'completed'});
+  assert.deepEqual([watch.tally(id)!.used, watch.tally(id)!.corrected], [1, 2]);
+
+  // The user saying it had nothing to do with the thread is the clearest sign.
+  watch.notRelevant(id);
+  assert.ok(watch.strengths()[id]! < corrected * 0.7);
 });
 
 test('a thread’s share of the budget is a day’s, so a long thread keeps learning', async () => {

@@ -9,7 +9,10 @@
       "ignoreDependencies": ["@fontsource-variable/inter"]
     },
     "packages/core": {
-      "entry": ["scripts/*.mjs"]
+      "entry": ["scripts/*.{mjs,ts}"]
+    },
+    "packages/host": {
+      "entry": ["scripts/*.ts"]
     }
   }
 }

@@ -51,6 +51,7 @@ const DURABLE_GUIDELINES = `=== DURABLE FACTS ===
 Last, in <durable>, list facts from the new messages that will still be true and useful in future, unrelated conversations: the user's stated preferences and habits ([user]), and stable facts about the codebase, its commands and conventions ([project]). One line each, tagged, self-contained.
 - Mark with [said] what the user stated in their own words. A [user] line without [said] is only for a way of working the user's own messages show without stating it (a correction, a choice between options, the same kind of request again), worded as the general habit; it is kept as a hint until other conversations show it too. Never infer a preference from the agent's work
 - Write the lasting rule, not the request: a request about something in this conversation ("rewrite this plan with X") is only worth keeping as the general way the user wants things ("Plans should include X"), and only if it reads as how they always want it
+- A [user] line is about how the user works or wants to be answered, in any project. What they want a product to do or look like ("wants the panel to show a live preview", "expects approvals to be reachable from the browser view") is the work, not a preference: leave it out
 - Only what is known: never what wasn't found, what is still open, guesses, plans or the state of the current task
 - One subject per line: never combine facts about two different tools, systems or parts of the codebase
 - When the agent read it from a file or a command's output, end with (from: file:<path>) or (from: command:<cmd>), so it can be checked again
@@ -58,6 +59,27 @@ Last, in <durable>, list facts from the new messages that will still be true and
 - Never secrets, credentials, tokens or personal data
 - Leave out what is already in the long-term memory you are given
 - Most exchanges have none: then write <durable></durable>`;
+
+/** The Observer's other extra section: the reference the whole task leans on, replaced rather than appended. */
+const WORKING_SET_FORMAT = `<working-set>
+Plan
+- [x] 1A: add the owner column (commit 3f2a9c1)
+- [ ] 1B: stop a turn from any process
+Commands
+- tests: cd packages/api && pnpm test src/agents
+- typecheck: cd packages/api && npx tsc --noEmit
+</working-set>`;
+
+const WORKING_SET_GUIDELINES = `=== WORKING SET ===
+
+In <working-set>, keep the short reference the agent needs through the whole task, which the observations would bury. Only two lists:
+- Plan: when the user asked for a plan with several parts to be carried out, its parts as a checklist, each with the id and name the plan gives it, ticked once done (with the commit, if there is one)
+- Commands: the commands found to work for building, checking, testing and running, exactly as they were run, each with a word on what it is for
+It is not a log: nothing about what happened or what was learned, which belongs in <observations>.
+- You are given the current working set. When the new messages change it (a part done, a part added, a command that works or one that turned out wrong), write it again in full: yours replaces it
+- Tick parts, never drop them: a part that is missing from yours is forgotten
+- When nothing in it changed, or the conversation has no such plan and no such commands, leave the tag out
+- Keep it short: one line per part and per command`;
 
 const GUIDELINES = `- Be specific enough for the agent to act on. Good: "User wants errors logged, not thrown, in the sync job". Bad: "User stated a preference"
 - Add 1 to 5 observations per exchange; use terse, dense language
@@ -87,6 +109,10 @@ ${GUIDELINES}
 ${DURABLE_GUIDELINES}
 
 ${DURABLE_FORMAT}
+
+${WORKING_SET_GUIDELINES}
+
+${WORKING_SET_FORMAT}
 
 Remember: these observations are the agent's ONLY memory of this conversation. Make them count.
 
@@ -127,22 +153,37 @@ export function observerPrompt(
     previous &&
       'Do not repeat these existing observations. Your new observations will be appended to them.',
     previous && priorHints(previous),
+    previous?.workingSet && `## Current Working Set\n\n${previous.workingSet}`,
     previous && '---',
     `## New Message History to Observe\n\n${formatTranscript(messages)}`,
     '---',
-    '## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations. Use the format in your instructions: <observations>, then <current-task>, <suggested-response> and <durable>.',
+    '## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations. Use the format in your instructions: <observations>, then <current-task>, <suggested-response> and <durable>, and <working-set> when it changed.',
   );
 }
 
-/** The Reflector's request: the whole memory, then the task. */
-export function reflectorPrompt(memory: Memory): string {
+/**
+ * The Reflector's request: the memory, then the task. `share` is the size to aim for, as a share of the observations'
+ * current length; without one, as short as the Reflector makes them. `older` says these are only the oldest
+ * observations, and newer ones stay as written after them.
+ */
+export function reflectorPrompt(
+  memory: Memory,
+  {share, older}: {share?: number; older?: boolean} = {},
+): string {
+  const length =
+    share === undefined
+      ? 'shorter'
+      : `at about ${Math.round(share * 100)}% of their current length`;
+
   return sections(
     `## Observations\n\n${memory.observations}`,
     memory.currentTask && `## Current Task\n\n${memory.currentTask}`,
     memory.suggestedResponse &&
       `## Suggested Response\n\n${memory.suggestedResponse}`,
     '---',
-    '## Your Task\n\nRewrite these observations as your reflection, shorter but without losing any specifics, in the format in your instructions.',
+    `## Your Task\n\nRewrite these observations as your reflection, ${length} but without losing any specifics, in the format in your instructions.`,
+    older &&
+      'These are the oldest observations: the most recent ones are kept as they are and follow your reflection, so end where these end.',
   );
 }
 
@@ -164,6 +205,23 @@ function sections(...parts: (string | false | undefined)[]): string {
   return parts.filter(Boolean).join('\n\n');
 }
 
+const OTHER_SECTIONS =
+  /<(current-task|suggested-response|durable|working-set)>[\s\S]*?(?:<\/\1>|$)/g;
+
+/**
+ * The share of a reply that is its observations. The other sections aren't kept in the log, so they don't count
+ * towards its size.
+ */
+export function notesShare(text: string): number {
+  if (!text.length) return 1;
+  const other = [...text.matchAll(OTHER_SECTIONS)].reduce(
+    (sum, match) => sum + match[0].length,
+    0,
+  );
+
+  return 1 - other / text.length;
+}
+
 /** The sections of an Observer's or Reflector's reply. A reply without tags is taken as the observations. */
 export function parseOutput(
   text: string,
@@ -174,17 +232,22 @@ export function parseOutput(
   const observations =
     section('observations') ??
     text
-      .replace(/<(current-task|suggested-response|durable)>[\s\S]*/, '')
+      .replace(
+        /<(current-task|suggested-response|durable|working-set)>[\s\S]*/,
+        '',
+      )
       .trim();
 
   const currentTask = section('current-task');
   const suggestedResponse = section('suggested-response');
   const durable = parseDurable(section('durable'));
+  const workingSet = section('working-set');
 
   return {
     durable,
     observations,
     ...(currentTask && {currentTask}),
     ...(suggestedResponse && {suggestedResponse}),
+    ...(workingSet && {workingSet}),
   };
 }

@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
 import {AppProposal} from './app.ts';
+import {RecalledEntry} from './long-term-memory.ts';
 import {MAX_REMEMBERED_RULES, PermissionRule} from './permissions.ts';
 import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
 import {
@@ -261,6 +262,16 @@ export const CoreEvent = z.discriminatedUnion('type', [
     tokensAfter: z.number().optional(),
     step: StepUsage.optional(),
     model: z.string().optional(),
+  }),
+  /**
+   * Long-term memory entries were brought up for the agent because the turn's work touched them: on the user's
+   * message (`turn`), or after a step whose commands or tools did (`step`). Each is told once in a thread.
+   */
+  z.object({
+    ...base,
+    type: z.literal('memory.recalled'),
+    moment: z.enum(['turn', 'step']),
+    entries: z.array(RecalledEntry).min(1).max(10),
   }),
   z.object({...base, type: z.literal('assistant.delta'), text: z.string()}),
   z.object({
