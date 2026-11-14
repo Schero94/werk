@@ -387,7 +387,11 @@ export function EditPage({
                               ? (s.error ?? "Couldn't connect")
                               : s.state === 'needs-auth'
                                 ? 'Needs sign-in'
-                                : 'Not connected yet'}
+                                : s.state === 'starting'
+                                  ? 'Connecting…'
+                                  : s.state === 'authorizing'
+                                    ? 'Signing in…'
+                                    : 'Connects when a run starts'}
                         </ItemDetail>
                       </ItemText>
                       <Switch

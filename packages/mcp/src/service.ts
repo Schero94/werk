@@ -186,7 +186,7 @@ export class McpService {
     name: string,
     timeoutMs: number,
   ): Promise<McpServerStatus | undefined> {
-    await this.sync(true);
+    await this.sync(true, false, [name]);
     const conn = this.manager.get(this.key(name));
     if (conn)
       await Promise.race([
@@ -267,12 +267,16 @@ export class McpService {
     await this.sync(this.autoStart);
   }
 
-  /** Starts the enabled servers and returns the ones that connected, once each has connected or failed. */
-  async connections(): Promise<Connection[]> {
-    const plans = await this.sync(true, true);
+  /**
+   * Starts the enabled servers and returns the ones that connected, once each has connected or failed.
+   * With `only`, just those servers (by name); the others aren't started.
+   */
+  async connections(only?: readonly string[]): Promise<Connection[]> {
+    const plans = await this.sync(true, true, only);
     const out: Connection[] = [];
 
     for (const p of plans) {
+      if (only && !only.includes(p.server.name)) continue;
       const conn = this.manager.get(p.key);
       if (!conn || !p.launch) continue;
       await conn.ready;
@@ -289,7 +293,7 @@ export class McpService {
    */
   async forSession(only?: readonly string[]): Promise<ToolProvider> {
     const picked = (name: string) => !only || only.includes(name);
-    const conns = (await this.connections()).filter(c => picked(c.server));
+    const conns = await this.connections(only);
     const deferred: ToolNamespace[] = conns.map(conn => ({
       name: conn.server,
       summary: mcpSummary(conn),
@@ -424,9 +428,13 @@ export class McpService {
 
   /**
    * Stops connections whose server was removed, disabled or changed. With `start`, connects the
-   * servers that should run; failed ones are only retried with `retry`.
+   * servers that should run (with `only`, just those by name); failed ones are only retried with `retry`.
    */
-  private async sync(start: boolean, retry = false): Promise<Plan[]> {
+  private async sync(
+    start: boolean,
+    retry = false,
+    only?: readonly string[],
+  ): Promise<Plan[]> {
     const plans = this.plan(this.file());
     const wanted = new Map(
       plans.flatMap(p => (p.launch ? [[p.key, p.launchHash] as const] : [])),
@@ -442,6 +450,7 @@ export class McpService {
     if (start) {
       for (const p of plans) {
         if (!p.launch) continue;
+        if (only && !only.includes(p.server.name)) continue;
         if (retry && this.manager.get(p.key)?.state === 'error')
           await this.manager.close(p.key);
         this.manager.connect(

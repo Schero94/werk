@@ -107,6 +107,21 @@ test('servers saved through the service connect, and turning one off writes the 
   );
 });
 
+test('connections for picked servers start only those servers', async () => {
+  const {globalFile, service} = setup();
+  writeJson(globalFile, {mcpServers: {a: server(), b: server()}});
+
+  const conns = await service.connections(['a']);
+  assert.deepEqual(
+    conns.map(c => c.server),
+    ['a'],
+  );
+
+  const state = (n: string) => service.server(n)?.state;
+  assert.equal(state('a'), 'connected');
+  assert.equal(state('b'), 'idle');
+});
+
 test('saved secrets fill ${NAME} values, and a missing one is an error rather than a launch', async () => {
   const saved = new Map<string, string>();
   const secrets: SecretStore = {
