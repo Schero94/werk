@@ -21,6 +21,7 @@ import {useEffect, useState} from 'react';
 
 import {ChipSelect} from '@/components/chip-select';
 import {EmptyState} from '@/components/empty-state';
+import {BrainIcon} from '@/components/icons';
 import {ItemIcon} from '@/components/item-row';
 import {Markdown} from '@/components/markdown';
 import {StatusDot} from '@/components/status-dot';
@@ -31,6 +32,7 @@ import {
   toAttachmentInputs,
   useAttachments,
 } from '@/features/composer';
+import {type MemoryData, MemorySuggestions} from '@/features/memory';
 import {ProjectGlyph} from '@/features/projects';
 import {
   SidebarLabel,
@@ -74,23 +76,31 @@ const FILTERS: {value: Filter; label: string}[] = [
 ];
 
 /**
- * Automation results and threads waiting for you, newest first, with a reading pane: read, approve and reply without
- * opening each thread.
+ * Automation results, threads waiting for you and memory suggestions, newest first, with a reading pane: read, approve
+ * and reply without opening each thread.
  */
 export function InboxPage({
   items,
   projects,
   models,
   defaultModelId,
+  memory,
+  threads,
   selected,
   onSelect,
   onOpenAutomation,
   onOpenThread,
+  onOpenMemory,
 }: {
   items: InboxItem[];
   projects: readonly Project[];
   models: readonly ModelSummary[];
   defaultModelId: string | null;
+  /** Long-term memory: its suggestions are listed in the reading pane of their one entry. */
+  memory: MemoryData;
+  /** To name the thread a suggestion came from. */
+  threads: readonly ThreadSummary[];
+  onOpenMemory: () => void;
   /** The entry open in the reading pane, by its id. */
   selected: string | null;
   onSelect: (id: string | null) => void;
@@ -192,7 +202,9 @@ export function InboxPage({
                     >
                       {/* The project's glyph, as the sidebar shows it. */}
                       <span className="flex size-5 shrink-0 items-center justify-center text-muted-ink">
-                        {p ? (
+                        {item.kind === 'memory' ? (
+                          <BrainIcon size={14} />
+                        ) : p ? (
                           <ProjectGlyph icon={p.icon} size={14} />
                         ) : item.kind === 'run' ? (
                           <CalendarClockIcon size={13} />
@@ -252,6 +264,14 @@ export function InboxPage({
               detail="Pick a result to read it."
             />
           </div>
+        ) : open.kind === 'memory' ? (
+          <MemoryPane
+            item={open}
+            memory={memory}
+            threads={threads}
+            onOpenThread={onOpenThread}
+            onOpenMemory={onOpenMemory}
+          />
         ) : (
           <ReadingPane
             key={open.id}
@@ -354,6 +374,53 @@ function useRunThread(thread: ThreadSummary | undefined) {
   return state;
 }
 
+/** Every memory suggestion in one place: keep, reword or dismiss each, or accept them all. */
+function MemoryPane({
+  item,
+  memory,
+  threads,
+  onOpenThread,
+  onOpenMemory,
+}: {
+  item: Extract<InboxItem, {kind: 'memory'}>;
+  memory: MemoryData;
+  threads: readonly ThreadSummary[];
+  onOpenThread: (threadId: string) => void;
+  onOpenMemory: () => void;
+}) {
+  return (
+    <div className="mx-auto flex max-w-[680px] animate-[rise-in_250ms_var(--ease-out)] flex-col gap-6 px-8 pt-8 pb-10">
+      <div className="flex items-start gap-3">
+        <ItemIcon>
+          <BrainIcon size={16} />
+        </ItemIcon>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <button
+            type="button"
+            onClick={onOpenMemory}
+            className="cursor-pointer self-start type-body-strong text-ink hover:underline"
+          >
+            {item.title}
+          </button>
+          <span className="flex items-center gap-2 type-caption text-muted-ink">
+            <StatusDot tone={RUN_STATE.waiting.tone} />
+            {item.line} · {when(item.at)}
+          </span>
+        </div>
+        <Button variant="outline" size="sm" onClick={onOpenMemory}>
+          <BrainIcon size={13} />
+          Open Memory
+        </Button>
+      </div>
+      <MemorySuggestions
+        data={memory}
+        threads={threads}
+        onOpenThread={onOpenThread}
+      />
+    </div>
+  );
+}
+
 function ReadingPane({
   item,
   project,
@@ -362,7 +429,7 @@ function ReadingPane({
   onOpenThread,
   onArchive,
 }: {
-  item: InboxItem;
+  item: Exclude<InboxItem, {kind: 'memory'}>;
   project: Project | undefined;
   /** The automation's model; a thread of the user's own shows its own in the thread. */
   model: string | null;

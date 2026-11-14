@@ -891,7 +891,7 @@ export function App() {
 
   const canAttach = ready && !showingProjectPage && !showingTab;
 
-  const inbox = inboxCounts(inboxItems(automations, workspace));
+  const inbox = inboxCounts(inboxItems(automations, workspace, memory.pending));
 
   const openHub = (next: HubView) => {
     setShowSettings(false);
@@ -1694,7 +1694,9 @@ export function App() {
                           view={automations}
                           workspace={workspace}
                           settings={settings}
+                          memory={memory}
                           onOpenThread={openRunThread}
+                          onOpenMemory={openMemory}
                         />
                       </McpIconsContext.Provider>
                     ) : showingConflicts ? (
