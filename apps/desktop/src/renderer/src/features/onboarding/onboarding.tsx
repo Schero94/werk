@@ -219,6 +219,15 @@ export function Onboarding({
     onDone();
   };
 
+  /**
+   * Leaves setup from the first screen. Home still opens on the Personal project, so there is somewhere to start a
+   * thread; if it can't be made, setup is left all the same.
+   */
+  const skip = async () => {
+    setBusy(true);
+    await finish().catch(onDone);
+  };
+
   /** Once a model is set: on to the import step when there is something to import, else done. */
   const afterModel = async () => {
     if (canImport) setCurrent('import');
@@ -421,8 +430,9 @@ export function Onboarding({
               <Footer>
                 <button
                   type="button"
-                  className="type-caption text-muted-ink hover:text-ink"
-                  onClick={onDone}
+                  disabled={busy}
+                  className="type-caption text-muted-ink hover:text-ink disabled:opacity-50"
+                  onClick={() => void skip()}
                 >
                   Skip setup for now
                 </button>
