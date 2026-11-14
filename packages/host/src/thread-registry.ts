@@ -231,7 +231,11 @@ export class ThreadRegistry {
           turnRuntime(
             this.deps.settings,
             {modelId, contextWindow, placement, effort},
-            {policy: meta.policy, network: meta.network},
+            // Read fresh: the thread's own policy can change while its session lives (see applyPolicy).
+            {
+              policy: this.deps.store.thread(threadId)?.policy,
+              network: meta.network,
+            },
           ),
           this.live.get(threadId)?.events ?? [],
         ),
@@ -307,6 +311,18 @@ export class ThreadRegistry {
       if (projectId && this.deps.store.thread(id)?.projectId !== projectId)
         continue;
       this.invalidateLive(t);
+    }
+  }
+
+  /**
+   * Hands live sessions the approval policy they should run under now, the thread's own or else the app's, so a change
+   * applies from the agent's next action rather than its next turn. With an id, only that thread's.
+   */
+  applyPolicy(threadId?: string): void {
+    for (const [id, t] of this.live) {
+      if (!t.session || (threadId && id !== threadId)) continue;
+      const meta = this.deps.store.thread(id);
+      t.session.setPolicy(meta?.policy ?? this.deps.settings.policy);
     }
   }
 

@@ -64,6 +64,11 @@ export function ComposerControls({
 
   // In a thread the choice is that thread's; before the first message there's no thread yet, so it sets the model's.
   const threadId = session.threadId;
+  // An automation's run keeps its own approvals and network: show those, and change them on the thread alone.
+  const policyThread = session.threadPolicy ? threadId : null;
+  const networkThread = session.threadNetwork ? threadId : null;
+  const policy = (policyThread && session.threadPolicy) || settings.policy;
+  const network = (networkThread && session.threadNetwork) || settings.network;
 
   const setContext = async (m: ModelInfo, value: string) => {
     const n = Number(value);
@@ -205,18 +210,22 @@ export function ComposerControls({
         </DropdownMenu>
       )}
       <ChipSelect
-        icon={<PolicyIcon policy={settings.policy} />}
+        icon={<PolicyIcon policy={policy} />}
         iconOnly
         tooltip="Approvals"
-        label={POLICIES.find(p => p.value === settings.policy)?.label}
-        value={settings.policy}
+        label={POLICIES.find(p => p.value === policy)?.label}
+        value={policy}
         aria-label="Approval policy"
         heading="How should n8n Loop's actions be approved?"
         onValueChange={async value =>
           onSettings(
-            await host.updateSettings({
-              policy: value as ApprovalPolicy,
-            }),
+            policyThread
+              ? await host.settings({
+                  type: 'settings.setThreadAccess',
+                  threadId: policyThread,
+                  policy: value as ApprovalPolicy,
+                })
+              : await host.updateSettings({policy: value as ApprovalPolicy}),
           )
         }
         options={POLICIES.map(p => ({
@@ -230,13 +239,19 @@ export function ComposerControls({
       <ChipSelect
         iconOnly
         tooltip="Network"
-        label={NETWORK_OPTIONS.find(n => n.value === settings.network)?.label}
-        value={settings.network}
+        label={NETWORK_OPTIONS.find(n => n.value === network)?.label}
+        value={network}
         aria-label="Network for commands"
         heading="Internet access for commands"
         onValueChange={async value =>
           onSettings(
-            await host.updateSettings({network: value as NetworkAccess}),
+            networkThread
+              ? await host.settings({
+                  type: 'settings.setThreadAccess',
+                  threadId: networkThread,
+                  network: value as NetworkAccess,
+                })
+              : await host.updateSettings({network: value as NetworkAccess}),
           )
         }
         options={NETWORK_OPTIONS.map(n => ({

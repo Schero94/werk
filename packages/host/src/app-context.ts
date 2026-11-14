@@ -598,6 +598,7 @@ export class AppContext {
     const {settings, store} = this;
     const projectId = store.activeProjectId;
     const threadId = store.activeThreadId;
+    const own = threadId ? store.thread(threadId) : undefined;
     const info: SessionInfo = {
       projectId,
       threadId,
@@ -607,6 +608,9 @@ export class AppContext {
         : (settings.modelFor(null)?.id ?? null),
       contextWindow: null,
       threadContextLimit: null,
+      // An automation's run keeps its own; the composer shows and changes those rather than the app's.
+      threadPolicy: own?.policy ?? null,
+      threadNetwork: own?.network ?? null,
       pricing: this.pricing(threadId),
       sandbox: null,
       error: null,

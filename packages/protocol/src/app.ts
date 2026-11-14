@@ -123,6 +123,10 @@ function describeSettings(
       return r.contextLimit === null
         ? "Use the model's context window in this thread"
         : `Cap this thread's context window at ${r.contextLimit} tokens`;
+    case 'settings.setThreadAccess':
+      return r.policy
+        ? `Change this thread's approval policy to ${APPROVAL_POLICIES[r.policy].label}`
+        : "Change this thread's internet access";
     case 'settings.removeModel':
       return `Remove ${subject ?? r.modelId}`;
     case 'settings.addCredential':

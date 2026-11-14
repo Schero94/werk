@@ -223,6 +223,16 @@ export const SettingsRequest = z.discriminatedUnion('type', [
     threadId: Id,
     contextLimit: ContextLimit.nullable(),
   }),
+  /**
+   * Changes the approval policy or network of a thread that has its own (an automation's run), in place of the app's.
+   * The policy applies from the agent's next action, even mid-turn; the network from the next message.
+   */
+  z.object({
+    type: z.literal('settings.setThreadAccess'),
+    threadId: Id,
+    policy: ApprovalPolicy.optional(),
+    network: NetworkAccess.optional(),
+  }),
   z.object({
     type: z.literal('settings.addModels'),
     models: z.array(AddModelInput).min(1).max(200),

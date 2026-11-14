@@ -141,7 +141,9 @@ export function HubPages({
       return (
         <EditPage
           key={hub.id ?? `new:${hub.idea ?? ''}`}
-          initial={existing ?? newAutomation(projectId, hub.idea)}
+          initial={
+            existing ?? newAutomation(projectId, hub.idea, settings.policy)
+          }
           existing={existing}
           projects={workspace.projects}
           models={models}

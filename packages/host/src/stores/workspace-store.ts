@@ -594,6 +594,8 @@ export class WorkspaceStore {
         | 'unread'
         | 'interrupted'
         | 'cloudBoxId'
+        | 'policy'
+        | 'network'
       >
     >,
   ): void {

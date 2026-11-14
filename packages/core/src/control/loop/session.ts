@@ -148,7 +148,9 @@ const MEMORY_DEFAULTS: MemoryPolicy = {
   observeMidTurnAtShare: 0.6,
   waitAtShare: 0.9,
   observeAtShare: 0.2,
-  reflectAtShare: 0.6,
+  reflectAtShare: 0.15,
+  reflectToShare: 0.09,
+  workingSetShare: 0.01,
   cacheTtlMs: 5 * 60_000,
 };
 
@@ -335,6 +337,14 @@ export class Session {
 
   get running(): boolean {
     return this.abort !== undefined;
+  }
+
+  /**
+   * What the agent may do without asking, from its next action: the user picked another policy, maybe mid-turn.
+   * Subagents already running keep the policy they started with.
+   */
+  setPolicy(policy: ApprovalPolicy): void {
+    this.opts.policy = policy;
   }
 
   /** The thread's background commands, where this session's sandbox can run them. */
@@ -566,7 +576,7 @@ export class Session {
     });
 
     /** The seq after `turn.started`; still the next one while the agent hasn't said or done anything. */
-    const quietSeq = this.seq;
+    let quietSeq = this.seq;
 
     try {
       const inputs = this.opts.modelInputs ?? {image: true, pdf: false};
@@ -610,7 +620,17 @@ export class Session {
       const over = this.overLimit() > 0;
       if (over) await this.condense(turnStart);
       const resumed = await this.resume(turnStart, over);
-      const context = await this.addContext(turnStart, resumed, text);
+      // Only the user's own words say what the turn is about: a message the app wrote for them (continue, retry,
+      // commit) is the same every time, and would bring up whatever shares its wording.
+      const beforeContext = this.seq;
+      const context = await this.addContext(
+        turnStart,
+        resumed,
+        intent ? undefined : text,
+      );
+
+      // Saying what memory brought up is not the agent saying or doing anything: the turn can still be taken back.
+      quietSeq += this.seq - beforeContext;
       const prompt = promptSizes(this.systemPrompt, context);
       this.promptSizes = {
         ...prompt,
@@ -662,9 +682,16 @@ export class Session {
 
         // Things the agent should know before its next call ride on this step's results, which keeps the history's
         // shape (a user message here would read as a new turn).
-        const {notes, told} = await this.collectNotes('step', step, {
+        const {notes, told, recalled} = await this.collectNotes('step', step, {
           calls: calls.map(c => ({tool: c.toolName, input: c.input})),
         });
+
+        if (recalled.length)
+          this.emit({
+            type: 'memory.recalled',
+            moment: 'step',
+            entries: recalled,
+          });
 
         appendToResults(pending, notes);
         const results: ModelMessage = {
@@ -725,7 +752,7 @@ export class Session {
 
     // Asked either way, so sources can mark where the turn starts. The whole context says all there is to say, except
     // for sources that speak to the message itself (what memory holds about it).
-    const {notes, told} = await this.collectNotes(
+    const {notes, told, recalled} = await this.collectNotes(
       'turn',
       undefined,
       text === undefined ? {} : {text},
@@ -767,6 +794,9 @@ export class Session {
 
     this.messages[index] =
       told && notes.length ? withTold(marked, told) : marked;
+
+    if (recalled.length)
+      this.emit({type: 'memory.recalled', moment: 'turn', entries: recalled});
 
     this.checkpointed = Math.min(this.checkpointed, index);
     this.checkpoint();
@@ -1203,6 +1233,8 @@ export class Session {
       messages: before.slice(start),
       ...(window && {
         reflectAboveTokens: Math.floor(window * memory.reflectAtShare),
+        reflectToTokens: Math.floor(window * memory.reflectToShare),
+        workingSetTokens: Math.floor(window * memory.workingSetShare),
       }),
       ...(maxBatches !== undefined && {maxBatches}),
       signal: AbortSignal.timeout(300_000),

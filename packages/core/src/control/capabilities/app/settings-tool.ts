@@ -550,6 +550,14 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
           'Context window changed',
         );
 
+      case 'settings.setThreadAccess':
+        return ok(
+          `This thread's ${request.policy ? `approval policy is now ${APPROVAL_POLICIES[request.policy].label}` : 'internet access changed'}.${note}`,
+          request.policy
+            ? `Approval policy: ${APPROVAL_POLICIES[request.policy].label}`
+            : 'Internet access changed',
+        );
+
       case 'settings.updateModel': {
         const m = model(request.modelId);
         if (

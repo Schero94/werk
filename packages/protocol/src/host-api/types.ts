@@ -1,9 +1,11 @@
 import type {
   AdapterId,
+  ApprovalPolicy,
   Attachment,
   CoreEvent,
   MessageIntent,
   ModelReasoning,
+  NetworkAccess,
   SettingsView,
   StepUsage,
 } from '../index.ts';
@@ -533,6 +535,10 @@ export interface SessionInfo {
   contextWindow: number | null;
   /** This thread's own cap, or null when it uses the model's setting. */
   threadContextLimit: number | null;
+  /** This thread's own approval policy (an automation's run keeps one), or null when it follows the app's. */
+  threadPolicy: ApprovalPolicy | null;
+  /** This thread's own internet access for commands, or null when it follows the app's. */
+  threadNetwork: NetworkAccess | null;
   /** The thread model's prices, for showing what the thread cost. Null when the catalog doesn't list them. */
   pricing: ModelPricing | null;
   sandbox: string | null;

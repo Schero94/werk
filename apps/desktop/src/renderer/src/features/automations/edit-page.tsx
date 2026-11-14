@@ -1,4 +1,9 @@
-import type {Attachment, ModelSummary, NetworkAccess} from '@n8n-loop/protocol';
+import type {
+  ApprovalPolicy,
+  Attachment,
+  ModelSummary,
+  NetworkAccess,
+} from '@n8n-loop/protocol';
 import {
   type Automation,
   type AutomationInput,
@@ -128,10 +133,11 @@ function toInput(d: Draft): AutomationInput {
   };
 }
 
-/** A new automation: blank, or filled from an idea, in the project the user is in. */
+/** A new automation: blank, or filled from an idea, in the project the user is in, starting from the app's approval policy like a new thread does. */
 export function newAutomation(
   projectId: string,
   idea: number | undefined,
+  policy: ApprovalPolicy,
 ): Initial {
   const from = idea === undefined ? undefined : IDEAS[idea];
 
@@ -141,8 +147,7 @@ export function newAutomation(
     projectId,
     modelId: null,
     effort: null,
-    // Nobody watches a run: ask by default, so anything that changes things waits in the Inbox.
-    policy: 'ask',
+    policy,
     network: null,
     mcpServers: from ? from.mcpServers : null,
     schedule: from?.schedule ?? {kind: 'weekdays', time: '08:00'},

@@ -40,7 +40,14 @@ export function applySettings(ctx: AppContext, req: SettingsRequest): void {
   switch (req.type) {
     case 'settings.setPolicy':
       settings.update({policy: req.policy});
+      // Threads that follow the app's policy switch from their next action, even mid-turn.
+      threads.applyPolicy();
       break;
+
+    case 'settings.setThreadAccess':
+      setThreadAccess(ctx, req);
+      break;
+
     case 'settings.addRule':
       settings.addRules([req.rule]);
       break;
@@ -100,7 +107,11 @@ export function applySettings(ctx: AppContext, req: SettingsRequest): void {
   // Picking a model only changes the thread's; a new effort applies wherever the model runs.
   if (req.type === 'settings.selectModel' && req.effort === undefined) {
     if (req.threadId) threads.invalidate(req.threadId);
-  } else if (req.type === 'settings.setThreadContext') {
+  } else if (
+    req.type === 'settings.setThreadContext' ||
+    req.type === 'settings.setThreadAccess'
+  ) {
+    // A new network needs a new sandbox; the policy has already reached the live session.
     threads.invalidate(req.threadId);
   } else {
     threads.invalidateAll();
@@ -110,6 +121,21 @@ export function applySettings(ctx: AppContext, req: SettingsRequest): void {
 
   ctx.broadcastSession();
   ctx.broadcastSettings();
+}
+
+/** An automation's run keeps its own policy and network; the composer changes them on the thread alone. */
+function setThreadAccess(
+  {store, threads}: AppContext,
+  req: Extract<SettingsRequest, {type: 'settings.setThreadAccess'}>,
+): void {
+  if (!store.thread(req.threadId)) throw new Error('Thread not found.');
+  store.updateThread(req.threadId, {
+    ...(req.policy && {policy: req.policy}),
+    ...(req.network && {network: req.network}),
+  });
+
+  // The policy reaches the live session at once, so a waiting turn's next action follows it.
+  if (req.policy) threads.applyPolicy(req.threadId);
 }
 
 /**
