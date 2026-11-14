@@ -1,0 +1,567 @@
+import {readdirSync, readFileSync, realpathSync, statSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+import {parseSkill} from '@n8n-loop/core';
+import {
+  McpSecretName,
+  McpServerConfig,
+  McpServerName,
+} from '@n8n-loop/protocol';
+import type {ImportApp, ImportAppId} from '@n8n-loop/protocol/host-api/imports';
+import {parse as parseToml} from 'smol-toml';
+
+import {findSecrets} from './secret-scan';
+
+/** An MCP server another agent has, in n8n Loop's own config shape. Secrets are still inline. */
+export interface FoundServer {
+  name: string;
+  config: McpServerConfig;
+  from: ImportAppId[];
+  /** n8n Loop has a server of this name already. */
+  existing: boolean;
+}
+
+interface FoundProject {
+  /** The folder, as the file system spells it. */
+  path: string;
+  from: ImportAppId[];
+  /** The folder is a project's source already. */
+  existing: boolean;
+}
+
+interface FoundSkill {
+  /** Its folder's name, which is also the folder it is copied to. */
+  name: string;
+  dir: string;
+  from: ImportAppId[];
+  /** `~/.agents/skills` has a skill of this name already. */
+  existing: boolean;
+}
+
+export interface FoundSetup {
+  apps: ImportApp[];
+  servers: FoundServer[];
+  projects: FoundProject[];
+  skills: FoundSkill[];
+}
+
+/** What n8n Loop already has, so a scan can tell what is new. */
+export interface Existing {
+  /** MCP server names. */
+  servers: readonly string[];
+  /** Folders that are already a project's source. */
+  folders: readonly string[];
+}
+
+/** What one agent has, as its files give it. */
+interface AppSetup {
+  servers: Record<string, unknown>;
+  /** How its server entries are written. */
+  dialect: Dialect;
+  projects: string[];
+  skillDirs: string[];
+}
+
+type Dialect = 'standard' | 'codex' | 'opencode';
+type Json = Record<string, unknown>;
+
+const isObject = (v: unknown): v is Json =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+const exists = (file: string) => statSync(file, {throwIfNoEntry: false});
+
+/** A file's text, or undefined when it can't be read. */
+function read(file: string): string | undefined {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** An object from a file a person may have edited by hand; undefined when missing or broken. */
+function readObject(
+  file: string,
+  parse: (text: string) => unknown = JSON.parse,
+): Json | undefined {
+  const text = read(file);
+  if (text === undefined) return undefined;
+
+  try {
+    const value = parse(text);
+
+    return isObject(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** JSON with comments and trailing commas, as opencode's config allows. */
+export function parseJsonc(text: string): unknown {
+  let out = '';
+  let i = 0;
+
+  while (i < text.length) {
+    const c = text[i]!;
+
+    if (c === '"') {
+      const start = i++;
+      while (i < text.length && text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
+      out += text.slice(start, ++i);
+    } else if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+    } else if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end < 0 ? text.length : end + 2;
+    } else if (c === ',' && /^\s*[}\]]/.test(text.slice(i + 1))) {
+      i++;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+
+  return JSON.parse(out);
+}
+
+const strings = (v: unknown): Record<string, string> | undefined => {
+  if (!isObject(v)) return undefined;
+
+  const out = Object.fromEntries(
+    Object.entries(v).filter(
+      (e): e is [string, string] => typeof e[1] === 'string',
+    ),
+  );
+
+  return Object.keys(out).length > 0 ? out : undefined;
+};
+
+const list = (v: unknown): string[] | undefined =>
+  Array.isArray(v) && v.length > 0 && v.every(x => typeof x === 'string')
+    ? v
+    : undefined;
+
+const text = (v: unknown): string | undefined =>
+  typeof v === 'string' && v.trim() ? v : undefined;
+
+/** One server entry in n8n Loop's shape, or undefined when it isn't a usable server. */
+function toConfig(
+  entry: unknown,
+  dialect: Dialect,
+  home: string,
+): McpServerConfig | undefined {
+  if (!isObject(entry)) return undefined;
+  let draft: Json;
+
+  if (dialect === 'opencode') {
+    // `command` is the program and its arguments together; `{env:NAME}` reads the environment.
+    const command = list(entry.command);
+
+    draft = {
+      command: command?.[0],
+      args: command && command.length > 1 ? command.slice(1) : undefined,
+      env: strings(entry.environment),
+      url: text(entry.url),
+      headers: strings(entry.headers),
+      disabled: entry.enabled === false ? true : undefined,
+    };
+  } else if (dialect === 'codex') {
+    const headers = {
+      ...strings(entry.http_headers),
+      // Headers whose value Codex reads from an environment variable.
+      ...Object.fromEntries(
+        Object.entries(strings(entry.env_http_headers) ?? {}).map(
+          ([header, name]) => [header, `\${${name}}`],
+        ),
+      ),
+      ...(text(entry.bearer_token_env_var)
+        ? {Authorization: `Bearer \${${entry.bearer_token_env_var as string}}`}
+        : {}),
+    };
+
+    draft = {
+      command: text(entry.command),
+      args: list(entry.args),
+      env: strings(entry.env),
+      url: text(entry.url),
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
+      disabled: entry.enabled === false ? true : undefined,
+    };
+  } else {
+    draft = {
+      command: text(entry.command),
+      args: list(entry.args),
+      env: strings(entry.env),
+      url: text(entry.url),
+      headers: strings(entry.headers),
+      disabled: entry.disabled === true ? true : undefined,
+    };
+  }
+
+  // The other agents' ways of reading the environment and the home folder, in n8n Loop's `${NAME}` form.
+  const translated = JSON.parse(
+    JSON.stringify(draft, (_, v) =>
+      typeof v === 'string'
+        ? v
+            .replaceAll(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, '${$1}')
+            .replaceAll(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, '${$1}')
+            .replaceAll('${userHome}', home)
+        : v,
+    ),
+  );
+
+  const parsed = McpServerConfig.safeParse(translated);
+
+  return parsed.success ? parsed.data : undefined;
+}
+
+/** A name n8n Loop accepts for a server, as close to the original as it allows; undefined when nothing is left. */
+function serverName(name: string): string | undefined {
+  const clean = name
+    .trim()
+    .replaceAll(/[^A-Za-z0-9_-]+/g, '-')
+    .replaceAll(/^-+|-+$/g, '')
+    .slice(0, 40);
+
+  return McpServerName.safeParse(clean).success ? clean : undefined;
+}
+
+/** `LANG_TRACER_TOKEN` from "lang-tracer token": a name a secret can have. */
+export function secretName(words: string): string {
+  const name = words
+    .toUpperCase()
+    .replaceAll(/[^A-Z0-9]+/g, '_')
+    .replaceAll(/^_+|_+$/g, '')
+    .slice(0, 100);
+
+  return /^[A-Z_]/.test(name) ? name : `MCP_${name}`.slice(0, 100);
+}
+
+const SECRET_WORDS = /key|token|secret|password|passwd|credential|auth|cookie/i;
+/** "Bearer abc": the scheme stays in the config, only what follows it is secret. */
+const SCHEME = /^(Bearer|Basic|Token)\s+(?=\S)/i;
+
+/**
+ * A server's config with the secrets in its `env` and `headers` taken out: each becomes a `${NAME}` placeholder, and
+ * the values come back by name to save apart from the config. A value is a secret when its variable or header is named
+ * like one, or it looks like a credential. What is already a placeholder stays.
+ */
+export function liftSecrets(
+  server: string,
+  config: McpServerConfig,
+): {config: McpServerConfig; secrets: Record<string, string>} {
+  const secrets: Record<string, string> = {};
+
+  const lift = (
+    values: Record<string, string> | undefined,
+    nameFor: (key: string) => string,
+  ) =>
+    values &&
+    Object.fromEntries(
+      Object.entries(values).map(([key, value]) => {
+        const scheme = SCHEME.exec(value)?.[0] ?? '';
+        const secret = value.slice(scheme.length);
+
+        if (
+          !secret.trim() ||
+          value.includes('${') ||
+          !(SECRET_WORDS.test(key) || findSecrets(`${key}=${value}`).length > 0)
+        )
+          return [key, value];
+
+        let name = nameFor(key);
+        // Two values that would share a name, e.g. headers differing only in punctuation.
+        while (Object.hasOwn(secrets, name) && secrets[name] !== secret)
+          name = `${name}_2`.slice(0, 100);
+        secrets[name] = secret;
+
+        return [key, `${scheme}\${${name}}`];
+      }),
+    );
+
+  const env = lift(config.env, key =>
+    McpSecretName.safeParse(key).success ? key : secretName(`${server}_${key}`),
+  );
+
+  const headers = lift(config.headers, key =>
+    secretName(`${server}_${/^authorization$/i.test(key) ? 'token' : key}`),
+  );
+
+  return {
+    config: {...config, ...(env && {env}), ...(headers && {headers})},
+    secrets,
+  };
+}
+
+/** The folders a `file://` workspace was opened on, from Cursor's (VS Code's) per-workspace records. */
+function cursorWorkspaces(storage: string): string[] {
+  let entries: string[];
+
+  try {
+    entries = readdirSync(storage);
+  } catch {
+    return [];
+  }
+
+  return entries.flatMap(entry => {
+    const folder = readObject(
+      path.join(storage, entry, 'workspace.json'),
+    )?.folder;
+
+    // Remote and virtual workspaces have other schemes.
+    if (typeof folder !== 'string' || !folder.startsWith('file://')) return [];
+
+    try {
+      return [fileURLToPath(folder)];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** Where Cursor keeps its user data, as VS Code does on each platform. */
+function cursorUserData(home: string, platform: NodeJS.Platform): string {
+  if (platform === 'darwin')
+    return path.join(home, 'Library', 'Application Support', 'Cursor');
+  if (platform === 'win32')
+    return path.join(home, 'AppData', 'Roaming', 'Cursor');
+
+  return path.join(home, '.config', 'Cursor');
+}
+
+const APP_NAMES: Record<ImportAppId, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  cursor: 'Cursor',
+  opencode: 'opencode',
+};
+
+/** Each agent's setup when it is installed, in the order shown. */
+function readApps(
+  home: string,
+  platform: NodeJS.Platform,
+): [ImportAppId, AppSetup][] {
+  const apps: [ImportAppId, AppSetup][] = [];
+  const at = (...parts: string[]) => path.join(home, ...parts);
+
+  // Claude Code: one file for its user-wide servers and the folders it was run in.
+  const claude = readObject(at('.claude.json'));
+
+  if (claude || exists(at('.claude')))
+    apps.push([
+      'claude-code',
+      {
+        servers: isObject(claude?.mcpServers) ? claude.mcpServers : {},
+        dialect: 'standard',
+        projects: isObject(claude?.projects)
+          ? Object.keys(claude.projects)
+          : [],
+        skillDirs: [at('.claude', 'skills')],
+      },
+    ]);
+
+  // Codex, CLI and desktop app alike.
+  if (exists(at('.codex'))) {
+    const config = readObject(at('.codex', 'config.toml'), parseToml);
+
+    apps.push([
+      'codex',
+      {
+        servers: isObject(config?.mcp_servers) ? config.mcp_servers : {},
+        dialect: 'codex',
+        projects: isObject(config?.projects)
+          ? Object.keys(config.projects)
+          : [],
+        skillDirs: [at('.codex', 'skills')],
+      },
+    ]);
+  }
+
+  if (exists(at('.cursor'))) {
+    const config = readObject(at('.cursor', 'mcp.json'));
+
+    apps.push([
+      'cursor',
+      {
+        servers: isObject(config?.mcpServers) ? config.mcpServers : {},
+        dialect: 'standard',
+        projects: cursorWorkspaces(
+          path.join(cursorUserData(home, platform), 'User', 'workspaceStorage'),
+        ),
+        skillDirs: [at('.cursor', 'skills')],
+      },
+    ]);
+  }
+
+  // opencode keeps its projects in a database, which isn't read: only its servers and skills come over.
+  const opencode = at('.config', 'opencode');
+
+  if (exists(opencode) || exists(at('.local', 'share', 'opencode'))) {
+    const config = ['opencode.json', 'opencode.jsonc', 'config.json']
+      .map(file => readObject(path.join(opencode, file), parseJsonc))
+      .find(Boolean);
+
+    apps.push([
+      'opencode',
+      {
+        servers: isObject(config?.mcp) ? config.mcp : {},
+        dialect: 'opencode',
+        projects: [],
+        skillDirs: [
+          path.join(opencode, 'skills'),
+          path.join(opencode, 'skill'),
+        ],
+      },
+    ]);
+  }
+
+  return apps;
+}
+
+/** A folder as the file system spells it, so two spellings of one folder compare equal; undefined when it isn't one. */
+function realFolder(folder: string): string | undefined {
+  try {
+    const real = realpathSync.native(folder);
+
+    return statSync(real).isDirectory() ? real : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const inside = (child: string, parent: string) => {
+  const rel = path.relative(parent, child);
+
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
+/**
+ * Whether a folder an agent was opened on is a project worth offering. Agents record every folder they ever ran in, so
+ * most are not: worktrees and config under dot-folders, folders inside `node_modules`, temporary folders, and the home
+ * folder itself.
+ */
+function isProjectFolder(folder: string, home: string): boolean {
+  if (folder === home || folder === path.parse(folder).root) return false;
+  if (inside(home, folder)) return false;
+
+  const parts = (
+    inside(folder, home) ? path.relative(home, folder) : folder
+  ).split(path.sep);
+
+  if (parts.includes('node_modules')) return false;
+  // Inside the home folder, dot-folders hold tools' own data; elsewhere the path is taken as it is.
+  if (inside(folder, home) && parts.some(p => p.startsWith('.'))) return false;
+
+  const temporary = [tmpdir(), '/tmp', '/private/tmp', '/var/folders'].flatMap(
+    t => [t, realFolder(t) ?? t],
+  );
+
+  // A home folder that is itself temporary (a test's, a container's) has its projects there too.
+  return !temporary.some(
+    t => !inside(home, t) && (folder === t || inside(folder, t)),
+  );
+}
+
+const byName = (a: {name: string}, b: {name: string}) =>
+  a.name.localeCompare(b.name, undefined, {sensitivity: 'base'});
+
+/**
+ * What Claude Code, Codex, Cursor and opencode have set up under `home`, with what n8n Loop already has marked
+ * `existing`. It only reads. Something several agents have is listed once, with the config of the first that has it.
+ */
+export function findSetups(
+  home: string,
+  existing: Existing = {servers: [], folders: []},
+  platform: NodeJS.Platform = process.platform,
+): FoundSetup {
+  const realHome = realFolder(home) ?? home;
+  const apps = readApps(home, platform);
+
+  const haveServers = new Set(existing.servers.map(n => n.toLowerCase()));
+  const haveFolders = new Set(existing.folders.map(f => realFolder(f) ?? f));
+
+  const servers = new Map<string, FoundServer>();
+  const projects = new Map<string, FoundProject>();
+  const skills = new Map<string, FoundSkill>();
+  const globalSkills = path.join(home, '.agents', 'skills');
+
+  for (const [app, setup] of apps) {
+    for (const [rawName, entry] of Object.entries(setup.servers)) {
+      const name = serverName(rawName);
+      const config = toConfig(entry, setup.dialect, home);
+      if (!name || !config) continue;
+      const key = name.toLowerCase();
+      const found = servers.get(key);
+
+      if (found) found.from.push(app);
+      else
+        servers.set(key, {
+          name,
+          config,
+          from: [app],
+          existing: haveServers.has(key),
+        });
+    }
+
+    for (const folder of setup.projects) {
+      const real = path.isAbsolute(folder) ? realFolder(folder) : undefined;
+      if (!real || !isProjectFolder(real, realHome)) continue;
+      const found = projects.get(real);
+
+      if (!found)
+        projects.set(real, {
+          path: real,
+          from: [app],
+          existing: haveFolders.has(real),
+        });
+      else if (!found.from.includes(app)) found.from.push(app);
+    }
+
+    for (const dir of setup.skillDirs) {
+      let entries: string[];
+
+      try {
+        entries = readdirSync(dir);
+      } catch {
+        continue;
+      }
+
+      for (const entry of entries) {
+        if (entry.startsWith('.')) continue;
+        const skill = read(path.join(dir, entry, 'SKILL.md'));
+        if (skill === undefined || 'error' in parseSkill(skill, entry))
+          continue;
+        const found = skills.get(entry);
+
+        if (!found)
+          skills.set(entry, {
+            name: entry,
+            dir: path.join(dir, entry),
+            from: [app],
+            existing: Boolean(exists(path.join(globalSkills, entry))),
+          });
+        else if (!found.from.includes(app)) found.from.push(app);
+      }
+    }
+  }
+
+  // A folder holding other projects (a `~/Projects` someone opened once) is a container, not a project.
+  const folders = [...projects.keys()];
+  const leaves = [...projects.values()].filter(
+    p => !folders.some(other => inside(other, p.path)),
+  );
+
+  return {
+    apps: apps.map(([id]) => ({id, name: APP_NAMES[id]})),
+    servers: [...servers.values()].sort(byName),
+    // The ones most agents know come first: they are the ones in use.
+    projects: leaves.sort(
+      (a, b) =>
+        b.from.length - a.from.length ||
+        byName({name: path.basename(a.path)}, {name: path.basename(b.path)}),
+    ),
+    skills: [...skills.values()].sort(byName),
+  };
+}

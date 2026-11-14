@@ -1,11 +1,12 @@
+import type {ImportScan} from '@n8n-loop/protocol/host-api/imports';
 import type {
   AppSettings,
   CatalogModelSummary,
   ProviderSummary,
 } from '@n8n-loop/protocol/host-api/types';
 import {
-  ArrowLeftIcon,
   ArrowRightIcon,
+  CircleAlertIcon,
   Loader2Icon,
   MoonIcon,
   ShieldCheckIcon,
@@ -14,6 +15,7 @@ import {
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
 import {Logo} from '@/components/logo';
+import {Alert, AlertDescription, AlertTitle} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -22,8 +24,11 @@ import {host, local} from '@/lib/host';
 import {type ColorMode, getColorMode, setThemePreference} from '@/lib/theme';
 import {cn} from '@/lib/utils';
 
+import {BackLink} from './back-link';
 import {defaultModel, MAJOR_PROVIDERS} from './default-model';
 import {FeatureSlides} from './feature-slides';
+import {hasNewItems} from './import-choices';
+import {ImportStep} from './import-step';
 
 /** A catalog provider id, or `local` for a custom OpenAI-compatible endpoint. */
 type ProviderId = string;
@@ -63,12 +68,13 @@ const isMajor = (id: ProviderId) =>
 /** The window a custom local model gets until the user sets it in Settings. */
 const LOCAL_CONTEXT = 32_768;
 
-type StepId = 'welcome' | 'appearance' | 'connect' | 'model';
+type StepId = 'welcome' | 'appearance' | 'connect' | 'model' | 'import';
 const STEP_INFO: Record<StepId, {label: string; note: string}> = {
   welcome: {label: 'Welcome', note: 'What n8n Loop is'},
   appearance: {label: 'Appearance', note: 'Light or dark'},
   connect: {label: 'Connect', note: 'A model provider'},
   model: {label: 'Model', note: 'Your default'},
+  import: {label: 'Import', note: 'Your existing setup'},
 };
 
 const errorText = (err: unknown) =>
@@ -78,9 +84,9 @@ const errorText = (err: unknown) =>
   );
 
 /**
- * First-run setup: connect a provider and get a model (picked for the major providers, chosen for the rest), then open
- * the Personal workspace (made if it doesn't exist) and land on Home. Writes through the same calls as Settings, so
- * leaving halfway keeps what was set up.
+ * First-run setup: connect a provider and get a model (picked for the major providers, chosen for the rest), offer to
+ * bring over what other coding agents on this computer have set up, then open the Personal workspace (made if it
+ * doesn't exist) and land on Home. Writes through the same calls as Settings, so leaving halfway keeps what was set up.
  */
 export function Onboarding({
   settings,
@@ -119,14 +125,29 @@ export function Onboarding({
   /** The provider picked from the full list, kept as a card beside the pinned ones. */
   const [extra, setExtra] = useState<ProviderId | null>(null);
 
+  /** What other coding agents here have to bring over; looked up at once, so it's known by the time a model is set. */
+  const [scan, setScan] = useState<ImportScan | null>(null);
+
   useEffect(() => {
     void host.getProviders().then(setCatalogProviders);
+    // Only a host on this computer can read the other agents' files. Without a scan the step is left out.
+    void local()
+      ?.scanImports()
+      .then(setScan)
+      .catch(() => {});
   }, []);
 
+  // What is already here is listed on the step, but isn't a reason to show it.
+  const canImport = scan !== null && hasNewItems(scan);
+
   const needsModel = !isMajor(provider);
-  const steps: StepId[] = needsModel
-    ? ['welcome', 'appearance', 'connect', 'model']
-    : ['welcome', 'appearance', 'connect'];
+  const steps: StepId[] = [
+    'welcome',
+    'appearance',
+    'connect',
+    ...(needsModel ? (['model'] as const) : []),
+    ...(canImport ? (['import'] as const) : []),
+  ];
 
   const [current, setCurrent] = useState<StepId>(initialStep);
   const index = steps.indexOf(current);
@@ -198,6 +219,12 @@ export function Onboarding({
     onDone();
   };
 
+  /** Once a model is set: on to the import step when there is something to import, else done. */
+  const afterModel = async () => {
+    if (canImport) setCurrent('import');
+    else await finish();
+  };
+
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError(null);
@@ -227,6 +254,28 @@ export function Onboarding({
     return added?.name ?? input.modelId;
   };
 
+  /**
+   * A new credential once its test call has ended. The host starts the call when the credential is saved and reports
+   * it as the credential's status; one with no model to test with stays untested and is taken as it is.
+   */
+  const checked = async (id: string) => {
+    // The test call gives up after 30 seconds by itself.
+    const deadline = Date.now() + 40_000;
+
+    for (;;) {
+      const s = await host.getSettings();
+      const credential = s.credentials.find(c => c.id === id);
+
+      if (credential?.status !== 'checking' || Date.now() > deadline) {
+        onSettings(s);
+
+        return credential;
+      }
+
+      await new Promise(r => setTimeout(r, 300));
+    }
+  };
+
   const connect = () =>
     run(async () => {
       const before = new Set(settings.credentials.map(c => c.id));
@@ -247,11 +296,24 @@ export function Onboarding({
             });
 
       onSettings(s);
-      const credential = s.credentials.find(c => !before.has(c.id));
+      const added = s.credentials.find(c => !before.has(c.id));
+      const credential = added && (await checked(added.id));
       if (!credential)
         throw new Error(
           "The key was saved, but n8n Loop couldn't find it again. Check Settings → Models.",
         );
+
+      // A key that doesn't work isn't kept: trying again starts clean, and skipping leaves nothing broken behind.
+      if (credential.status === 'error' || credential.status === 'checking') {
+        onSettings(await host.removeCredential(credential.id));
+
+        throw new Error(
+          credential.status === 'checking'
+            ? 'The connection test timed out. Try again.'
+            : (credential.statusMessage ?? 'The connection test failed.'),
+        );
+      }
+
       setCredentialId(credential.id);
 
       if (provider === 'local') {
@@ -291,7 +353,7 @@ export function Onboarding({
 
       // Let "Connected" show for a beat, then move on by itself.
       await new Promise(r => setTimeout(r, 700));
-      await finish();
+      await afterModel();
     });
 
   const chooseModel = () =>
@@ -311,7 +373,7 @@ export function Onboarding({
         credentialId,
       );
 
-      await finish();
+      await afterModel();
     });
 
   const connected =
@@ -373,6 +435,7 @@ export function Onboarding({
 
           {current === 'appearance' && (
             <>
+              <BackLink onClick={() => setCurrent('welcome')} />
               <h1 className="type-h2 text-ink">Choose your look</h1>
               <p className="mt-2 type-body text-muted-ink">
                 Light or dark. You can change it any time in Settings.
@@ -415,7 +478,6 @@ export function Onboarding({
                 ))}
               </div>
               <Footer>
-                <BackButton onClick={() => setCurrent('welcome')} />
                 <Button size="lg" onClick={() => setCurrent('connect')}>
                   Continue <ArrowRightIcon />
                 </Button>
@@ -425,6 +487,14 @@ export function Onboarding({
 
           {current === 'connect' && (
             <>
+              {/* From the full provider list, back is to the cards; from there, to the step before. */}
+              <BackLink
+                onClick={() => {
+                  if (!showOthers) return setCurrent('appearance');
+                  setShowOthers(false);
+                  setQuery('');
+                }}
+              />
               <h1 className="type-h2 text-ink">Connect a model provider</h1>
               <p className="mt-2 type-body text-muted-ink">
                 Pick one to start. You can add others later.
@@ -432,16 +502,6 @@ export function Onboarding({
               {showOthers ? (
                 <>
                   <div className="mt-6 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowOthers(false);
-                        setQuery('');
-                      }}
-                      className="flex items-center gap-1 type-caption text-muted-ink transition-colors hover:text-ink"
-                    >
-                      <ArrowLeftIcon className="size-3.5" /> Back
-                    </button>
                     <Input
                       autoFocus
                       className="ml-auto h-8 w-48"
@@ -579,10 +639,17 @@ export function Onboarding({
                         void connect();
                     }}
                   />
+                  {error && (
+                    <Alert variant="destructive" className="mt-3">
+                      <CircleAlertIcon />
+                      <AlertTitle>Couldn't connect to {info.name}</AlertTitle>
+                      <AlertDescription className="text-pretty">
+                        {error}
+                      </AlertDescription>
+                    </Alert>
+                  )}
                   <p className="mt-2 min-h-5 type-caption">
-                    {error ? (
-                      <span className="text-error-ink">{error}</span>
-                    ) : connectedModel ? (
+                    {error ? null : connectedModel ? (
                       <span className="text-success-ink">
                         Connected · new threads use {connectedModel}
                       </span>
@@ -594,30 +661,43 @@ export function Onboarding({
                     ) : null}
                   </p>
                   <Footer>
-                    <BackButton onClick={() => setCurrent('appearance')} />
                     {connected ? (
                       <Button
                         size="lg"
                         disabled={busy}
                         onClick={() =>
-                          needsModel ? setCurrent('model') : void run(finish)
+                          needsModel
+                            ? setCurrent('model')
+                            : void run(afterModel)
                         }
                       >
                         Continue <ArrowRightIcon />
                       </Button>
                     ) : (
-                      <Button
-                        size="lg"
-                        disabled={
-                          busy ||
-                          (!key.trim() && provider !== 'local') ||
-                          (provider === 'local' && !baseURL.trim())
-                        }
-                        onClick={() => void connect()}
-                      >
-                        {busy && <Loader2Icon className="animate-spin" />}{' '}
-                        Connect
-                      </Button>
+                      <div className="flex items-center gap-2">
+                        {/* After a failed connect, setup can go on without a provider; Settings adds one later. */}
+                        {error && (
+                          <Button
+                            variant="ghost"
+                            size="lg"
+                            onClick={() => void run(afterModel)}
+                          >
+                            Skip for now
+                          </Button>
+                        )}
+                        <Button
+                          size="lg"
+                          disabled={
+                            busy ||
+                            (!key.trim() && provider !== 'local') ||
+                            (provider === 'local' && !baseURL.trim())
+                          }
+                          onClick={() => void connect()}
+                        >
+                          {busy && <Loader2Icon className="animate-spin" />}{' '}
+                          {error ? 'Try again' : 'Connect'}
+                        </Button>
+                      </div>
                     )}
                   </Footer>
                 </>
@@ -635,6 +715,14 @@ export function Onboarding({
               error={error}
               onBack={() => setCurrent('connect')}
               onNext={() => void chooseModel()}
+            />
+          )}
+
+          {current === 'import' && scan && (
+            <ImportStep
+              scan={scan}
+              onFinish={finish}
+              onBack={() => setCurrent(needsModel ? 'model' : 'connect')}
             />
           )}
         </div>
@@ -672,6 +760,7 @@ function ModelStep(props: {
 
   return (
     <>
+      <BackLink onClick={props.onBack} />
       <h1 className="type-h2 text-ink">Pick your default model</h1>
       <p className="mt-2 type-body text-muted-ink">
         New threads start with it. Switch per thread anytime.
@@ -732,7 +821,6 @@ function ModelStep(props: {
         <p className="mt-3 type-caption text-error-ink">{props.error}</p>
       )}
       <Footer>
-        <BackButton onClick={props.onBack} />
         <Button
           size="lg"
           disabled={props.busy || !props.modelId.trim()}
@@ -799,14 +887,9 @@ const FieldLabel = ({children}: {children: ReactNode}) => (
   <div className="mt-5 mb-1.5 type-caption text-muted-ink">{children}</div>
 );
 
+/** The step's actions, at the bottom right; going back is the link above the title. */
 const Footer = ({children}: {children: ReactNode}) => (
-  <div className="mt-auto flex items-center justify-between pt-10">
+  <div className="mt-auto flex items-center justify-between pt-10 [&>:only-child]:ml-auto">
     {children}
   </div>
-);
-
-const BackButton = ({onClick}: {onClick: () => void}) => (
-  <Button variant="ghost" size="lg" onClick={onClick}>
-    <ArrowLeftIcon /> Back
-  </Button>
 );

@@ -36,6 +36,11 @@ import type {
   LocalPushName,
 } from './capabilities.ts';
 import {
+  type ImportResult,
+  type ImportScan,
+  ImportSelection,
+} from './imports.ts';
+import {
   AddModelInput,
   CreateWorktreeInput,
   CredentialInput,
@@ -382,6 +387,13 @@ export const invokes = {
   /** The skills found on disk for a project, or the global ones without `projectId`. Read-only. */
   skills: returns<SkillsView>()(z.tuple([SkillsQuery])),
   openSkill: returns()(z.tuple([SkillOpen])),
+  /**
+   * What other coding agents on this computer (Claude Code, Codex, Cursor, opencode) have set up that n8n Loop doesn't
+   * have yet: MCP servers, project folders and skills. Reads their files; changes nothing.
+   */
+  scanImports: returns<ImportScan>()(none),
+  /** Brings over the chosen items of a scan. The other agents' files are left as they are. */
+  runImport: returns<ImportResult>()(z.tuple([ImportSelection])),
   /** Long-term memory entries matching a query. */
   memoryFind: returns<MemoryEntry[]>()(z.tuple([MemoryQuery])),
   /** Every scope with active entries, and how many: how the Memory view finds outside systems' shared memory. */

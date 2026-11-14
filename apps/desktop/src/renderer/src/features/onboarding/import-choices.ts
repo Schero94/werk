@@ -1,0 +1,142 @@
+import type {
+  ImportAppId,
+  ImportItem,
+  ImportResult,
+  ImportScan,
+  ImportSelection,
+} from '@n8n-loop/protocol/host-api/imports';
+
+export type ImportKind = 'connections' | 'projects' | 'skills';
+
+/** The kinds of thing an import brings over, in the order shown. MCP servers are "connections" to the user. */
+export const IMPORT_KINDS: {id: ImportKind; one: string; many: string}[] = [
+  {id: 'connections', one: 'connection', many: 'connections'},
+  {id: 'projects', one: 'project', many: 'projects'},
+  {id: 'skills', one: 'skill', many: 'skills'},
+];
+
+/** What the user has chosen on the import step: which apps, which kinds, and the items left out of each. */
+export interface ImportChoices {
+  apps: ReadonlySet<ImportAppId>;
+  kinds: Record<ImportKind, boolean>;
+  /** Ids of the items switched off, by kind. */
+  skipped: Record<ImportKind, ReadonlySet<string>>;
+}
+
+/** The apps a scan found something in, new or already here. */
+export function appsWithItems(scan: ImportScan): Set<ImportAppId> {
+  return new Set(
+    IMPORT_KINDS.flatMap(k => scan[k.id].flatMap(item => item.from)),
+  );
+}
+
+/** Everything a scan found, chosen. */
+export function allChosen(scan: ImportScan): ImportChoices {
+  return {
+    apps: appsWithItems(scan),
+    kinds: {connections: true, projects: true, skills: true},
+    skipped: {connections: new Set(), projects: new Set(), skills: new Set()},
+  };
+}
+
+/** A kind's items found in at least one of the chosen apps: the new ones, then the ones n8n Loop already has. */
+export function shownItems(
+  scan: ImportScan,
+  kind: ImportKind,
+  apps: ReadonlySet<ImportAppId>,
+): ImportItem[] {
+  const items = scan[kind].filter(item => item.from.some(app => apps.has(app)));
+
+  return [...newItems(items), ...items.filter(item => item.existing)];
+}
+
+/** The items that can be imported: what n8n Loop already has is shown, never brought over again. */
+export function newItems(items: readonly ImportItem[]): ImportItem[] {
+  return items.filter(item => !item.existing);
+}
+
+/** Whether a scan found anything n8n Loop doesn't have yet. */
+export function hasNewItems(scan: ImportScan): boolean {
+  return IMPORT_KINDS.some(k => newItems(scan[k.id]).length > 0);
+}
+
+/** The shown items of a kind that are new and switched on. */
+export function chosenItems(
+  scan: ImportScan,
+  kind: ImportKind,
+  choices: ImportChoices,
+): ImportItem[] {
+  return newItems(shownItems(scan, kind, choices.apps)).filter(
+    item => !choices.skipped[kind].has(item.id),
+  );
+}
+
+/** What to ask the host for: the chosen items of every kind that is on. */
+export function toSelection(
+  scan: ImportScan,
+  choices: ImportChoices,
+): ImportSelection {
+  const ids = (kind: ImportKind) =>
+    choices.kinds[kind] ? chosenItems(scan, kind, choices).map(i => i.id) : [];
+
+  return {
+    connections: ids('connections'),
+    projects: ids('projects'),
+    skills: ids('skills'),
+  };
+}
+
+const counted = (n: number, kind: ImportKind) => {
+  const {one, many} = IMPORT_KINDS.find(k => k.id === kind)!;
+
+  return `${n} ${n === 1 ? one : many}`;
+};
+
+/** "13 connections", or "8 of 13 connections" when some are left out. */
+export function kindTitle(
+  kind: ImportKind,
+  chosen: number,
+  total: number,
+): string {
+  return chosen === total
+    ? counted(total, kind)
+    : `${chosen} of ${counted(total, kind)}`;
+}
+
+/** "linear, notion, slack and 10 more": a few names so the list is recognizable. */
+export function namesPreview(names: readonly string[], show = 3): string {
+  if (names.length === 0) return 'None selected';
+  const shown = names.slice(0, show).join(', ');
+
+  return names.length > show
+    ? `${shown} and ${names.length - show} more`
+    : shown;
+}
+
+/** A kind's line under its title: the chosen names, and how many more n8n Loop already has. */
+export function kindPreview(
+  chosen: readonly string[],
+  fresh: number,
+  existing: number,
+): string {
+  if (fresh === 0) return 'Already in n8n Loop';
+  const names = namesPreview(chosen);
+
+  return existing > 0 ? `${names} · ${existing} already added` : names;
+}
+
+/** "Imported 13 connections, 11 projects and 1 skill.", or undefined when nothing was. */
+export function importSummary(result: ImportResult): string | undefined {
+  const parts = IMPORT_KINDS.filter(k => result[k.id] > 0).map(k =>
+    counted(result[k.id], k.id),
+  );
+
+  if (parts.length === 0) return undefined;
+
+  const list =
+    parts.length === 1
+      ? parts[0]
+      : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+
+  return `Imported ${list}.`;
+}

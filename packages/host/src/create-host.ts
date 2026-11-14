@@ -10,6 +10,7 @@ import {automationHandlers} from './handlers/automation-handlers';
 import {bundleHandlers} from './handlers/bundle-handlers';
 import {cloudHandlers} from './handlers/cloud-handlers';
 import {fileHandlers} from './handlers/file-handlers';
+import {importHandlers} from './handlers/import-handlers';
 import {mcpHandlers} from './handlers/mcp-handlers';
 import {memoryHandlers} from './handlers/memory-handlers';
 import {projectHandlers} from './handlers/project-handlers';
@@ -30,6 +31,7 @@ function hostHandlers(ctx: AppContext) {
     ...bundleHandlers(ctx),
     ...mcpHandlers(ctx),
     ...skillHandlers(ctx),
+    ...importHandlers(ctx),
     ...memoryHandlers(ctx),
     ...fileHandlers(ctx),
     ...usageHandlers(ctx),

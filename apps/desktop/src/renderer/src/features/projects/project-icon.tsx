@@ -1,3 +1,4 @@
+import type {ProjectGlyphId} from '@n8n-loop/protocol/host-api/project-icons';
 import {
   MAX_PROJECT_IMAGE_CHARS,
   PROJECT_COLORS,
@@ -78,8 +79,8 @@ const LIGHT_COLORS = new Set<ProjectColor>(['blush', 'white']);
 const ON_LIGHT = '#2b2622';
 const HAIRLINE = 'inset 0 0 0 1px rgb(0 0 0 / 0.14)';
 
-/** The icon set to pick from; ids are stored, so never rename one. */
-const GLYPHS: Record<string, LucideIcon | typeof StackIcon> = {
+/** The icon set to pick from, one drawing per id the protocol lists. */
+const GLYPHS: Record<ProjectGlyphId, LucideIcon | typeof StackIcon> = {
   stack: StackIcon,
   box: Box,
   package: Package,
@@ -185,7 +186,8 @@ function GlyphMark({
         style={{width: size, height: size}}
       />
     );
-  const Glyph = GLYPHS[icon.glyph];
+  // An emoji is not in the set.
+  const Glyph = (GLYPHS as Partial<Record<string, LucideIcon>>)[icon.glyph];
   if (Glyph)
     return (
       <Glyph

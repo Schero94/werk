@@ -1,4 +1,5 @@
 import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
+import {randomProjectIcon} from '@n8n-loop/protocol/host-api/project-icons';
 import type {
   Project,
   ProjectIcon,
@@ -82,7 +83,11 @@ export function ProjectPage({
   onClose: () => void;
 }) {
   const [name, setName] = useState(project?.name ?? '');
-  const [icon, setIcon] = useState<ProjectIcon | null>(project?.icon ?? null);
+  // A new project starts with a random icon, shown here so it can be changed or reset before creating.
+  const [icon, setIcon] = useState<ProjectIcon | null>(() =>
+    project ? (project.icon ?? null) : randomProjectIcon(),
+  );
+
   const [warnShared, setWarnShared] = useState(
     project?.warnSharedCommits ?? false,
   );

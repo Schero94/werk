@@ -203,6 +203,7 @@ export {
 export {skillsForSession} from './control/capabilities/skills/skill-tools.ts';
 export {
   listSkills,
+  parseSkill,
   type SkillRoot,
   skillRoots,
 } from './control/capabilities/skills/skills.ts';

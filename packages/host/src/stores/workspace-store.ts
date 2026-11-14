@@ -12,6 +12,7 @@ import {basename, join} from 'node:path';
 import type {AgentRecord, AgentStore, SessionOptions} from '@n8n-loop/core';
 import type {ApprovalPolicy, CoreEvent} from '@n8n-loop/protocol';
 import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
+import {randomProjectIcon} from '@n8n-loop/protocol/host-api/project-icons';
 import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
 import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
 
@@ -437,14 +438,20 @@ export class WorkspaceStore {
     this.save();
   }
 
+  /** A project made without saying anything about its icon gets a random one; a null icon keeps the default. */
   createProject(input: ProjectInput): StoredProject {
     this.refresh();
     const sources = normalizeSources(input.sources, []);
+    const icon =
+      input.icon === undefined
+        ? randomProjectIcon(this.data.projects.map(p => p.icon))
+        : input.icon;
+
     const project: StoredProject = {
       id: randomUUID(),
       name: input.name.trim() || sources[0]?.name || 'Untitled',
       sources,
-      ...(input.icon && {icon: input.icon}),
+      ...(icon && {icon}),
       ...(input.warnSharedCommits && {warnSharedCommits: true}),
       ...(input.memoryOff && {memoryOff: true}),
       createdAt: Date.now(),

@@ -84,6 +84,8 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
           icon: {glyph: 'stack', color: 'blush'},
         });
 
+      // A new one goes first, above the projects an import just brought in; one already there stays where it was put.
+      if (!existing) store.moveProject(project.id, 0);
       ctx.activate(project.id, null);
     },
 

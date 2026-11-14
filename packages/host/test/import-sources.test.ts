@@ -1,0 +1,344 @@
+import assert from 'node:assert/strict';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join} from 'node:path';
+import {after, test} from 'node:test';
+import {pathToFileURL} from 'node:url';
+
+import {findSetups, liftSecrets, parseJsonc} from '../src/import-sources.ts';
+import {connectInMemory, createHost} from '../src/index.ts';
+import {testEnv} from './host-env.ts';
+
+const dirs: string[] = [];
+after(() => dirs.forEach(d => rmSync(d, {recursive: true, force: true})));
+
+const SKILL = '---\nname: demo\ndescription: Does a demo.\n---\nSteps.\n';
+
+/** A home folder with all four agents set up, as their real files look. */
+function fakeHome(): string {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'loop-import-')));
+  dirs.push(home);
+
+  const write = (file: string, content: unknown) => {
+    const full = join(home, file);
+    mkdirSync(dirname(full), {recursive: true});
+    writeFileSync(
+      full,
+      typeof content === 'string' ? content : JSON.stringify(content),
+    );
+  };
+
+  const folder = (...parts: string[]) => {
+    const dir = join(home, ...parts);
+    mkdirSync(dir, {recursive: true});
+
+    return dir;
+  };
+
+  const app = folder('Projects', 'app');
+  const api = folder('Projects', 'api');
+  const worktree = folder('.cursor', 'worktrees', 'app', 'x1');
+  const dependency = folder('Projects', 'app', 'node_modules', 'left-pad');
+
+  write('.claude.json', {
+    mcpServers: {
+      shared: {
+        type: 'stdio',
+        command: 'npx',
+        args: ['-y', 'shared-mcp'],
+        env: {SHARED_API_KEY: 'claude-secret-value', LOG_LEVEL: 'debug'},
+        disabled: true,
+      },
+    },
+    projects: {[app]: {}, [join(home, 'Projects', 'gone')]: {}},
+  });
+
+  write('.claude/skills/demo/SKILL.md', SKILL);
+  write('.claude/skills/broken/SKILL.md', 'No frontmatter here.');
+
+  write(
+    '.codex/config.toml',
+    [
+      '[mcp_servers.shared]',
+      'command = "npx"',
+      'args = ["-y", "shared-mcp"]',
+      '',
+      '[mcp_servers.remote]',
+      'url = "http://127.0.0.1:9/mcp"',
+      'bearer_token_env_var = "REMOTE_TOKEN"',
+      'enabled = false',
+      '',
+      `[projects.${JSON.stringify(app)}]`,
+      'trust_level = "trusted"',
+      `[projects.${JSON.stringify(api)}]`,
+      'trust_level = "trusted"',
+    ].join('\n'),
+  );
+
+  write('.cursor/mcp.json', {
+    mcpServers: {
+      'My Tracer!': {
+        url: 'http://127.0.0.1:9/tracer',
+        headers: {Authorization: 'Bearer tracer-secret-value', 'X-Team': 'a'},
+      },
+      already: {url: 'http://127.0.0.1:9/already'},
+      nothing: {note: 'neither a command nor a url'},
+    },
+  });
+
+  write('.cursor/skills/demo/SKILL.md', SKILL);
+  write('.cursor/skills/kept/SKILL.md', SKILL);
+  write('.agents/skills/kept/SKILL.md', SKILL);
+
+  const storage = 'Library/Application Support/Cursor/User/workspaceStorage';
+
+  [app, api, worktree, dependency, home, join(home, 'Projects')].forEach(
+    (dir, i) =>
+      write(`${storage}/w${i}/workspace.json`, {
+        folder: pathToFileURL(dir).href,
+      }),
+  );
+
+  write(`${storage}/remote/workspace.json`, {
+    folder: 'vscode-remote://ssh-remote/workspace',
+  });
+
+  write(
+    '.config/opencode/opencode.jsonc',
+    `{
+      // opencode's own shape
+      "mcp": {
+        "local-one": {
+          "type": "local",
+          "command": ["bun", "x", "local-one"],
+          "environment": {"ONE_TOKEN": "{env:ONE_TOKEN}"},
+          "enabled": false,
+        },
+      },
+    }`,
+  );
+
+  return home;
+}
+
+test('parseJsonc reads comments and trailing commas, and leaves strings alone', () => {
+  assert.deepEqual(
+    parseJsonc('{"a": "x // not a comment", /* b */ "c": [1, 2,], }'),
+    {a: 'x // not a comment', c: [1, 2]},
+  );
+});
+
+test('liftSecrets replaces secrets with placeholders and keeps plain values', () => {
+  const lifted = liftSecrets('my-tracer', {
+    url: 'https://example.com/mcp',
+    headers: {Authorization: 'Bearer abc123', 'X-Team': 'platform'},
+    env: {API_KEY: 'k-1', LOG_LEVEL: 'debug', OTHER_TOKEN: '${OTHER_TOKEN}'},
+  });
+
+  assert.deepEqual(lifted.config.headers, {
+    Authorization: 'Bearer ${MY_TRACER_TOKEN}',
+    'X-Team': 'platform',
+  });
+
+  assert.deepEqual(lifted.config.env, {
+    API_KEY: '${API_KEY}',
+    LOG_LEVEL: 'debug',
+    OTHER_TOKEN: '${OTHER_TOKEN}',
+  });
+
+  assert.deepEqual(lifted.secrets, {MY_TRACER_TOKEN: 'abc123', API_KEY: 'k-1'});
+});
+
+test('findSetups lists what each agent has, once, without what is not a project', () => {
+  const home = fakeHome();
+  const found = findSetups(home, {servers: ['Already'], folders: []}, 'darwin');
+
+  assert.deepEqual(
+    found.apps.map(a => a.id),
+    ['claude-code', 'codex', 'cursor', 'opencode'],
+  );
+
+  // One entry per name, from the first agent that has it; names n8n Loop can't use are rewritten. A server n8n Loop
+  // has under the same name, whatever its case, is listed as existing.
+  assert.deepEqual(
+    found.servers.map(s => [s.name, s.from, s.existing]),
+    [
+      ['already', ['cursor'], true],
+      ['local-one', ['opencode'], false],
+      ['My-Tracer', ['cursor'], false],
+      ['remote', ['codex'], false],
+      ['shared', ['claude-code', 'codex'], false],
+    ],
+  );
+
+  const server = (name: string) =>
+    found.servers.find(s => s.name === name)!.config;
+
+  assert.deepEqual(server('shared'), {
+    command: 'npx',
+    args: ['-y', 'shared-mcp'],
+    env: {SHARED_API_KEY: 'claude-secret-value', LOG_LEVEL: 'debug'},
+    disabled: true,
+  });
+
+  assert.deepEqual(server('remote'), {
+    url: 'http://127.0.0.1:9/mcp',
+    headers: {Authorization: 'Bearer ${REMOTE_TOKEN}'},
+    disabled: true,
+  });
+
+  assert.deepEqual(server('local-one'), {
+    command: 'bun',
+    args: ['x', 'local-one'],
+    env: {ONE_TOKEN: '${ONE_TOKEN}'},
+    disabled: true,
+  });
+
+  // Not the worktree, the dependency, the home folder, the folder holding the others, or the one that is gone.
+  assert.deepEqual(
+    found.projects.map(p => [p.path, p.from]),
+    [
+      [join(home, 'Projects', 'app'), ['claude-code', 'codex', 'cursor']],
+      [join(home, 'Projects', 'api'), ['codex', 'cursor']],
+    ],
+  );
+
+  // `kept` is already in ~/.agents/skills; `broken` isn't a skill.
+  assert.deepEqual(
+    found.skills.map(s => [s.name, s.from, s.existing]),
+    [
+      ['demo', ['claude-code', 'cursor'], false],
+      ['kept', ['cursor'], true],
+    ],
+  );
+
+  const api = join(home, 'Projects', 'api');
+  assert.deepEqual(
+    findSetups(home, {servers: [], folders: [api]}, 'darwin').projects.map(
+      p => [p.path, p.existing],
+    ),
+    [
+      [join(home, 'Projects', 'app'), false],
+      [api, true],
+    ],
+  );
+});
+
+test('findSetups finds nothing in a home folder without the agents', () => {
+  const home = mkdtempSync(join(tmpdir(), 'loop-import-empty-'));
+  dirs.push(home);
+
+  assert.deepEqual(findSetups(home), {
+    apps: [],
+    servers: [],
+    projects: [],
+    skills: [],
+  });
+});
+
+test('runImport brings over the chosen items, and a second scan lists them as existing and leaves them alone', async () => {
+  const home = fakeHome();
+  const loopHome = join(home, '.n8n-loop');
+  const before = process.env.N8N_LOOP_HOME;
+  process.env.N8N_LOOP_HOME = loopHome;
+
+  const host = createHost({
+    env: {...testEnv(join(home, 'data')), homeDir: home},
+    loadCatalog: false,
+  });
+
+  const client = connectInMemory(
+    host.dispatcher(() => ({}) as never),
+    host.events,
+  );
+
+  try {
+    const scan = await client.invoke('scanImports');
+    assert.deepEqual(
+      scan.connections.map(c => c.id),
+      ['already', 'local-one', 'My-Tracer', 'remote', 'shared'],
+    );
+
+    // Secrets never reach the client.
+    assert.doesNotMatch(JSON.stringify(scan), /secret-value/);
+
+    const app = join(home, 'Projects', 'app');
+    const result = await client.invoke('runImport', {
+      connections: ['My-Tracer', 'shared', 'not-in-the-scan'],
+      projects: [app],
+      skills: ['demo'],
+    });
+
+    assert.deepEqual(result, {
+      connections: 2,
+      projects: 1,
+      skills: 1,
+      problems: [],
+    });
+
+    const saved = JSON.parse(readFileSync(join(loopHome, 'mcp.json'), 'utf8'));
+    assert.deepEqual(saved.mcpServers['My-Tracer'], {
+      url: 'http://127.0.0.1:9/tracer',
+      headers: {Authorization: 'Bearer ${MY_TRACER_TOKEN}', 'X-Team': 'a'},
+    });
+
+    assert.equal(
+      saved.mcpServers.shared.env.SHARED_API_KEY,
+      '${SHARED_API_KEY}',
+    );
+
+    assert.doesNotMatch(JSON.stringify(saved), /secret-value/);
+
+    const secrets = host.context.settings.mcpSecrets;
+    assert.equal(secrets.get('MY_TRACER_TOKEN'), 'tracer-secret-value');
+    assert.equal(secrets.get('SHARED_API_KEY'), 'claude-secret-value');
+
+    const workspace = await client.invoke('getWorkspace');
+    const project = workspace.projects.find(p => p.name === 'app');
+    assert.equal(project?.sources[0]?.kind, 'folder');
+    // An imported project gets an icon of its own rather than the default.
+    assert.ok(project?.icon && project.icon.glyph !== 'stack');
+
+    // Setup makes the Personal project after the import; it still comes first.
+    await client.invoke('createPersonalProject');
+    assert.deepEqual(
+      (await client.invoke('getWorkspace')).projects.map(p => p.name),
+      ['Personal', 'app'],
+    );
+
+    assert.ok(existsSync(join(home, '.agents', 'skills', 'demo', 'SKILL.md')));
+
+    const again = await client.invoke('scanImports');
+    const existing = (items: typeof again.connections) =>
+      items.filter(i => i.existing).map(i => i.name);
+
+    assert.equal(again.connections.length, 5);
+    assert.deepEqual(existing(again.connections), ['My-Tracer', 'shared']);
+    assert.deepEqual(existing(again.projects), ['app']);
+    assert.equal(again.projects.length, 2);
+    assert.deepEqual(existing(again.skills), ['demo', 'kept']);
+
+    // Asking for what is already here does nothing, and isn't a problem.
+    assert.deepEqual(
+      await client.invoke('runImport', {
+        connections: ['My-Tracer', 'shared'],
+        projects: [app],
+        skills: ['demo', 'kept'],
+      }),
+      {connections: 0, projects: 0, skills: 0, problems: []},
+    );
+  } finally {
+    client.close();
+    await host.dispose(100);
+    if (before === undefined) delete process.env.N8N_LOOP_HOME;
+    else process.env.N8N_LOOP_HOME = before;
+  }
+});

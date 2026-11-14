@@ -132,7 +132,7 @@ const ProjectIconInput = z.strictObject({
 export const ProjectInput = z.strictObject({
   name: text(200),
   sources: z.array(SourceInput).max(100),
-  /** Omitted keeps the current icon; null goes back to the default. */
+  /** Omitted keeps the current icon, or picks a random one for a new project; null goes back to the default. */
   icon: ProjectIconInput.nullable().optional(),
   /** Omitted keeps the current setting. */
   warnSharedCommits: z.boolean().optional(),

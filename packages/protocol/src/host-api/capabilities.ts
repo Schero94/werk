@@ -18,6 +18,8 @@ const LOCAL_ONLY_INVOKES = [
   'openAttachment',
   'openPlace',
   'openSkill',
+  'scanImports',
+  'runImport',
   'openFile',
   'getTabs',
   'openTerminalTab',

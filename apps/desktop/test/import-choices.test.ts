@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import type {ImportScan} from '@n8n-loop/protocol/host-api/imports';
+
+import {
+  allChosen,
+  appsWithItems,
+  chosenItems,
+  hasNewItems,
+  importSummary,
+  kindPreview,
+  kindTitle,
+  namesPreview,
+  shownItems,
+  toSelection,
+} from '../src/renderer/src/features/onboarding/import-choices.ts';
+
+const scan: ImportScan = {
+  apps: [
+    {id: 'claude-code', name: 'Claude Code'},
+    {id: 'cursor', name: 'Cursor'},
+    {id: 'opencode', name: 'opencode'},
+  ],
+  connections: [
+    {id: 'linear', name: 'linear', from: ['cursor']},
+    {id: 'morph', name: 'morph', from: ['claude-code', 'cursor']},
+    {id: 'notion', name: 'notion', from: ['cursor']},
+  ],
+  projects: [
+    {id: '/p/app', name: 'app', from: ['claude-code'], path: '/p/app'},
+  ],
+  skills: [{id: 'hex', name: 'hex', from: ['cursor']}],
+};
+
+test('everything found is chosen to start with, from the apps that have something', () => {
+  const choices = allChosen(scan);
+
+  assert.deepEqual([...appsWithItems(scan)].sort(), ['claude-code', 'cursor']);
+  assert.deepEqual(toSelection(scan, choices), {
+    connections: ['linear', 'morph', 'notion'],
+    projects: ['/p/app'],
+    skills: ['hex'],
+  });
+});
+
+test('leaving an app out drops what only it has', () => {
+  const choices = {...allChosen(scan), apps: new Set(['claude-code'] as const)};
+
+  assert.deepEqual(
+    shownItems(scan, 'connections', choices.apps).map(i => i.id),
+    ['morph'],
+  );
+
+  assert.deepEqual(toSelection(scan, choices), {
+    connections: ['morph'],
+    projects: ['/p/app'],
+    skills: [],
+  });
+});
+
+test('a kind switched off, or an item left out, is not imported', () => {
+  const all = allChosen(scan);
+
+  const choices = {
+    ...all,
+    kinds: {...all.kinds, projects: false},
+    skipped: {...all.skipped, connections: new Set(['notion'])},
+  };
+
+  assert.deepEqual(
+    chosenItems(scan, 'connections', choices).map(i => i.id),
+    ['linear', 'morph'],
+  );
+
+  assert.deepEqual(toSelection(scan, choices), {
+    connections: ['linear', 'morph'],
+    projects: [],
+    skills: ['hex'],
+  });
+});
+
+test('what n8n Loop already has is shown last and never selected', () => {
+  const mixed: ImportScan = {
+    ...scan,
+    apps: [...scan.apps, {id: 'codex', name: 'Codex'}],
+    connections: [
+      {id: 'hex', name: 'hex', from: ['codex'], existing: true},
+      ...scan.connections,
+      {id: 'slack', name: 'slack', from: ['cursor'], existing: true},
+    ],
+  };
+
+  const choices = allChosen(mixed);
+
+  // An app whose servers are all here already can still be picked, to see them.
+  assert.ok(choices.apps.has('codex'));
+
+  assert.deepEqual(
+    shownItems(mixed, 'connections', choices.apps).map(i => i.id),
+    ['linear', 'morph', 'notion', 'hex', 'slack'],
+  );
+
+  assert.deepEqual(toSelection(mixed, choices).connections, [
+    'linear',
+    'morph',
+    'notion',
+  ]);
+
+  assert.equal(hasNewItems(mixed), true);
+  assert.equal(
+    hasNewItems({
+      ...mixed,
+      connections: mixed.connections.filter(c => c.existing),
+      projects: [],
+      skills: [],
+    }),
+    false,
+  );
+
+  assert.equal(kindPreview(['a', 'b'], 2, 0), 'a, b');
+  assert.equal(kindPreview(['a', 'b'], 2, 9), 'a, b · 9 already added');
+  assert.equal(kindPreview([], 2, 9), 'None selected · 9 already added');
+  assert.equal(kindPreview([], 0, 9), 'Already in n8n Loop');
+});
+
+test('titles, previews and the summary read naturally', () => {
+  assert.equal(kindTitle('connections', 13, 13), '13 connections');
+  assert.equal(kindTitle('connections', 8, 13), '8 of 13 connections');
+  assert.equal(kindTitle('skills', 1, 1), '1 skill');
+
+  assert.equal(namesPreview([]), 'None selected');
+  assert.equal(namesPreview(['a', 'b']), 'a, b');
+  assert.equal(namesPreview(['a', 'b', 'c', 'd', 'e']), 'a, b, c and 2 more');
+
+  const result = {connections: 13, projects: 11, skills: 1, problems: []};
+  assert.equal(
+    importSummary(result),
+    'Imported 13 connections, 11 projects and 1 skill.',
+  );
+
+  assert.equal(
+    importSummary({...result, connections: 0, projects: 0}),
+    'Imported 1 skill.',
+  );
+
+  assert.equal(
+    importSummary({connections: 0, projects: 0, skills: 0, problems: []}),
+    undefined,
+  );
+});

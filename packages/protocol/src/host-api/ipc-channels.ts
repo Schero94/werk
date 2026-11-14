@@ -92,6 +92,8 @@ export const invokeChannels = {
   mcpCatalog: 'mcp:catalog',
   skills: 'skills:list',
   openSkill: 'skills:open',
+  scanImports: 'imports:scan',
+  runImport: 'imports:run',
   memoryFind: 'memory:find',
   memoryScopes: 'memory:scopes',
   memoryProposals: 'memory:proposals',
