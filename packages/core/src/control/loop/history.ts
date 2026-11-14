@@ -116,6 +116,38 @@ export function closeUnansweredCalls(
   return at + 1;
 }
 
+/** What a reply that held nothing but thinking is left with, as a message can't be empty. */
+const ONLY_THOUGHT = '(no reply)';
+
+/**
+ * Takes Anthropic's thinking out of the assistant messages from `from` on. Its signature ties each block to everything
+ * sent before it (system prompt, tools, earlier messages), and the provider refuses a request that sends one back after
+ * any of that changed. Messages stay where they are, so the indexes the memory marks hold remain right. Returns the index
+ * of the first message it changed, or -1 when there was nothing to take out.
+ */
+export function dropSignedThinking(messages: ModelMessage[], from = 0): number {
+  let first = -1;
+
+  for (let i = Math.max(0, from); i < messages.length; i++) {
+    const message = messages[i]!;
+    if (message.role !== ROLE.assistant || typeof message.content === 'string')
+      continue;
+    const kept = message.content.filter(
+      p => !(p.type === PART.reasoning && p.providerOptions?.anthropic),
+    );
+
+    if (kept.length === message.content.length) continue;
+    messages[i] = {
+      ...message,
+      content: kept.length ? kept : [{type: PART.text, text: ONLY_THOUGHT}],
+    };
+
+    if (first === -1) first = i;
+  }
+
+  return first;
+}
+
 /** Applies a checkpoint to a saved history: what it covers replaces whatever the history held from there on. */
 export function applyCheckpoint(
   history: ModelMessage[],

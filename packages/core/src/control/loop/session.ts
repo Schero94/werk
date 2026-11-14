@@ -37,6 +37,7 @@ import {
   buildContext,
   type ContextSection,
   renderContext,
+  renderNotes,
   renderReminder,
   stateOf,
   withContextState,
@@ -54,6 +55,7 @@ import {
   NoteLedger,
   type NoteMoment,
   type NoteSource,
+  type NoteSubject,
   stepBudgetNotes,
   toldIn,
   withTold,
@@ -109,7 +111,11 @@ import {
   type Permissions,
   suggestRules,
 } from '../policy/permission-rules.ts';
-import {closeUnansweredCalls, lastAssistantText} from './history.ts';
+import {
+  closeUnansweredCalls,
+  dropSignedThinking,
+  lastAssistantText,
+} from './history.ts';
 import {
   applyGates,
   chain,
@@ -284,8 +290,8 @@ export class Session {
   private toolChars = 0;
   /** What changed in the workspace between turns, when it's watched. */
   private readonly watch: ReturnType<typeof workspaceWatch> | undefined;
-  /** The notes the agent is given as things happen; see context/notes.ts. */
-  private readonly notes: NoteLedger;
+  /** The session's own sources of notes the agent is given as things happen; see context/notes.ts. */
+  private readonly noteSources: readonly NoteSource[];
   /** When the last model call ended, which is when the provider's cache was last refreshed. */
   private lastCallAt: number | undefined;
   /** The observation being written, if any. */
@@ -322,7 +328,7 @@ export class Session {
     // Job events outside a turn (output, an ending) go out as this session's, continuing its numbering.
     if (this.jobs) this.jobs.onEvent = event => this.emit(event);
 
-    this.notes = new NoteLedger(sources);
+    this.noteSources = sources;
     // Resuming a turn that never finished: its calls without results were cut off mid-run.
     this.closeCalls(() => 'interrupted');
   }
@@ -486,6 +492,18 @@ export class Session {
       this.checkpointed = Math.min(this.checkpointed, changed);
   }
 
+  /**
+   * Takes the thinking out of the history from `from` on, once what it was signed against is no longer what the model
+   * is sent; the next checkpoint covers it. Returns whether there was any.
+   */
+  private dropThinking(from: number): boolean {
+    const changed = dropSignedThinking(this.messages, from);
+    if (changed === -1) return false;
+    this.checkpointed = Math.min(this.checkpointed, changed);
+
+    return true;
+  }
+
   private async runTurn(
     text: string,
     attachments: Attachment[],
@@ -592,7 +610,7 @@ export class Session {
       const over = this.overLimit() > 0;
       if (over) await this.condense(turnStart);
       const resumed = await this.resume(turnStart, over);
-      const context = await this.addContext(turnStart, resumed);
+      const context = await this.addContext(turnStart, resumed, text);
       const prompt = promptSizes(this.systemPrompt, context);
       this.promptSizes = {
         ...prompt,
@@ -644,7 +662,10 @@ export class Session {
 
         // Things the agent should know before its next call ride on this step's results, which keeps the history's
         // shape (a user message here would read as a new turn).
-        const {notes, told} = await this.collectNotes('step', step);
+        const {notes, told} = await this.collectNotes('step', step, {
+          calls: calls.map(c => ({tool: c.toolName, input: c.input})),
+        });
+
         appendToResults(pending, notes);
         const results: ModelMessage = {
           role: ROLE.tool,
@@ -695,15 +716,21 @@ export class Session {
   private async addContext(
     index: number,
     fresh = false,
+    text?: string,
   ): Promise<ContextSection[]> {
     // After a resume, the model no longer sees where it was first told, so it's told everything again.
     const before = fresh
       ? undefined
       : announcedContext(this.messages.slice(0, index));
 
-    // Asked either way, so sources can mark where the turn starts; the whole context says all there is to say.
-    const collected = await this.collectNotes('turn');
-    const {notes, told} = before ? collected : {notes: [], told: undefined};
+    // Asked either way, so sources can mark where the turn starts. The whole context says all there is to say, except
+    // for sources that speak to the message itself (what memory holds about it).
+    const {notes, told} = await this.collectNotes(
+      'turn',
+      undefined,
+      text === undefined ? {} : {text},
+      !before,
+    );
 
     const sections = await buildContext(
       {
@@ -720,7 +747,10 @@ export class Session {
 
     const block = before
       ? renderReminder(before, sections, notes)
-      : renderContext(sections);
+      : [
+          renderContext(sections),
+          ...(notes.length ? [renderNotes(notes)] : []),
+        ].join('\n');
 
     const message = this.messages[index];
     if (!block || message?.role !== ROLE.user) return sections;
@@ -745,8 +775,17 @@ export class Session {
   }
 
   /** The notes due at `moment`, against what the history says was already told. */
-  private collectNotes(moment: NoteMoment, step?: number) {
-    return this.notes.collect(moment, toldIn(this.messages), step);
+  private collectNotes(
+    moment: NoteMoment,
+    step?: number,
+    subject?: NoteSubject,
+    whole = false,
+  ) {
+    // The providers' sources come and go with their tools, so the ledger is put together when it's asked.
+    return new NoteLedger([
+      ...this.noteSources,
+      ...(this.extra.notes ?? []),
+    ]).collect(moment, toldIn(this.messages), step, subject, whole);
   }
 
   /**
@@ -962,6 +1001,8 @@ export class Session {
       found.observation.files,
     ).catch(() => []);
 
+    // The steps since the observation are sent again, now after the observations instead of the history they followed.
+    this.dropThinking(from);
     this.messages[turnStart] = withResume(this.messages[turnStart]!, {
       from,
       observation: found.index,
@@ -1093,6 +1134,8 @@ export class Session {
       found.observation.files,
     ).catch(() => []);
 
+    // The steps taken while the observation was written are sent again, now after it instead of the turn so far.
+    this.dropThinking(covers);
     this.messages[covers - 1] = withResume(carrier, {
       from: covers,
       observation: found.index,
@@ -1219,6 +1262,7 @@ export class Session {
     signal: AbortSignal,
     usage: Usage,
     step: number,
+    retried = false,
   ): Promise<{calls: PendingCall[]; answered: boolean}> {
     const {params, names} = await this.request(step);
     const result = streamText({...params, abortSignal: signal});
@@ -1295,7 +1339,7 @@ export class Session {
         }
       }
     } catch (err) {
-      if (!signal.aborted) throw err;
+      if (!signal.aborted) streamError ??= err;
     }
 
     if (signal.aborted) {
@@ -1305,7 +1349,20 @@ export class Session {
       throw new Error('aborted');
     }
 
-    if (streamError) throw streamError;
+    if (streamError) {
+      // The prompt changed under thinking the history still held (new tools, another model, an updated system prompt).
+      // Refused before anything was written, so the call is made again without it, once.
+      if (
+        !retried &&
+        !written &&
+        calls.length === 0 &&
+        staleThinking(streamError) &&
+        this.dropThinking(0)
+      )
+        return this.modelStep(signal, usage, step, true);
+
+      throw streamError;
+    }
 
     const responseMessages = await result.responseMessages;
     this.messages.push(...responseMessages);
@@ -1709,6 +1766,21 @@ function errorSource(err: unknown): 'sandbox' | undefined {
   return (err as {source?: unknown} | null)?.source === 'sandbox'
     ? 'sandbox'
     : undefined;
+}
+
+/**
+ * Whether the provider refused the request over thinking sent back to it: Anthropic's 400 for a block whose signature
+ * no longer matches what comes before it.
+ */
+function staleThinking(err: unknown): boolean {
+  if (RetryError.isInstance(err)) err = err.lastError;
+
+  return (
+    APICallError.isInstance(err) &&
+    err.statusCode === 400 &&
+    /thinking/i.test(err.message) &&
+    /signature|bound to a different conversation/i.test(err.message)
+  );
 }
 
 /**
