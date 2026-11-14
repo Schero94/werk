@@ -1,11 +1,12 @@
 import {randomUUID} from 'node:crypto';
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
 
-import type {CoreEvent, TurnStatus} from '@n8n-loop/protocol';
+import type {Attachment, CoreEvent, TurnStatus} from '@n8n-loop/protocol';
 import {
   answerSummary,
   type Automation,
+  type AutomationFileInput,
   type AutomationInput,
   type AutomationOutcome,
   type AutomationRun,
@@ -109,6 +110,11 @@ export interface AutomationsDeps {
   automationOf(threadId: string): string | undefined;
   /** Marks a thread unread unless the user is looking at it. */
   markUnread(threadId: string): void;
+  /** Copies a new file into `dir`; throws, saying why, when it can't (too big, gone). */
+  saveFile?(
+    dir: string,
+    input: Exclude<AutomationFileInput, {id: string}>,
+  ): Attachment;
   /** Shows a system notification, when the app isn't in front; clicking it opens the thread. */
   notify(note: {title: string; body: string; threadId: string | null}): void;
   /** Tells clients the automations or their runs changed. */
@@ -168,6 +174,11 @@ export class AutomationScheduler {
     };
   }
 
+  /** The folder an automation's files are kept in, by their ids. */
+  filesDir(automationId: string): string {
+    return join(this.deps.dataDir, 'automations', automationId);
+  }
+
   save(id: string | null, input: AutomationInput): Automation {
     if (!this.deps.projectExists(input.projectId))
       throw new Error('Project not found.');
@@ -176,10 +187,15 @@ export class AutomationScheduler {
     const saved = this.store.update(data => {
       const old = id ? data.automations.find(a => a.id === id) : undefined;
       if (id && !old) throw new Error('Automation not found.');
+      const automationId = old?.id ?? randomUUID();
+      const {attachments: files, ...rest} = input;
 
       const automation: Automation = {
-        ...input,
-        id: old?.id ?? randomUUID(),
+        ...rest,
+        attachments: files
+          ? this.saveFiles(automationId, files, old?.attachments ?? [])
+          : (old?.attachments ?? []),
+        id: automationId,
         createdAt: old?.createdAt ?? now,
         updatedAt: now,
         nextRunAt: input.enabled ? nextRunAt(input.schedule, now) : null,
@@ -193,17 +209,49 @@ export class AutomationScheduler {
       return automation;
     }, true);
 
+    this.pruneFiles(saved);
     this.deps.changed();
 
     return saved;
   }
 
+  /** The files the form kept, by id, and the new ones it added, copied into the automation's folder. */
+  private saveFiles(
+    automationId: string,
+    files: AutomationFileInput[],
+    had: Attachment[],
+  ): Attachment[] {
+    return files.flatMap(file => {
+      if ('id' in file) return had.filter(a => a.id === file.id);
+      if (!this.deps.saveFile)
+        throw new Error("This host can't keep files with automations.");
+
+      return [this.deps.saveFile(this.filesDir(automationId), file)];
+    });
+  }
+
+  /** Removes files the automation no longer has. */
+  private pruneFiles(automation: Automation): void {
+    const dir = this.filesDir(automation.id);
+    if (!existsSync(dir)) return;
+    const keep = new Set(automation.attachments?.map(a => a.id));
+
+    for (const name of readdirSync(dir))
+      if (!keep.has(name)) rmSync(join(dir, name), {force: true});
+  }
+
   /** Deletes the automation and its run records; the runs' threads stay. */
   delete(id: string): void {
-    this.store.update(data => {
+    const existed = this.store.update(data => {
+      const had = data.automations.some(a => a.id === id);
       data.automations = data.automations.filter(a => a.id !== id);
       data.runs = data.runs.filter(r => r.automationId !== id);
+
+      return had;
     }, true);
+
+    // Only a folder this store made: the id comes from the client.
+    if (existed) rmSync(this.filesDir(id), {recursive: true, force: true});
 
     this.deps.changed();
   }

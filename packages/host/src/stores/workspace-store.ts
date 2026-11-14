@@ -10,7 +10,11 @@ import {
 import {basename, join} from 'node:path';
 
 import type {AgentRecord, AgentStore, SessionOptions} from '@n8n-loop/core';
-import type {ApprovalPolicy, CoreEvent} from '@n8n-loop/protocol';
+import type {
+  ApprovalPolicy,
+  CoreEvent,
+  NetworkAccess,
+} from '@n8n-loop/protocol';
 import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 import {randomProjectIcon} from '@n8n-loop/protocol/host-api/project-icons';
 import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
@@ -96,12 +100,16 @@ export interface ThreadMeta {
   policy?: ApprovalPolicy;
   /** The MCP servers it gets, by name, in place of every enabled one; set on automations' runs. */
   mcpServers?: string[];
+  /** Its model's reasoning effort, in place of the model's setting; set on automations' runs. */
+  effort?: string;
+  /** Internet access for its commands, in place of the app's; set on automations' runs. */
+  network?: NetworkAccess;
 }
 
 /** What an automation's run sets on its thread when it's made. */
 export type ThreadRunOptions = Pick<
   ThreadMeta,
-  'automationId' | 'policy' | 'mcpServers'
+  'automationId' | 'policy' | 'mcpServers' | 'effort' | 'network'
 >;
 
 export interface ThreadData {
@@ -563,6 +571,8 @@ export class WorkspaceStore {
       ...(run?.automationId && {automationId: run.automationId}),
       ...(run?.policy && {policy: run.policy}),
       ...(run?.mcpServers && {mcpServers: run.mcpServers}),
+      ...(run?.effort && {effort: run.effort}),
+      ...(run?.network && {network: run.network}),
     };
 
     this.data.threads.push(thread);

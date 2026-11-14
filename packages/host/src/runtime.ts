@@ -58,7 +58,8 @@ export function resolveRuntime(
   const config = settings.modelFor(thread?.modelId);
   if (!config) throw new Error('No models are enabled. Add one in Settings.');
   const {config: connected, keys, env} = settings.connection(config.id)!;
-  const resolved = resolveModel(connected, keys, env);
+  const effort = threadEffort(connected, thread?.effort);
+  const resolved = resolveModel({...connected, effort}, keys, env);
 
   return {
     ...resolved,
@@ -66,6 +67,8 @@ export function resolveRuntime(
     /** The thread's own cap, if it has one, which the composer's picker shows as chosen. */
     threadContextLimit: thread?.contextLimit ?? null,
     modelId: config.id,
+    /** The reasoning effort its calls use: the thread's own, when it has one the model offers, else the model's. */
+    effort,
     /** The model's name on its own, e.g. "Claude Sonnet 4.5", where `label` also names the provider. */
     modelName: config.name,
     inputs: modelInputs(catalog, config),
@@ -77,6 +80,14 @@ export function resolveRuntime(
       env,
     }),
   };
+}
+
+/** A thread's own effort when its model offers it (an automation's run keeps one), else the model's setting. */
+export function threadEffort(
+  config: ModelConfig,
+  own: string | undefined,
+): string | null {
+  return own && config.reasoning?.levels.includes(own) ? own : config.effort;
 }
 
 /** The thread's sandbox on this computer, in its worktree or the project's own folders, or why it can't have one. */
@@ -115,7 +126,10 @@ function localSandbox(
         : 'This project has no folders. Edit it to add one.',
     );
 
-  const sandbox = sandboxes({mounts, allowNetwork: settings.network});
+  const network =
+    (threadId && store.thread(threadId)?.network) || settings.network;
+
+  const sandbox = sandboxes({mounts, allowNetwork: network});
   // Folders outside the project the user always allows are open from the start, so shell commands can write there too.
   for (const dir of allowedFolders(settings.rules, project.id))
     sandbox.allowFolder?.(dir);

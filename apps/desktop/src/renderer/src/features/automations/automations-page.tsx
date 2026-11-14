@@ -4,7 +4,7 @@ import {
   describeSchedule,
 } from '@n8n-loop/protocol/host-api/automations';
 import type {Workspace} from '@n8n-loop/protocol/host-api/types';
-import {CalendarClockIcon, ClockIcon, LightbulbIcon} from 'lucide-react';
+import {CalendarClockIcon, ClockIcon} from 'lucide-react';
 import {useState} from 'react';
 
 import {ChipSelect} from '@/components/chip-select';
@@ -33,7 +33,6 @@ import {ProjectGlyph} from '@/features/projects';
 import {cn} from '@/lib/utils';
 
 import {
-  IDEAS,
   Meta,
   ProjectMeta,
   RUN_STATE,
@@ -42,7 +41,7 @@ import {
   upcoming,
 } from './parts';
 
-/** Every automation, with its schedule, project, servers and last run; ideas to start from below. */
+/** Every automation, with its schedule, project, servers and last run. */
 export function AutomationsPage({
   view,
   workspace,
@@ -174,42 +173,10 @@ export function AutomationsPage({
             {shown.length === 0 && (
               <EmptyState
                 title={view ? 'No automations here' : 'Loading…'}
-                detail="Make one, or start from an idea below."
+                detail="Make one with New automation."
               />
             )}
           </SettingsCard>
-        </SettingsGroup>
-
-        <SettingsGroup>
-          <SettingsGroupHead>
-            <SettingsGroupTitle>Start from an idea</SettingsGroupTitle>
-          </SettingsGroupHead>
-          {/* Laid out like the Models tab's provider cards. */}
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
-            {IDEAS.map((idea, i) => (
-              <button
-                key={idea.name}
-                type="button"
-                onClick={() => onNew(i)}
-                className="flex w-full cursor-pointer flex-col gap-3 rounded-(--radius-card) border border-hairline p-3.5 text-left transition-colors duration-(--duration-fast) hover:border-hairline-strong hover:bg-surface-soft focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <ItemIcon className="size-8">
-                  <LightbulbIcon size={14} />
-                </ItemIcon>
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="truncate type-small font-medium text-ink">
-                    {idea.name}
-                  </span>
-                  <span className="line-clamp-2 type-caption text-muted-ink">
-                    {idea.prompt}
-                  </span>
-                  <span className="mt-1 type-caption text-muted-soft">
-                    {describeSchedule(idea.schedule)}
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
         </SettingsGroup>
       </PageBody>
     </Page>

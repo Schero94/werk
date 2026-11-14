@@ -193,6 +193,7 @@ export class ThreadRegistry {
       contextWindow,
       memoryModel,
       placement,
+      effort,
     } = this.deps.runtime(meta.projectId, threadId);
 
     t.session = new Session({
@@ -229,8 +230,8 @@ export class ThreadRegistry {
         changedTurnRuntime(
           turnRuntime(
             this.deps.settings,
-            {modelId, contextWindow, placement},
-            meta.policy,
+            {modelId, contextWindow, placement, effort},
+            {policy: meta.policy, network: meta.network},
           ),
           this.live.get(threadId)?.events ?? [],
         ),

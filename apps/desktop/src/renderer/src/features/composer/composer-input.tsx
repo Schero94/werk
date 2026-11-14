@@ -28,6 +28,25 @@ export function segmentsToText(segments: Segment[]): string {
 /** A paste that is a single URL and nothing else becomes a chip; anything more stays plain text. */
 const LONE_URL_RE = /^https?:\/\/[^\s<>"'`]+$/;
 
+/** A URL standing on its own between spaces or line breaks, as a chip leaves it in the text. */
+const STANDALONE_URL_RE = /(?<=^|\s)https?:\/\/[^\s<>"'`]+(?=\s|$)/g;
+
+/** Saved text back into segments: each URL standing on its own becomes a chip again. */
+export function textToSegments(text: string): Segment[] {
+  const out: Segment[] = [];
+  let at = 0;
+
+  for (const m of text.matchAll(STANDALONE_URL_RE)) {
+    if (m.index > at) out.push(text.slice(at, m.index));
+    out.push({url: m[0]});
+    at = m.index + m[0].length;
+  }
+
+  if (at < text.length) out.push(text.slice(at));
+
+  return out;
+}
+
 const LINK_ICON_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
 
@@ -181,8 +200,13 @@ export const ComposerInput = forwardRef<
     placeholder: string;
     autoFocus?: boolean;
     onChange: (segments: Segment[]) => void;
-    onSubmit: () => void;
+    /** What Enter does; without it, Enter starts a new line like Shift+Enter. */
+    onSubmit?: () => void;
     onPasteFiles: (files: FileList) => void;
+    /** What a screen reader calls the box. */
+    label?: string;
+    /** Taller boxes for longer writing, e.g. an automation's instructions. */
+    minLines?: 2 | 4;
     /** Offered in a picker when `/` is typed at the start of a word. */
     skills?: SkillInfo[];
   }
@@ -196,6 +220,8 @@ export const ComposerInput = forwardRef<
     onSubmit,
     onPasteFiles,
     skills,
+    label = 'Message',
+    minLines = 2,
   },
   ref,
 ) {
@@ -291,7 +317,7 @@ export const ComposerInput = forwardRef<
         ref={el}
         role="textbox"
         tabIndex={disabled ? -1 : 0}
-        aria-label="Message"
+        aria-label={label}
         aria-multiline
         aria-placeholder={placeholder}
         aria-disabled={disabled}
@@ -301,7 +327,11 @@ export const ComposerInput = forwardRef<
         suppressContentEditableWarning
         // Grows with what's typed, from two lines up to about twelve (or 40% of the window), then scrolls.
         className={cn(
-          'max-h-[min(40vh,calc(12lh+0.5rem))] min-h-[calc(2lh+0.5rem)] overflow-y-auto py-1 text-[14.5px]/[1.5] whitespace-pre-wrap wrap-break-word text-ink outline-none',
+          'max-h-[min(40vh,calc(12lh+0.5rem))] overflow-y-auto',
+          minLines === 4
+            ? 'min-h-[calc(4lh+0.5rem)]'
+            : 'min-h-[calc(2lh+0.5rem)]',
+          ' py-1 text-[14.5px]/[1.5] whitespace-pre-wrap wrap-break-word text-ink outline-none',
           'empty:before:pointer-events-none empty:before:text-muted-soft empty:before:content-[attr(data-placeholder)]',
           disabled && 'cursor-not-allowed opacity-50',
         )}
@@ -386,7 +416,7 @@ export const ComposerInput = forwardRef<
             }
           }
 
-          if (e.key === 'Enter' && !e.shiftKey) {
+          if (e.key === 'Enter' && !e.shiftKey && onSubmit) {
             e.preventDefault();
             onSubmit();
           }

@@ -1,4 +1,11 @@
-export {Composer, ComposerDock} from './composer';
+export {Composer, ComposerDock, PendingChip} from './composer';
+export {
+  ComposerInput,
+  type ComposerInputHandle,
+  type Segment,
+  segmentsToText,
+  textToSegments,
+} from './composer-input';
 export {ComposerControls} from './composer-controls';
 export {QueueBar} from './queue-bar';
 export {

@@ -1,3 +1,4 @@
+import {copyFileSync, existsSync, mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {
@@ -25,6 +26,7 @@ import type {
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
 
+import {saveAttachment} from './attachments';
 import {AutomationScheduler} from './automations';
 import {browserTools} from './browser';
 import {canvasTools} from './canvas';
@@ -378,6 +380,7 @@ export class AppContext {
       busy: threadId => this.threads.status(threadId) !== 'idle',
       threadExists: threadId => !!store.thread(threadId),
       events: threadId => this.threads.peekEvents(threadId),
+      saveFile: (dir, input) => saveAttachment(dir, input, env.images),
       automationOf: threadId => store.thread(threadId)?.automationId,
       markUnread: threadId => {
         if (this.isWatching(threadId)) return;
@@ -433,11 +436,26 @@ export class AppContext {
         automationId: automation.id,
         policy: automation.policy,
         ...(automation.mcpServers && {mcpServers: automation.mcpServers}),
+        ...(automation.effort && {effort: automation.effort}),
+        ...(automation.network && {network: automation.network}),
       },
     );
 
     try {
-      this.startTurn(thread.id, {text: automation.prompt, attachments: []});
+      const attachments = automation.attachments ?? [];
+      const from = this.automations.filesDir(automation.id);
+      const to = store.attachmentsDir(thread.id);
+
+      // Each run gets its own copies, so the thread keeps them if the automation's files change.
+      if (attachments.length) mkdirSync(to, {recursive: true});
+
+      for (const a of attachments) {
+        if (!existsSync(join(from, a.id)))
+          throw new Error(`Its file ${a.name} is missing. Attach it again.`);
+        copyFileSync(join(from, a.id), join(to, a.id));
+      }
+
+      this.startTurn(thread.id, {text: automation.prompt, attachments});
     } catch (err) {
       this.threads.discard(thread.id);
       store.deleteThread(thread.id);

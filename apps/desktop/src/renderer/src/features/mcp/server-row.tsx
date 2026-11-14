@@ -4,7 +4,7 @@ import type {
   McpServerStatus,
 } from '@n8n-loop/protocol';
 import {EllipsisIcon, GlobeIcon, LogOutIcon, RotateCwIcon} from 'lucide-react';
-import {useState} from 'react';
+import {type ReactNode, useState} from 'react';
 
 import {PencilIcon, TerminalIcon, XIcon} from '@/components/icons';
 import {InfoHint} from '@/components/info-hint';
@@ -184,6 +184,8 @@ export function ServerRow({
   actions,
   canSaveSecrets = false,
   readOnly = false,
+  trailing,
+  idleHint,
   className,
 }: {
   server: McpServerStatus;
@@ -192,6 +194,10 @@ export function ServerRow({
   canSaveSecrets?: boolean;
   /** Show the state only, with no buttons: another card is the place to act. */
   readOnly?: boolean;
+  /** Replaces the on/off switch and the More menu, for a page that uses the server rather than manages it. */
+  trailing?: ReactNode;
+  /** When the server will connect, if not with the next message. */
+  idleHint?: string;
   className?: string;
 }) {
   const [open, setOpen] = useState<'tools' | 'details' | null>(null);
@@ -230,7 +236,9 @@ export function ServerRow({
 
   const hint = needsSecrets
     ? 'Paste the value below. It is saved encrypted on this computer.'
-    : described.hint;
+    : s.state === 'idle' && idleHint
+      ? idleHint
+      : described.hint;
 
   const off = s.state === 'disabled';
   const where =
@@ -305,14 +313,15 @@ export function ServerRow({
             {primary.label}
           </Button>
         )}
-        {actions.toggle && !readOnly && (
+        {trailing}
+        {!trailing && actions.toggle && !readOnly && (
           <Switch
             checked={!off}
             aria-label={`${s.name} on`}
             onCheckedChange={actions.toggle}
           />
         )}
-        {!readOnly && hasMenuItems(s, actions) && (
+        {!trailing && !readOnly && hasMenuItems(s, actions) && (
           <DropdownMenu>
             <DropdownMenuTrigger
               render={

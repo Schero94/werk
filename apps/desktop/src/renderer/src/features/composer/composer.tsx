@@ -38,7 +38,7 @@ export function ComposerDock({
  * A file waiting to be sent. An HTML page is handed to main, which serves it sandboxed like a sent one, so it can be
  * viewed with its scripts running before it's stored.
  */
-function PendingChip({
+export function PendingChip({
   attachment,
   onRemove,
 }: {

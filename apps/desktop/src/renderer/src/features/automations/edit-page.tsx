@@ -1,4 +1,4 @@
-import type {ApprovalPolicy, ModelSummary} from '@n8n-loop/protocol';
+import type {Attachment, ModelSummary, NetworkAccess} from '@n8n-loop/protocol';
 import {
   type Automation,
   type AutomationInput,
@@ -8,21 +8,11 @@ import {
 import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {useState} from 'react';
 
-import {ChipSelect} from '@/components/chip-select';
-import {
-  ItemDetail,
-  ItemIcon,
-  ItemMain,
-  ItemName,
-  ItemRow,
-  ItemText,
-} from '@/components/item-row';
 import {Page, PageActions, PageBody} from '@/components/page';
 import {
   SettingsCard,
   SettingsGroup,
   SettingsGroupHead,
-  SettingsGroupHint,
   SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
@@ -31,13 +21,18 @@ import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
-import {Textarea} from '@/components/ui/textarea';
-import {McpLogo, useMcpView} from '@/features/mcp';
+import {
+  segmentsToText,
+  textToSegments,
+  toAttachmentInputs,
+  useAttachments,
+} from '@/features/composer';
+import {ServerRow, serverRowActions, useMcpView} from '@/features/mcp';
 import {ProjectGlyph} from '@/features/projects';
-import {POLICIES} from '@/features/settings';
-import {cn} from '@/lib/utils';
+import {useSkills} from '@/features/skills';
 
-import {IDEAS, modelName, policyOf, upcoming} from './parts';
+import {IDEAS, upcoming} from './parts';
+import {PromptBox} from './prompt-box';
 
 type Freq = AutomationSchedule['kind'];
 
@@ -59,18 +54,33 @@ const DAYS = [
 ];
 
 /** The form's own shape: every schedule field at once, so switching the frequency keeps the time and day. */
-interface Draft extends Omit<AutomationInput, 'schedule'> {
+interface Draft extends Omit<
+  AutomationInput,
+  'schedule' | 'attachments' | 'effort' | 'network'
+> {
+  effort: string | null;
+  network: NetworkAccess | null;
+  /** The files it already has; new ones wait in `useAttachments` until saved. */
+  kept: Attachment[];
   freq: Freq;
   time: string;
   day: number;
   minute: number;
 }
 
-function toDraft(a: AutomationInput): Draft {
+/** What the page starts from: a new automation's fields, or a saved one with its files. */
+type Initial = Omit<AutomationInput, 'attachments'> & {
+  attachments?: Attachment[];
+};
+
+function toDraft({attachments, ...a}: Initial): Draft {
   const s = a.schedule;
 
   return {
     ...a,
+    effort: a.effort ?? null,
+    network: a.network ?? null,
+    kept: attachments ?? [],
     freq: s.kind,
     time: s.kind === 'hourly' ? '09:00' : s.time,
     day: s.kind === 'weekly' ? s.day : 1,
@@ -95,7 +105,9 @@ function toInput(d: Draft): AutomationInput {
     prompt,
     projectId,
     modelId,
+    effort,
     policy,
+    network,
     mcpServers,
     enabled,
     notify,
@@ -106,7 +118,9 @@ function toInput(d: Draft): AutomationInput {
     prompt,
     projectId,
     modelId,
+    effort,
     policy,
+    network,
     mcpServers,
     enabled,
     notify,
@@ -118,7 +132,7 @@ function toInput(d: Draft): AutomationInput {
 export function newAutomation(
   projectId: string,
   idea: number | undefined,
-): AutomationInput {
+): Initial {
   const from = idea === undefined ? undefined : IDEAS[idea];
 
   return {
@@ -126,8 +140,10 @@ export function newAutomation(
     prompt: from?.prompt ?? '',
     projectId,
     modelId: null,
+    effort: null,
     // Nobody watches a run: ask by default, so anything that changes things waits in the Inbox.
     policy: 'ask',
+    network: null,
     mcpServers: from ? from.mcpServers : null,
     schedule: from?.schedule ?? {kind: 'weekdays', time: '08:00'},
     enabled: true,
@@ -141,15 +157,18 @@ export function EditPage({
   projects,
   models,
   defaultModelId,
+  appNetwork,
   onSave,
   onCancel,
 }: {
-  initial: AutomationInput;
+  initial: Initial;
   /** The automation being edited; undefined for a new one. */
   existing: Automation | undefined;
   projects: readonly Project[];
   models: readonly ModelSummary[];
   defaultModelId: string | null;
+  /** The app's network setting, which runs follow unless the automation picks its own. */
+  appNetwork: NetworkAccess;
   onSave: (input: AutomationInput) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -157,9 +176,12 @@ export function EditPage({
   const [saving, setSaving] = useState(false);
   const [now] = useState(Date.now);
   const set = (patch: Partial<Draft>) => setD(prev => ({...prev, ...patch}));
-  const {view: mcp} = useMcpView();
+  const {view: mcp, run} = useMcpView();
   const servers = (mcp?.servers ?? []).filter(s => s.state !== 'disabled');
-  const policy = policyOf(d.policy);
+  const files = useAttachments('automation');
+  const {view: skillsView} = useSkills(d.projectId || null);
+  // Read once: the box owns its text while typing, with URLs shown as chips.
+  const [initialSegments] = useState(() => textToSegments(initial.prompt));
   const project = projects.find(p => p.id === d.projectId);
   const isNew = !existing;
   const canSave =
@@ -174,7 +196,14 @@ export function EditPage({
     setSaving(true);
 
     try {
-      const input = toInput(d);
+      const input: AutomationInput = {
+        ...toInput(d),
+        attachments: [
+          ...d.kept.map(a => ({id: a.id})),
+          ...(await toAttachmentInputs(files.items)),
+        ],
+      };
+
       await onSave(
         picked && mcp
           ? {
@@ -185,15 +214,12 @@ export function EditPage({
             }
           : input,
       );
+
+      files.clear();
     } finally {
       setSaving(false);
     }
   };
-
-  const modelOptions = [
-    {value: 'default', label: modelName(models, null, defaultModelId)},
-    ...models.map(m => ({value: m.id, label: m.name})),
-  ];
 
   return (
     <Page wide>
@@ -215,51 +241,26 @@ export function EditPage({
           autoFocus={isNew && !d.name}
         />
 
-        {/* A text field in a card, like adding a memory; the composer's own pickers below it. */}
+        {/* The new thread box, so writing an automation feels like starting a thread. */}
         <SettingsGroup>
           <SettingsGroupHead>
             <SettingsGroupTitle>What should the agent do?</SettingsGroupTitle>
           </SettingsGroupHead>
-          <SettingsCard className="gap-3 py-4">
-            <Textarea
-              value={d.prompt}
-              onChange={e => set({prompt: e.target.value})}
-              rows={4}
-              placeholder="Check my Linear issues and Slack mentions and give me a short brief…"
-            />
-            <div className="flex items-center gap-1">
-              <ChipSelect
-                tooltip="Model"
-                label={modelName(models, d.modelId, defaultModelId)}
-                value={d.modelId ?? 'default'}
-                onValueChange={v => set({modelId: v === 'default' ? null : v})}
-                options={modelOptions}
-              />
-              <ChipSelect
-                tooltip="Approvals"
-                icon={<policy.icon size={12} />}
-                label={policy.label}
-                value={d.policy}
-                onValueChange={v => set({policy: v as ApprovalPolicy})}
-                heading="Nobody's watching a run. What may it do on its own?"
-                options={POLICIES.map(p => ({
-                  value: p.value,
-                  label: p.label,
-                  description: p.detail,
-                  icon: <p.icon size={12} />,
-                  danger: p.value === 'yolo',
-                }))}
-              />
-              <span className="flex-1" />
-              <span className="pr-1 type-caption text-muted-soft">
-                {d.policy === 'read-only'
-                  ? "Can look, can't change anything"
-                  : d.policy === 'yolo'
-                    ? 'Runs everything unasked'
-                    : 'Waits in your Inbox when it needs approval'}
-              </span>
-            </div>
-          </SettingsCard>
+          <PromptBox
+            initial={initialSegments}
+            onChange={segments => set({prompt: segmentsToText(segments)})}
+            kept={d.kept}
+            onRemoveKept={id => set({kept: d.kept.filter(a => a.id !== id)})}
+            pending={files.items}
+            onAddFiles={files.add}
+            onRemovePending={files.remove}
+            skills={skillsView?.skills}
+            models={models}
+            defaultModelId={defaultModelId}
+            appNetwork={appNetwork}
+            settings={d}
+            onSettings={set}
+          />
         </SettingsGroup>
 
         <SettingsGroup>
@@ -346,12 +347,8 @@ export function EditPage({
         <SettingsGroup>
           <SettingsGroupHead>
             <SettingsGroupTitle>MCP servers</SettingsGroupTitle>
-            <span className="flex-1" />
-            <SettingsGroupHint>
-              Your connected servers, same as in a thread
-            </SettingsGroupHint>
           </SettingsGroupHead>
-          {/* The rows of the MCP servers tab: logo, name and detail, a switch. */}
+          {/* The MCP servers tab's rows, with a switch for whether runs get each one. */}
           <SettingsCard>
             <SettingsRow
               title="Every enabled server"
@@ -371,29 +368,14 @@ export function EditPage({
                 const on = d.mcpServers?.includes(s.name) ?? false;
 
                 return (
-                  <ItemRow key={s.name}>
-                    <ItemMain>
-                      <ItemIcon>
-                        <McpLogo server={s.name} size={18} />
-                      </ItemIcon>
-                      <ItemText>
-                        <ItemName>{s.name}</ItemName>
-                        <ItemDetail
-                          className={cn(s.state === 'error' && 'text-danger')}
-                        >
-                          {s.state === 'connected'
-                            ? `${s.tools.length} tool${s.tools.length === 1 ? '' : 's'}`
-                            : s.state === 'error'
-                              ? (s.error ?? "Couldn't connect")
-                              : s.state === 'needs-auth'
-                                ? 'Needs sign-in'
-                                : s.state === 'starting'
-                                  ? 'Connecting…'
-                                  : s.state === 'authorizing'
-                                    ? 'Signing in…'
-                                    : 'Connects when a run starts'}
-                        </ItemDetail>
-                      </ItemText>
+                  // The MCP page's row, so signing in or pasting a token happens right here, without leaving this draft.
+                  <ServerRow
+                    key={s.name}
+                    server={s}
+                    actions={serverRowActions(s, run, () => {})}
+                    canSaveSecrets={mcp?.canSaveSecrets}
+                    idleHint="Connects when a run starts"
+                    trailing={
                       <Switch
                         aria-label={`Use ${s.name}`}
                         checked={on}
@@ -405,8 +387,8 @@ export function EditPage({
                           })
                         }
                       />
-                    </ItemMain>
-                  </ItemRow>
+                    }
+                  />
                 );
               })}
           </SettingsCard>

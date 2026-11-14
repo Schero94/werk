@@ -146,6 +146,7 @@ export function HubPages({
           projects={workspace.projects}
           models={models}
           defaultModelId={defaultModelId}
+          appNetwork={settings.network}
           onCancel={() =>
             onHub(
               existing

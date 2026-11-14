@@ -1,8 +1,13 @@
 import {z} from 'zod';
 
-import type {CoreEvent, TurnStatus} from '../index.ts';
-import {ApprovalPolicy} from '../settings.ts';
-import {Id} from './inputs.ts';
+import {
+  Attachment,
+  type CoreEvent,
+  MAX_ATTACHMENTS,
+  type TurnStatus,
+} from '../index.ts';
+import {ApprovalPolicy, NetworkAccess} from '../settings.ts';
+import {AttachmentInput, Id} from './inputs.ts';
 
 /** "09:00": hours and minutes on the user's clock. */
 const Time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
@@ -26,6 +31,13 @@ export const AutomationSchedule = z.discriminatedUnion('kind', [
 ]);
 export type AutomationSchedule = z.infer<typeof AutomationSchedule>;
 
+/** A file on an automation's form: one it already has (by id), or a new one to save with it. */
+export const AutomationFileInput = z.union([
+  z.strictObject({id: Attachment.shape.id}),
+  AttachmentInput,
+]);
+export type AutomationFileInput = z.infer<typeof AutomationFileInput>;
+
 /** What the user fills in on an automation's form. */
 export const AutomationInput = z.object({
   name: z.string().trim().min(1).max(120),
@@ -35,8 +47,14 @@ export const AutomationInput = z.object({
   projectId: Id,
   /** The model runs use; null for the default model at the time of the run. */
   modelId: Id.nullable(),
+  /** The model's reasoning effort for runs; null (or absent, on older ones) for the model's own setting. */
+  effort: z.string().min(1).max(50).nullable().optional(),
   /** What a run may do without asking, since nobody watches it. */
   policy: ApprovalPolicy,
+  /** Internet access for a run's commands; null (or absent) for the app's setting. */
+  network: NetworkAccess.nullable().optional(),
+  /** Files sent with every run's message. Absent keeps the ones it has. */
+  attachments: z.array(AutomationFileInput).max(MAX_ATTACHMENTS).optional(),
   /** The MCP servers a run gets, by name; null for every enabled one. */
   mcpServers: z.array(z.string().min(1).max(200)).max(100).nullable(),
   schedule: AutomationSchedule,
@@ -46,7 +64,9 @@ export const AutomationInput = z.object({
 });
 export type AutomationInput = z.infer<typeof AutomationInput>;
 
-export interface Automation extends AutomationInput {
+export interface Automation extends Omit<AutomationInput, 'attachments'> {
+  /** Saved in the automation's own folder; copied into each run's thread. */
+  attachments?: Attachment[];
   id: string;
   createdAt: number;
   updatedAt: number;

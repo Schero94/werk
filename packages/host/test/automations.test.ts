@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readdirSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -7,7 +7,9 @@ import {test} from 'node:test';
 import type {CoreEvent} from '@n8n-loop/protocol';
 import type {AutomationInput} from '@n8n-loop/protocol/host-api/automations';
 
+import {saveAttachment} from '../src/attachments.ts';
 import {AutomationScheduler} from '../src/automations.ts';
+import {passthroughImages} from '../src/env.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -57,6 +59,7 @@ function setup(dataDir = mkdtempSync(join(tmpdir(), 'automations-'))) {
       events: id => state.events.get(id) ?? [],
       automationOf: id =>
         state.started.includes(id) ? s.view().automations[0]?.id : undefined,
+      saveFile: (dir, file) => saveAttachment(dir, file, passthroughImages),
       markUnread: id => state.unread.push(id),
       notify: n => state.notes.push(n),
       changed: () => state.changes++,
@@ -224,6 +227,35 @@ test('turned off: never due; unknown project refused', () => {
   s.tick();
   assert.deepEqual(state.started, []);
   assert.throws(() => s.save(null, {...input, projectId: 'gone'}), /Project/);
+});
+
+test('files: saved with it, kept by id, removed when dropped or deleted', () => {
+  const {make} = setup();
+  const s = make();
+  const file = (name: string) => ({
+    name,
+    mediaType: 'text/plain',
+    data: new TextEncoder().encode(name),
+  });
+
+  const a = s.save(null, {
+    ...input,
+    attachments: [file('a.txt'), file('b.txt')],
+  });
+
+  const [first, second] = a.attachments!;
+  const dir = s.filesDir(a.id);
+  assert.equal(readdirSync(dir).length, 2);
+
+  // Absent keeps them; by id keeps that one; the other is removed from disk.
+  assert.equal(s.save(a.id, input).attachments?.length, 2);
+  const kept = s.save(a.id, {...input, attachments: [{id: first!.id}]});
+  assert.deepEqual(kept.attachments, [first]);
+  assert.deepEqual(readdirSync(dir), [first!.id]);
+  assert.ok(second);
+
+  s.delete(a.id);
+  assert.equal(existsSync(dir), false);
 });
 
 test("an unreadable file isn't overwritten by the scheduler", () => {
