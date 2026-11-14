@@ -25,8 +25,15 @@ export interface Restored {
 interface Callbacks {
   /** First settings load, e.g. to open settings when no model can run yet. */
   onSettingsLoaded(settings: AppSettings): void;
-  /** A session is shown; `navigated` when it's a different project or thread than before. */
-  onSessionShown(info: SessionInfo, navigated: boolean): void;
+  /**
+   * A session is shown; `navigated` when it's a different project or thread than before. `replaced` when that's only
+   * because the open thread was archived or deleted and main put a blank one in its place: the user didn't go anywhere.
+   */
+  onSessionShown(
+    info: SessionInfo,
+    navigated: boolean,
+    replaced: boolean,
+  ): void;
 }
 
 /** Loads settings, workspace and the open session, and keeps them in sync with pushes from main. */
@@ -83,7 +90,11 @@ export function useAppState(callbacks: Callbacks) {
       if (events.length) dispatch({type: 'events', events});
     };
 
-    const showSession = (info: SessionInfo, navigated: boolean) => {
+    const showSession = (
+      info: SessionInfo,
+      navigated: boolean,
+      replaced = false,
+    ) => {
       // Anything queued is for the thread shown before, or already in its saved events.
       cancelAnimationFrame(frame);
       frame = 0;
@@ -99,7 +110,7 @@ export function useAppState(callbacks: Callbacks) {
       lastSeq = info.events.at(-1)?.seq ?? -1;
       catchingUp = null;
       turns.current = info.events.filter(e => e.type === 'turn.started').length;
-      latest.current.onSessionShown(info, !first && navigated);
+      latest.current.onSessionShown(info, !first && navigated, replaced);
 
       if (restoreOnShow.current) {
         setRestored(restoreOnShow.current);
@@ -191,13 +202,20 @@ export function useAppState(callbacks: Callbacks) {
       }
     }
 
-    const offSession = host.onSessionChanged(info =>
+    const offSession = host.onSessionChanged(info => {
+      // Main pushes the workspace before the session, so the thread that was open is already archived or gone in it.
+      const was = openThread.current;
+      const before = lastWorkspace.current?.threads.find(t => t.id === was);
+
       showSession(
         info,
-        info.threadId !== openThread.current ||
-          info.projectId !== openProject.current,
-      ),
-    );
+        info.threadId !== was || info.projectId !== openProject.current,
+        was !== null &&
+          info.threadId === null &&
+          info.projectId === openProject.current &&
+          (!before || !!before.archivedAt),
+      );
+    });
 
     const offQueue = host.onQueueChanged(({threadId, queued}) => {
       if (threadId === openThread.current) setQueued(queued);

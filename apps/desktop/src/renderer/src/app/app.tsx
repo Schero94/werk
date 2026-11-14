@@ -340,12 +340,18 @@ export function App() {
     onSettingsLoaded: s => {
       if (s.models.every(m => m.keySource === 'missing')) setOnboarding(true);
     },
-    onSessionShown: (info, navigated) => {
+    onSessionShown: (info, navigated, replaced) => {
       // A session refresh (settings, a running turn) stays on this page. Opening another thread leaves it.
       if (!navigated) return;
-      setShowSettings(false);
-      setShowUsage(false);
-      setHub(null);
+
+      // Archiving or deleting the open thread from a list (the project page, the inbox) keeps that list in view.
+      if (!replaced) {
+        setShowSettings(false);
+        setShowUsage(false);
+        setHub(null);
+        setEditor(undefined);
+      }
+
       setShowContext(false);
       setContextOpen(false);
       setShowChanges(false);
@@ -353,7 +359,6 @@ export function App() {
       setActiveTabId(null);
       setReview([]);
       setViewed(new Set());
-      setEditor(undefined);
 
       if (
         artifactsAfterSwitch.current &&
