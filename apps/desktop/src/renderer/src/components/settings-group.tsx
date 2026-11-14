@@ -1,6 +1,6 @@
+import {ArrowLeftIcon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
-import {ChevronRightIcon} from '@/components/icons';
 import {cn} from '@/lib/utils';
 
 /**
@@ -103,39 +103,32 @@ function SettingsRow({
   );
 }
 
-/** A settings page's title and description, with breadcrumbs above when it sits under another page. */
+/**
+ * A settings page's title and description, with a Back link above when it sits under another page. Where it sits is
+ * already in the title bar's breadcrumbs, so the page only offers the way back.
+ */
 function SettingsHeader({
   title,
   description,
-  crumbs,
+  onBack,
   children,
 }: {
   title: ReactNode;
   description?: ReactNode;
-  crumbs?: {label: string; onClick?: () => void}[];
+  onBack?: () => void;
   children?: ReactNode;
 }) {
   return (
     <header className="mb-3 flex flex-col gap-5">
-      {crumbs && (
-        <nav className="flex items-center gap-1.5 type-small text-muted-ink">
-          {crumbs.map((c, i) => (
-            <span key={c.label} className="flex items-center gap-1.5">
-              {i > 0 && <ChevronRightIcon size={12} />}
-              {c.onClick ? (
-                <button
-                  type="button"
-                  onClick={c.onClick}
-                  className="hover:text-ink"
-                >
-                  {c.label}
-                </button>
-              ) : (
-                <span className="text-body-strong">{c.label}</span>
-              )}
-            </span>
-          ))}
-        </nav>
+      {onBack && (
+        <button
+          type="button"
+          onClick={onBack}
+          className="-ml-1 flex items-center gap-1 self-start rounded-(--radius-xs) px-1 type-small text-muted-ink transition-colors hover:text-ink"
+        >
+          <ArrowLeftIcon size={13} />
+          Back
+        </button>
       )}
       <div className="flex items-center gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">

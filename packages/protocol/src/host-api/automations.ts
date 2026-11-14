@@ -128,6 +128,24 @@ export interface RunDigest {
   pending: ApprovalRequest[];
 }
 
+/**
+ * Which run of its automation a thread is, counting from 1 for the oldest run that started a thread; null when it isn't
+ * one. Runs are kept newest first, and only the most recent are kept, so very old runs fall out of the count.
+ */
+export function runNumber(
+  runs: readonly AutomationRun[],
+  automationId: string,
+  threadId: string,
+): number | null {
+  const started = runs
+    .filter(r => r.automationId === automationId && r.threadId)
+    .toSorted((a, b) => b.startedAt - a.startedAt);
+
+  const at = started.findIndex(r => r.threadId === threadId);
+
+  return at < 0 ? null : started.length - at;
+}
+
 export function runDigest(events: readonly CoreEvent[]): RunDigest {
   const start = events.findLastIndex(e => e.type === 'turn.started');
   const turn = start < 0 ? [] : events.slice(start);

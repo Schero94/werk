@@ -23,6 +23,8 @@ export type RunState =
   | 'stopped'
   | 'skipped';
 
+export {runNumber} from '@n8n-loop/protocol/host-api/automations';
+
 export function runState(
   run: AutomationRun,
   thread: ThreadSummary | undefined,

@@ -15,6 +15,7 @@ import {
   SpinnerIcon,
   TrashIcon,
 } from '@/components/icons';
+import {InfoHint} from '@/components/info-hint';
 import {
   ItemDetail,
   ItemMain,
@@ -23,11 +24,11 @@ import {
   ItemText,
 } from '@/components/item-row';
 import {Page, PageBody} from '@/components/page';
+import {Pager, usePage} from '@/components/pager';
 import {
   SettingsCard,
   SettingsGroup,
   SettingsGroupHead,
-  SettingsGroupHint,
   SettingsGroupTitle,
   SettingsHeader,
 } from '@/components/settings-group';
@@ -41,6 +42,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Switch} from '@/components/ui/switch';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 
 import {
@@ -57,6 +59,8 @@ import {
   upcoming,
   when,
 } from './parts';
+
+const RUNS_PER_PAGE = 10;
 
 /** One automation: its instructions and settings, Run now, and its past runs, each a thread to open. */
 export function AutomationPage({
@@ -97,12 +101,13 @@ export function AutomationPage({
   });
 
   const busy = rows[0]?.state === 'running';
+  const {visible, pager} = usePage(rows, RUNS_PER_PAGE);
 
   return (
     <Page wide>
       <PageBody>
         <SettingsHeader
-          crumbs={[{label: 'Automations', onClick: onBack}, {label: a.name}]}
+          onBack={onBack}
           title={a.name}
           description={
             a.enabled && a.nextRunAt
@@ -114,14 +119,29 @@ export function AutomationPage({
             On schedule
             <Switch checked={a.enabled} onCheckedChange={onToggle} />
           </label>
-          <Button variant="outline" disabled={busy} onClick={onRunNow}>
-            {busy ? (
-              <SpinnerIcon size={13} className="animate-spin" />
-            ) : (
-              <PlayIcon size={13} />
-            )}
-            Run now
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                // Stays clickable while a run is going: Run now then offers to run again alongside it.
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="cursor-pointer"
+                  aria-label="Run now"
+                  onClick={onRunNow}
+                />
+              }
+            >
+              {busy ? (
+                <SpinnerIcon size={15} className="animate-spin" />
+              ) : (
+                <PlayIcon size={15} />
+              )}
+            </TooltipTrigger>
+            <TooltipContent>
+              {busy ? 'Running… click to run again' : 'Run now'}
+            </TooltipContent>
+          </Tooltip>
           <DropdownMenu>
             <DropdownMenuTrigger
               render={<Button variant="ghost" size="icon" aria-label="More" />}
@@ -173,11 +193,12 @@ export function AutomationPage({
 
         <SettingsGroup>
           <SettingsGroupHead>
-            <SettingsGroupTitle>Runs</SettingsGroupTitle>
-            <span className="flex-1" />
-            <SettingsGroupHint>
-              Each run is a thread you can open and continue
-            </SettingsGroupHint>
+            <SettingsGroupTitle className="flex items-center gap-1">
+              Runs
+              <InfoHint size={12}>
+                Each run is a thread you can open and continue
+              </InfoHint>
+            </SettingsGroupTitle>
           </SettingsGroupHead>
           <SettingsCard>
             {rows.length === 0 && (
@@ -190,7 +211,7 @@ export function AutomationPage({
                 }
               />
             )}
-            {rows.map(({run, thread, state}) => {
+            {visible.map(({run, thread, state}) => {
               const opens = thread !== undefined;
 
               return (
@@ -238,6 +259,7 @@ export function AutomationPage({
               );
             })}
           </SettingsCard>
+          <Pager {...pager} always />
         </SettingsGroup>
       </PageBody>
     </Page>

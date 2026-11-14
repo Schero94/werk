@@ -231,12 +231,9 @@ export function EditPage({
     <Page wide className="flex min-h-full flex-col pb-0">
       <PageBody className="flex-1">
         <SettingsHeader
+          onBack={onCancel}
           title={isNew ? 'New automation' : `Edit ${existing.name}`}
           description="Write it like a message to an agent. It runs on its own, on the schedule you pick."
-          crumbs={[
-            {label: 'Automations', onClick: onCancel},
-            {label: isNew ? 'New' : existing.name},
-          ]}
         />
 
         <Input

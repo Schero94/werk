@@ -608,12 +608,13 @@ export class WorkspaceStore {
 
   /**
    * A new thread in the source's project with its first `turns` turns, as `cut` makes them for the new id.
-   * Attachments are copied so either thread can be deleted on its own.
+   * Attachments are copied so either thread can be deleted on its own. `title` names it, else it keeps the source's.
    */
   forkThread(
     sourceId: string,
     turns: number,
     cut: (forkId: string) => ThreadData,
+    title?: string,
   ): ThreadMeta {
     this.refresh();
     const source = this.thread(sourceId);
@@ -627,7 +628,7 @@ export class WorkspaceStore {
       ...(source.worktreeId && {worktreeId: source.worktreeId}),
       // A fork in the cloud gets its own box, cloned afresh.
       ...(source.placement && {placement: source.placement}),
-      title: source.title,
+      title: title ?? source.title,
       createdAt: now,
       updatedAt: now,
       modelId: source.modelId,

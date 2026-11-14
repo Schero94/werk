@@ -28,8 +28,14 @@ export interface NavLocation {
   context: boolean;
 }
 
-/** Only the parts that are on screen count, so changing a hidden setting (e.g. the remembered settings tab while in a thread) adds no entry. */
+/**
+ * Only the parts that are on screen count, so changing a hidden setting (e.g. the remembered settings tab while in a
+ * thread) adds no entry. The Inbox and Automations pages hide the thread entirely, so it isn't part of where they are:
+ * opening one of their runs and going back lands on the page whatever thread was under it.
+ */
 function visible(l: NavLocation): string {
+  if (isHubPage(l)) return JSON.stringify({hub: l.hub});
+
   const page = l.editor
     ? {editor: l.editor}
     : l.settings
@@ -43,6 +49,11 @@ function visible(l: NavLocation): string {
           : {tab: l.tab, changes: l.changes, context: l.context};
 
   return JSON.stringify({thread: l.thread, ...page});
+}
+
+/** Whether the Inbox or an Automations page is what's on screen, rather than a page over it. */
+export function isHubPage(l: NavLocation): boolean {
+  return Boolean(l.hub) && !l.editor && !l.settings && !l.usage;
 }
 
 /**
@@ -107,7 +118,8 @@ export function useNavHistory(
     const entry = stack[i]!;
     setState(s => ({...s, index: i}));
 
-    if (entry.thread && entry.thread !== location.thread) {
+    // A hub page covers whatever thread is open, so it comes back over the current one.
+    if (entry.thread && entry.thread !== location.thread && !isHubPage(entry)) {
       pending.current = entry;
       void host.openThread(entry.thread);
 

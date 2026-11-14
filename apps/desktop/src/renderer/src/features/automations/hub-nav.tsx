@@ -8,7 +8,6 @@ export function HubNav({
   page,
   unread,
   waiting,
-  enabled,
   onInbox,
   onAutomations,
 }: {
@@ -16,8 +15,6 @@ export function HubNav({
   page: 'inbox' | 'automations' | null;
   unread: number;
   waiting: number;
-  /** Automations that run on a schedule. */
-  enabled: number;
   onInbox: () => void;
   onAutomations: () => void;
 }) {
@@ -54,7 +51,6 @@ export function HubNav({
       >
         <CalendarClockIcon size={14} />
         <span className="flex-1">Automations</span>
-        {enabled > 0 && <SidebarMeta>{enabled}</SidebarMeta>}
       </SidebarNav>
     </div>
   );

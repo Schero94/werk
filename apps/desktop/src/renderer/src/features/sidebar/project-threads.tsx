@@ -195,8 +195,9 @@ export function ProjectThreads({
     : undefined;
 
   const active = workspace.activeProjectId === project.id;
+  // Automation runs live in the Inbox and on their automation's page; a fork of one is a thread of its own and shows.
   const threads = workspace.threads.filter(
-    t => t.projectId === project.id && !t.archivedAt,
+    t => t.projectId === project.id && !t.archivedAt && !t.automationId,
   );
 
   const drafting = active && workspace.activeThreadId === null;

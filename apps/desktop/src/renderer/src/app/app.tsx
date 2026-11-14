@@ -39,6 +39,7 @@ import {
   inboxCounts,
   inboxItems,
   isHubView,
+  runNumber,
   StartedBy,
   useAutomations,
 } from '@/features/automations';
@@ -147,7 +148,7 @@ import {LiveTranscriptView} from './live-transcript-view';
 import {Titlebar} from './titlebar';
 import {useAppState} from './use-app-state';
 import {useCloudProgress} from './use-cloud-progress';
-import {type NavLocation, useNavHistory} from './use-nav-history';
+import {isHubPage, type NavLocation, useNavHistory} from './use-nav-history';
 import {useProjectEditor} from './use-project-editor';
 import {useScrollFade} from './use-scroll-fade';
 import {
@@ -621,10 +622,12 @@ export function App() {
       context: showContext,
     },
     (l: NavLocation) =>
-      // No thread (startup, a new unsaved thread) can't be reopened, so it's only reachable while still on none.
-      (l.thread === null
-        ? !session?.threadId
-        : (workspace?.threads.some(t => t.id === l.thread) ?? false)) &&
+      // No thread (startup, a new unsaved thread) can't be reopened, so it's only reachable while still on none. The
+      // Inbox and Automations pages don't need theirs: they come back over whatever thread is open.
+      (isHubPage(l) ||
+        (l.thread === null
+          ? !session?.threadId
+          : (workspace?.threads.some(t => t.id === l.thread) ?? false))) &&
       (l.tab === null || l.thread !== session?.threadId || tabOpen(l.tab)) &&
       (!l.editor?.projectId ||
         (workspace?.projects.some(p => p.id === l.editor!.projectId) ?? false)),
@@ -854,7 +857,9 @@ export function App() {
 
   // From the Inbox or an automation to one of its runs.
   const openRunThread = (id: string) => {
-    setHub(null);
+    // Opening another thread leaves the page on its own. Leaving it first would add the old thread to history between
+    // the page and the run, so Back would land there instead of on the page.
+    if (id === session?.threadId) setHub(null);
     void host.openThread(id);
   };
 
@@ -1257,6 +1262,22 @@ export function App() {
                 onSection: () => openHub({page: 'automations'}),
               }
             }
+            automation={(() => {
+              // A run thread comes from its automation, so the path leads back there rather than to the project.
+              const a =
+                thread?.automationId &&
+                automations?.automations.find(
+                  x => x.id === thread.automationId,
+                );
+
+              return a
+                ? {
+                    name: a.name,
+                    onOpen: () => openHub({page: 'automation', id: a.id}),
+                    onAutomations: () => openHub({page: 'automations'}),
+                  }
+                : null;
+            })()}
             projectTab={editingProject ? projectTab : null}
             projectSettings={editingProject ?? undefined}
             project={project}
@@ -1264,7 +1285,19 @@ export function App() {
               place && (
                 <TabPath
                   threadId={thread?.id}
-                  threadTitle={thread?.title ?? 'New thread'}
+                  threadTitle={(() => {
+                    // A run is named for its automation, which the path already shows, so it reads as its number.
+                    const n =
+                      thread?.automationId && automations
+                        ? runNumber(
+                            automations.runs,
+                            thread.automationId,
+                            thread.id,
+                          )
+                        : null;
+
+                    return n ? `Run #${n}` : (thread?.title ?? 'New thread');
+                  })()}
                   subpage={
                     showingConflicts
                       ? {
@@ -1451,9 +1484,6 @@ export function App() {
                   }
                   unread={inbox.unread}
                   waiting={inbox.waiting}
-                  enabled={
-                    automations?.automations.filter(a => a.enabled).length ?? 0
-                  }
                   onInbox={() => openHub({page: 'inbox'})}
                   onAutomations={() => openHub({page: 'automations'})}
                 />
@@ -1759,8 +1789,11 @@ export function App() {
                         project={editingProject ?? undefined}
                         threads={
                           editingProject
-                            ? workspace.threads.filter(
-                                t => t.projectId === editingProject.id,
+                            ? // Automation runs aren't project threads until forked; they live in the Inbox.
+                              workspace.threads.filter(
+                                t =>
+                                  t.projectId === editingProject.id &&
+                                  !t.automationId,
                               )
                             : []
                         }

@@ -27,6 +27,7 @@ export function Titlebar({
   showingUsage = false,
   memory,
   hub,
+  automation,
   cost,
   onShowCost,
   onNewThread,
@@ -36,6 +37,12 @@ export function Titlebar({
     section: 'inbox' | 'automations';
     page?: string;
     onSection: () => void;
+  } | null;
+  /** The open thread is an automation's run: the breadcrumb leads back through Automations and that automation instead of the project. */
+  automation?: {
+    name: string;
+    onOpen: () => void;
+    onAutomations: () => void;
   } | null;
   /** The settings tab being shown, or null outside settings. */
   settingsTab: SettingsTabId | null;
@@ -145,6 +152,31 @@ export function Titlebar({
           <BreadcrumbCurrent>
             {PROJECT_TABS.find(t => t.id === projectTab)?.label}
           </BreadcrumbCurrent>
+        </Breadcrumb>
+      ) : automation ? (
+        <Breadcrumb>
+          <button
+            type="button"
+            className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
+            onClick={automation.onAutomations}
+          >
+            <CalendarClockIcon size={14} />
+            <BreadcrumbText className="text-inherit">
+              Automations
+            </BreadcrumbText>
+          </button>
+          <BreadcrumbSeparator />
+          <button
+            type="button"
+            className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
+            onClick={automation.onOpen}
+          >
+            <BreadcrumbText className="text-inherit">
+              {automation.name}
+            </BreadcrumbText>
+          </button>
+          <BreadcrumbSeparator />
+          {tabs}
         </Breadcrumb>
       ) : (
         project && (

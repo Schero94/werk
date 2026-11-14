@@ -28,7 +28,10 @@ export function usePage<T>(items: readonly T[], size: number) {
 const ARROW =
   'cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink disabled:cursor-default';
 
-/** "1–10 of 15" with previous and next arrows; nothing when everything fits on one page. */
+/**
+ * "1–10 of 15" with previous and next arrows. Nothing when everything fits on one page, unless `always`: then it shows
+ * whenever there's anything, its arrows disabled.
+ */
 export function Pager({
   start,
   shown,
@@ -36,8 +39,9 @@ export function Pager({
   current,
   count,
   onPage,
-}: ReturnType<typeof usePage>['pager']) {
-  if (count <= 1) return null;
+  always = false,
+}: ReturnType<typeof usePage>['pager'] & {always?: boolean}) {
+  if (always ? total === 0 : count <= 1) return null;
 
   return (
     <div className="flex items-center justify-end gap-1">

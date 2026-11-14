@@ -184,8 +184,10 @@ export function InboxPage({
                       onClick={() => onSelect(id)}
                       title={p ? `${title} · ${p.name}` : title}
                       className={cn(
-                        'flex w-full cursor-pointer items-center gap-2.5 rounded-(--radius-sm) px-2 py-1.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card',
-                        active && 'bg-surface-card',
+                        'flex w-full cursor-pointer items-center gap-2.5 rounded-(--radius-sm) px-2 py-1.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out)',
+                        // Open and unread rows share one neutral tint; read rows only get a lighter one on hover. The list
+                        // sits on the page surface, where surface-card barely shows on dark themes.
+                        active || unread ? 'bg-ink/10' : 'hover:bg-ink/7',
                       )}
                     >
                       {/* The project's glyph, as the sidebar shows it. */}

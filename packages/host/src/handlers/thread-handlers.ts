@@ -15,6 +15,10 @@ import {
   type ThreadArtifact,
 } from '@n8n-loop/protocol/host-api/artifacts';
 import {
+  type AutomationsView,
+  runNumber,
+} from '@n8n-loop/protocol/host-api/automations';
+import {
   CodeGuideInput,
   SHOW_CODE_GUIDE,
 } from '@n8n-loop/protocol/host-api/code-guide';
@@ -149,8 +153,11 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
       const source = ctx.threads.data(id);
-      const fork = store.forkThread(id, turns, forkId =>
-        forkThreadData(source, turns, forkId),
+      const fork = store.forkThread(
+        id,
+        turns,
+        forkId => forkThreadData(source, turns, forkId),
+        runForkTitle(ctx.automations.view(), meta),
       );
 
       ctx.activate(fork.projectId, fork.id);
@@ -930,4 +937,19 @@ async function lineCounts(
   } catch {
     return {additions: 0, deletions: 0};
   }
+}
+
+/** A fork of an automation's run is named "<automation> (Run <n>)", so it's clear which run it came from. */
+function runForkTitle(
+  view: AutomationsView,
+  thread: {id: string; automationId?: string},
+): string | undefined {
+  const automation =
+    thread.automationId &&
+    view.automations.find(a => a.id === thread.automationId);
+
+  if (!automation) return undefined;
+  const n = runNumber(view.runs, automation.id, thread.id);
+
+  return n ? `${automation.name} (Run ${n})` : automation.name;
 }
