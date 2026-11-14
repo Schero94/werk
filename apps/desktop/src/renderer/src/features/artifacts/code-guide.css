@@ -12,12 +12,11 @@
   background: var(--color-surface-soft);
 }
 .code-guide-nav {
-  padding: 20px 12px 16px;
-  min-height: 0;
-  overflow-y: auto;
+  padding: 8px 0 16px;
 }
 .code-guide-intro {
-  padding: 0 10px 20px;
+  padding: 24px 26px;
+  border-bottom: 1px solid var(--color-hairline);
 }
 .code-guide-eyebrow {
   font-size: 9px;
@@ -27,15 +26,17 @@
   color: var(--color-muted-ink);
 }
 .code-guide-intro h1 {
-  font-size: 14px;
-  line-height: 1.5;
-  font-weight: 450;
-  margin: 8px 0;
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: -0.3px;
+  margin: 8px 0 10px;
 }
 .code-guide-intro p {
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--color-muted-ink);
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--color-body);
+  max-width: 760px;
   margin: 0;
 }
 .code-guide-nav-heading {
@@ -235,7 +236,8 @@
   .code-guide-sidebar {
     width: 220px;
   }
-  .code-guide-chapter {
+  .code-guide-chapter,
+  .code-guide-intro {
     padding-inline: 20px;
   }
   .code-guide-chapter h2 {

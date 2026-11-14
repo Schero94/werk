@@ -1,7 +1,7 @@
 import type {CodeGuideSnapshot} from '@n8n-loop/protocol/host-api/code-guide';
 import {cn} from 'cn';
 import {
-  ArrowLeftIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   FileCode2Icon,
   XIcon,
@@ -11,7 +11,12 @@ import {createPortal} from 'react-dom';
 
 import {Markdown} from '@/components/markdown';
 import {CodeViewer} from '@/features/changes/lazy-viewers';
-import {SidebarFrame, SidebarTop} from '@/features/sidebar';
+import {
+  SidebarFrame,
+  SidebarNav,
+  SidebarScroll,
+  SidebarTop,
+} from '@/features/sidebar';
 import {host} from '@/lib/host';
 
 import {activeGuideReference, guideExcerpt} from './code-guide-model';
@@ -192,49 +197,57 @@ function CodeGuideContent({
     if (active) root.current?.focus();
   }, [active]);
 
+  // Back first, like the other pages shown over the conversation, then the walkthrough to jump around in.
   const navigator = (
-    <div className="code-guide-nav">
-      <div className="code-guide-intro">
-        <div className="code-guide-eyebrow">
-          {guide.question ? 'Your question' : 'Code guide'}
+    <>
+      <div className="shrink-0 px-2 pb-2">
+        <SidebarNav onClick={onBack}>
+          <ChevronLeftIcon size={14} />
+          Back to chat
+        </SidebarNav>
+      </div>
+      <SidebarScroll>
+        <div className="code-guide-nav">
+          <div className="code-guide-nav-heading">
+            <span>Walkthrough</span>
+            <span>{guide.references.length} references</span>
+          </div>
+          <nav aria-label="Code references">
+            {guide.references.map((reference, i) => (
+              <button
+                key={i}
+                type="button"
+                className={cn(
+                  'code-guide-reference',
+                  i === index && 'is-current',
+                )}
+                aria-current={i === index ? 'step' : undefined}
+                onClick={() =>
+                  sections.current[i]?.scrollIntoView({
+                    behavior: window.matchMedia(
+                      '(prefers-reduced-motion: reduce)',
+                    ).matches
+                      ? 'instant'
+                      : 'smooth',
+                    block: 'start',
+                  })
+                }
+              >
+                <span className="code-guide-number">{i + 1}</span>
+                <span className="code-guide-reference-text">
+                  <strong>{reference.title}</strong>
+                  <span>
+                    {guide.files[reference.file]?.path.split('/').pop()}:
+                    {reference.startLine}
+                  </span>
+                </span>
+                {i === index && <ChevronRightIcon size={14} />}
+              </button>
+            ))}
+          </nav>
         </div>
-        <h1>{guide.question ?? guide.title}</h1>
-        {guide.summary && <p>{guide.summary}</p>}
-      </div>
-      <div className="code-guide-nav-heading">
-        <span>Walkthrough</span>
-        <span>{guide.references.length} references</span>
-      </div>
-      <nav aria-label="Code references">
-        {guide.references.map((reference, i) => (
-          <button
-            key={i}
-            type="button"
-            className={cn('code-guide-reference', i === index && 'is-current')}
-            aria-current={i === index ? 'step' : undefined}
-            onClick={() =>
-              sections.current[i]?.scrollIntoView({
-                behavior: window.matchMedia('(prefers-reduced-motion: reduce)')
-                  .matches
-                  ? 'instant'
-                  : 'smooth',
-                block: 'start',
-              })
-            }
-          >
-            <span className="code-guide-number">{i + 1}</span>
-            <span className="code-guide-reference-text">
-              <strong>{reference.title}</strong>
-              <span>
-                {guide.files[reference.file]?.path.split('/').pop()}:
-                {reference.startLine}
-              </span>
-            </span>
-            {i === index && <ChevronRightIcon size={14} />}
-          </button>
-        ))}
-      </nav>
-    </div>
+      </SidebarScroll>
+    </>
   );
 
   return (
@@ -265,9 +278,6 @@ function CodeGuideContent({
       )}
       <div className="code-guide-main">
         <div className="code-guide-toolbar">
-          <IconButton label="Back to conversation" onClick={onBack}>
-            <ArrowLeftIcon size={14} />
-          </IconButton>
           <ArtifactIcon kind="code-guide" className="text-muted-ink" />
           <span className="min-w-0 truncate type-small font-medium text-ink">
             {guide.title}
@@ -306,6 +316,13 @@ function CodeGuideContent({
           onScroll={syncPosition}
           aria-label="Code walkthrough"
         >
+          <header className="code-guide-intro">
+            <div className="code-guide-eyebrow">
+              {guide.question ? 'Your question' : 'Code guide'}
+            </div>
+            <h1>{guide.question ?? guide.title}</h1>
+            {guide.summary && <p>{guide.summary}</p>}
+          </header>
           {guide.references.map((reference, i) => (
             <section
               className="code-guide-section"
