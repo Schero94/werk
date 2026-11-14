@@ -52,7 +52,7 @@ export function HubPages({
 
       return saved;
     } catch (err) {
-      notify(ipcErrorMessage(err));
+      notify(ipcErrorMessage(err), 'error');
 
       return null;
     }
@@ -109,7 +109,7 @@ export function HubPages({
             void host
               .runAutomation(a.id)
               .then(() => notify(`Started ${a.name}`))
-              .catch((err: unknown) => notify(ipcErrorMessage(err)))
+              .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'))
           }
           onDelete={() => {
             if (
@@ -121,7 +121,7 @@ export function HubPages({
             void host
               .deleteAutomation(a.id)
               .then(() => onHub({page: 'automations'}))
-              .catch((err: unknown) => notify(ipcErrorMessage(err)));
+              .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
           }}
           onOpenThread={onOpenThread}
         />

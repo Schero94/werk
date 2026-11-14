@@ -26,10 +26,8 @@ import {
   LaptopIcon,
   RefreshCwIcon,
   LayersIcon,
-  XIcon,
 } from 'lucide-react';
 import {type ReactNode, useCallback, useEffect, useRef, useState} from 'react';
-import {createPortal} from 'react-dom';
 
 import {
   AlertIcon,
@@ -61,6 +59,12 @@ import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
 import type {ProjectTabId} from '@/features/projects';
 import {host, local as localApi} from '@/lib/host';
+import {
+  dismissNotice,
+  type NoticeAction,
+  type NoticeOptions,
+  showNotice,
+} from '@/lib/notify';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
@@ -964,9 +968,9 @@ export function ProjectThreads({
       )}
 
       {notice && (
-        <NoticeCard
+        <GitNotice
           notice={notice}
-          onDismiss={() => setNotice(null)}
+          onDismiss={gone => setNotice(n => (n === gone ? null : n))}
           onResolve={
             notice.inLocal || notice.worktreeId
               ? () =>
@@ -2033,7 +2037,11 @@ function ThreadList({
   );
 }
 
-function NoticeCard({
+/**
+ * A git action's result as a notice, top right. Renders nothing itself: it shows the notice while mounted, a new result
+ * replaces the last one (restarting its time), and unmounting takes it away.
+ */
+function GitNotice({
   notice,
   onDismiss,
   onResolve,
@@ -2041,13 +2049,55 @@ function NoticeCard({
   onFix,
 }: {
   notice: Notice;
-  onDismiss: () => void;
+  /** Called with the notice that went, once it's dismissed or times out. */
+  onDismiss: (notice: Notice) => void;
   onResolve?: () => void;
   /** Opens the page to resolve the conflicts by hand. */
   onResolveManually?: () => void;
   /** Agrees to what a blocked merge needs, e.g. committing first, and runs it again. */
   onFix?: () => void;
 }) {
+  // The handlers are new each render; the notice reads the latest without being shown again.
+  const handlers = useRef({onDismiss, onResolve, onResolveManually, onFix});
+  handlers.current = {onDismiss, onResolve, onResolveManually, onFix};
+  const has = {
+    resolve: Boolean(onResolve),
+    manual: Boolean(onResolveManually),
+    fix: Boolean(onFix),
+  };
+
+  useEffect(() => {
+    // Taken away here (a new result, or unmounting) isn't the user dismissing it.
+    let replaced = false;
+    const id = showNotice({
+      ...gitNoticeContent(notice, has, handlers),
+      onDismiss: () => {
+        if (!replaced) handlers.current.onDismiss(notice);
+      },
+    });
+
+    return () => {
+      replaced = true;
+      dismissNotice(id);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- shown again only for a new result
+  }, [notice]);
+
+  return null;
+}
+
+/** What a git result's notice says and offers. */
+function gitNoticeContent(
+  notice: Notice,
+  has: {resolve: boolean; manual: boolean; fix: boolean},
+  handlers: {
+    current: {
+      onResolve?: () => void;
+      onResolveManually?: () => void;
+      onFix?: () => void;
+    };
+  },
+): NoticeOptions {
   const {result, error} = notice;
   const blocked = result?.blocked ?? null;
   const conflicts = result?.conflicts ?? [];
@@ -2066,43 +2116,10 @@ function NoticeCard({
         .replace(/^./, c => c.toUpperCase())
     : '';
 
-  const buttonClass =
-    'cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface/70 px-2.5 py-1 type-small text-ink transition-colors hover:bg-surface';
-
   // Conflicts, a blocked action and warnings need a look, so those stay; anything else lingers a while, and holds still
   // while the pointer is on it.
   const sticky =
     conflicts.length > 0 || blocked !== null || warnings.length > 0;
-
-  const duration = error ? 14000 : 9000;
-  const dismiss = useRef(onDismiss);
-  dismiss.current = onDismiss;
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const left = useRef(duration);
-  const since = useRef(0);
-  const start = useCallback(() => {
-    since.current = Date.now();
-    timer.current = setTimeout(() => dismiss.current(), left.current);
-  }, []);
-
-  const pause = useCallback(() => {
-    if (timer.current === undefined) return;
-    clearTimeout(timer.current);
-    timer.current = undefined;
-    left.current = Math.max(1500, left.current - (Date.now() - since.current));
-  }, []);
-
-  // A new notice restarts the timer
-  useEffect(() => {
-    if (sticky) return;
-    left.current = duration;
-    start();
-
-    return () => {
-      clearTimeout(timer.current);
-      timer.current = undefined;
-    };
-  }, [notice, sticky, duration, start]);
 
   // The first sentence is the headline; whatever follows it is detail.
   const text = error ?? result?.message ?? '';
@@ -2119,85 +2136,36 @@ function NoticeCard({
   const detail =
     cut > 0 ? text.slice(cut + 2).replace(/^./, c => c.toUpperCase()) : '';
 
-  return createPortal(
-    <div
-      role="status"
-      onMouseEnter={sticky ? undefined : pause}
-      onMouseLeave={sticky ? undefined : start}
-      className="group fixed top-4 right-4 z-50 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-hairline-soft bg-surface shadow-lg type-small [-webkit-app-region:no-drag] animate-in fade-in slide-in-from-top-2"
-    >
-      <div className="flex items-start gap-3 px-4 py-3.5">
-        <span
-          className={cn(
-            'mt-px flex size-5 shrink-0 items-center justify-center rounded-full text-surface',
-            warn ? 'bg-muted-ink' : 'bg-ink',
-          )}
-        >
-          {warn ? <AlertIcon size={12} /> : <CheckIcon size={12} />}
-        </span>
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="whitespace-normal font-medium text-ink">{headline}</p>
-          {detail && (
-            <p className="whitespace-normal text-muted-ink">{detail}</p>
-          )}
-          {warnings.map(w => (
-            <p key={w} className="whitespace-normal text-muted-ink">
-              {w}
-            </p>
-          ))}
-          {conflicts.length > 0 && (
-            <p className="whitespace-normal text-muted-ink">
-              Conflicts: {conflicts.join(', ')}
-            </p>
-          )}
-          {blocked && onFix && (
-            <div className="pt-1.5">
-              <button type="button" className={buttonClass} onClick={onFix}>
-                {fixLabel}
-              </button>
-            </div>
-          )}
-          {conflicts.length > 0 && (onResolve || onResolveManually) && (
-            <div className="flex flex-wrap gap-1.5 pt-1.5">
-              {onResolveManually && (
-                <button
-                  type="button"
-                  className={buttonClass}
-                  onClick={onResolveManually}
-                >
-                  Resolve manually
-                </button>
-              )}
-              {onResolve && (
-                <button
-                  type="button"
-                  className={buttonClass}
-                  onClick={onResolve}
-                >
-                  Ask the agent to resolve
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label="Dismiss"
-          className="-mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center self-center rounded-full text-muted-ink transition-colors hover:bg-hairline-soft hover:text-ink"
-        >
-          <XIcon size={13} />
-        </button>
-      </div>
-      {!sticky && (
-        // Time left before it goes away; it stops while the pointer is on the card.
-        <div
-          key={`${notice.result?.message ?? ''}${notice.error ?? ''}`}
-          className="absolute inset-x-0 bottom-0 h-px origin-left bg-ink/20 group-hover:[animation-play-state:paused]"
-          style={{animation: `toast-countdown ${duration}ms linear forwards`}}
-        />
-      )}
-    </div>,
-    document.body,
-  );
+  const actions: NoticeAction[] = [];
+
+  if (blocked && has.fix)
+    actions.push({
+      label: fixLabel,
+      onClick: () => handlers.current.onFix?.(),
+    });
+
+  if (conflicts.length > 0 && has.manual)
+    actions.push({
+      label: 'Resolve manually',
+      onClick: () => handlers.current.onResolveManually?.(),
+    });
+
+  if (conflicts.length > 0 && has.resolve)
+    actions.push({
+      label: 'Ask the agent to resolve',
+      onClick: () => handlers.current.onResolve?.(),
+    });
+
+  return {
+    tone: error ? 'error' : warn ? 'warning' : 'done',
+    title: headline,
+    lines: [
+      ...(detail ? [detail] : []),
+      ...warnings,
+      ...(conflicts.length > 0 ? [`Conflicts: ${conflicts.join(', ')}`] : []),
+    ],
+    actions,
+    sticky,
+    duration: error ? 14000 : 9000,
+  };
 }

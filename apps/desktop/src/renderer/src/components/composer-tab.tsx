@@ -8,6 +8,14 @@ export const TAB_ACTION =
 export const TAB_ACTION_PRIMARY =
   'bg-ink font-medium text-surface hover:bg-ink/85 hover:text-surface';
 
+/** The outlined variant of `TAB_ACTION`, e.g. Review: for the actions beside the main one. */
+export const TAB_ACTION_OUTLINE =
+  'border border-hairline font-medium text-ink hover:text-ink';
+
+/** A faint red variant of `TAB_ACTION`, only for an action that discards or breaks something. */
+export const TAB_ACTION_DANGER =
+  'bg-danger/15 font-medium text-danger hover:bg-danger/25 hover:text-danger';
+
 /**
  * A strip above the composer, like the changes bar: a tab as wide as the composer, tucked under its top edge. The extra
  * bottom padding runs beneath whatever comes next, which covers it; the negative margin is that padding plus the composer

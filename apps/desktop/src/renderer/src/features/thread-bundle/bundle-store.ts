@@ -52,7 +52,7 @@ export async function openImport(): Promise<void> {
     const preview = await api.openThreadImport();
     if (preview) set({importing: preview});
   } catch (err) {
-    notify(`Couldn't open that file: ${ipcErrorMessage(err)}`);
+    notify(`Couldn't open that file: ${ipcErrorMessage(err)}`, 'error');
   }
 }
 

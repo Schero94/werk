@@ -371,7 +371,7 @@ function ReadingPane({
             : 'Denied',
       );
     } catch (err) {
-      notify(ipcErrorMessage(err));
+      notify(ipcErrorMessage(err), 'error');
     }
   };
 
@@ -489,7 +489,7 @@ function ReplyBox({threadId, onSent}: {threadId: string; onSent: () => void}) {
 
       onSent();
     } catch (err) {
-      notify(ipcErrorMessage(err));
+      notify(ipcErrorMessage(err), 'error');
     }
   };
 

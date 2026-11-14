@@ -1,10 +1,10 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
-import {toast} from 'sonner';
 
 import {Toaster} from '@/components/ui/sonner';
 import {TooltipProvider} from '@/components/ui/tooltip';
 import {host, local} from '@/lib/host';
+import {showNotice} from '@/lib/notify';
 import {showScrollbarsWhileScrolling} from '@/lib/scrollbars';
 import {applyTheme} from '@/lib/theme';
 
@@ -18,18 +18,25 @@ local()?.onFullscreenChanged(on => {
   document.body.toggleAttribute('data-fullscreen', on);
 });
 
-// A downloaded update offers a restart in a toast that stays until dismissed, once per version, so the 30-minute
+// A downloaded update offers a restart in a notice that stays until dismissed, once per version, so the 30-minute
 // checks don't bring a dismissed one back. Ignored, it installs on the next quit.
 let offered: string | undefined;
 local()?.onUpdateChanged(s => {
   if (s.status !== 'ready' || s.next === offered) return;
   offered = s.next;
-  toast(`n8n Loop ${s.next} is ready`, {
+  showNotice({
     id: 'update-ready',
-    duration: Infinity,
-    closeButton: true,
-    description: 'Restart to update, or it installs next time you quit.',
-    action: {label: 'Restart', onClick: () => void local()?.updateInstall()},
+    sticky: true,
+    tone: 'info',
+    title: `n8n Loop ${s.next} is ready`,
+    lines: ['Restart to update, or it installs next time you quit.'],
+    actions: [
+      {
+        label: 'Restart',
+        primary: true,
+        onClick: () => void local()?.updateInstall(),
+      },
+    ],
   });
 });
 

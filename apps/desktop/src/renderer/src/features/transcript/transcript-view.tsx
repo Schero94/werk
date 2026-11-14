@@ -1,13 +1,7 @@
 import type {Attachment} from '@n8n-loop/protocol';
 import {attachmentUrl} from '@n8n-loop/protocol/host-api/preview';
 import type {ModelPricing} from '@n8n-loop/protocol/host-api/types';
-import {
-  CircleAlertIcon,
-  CircleCheckIcon,
-  GaugeIcon,
-  HistoryIcon,
-  SquareIcon,
-} from 'lucide-react';
+import {GaugeIcon, HistoryIcon, SquareIcon} from 'lucide-react';
 import {
   createContext,
   memo,
@@ -26,7 +20,6 @@ import {CostTag} from '@/components/cost-tag';
 import {BrainIcon, ChevronRightIcon, ForkIcon} from '@/components/icons';
 import {Markdown} from '@/components/markdown';
 import {Mascot} from '@/components/mascot';
-import {Alert, AlertDescription, AlertTitle} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -63,6 +56,7 @@ import {KeyErrorCard, type KeyFix, KeyFixContext} from './key-error-card';
 import {LiveProposals, liveProposalIds, ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
 import {ReviewMessageCard} from './review-message';
+import {TranscriptNotice} from './transcript-notice';
 import {type Answer, awaitingUser, type Item} from './transcript-reducer';
 import {UserMessageText} from './user-message-text';
 
@@ -966,13 +960,10 @@ function GroupedItemBody({
       }
 
       return (
-        <Alert variant={item.tone === 'error' ? 'destructive' : 'default'}>
-          {item.tone === 'error' && <CircleAlertIcon />}
-          <AlertDescription>
-            {item.text}
-            {item.sandboxFailed && <CloudSettingsLink />}
-          </AlertDescription>
-        </Alert>
+        <TranscriptNotice status="error" title="Something went wrong">
+          {item.text}
+          {item.sandboxFailed && <CloudSettingsLink />}
+        </TranscriptNotice>
       );
     default:
       return null;
@@ -1089,58 +1080,30 @@ function WorkedGroup({
 }
 
 /**
- * An interrupted turn is an error, shown like the API key error card: alert icon and red Error pill, and an inset panel
- * saying what was kept, with the one action, Continue, beside it as the primary button. Once continued, it turns into
- * the resolved state, like a verified key: check icon, green pill, and no button.
+ * An interrupted turn: what was kept, with Continue beside it. Once continued, it shows the resolved state with no
+ * button.
  */
 function ResumeNotice({resumed}: {resumed: boolean}) {
   const context = useContext(ResumeContext);
   const onResume = resumed ? undefined : context;
 
   return (
-    <div
-      role={resumed ? 'status' : 'alert'}
-      className="max-w-[480px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card"
+    <TranscriptNotice
+      status={resumed ? 'done' : 'error'}
+      title={resumed ? 'Turn resumed' : 'Turn interrupted'}
+      pill={resumed ? 'Continued' : undefined}
+      action={onResume && {label: 'Continue', onClick: onResume}}
     >
-      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
-        {resumed ? (
-          <CircleCheckIcon size={14} className="shrink-0 text-muted-ink" />
-        ) : (
-          <CircleAlertIcon size={14} className="shrink-0 text-muted-ink" />
-        )}
-        <span className="min-w-0 type-small font-medium text-ink">
-          {resumed ? 'Turn resumed' : 'Turn interrupted'}
-        </span>
-        <span
-          className={cn(
-            'ml-auto inline-flex h-5 shrink-0 items-center rounded-full px-2 type-caption',
-            resumed
-              ? 'bg-[#a7e3b9] text-[#14532d]'
-              : 'bg-[#f9a8b4] text-[#7f1d2d]',
-          )}
-        >
-          {resumed ? 'Continued' : 'Error'}
-        </span>
-      </div>
-      <div className="mx-2 mb-2 flex items-center gap-3 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
-        <p className="min-w-0 flex-1 type-small text-pretty text-muted-ink">
-          {resumed
-            ? 'n8n Loop closed mid-turn. The agent continued from the last finished step.'
-            : `n8n Loop closed mid-turn. Work up to the last finished step is saved${onResume ? ', and Continue picks up from there.' : '.'}`}
-        </p>
-        {onResume && (
-          <Button size="sm" onClick={onResume} className="shrink-0">
-            Continue
-          </Button>
-        )}
-      </div>
-    </div>
+      {resumed
+        ? 'n8n Loop closed mid-turn. The agent continued from the last finished step.'
+        : `n8n Loop closed mid-turn. Work up to the last finished step is saved${onResume ? ', and Continue picks up from there.' : '.'}`}
+    </TranscriptNotice>
   );
 }
 
 /**
- * A turn that failed in the model call (a dropped stream, a provider error), shown like the interrupted-turn card: the
- * provider's reason in the inset panel with Continue beside it, and once continued, the resolved state.
+ * A turn that failed in the model call (a dropped stream, a provider error): the provider's reason with Continue beside
+ * it, and once continued, the resolved state.
  */
 function FailedNotice({
   text,
@@ -1155,70 +1118,39 @@ function FailedNotice({
   const onRetry = offer ? context : undefined;
 
   return (
-    <div
-      role={resumed ? 'status' : 'alert'}
-      className="max-w-[480px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card"
+    <TranscriptNotice
+      status={resumed ? 'done' : 'error'}
+      title={resumed ? 'Turn resumed' : 'Turn failed'}
+      pill={resumed ? 'Continued' : undefined}
+      action={onRetry && {label: 'Continue', onClick: onRetry}}
     >
-      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
-        {resumed ? (
-          <CircleCheckIcon size={14} className="shrink-0 text-muted-ink" />
-        ) : (
-          <CircleAlertIcon size={14} className="shrink-0 text-muted-ink" />
-        )}
-        <span className="min-w-0 type-small font-medium text-ink">
-          {resumed ? 'Turn resumed' : 'Turn failed'}
-        </span>
-        <span
-          className={cn(
-            'ml-auto inline-flex h-5 shrink-0 items-center rounded-full px-2 type-caption',
-            resumed
-              ? 'bg-[#a7e3b9] text-[#14532d]'
-              : 'bg-[#f9a8b4] text-[#7f1d2d]',
-          )}
-        >
-          {resumed ? 'Continued' : 'Error'}
-        </span>
-      </div>
-      <div className="mx-2 mb-2 flex items-center gap-3 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
-        <p className="min-w-0 flex-1 type-small text-pretty break-words text-muted-ink">
-          {text}
-          {onRetry &&
-            ' Work up to the last finished step is saved, and Continue picks up from there.'}
-        </p>
-        {onRetry && (
-          <Button size="sm" onClick={onRetry} className="shrink-0">
-            Continue
-          </Button>
-        )}
-      </div>
-    </div>
+      {text}
+      {onRetry &&
+        ' Work up to the last finished step is saved, and Continue picks up from there.'}
+    </TranscriptNotice>
   );
 }
 
-/** The turn stopped short of the context window: why, and how to go on. */
+/** The turn stopped short of the context window: why, and how to go on. Not an error, so it reads as info. */
 function ContextFullNotice({text, offer}: {text: string; offer: boolean}) {
   const onCondense = useContext(CondenseContext);
   const canContinue = offer && onCondense;
 
   return (
-    <Alert>
-      <GaugeIcon />
-      <AlertTitle>Context window full</AlertTitle>
-      <AlertDescription className="flex flex-col gap-3">
-        <span>
-          {text}
-          {canContinue &&
-            ' The earlier conversation can be condensed into observations, and the agent continues from those. The full history is kept.'}
-        </span>
-        {canContinue && (
-          <div className="flex">
-            <Button size="sm" onClick={onCondense}>
-              Condense and continue
-            </Button>
-          </div>
-        )}
-      </AlertDescription>
-    </Alert>
+    <TranscriptNotice
+      status="info"
+      title="Context window full"
+      icon={<GaugeIcon />}
+      action={
+        canContinue
+          ? {label: 'Condense and continue', onClick: onCondense}
+          : undefined
+      }
+    >
+      {text}
+      {canContinue &&
+        ' The earlier conversation can be condensed into observations, and the agent continues from those. The full history is kept.'}
+    </TranscriptNotice>
   );
 }
 

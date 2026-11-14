@@ -12,8 +12,6 @@ import {
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CircleAlertIcon,
-  LoaderCircleIcon,
   SparklesIcon,
   SplitIcon,
   SquareIcon,
@@ -28,7 +26,6 @@ import {
 } from 'react';
 import {createPortal} from 'react-dom';
 
-import {Button} from '@/components/ui/button';
 import {
   Select,
   SelectContent,
@@ -43,6 +40,7 @@ import {
   SidebarSection,
   SidebarTop,
 } from '@/features/sidebar';
+import {dismissNotice, type NoticeOptions, showNotice} from '@/lib/notify';
 
 import {CodeGuideView} from './code-guide-view';
 import {useArtifacts} from './context';
@@ -73,11 +71,14 @@ function fixText(of: FrameOf, error: string): string {
   return `The preview ${fixKey(of)} throws an error:\n\n\`\`\`\n${error}\n\`\`\`\n\nFix it and show the preview again.`;
 }
 
+let errorNotices = 0;
+
 /**
- * A page's error over the bottom of its frame, as a card with one action: Fix it sends the error to the assistant, or
- * queues it while a turn runs. Then it says so, until the next version replaces this one.
+ * A page's error as a notice, top right, with one action: Fix it sends the error to the assistant, or queues it while a
+ * turn runs. Then it says so, until the next version replaces this frame, which takes the notice away. Renders nothing
+ * itself.
  */
-function ErrorToast({
+function ErrorNotice({
   error,
   of,
   onDismiss,
@@ -94,130 +95,103 @@ function ErrorToast({
   // Sent while idle: the assistant is on it. Sent while busy and since taken out of the queue: offer it again.
   const fixing = sent && !queued && fix?.busy;
 
-  const icon = (tone: 'error' | 'quiet', children: ReactNode) => (
-    <span
-      className={cn(
-        'flex size-6 shrink-0 items-center justify-center rounded-full',
-        tone === 'error'
-          ? 'bg-warning-soft text-danger'
-          : 'bg-surface-card text-muted-ink',
-      )}
-    >
-      {children}
-    </span>
-  );
+  const dismiss = useRef(onDismiss);
+  dismiss.current = onDismiss;
+  // One notice per mount; taken away (not dismissed by the user) when the frame goes.
+  const notice = useRef<{id: string; gone: boolean} | null>(null);
 
-  const close = (
-    <IconButton
-      label="Dismiss"
-      onClick={onDismiss}
-      className="rounded-(--radius-control)"
-    >
-      <XIcon size={13} />
-    </IconButton>
-  );
+  useEffect(() => {
+    const own = {id: `artifact-error-${++errorNotices}`, gone: false};
+    notice.current = own;
 
-  let body: ReactNode;
+    return () => {
+      own.gone = true;
+      dismissNotice(own.id);
+    };
+  }, []);
+
+  let content: Omit<NoticeOptions, 'id' | 'onDismiss'>;
 
   if (queued && key && fix) {
-    body = (
-      <>
-        {icon('quiet', <CheckIcon size={13} />)}
-        <div className="min-w-0 flex-1">
-          <div className="type-small font-medium text-ink">Fix queued</div>
-          <div className="type-caption text-muted-ink">
-            Sends after the current response
-          </div>
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="rounded-(--radius-button-sm)"
-          onClick={() => {
+    content = {
+      tone: 'done',
+      title: 'Fix queued',
+      lines: ['Sends after the current response'],
+      actions: [
+        {
+          label: 'Undo',
+          onClick: () => {
             fix.unqueue(key);
             setSent(false);
-          }}
-        >
-          Undo
-        </Button>
-        {close}
-      </>
-    );
+          },
+        },
+      ],
+    };
   } else if (fixing) {
-    body = (
-      <>
-        {icon('quiet', <LoaderCircleIcon size={13} className="animate-spin" />)}
-        <div className="min-w-0 flex-1">
-          <div className="type-small font-medium text-ink">
-            Assistant is fixing this
-          </div>
-          <div className="type-caption text-muted-ink">
-            A new version will appear in this tab
-          </div>
-        </div>
-        {close}
-      </>
-    );
+    content = {
+      tone: 'busy',
+      title: 'Assistant is fixing this',
+      lines: [
+        of
+          ? `A new version of ${of.title} will appear in its tab`
+          : 'A new version will appear in its tab',
+      ],
+    };
   } else {
-    body = (
-      <>
-        {icon('error', <CircleAlertIcon size={13} />)}
-        <div className="min-w-0 flex-1">
-          <div className="type-small font-medium text-ink">
-            This page hit an error
-          </div>
-          <div
-            className={cn(
-              'type-code text-[11px] text-muted-ink',
-              details ? 'wrap-break-word whitespace-pre-wrap' : 'truncate',
-            )}
-          >
-            {error}
-          </div>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="rounded-(--radius-button-sm)"
-          aria-expanded={details}
-          onClick={() => setDetails(d => !d)}
-        >
-          Details
-          <ChevronDownIcon
-            className={cn('transition-transform', details && 'rotate-180')}
-          />
-        </Button>
-        {fix && key && of && (
-          <Button
-            size="sm"
-            className="rounded-(--radius-button-sm)"
-            onClick={() => {
-              fix.send(fixText(of, error), key);
-              setSent(true);
-            }}
-          >
-            {!fix.busy && <SparklesIcon />}
-            {fix.busy ? 'Queue fix' : 'Fix it'}
-          </Button>
-        )}
-        {close}
-      </>
-    );
+    content = {
+      tone: 'error',
+      title: of ? `${of.title} hit an error` : 'This page hit an error',
+      code: error,
+      codeOpen: details,
+      actions: [
+        {
+          label: (
+            <>
+              Details
+              <ChevronDownIcon
+                className={cn('transition-transform', details && 'rotate-180')}
+              />
+            </>
+          ),
+          expanded: details,
+          onClick: () => setDetails(d => !d),
+        },
+        ...(fix && key && of
+          ? [
+              {
+                primary: true,
+                label: (
+                  <>
+                    {!fix.busy && <SparklesIcon />}
+                    {fix.busy ? 'Queue fix' : 'Fix it'}
+                  </>
+                ),
+                onClick: () => {
+                  fix.send(fixText(of, error), key);
+                  setSent(true);
+                },
+              },
+            ]
+          : []),
+      ],
+    };
   }
 
-  return (
-    <div className="absolute inset-x-0 bottom-3 flex justify-center px-4">
-      <div
-        role="alert"
-        className={cn(
-          'flex w-full max-w-xl gap-2.5 rounded-(--radius-card) border border-hairline bg-surface py-2 pr-2 pl-2.5 shadow-(--shadow-md) animate-in fade-in-0 slide-in-from-bottom-1',
-          details ? 'items-start' : 'items-center',
-        )}
-      >
-        {body}
-      </div>
-    </div>
-  );
+  // Shown, then updated in place as the fix goes along.
+  useEffect(() => {
+    const own = notice.current;
+    if (!own || own.gone) return;
+    showNotice({
+      ...content,
+      id: own.id,
+      sticky: true,
+      onDismiss: () => {
+        if (!own.gone) dismiss.current();
+      },
+    });
+  });
+
+  return null;
 }
 
 /** A live page laid out at its own size and scaled down to fit its box, with any error it reports. */
@@ -297,7 +271,7 @@ function FitFrame({
         </div>
       )}
       {error && !dismissed && (
-        <ErrorToast
+        <ErrorNotice
           error={error}
           of={of}
           onDismiss={() => setDismissed(true)}

@@ -1,9 +1,10 @@
 import {cn} from 'cn';
-import {CircleAlertIcon, CircleCheckIcon} from 'lucide-react';
 import {createContext, useContext, useId, useState} from 'react';
 
-import {pillClass} from '@/features/artifacts/parts';
+import {TAB_ACTION, TAB_ACTION_PRIMARY} from '@/components/composer-tab';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+
+import {TranscriptNotice} from './transcript-notice';
 
 /** How a rejected API key can be fixed from the transcript; absent where it can't, e.g. in a subagent's transcript. */
 export interface KeyFix {
@@ -21,7 +22,7 @@ export const KeyFixContext = createContext<KeyFix | undefined>(undefined);
 const linkClass =
   'cursor-pointer rounded-sm type-caption text-muted-ink underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring';
 
-/** Uses the artifact card's frame, type scale and inset surface for a fixable API key error. */
+/** A rejected or missing API key, as a transcript notice with a field to paste a new one. */
 export function KeyErrorCard({
   text,
   offer,
@@ -65,36 +66,18 @@ export function KeyErrorCard({
   };
 
   return (
-    <div
-      role={verified ? 'status' : 'alert'}
-      aria-busy={checking}
-      className="max-w-[480px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card"
+    <TranscriptNotice
+      status={verified ? 'done' : 'error'}
+      title={
+        verified
+          ? 'API key verified'
+          : missing
+            ? 'API key missing'
+            : 'API key rejected'
+      }
+      pill={verified ? 'Connected' : undefined}
     >
-      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
-        {verified ? (
-          <CircleCheckIcon size={14} className="shrink-0 text-muted-ink" />
-        ) : (
-          <CircleAlertIcon size={14} className="shrink-0 text-muted-ink" />
-        )}
-        <span className="min-w-0 type-small font-medium text-ink">
-          {verified
-            ? 'API key verified'
-            : missing
-              ? 'API key missing'
-              : 'API key rejected'}
-        </span>
-        <span
-          className={cn(
-            'ml-auto inline-flex h-5 shrink-0 items-center rounded-full px-2 type-caption',
-            verified
-              ? 'bg-[#a7e3b9] text-[#14532d]'
-              : 'bg-[#f9a8b4] text-[#7f1d2d]',
-          )}
-        >
-          {verified ? 'Connected' : 'Error'}
-        </span>
-      </div>
-      <div className="mx-2 mb-2 flex flex-col gap-3 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
+      <div className="flex flex-col gap-3" aria-busy={checking}>
         {/* The line above the field keeps its text while a key is checked, so the field and button don't move. */}
         <p
           id={`${id}-error`}
@@ -145,7 +128,8 @@ export function KeyErrorCard({
                 type="submit"
                 disabled={!key.trim() || checking}
                 className={cn(
-                  pillClass,
+                  TAB_ACTION,
+                  TAB_ACTION_PRIMARY,
                   'h-7 px-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-default disabled:opacity-40',
                 )}
               >
@@ -201,6 +185,6 @@ export function KeyErrorCard({
           </button>
         </div>
       </div>
-    </div>
+    </TranscriptNotice>
   );
 }

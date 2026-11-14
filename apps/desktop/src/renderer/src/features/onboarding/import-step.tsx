@@ -109,13 +109,14 @@ export function ImportStep({
       const result = await local()?.runImport(selection);
       const summary = result && importSummary(result);
 
-      // Toasts are one line each, so the follow-up is its own.
+      // Notices are one line each, so the follow-up is its own.
       if (summary) notify(summary);
       if (result && result.connections > 0)
-        notify('Some connections ask you to sign in on first use');
+        notify('Some connections ask you to sign in on first use', 'info');
       if (result && result.problems.length > 0)
         notify(
           `Couldn't import ${result.problems.length === 1 ? result.problems[0] : `${result.problems.length} items`}`,
+          'warning',
         );
       await onFinish();
     });
