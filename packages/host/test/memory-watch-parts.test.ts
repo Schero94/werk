@@ -6,7 +6,7 @@ import type {CoreEvent, MemoryEntry, MemoryScope} from '@n8n-loop/protocol';
 
 import {failPass, idle, redirection} from '../src/memory-watch/detectors.ts';
 import {GUARDS} from '../src/memory-watch/guards.ts';
-import {judge} from '../src/memory-watch/index.ts';
+import {fromDurable, judge} from '../src/memory-watch/index.ts';
 import {WATCH_LIMITS} from '../src/memory-watch/limits.ts';
 import {plan, restates} from '../src/memory-watch/policy.ts';
 import type {
@@ -451,6 +451,102 @@ test('policy never touches pinned or busy entries, and never removes', () => {
   });
 
   assert.deepEqual(p, {kind: 'drop', why: 'Would change a pinned entry.'});
+});
+
+test('guard single: a statement about two subjects is dropped', () => {
+  const L = {kind: 'structure' as const, about: 'project' as const, why: 'w'};
+  assert.equal(
+    passes('single', ctx('a b c', {label: {...L, mixed: true}})),
+    false,
+  );
+
+  assert.equal(passes('single', ctx('a b c', {label: L})), true);
+  assert.match(
+    judge(
+      entry('m', 'Two things at once', {createdAt: 1, confidence: 'observed'}),
+      {...L, mixed: true},
+      new Set(),
+      repo,
+    )!.why,
+    /more than one subject/,
+  );
+});
+
+test('policy: a new entry takes the label topic; the source topic wins; updates keep theirs', () => {
+  const label = {
+    kind: 'convention' as const,
+    about: 'project' as const,
+    why: '',
+    topic: 'git-workflow',
+  };
+
+  const topicOf = (p: ReturnType<typeof plan>) =>
+    p.kind === 'propose' && 'fields' in p.change
+      ? p.change.fields.topic
+      : 'no change';
+
+  const fresh = plan({
+    ctx: ctx('Hooks lint staged files first', {label}),
+    scopes: {project: repo, alsoRead: []},
+    rules: [],
+  });
+
+  assert.equal(topicOf(fresh), 'git-workflow');
+
+  const named = ctx('Hooks lint staged files first', {label});
+  assert.equal(
+    topicOf(
+      plan({
+        ctx: {...named, candidate: {...named.candidate, topic: 'tooling'}},
+        scopes: {project: repo, alsoRead: []},
+        rules: [],
+      }),
+    ),
+    'tooling',
+  );
+
+  const update = plan({
+    ctx: ctx('Hooks lint staged files first', {
+      label,
+      entries: [entry('e1', 'Hooks lint staged files first')],
+    }),
+    scopes: {project: repo, alsoRead: []},
+    rules: [],
+  });
+
+  assert.equal(topicOf(update), undefined);
+});
+
+test('fromDurable: said by the user, read from a file, or a guess', () => {
+  const said = fromDurable(
+    {scope: 'user', text: 'Prefers short replies', userSaid: true},
+    'guess',
+  );
+
+  assert.deepEqual(
+    [said.from, said.confidence, said.reason],
+    ['user', 'observed', 'The user said it.'],
+  );
+
+  const read = fromDurable(
+    {
+      scope: 'project',
+      text: 'Hooks run lint-staged',
+      from: 'file:package.json',
+      details: [{key: 'hook', value: 'lint-staged'}],
+    },
+    'guess',
+  );
+
+  assert.equal(read.from, 'file:package.json');
+  assert.equal(read.confidence, 'observed');
+  assert.deepEqual(read.details, [{key: 'hook', value: 'lint-staged'}]);
+
+  const guess = fromDurable({scope: 'project', text: 'Probably X'}, 'guess');
+  assert.deepEqual(
+    [guess.from, guess.confidence, guess.reason],
+    [undefined, 'inferred', 'guess'],
+  );
 });
 
 // Detectors

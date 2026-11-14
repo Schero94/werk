@@ -42,14 +42,19 @@ A hint for the agent's next message, e.g. "Wait for the user to confirm the flag
 
 /** The Observer's extra section: facts worth keeping beyond the thread, for long-term memory. Only the Observer writes it. */
 const DURABLE_FORMAT = `<durable>
-- [user] Prefers small commits with imperative messages
-- [project] Tests run with \`pnpm turbo test --filter desktop\`
+- [user] [said] Prefers small commits with imperative messages
+- [project] Desktop tests run through turbo (from: file:package.json) {command: pnpm turbo test --filter desktop}
 </durable>`;
 
 const DURABLE_GUIDELINES = `=== DURABLE FACTS ===
 
 Last, in <durable>, list facts from the new messages that will still be true and useful in future, unrelated conversations: the user's stated preferences and habits ([user]), and stable facts about the codebase, its commands and conventions ([project]). One line each, tagged, self-contained.
-- Only what the user said or the agent verified; never guesses, plans or the state of the current task
+- Mark with [said] what the user stated in their own words. A [user] line without [said] is dropped: never infer a preference from the agent's work
+- Write the lasting rule, not the request: a request about something in this conversation ("rewrite this plan with X") is only worth keeping as the general way the user wants things ("Plans should include X"), and only if it reads as how they always want it
+- Only what is known: never what wasn't found, what is still open, guesses, plans or the state of the current task
+- One subject per line: never combine facts about two different tools, systems or parts of the codebase
+- When the agent read it from a file or a command's output, end with (from: file:<path>) or (from: command:<cmd>), so it can be checked again
+- Put exact values (paths, commands, ids, versions) in {key: value; key: value} at the end, and keep the sentence plain
 - Never secrets, credentials, tokens or personal data
 - Leave out what is already in the long-term memory you are given
 - Most exchanges have none: then write <durable></durable>`;

@@ -163,6 +163,20 @@ const durable: Guard = {
           : PASS,
 };
 
+/**
+ * One entry, one subject: a statement about two things can't be filed, found or checked as either. The classifier
+ * never rewrites, so it's dropped, and the source (the agent hears why) saves each part on its own.
+ */
+const single: Guard = {
+  name: 'single',
+  stage: 'quality',
+  phase: 'post',
+  check: ({label}) =>
+    label?.mixed
+      ? drop(`Covers more than one subject; save each on its own: ${label.why}`)
+      : PASS,
+};
+
 /** Facts about some other project or system the user touched in this thread don't belong in this memory. */
 const relevant: Guard = {
   name: 'relevant',
@@ -235,6 +249,7 @@ export const GUARDS: readonly Guard[] = [
   unsafeLabel,
   shape,
   durable,
+  single,
   relevant,
   rejectedBefore,
   exact,

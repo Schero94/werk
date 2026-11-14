@@ -1,4 +1,9 @@
-import type {MemoryEntry} from '@n8n-loop/protocol';
+import {
+  MAX_MEMORY_DETAILS,
+  type MemoryDetail,
+  type MemoryEntry,
+  memorySourceKind,
+} from '@n8n-loop/protocol';
 
 /**
  * Long-term memory as the model sees it: entries rendered in the Agent Memory Repo's one-line style. The store holds
@@ -146,23 +151,106 @@ export interface DurableCandidate {
   text: string;
   /** The user said it in their own messages, rather than it being inferred from the agent's work. */
   userSaid?: boolean;
+  /** Where the agent read it, so it can be checked again: `file:<path>`, `command:<cmd>`, `mcp:…` or `web:…`. */
+  from?: string;
+  /** The exact values behind the summary (paths, commands, ids, versions). */
+  details?: MemoryDetail[];
 }
 
-/** The Observer's `<durable>` lines: `- [user] text` or `- [project] text`. Lines without a tag are project facts. */
+/**
+ * Whether a suggested fact may go on to the memory watch at all. Every source holds to the same bar: a fact about the
+ * user only counts when the user said it, never when it was inferred from the agent's work.
+ */
+export const admissibleDurable = (c: DurableCandidate): boolean =>
+  c.scope === 'project' || c.userSaid === true;
+
+/** A place a source may say it read a fact from; `user` is said with `[said]` instead. */
+export function durableFrom(raw: string | undefined): string | undefined {
+  const from = raw?.trim().slice(0, 300);
+  if (!from) return undefined;
+  const kind = memorySourceKind(from);
+
+  return kind === 'file' ||
+    kind === 'command' ||
+    kind === 'mcp' ||
+    kind === 'web'
+    ? from
+    : undefined;
+}
+
+/** Key/value details, deduplicated by key and trimmed to what memory accepts; pairs missing either half are left out. */
+export function durableDetails(
+  pairs: readonly {key: string; value: string}[],
+): MemoryDetail[] {
+  const byKey = new Map<string, MemoryDetail>();
+
+  for (const p of pairs) {
+    const key = p.key.trim().slice(0, 40);
+    const value = p.value.trim().slice(0, 200);
+    if (key && value) byKey.set(key, {key, value});
+  }
+
+  return [...byKey.values()].slice(0, MAX_MEMORY_DETAILS);
+}
+
+const DETAILS_TAIL = /\s*\{([^{}]*)\}\s*$/;
+const FROM_TAIL = /\s*\(from:\s*([^()]+)\)\s*$/i;
+
+/**
+ * The Observer's `<durable>` lines: `- [user|project] [said] text (from: file:path) {key: value; key: value}`. The
+ * scope tag defaults to project; `[said]` marks the user's own words; the source and details are optional, in either
+ * order, at the end.
+ */
 export function parseDurable(section: string | undefined): DurableCandidate[] {
   if (!section) return [];
 
   return section.split('\n').flatMap(raw => {
-    const line = raw.replace(/^\s*[-*]\s*/, '').trim();
+    let line = raw.replace(/^\s*[-*]\s*/, '').trim();
     if (!line || /^\(?none\)?\.?$/i.test(line)) return [];
-    const tagged = /^\[(user|project)\]\s*(.+)$/i.exec(line);
-    const text = (tagged ? tagged[2]! : line).trim().slice(0, 500);
+    const tagged = /^\[(user|project)\]\s*/i.exec(line);
+    if (tagged) line = line.slice(tagged[0].length);
+    const said = /^\[said\]\s*/i.exec(line);
+    if (said) line = line.slice(said[0].length);
+
+    let from: string | undefined;
+    let details: MemoryDetail[] = [];
+
+    for (let i = 0; i < 2; i++) {
+      const d = DETAILS_TAIL.exec(line);
+
+      if (d) {
+        details = durableDetails(
+          d[1]!.split(';').map(pair => {
+            const at = pair.indexOf(':');
+
+            return at < 0
+              ? {key: '', value: ''}
+              : {key: pair.slice(0, at), value: pair.slice(at + 1)};
+          }),
+        );
+
+        line = line.slice(0, d.index);
+        continue;
+      }
+
+      const f = FROM_TAIL.exec(line);
+
+      if (f) {
+        from = durableFrom(f[1]);
+        line = line.slice(0, f.index);
+      }
+    }
+
+    const text = line.trim().slice(0, 500);
     if (!text) return [];
 
     return [
       {
         scope: (tagged?.[1]?.toLowerCase() ?? 'project') as 'user' | 'project',
         text,
+        ...(said && {userSaid: true}),
+        ...(from && {from}),
+        ...(details.length && {details}),
       },
     ];
   });

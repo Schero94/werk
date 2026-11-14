@@ -148,8 +148,10 @@ export function plan({
 
   // A task detail is worth keeping while the work lasts: as a goal, which expires on its own.
   const goal = label?.kind === 'task-detail';
+  // The source's topic wins; else the classifier's, for new entries only, so an update never moves an entry.
+  const topic = candidate.topic ?? (near ? undefined : label?.topic);
   const extra = {
-    ...(candidate.topic && {topic: candidate.topic}),
+    ...(topic && {topic}),
     ...(candidate.artifact && {artifact: candidate.artifact}),
     ...(goal && {
       kind: 'goal' as const,

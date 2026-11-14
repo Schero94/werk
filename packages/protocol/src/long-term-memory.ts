@@ -81,6 +81,11 @@ export function systemName(raw: string | undefined): string | undefined {
   return name && SYSTEM_NAME.test(name) ? name : undefined;
 }
 
+/** A memory topic from free text ("Git workflow" → "git-workflow"); topics follow the same shape as system names. */
+export function topicName(raw: string | undefined): string | undefined {
+  return systemName(raw);
+}
+
 /** Who said it: the user, the agent concluding it, or text from a tool result (which could be anyone's). */
 export const MemoryOrigin = z.enum(['user', 'agent', 'tool']);
 export type MemoryOrigin = z.infer<typeof MemoryOrigin>;

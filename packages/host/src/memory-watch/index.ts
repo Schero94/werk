@@ -1,4 +1,5 @@
 import {
+  admissibleDurable,
   classifyCandidates,
   type DurableCandidate,
   type MemoryLabel,
@@ -146,14 +147,11 @@ export class MemoryWatch {
     candidates: readonly DurableCandidate[],
   ): void {
     void this.submit(
-      candidates.map(c => ({
+      candidates.filter(admissibleDurable).map(c => ({
+        ...fromDurable(c, 'Noticed while condensing the thread.'),
         source: 'observer',
         projectId,
         threadId,
-        scope: c.scope,
-        text: c.text,
-        confidence: 'observed',
-        reason: 'Noticed while condensing the thread.',
       })),
     );
   }
@@ -316,22 +314,24 @@ export class MemoryWatch {
       this.ledger.used(result.usage);
 
       await this.submit(
-        result.candidates.map(c => ({
-          source,
-          projectId,
-          threadId,
-          scope: c.scope,
-          text: c.text,
-          ...(turn && {turn}),
-          ...((source === 'redirection' || c.userSaid) && {from: 'user'}),
-          // The user's own words are what memory is for; anything else is a guess.
-          confidence: c.userSaid ? 'observed' : 'inferred',
-          reason: c.userSaid
-            ? 'The user said it.'
-            : source === 'redirection'
+        result.candidates.filter(admissibleDurable).map(c => {
+          const base = fromDurable(
+            c,
+            source === 'redirection'
               ? 'The user redirected the agent.'
               : 'Found when looking back over the thread.',
-        })),
+          );
+
+          return {
+            ...base,
+            source,
+            projectId,
+            threadId,
+            ...(turn && {turn}),
+            // A redirection is the user's doing, even when the fact wasn't read anywhere.
+            ...(source === 'redirection' && !base.from && {from: 'user'}),
+          };
+        }),
       );
     } catch (error) {
       console.warn('[memory-watch] review failed:', error);
@@ -462,6 +462,7 @@ export class MemoryWatch {
             ...(cs[i]!.from && {from: cs[i]!.from}),
           })),
           memory: memory.map(e => ({id: e.id, text: e.text})),
+          topics: memory.map(e => e.topic),
           project: this.projectName(projectId),
         });
 
@@ -585,6 +586,7 @@ export class MemoryWatch {
             ...(e.evidence?.from && {from: e.evidence.from}),
           })),
           memory: entries.map(e => ({id: e.id, text: e.text})),
+          topics: entries.map(e => e.topic),
           project: this.projectName(projectId),
         });
 
@@ -692,6 +694,11 @@ export function judge(
       why: `Labelled ${label.kind}: ${label.why}`,
       changes: remove,
     };
+  if (label.mixed)
+    return {
+      why: `Covers more than one subject; worth splitting: ${label.why}`,
+      changes: remove,
+    };
   // A shared entry is looked at from one project, so "not about this project" says nothing about it.
   if (e.scope.kind === 'system' && !(label.about === 'system' && label.system))
     return undefined;
@@ -741,6 +748,36 @@ export function judge(
     };
 
   return undefined;
+}
+
+/**
+ * What a suggested fact (from the Observer or a review) becomes as a candidate, the same for both. The user's own
+ * words are what memory is for; a fact the agent read from a file or a command was seen, and can be read again;
+ * anything else is a guess.
+ */
+export function fromDurable(
+  c: DurableCandidate,
+  /** Why the source suggested it, when it's a guess. */
+  guess: string,
+): Pick<
+  WatchCandidate,
+  'scope' | 'text' | 'from' | 'details' | 'confidence' | 'reason'
+> {
+  const read = c.from?.startsWith('file:') || c.from?.startsWith('command:');
+  const from = c.userSaid ? 'user' : c.from;
+
+  return {
+    scope: c.scope,
+    text: c.text,
+    ...(from && {from}),
+    ...(c.details?.length && {details: c.details}),
+    confidence: c.userSaid || read ? 'observed' : 'inferred',
+    reason: c.userSaid
+      ? 'The user said it.'
+      : read
+        ? `Read from ${c.from!.slice(0, 150)}.`
+        : guess,
+  };
 }
 
 /** The first guard that fails, with its reason, or undefined when all pass. */

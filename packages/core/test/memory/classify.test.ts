@@ -47,6 +47,38 @@ test('a reply that misses, repeats or invents an item is refused', () => {
   assert.throws(() => alignLabels([l(1), l(3)], 2, memory));
 });
 
+test('a label keeps a mixed flag and a usable topic', () => {
+  const [mixed, plain] = alignLabels(
+    [
+      {
+        index: 1,
+        kind: 'structure',
+        about: 'project',
+        sameAs: 0,
+        mixed: true,
+        topic: 'Git Workflow',
+        why: '',
+      },
+      {
+        index: 2,
+        kind: 'convention',
+        about: 'project',
+        sameAs: 0,
+        mixed: false,
+        topic: ' -- ',
+        why: '',
+      },
+    ],
+    2,
+    memory,
+  );
+
+  assert.equal(mixed!.mixed, true);
+  assert.equal(mixed!.topic, 'git-workflow');
+  assert.equal(plain!.mixed, undefined);
+  assert.equal(plain!.topic, undefined);
+});
+
 test('a sameAs outside the memory list is ignored', () => {
   const [label] = alignLabels(
     [{index: 1, kind: 'gotcha', about: 'project', sameAs: 9, why: ''}],

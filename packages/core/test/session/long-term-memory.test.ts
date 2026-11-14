@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import type {MemoryEntry, MemoryStore} from '@n8n-loop/protocol';
 
 import {
+  admissibleDurable,
   memoryLine,
   memoryTools,
   parseDream,
@@ -39,12 +40,56 @@ test('durable lines become tagged candidates', () => {
   );
 });
 
-test('the Observer output carries durable candidates beside the log', () => {
-  const out = parseOutput(
-    '<observations>\n* 🔴 (10:00) User asked for X\n</observations>\n<durable>\n- [user] Wants short replies\n</durable>',
+test('durable lines carry who said it, where it was read and its details', () => {
+  assert.deepEqual(
+    parseDurable(
+      [
+        '- [user] [said] Prefers small commits',
+        '- [project] Hooks lint staged files (from: file:package.json) {hook: lint-staged; tool: oxlint}',
+        '- [project] Builds with turbo {command: pnpm build} (from: command:pnpm build)',
+        '- [project] Ignores odd sources (from: somewhere) {broken; : x}',
+      ].join('\n'),
+    ),
+    [
+      {scope: 'user', text: 'Prefers small commits', userSaid: true},
+      {
+        scope: 'project',
+        text: 'Hooks lint staged files',
+        from: 'file:package.json',
+        details: [
+          {key: 'hook', value: 'lint-staged'},
+          {key: 'tool', value: 'oxlint'},
+        ],
+      },
+      {
+        scope: 'project',
+        text: 'Builds with turbo',
+        from: 'command:pnpm build',
+        details: [{key: 'command', value: 'pnpm build'}],
+      },
+      {scope: 'project', text: 'Ignores odd sources'},
+    ],
+  );
+});
+
+test('only facts the user said count as being about the user', () => {
+  assert.equal(admissibleDurable({scope: 'user', text: 'x'}), false);
+  assert.equal(
+    admissibleDurable({scope: 'user', text: 'x', userSaid: true}),
+    true,
   );
 
-  assert.deepEqual(out.durable, [{scope: 'user', text: 'Wants short replies'}]);
+  assert.equal(admissibleDurable({scope: 'project', text: 'x'}), true);
+});
+
+test('the Observer output carries durable candidates beside the log', () => {
+  const out = parseOutput(
+    '<observations>\n* 🔴 (10:00) User asked for X\n</observations>\n<durable>\n- [user] [said] Wants short replies\n</durable>',
+  );
+
+  assert.deepEqual(out.durable, [
+    {scope: 'user', text: 'Wants short replies', userSaid: true},
+  ]);
 });
 
 test('rendering groups by topic and says what did not fit', () => {

@@ -124,6 +124,7 @@ export {
   type Unanswered,
 } from './control/loop/history.ts';
 export {
+  admissibleDurable,
   type DurableCandidate,
   MEMORY_CONTEXT_CHARS,
   type MemorySection,
