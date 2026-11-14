@@ -152,7 +152,10 @@ function resolveMemoryModel(
     keys?: ModelKeys,
     env?: NodeJS.ProcessEnv,
   ): MemoryModel => {
-    const {model, providerOptions} = resolveModel(config, keys, env);
+    // Each Observer and Reflector request is read once, so none of it is cached.
+    const {model, providerOptions} = resolveModel(config, keys, env, {
+      oneShot: true,
+    });
 
     // Its own window, not the thread's cap: that limits what the agent is sent, not what the Observer can read.
     return {

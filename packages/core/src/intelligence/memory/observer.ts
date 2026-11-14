@@ -4,6 +4,7 @@ import {ROLE} from '../../shared/constants.ts';
 import {wellFormed} from '../../shared/text.ts';
 import type {DurableCandidate} from './long-term.ts';
 import {
+  notesShare,
   OBSERVER_SYSTEM,
   observerPrompt,
   parseOutput,
@@ -16,6 +17,15 @@ import type {Memory, MemoryModel, MemoryUsage} from './types.ts';
 /** Share of the memory model's window one request may fill, leaving room for the instructions and the reply. */
 const REQUEST_SHARE = 0.6;
 
+/** Share of the size the Reflector aims for that the newest observations take, kept as they were written. */
+const KEEP_SHARE = 1 / 3;
+
+/**
+ * The least and the most of its length the Reflector is asked to keep in one rewrite: a harder squeeze loses detail,
+ * and a log still too long is rewritten again at the next observation, its oldest part for the second time.
+ */
+const REFLECT_SHARES = [0.2, 0.7] as const;
+
 export interface ObserveInput {
   memory: MemoryModel;
   /** The memory so far, if any. */
@@ -24,6 +34,14 @@ export interface ObserveInput {
   messages: readonly ModelMessage[];
   /** Above this many tokens, the log is reflected: rewritten shorter. Never, when absent. */
   reflectAboveTokens?: number;
+  /**
+   * The size the Reflector aims for, below `reflectAboveTokens` so the log isn't rewritten at every observation: the
+   * newest observations are kept as written and the older ones rewritten to fit. Without it, the whole log is rewritten,
+   * as short as the Reflector makes it.
+   */
+  reflectToTokens?: number;
+  /** Most tokens the working set may take; a bigger one is dropped, and the one before it kept. Any size when absent. */
+  workingSetTokens?: number;
   /**
    * Most Observer calls; the messages past what they can read are left for the next observation. Unlimited when absent.
    * Only applies when the memory model's window is known and the messages don't fit one call.
@@ -46,7 +64,8 @@ export interface ObserveResult extends Memory {
 /**
  * Runs the Observer on the new messages and appends what it observed to the log; then, if the log has grown too big,
  * the Reflector, which rewrites it shorter. Messages that don't fit the memory model's window in one call are observed
- * in batches, each on top of the log the one before left.
+ * in batches, each on top of the log the one before left. A log that is already too big is rewritten first: every
+ * batch is sent with the whole log, so a big one leaves little room for messages and is paid for again in each batch.
  */
 export async function observe(input: ObserveInput): Promise<ObserveResult> {
   const {messages, reflectAboveTokens} = input;
@@ -89,13 +108,45 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     usage.cacheReadTokens += inputTokenDetails?.cacheReadTokens ?? 0;
     usage.cacheWriteTokens += inputTokenDetails?.cacheWriteTokens ?? 0;
 
-    return {
-      ...parseOutput(result.text),
-      tokens: textTokens(result.text, outputTokens, outputTokenDetails),
-    };
+    // Only the observations join the log; the reply's other sections don't count towards its size.
+    const tokens = Math.round(
+      textTokens(result.text, outputTokens, outputTokenDetails) *
+        notesShare(result.text),
+    );
+
+    return {...parseOutput(result.text), tokens};
   };
 
-  let memory = input.previous;
+  let reflected = false;
+  // The Reflector couldn't make the log shorter; it isn't asked again for this observation.
+  let stuck = false;
+
+  /** The log rewritten shorter when it's over its size, else as it is. */
+  const shortened = async (memory: Memory): Promise<Memory> => {
+    if (
+      stuck ||
+      reflectAboveTokens === undefined ||
+      memory.tokens <= reflectAboveTokens
+    )
+      return memory;
+    const shorter = await reflect(
+      memory,
+      budget,
+      input.reflectToTokens,
+      async prompt => {
+        const {durable: _, ...log} = await ask(REFLECTOR_SYSTEM, prompt);
+
+        return log;
+      },
+    );
+
+    if (!shorter) stuck = true;
+    else reflected = true;
+
+    return shorter ?? memory;
+  };
+
+  let memory = input.previous && (await shortened(input.previous));
   let count = 0;
   let batches = 0;
 
@@ -115,6 +166,13 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     if (!observed.observations)
       throw new Error('The Observer wrote no observations');
     const {durable: _, ...log} = observed;
+
+    if (
+      log.workingSet &&
+      input.workingSetTokens !== undefined &&
+      estimate(log.workingSet.length) > input.workingSetTokens
+    )
+      delete log.workingSet;
     memory = append(memory, log);
     count = end;
     batches++;
@@ -122,54 +180,58 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
 
   if (!memory) throw new Error('The Observer had nothing to observe');
 
-  if (reflectAboveTokens === undefined || memory.tokens <= reflectAboveTokens) {
-    return {...memory, count, reflected: false, usage, durable};
-  }
+  memory = await shortened(memory);
 
-  const reflected = await reflect(memory, budget, async prompt => {
-    const {durable: _, ...log} = await ask(REFLECTOR_SYSTEM, prompt);
-
-    return log;
-  });
-
-  return {
-    ...(reflected ?? memory),
-    count,
-    reflected: Boolean(reflected),
-    usage,
-    durable,
-  };
+  return {...memory, count, reflected, usage, durable};
 }
 
 /**
- * Has the Reflector rewrite the log shorter. A log too big for the memory model to read whole has its oldest part
- * rewritten and the newest kept as it is. Undefined when that didn't make it shorter.
+ * Has the Reflector rewrite the log shorter, towards `target` tokens when given: the newest observations, up to a
+ * share of that size, stay as they were written, and the older ones are rewritten to fit the rest. Of a log too big
+ * for the memory model to read whole, only the oldest part it can read is rewritten. The working set isn't the
+ * Reflector's to rewrite. Undefined when that didn't make the log shorter.
  */
 async function reflect(
   memory: Memory,
   budget: number,
+  target: number | undefined,
   ask: (prompt: string) => Promise<Memory>,
 ): Promise<Memory | undefined> {
   const blocks = memory.observations.split(/\n{2,}/);
   const perChar = memory.tokens / Math.max(1, memory.observations.length);
+  const size = (block: string) => block.length * perChar;
   let head = blocks.length;
 
-  if (memory.tokens > budget) {
-    let size = 0;
-    head = 0;
-    while (
-      head < blocks.length &&
-      size + blocks[head]!.length * perChar <= budget
-    )
-      size += blocks[head++]!.length * perChar;
-    if (head === 0) return undefined;
+  if (target !== undefined) {
+    let kept = 0;
+
+    while (head > 1 && kept + size(blocks[head - 1]!) <= target * KEEP_SHARE)
+      kept += size(blocks[--head]!);
   }
+
+  let fits = 0;
+  let read = 0;
+
+  while (fits < head && read + size(blocks[fits]!) <= budget)
+    read += size(blocks[fits++]!);
+  if (fits === 0) return undefined;
+  head = fits;
 
   const old = blocks.slice(0, head).join('\n\n');
   const rest = blocks.slice(head).join('\n\n');
   const oldTokens = Math.round(old.length * perChar);
+  const restTokens = memory.tokens - oldTokens;
+  const [least, most] = REFLECT_SHARES;
+  const share =
+    target === undefined || oldTokens === 0
+      ? undefined
+      : Math.min(most, Math.max(least, (target - restTokens) / oldTokens));
+
   const reflection = await ask(
-    reflectorPrompt({...memory, observations: old, tokens: oldTokens}),
+    reflectorPrompt(
+      {...memory, observations: old, tokens: oldTokens},
+      {share, older: Boolean(rest)},
+    ),
   );
 
   if (!reflection.observations || reflection.tokens >= oldTokens)
@@ -178,9 +240,12 @@ async function reflect(
     ? `${reflection.observations}\n\n${rest}`
     : reflection.observations;
 
-  const tokens = reflection.tokens + (memory.tokens - oldTokens);
+  const tokens = reflection.tokens + restTokens;
 
-  return withHints({...reflection, observations, tokens}, memory);
+  return withHints(
+    {...reflection, observations, tokens, workingSet: memory.workingSet},
+    memory,
+  );
 }
 
 /**
@@ -249,10 +314,14 @@ function withHints(memory: Memory, fallback: Memory): Memory {
   const suggestedResponse =
     memory.suggestedResponse ?? fallback.suggestedResponse;
 
+  // Missing from a reply, it's unchanged: only a new one replaces it, so nothing in it is lost by leaving it out.
+  const workingSet = memory.workingSet ?? fallback.workingSet;
+
   return {
     observations: memory.observations,
     tokens: memory.tokens,
     ...(currentTask && {currentTask}),
     ...(suggestedResponse && {suggestedResponse}),
+    ...(workingSet && {workingSet}),
   };
 }

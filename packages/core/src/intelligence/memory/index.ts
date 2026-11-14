@@ -3,7 +3,9 @@
  *
  * After each turn of a long thread, an Observer (a model call with its own prompt) reads the observations so far and
  * the messages since, and appends new ones: a dense, dated log of what happened. When the log grows too big, a
- * Reflector rewrites it shorter. When the user comes back after the prompt cache has expired, the agent gets the log
+ * Reflector rewrites its older part shorter and leaves the newest as written. The log is kept to a small share of the
+ * context window, since it is sent with every request after a resume. Beside it the Observer keeps a short working
+ * set (the plan as a checklist, the commands that work), replaced when it changes. When the user comes back after the prompt cache has expired, the agent gets the log
  * and the latest messages instead of the whole history, so only that much has to be cached again.
  *
  * A long turn doesn't wait for its end: once the context passes a share of the window, the Observer writes up the turn

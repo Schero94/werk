@@ -1,5 +1,6 @@
 import {adapters} from './adapters/registry.ts';
 import {validEffort} from './catalog.ts';
+import type {ModelUse} from './harness/harness.ts';
 import {modelHarnessFor} from './harness/registry.ts';
 import {
   effectiveContextWindow,
@@ -9,11 +10,15 @@ import {
   type ResolvedModel,
 } from './model-config.ts';
 
-/** Builds the callable model for a config. Throws a user-readable error when no key can be found. */
+/**
+ * Builds the callable model for a config. Throws a user-readable error when no key can be found. `use` says how it
+ * will be called, when not for a thread's turns.
+ */
 export function resolveModel(
   config: ModelConfig,
   keys: ModelKeys = {},
   env: NodeJS.ProcessEnv = process.env,
+  use: ModelUse = {},
 ): ResolvedModel {
   const found = findApiKey(config, keys, env);
 
@@ -30,7 +35,7 @@ export function resolveModel(
   });
 
   const modelHarness = modelHarnessFor(config);
-  const options = modelHarness.providerOptions({...config, effort});
+  const options = modelHarness.providerOptions({...config, effort}, use);
 
   return {
     model,

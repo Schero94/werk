@@ -170,7 +170,7 @@ test('the Observer turns each turn into observations, and a turn after the cache
   );
 });
 
-test("the Reflector rewrites the log once it takes more than 60% of the model's context window", async () => {
+test("the Reflector rewrites the log once it takes more than 15% of the model's context window", async () => {
   const {sandbox} = tempSandbox();
   const memory = memoryModel(
     {
@@ -185,7 +185,7 @@ test("the Reflector rewrites the log once it takes more than 60% of the model's 
 
   const session = new Session({
     model: new MockLanguageModelV4({doStream: [textStep('Hi.')]}),
-    // 60% of 100K tokens: the 70K-token log is over.
+    // 15% of 100K tokens: the 70K-token log is over.
     contextWindow: 100_000,
     memory: {model: {model: memory.model}, observeAtShare: 0},
     sandbox,
@@ -201,12 +201,12 @@ test("the Reflector rewrites the log once it takes more than 60% of the model's 
   assert.equal(log?.tokens, 10);
 });
 
-test("a log within 60% of the context window isn't reflected", async () => {
+test("a log within 15% of the context window isn't reflected", async () => {
   for (const contextWindow of [200_000]) {
     const {sandbox} = tempSandbox();
     const memory = memoryModel({
       text: '<observations>\n* 🔴 a\n</observations>',
-      tokens: 70_000,
+      tokens: 25_000,
     });
 
     const session = new Session({
@@ -824,7 +824,7 @@ test('after a turn, a backlog takes at most 5 Observer calls; the rest waits for
   assert.equal(session.history[covers]?.role, ROLE.user);
 });
 
-test("the Reflector runs at 60% of the Observer's window when that's smaller, rewriting what it can read", async () => {
+test("the Reflector runs at 15% of the Observer's window when that's smaller, rewriting what it can read", async () => {
   const {sandbox} = tempSandbox();
   const block = (name: string) => `* 🔴 ${name} ${'z'.repeat(500)}`;
   const memory = memoryModel(
@@ -848,7 +848,7 @@ test("the Reflector runs at 60% of the Observer's window when that's smaller, re
 
   await session.handle({type: 'session.message', text: 'hello'});
   await session.settled();
-  // 65K is over 60% of 100K, and too much to read whole: the older part is rewritten, the newer kept.
+  // 65K is over 15% of 100K, and too much to read whole: the older part is rewritten, the newer kept.
   assert.equal(systemOf(memory.calls[1]!), REFLECTOR_SYSTEM);
   assert.match(userOf(memory.calls[1]!), /older/);
   assert.doesNotMatch(userOf(memory.calls[1]!), /newer/);
@@ -941,4 +941,185 @@ test("the log's size leaves out reasoning, estimated from the text when the prov
     assert.ok(result.tokens <= expected + 20, `${result.tokens} tokens`);
     assert.ok(result.tokens < 900);
   }
+});
+
+test("the log's size counts the observations only, not the reply's other sections", async () => {
+  const notes = `<observations>\n* 🔴 ${'n'.repeat(400)}\n</observations>`;
+  const others = `<current-task>\n${'t'.repeat(200)}\n</current-task>\n<durable>\n- [project] ${'d'.repeat(200)}\n</durable>`;
+  const memory = memoryModel({text: `${notes}\n${others}`, tokens: 1_000});
+  const result = await observe({
+    memory: {model: memory.model},
+    messages: [{role: ROLE.user, content: 'hi'}],
+  });
+
+  // About half the reply is observations.
+  assert.ok(result.tokens > 400 && result.tokens < 600, `${result.tokens}`);
+});
+
+/** A log of `names.length` blocks of `each` tokens, as an earlier observation left it. */
+const logOf = (names: string[], each: number) => ({
+  observations: names.map(n => `* 🔴 ${n} ${'z'.repeat(500)}`).join('\n\n'),
+  tokens: names.length * each,
+});
+
+test('the Reflector rewrites the older observations to a size it is given, and the newest stay as written', async () => {
+  const memory = memoryModel(
+    {text: '<observations>\n* 🔴 fresh\n</observations>', tokens: 100},
+    {
+      text: '<observations>\n* 🔴 early work, shortly\n</observations>',
+      tokens: 3_000,
+    },
+  );
+
+  const result = await observe({
+    memory: {model: memory.model},
+    // Under its size until this observation adds to it.
+    previous: logOf(['first', 'second', 'third', 'fourth'], 2_500),
+    messages: [{role: ROLE.user, content: 'hi'}],
+    reflectAboveTokens: 10_000,
+    reflectToTokens: 9_000,
+  });
+
+  assert.equal(memory.calls.length, 2);
+  const asked = userOf(memory.calls[1]!);
+  assert.equal(systemOf(memory.calls[1]!), REFLECTOR_SYSTEM);
+  // A third of 9K is kept: the newest block and what was just observed.
+  assert.match(asked, /first[^"]*second[^"]*third/);
+  assert.doesNotMatch(asked, /fourth|fresh/);
+  // 7.5K tokens to rewrite, and 6.4K left of the 9K for them.
+  assert.match(asked, /at about 70% of their current length/);
+  assert.match(asked, /most recent ones are kept as they are/);
+  assert.equal(result.reflected, true);
+  assert.match(
+    result.observations,
+    /^\* 🔴 early work, shortly\n\n\* 🔴 fourth z+\n\n\* 🔴 fresh$/,
+  );
+
+  // The rewrite's 3K, and about 2.6K kept.
+  assert.ok(result.tokens > 5_400 && result.tokens < 5_800, `${result.tokens}`);
+});
+
+test('a log already over its size is rewritten before the new messages are observed', async () => {
+  const memory = memoryModel(
+    {
+      text: '<observations>\n* 🔴 all of it, shortly\n</observations>',
+      tokens: 2_000,
+    },
+    {text: '<observations>\n* 🔴 fresh\n</observations>', tokens: 100},
+  );
+
+  const result = await observe({
+    memory: {model: memory.model},
+    previous: logOf(['first', 'second'], 20_000),
+    messages: [{role: ROLE.user, content: 'hi'}],
+    reflectAboveTokens: 10_000,
+    reflectToTokens: 6_000,
+  });
+
+  assert.deepEqual(memory.calls.map(systemOf), [
+    REFLECTOR_SYSTEM,
+    OBSERVER_SYSTEM,
+  ]);
+
+  // The Observer reads the shorter log, not the one it was handed.
+  assert.match(userOf(memory.calls[1]!), /all of it, shortly/);
+  assert.doesNotMatch(userOf(memory.calls[1]!), /zzzz/);
+  // Never asked to cut to less than a fifth in one go.
+  assert.match(
+    userOf(memory.calls[0]!),
+    /at about 20% of their current length/,
+  );
+
+  assert.equal(result.observations, '* 🔴 all of it, shortly\n\n* 🔴 fresh');
+  assert.equal(result.tokens, 2_100);
+});
+
+test("a log the Reflector doesn't make shorter is kept, and it isn't asked twice in one observation", async () => {
+  const memory = memoryModel(
+    {text: '<observations>\n* 🔴 no shorter\n</observations>', tokens: 50_000},
+    {text: '<observations>\n* 🔴 fresh\n</observations>', tokens: 100},
+  );
+
+  const previous = logOf(['first', 'second'], 20_000);
+  const result = await observe({
+    memory: {model: memory.model},
+    previous,
+    messages: [{role: ROLE.user, content: 'hi'}],
+    reflectAboveTokens: 10_000,
+    reflectToTokens: 6_000,
+  });
+
+  assert.equal(memory.calls.length, 2);
+  assert.equal(result.reflected, false);
+  assert.equal(result.observations, `${previous.observations}\n\n* 🔴 fresh`);
+});
+
+test('the working set is replaced when the Observer writes one, kept when it leaves it out, and never the Reflector’s', async () => {
+  const observed = (workingSet?: string) =>
+    `<observations>\n* 🔴 a step\n</observations>${workingSet ? `\n<working-set>\n${workingSet}\n</working-set>` : ''}`;
+
+  const run = async (
+    replies: Reply[],
+    previous: Parameters<typeof observe>[0]['previous'],
+    limits: Partial<Parameters<typeof observe>[0]> = {},
+  ) => {
+    const memory = memoryModel(...replies);
+    const result = await observe({
+      memory: {model: memory.model},
+      previous,
+      messages: [{role: ROLE.user, content: 'hi'}],
+      ...limits,
+    });
+
+    return {result, calls: memory.calls};
+  };
+
+  const first = await run([observed('Plan\n- [ ] 1A')], undefined);
+  assert.equal(first.result.workingSet, 'Plan\n- [ ] 1A');
+  // The Observer is shown the current one, and a reply without one leaves it as it is.
+  const kept = await run([observed()], first.result);
+  assert.match(userOf(kept.calls[0]!), /Current Working Set[^"]*- \[ \] 1A/);
+  assert.equal(kept.result.workingSet, 'Plan\n- [ ] 1A');
+  const replaced = await run([observed('Plan\n- [x] 1A')], kept.result);
+  assert.equal(replaced.result.workingSet, 'Plan\n- [x] 1A');
+  // One too big to carry in every request is dropped for the one before.
+  const tooBig = await run([observed('x'.repeat(4_000))], replaced.result, {
+    workingSetTokens: 1_000,
+  });
+
+  assert.equal(tooBig.result.workingSet, 'Plan\n- [x] 1A');
+  // The Reflector isn't shown it, and whatever it writes in its place is ignored.
+  const reflected = await run(
+    [
+      {text: observed(), tokens: 20_000},
+      {
+        text: '<observations>\n* 🔴 shortly\n</observations>\n<working-set>\nnone\n</working-set>',
+        tokens: 10,
+      },
+    ],
+    replaced.result,
+    {reflectAboveTokens: 10_000},
+  );
+
+  assert.equal(reflected.result.reflected, true);
+  assert.doesNotMatch(userOf(reflected.calls[1]!), /1A/);
+  assert.equal(reflected.result.workingSet, 'Plan\n- [x] 1A');
+});
+
+test("a model resolved for one-shot requests isn't asked to cache them", () => {
+  const harness = modelHarnessFor({
+    adapter: 'anthropic',
+    providerId: 'anthropic',
+    modelId: 'claude-x',
+  });
+
+  const config = {reasoning: null, effort: null} as never;
+  assert.deepEqual(harness.providerOptions(config).anthropic?.cacheControl, {
+    type: 'ephemeral',
+  });
+
+  assert.equal(
+    harness.providerOptions(config, {oneShot: true}).anthropic?.cacheControl,
+    undefined,
+  );
 });

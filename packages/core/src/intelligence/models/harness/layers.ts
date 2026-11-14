@@ -18,12 +18,13 @@ export const anthropic: ModelHarnessLayer = {
   name: 'anthropic',
   match: {adapter: 'anthropic'},
   // Anthropic only caches when asked. A request-level cache point makes it cache the whole prompt
-  // (tools, system, messages) and move the point forward on every call.
-  providerOptions: (config, prev) => ({
+  // (tools, system, messages) and move the point forward on every call. Not for one-shot requests: writing to the
+  // cache costs more than plain input, and nothing would read it back.
+  providerOptions: (config, prev, {oneShot}) => ({
     ...prev,
     anthropic: {
       ...prev.anthropic,
-      cacheControl: {type: 'ephemeral'},
+      ...(oneShot ? {} : {cacheControl: {type: 'ephemeral'}}),
       ...thinking(config),
     },
   }),

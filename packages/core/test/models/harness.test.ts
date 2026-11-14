@@ -50,7 +50,9 @@ test('the memory policy runs through the layers', () => {
     observeMidTurnAtShare: 0.6,
     waitAtShare: 0.9,
     observeAtShare: 0.2,
-    reflectAtShare: 0.6,
+    reflectAtShare: 0.15,
+    reflectToShare: 0.09,
+    workingSetShare: 0.01,
     cacheTtlMs: 300_000,
   };
 

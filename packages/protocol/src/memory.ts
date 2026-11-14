@@ -14,6 +14,11 @@ export interface Observation {
   currentTask?: string;
   /** A hint for the agent's next message, per the Observer. */
   suggestedResponse?: string;
+  /**
+   * The reference the whole task leans on, per the Observer: the plan as a checklist and the commands that work.
+   * Replaced when it changes rather than appended to, and never rewritten with the log. Absent in older ones.
+   */
+  workingSet?: string;
   /** How many messages, from the first, it covers: where a turn ended, or mid-turn, where a step's tool results ended. */
   covers: number;
   /** When the last model call it covers ended, which is when the prompt cache was last refreshed. */

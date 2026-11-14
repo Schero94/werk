@@ -200,7 +200,7 @@ export function contextWindowNotes(
  * `changed` names the files the observations rely on that changed since they were written.
  */
 export function memoryNotes(
-  {observations, currentTask, suggestedResponse}: Observation,
+  {observations, currentTask, suggestedResponse, workingSet}: Observation,
   changed: readonly string[],
   midTurn: boolean,
 ): string[] {
@@ -208,6 +208,11 @@ export function memoryNotes(
     'The following observations block contains your memory of earlier parts of this current conversation. Everything recorded here (including file paths, ids and tool results) came from this conversation and is available for you to reuse.',
     `<observations>\n${observations}\n</observations>`,
     "When observations conflict, the newer one supersedes the older. What the user said is authoritative; what you only proposed isn't a fact unless the user adopted it; what you did (edited a file, ran a command) is a record of what happened. Call read_history to see a turn or tool result in full when you need details the observations left out.",
+    ...(workingSet
+      ? [
+          `The plan you are carrying out and the commands found to work, as of the observations:\n<working-set>\n${workingSet}\n</working-set>`,
+        ]
+      : []),
     ...(currentTask ? [`<current-task>\n${currentTask}\n</current-task>`] : []),
     ...(suggestedResponse
       ? [`<suggested-response>\n${suggestedResponse}\n</suggested-response>`]

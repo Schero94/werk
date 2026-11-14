@@ -40,8 +40,16 @@ export interface MemoryPolicy {
    * and observations would go unused.
    */
   observeAtShare: number;
-  /** Share of the context window the observation log may take before the Reflector rewrites it shorter. */
+  /**
+   * Share of the context window the observation log may take before the Reflector rewrites it shorter. Kept well
+   * below `observeMidTurnAtShare`: the log is sent with every request, so what it takes is what a long turn doesn't
+   * get back when it continues from observations.
+   */
   reflectAtShare: number;
+  /** Share of the context window the Reflector aims for, below `reflectAtShare` so it doesn't run at every observation. */
+  reflectToShare: number;
+  /** Share of the context window the working set (the plan's checklist, the commands that work) may take. */
+  workingSetShare: number;
   /** How long after the last model call the prompt cache is taken to have expired. */
   cacheTtlMs: number;
 }
@@ -50,6 +58,15 @@ export interface MemoryPolicy {
 export interface MemoryInfo {
   /** The model's context window in tokens, when known. */
   contextWindow?: number;
+}
+
+/** How a resolved model is going to be called. */
+export interface ModelUse {
+  /**
+   * Each request stands alone, like the memory's: none of its prompt is sent again, so asking the provider to cache it
+   * would only add to what it costs.
+   */
+  oneShot?: boolean;
 }
 
 /** The tools as the model sees them. `names` maps a name the model sees back to Rokura's own, for renamed tools. */
@@ -69,6 +86,7 @@ export interface ModelHarnessLayer {
   providerOptions?: (
     config: ModelConfig,
     prev: ProviderOptions,
+    use: ModelUse,
   ) => ProviderOptions;
   /** The system prompt. */
   system?: (prompt: string, call: CallInfo) => string;
@@ -91,7 +109,7 @@ export interface ModelHarnessLayer {
 export interface ModelHarness {
   /** The layers applied, outermost first, e.g. ["base", "anthropic"]. */
   layers: string[];
-  providerOptions(config: ModelConfig): ProviderOptions;
+  providerOptions(config: ModelConfig, use?: ModelUse): ProviderOptions;
   system(prompt: string, call: CallInfo): string;
   systemMessage(
     message: SystemModelMessage,
@@ -131,9 +149,9 @@ export function composeModelHarness(
 
   return {
     layers: layers.map(l => l.name),
-    providerOptions: config =>
+    providerOptions: (config, use = {}) =>
       layers.reduce(
-        (v, l) => (l.providerOptions ? l.providerOptions(config, v) : v),
+        (v, l) => (l.providerOptions ? l.providerOptions(config, v, use) : v),
         {} as ProviderOptions,
       ),
     system: pipe('system'),

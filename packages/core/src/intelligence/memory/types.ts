@@ -8,10 +8,13 @@ import type {DurableCandidate} from './long-term.ts';
 /** The marks the memory leaves on the history; shared with the apps that show them. */
 export type {Observation, Resume} from '@n8n-loop/protocol';
 
-/** What the Observer and the Reflector write: the log, and their hints for continuing. */
+/**
+ * What the Observer and the Reflector write: the log, and their hints for continuing. The working set is the
+ * Observer's alone; the Reflector leaves it as it is.
+ */
 export type Memory = Pick<
   Observation,
-  'observations' | 'tokens' | 'currentTask' | 'suggestedResponse'
+  'observations' | 'tokens' | 'currentTask' | 'suggestedResponse' | 'workingSet'
 >;
 
 /** The model the Observer and the Reflector run on. */
