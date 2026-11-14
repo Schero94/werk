@@ -207,19 +207,7 @@ export function MemoryPage({
     ? data.places.find(p => placeView(p.key) === view)
     : undefined;
 
-  const lookup = useMemo<ThreadLookup>(() => {
-    const titles = new Map(threads.map(t => [t.id, t.title]));
-    const projects = new Map(data.projects.map(p => [p.id, p]));
-    const projectOf = new Map(
-      threads.map(t => [t.id, projects.get(t.projectId)]),
-    );
-
-    return {
-      title: id => titles.get(id),
-      projectOf: id => projectOf.get(id),
-      open: onOpenThread,
-    };
-  }, [threads, data.projects, onOpenThread]);
+  const lookup = useThreadLookup(threads, data.projects, onOpenThread);
 
   return (
     <ThreadsContext.Provider value={lookup}>
@@ -241,6 +229,27 @@ export function MemoryPage({
   );
 }
 
+/**
+ * The suggestions waiting for the user, on their own: what the app's Inbox shows for memory. Nothing when none wait.
+ */
+export function MemorySuggestions({
+  data,
+  threads,
+  onOpenThread,
+}: {
+  data: MemoryData;
+  threads: readonly ThreadSummary[];
+  onOpenThread: (threadId: string) => void;
+}): ReactNode {
+  const lookup = useThreadLookup(threads, data.projects, onOpenThread);
+
+  return (
+    <ThreadsContext.Provider value={lookup}>
+      <PendingList data={data} />
+    </ThreadsContext.Provider>
+  );
+}
+
 /* ------------------------------------------------------ Where it came from */
 
 interface ThreadLookup {
@@ -251,6 +260,24 @@ interface ThreadLookup {
 }
 
 const ThreadsContext = createContext<ThreadLookup | null>(null);
+
+function useThreadLookup(
+  threads: readonly ThreadSummary[],
+  projects: readonly Project[],
+  onOpenThread: (threadId: string) => void,
+): ThreadLookup {
+  return useMemo(() => {
+    const titles = new Map(threads.map(t => [t.id, t.title]));
+    const byId = new Map(projects.map(p => [p.id, p]));
+    const projectOf = new Map(threads.map(t => [t.id, byId.get(t.projectId)]));
+
+    return {
+      title: id => titles.get(id),
+      projectOf: id => projectOf.get(id),
+      open: onOpenThread,
+    };
+  }, [threads, projects, onOpenThread]);
+}
 
 /** The thread id in a memory source such as `thread:<id>`. */
 const threadIdOf = (source?: string) => /^thread:(.+)$/.exec(source ?? '')?.[1];
@@ -954,7 +981,7 @@ function EntryRow({
   );
 }
 
-/* ------------------------------------------------------------------ Inbox */
+/* --------------------------------------------------------------- Overview */
 
 function PendingView({
   data,
@@ -966,41 +993,14 @@ function PendingView({
   onSave: (update: SettingsUpdate) => Promise<void>;
 }) {
   const {busy, error, run} = useAction();
-  // The entries that changes and removals are about, to show what they replace.
-  const [targets, setTargets] = useState<Map<string, string>>(new Map());
-
-  useEffect(() => {
-    const scopes = data.pending
-      .filter(p => p.change.kind !== 'add')
-      .map(p => p.scope);
-
-    if (!scopes.length) return;
-    let live = true;
-    void findAll(scopes, {all: true}).then(
-      found => live && setTargets(new Map(found.map(e => [e.id, e.text]))),
-    );
-
-    return () => {
-      live = false;
-    };
-  }, [data.pending]);
-
-  const {visible, pager} = usePage(data.pending, INBOX_PAGE_SIZE);
   const cleanupProject =
     data.threadProject ?? data.projects.find(p => !p.memoryOff);
-
-  const placeOf = (scope: MemoryScope) =>
-    data.places.find(
-      p =>
-        p.scope.kind === scope.kind &&
-        JSON.stringify(p.scope) === JSON.stringify(scope),
-    );
 
   return (
     <>
       <SettingsHeader
-        title="Inbox"
-        description="What the agent wants to remember, change or forget. Keep what's right, reword what's close, dismiss the rest."
+        title="Overview"
+        description="How memory is saved and tidied, and what the agent wants to remember, change or forget."
       />
 
       <SettingsCard>
@@ -1068,51 +1068,87 @@ function PendingView({
           />
         </SettingsCard>
       ) : (
-        <SettingsGroup>
-          <SettingsGroupHead>
-            <SettingsGroupTitle>
-              Suggestions <SettingsCount>{data.pending.length}</SettingsCount>
-            </SettingsGroupTitle>
-            <span className="flex-1" />
-            <ErrorLine error={error} />
-            {data.pending.length > 1 && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() =>
-                  void run(
-                    () =>
-                      Promise.all(
-                        data.pending.map(p => host.memoryApprove(p.id)),
-                      ),
-                    `Accepted ${data.pending.length} suggestions`,
-                  )
-                }
-              >
-                {/* Accepting a removal forgets: "keep" would say the opposite. */}
-                Accept all
-              </Button>
-            )}
-          </SettingsGroupHead>
-          <SettingsCard>
-            {visible.map(p => (
-              <PendingRow
-                key={p.id}
-                proposal={p}
-                place={placeOf(p.scope)}
-                current={
-                  p.change.kind === 'add'
-                    ? undefined
-                    : targets.get(p.change.entryId)
-                }
-              />
-            ))}
-          </SettingsCard>
-          <Pager {...pager} />
-        </SettingsGroup>
+        <PendingList data={data} />
       )}
     </>
+  );
+}
+
+/** The suggestions themselves: each to keep, reword or dismiss, or all accepted at once. */
+function PendingList({data}: {data: MemoryData}) {
+  const {busy, error, run} = useAction();
+  // The entries that changes and removals are about, to show what they replace.
+  const [targets, setTargets] = useState<Map<string, string>>(new Map());
+
+  useEffect(() => {
+    const scopes = data.pending
+      .filter(p => p.change.kind !== 'add')
+      .map(p => p.scope);
+
+    if (!scopes.length) return;
+    let live = true;
+    void findAll(scopes, {all: true}).then(
+      found => live && setTargets(new Map(found.map(e => [e.id, e.text]))),
+    );
+
+    return () => {
+      live = false;
+    };
+  }, [data.pending]);
+
+  const {visible, pager} = usePage(data.pending, INBOX_PAGE_SIZE);
+
+  const placeOf = (scope: MemoryScope) =>
+    data.places.find(
+      p =>
+        p.scope.kind === scope.kind &&
+        JSON.stringify(p.scope) === JSON.stringify(scope),
+    );
+
+  if (data.pending.length === 0) return null;
+
+  return (
+    <SettingsGroup>
+      <SettingsGroupHead>
+        <SettingsGroupTitle>
+          Suggestions <SettingsCount>{data.pending.length}</SettingsCount>
+        </SettingsGroupTitle>
+        <span className="flex-1" />
+        <ErrorLine error={error} />
+        {data.pending.length > 1 && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() =>
+              void run(
+                () =>
+                  Promise.all(data.pending.map(p => host.memoryApprove(p.id))),
+                `Accepted ${data.pending.length} suggestions`,
+              )
+            }
+          >
+            {/* Accepting a removal forgets: "keep" would say the opposite. */}
+            Accept all
+          </Button>
+        )}
+      </SettingsGroupHead>
+      <SettingsCard>
+        {visible.map(p => (
+          <PendingRow
+            key={p.id}
+            proposal={p}
+            place={placeOf(p.scope)}
+            current={
+              p.change.kind === 'add'
+                ? undefined
+                : targets.get(p.change.entryId)
+            }
+          />
+        ))}
+      </SettingsCard>
+      <Pager {...pager} />
+    </SettingsGroup>
   );
 }
 
@@ -1130,6 +1166,9 @@ function PendingRow({
 }) {
   const {change} = proposal;
   const original = change.kind === 'remove' ? '' : (change.fields.text ?? '');
+  // An update that leaves the wording alone (archive, new topic, links…): shown as the entry it changes.
+  const unworded = change.kind === 'update' && !change.fields.text;
+  const archives = change.kind === 'update' && change.status === 'stale';
   const [text, setText] = useState(original);
   const [editing, setEditing] = useState(false);
   const {busy, error, run} = useAction();
@@ -1146,7 +1185,13 @@ function PendingRow({
               } as MemoryChange)
             : undefined,
         ),
-      change.kind === 'remove' ? 'Memory forgotten' : 'Kept in memory',
+      change.kind === 'remove'
+        ? 'Memory forgotten'
+        : archives
+          ? 'Memory archived'
+          : unworded
+            ? 'Memory updated'
+            : 'Kept in memory',
     );
 
   const from = origin(proposal.reason);
@@ -1181,7 +1226,20 @@ function PendingRow({
             struck
           />
         ) : null}
-        {editing || change.kind === 'remove' ? null : (
+        {!editing && unworded && (
+          <ClampedText
+            text={current ?? 'An entry'}
+            note={[
+              unwordedSummary(change),
+              from?.label === 'Agent asked' ? `Why: ${from.detail}` : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            meta={meta}
+            muted={archives}
+          />
+        )}
+        {editing || unworded || change.kind === 'remove' ? null : (
           <ClampedText
             text={text}
             note={[
@@ -1228,7 +1286,7 @@ function PendingRow({
           </span>
           {/* Quiet until the row is hovered or focused, over the label, like the memory lists. */}
           <div className="absolute top-3 -right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">
-            {change.kind !== 'remove' && (
+            {change.kind !== 'remove' && !unworded && (
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -1259,15 +1317,36 @@ function PendingRow({
               size="xs"
               variant="outline"
               onClick={() => void keep()}
-              disabled={busy || (change.kind !== 'remove' && !text.trim())}
+              disabled={
+                busy || (change.kind !== 'remove' && !unworded && !text.trim())
+              }
             >
-              {change.kind === 'remove' ? 'Forget' : 'Keep'}
+              {change.kind === 'remove'
+                ? 'Forget'
+                : archives
+                  ? 'Archive'
+                  : unworded
+                    ? 'Apply'
+                    : 'Keep'}
             </Button>
           </div>
         </>
       )}
     </div>
   );
+}
+
+/** What an update that keeps the entry's wording does to it, in a sentence. */
+function unwordedSummary(
+  change: Extract<MemoryChange, {kind: 'update'}>,
+): string {
+  if (change.status === 'stale')
+    return 'Archives it: kept, but no longer shown to the agent.';
+  if (change.status === 'active') return 'Restores it from the archive.';
+  if (change.fields.topic) return `Files it under ${change.fields.topic}.`;
+  if (change.fields.links) return 'Links it to related entries.';
+
+  return 'Updates its details.';
 }
 
 /** Where a suggestion came from, as the memory watch tags it in the reason, e.g. "… (memory watch: observer)". */

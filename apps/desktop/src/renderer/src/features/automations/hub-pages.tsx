@@ -7,6 +7,7 @@ import {
 import type {AppSettings, Workspace} from '@n8n-loop/protocol/host-api/types';
 import {useEffect, useState} from 'react';
 
+import type {MemoryData} from '@/features/memory';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, notify, showNotice} from '@/lib/notify';
@@ -25,17 +26,22 @@ export function HubPages({
   view,
   workspace,
   settings,
+  memory,
   onOpenThread,
+  onOpenMemory,
 }: {
   hub: HubView;
   onHub: (next: HubView) => void;
   view: AutomationsView | null;
   workspace: Workspace;
   settings: AppSettings;
+  /** Long-term memory, for the suggestions waiting on the user. */
+  memory: MemoryData;
   onOpenThread: (threadId: string) => void;
+  onOpenMemory: () => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
-  const items = inboxItems(view, workspace);
+  const items = inboxItems(view, workspace, memory.pending);
   const models = settings.models;
   const defaultModelId = settings.defaultModelId ?? null;
 
@@ -102,6 +108,9 @@ export function HubPages({
           projects={workspace.projects}
           models={models}
           defaultModelId={defaultModelId}
+          memory={memory}
+          threads={workspace.threads}
+          onOpenMemory={onOpenMemory}
           selected={selected}
           onSelect={setSelected}
           onOpenAutomation={id => onHub({page: 'automation', id})}

@@ -1,4 +1,4 @@
 export {MemoryNav} from './memory-nav';
-export {MemoryPage} from './memory-page';
+export {MemoryPage, MemorySuggestions} from './memory-page';
 export {MemoryProposalCard} from './memory-proposal-card';
-export {type MemoryView, useMemory} from './use-memory';
+export {type MemoryData, type MemoryView, useMemory} from './use-memory';

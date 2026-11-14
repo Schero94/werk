@@ -1,3 +1,4 @@
+import type {MemoryProposal} from '@n8n-loop/protocol';
 import type {
   Automation,
   AutomationsView,
@@ -8,7 +9,7 @@ import type {ThreadSummary, Workspace} from '@n8n-loop/protocol/host-api/types';
 import {type RunState, runLine, runState} from './parts';
 
 interface InboxBase {
-  /** The run's id, or `thread:<id>` for a thread of the user's own. */
+  /** The run's id, `thread:<id>` for a thread of the user's own, or `memory`. */
   id: string;
   thread: ThreadSummary | undefined;
   state: RunState;
@@ -23,24 +24,30 @@ interface InboxBase {
   line: string;
 }
 
+/** The id of the one entry that stands for every memory suggestion. */
+export const MEMORY_ITEM = 'memory';
+
 /**
- * One entry in the Inbox: an automation's run with its thread when it started one, or a thread of the user's own that
- * waits for them or was cut off.
+ * One entry in the Inbox: an automation's run with its thread when it started one, a thread of the user's own that
+ * waits for them or was cut off, or the memory suggestions waiting to be kept or dismissed, all in one entry.
  */
 export type InboxItem =
   | (InboxBase & {kind: 'run'; run: AutomationRun; automation: Automation})
-  | (InboxBase & {kind: 'thread'; thread: ThreadSummary});
+  | (InboxBase & {kind: 'thread'; thread: ThreadSummary})
+  | (InboxBase & {kind: 'memory'; thread: undefined; count: number});
 
 const INTERRUPTED = 'Cut off when n8n Loop closed. Open it to continue';
 
 /**
  * The Inbox, newest first: runs that finished or are waiting for the user, and any other thread that needs them (an
  * approval or a question, or a turn cut off when the app closed). Running and skipped runs aren't results yet; an
- * archived thread takes its entry out; runs of deleted automations go with them.
+ * archived thread takes its entry out; runs of deleted automations go with them. Memory suggestions share one entry,
+ * dated by the newest, which goes once they're all answered.
  */
 export function inboxItems(
   view: AutomationsView | null,
   workspace: Workspace,
+  memory: readonly MemoryProposal[] = [],
 ): InboxItem[] {
   const automations = new Map(view?.automations.map(a => [a.id, a]));
   const threads = new Map(workspace.threads.map(t => [t.id, t]));
@@ -96,7 +103,28 @@ export function inboxItems(
     ];
   });
 
-  return [...runs, ...own].sort((a, b) => b.at - a.at);
+  const suggestions: InboxItem[] = memory.length
+    ? [
+        {
+          kind: 'memory',
+          id: MEMORY_ITEM,
+          thread: undefined,
+          count: memory.length,
+          state: 'waiting',
+          interrupted: false,
+          unread: true,
+          at: Math.max(...memory.map(p => p.createdAt)),
+          title: 'Memory',
+          projectId: '',
+          line:
+            memory.length === 1
+              ? '1 suggestion to review'
+              : `${memory.length} suggestions to review`,
+        },
+      ]
+    : [];
+
+  return [...runs, ...own, ...suggestions].sort((a, b) => b.at - a.at);
 }
 
 export function inboxCounts(items: readonly InboxItem[]) {

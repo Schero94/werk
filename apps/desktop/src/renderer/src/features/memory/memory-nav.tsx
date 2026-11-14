@@ -1,6 +1,6 @@
 import {
   BlocksIcon,
-  InboxIcon,
+  LayoutDashboardIcon,
   MessageSquareTextIcon,
   UserRoundIcon,
 } from 'lucide-react';
@@ -57,8 +57,8 @@ export function MemoryNav({
       <div className="flex flex-col gap-0.5">
         {item(
           'pending',
-          <InboxIcon size={14} />,
-          'Inbox',
+          <LayoutDashboardIcon size={14} />,
+          'Overview',
           data.pending.length,
           true,
         )}
