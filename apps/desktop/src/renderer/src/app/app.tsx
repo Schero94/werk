@@ -296,6 +296,9 @@ export function App() {
 
   // The page to start a terminal or open any of the thread's artifacts, a page of the conversation like Context.
   const [showNewArtifact, setShowNewArtifactState] = useState(false);
+  // The project the sidebar asked to open the artefacts page in: it opens once that project's thread is shown,
+  // since showing another thread closes the conversation's pages.
+  const artifactsAfterSwitch = useRef<string | null>(null);
 
   const setShowNewArtifact = (open: boolean) => {
     if (open) {
@@ -337,7 +340,7 @@ export function App() {
     onSettingsLoaded: s => {
       if (s.models.every(m => m.keySource === 'missing')) setOnboarding(true);
     },
-    onSessionShown: (_info, navigated) => {
+    onSessionShown: (info, navigated) => {
       // A session refresh (settings, a running turn) stays on this page. Opening another thread leaves it.
       if (!navigated) return;
       setShowSettings(false);
@@ -351,6 +354,14 @@ export function App() {
       setReview([]);
       setViewed(new Set());
       setEditor(undefined);
+
+      if (
+        artifactsAfterSwitch.current &&
+        artifactsAfterSwitch.current === info.projectId
+      ) {
+        artifactsAfterSwitch.current = null;
+        setShowNewArtifactState(true);
+      }
     },
   });
 
@@ -996,6 +1007,7 @@ export function App() {
 
       setShowNewArtifact(true);
       if (here) return;
+      artifactsAfterSwitch.current = target.projectId;
       const latest = workspace.threads.find(
         t =>
           t.projectId === target.projectId &&
@@ -1007,6 +1019,7 @@ export function App() {
       else
         await host.newThread(target.projectId, target.worktreeId ?? undefined);
     } catch (err) {
+      artifactsAfterSwitch.current = null;
       console.error(err);
     }
   };
