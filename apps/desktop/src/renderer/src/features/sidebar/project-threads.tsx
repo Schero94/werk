@@ -615,6 +615,7 @@ export function ProjectThreads({
             project={project}
             threads={shown(pl, mainThreads)}
             worktreeId={null}
+            emptyHint={!folds.has(pl)}
             drafting={
               drafting && !draftWorktree && draftingCloud === (pl === 'cloud')
             }
@@ -773,6 +774,7 @@ export function ProjectThreads({
                 project={project}
                 threads={shown(w.id, own)}
                 worktreeId={w.id}
+                emptyHint={!folds.has(w.id)}
                 drafting={drafting && draftWorktree === w.id}
                 depth={1}
                 activeThreadId={workspace.activeThreadId}
@@ -1950,6 +1952,7 @@ function ThreadList({
   worktreeId,
   drafting,
   depth,
+  emptyHint = false,
   activeThreadId,
   onOpenThread,
   onMore,
@@ -1959,6 +1962,8 @@ function ThreadList({
   worktreeId: string | null;
   drafting: boolean;
   depth: 0 | 1;
+  /** Under an unfolded place's row: a quiet line saying it has no threads yet, so the place doesn't look cut off. */
+  emptyHint?: boolean;
   activeThreadId: string | null;
   onOpenThread?: () => void;
   onMore: () => void;
@@ -2011,6 +2016,17 @@ function ThreadList({
           >
             Start a thread
           </button>
+        </li>
+      )}
+      {threads.length === 0 && !drafting && depth === 1 && emptyHint && (
+        <li
+          className={cn(
+            'flex h-6 items-center pr-2 type-caption text-muted-soft select-none',
+            indent,
+            pad,
+          )}
+        >
+          No threads yet
         </li>
       )}
     </>
