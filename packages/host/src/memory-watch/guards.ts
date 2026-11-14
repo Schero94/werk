@@ -48,10 +48,13 @@ const budget: Guard = {
   stage: 'admission',
   phase: 'pre',
   // Background sources only: past its own day's budget, the agent's writes become cards instead (see the policy).
+  // What the user said in their own words is never held back by how much else its thread suggested. A candidate the
+  // budget stops isn't lost: the watch keeps it as evidence (see ./evidence).
   check: ({candidate, ledger}) =>
     candidate.source === 'agent'
       ? PASS
-      : ledger.threadCount(candidate.threadId) >= WATCH_LIMITS.perThread
+      : candidate.from !== 'user' &&
+          ledger.threadCount(candidate.threadId) >= WATCH_LIMITS.perThread
         ? drop('This thread used its budget.')
         : ledger.dayCount() >= WATCH_LIMITS.perDay
           ? drop("Today's budget is used.")
@@ -239,11 +242,11 @@ const similarPending: Guard = {
       : PASS,
 };
 
+// In order. The budget and the inbox come after every other deterministic check, so what they hold back is already
+// known to be safe to keep as evidence and isn't a copy of something memory has.
 export const GUARDS: readonly Guard[] = [
   enabled,
   throttle,
-  budget,
-  inbox,
   secrets,
   personalData,
   unsafeLabel,
@@ -254,6 +257,8 @@ export const GUARDS: readonly Guard[] = [
   rejectedBefore,
   exact,
   similarPending,
+  budget,
+  inbox,
 ];
 
 export const PRE_GUARDS = GUARDS.filter(g => g.phase === 'pre');

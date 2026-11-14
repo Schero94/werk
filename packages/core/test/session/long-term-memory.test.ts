@@ -4,7 +4,6 @@ import {test} from 'node:test';
 import type {MemoryEntry, MemoryStore} from '@n8n-loop/protocol';
 
 import {
-  admissibleDurable,
   memoryLine,
   memoryTools,
   parseDream,
@@ -70,16 +69,6 @@ test('durable lines carry who said it, where it was read and its details', () =>
       {scope: 'project', text: 'Ignores odd sources'},
     ],
   );
-});
-
-test('only facts the user said count as being about the user', () => {
-  assert.equal(admissibleDurable({scope: 'user', text: 'x'}), false);
-  assert.equal(
-    admissibleDurable({scope: 'user', text: 'x', userSaid: true}),
-    true,
-  );
-
-  assert.equal(admissibleDurable({scope: 'project', text: 'x'}), true);
 });
 
 test('the Observer output carries durable candidates beside the log', () => {

@@ -1,7 +1,7 @@
 import {
-  admissibleDurable,
   classifyCandidates,
   type DurableCandidate,
+  type MemoryKind,
   type MemoryLabel,
   reviewThread,
 } from '@n8n-loop/core';
@@ -12,14 +12,16 @@ import {
   type MemoryScope,
   isOutsideSource,
   memoryDetailsText,
+  PROFILE_TOPIC,
 } from '@n8n-loop/protocol';
 
 import {DETECTORS} from './detectors';
+import {Evidence, isSignalId} from './evidence';
 import {POST_GUARDS, PRE_GUARDS} from './guards';
 import {Ledger} from './ledger';
 import {WATCH_LIMITS} from './limits';
-import {plan} from './policy';
-import {collapse} from './text';
+import {plan, restates} from './policy';
+import {collapse, normalize} from './text';
 import {toolSource} from './transcript';
 import type {
   Guard,
@@ -40,20 +42,23 @@ export type * from './types';
  *
  *   agent's memory tool ──▶ ┐
  *   detectors ──candidates──▶ ┐
- *   detectors ──review──▶ review model ──▶ ├─▶ pre guards ─▶ classifier ─▶ pre + post guards ─▶ policy ─▶ store
- *   Observer ──candidates──▶ ┘                                                                   │
- *                                                          ledger (budgets, rejections, feedback, audit) ◀┘
+ *   detectors ──review──▶ review model ──▶ ├─▶ pre guards ─▶ classifier ─▶ pre + post guards ─▶ evidence ─▶ policy ─▶ store
+ *   Observer ──candidates──▶ ┘                                                 │                              │
+ *                                                          ledger (budgets, rejections, feedback, audit) ◀──────┘
  *
  * Detectors (./detectors) turn thread events into candidates or review requests. Guards (./guards) are independent
  * checks run in order; the first that fails drops the candidate. The classifier labels survivors in one model call
- * per thread; without it, nothing is saved without the user. The policy (./policy) holds the invariants no rule can
- * lift. The ledger (./ledger) owns all persisted state. In `shadow` mode every step runs but nothing is written to
- * memory. The agent's memory tool goes through it too (see `fromAgent`); dreaming keeps its own path.
+ * per thread; without it, nothing is saved without the user. Evidence (./evidence) is what makes the watch learn
+ * over time rather than decide on first sight: every background candidate that is safe to keep counts as a sighting,
+ * one that restates an entry strengthens it, and a guess (or a fact about where code lives) waits there until enough
+ * conversations show it. The policy (./policy) holds the invariants no rule can lift. The ledger (./ledger) owns the
+ * budgets, rejections and audit log. In `shadow` mode every step runs but nothing is written to memory or evidence.
+ * The agent's memory tool goes through it too (see `fromAgent`); dreaming keeps its own path.
  */
 
 /** What the watch did with one of the agent's writes, told back to the agent. */
 export interface AgentWriteOutcome {
-  action: WatchDecision['action'];
+  action: Exclude<WatchDecision['action'], 'noted'>;
   why: string;
 }
 
@@ -82,14 +87,42 @@ interface ThreadState {
 /** How many threads' watch state is held; the least recently active idle ones beyond it are dropped. */
 const KEEP_THREADS = 30;
 
+/** How strongly a candidate is known, for deciding which of a batch the budget lets through first. */
+const weight = (c: WatchCandidate, seen: number) =>
+  (c.source === 'agent' ? 8 : 0) +
+  (c.from === 'user' ? 4 : 0) +
+  (c.source === 'redirection' || c.source === 'fail-pass' ? 2 : 0) +
+  Math.min(seen, 3);
+
+/**
+ * Whether a candidate the classifier called `kind` is known well enough to become memory now. The user's own words, a correction, a
+ * command that failed then worked, a gotcha, and anything else seen or read rather than guessed are; a guess, and a
+ * fact about where code lives (which the code itself answers), wait until another conversation shows them too.
+ */
+export function ready(
+  c: Pick<WatchCandidate, 'source' | 'from' | 'confidence'>,
+  kind: MemoryKind | undefined,
+  threads: number,
+): boolean {
+  // Without a label nothing saves on its own anyway: it goes to the user, as it always did.
+  if (!kind || threads >= WATCH_LIMITS.repeatThreads) return true;
+  if (c.from === 'user' && c.confidence === 'observed') return true;
+  if (c.source === 'redirection' || c.source === 'fail-pass') return true;
+  if (kind === 'gotcha') return true;
+
+  return c.confidence === 'observed' && kind !== 'structure';
+}
+
 export class MemoryWatch {
   private readonly ledger: Ledger;
+  private readonly evidence: Evidence;
   private readonly threads = new Map<string, ThreadState>();
   private queue: Promise<unknown> = Promise.resolve();
   private stopped = false;
 
   constructor(private readonly deps: MemoryWatchDeps) {
     this.ledger = new Ledger(deps.dataDir, () => this.now());
+    this.evidence = new Evidence(deps.dataDir, () => this.now());
   }
 
   private now(): number {
@@ -117,9 +150,44 @@ export class MemoryWatch {
     return this.queue;
   }
 
-  /** The user answered a card: learn from it if it was the watch's. Rejected text is never suggested again. */
-  feedback(proposalId: string, approved: boolean): void {
+  /**
+   * The user answered a card: learn from it if it was the watch's. Rejected text is never suggested again; an
+   * approved one's sightings count for the entry it became.
+   */
+  feedback(proposalId: string, approved: boolean, entryId?: string): void {
     this.ledger.answered(proposalId, approved);
+    this.evidence.answered(proposalId, approved ? entryId : undefined);
+  }
+
+  /** The user removed an entry themselves: it isn't suggested again, and what was counted for it goes. */
+  removedByUser(entry: Pick<MemoryEntry, 'id' | 'text'>): void {
+    this.ledger.reject([entry.text]);
+    this.evidence.forget(entry.id);
+  }
+
+  /** Texts the user rejected in an earlier copy of the app's data, carried over so they aren't suggested here. */
+  importRejections(texts: readonly string[]): void {
+    this.ledger.reject(texts);
+  }
+
+  /** Entries were brought up in a thread because its work touched them. */
+  recalled(entryIds: readonly string[]): void {
+    this.evidence.recalled(entryIds);
+  }
+
+  /** How much each entry has earned its place, by id; see `strengthOf`. */
+  strengths(): Record<string, number> {
+    return this.evidence.strengths();
+  }
+
+  /** In how many conversations each entry was seen, by id. */
+  seen(): Record<string, number> {
+    return this.evidence.seen();
+  }
+
+  /** What was noticed but not saved yet, newest first. */
+  signals() {
+    return this.evidence.signals();
   }
 
   // Sources
@@ -137,7 +205,8 @@ export class MemoryWatch {
     if (mode === 'shadow') return undefined;
     if (!d) return {action: 'dropped', why: 'Memory watch could not check it.'};
 
-    return {action: d.action, why: d.why};
+    // The agent's writes are never held as evidence; to the agent, not saved is not saved.
+    return {action: d.action === 'noted' ? 'dropped' : d.action, why: d.why};
   }
 
   /** The Observer's durable facts, found while it condensed a thread. */
@@ -147,7 +216,7 @@ export class MemoryWatch {
     candidates: readonly DurableCandidate[],
   ): void {
     void this.submit(
-      candidates.filter(admissibleDurable).map(c => ({
+      candidates.map(c => ({
         ...fromDurable(c, 'Noticed while condensing the thread.'),
         source: 'observer',
         projectId,
@@ -314,7 +383,7 @@ export class MemoryWatch {
       this.ledger.used(result.usage);
 
       await this.submit(
-        result.candidates.filter(admissibleDurable).map(c => {
+        result.candidates.map(c => {
           const base = fromDurable(
             c,
             source === 'redirection'
@@ -370,6 +439,7 @@ export class MemoryWatch {
   private async context(
     c: WatchCandidate,
     label?: MemoryLabel,
+    threads?: number,
   ): Promise<GuardContext> {
     // The system it's about too, so a fact already in its shared memory isn't saved again.
     const name = label?.about === 'system' ? label.system : c.system;
@@ -394,7 +464,54 @@ export class MemoryWatch {
       ledger: this.ledger,
       secrets: this.deps.secrets(),
       ...(label && {label}),
+      ...(threads !== undefined && {threads}),
     };
+  }
+
+  /** Background candidates leave evidence; the agent's own writes are deliberate, and shadow mode writes nothing. */
+  private learns(c: WatchCandidate): boolean {
+    return c.source !== 'agent' && this.deps.mode() === 'on';
+  }
+
+  /**
+   * A guard stopped a candidate. Mostly that's the end of it, but two guards don't say it's worthless: a copy of an
+   * entry counts as that entry seen again, and what the budget or a full inbox holds back is kept as a signal, to be
+   * promoted when it shows up again with room to spare.
+   */
+  private refuse(
+    ctx: GuardContext,
+    failed: {guard: Guard; why: string},
+    signalId?: string,
+  ): WatchDecision {
+    const c = ctx.candidate;
+    const name = failed.guard.name;
+
+    if (this.learns(c) && (name === 'budget' || name === 'inbox')) {
+      if (!signalId) this.evidence.sight(c, ctx.text);
+
+      return this.decide(
+        ctx,
+        'noted',
+        failed.guard,
+        `${failed.why} Kept as evidence.`,
+      );
+    }
+
+    if (this.learns(c) && name === 'exact') {
+      const key = normalize(ctx.text);
+      const entry = ctx.entries.find(
+        e => e.status === 'active' && normalize(e.text) === key,
+      );
+
+      if (entry) this.evidence.reinforce(entry.id, c.threadId);
+    }
+
+    // A label-based verdict holds for the same words next time, so it's remembered rather than asked for again.
+    if (signalId && failed.guard.phase === 'post')
+      this.evidence.dismiss(signalId, failed.why);
+    else if (signalId) this.evidence.settle(signalId);
+
+    return this.decide(ctx, 'dropped', failed.guard, failed.why);
   }
 
   private async gate(
@@ -404,28 +521,73 @@ export class MemoryWatch {
       length: candidates.length,
     });
 
-    // 1. Deterministic guards, so nothing they'd drop costs a model call.
-    const survivors: number[] = [];
+    // The best known first (the user's words, corrections, what other conversations already showed), so what a
+    // budget lets through is the strongest of the batch rather than whatever came first.
+    const known = candidates.map(c =>
+      weight(c, this.learns(c) ? this.evidence.peek(c, collapse(c.text)) : 0),
+    );
 
-    for (const [i, c] of candidates.entries()) {
+    const order = candidates
+      .map((_, i) => i)
+      .sort((a, b) => known[b]! - known[a]! || a - b);
+
+    // 1. Deterministic guards, so nothing they'd drop costs a model call. What passes is counted as a sighting.
+    const survivors: number[] = [];
+    const signals = new Map<number, string>();
+
+    for (const i of order) {
+      const c = candidates[i]!;
+
       try {
         const ctx = await this.context(c);
         const failed = runGuards(PRE_GUARDS, ctx);
-        if (failed)
-          out[i] = this.decide(ctx, 'dropped', failed.guard, failed.why);
-        else survivors.push(i);
+
+        if (failed) {
+          out[i] = this.refuse(ctx, failed);
+          continue;
+        }
+
+        if (this.learns(c)) {
+          const s = this.evidence.sight(c, ctx.text);
+          const seen = Object.keys(s.threads).length;
+          const evidence = {name: 'evidence', stage: 'quality'} as const;
+
+          // Judged before in these words: the same answer, without paying the classifier again. The user's own
+          // words always get a fresh look.
+          if (c.from !== 'user' && s.dead) {
+            out[i] = this.decide(ctx, 'dropped', evidence, s.dead);
+            continue;
+          }
+
+          if (
+            c.from !== 'user' &&
+            s.kind &&
+            !ready(c, s.kind as MemoryKind, seen)
+          ) {
+            out[i] = this.decide(ctx, 'noted', evidence, waitingFor(seen));
+            continue;
+          }
+
+          signals.set(i, s.id);
+        }
+
+        survivors.push(i);
       } catch (error) {
         console.warn('[memory-watch] could not check a candidate:', error);
       }
     }
 
     // 2. Labels for what's left: one call per thread.
-    const labels = await this.label(survivors.map(i => candidates[i]!));
+    const labels = await this.label(
+      survivors.map(i => candidates[i]!),
+      new Set(signals.values()),
+    );
 
-    // 3. Everything again on a fresh view, since earlier candidates in the batch may have changed it, then policy.
+    // 3. Everything again on a fresh view, since earlier candidates in the batch may have changed it, then evidence
+    // and policy.
     for (const [k, i] of survivors.entries()) {
       try {
-        out[i] = await this.commit(candidates[i]!, labels[k]);
+        out[i] = await this.commit(candidates[i]!, labels[k], signals.get(i));
       } catch (error) {
         // Memory is a side effect: never let it break a thread.
         console.warn('[memory-watch] could not decide:', error);
@@ -435,9 +597,13 @@ export class MemoryWatch {
     return out.filter((d): d is WatchDecision => d !== undefined);
   }
 
-  /** Labels per candidate, undefined where no model could label it. Never throws. */
+  /**
+   * Labels per candidate, undefined where no model could label it. Never throws. The classifier sees signals next to
+   * memory (all but the batch's own, in `own`), so a rewording of something seen before is known for what it restates.
+   */
   private async label(
     cs: readonly WatchCandidate[],
+    own: ReadonlySet<string>,
   ): Promise<(MemoryLabel | undefined)[]> {
     const labels = Array.from<MemoryLabel | undefined>({length: cs.length});
     const groups = new Map<string, number[]>();
@@ -461,7 +627,12 @@ export class MemoryWatch {
             scope: cs[i]!.scope,
             ...(cs[i]!.from && {from: cs[i]!.from}),
           })),
-          memory: memory.map(e => ({id: e.id, text: e.text})),
+          memory: [
+            ...memory.map(e => ({id: e.id, text: e.text})),
+            ...(this.deps.mode() === 'on'
+              ? this.evidence.known(cs[idx[0]!]!, own)
+              : []),
+          ],
           topics: memory.map(e => e.topic),
           project: this.projectName(projectId),
         });
@@ -478,11 +649,58 @@ export class MemoryWatch {
 
   private async commit(
     c: WatchCandidate,
-    label: MemoryLabel | undefined,
+    labelled: MemoryLabel | undefined,
+    signal: string | undefined,
   ): Promise<WatchDecision> {
-    const ctx = await this.context(c, label);
+    // The classifier knows it as something seen before, worded differently: one signal, with both sightings.
+    let signalId = signal;
+    let label = labelled;
+
+    if (label && isSignalId(label.sameAs)) {
+      const {sameAs, ...rest} = label;
+      if (signalId) signalId = this.evidence.merge(signalId, sameAs);
+      label = rest;
+    }
+
+    const threads = signalId ? this.evidence.threads(signalId) : undefined;
+    const ctx = await this.context(c, label, threads);
     const failed = runGuards([...PRE_GUARDS, ...POST_GUARDS], ctx);
-    if (failed) return this.decide(ctx, 'dropped', failed.guard, failed.why);
+    if (failed) return this.refuse(ctx, failed, signalId);
+    const evidence = {name: 'evidence'} as const;
+
+    if (signalId) {
+      const near = restates(ctx);
+
+      // Memory has it already, by the classifier's reading: it counts for that entry instead of rewording it. The
+      // user's own wording, and details the entry lacks, still update it.
+      if (
+        near &&
+        label?.sameAs === near.id &&
+        c.from !== 'user' &&
+        !addsDetails(near, c)
+      ) {
+        this.evidence.settle(signalId, near.id);
+        this.evidence.reinforce(near.id, c.threadId);
+
+        return this.decide(
+          ctx,
+          'noted',
+          {...evidence, stage: 'dedup'},
+          'Memory has this already; counted as seen again.',
+        );
+      }
+
+      if (label && !ready(c, label.kind, threads ?? 0)) {
+        this.evidence.judged(signalId, label.kind);
+
+        return this.decide(
+          ctx,
+          'noted',
+          {...evidence, stage: 'quality'},
+          waitingFor(threads ?? 0),
+        );
+      }
+    }
 
     const p = plan({
       ctx,
@@ -491,13 +709,17 @@ export class MemoryWatch {
       agentSavesFreely: this.deps.agentSavesFreely?.() ?? false,
     });
 
-    if (p.kind === 'drop')
+    if (p.kind === 'drop') {
+      // Mostly an entry it may not change (pinned, or with a change waiting): still a sighting of that entry.
+      if (signalId) this.evidence.settle(signalId, restates(ctx)?.id);
+
       return this.decide(
         ctx,
         'dropped',
         {name: 'policy', stage: 'policy'},
         p.why,
       );
+    }
 
     const action = p.autoSave ? 'saved' : 'inbox';
     const policy = {name: 'policy', stage: 'policy'} as const;
@@ -519,13 +741,16 @@ export class MemoryWatch {
         return undefined;
       });
 
-    if (!proposal)
+    if (!proposal) {
+      if (signalId) this.evidence.settle(signalId);
+
       return this.decide(
         ctx,
         'dropped',
         {name: 'store', stage: 'safety'},
         'The store refused it.',
       );
+    }
 
     this.ledger.admitted(
       c.threadId,
@@ -534,7 +759,12 @@ export class MemoryWatch {
       ctx.text,
     );
 
-    if (p.autoSave) await this.deps.memory.approve(proposal.id, source);
+    if (p.autoSave) {
+      const entry = await this.deps.memory.approve(proposal.id, source);
+      // What was seen of it so far counts for the entry it became.
+      if (signalId) this.evidence.settle(signalId, entry?.id);
+      if (entry) this.evidence.reinforce(entry.id, c.threadId);
+    } else if (signalId) this.evidence.waiting(signalId, proposal.id);
 
     return this.decide(ctx, action, policy, p.why, proposal.id);
   }
@@ -563,7 +793,9 @@ export class MemoryWatch {
 
     const entries = (
       await this.deps.memory.find({scopes, limit: WATCH_LIMITS.memoryForModel})
-    ).filter(e => !e.pinned && !busy.has(e.id));
+    )
+      // The profile is dreaming's own summary, longer than a fact by design.
+      .filter(e => !e.pinned && !busy.has(e.id) && e.topic !== PROFILE_TOPIC);
 
     report.checked = entries.length;
     if (!entries.length) return report;
@@ -778,6 +1010,22 @@ export function fromDurable(
         ? `Read from ${c.from!.slice(0, 150)}.`
         : guess,
   };
+}
+
+const waitingFor = (threads: number) =>
+  `Seen in ${threads} conversation${threads === 1 ? '' : 's'}; kept as evidence until ${WATCH_LIMITS.repeatThreads} show it.`;
+
+/** Whether a candidate brings exact values (or a saved file) the entry it restates doesn't have yet. */
+function addsDetails(
+  entry: MemoryEntry,
+  c: Pick<WatchCandidate, 'details' | 'artifact'>,
+): boolean {
+  const had = new Map((entry.details ?? []).map(d => [d.key, d.value]));
+
+  return (
+    Boolean(c.artifact) ||
+    (c.details ?? []).some(d => had.get(d.key) !== d.value)
+  );
 }
 
 /** The first guard that fails, with its reason, or undefined when all pass. */

@@ -19,8 +19,9 @@ import type {GuardContext} from './types';
  * What a candidate that passed every guard becomes. The invariants, which no rule or source can lift:
  *   - it only ever adds an entry or updates one; it never removes anything;
  *   - it never touches a pinned entry, or one that already has a change waiting;
- *   - it never saves to the user's own memory without the user, except when the agent writes it in a thread the user
- *     watches and the user chose to let the agent save without asking;
+ *   - it never saves to the user's own memory without the user, except when the user chose to let memory save without
+ *     asking and either the agent writes it in a thread the user watches, the user said it, or several conversations
+ *     showed it (kept marked as inferred, and undone like any other change);
  *   - it never saves without the user unless the classifier labelled it. A project's memory saves directly (every
  *     change can be undone from its history) unless the user asked to see changes first and no rule allows it.
  */
@@ -150,8 +151,13 @@ export function plan({
   const goal = label?.kind === 'task-detail';
   // The source's topic wins; else the classifier's, for new entries only, so an update never moves an entry.
   const topic = candidate.topic ?? (near ? undefined : label?.topic);
+  // When it applies, for recall: the classifier's words, kept unless the entry already has its own.
+  const cues = near?.cues?.length ? undefined : label?.cues;
+  // Seen in enough conversations to be more than one thread's guess.
+  const repeated = (ctx.threads ?? 0) >= WATCH_LIMITS.repeatThreads;
   const extra = {
     ...(topic && {topic}),
+    ...(cues?.length && {cues}),
     ...(candidate.artifact && {artifact: candidate.artifact}),
     ...(goal && {
       kind: 'goal' as const,
@@ -187,7 +193,10 @@ export function plan({
           kind: candidate.from?.startsWith('file:')
             ? 'file-read'
             : EVIDENCE[candidate.source],
-          note: candidate.reason.slice(0, 200),
+          note: `${candidate.reason}${repeated ? ` Seen in ${ctx.threads} conversations.` : ''}`.slice(
+            0,
+            200,
+          ),
           ...(candidate.from && {from: candidate.from.slice(0, 300)}),
           ...(candidate.turn && {turn: candidate.turn}),
         },
@@ -223,7 +232,19 @@ export function plan({
   const guessedPreference =
     label?.kind === 'preference' &&
     candidate.confidence === 'inferred' &&
-    !near;
+    !near &&
+    !repeated;
+
+  // What the user keeps showing across conversations is theirs, even unsaid: saved like their own words when they
+  // let memory save freely. Never text from outside, and never when the classifier filed it somewhere the source
+  // didn't.
+  const shownAgain =
+    repeated &&
+    candidate.source !== 'agent' &&
+    scope.kind === 'user' &&
+    agentSavesFreely === true &&
+    !outside &&
+    !moved;
 
   // The user's own words carry the most weight: when they let the agent save freely, what they said saves straight
   // away, to their own memory too. Text from tools never counts as the user's.
@@ -238,18 +259,21 @@ export function plan({
     !agentOverBudget &&
     (projectSaves ||
       userSaid ||
+      shownAgain ||
       (byAgent && !moved && !(outside && scope.kind === 'user')));
 
   const why = autoSave
     ? userSaid
       ? 'The user said it.'
-      : projectSaves
-        ? ruleAllows
-          ? 'A saved rule allows it.'
-          : scope.kind === 'system'
-            ? `Saved to ${scope.name}'s shared memory; it can be undone.`
-            : "Saved to the project's memory; it can be undone."
-        : 'The user lets the agent save memory without asking.'
+      : shownAgain
+        ? `Shown in ${ctx.threads} conversations; it can be undone.`
+        : projectSaves
+          ? ruleAllows
+            ? 'A saved rule allows it.'
+            : scope.kind === 'system'
+              ? `Saved to ${scope.name}'s shared memory; it can be undone.`
+              : "Saved to the project's memory; it can be undone."
+          : 'The user lets the agent save memory without asking.'
     : agentOverBudget
       ? `Past today's ${WATCH_LIMITS.agentPerDay} agent saves; needs the user.`
       : !label

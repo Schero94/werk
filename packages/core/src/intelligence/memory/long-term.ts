@@ -149,20 +149,17 @@ export interface DurableCandidate {
   /** `user` for the user's own preferences and habits, anywhere; `project` for facts about this codebase. */
   scope: 'user' | 'project';
   text: string;
-  /** The user said it in their own messages, rather than it being inferred from the agent's work. */
+  /**
+   * The user said it in their own messages. A fact about the user without it is a hint (how they corrected the agent,
+   * what they chose): the memory watch keeps it as evidence, and it only becomes memory when other conversations
+   * show it too.
+   */
   userSaid?: boolean;
   /** Where the agent read it, so it can be checked again: `file:<path>`, `command:<cmd>`, `mcp:…` or `web:…`. */
   from?: string;
   /** The exact values behind the summary (paths, commands, ids, versions). */
   details?: MemoryDetail[];
 }
-
-/**
- * Whether a suggested fact may go on to the memory watch at all. Every source holds to the same bar: a fact about the
- * user only counts when the user said it, never when it was inferred from the agent's work.
- */
-export const admissibleDurable = (c: DurableCandidate): boolean =>
-  c.scope === 'project' || c.userSaid === true;
 
 /** A place a source may say it read a fact from; `user` is said with `[said]` instead. */
 export function durableFrom(raw: string | undefined): string | undefined {

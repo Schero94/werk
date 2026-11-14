@@ -11,6 +11,7 @@ export const MAX_MEMORY_TOPIC = 60;
 /** What the summary should stay under; older entries may be longer, up to `MAX_MEMORY_TEXT`. */
 export const MEMORY_SUMMARY_CHARS = 140;
 export const MAX_MEMORY_DETAILS = 12;
+export const MAX_MEMORY_CUES = 8;
 
 /** One exact detail behind an entry's summary: an id, a version, a date, a name. */
 export const MemoryDetail = z.object({
@@ -85,6 +86,12 @@ export function systemName(raw: string | undefined): string | undefined {
 export function topicName(raw: string | undefined): string | undefined {
   return systemName(raw);
 }
+
+/**
+ * The topic of the one entry in the user's own memory that sums up how they work, written by dreaming from their
+ * other entries and shown first in every session.
+ */
+export const PROFILE_TOPIC = 'profile';
 
 /** Who said it: the user, the agent concluding it, or text from a tool result (which could be anyone's). */
 export const MemoryOrigin = z.enum(['user', 'agent', 'tool']);
@@ -189,6 +196,14 @@ export const MemoryFields = z.object({
   checkedAt: z.number().int().positive().optional(),
   /** Promoted to the top of the memory every session starts with; dreaming keeps that set small. */
   core: z.boolean().optional(),
+  /**
+   * When it applies: a few words a request or command would contain when this entry matters ("commit", "ui",
+   * "plan"), so it can be brought up in the turns that need it even when its own wording doesn't match.
+   */
+  cues: z
+    .array(z.string().trim().toLowerCase().min(2).max(40))
+    .max(MAX_MEMORY_CUES)
+    .optional(),
 });
 export type MemoryFields = z.infer<typeof MemoryFields>;
 
