@@ -928,7 +928,7 @@ export function App() {
   const showingMemory = showSettings && railPage === 'memory';
   const memoryLabel =
     memoryView === 'pending'
-      ? 'Inbox'
+      ? 'Overview'
       : memoryView === 'thread'
         ? 'This thread'
         : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
