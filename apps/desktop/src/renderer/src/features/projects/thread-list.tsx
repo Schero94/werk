@@ -209,7 +209,8 @@ function ThreadItem({
             <TrashIcon size={13} />
           </Button>
         </span>
-        <span className="self-center text-right type-caption text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within:opacity-0 group-hover:opacity-0">
+        {/* Stacked over the buttons and only faded out on hover, so it mustn't take their clicks. */}
+        <span className="pointer-events-none self-center text-right type-caption text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within:opacity-0 group-hover:opacity-0">
           {thread.archivedAt
             ? `Archived ${relativeTime(thread.archivedAt)}`
             : relativeTime(thread.updatedAt)}
