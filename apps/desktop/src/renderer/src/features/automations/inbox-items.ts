@@ -12,6 +12,8 @@ interface InboxBase {
   id: string;
   thread: ThreadSummary | undefined;
   state: RunState;
+  /** Cut off when the app closed, rather than failed on its own: shown apart from a real failure. */
+  interrupted: boolean;
   unread: boolean;
   /** What the list sorts and groups it by. */
   at: number;
@@ -62,6 +64,7 @@ export function inboxItems(
         automation,
         thread,
         state,
+        interrupted: state === 'failed' && run.outcome === 'interrupted',
         unread: state === 'waiting' || Boolean(thread?.unread),
         at: run.startedAt,
         title: automation.name,
@@ -83,6 +86,7 @@ export function inboxItems(
         id: `thread:${thread.id}`,
         thread,
         state: waiting ? 'waiting' : 'failed',
+        interrupted: !waiting,
         unread: true,
         at: thread.updatedAt,
         title: thread.title || 'New thread',

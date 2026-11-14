@@ -9,6 +9,9 @@ import {
 import {ApprovalPolicy, NetworkAccess} from '../settings.ts';
 import {AttachmentInput, Id} from './inputs.ts';
 
+/** Why Run now refused: the last run hasn't finished. The app matches it to offer running anyway. */
+export const STILL_GOING = 'Its last run is still going.';
+
 /** "09:00": hours and minutes on the user's clock. */
 const Time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 

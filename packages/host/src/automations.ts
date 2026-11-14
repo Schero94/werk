@@ -13,6 +13,7 @@ import {
   type AutomationsView,
   nextRunAt,
   runDigest,
+  STILL_GOING,
 } from '@n8n-loop/protocol/host-api/automations';
 
 import {writeFileAtomic} from './stores/durable-file';
@@ -256,11 +257,14 @@ export class AutomationScheduler {
     this.deps.changed();
   }
 
-  /** Runs it now, whatever its schedule. Resolves to the run's thread, or null when it couldn't start. */
-  runNow(id: string): string | null {
+  /**
+   * Runs it now, whatever its schedule. Resolves to the run's thread, or null when it couldn't start. While its last run
+   * is still going it throws, unless `anyway`: then another run starts alongside it.
+   */
+  runNow(id: string, anyway = false): string | null {
     const automation = this.store.read().automations.find(a => a.id === id);
     if (!automation) throw new Error('Automation not found.');
-    if (this.stillGoing(id)) throw new Error('Its last run is still going.');
+    if (this.stillGoing(id) && !anyway) throw new Error(STILL_GOING);
 
     return this.launch(automation, {manual: true, caughtUp: false});
   }

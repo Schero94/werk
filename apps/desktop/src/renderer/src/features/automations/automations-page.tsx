@@ -72,9 +72,8 @@ export function AutomationsPage({
           title="Automations"
           description="An agent that runs on a schedule. Each run is a regular thread in its project, with your models and MCP servers."
         >
-          <Button onClick={() => onNew()}>
-            <PlusIcon size={14} />
-            New automation
+          <Button size="sm" variant="outline" onClick={() => onNew()}>
+            <PlusIcon size={13} /> New
           </Button>
         </SettingsHeader>
 
@@ -173,7 +172,7 @@ export function AutomationsPage({
             {shown.length === 0 && (
               <EmptyState
                 title={view ? 'No automations here' : 'Loading…'}
-                detail="Make one with New automation."
+                detail="Make one with New."
               />
             )}
           </SettingsCard>

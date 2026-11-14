@@ -137,7 +137,7 @@ function SettingsHeader({
           ))}
         </nav>
       )}
-      <div className="flex items-end gap-3">
+      <div className="flex items-center gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h1 className="type-body-strong text-ink">{title}</h1>
           {description && (

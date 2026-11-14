@@ -9,8 +9,12 @@ import {
   CalendarClockIcon,
   CheckIcon,
   CircleAlertIcon,
+  CircleCheckIcon,
+  CircleStopIcon,
   ClockIcon,
+  MessageCircleQuestionIcon,
   MessageSquareIcon,
+  type LucideIcon,
   SparklesIcon,
 } from 'lucide-react';
 import {useEffect, useState} from 'react';
@@ -216,18 +220,7 @@ export function InboxPage({
                           <SidebarMeta>{shortWhen(item.at)}</SidebarMeta>
                         </span>
                         <span className="flex min-w-0 items-center gap-1.5 type-caption">
-                          {/* The sidebar's marks: the attention dot for approvals, the danger alert for failures. */}
-                          {state === 'waiting' && (
-                            <ThreadStatusMark
-                              thread={{status: 'waiting'} as ThreadSummary}
-                            />
-                          )}
-                          {state === 'failed' && (
-                            <CircleAlertIcon
-                              size={12}
-                              className="shrink-0 text-danger"
-                            />
-                          )}
+                          <StateMark item={item} />
                           <span
                             className={cn(
                               'min-w-0 truncate',
@@ -276,6 +269,49 @@ export function InboxPage({
     </div>
   );
 }
+
+/** How an entry ended, as a small coloured icon before its line: done, needs you, stopped, cut off or failed. */
+function StateMark({item}: {item: InboxItem}) {
+  const key =
+    item.state === 'failed' && item.interrupted ? 'cutOff' : item.state;
+
+  const {Icon, tone, label} = STATE_MARKS[key] ?? FAILED;
+
+  return (
+    <span
+      className={cn('flex shrink-0', tone)}
+      title={label}
+      aria-label={label}
+    >
+      <Icon size={12} />
+    </span>
+  );
+}
+
+interface Mark {
+  Icon: LucideIcon;
+  tone: string;
+  label: string;
+}
+
+const FAILED: Mark = {
+  Icon: CircleAlertIcon,
+  tone: 'text-danger',
+  label: 'Failed',
+};
+
+/** Running and skipped runs never reach the Inbox, so they have no mark. */
+const STATE_MARKS: Partial<Record<InboxItem['state'] | 'cutOff', Mark>> = {
+  done: {Icon: CircleCheckIcon, tone: 'text-emerald-400', label: 'Done'},
+  waiting: {
+    Icon: MessageCircleQuestionIcon,
+    tone: 'text-amber-400',
+    label: 'Needs you',
+  },
+  stopped: {Icon: CircleStopIcon, tone: 'text-muted-ink', label: 'Stopped'},
+  cutOff: {Icon: CircleAlertIcon, tone: 'text-amber-400', label: 'Cut off'},
+  failed: FAILED,
+};
 
 /** A run's thread, read from its events: its latest answer and anything it's waiting on. */
 function useRunThread(thread: ThreadSummary | undefined) {

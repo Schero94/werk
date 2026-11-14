@@ -7,6 +7,8 @@ const FADE = 40;
  * Fades a scroll container's content out at the bottom edge, but only with more content below, so a page at rest
  * keeps its last line sharp. Content then dissolves into the composer instead of being cut at a hard line. The top
  * edge stays sharp: it meets the window's top bar, whose border already marks it, and sticky toolbars live there.
+ * A page with a bar stuck to the bottom (`data-sticky-footer`, e.g. Save and Cancel) gets no fade: it would dim the bar,
+ * which fades the content above it itself.
  */
 export function useScrollFade<T extends HTMLElement>() {
   // A callback ref, not useRef: the element can mount after the first render, and the effect must see it when it does.
@@ -18,7 +20,10 @@ export function useScrollFade<T extends HTMLElement>() {
 
     const update = () => {
       // A pixel of slack: zoomed layouts can leave the bottom a fraction short.
-      setBottomEdge(el.scrollTop + el.clientHeight < el.scrollHeight - 1);
+      setBottomEdge(
+        el.scrollTop + el.clientHeight < el.scrollHeight - 1 &&
+          !el.querySelector('[data-sticky-footer]'),
+      );
     };
 
     // The content changes height without scrolling (a turn streaming in, a page switch), so watch it as well.

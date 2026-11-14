@@ -757,6 +757,12 @@ export function App() {
 
   const hubPage = showingHub ? hub : null;
 
+  // While a page covers the thread (Inbox, Automations, Usage), the sidebar shows no thread or project as open.
+  const sidebarWorkspace =
+    hubPage || showingUsage
+      ? {...workspace, activeProjectId: null, activeThreadId: null}
+      : workspace;
+
   // The conflicts page belongs to one checkout, and shows (over the other pages) while that checkout is in view.
   const showingConflicts =
     conflictsFor !== null &&
@@ -1395,7 +1401,7 @@ export function App() {
               onResizing={sidebarWidth.setResizing}
             />
             <Sidebar
-              workspace={workspace}
+              workspace={sidebarWorkspace}
               creatingProject={editingProject === null}
               onNewProject={() => openProject(null)}
               onEditProject={openProject}

@@ -152,6 +152,18 @@ test('a run due while the last one is still going is skipped', () => {
   assert.throws(() => s.runNow(s.view().automations[0]!.id), /still going/);
 });
 
+test('run now anyway starts another run beside one still going', () => {
+  const {state, make} = setup();
+  const s = make();
+  const a = s.save(null, input);
+
+  s.runNow(a.id);
+  assert.throws(() => s.runNow(a.id), /still going/);
+  s.runNow(a.id, true);
+
+  assert.equal(state.started.length, 2);
+});
+
 test('a turn ending closes the run with its answer and notifies', () => {
   const {state, make} = setup();
   const s = make();

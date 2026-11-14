@@ -227,8 +227,9 @@ export function EditPage({
   };
 
   return (
-    <Page wide>
-      <PageBody>
+    // The page fills the scroll area and the actions stick to its bottom, so Save is in reach however long the form is.
+    <Page wide className="flex min-h-full flex-col pb-0">
+      <PageBody className="flex-1">
         <SettingsHeader
           title={isNew ? 'New automation' : `Edit ${existing.name}`}
           description="Write it like a message to an agent. It runs on its own, on the schedule you pick."
@@ -399,7 +400,11 @@ export function EditPage({
           </SettingsCard>
         </SettingsGroup>
 
-        <PageActions>
+        {/* The form scrolls under it, fading out just above it rather than at a hard edge. */}
+        <PageActions
+          data-sticky-footer
+          className="sticky bottom-0 z-10 -mx-6 mt-auto bg-surface px-6 py-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-t before:from-surface"
+        >
           <Button variant="ghost" onClick={onCancel}>
             Cancel
           </Button>

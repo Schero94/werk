@@ -223,8 +223,13 @@ export const invokes = {
   ),
   /** Deletes an automation; its past runs stay as threads. */
   deleteAutomation: returns()(z.tuple([Id])),
-  /** Runs an automation now, whatever its schedule. Resolves to the run's thread, or null when it couldn't start. */
-  runAutomation: returns<string | null>()(z.tuple([Id])),
+  /**
+   * Runs an automation now, whatever its schedule. Resolves to the run's thread, or null when it couldn't start. Throws
+   * while its last run is still going, unless `anyway`, which starts another alongside it.
+   */
+  runAutomation: returns<string | null>()(
+    z.tuple([Id, z.boolean().optional()]),
+  ),
   /** A small data URL of an attached image in a thread, or null when it can't be shown. */
   attachmentPreview: returns<string | null>()(
     z.tuple([Id, Attachment.shape.id]),

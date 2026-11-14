@@ -11,6 +11,6 @@ export function automationHandlers(ctx: AppContext): AutomationHandlers {
     listAutomations: () => ctx.automations.view(),
     saveAutomation: (id, input) => ctx.automations.save(id, input),
     deleteAutomation: id => ctx.automations.delete(id),
-    runAutomation: id => ctx.automations.runNow(id),
+    runAutomation: (id, anyway) => ctx.automations.runNow(id, anyway),
   };
 }
