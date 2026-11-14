@@ -19,6 +19,7 @@ import {
   ItemText,
 } from '@/components/item-row';
 import {Page, PageBody} from '@/components/page';
+import {Pager, usePage} from '@/components/pager';
 import {
   SettingsCard,
   SettingsGroup,
@@ -41,7 +42,9 @@ import {
   upcoming,
 } from './parts';
 
-/** Every automation, with its schedule, project, servers and last run. */
+const PAGE_SIZE = 10;
+
+/** Every automation, with its schedule, project, servers and last run, a page at a time. */
 export function AutomationsPage({
   view,
   workspace,
@@ -62,6 +65,8 @@ export function AutomationsPage({
   const shown = automations.filter(
     a => filter === 'all' || a.projectId === filter,
   );
+
+  const {visible, pager, reset} = usePage(shown, PAGE_SIZE);
 
   const projectOf = (id: string) => projects.find(p => p.id === id);
 
@@ -91,7 +96,10 @@ export function AutomationsPage({
                   : (projectOf(filter)?.name ?? 'All projects')
               }
               value={filter}
-              onValueChange={setFilter}
+              onValueChange={v => {
+                setFilter(v);
+                reset();
+              }}
               options={[
                 {value: 'all', label: 'All projects'},
                 ...projects.map(p => ({
@@ -104,7 +112,7 @@ export function AutomationsPage({
           </SettingsGroupHead>
           {/* The same rows as MCP servers and skills: ItemRow in a SettingsCard. */}
           <SettingsCard>
-            {shown.map(a => {
+            {visible.map(a => {
               const last = view?.runs.find(r => r.automationId === a.id);
               const thread = last?.threadId
                 ? workspace.threads.find(t => t.id === last.threadId)
@@ -176,6 +184,7 @@ export function AutomationsPage({
               />
             )}
           </SettingsCard>
+          <Pager {...pager} />
         </SettingsGroup>
       </PageBody>
     </Page>
