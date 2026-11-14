@@ -1,15 +1,16 @@
 import {SHOW_CANVAS} from './canvas.ts';
+import {SHOW_CODE_GUIDE} from './code-guide.ts';
 import {SHOW_PREVIEW} from './preview.ts';
 
 /**
- * Artifacts are the pages the agent shows the user: a page it built (show_preview) or one it drew on the design kit
- * (show_canvas). Both are saved and served the same way (see preview.ts) and grouped into versions by their `group`;
- * they differ only in how they were made, which `ArtifactKind` records for labels and icons.
- * Users see the kind's own name (Canvas, Preview); "artifacts" is the word for both.
+ * Artifacts are views beside the conversation: built previews, drawn canvases, saved code guides, files and browsers.
+ * Presentation tools group their saved output into versions by `group`. Preview and canvas pages use preview.ts;
+ * code guides keep source snapshots and line-linked guidance. Each kind has its own label and icon.
  */
 export type ArtifactKind =
   | 'preview'
   | 'canvas'
+  | 'code-guide'
   | 'file'
   | 'browser'
   | 'explorer'
@@ -23,6 +24,7 @@ export type ArtifactKind =
 export const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = {
   preview: 'Preview',
   canvas: 'Canvas',
+  'code-guide': 'Code guide',
   file: 'File',
   browser: 'Browser',
   explorer: 'Files',
@@ -54,7 +56,7 @@ export interface CodeMatch {
   text: string;
 }
 
-/** A preview or canvas another thread of the project showed: its newest version, for listing and opening it there. */
+/** An artifact another thread showed: its newest version, for listing and opening it there. */
 export interface ThreadArtifact {
   threadId: string;
   threadTitle: string;
@@ -69,6 +71,7 @@ export interface ThreadArtifact {
 const KINDS: ReadonlyMap<string, ArtifactKind> = new Map([
   [SHOW_PREVIEW, 'preview'],
   [SHOW_CANVAS, 'canvas'],
+  [SHOW_CODE_GUIDE, 'code-guide'],
 ]);
 
 /** Tools whose successful calls are artifacts. */

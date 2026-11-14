@@ -10,6 +10,7 @@ import {
 import {cn} from 'cn';
 import {
   AppWindowIcon,
+  FileCode2Icon,
   FileTextIcon,
   FolderTreeIcon,
   GlobeIcon,
@@ -33,17 +34,19 @@ export function ArtifactIcon({
   className?: string;
 }) {
   const Icon =
-    kind === 'canvas'
-      ? PresentationIcon
-      : kind === 'file'
-        ? FileTextIcon
-        : kind === 'browser'
-          ? GlobeIcon
-          : kind === 'explorer'
-            ? FolderTreeIcon
-            : kind === 'command'
-              ? SquareTerminalIcon
-              : AppWindowIcon;
+    kind === 'code-guide'
+      ? FileCode2Icon
+      : kind === 'canvas'
+        ? PresentationIcon
+        : kind === 'file'
+          ? FileTextIcon
+          : kind === 'browser'
+            ? GlobeIcon
+            : kind === 'explorer'
+              ? FolderTreeIcon
+              : kind === 'command'
+                ? SquareTerminalIcon
+                : AppWindowIcon;
 
   return (
     <Icon
