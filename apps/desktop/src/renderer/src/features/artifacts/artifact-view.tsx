@@ -600,6 +600,24 @@ function PageArtifactView({
     if (active) root.current?.focus();
   }, [active]);
 
+  // Once the page has focus its keys stay in its frame; it passes Escape on, which goes back to the chat too.
+  const back = useRef(onBack);
+  back.current = onBack;
+  useEffect(() => {
+    if (!active) return;
+
+    const onMessage = (e: MessageEvent) => {
+      const msg = e.data as PreviewMessage;
+      if (msg?.source !== 'rokura-preview' || msg.type !== 'escape') return;
+      const frames = root.current?.querySelectorAll('iframe') ?? [];
+      if ([...frames].some(f => f.contentWindow === e.source)) back.current();
+    };
+
+    window.addEventListener('message', onMessage);
+
+    return () => window.removeEventListener('message', onMessage);
+  }, [active]);
+
   if (!threadId) return null;
 
   const frame = (p: PreviewPage) => ({

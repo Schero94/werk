@@ -120,4 +120,6 @@ export function previewPages(input: unknown): {
 /** What a preview's page posts to the window that shows it. */
 export type PreviewMessage =
   | {source: 'rokura-preview'; type: 'height'; height: number}
-  | {source: 'rokura-preview'; type: 'error'; message: string};
+  | {source: 'rokura-preview'; type: 'error'; message: string}
+  /** Escape pressed in the page, which didn't handle it. */
+  | {source: 'rokura-preview'; type: 'escape'};

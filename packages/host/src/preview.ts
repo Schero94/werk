@@ -230,12 +230,17 @@ export function previewTools({
 const HOST =
   /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([0-9a-f]{16})$/;
 
-// Pages post their height and errors to the app; the frame has no other way out.
+// Pages post their height, errors and unhandled Escape presses to the app; the frame has no other way out.
 const REPORTER = `(() => {
   const post = (msg) => parent.postMessage({ source: "rokura-preview", ...msg }, "*");
   window.__rokuraReport = (e) => post({ type: "error", message: String(e?.message ?? e) });
   addEventListener("error", (e) => window.__rokuraReport(e.error ?? e.message));
   addEventListener("unhandledrejection", (e) => window.__rokuraReport(e.reason));
+  // Keys go to the frame once it has focus; pass Escape on unless the page used it (closing its own menu, say).
+  // Caught first, so a page that stops the event still passes it on; whether it handled it is known once it's dispatched.
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape") setTimeout(() => e.defaultPrevented || post({ type: "escape" }));
+  }, true);
   addEventListener("DOMContentLoaded", () => {
     new ResizeObserver(() => post({ type: "height", height: document.documentElement.scrollHeight })).observe(document.documentElement);
   });
