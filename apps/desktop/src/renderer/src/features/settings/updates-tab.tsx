@@ -84,7 +84,10 @@ function ReleaseRow({
   release: ReleaseInfo;
   state: UpdateState;
 }) {
-  const [open, setOpen] = useState(false);
+  // The update waiting to install opens on its notes: they're what the user came to read.
+  const [open, setOpen] = useState(
+    () => state.status === 'ready' && release.version === state.next,
+  );
 
   return (
     <div className="flex flex-col [&+&]:border-t [&+&]:border-hairline-soft">

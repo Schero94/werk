@@ -1,3 +1,4 @@
+import type {UpdateState} from '@n8n-loop/protocol/host-api/ipc';
 import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {
   CircleAlertIcon,
@@ -140,6 +141,7 @@ import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsageCard, UsagePage, useUsage} from '@/features/usage';
 import {totalCost} from '@/lib/cost';
 import {host, local as localApi} from '@/lib/host';
+import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {AppLoading} from './app-loading';
@@ -189,6 +191,9 @@ const RESOLVE_MESSAGE =
 
 const placeKey = (projectId: string, worktreeId: string | null) =>
   `${projectId}:${worktreeId ?? ''}`;
+
+/** The version whose update notice was shown, so it shows once. */
+let updateOffered: string | undefined;
 
 export function App() {
   // Terminals and tabs need a host on this machine; without one their buttons are hidden.
@@ -725,6 +730,46 @@ export function App() {
   }, [pendingTab, placeInView]);
 
   const cloudProgress = useCloudProgress(session?.threadId ?? null);
+
+  // A downloaded update offers a restart in a notice that stays until dismissed, once per version, so the 30-minute
+  // checks don't bring a dismissed one back. Ignored, it installs on the next quit.
+  useEffect(() => {
+    if (!local) return;
+
+    const offer = (s: UpdateState) => {
+      if (s.status !== 'ready' || s.next === updateOffered) return;
+      updateOffered = s.next;
+      showNotice({
+        id: 'update-ready',
+        sticky: true,
+        tone: 'info',
+        title: `n8n Loop ${s.next} is ready`,
+        lines: ['Restart to update, or it installs next time you quit.'],
+        actions: [
+          {
+            label: 'Restart',
+            primary: true,
+            onClick: () => void local.updateInstall(),
+          },
+          {
+            // The notice stays, so Restart is still there after reading them.
+            label: 'Release notes',
+            onClick: () => {
+              setSettingsTab('updates');
+              setShowUsage(false);
+              setRailPage('settings');
+              setShowSettings(true);
+            },
+          },
+        ],
+      });
+    };
+
+    // One that finished downloading before the app drew is offered too.
+    void local.updateState().then(offer);
+
+    return local.onUpdateChanged(offer);
+  }, [local, setSettingsTab, setShowUsage, setRailPage, setShowSettings]);
 
   if (!settings || !workspace || !session) return <AppLoading />;
   if (onboarding)
