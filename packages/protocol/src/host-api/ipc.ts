@@ -665,6 +665,14 @@ export interface UpdateState {
   /** Download progress, 0 to 100. */
   percent?: number;
   error?: string;
+  /** The latest published releases, newest first (at most 5); refreshed on every check. Absent until fetched. */
+  releases?: ReleaseInfo[];
+}
+
+/** A published release of the app and its notes (Markdown). */
+export interface ReleaseInfo {
+  version: string;
+  notes: string;
 }
 
 /** A built-in browser tab: it belongs to one thread, like an artifact. */

@@ -1,14 +1,19 @@
-import type {UpdateState} from '@n8n-loop/protocol/host-api/ipc';
+import type {ReleaseInfo, UpdateState} from '@n8n-loop/protocol/host-api/ipc';
+import {ChevronRightIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
+import {Markdown} from '@/components/markdown';
 import {
   SettingsCard,
   SettingsGroup,
+  SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
 } from '@/components/settings-group';
+import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {local as localApi} from '@/lib/host';
+import {cn} from '@/lib/utils';
 
 /** The app's update state, kept current by main's pushes; null where the host can't update (the web client). */
 export function useUpdateState(): UpdateState | null {
@@ -44,6 +49,75 @@ function describe(s: UpdateState): string {
     default:
       return 'Updates download automatically and install when you restart.';
   }
+}
+
+/** Compares `1.2.3`-style versions: negative when a is older than b. */
+function compareVersions(a: string, b: string): number {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d;
+  }
+
+  return 0;
+}
+
+/** The badge beside a release: the one installed, or a newer one and where its download stands. */
+function releaseBadge(r: ReleaseInfo, s: UpdateState) {
+  if (r.version === s.version)
+    return <Badge variant="secondary">Current</Badge>;
+  if (compareVersions(r.version, s.version) <= 0) return null;
+  if (r.version === s.next && s.status === 'ready')
+    return <Badge variant="success">Ready to install</Badge>;
+  if (r.version === s.next && s.status === 'downloading')
+    return <Badge variant="success">Downloading</Badge>;
+
+  return <Badge variant="success">New</Badge>;
+}
+
+function ReleaseRow({
+  release,
+  state,
+}: {
+  release: ReleaseInfo;
+  state: UpdateState;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="flex flex-col [&+&]:border-t [&+&]:border-hairline-soft">
+      <button
+        type="button"
+        className="flex w-full min-w-0 items-center gap-2.5 py-3.5 text-left"
+        aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+      >
+        <ChevronRightIcon
+          size={12}
+          className={cn(
+            'shrink-0 text-muted-ink transition-transform duration-(--duration-fast)',
+            open && 'rotate-90',
+          )}
+        />
+        <span className="type-small font-medium text-ink">
+          Version {release.version}
+        </span>
+        {releaseBadge(release, state)}
+      </button>
+
+      {open && (
+        <div className="pb-4 pl-[22px] type-small text-body-strong">
+          {release.notes ? (
+            <Markdown text={release.notes} />
+          ) : (
+            <p className="text-muted-ink">No release notes.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function UpdatesTab({blurb}: {blurb: string}) {
@@ -85,6 +159,17 @@ export function UpdatesTab({blurb}: {blurb: string}) {
           </SettingsRow>
         </SettingsCard>
       </SettingsGroup>
+
+      {state?.releases && state.releases.length > 0 && (
+        <SettingsGroup>
+          <SettingsGroupTitle>Recent releases</SettingsGroupTitle>
+          <SettingsCard>
+            {state.releases.map(r => (
+              <ReleaseRow key={r.version} release={r} state={state} />
+            ))}
+          </SettingsCard>
+        </SettingsGroup>
+      )}
     </>
   );
 }

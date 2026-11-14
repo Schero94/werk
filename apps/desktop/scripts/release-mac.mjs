@@ -4,7 +4,8 @@
 //
 // Run with `pnpm release:mac` (patch bump), `pnpm release:mac minor`, `pnpm release:mac major` or `pnpm release:mac 1.2.3`.
 // One-time setup: xcrun notarytool store-credentials rokura-notary --apple-id <id> --team-id GRHFXT3RL9, and `gh auth login`.
-// Override the notary profile with APPLE_KEYCHAIN_PROFILE.
+// Override the notary profile with APPLE_KEYCHAIN_PROFILE. Release notes list the commits since the last release (shown in
+// Settings › Updates); pass LOOP_RELEASE_NOTES=<file> to write them yourself.
 import {execFileSync} from 'node:child_process';
 import {copyFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
@@ -71,7 +72,41 @@ if (works('gh', ['release', 'view', `v${version}`, '--repo', releasesRepo])) {
   process.exit(1);
 }
 
-console.log(`Releasing ${pkg.version} -> ${version}`);
+/**
+ * The commits since the previous release, one per line. The previous release starts at the commit that bumped
+ * package.json to its version; there are no tags to go by.
+ */
+const releaseNotes = previous => {
+  const file = process.env.LOOP_RELEASE_NOTES;
+  if (file) return readFileSync(file, 'utf8').trim();
+  const git = args =>
+    execFileSync('git', args, {cwd: root, encoding: 'utf8'}).trim();
+
+  try {
+    const since = git([
+      'log',
+      `-S"version": "${previous}"`,
+      '--format=%H',
+      '--',
+      'package.json',
+    ])
+      .split('\n')
+      .at(-1);
+
+    const changes = since
+      ? git(['log', `${since}..HEAD`, '--no-merges', '--format=- %s'])
+      : '';
+
+    if (changes) return `### What’s new\n\n${changes}`;
+  } catch {
+    // Not a git checkout: fall back to the plain line below.
+  }
+
+  return `Loop ${version} for Apple Silicon Macs.`;
+};
+
+const notes = releaseNotes(pkg.version);
+console.log(`Releasing ${pkg.version} -> ${version}\n\n${notes}`);
 pkg.version = version;
 writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
 
@@ -96,6 +131,7 @@ run('xcrun', [
   profile,
   '--wait',
 ]);
+
 run('xcrun', ['stapler', 'staple', dmg]);
 
 run('spctl', ['-a', '-vv', '-t', 'exec', app]);
@@ -130,7 +166,7 @@ run('gh', [
   '--title',
   `Loop ${version}`,
   '--notes',
-  `Loop ${version} for Apple Silicon Macs.`,
+  notes,
   '--latest',
 ]);
 

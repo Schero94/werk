@@ -1,5 +1,5 @@
 import type {Handlers} from '@n8n-loop/host';
-import type {UpdateState} from '@n8n-loop/protocol/host-api/ipc';
+import type {ReleaseInfo, UpdateState} from '@n8n-loop/protocol/host-api/ipc';
 import {app, BrowserWindow} from 'electron';
 import {autoUpdater} from 'electron-updater';
 
@@ -14,6 +14,36 @@ const CHECK_EVERY_MS = 30 * 60 * 1000;
 const FIRST_CHECK_MS = 15_000;
 /** Longest the clean shutdown may hold up an install; past it the update installs anyway. */
 const INSTALL_SHUTDOWN_MS = 8000;
+/** Where the release list and notes come from: the public repo updates are published to (electron-builder.yml). */
+const RELEASES_URL =
+  'https://api.github.com/repos/riqwan/loop-releases/releases?per_page=10';
+
+/** How many releases Settings › Updates lists. */
+const RELEASES_SHOWN = 5;
+
+/** The newest published releases, drafts and pre-releases left out. */
+async function fetchReleases(): Promise<ReleaseInfo[]> {
+  const res = await fetch(RELEASES_URL, {
+    headers: {Accept: 'application/vnd.github+json'},
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+  const list = (await res.json()) as {
+    tag_name: string;
+    body?: string | null;
+    draft?: boolean;
+    prerelease?: boolean;
+  }[];
+
+  return list
+    .filter(r => !r.draft && !r.prerelease)
+    .slice(0, RELEASES_SHOWN)
+    .map(r => ({
+      version: r.tag_name.replace(/^v/, ''),
+      notes: (r.body ?? '').trim(),
+    }));
+}
 
 /**
  * Keeps the app on the latest release published to GitHub (see `publish` in electron-builder.yml): checks on launch
@@ -34,9 +64,11 @@ export class Updater {
   }
 
   start(): void {
-    if (!app.isPackaged) return;
     // End-to-end tests (scripts/e2e-update.mjs) serve releases from a local folder instead of GitHub.
     const feed = process.env.LOOP_UPDATE_FEED;
+    // The dev build doesn't update, but still lists the releases.
+    if (!feed) void this.refreshReleases();
+    if (!app.isPackaged) return;
     if (feed) autoUpdater.setFeedURL({provider: 'generic', url: feed});
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
@@ -76,6 +108,10 @@ export class Updater {
   }
 
   private async check(): Promise<UpdateState> {
+    // A release published since the last look shows up in the list even while an update downloads or waits.
+    if (this.state.status !== 'disabled' && !process.env.LOOP_UPDATE_FEED)
+      void this.refreshReleases();
+
     // Busy or already downloaded: nothing to look for.
     if (
       ['disabled', 'checking', 'downloading', 'ready', 'installing'].includes(
@@ -91,6 +127,15 @@ export class Updater {
     }
 
     return this.state;
+  }
+
+  /** Fetches the release list; a failure keeps the last one, since it's only informational. */
+  private async refreshReleases(): Promise<void> {
+    try {
+      this.set({releases: await fetchReleases()});
+    } catch {
+      // Offline or rate-limited: the next check tries again.
+    }
   }
 
   handlers(): UpdateHandlers {
