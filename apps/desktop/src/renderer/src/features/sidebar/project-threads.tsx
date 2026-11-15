@@ -2023,17 +2023,20 @@ function ThreadList({
           </button>
         </li>
       )}
-      {threads.length === 0 && !drafting && depth === 1 && emptyHint && (
-        <li
-          className={cn(
-            'flex h-6 items-center pr-2 type-caption text-muted-soft select-none',
-            indent,
-            pad,
-          )}
-        >
-          No threads yet
-        </li>
-      )}
+      {/* While the new thread view is open, "Start a thread" would point at the page already shown: say it's empty instead. */}
+      {threads.length === 0 &&
+        ((!drafting && depth === 1 && emptyHint) ||
+          (drafting && depth === 0)) && (
+          <li
+            className={cn(
+              'flex h-6 items-center pr-2 type-caption text-muted-soft select-none',
+              indent,
+              pad,
+            )}
+          >
+            No threads yet
+          </li>
+        )}
     </>
   );
 }

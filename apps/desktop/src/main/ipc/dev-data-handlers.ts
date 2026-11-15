@@ -34,7 +34,13 @@ export function devDataHandlers(
       else dev.select(id);
       await restart();
     },
-    devDataDelete(id) {
+    async devDataDelete(id) {
+      // The database in use is open: move back to the shared one, and delete it once the stores let go.
+      if (id === dev.active) {
+        dev.select(null);
+        await restart();
+      }
+
       dev.remove(id);
 
       return dev.state();

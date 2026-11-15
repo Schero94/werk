@@ -17,8 +17,22 @@ export function installHost(api: N8nLoopApi): void {
  * Both read `window.n8nLoop` when called, never while modules load: previews and tests install their mock after.
  */
 export const host: PortableApi = new Proxy({} as PortableApi, {
-  get: (_, key) => Reflect.get(window.n8nLoop, key),
+  get: (_, key) => {
+    const value = Reflect.get(window.n8nLoop, key);
+
+    if (key !== 'newThread' || typeof value !== 'function') return value;
+
+    // Starting a thread on the draft already open pushes no new session, so tell the app to leave its pages itself.
+    return (...args: unknown[]) => {
+      window.dispatchEvent(new Event(NEW_THREAD_EVENT));
+
+      return Reflect.apply(value, window.n8nLoop, args);
+    };
+  },
 });
+
+/** Fired on every `host.newThread` call, before it reaches the host. */
+export const NEW_THREAD_EVENT = 'n8n-loop:new-thread';
 
 export const local = (): LocalApi | undefined =>
   window.n8nLoop.capabilities?.local ? window.n8nLoop : undefined;

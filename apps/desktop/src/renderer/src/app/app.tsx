@@ -140,7 +140,7 @@ import {
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsageCard, UsagePage, useUsage} from '@/features/usage';
 import {totalCost} from '@/lib/cost';
-import {host, local as localApi} from '@/lib/host';
+import {host, local as localApi, NEW_THREAD_EVENT} from '@/lib/host';
 import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
@@ -770,6 +770,20 @@ export function App() {
 
     return local.onUpdateChanged(offer);
   }, [local, setSettingsTab, setShowUsage, setRailPage, setShowSettings]);
+
+  // Starting a thread from anywhere leaves the page covering the thread view (Inbox, Automations, Usage, Settings).
+  useEffect(() => {
+    const leave = () => {
+      setShowSettings(false);
+      setShowUsage(false);
+      setHub(null);
+      setEditor(undefined);
+    };
+
+    window.addEventListener(NEW_THREAD_EVENT, leave);
+
+    return () => window.removeEventListener(NEW_THREAD_EVENT, leave);
+  }, [setHub, setShowSettings, setShowUsage, setEditor]);
 
   if (!settings || !workspace || !session) return <AppLoading />;
   if (onboarding)

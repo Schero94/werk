@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 
 import {local as localApi} from '@/lib/host';
+import {getThemePreference, setThemePreference} from '@/lib/theme';
 
 type Appearance = 'light' | 'dark' | 'system';
 const APPEARANCES: {id: Appearance; label: string}[] = [
@@ -15,9 +16,6 @@ const APPEARANCES: {id: Appearance; label: string}[] = [
   {id: 'dark', label: 'Dark'},
   {id: 'system', label: 'Follow system'},
 ];
-
-// Main starts every window in light, so that's where the menu starts; the choice lasts until the app restarts.
-let appearance: Appearance = 'light';
 
 import {useState} from 'react';
 
@@ -43,10 +41,11 @@ export function DevDataMenu() {
   const local = localApi();
   const [state, setState] = useState<DevDataState | null>(null);
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<Appearance>(appearance);
+  const [mode, setMode] = useState<Appearance>(getThemePreference);
 
   const pickAppearance = (next: Appearance) => {
-    appearance = next;
+    // The app's own theme preference wins over the system hint, so set both.
+    setThemePreference(next);
     setMode(next);
     void local?.devAppearance(next);
   };
@@ -119,7 +118,7 @@ export function DevDataMenu() {
                   <span className="text-muted-soft group-hover:hidden">
                     {threads(p.threads)}
                   </span>
-                  {p.id !== state.active && (
+                  {
                     <button
                       type="button"
                       title="Delete this database"
@@ -129,16 +128,29 @@ export function DevDataMenu() {
 
                         if (
                           confirm(
-                            `Delete "${p.name}" (${threads(p.threads)})? This can't be undone.`,
+                            p.id === state.active
+                              ? `Delete "${p.name}" (${threads(p.threads)})? It's in use, so the app switches to the shared data first. This can't be undone.`
+                              : `Delete "${p.name}" (${threads(p.threads)})? This can't be undone.`,
                           )
                         ) {
-                          void local.devDataDelete(p.id).then(setState);
+                          if (p.id === state.active) setBusy(true);
+                          void local
+                            .devDataDelete(p.id)
+                            .then(setState)
+                            .catch((err: unknown) => {
+                              setBusy(false);
+                              alert(
+                                err instanceof Error
+                                  ? err.message
+                                  : String(err),
+                              );
+                            });
                         }
                       }}
                     >
                       <Trash2Icon size={13} />
                     </button>
-                  )}
+                  }
                 </DropdownMenuItem>
               ))}
             </DropdownMenuGroup>

@@ -13,6 +13,7 @@ import {type ReactNode, useCallback, useEffect, useState} from 'react';
 import {siLinear, siNotion} from 'simple-icons';
 
 import {Logo} from '@/components/logo';
+import {PixelDither} from '@/features/home/home';
 import {cn} from '@/lib/utils';
 
 import {Mark, ServiceRolodex} from './service-rolodex';
@@ -23,14 +24,6 @@ interface Slide {
   body: string;
   art: ReactNode;
 }
-
-/** The slide panel's texture: a fine grey dot grid that fades in from the bottom, leaving the top plain. */
-const DOTS_STYLE = {
-  background:
-    'radial-gradient(circle, rgb(0 0 0 / 0.16) 0.8px, transparent 1.1px) 0 0 / 7px 7px',
-  maskImage:
-    'linear-gradient(to top, #000 0%, rgb(0 0 0 / 0.6) 25%, transparent 60%)',
-};
 
 /** A small app window: a title strip, then the content. A second sheet peeks out behind it for depth. */
 function Window({
@@ -470,12 +463,8 @@ export function FeatureSlides() {
   const slide = SLIDES[i]!;
 
   return (
-    <aside className="group/slides relative m-2 ml-0 hidden w-[48%] max-w-[680px] shrink-0 flex-col isolate overflow-hidden rounded-(--radius-xl) bg-surface-soft lg:flex">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 -z-10"
-        style={DOTS_STYLE}
-      />
+    <aside className="group/slides relative m-2 ml-0 hidden w-[48%] max-w-[680px] shrink-0 flex-col isolate overflow-hidden rounded-(--radius-xl) bg-surface lg:flex">
+      <PixelDither />
       <div className="h-10 shrink-0 [-webkit-app-region:drag]" />
       <div
         key={i}

@@ -12,13 +12,21 @@ import {
   SparklesIcon,
 } from 'lucide-react';
 import {useState} from 'react';
+import {
+  type SimpleIcon,
+  siClaudecode,
+  siCursor,
+  siOpencode,
+} from 'simple-icons';
 
 import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
+import {McpIconsContext, McpLogo, useMcpIcons} from '@/features/mcp/mcp-icons';
 import {local} from '@/lib/host';
 import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
+import {OUTLINE_ACTION, PRIMARY_ACTION, TEXT_ACTION} from './actions';
 import {BackLink} from './back-link';
 import {
   allChosen,
@@ -39,6 +47,48 @@ const ICONS: Record<ImportKind, LucideIcon> = {
   projects: FolderIcon,
   skills: SparklesIcon,
 };
+
+// Codex has no simple-icons mark, so it borrows OpenAI's from the bundled provider logos.
+const OPENAI_LOGO = import.meta.glob<string>(
+  '../../assets/provider-logos/openai.svg',
+  {eager: true, query: '?url', import: 'default'},
+)['../../assets/provider-logos/openai.svg'];
+
+const APP_ICONS: Partial<Record<ImportAppId, SimpleIcon>> = {
+  'claude-code': siClaudecode,
+  cursor: siCursor,
+  opencode: siOpencode,
+};
+
+/** An app's logo in one colour, the chip's text colour. */
+function AppLogo({app}: {app: ImportAppId}) {
+  const icon = APP_ICONS[app];
+  if (icon)
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        aria-hidden
+        className="size-3.5 shrink-0"
+        fill="currentColor"
+      >
+        <path d={icon.path} />
+      </svg>
+    );
+
+  if (app === 'codex' && OPENAI_LOGO) {
+    const mask = `url("${OPENAI_LOGO}") center / contain no-repeat`;
+
+    return (
+      <span
+        aria-hidden
+        className="size-3.5 shrink-0 bg-current"
+        style={{mask, WebkitMask: mask}}
+      />
+    );
+  }
+
+  return null;
+}
 
 const errorText = (err: unknown) =>
   (err instanceof Error ? err.message : String(err)).replace(
@@ -66,6 +116,7 @@ export function ImportStep({
   /** The kind whose list is open, and the ids switched off there until saved. */
   const [editing, setEditing] = useState<ImportKind | null>(null);
   const [draft, setDraft] = useState<ReadonlySet<string>>(new Set());
+  const mcpIcons = useMcpIcons();
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,6 +196,7 @@ export function ImportStep({
         key={editing}
         className="flex min-h-0 flex-1 animate-in flex-col duration-200 fade-in"
       >
+        <BackLink onClick={() => setEditing(null)} />
         <h1 className="type-h2 text-ink capitalize">{kind.many}</h1>
         <div className="mt-2 flex items-center justify-between">
           <p className="type-body text-muted-ink">
@@ -171,61 +223,81 @@ export function ImportStep({
             {all ? 'Disable all' : 'Enable all'}
           </Button>
         </div>
-        <div className="mt-4 flex max-h-[46vh] min-h-0 flex-col divide-y divide-hairline overflow-y-auto rounded-(--radius-card) border border-hairline">
-          {items.map(item => (
-            <label
-              key={item.id}
-              className={cn(
-                'flex items-center gap-3 px-3.5 py-2.5',
-                !item.existing && 'cursor-pointer hover:bg-surface-soft',
-              )}
-            >
-              <span className="flex min-w-0 flex-1 items-baseline gap-2">
-                <span
-                  className={cn(
-                    'shrink-0 type-small font-medium',
-                    item.existing ? 'text-muted-ink' : 'text-ink',
-                  )}
-                >
-                  {item.name}
+        <McpIconsContext.Provider value={mcpIcons}>
+          <div className="mt-4 flex max-h-[46vh] min-h-0 flex-col divide-y divide-hairline overflow-y-auto rounded-(--radius-card) border border-hairline">
+            {items.map(item => (
+              <label
+                key={item.id}
+                className={cn(
+                  'flex items-center gap-3 px-3.5 py-2.5',
+                  !item.existing && 'cursor-pointer hover:bg-surface-soft',
+                )}
+              >
+                {editing === 'connections' && (
+                  // A fixed box, so the smaller plug fallback lines up with real logos.
+                  <span className="flex size-4 shrink-0 items-center justify-center">
+                    <McpLogo
+                      server={item.name}
+                      size={16}
+                      className={cn(item.existing && 'opacity-60')}
+                    />
+                  </span>
+                )}
+                {editing === 'projects' && (
+                  <FolderIcon
+                    className={cn(
+                      'size-4 shrink-0 text-muted-ink',
+                      item.existing && 'opacity-60',
+                    )}
+                  />
+                )}
+                <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                  <span
+                    className={cn(
+                      'shrink-0 type-small font-medium',
+                      item.existing ? 'text-muted-ink' : 'text-ink',
+                    )}
+                  >
+                    {item.name}
+                  </span>
+                  <span
+                    className={cn(
+                      'truncate type-caption',
+                      item.path ? 'text-muted-soft/60' : 'text-muted-ink',
+                    )}
+                    title={item.path}
+                  >
+                    {item.path ??
+                      scan.apps
+                        .filter(a => item.from.includes(a.id))
+                        .map(a => a.name)
+                        .join(', ')}
+                  </span>
                 </span>
-                <span
-                  className="truncate type-caption text-muted-ink"
-                  title={item.path}
-                >
-                  {item.path ??
-                    scan.apps
-                      .filter(a => item.from.includes(a.id))
-                      .map(a => a.name)
-                      .join(', ')}
-                </span>
-              </span>
-              {item.existing ? (
-                <span className="flex shrink-0 items-center gap-1 type-caption text-muted-ink">
-                  <CheckIcon className="size-3.5" /> Already added
-                </span>
-              ) : (
-                <Switch
-                  checked={!draft.has(item.id)}
-                  onCheckedChange={checked =>
-                    setDraft(d => {
-                      const next = new Set(d);
-                      if (checked) next.delete(item.id);
-                      else next.add(item.id);
+                {item.existing ? (
+                  <span className="flex shrink-0 items-center gap-1 type-caption text-muted-ink">
+                    <CheckIcon className="size-3.5" /> Already added
+                  </span>
+                ) : (
+                  <Switch
+                    checked={!draft.has(item.id)}
+                    onCheckedChange={checked =>
+                      setDraft(d => {
+                        const next = new Set(d);
+                        if (checked) next.delete(item.id);
+                        else next.add(item.id);
 
-                      return next;
-                    })
-                  }
-                />
-              )}
-            </label>
-          ))}
-        </div>
-        <div className="mt-auto flex items-center justify-between pt-10">
-          <Button variant="ghost" size="lg" onClick={() => setEditing(null)}>
-            Cancel
-          </Button>
-          <Button size="lg" onClick={save}>
+                        return next;
+                      })
+                    }
+                  />
+                )}
+              </label>
+            ))}
+          </div>
+        </McpIconsContext.Provider>
+        <div className="mt-auto flex items-center justify-end pt-10">
+          <Button size="lg" className={PRIMARY_ACTION} onClick={save}>
             Save
           </Button>
         </div>
@@ -246,31 +318,31 @@ export function ImportStep({
         aria-label="Apps to import from"
         className="mt-5 flex flex-wrap gap-2"
       >
-        {scan.apps.map(app => {
-          const empty = !useful.has(app.id);
-          const on = choices.apps.has(app.id);
+        {/* Apps with nothing to bring aren't shown at all. */}
+        {scan.apps
+          .filter(app => useful.has(app.id))
+          .map(app => {
+            const on = choices.apps.has(app.id);
 
-          return (
-            <button
-              key={app.id}
-              type="button"
-              aria-pressed={on}
-              disabled={busy || empty}
-              onClick={() => toggleApp(app.id)}
-              className={cn(
-                'flex h-8 items-center gap-1.5 rounded-full border px-3 type-small transition-colors duration-(--duration-fast) focus-visible:outline-2 focus-visible:outline-ring',
-                on
-                  ? 'border-ink bg-surface-soft text-ink'
-                  : 'border-hairline text-muted-ink hover:border-hairline-strong',
-                empty && 'opacity-50 hover:border-hairline',
-              )}
-            >
-              {on && <CheckIcon className="size-3.5" />}
-              {app.name}
-              {empty && <span className="type-caption">· nothing found</span>}
-            </button>
-          );
-        })}
+            return (
+              <button
+                key={app.id}
+                type="button"
+                aria-pressed={on}
+                disabled={busy}
+                onClick={() => toggleApp(app.id)}
+                className={cn(
+                  'flex h-8 items-center gap-1.5 rounded-full border px-3 type-small transition-colors duration-(--duration-fast) focus-visible:outline-2 focus-visible:outline-ring',
+                  on
+                    ? 'border-ink bg-surface-soft text-ink'
+                    : 'border-hairline text-muted-ink hover:border-hairline-strong',
+                )}
+              >
+                <AppLogo app={app.id} />
+                {app.name}
+              </button>
+            );
+          })}
       </div>
       <div className="mt-4 flex flex-col gap-2">
         {kinds.length === 0 && (
@@ -307,8 +379,8 @@ export function ImportStep({
                 </span>
               </span>
               <Button
-                variant="ghost"
                 size="sm"
+                className={OUTLINE_ACTION}
                 disabled={busy}
                 onClick={() => {
                   setDraft(choices.skipped[k.id]);
@@ -332,25 +404,22 @@ export function ImportStep({
           );
         })}
       </div>
-      <p className="mt-3 min-h-5 type-caption">
-        {error ? (
-          <span className="text-error-ink">{error}</span>
-        ) : (
-          <span className="text-muted-ink">
-            Everything is copied; your other tools stay as they are.
-          </span>
-        )}
-      </p>
+      {error && <p className="mt-3 type-caption text-error-ink">{error}</p>}
       <div className="mt-auto flex items-center justify-between pt-10">
-        <button
-          type="button"
+        <Button
+          size="lg"
           disabled={busy}
-          className="type-caption text-muted-ink hover:text-ink disabled:opacity-50"
+          className={TEXT_ACTION}
           onClick={() => void run(onFinish)}
         >
-          Skip, start fresh
-        </button>
-        <Button size="lg" disabled={busy || nothing} onClick={runImport}>
+          Skip
+        </Button>
+        <Button
+          size="lg"
+          className={PRIMARY_ACTION}
+          disabled={busy || nothing}
+          onClick={runImport}
+        >
           {importing ? (
             <>
               <Loader2Icon className="animate-spin" /> Importing…

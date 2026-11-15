@@ -1,5 +1,5 @@
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {CircleAlertIcon, PlugIcon} from 'lucide-react';
+import {ArrowRightIcon, PlugIcon} from 'lucide-react';
 import {useEffect, useRef, type ReactNode} from 'react';
 
 import {
@@ -8,7 +8,6 @@ import {
   ComposeIcon,
   FolderIcon,
   PlusIcon,
-  SettingsIcon,
 } from '@/components/icons';
 import {
   ItemDetail,
@@ -35,7 +34,6 @@ import {
   SettingsGroupTitle,
 } from '@/components/settings-group';
 import {StatusDot} from '@/components/status-dot';
-import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -165,33 +163,34 @@ export function StartError({
   onEditProject: () => void;
 }) {
   return (
-    <div className="mx-auto flex min-h-full max-w-(--content-width) animate-[rise-in_400ms_var(--ease-out)] flex-col justify-center gap-12 px-6 pt-16 pb-8">
-      <div className="flex flex-col items-start gap-4">
-        <Mascot size={72} expression="worried" />
-        <span className="type-eyebrow uppercase text-muted-ink">
-          Almost there
-        </span>
-        <h1 className="max-w-[620px] type-display text-ink">
-          n8n Loop can't start yet.
+    // Laid out like the new thread greeting, so a setup gap reads as a step, not a crash.
+    <div className="relative isolate flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col items-center justify-center gap-5 px-6 py-10 text-center">
+      <PixelDither />
+      <Mascot size={88} expression="worried" />
+      <div className="flex max-w-[440px] flex-col gap-1.5">
+        <h1 className="text-[20px] leading-tight font-normal text-ink">
+          Almost ready to build
         </h1>
-        {card ?? (
-          <Alert variant="destructive" className="max-w-[560px]">
-            <CircleAlertIcon />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-        {source === 'project' ? (
-          <Button size="lg" onClick={onEditProject}>
-            <FolderIcon />
-            Edit project
-          </Button>
-        ) : (
-          <Button size="lg" onClick={onOpenSettings}>
-            <SettingsIcon />
-            Open settings
-          </Button>
-        )}
+        {!card && <p className="type-small text-muted-ink">{error}</p>}
       </div>
+      {card && <div className="w-full max-w-[560px] text-left">{card}</div>}
+      {source === 'project' ? (
+        <Button
+          onClick={onEditProject}
+          className="bg-ink font-medium text-surface hover:bg-ink/85 hover:text-surface"
+        >
+          Edit project
+          <ArrowRightIcon />
+        </Button>
+      ) : (
+        <Button
+          onClick={onOpenSettings}
+          className="bg-ink font-medium text-surface hover:bg-ink/85 hover:text-surface"
+        >
+          Open settings
+          <ArrowRightIcon />
+        </Button>
+      )}
     </div>
   );
 }
@@ -345,7 +344,7 @@ const DOT = 2;
  * A pixelated, dithered dot grid behind the empty thread: dense and bright in the bottom-right corner,
  * thinning out to a sparse grid across the page. Tinted with the theme's primary colour.
  */
-function PixelDither() {
+export function PixelDither() {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {

@@ -15,7 +15,7 @@ import {
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
 import {Logo} from '@/components/logo';
-import {Alert, AlertDescription, AlertTitle} from '@/components/ui/alert';
+import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -24,6 +24,7 @@ import {host, local} from '@/lib/host';
 import {type ColorMode, getColorMode, setThemePreference} from '@/lib/theme';
 import {cn} from '@/lib/utils';
 
+import {PRIMARY_ACTION, TEXT_ACTION} from './actions';
 import {BackLink} from './back-link';
 import {defaultModel, MAJOR_PROVIDERS} from './default-model';
 import {FeatureSlides} from './feature-slides';
@@ -406,7 +407,7 @@ export function Onboarding({
   };
 
   return (
-    <div className="flex h-full text-body [background:var(--color-surface)]">
+    <div className="flex h-full text-body [background:var(--canvas-image),var(--color-canvas)]">
       <main className="flex min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
         <div className="flex h-14 shrink-0 items-end justify-center [-webkit-app-region:drag]">
           <Progress steps={steps} index={index} />
@@ -428,15 +429,19 @@ export function Onboarding({
                 me and I'll get them done.
               </p>
               <Footer>
-                <button
-                  type="button"
+                <Button
+                  size="lg"
                   disabled={busy}
-                  className="type-caption text-muted-ink hover:text-ink disabled:opacity-50"
+                  className={TEXT_ACTION}
                   onClick={() => void skip()}
                 >
-                  Skip setup for now
-                </button>
-                <Button size="lg" onClick={() => setCurrent('appearance')}>
+                  Skip setup
+                </Button>
+                <Button
+                  size="lg"
+                  className={PRIMARY_ACTION}
+                  onClick={() => setCurrent('appearance')}
+                >
                   Get started <ArrowRightIcon />
                 </Button>
               </Footer>
@@ -488,7 +493,11 @@ export function Onboarding({
                 ))}
               </div>
               <Footer>
-                <Button size="lg" onClick={() => setCurrent('connect')}>
+                <Button
+                  size="lg"
+                  className={PRIMARY_ACTION}
+                  onClick={() => setCurrent('connect')}
+                >
                   Continue <ArrowRightIcon />
                 </Button>
               </Footer>
@@ -652,10 +661,7 @@ export function Onboarding({
                   {error && (
                     <Alert variant="destructive" className="mt-3">
                       <CircleAlertIcon />
-                      <AlertTitle>Couldn't connect to {info.name}</AlertTitle>
-                      <AlertDescription className="text-pretty">
-                        {error}
-                      </AlertDescription>
+                      <AlertDescription>{error}</AlertDescription>
                     </Alert>
                   )}
                   <p className="mt-2 min-h-5 type-caption">
@@ -674,6 +680,7 @@ export function Onboarding({
                     {connected ? (
                       <Button
                         size="lg"
+                        className={PRIMARY_ACTION}
                         disabled={busy}
                         onClick={() =>
                           needsModel
@@ -684,19 +691,20 @@ export function Onboarding({
                         Continue <ArrowRightIcon />
                       </Button>
                     ) : (
-                      <div className="flex items-center gap-2">
+                      <>
                         {/* After a failed connect, setup can go on without a provider; Settings adds one later. */}
                         {error && (
                           <Button
-                            variant="ghost"
                             size="lg"
+                            className={TEXT_ACTION}
                             onClick={() => void run(afterModel)}
                           >
-                            Skip for now
+                            Skip
                           </Button>
                         )}
                         <Button
                           size="lg"
+                          className={PRIMARY_ACTION}
                           disabled={
                             busy ||
                             (!key.trim() && provider !== 'local') ||
@@ -707,7 +715,7 @@ export function Onboarding({
                           {busy && <Loader2Icon className="animate-spin" />}{' '}
                           {error ? 'Try again' : 'Connect'}
                         </Button>
-                      </div>
+                      </>
                     )}
                   </Footer>
                 </>
@@ -833,6 +841,7 @@ function ModelStep(props: {
       <Footer>
         <Button
           size="lg"
+          className={PRIMARY_ACTION}
           disabled={props.busy || !props.modelId.trim()}
           onClick={props.onNext}
         >
