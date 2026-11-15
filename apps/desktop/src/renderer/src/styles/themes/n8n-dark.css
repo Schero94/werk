@@ -48,6 +48,7 @@
   --color-attention: var(--color-primary);
   --color-on-attention: var(--color-on-primary);
   --color-attention-ring: oklch(78.07% 0.136 5.02 / 0.45);
+  --color-attention-ink: var(--color-attention);
   --color-unread: oklch(79.14% 0.2091 151.66);
   --color-unread-ring: oklch(79.14% 0.2091 151.66 / 0.45);
   --color-success-ink: oklch(98.19% 0.0181 155.83);

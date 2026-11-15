@@ -65,6 +65,8 @@
   --color-attention: #cbb6ff;
   --color-on-attention: #212121;
   --color-attention-ring: rgba(203, 182, 255, 0.45);
+  /* The attention colour when it's text or an icon rather than a fill. */
+  --color-attention-ink: var(--color-attention);
   /* A finished thread the user hasn't opened yet: green with a halo like attention's, so done reads apart from waiting. */
   --color-unread: #8fd4ac;
   --color-unread-ring: rgba(143, 212, 172, 0.45);

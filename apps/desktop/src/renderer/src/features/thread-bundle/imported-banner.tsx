@@ -84,7 +84,7 @@ export function ImportedBanner({
             <Fragment key={d.name}>
               <span className="text-muted-ink">{d.name}</span>
               <span className="text-ink">{d.theirs}</span>
-              <span className={cn(d.same ? 'text-ink' : 'text-attention')}>
+              <span className={cn(d.same ? 'text-ink' : 'text-attention-ink')}>
                 {d.ours}
               </span>
             </Fragment>

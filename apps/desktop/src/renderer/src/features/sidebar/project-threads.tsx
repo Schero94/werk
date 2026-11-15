@@ -1263,7 +1263,7 @@ const hasConflicts = (s: BranchStatus) => s.conflicts > 0 || s.unfinished;
 function ProblemMark({text}: {text: string}) {
   return (
     <span
-      className="flex shrink-0 items-center text-attention"
+      className="flex shrink-0 items-center text-attention-ink"
       title={text}
       role="img"
       aria-label={text}
@@ -1296,7 +1296,7 @@ function ConflictBadge({
       aria-label={`Resolve conflicts in ${label}`}
       disabled={!onConflicts}
       onClick={onConflicts}
-      className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 type-caption text-attention tabular-nums hover:bg-hairline-soft"
+      className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 type-caption text-attention-ink tabular-nums hover:bg-hairline-soft"
     >
       <GitMergeIcon size={11} />
       {status.conflicts || '!'}
@@ -1943,7 +1943,7 @@ function Badges({
           title={`${status.dirty} ${status.dirty === 1 ? 'file has' : 'files have'} uncommitted changes`}
           className="flex items-center gap-0.5"
         >
-          <FileDiffIcon size={11} className="text-accent-1" />
+          <FileDiffIcon size={11} className="text-attention-ink" />
           {status.dirty}
         </SidebarMeta>
       )}

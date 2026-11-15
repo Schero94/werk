@@ -324,14 +324,22 @@ const FAILED: Mark = {
 
 /** Running and skipped runs never reach the Inbox, so they have no mark. */
 const STATE_MARKS: Partial<Record<InboxItem['state'] | 'cutOff', Mark>> = {
-  done: {Icon: CircleCheckIcon, tone: 'text-emerald-400', label: 'Done'},
+  done: {
+    Icon: CircleCheckIcon,
+    tone: 'text-emerald-700 dark:text-emerald-400',
+    label: 'Done',
+  },
   waiting: {
     Icon: MessageCircleQuestionIcon,
-    tone: 'text-amber-400',
+    tone: 'text-amber-700 dark:text-amber-400',
     label: 'Needs you',
   },
   stopped: {Icon: CircleStopIcon, tone: 'text-muted-ink', label: 'Stopped'},
-  cutOff: {Icon: CircleAlertIcon, tone: 'text-amber-400', label: 'Cut off'},
+  cutOff: {
+    Icon: CircleAlertIcon,
+    tone: 'text-amber-700 dark:text-amber-400',
+    label: 'Cut off',
+  },
   failed: FAILED,
 };
 

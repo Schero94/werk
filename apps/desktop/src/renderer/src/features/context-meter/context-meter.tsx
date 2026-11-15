@@ -33,12 +33,12 @@ const SLICES = [
 type SliceKey = (typeof SLICES)[number]['key'];
 
 const SLICE_COLOR: Record<SliceKey, string> = {
-  system: 'bg-[#8d8d8d]',
+  system: 'bg-[#6f6f6f] dark:bg-[#8d8d8d]',
   tools: 'bg-[#7a4ea3]',
   skills: 'bg-[#d98a3d]',
   mcp: 'bg-[#3d86d9]',
   rules: 'bg-[#3c8f55]',
-  conversation: 'bg-[#cbb6ff]',
+  conversation: 'bg-[#9b7ee6] dark:bg-[#cbb6ff]',
 };
 
 const LEVEL_COLOR = {
@@ -227,7 +227,7 @@ function Ring({
       width={size}
       height={size}
       viewBox={`0 0 ${size} ${size}`}
-      className={level === 'ok' ? 'text-accent-3' : LEVEL_COLOR[level]}
+      className={level === 'ok' ? 'text-attention-ink' : LEVEL_COLOR[level]}
       aria-hidden
     >
       <circle

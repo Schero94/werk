@@ -228,7 +228,7 @@ export function Sidebar({
               <div key={i}>
                 {t.observations && (
                   <div
-                    className="flex h-6 items-center gap-1.5 px-2 type-caption whitespace-nowrap text-[#3c8f55] tabular-nums"
+                    className="flex h-6 items-center gap-1.5 px-2 type-caption whitespace-nowrap text-[#2f7346] tabular-nums dark:text-[#3c8f55]"
                     title={
                       (t.observations.first
                         ? 'From here the model got observations in place of the earlier messages'
@@ -245,7 +245,7 @@ export function Sidebar({
                       {t.observations.first ? 'Memory' : 'Memory saved'}
                     </span>
                     {t.observations.tokens && (
-                      <span className="text-[#3c8f55]/70">
+                      <span className="dark:text-[#3c8f55]/70">
                         {t.observations.tokens}
                       </span>
                     )}

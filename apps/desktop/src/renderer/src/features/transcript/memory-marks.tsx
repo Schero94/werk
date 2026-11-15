@@ -20,7 +20,7 @@ import {cn} from '@/lib/utils';
  */
 
 const MARKS =
-  'flex cursor-pointer items-center gap-2 rounded-(--radius-sm) px-1 type-small tabular-nums text-muted-soft opacity-70 transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink hover:opacity-100 data-popup-open:text-ink data-popup-open:opacity-100';
+  'flex cursor-pointer items-center gap-2 rounded-(--radius-sm) px-1 type-small tabular-nums text-muted-soft dark:opacity-70 transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink hover:opacity-100 data-popup-open:text-ink data-popup-open:opacity-100';
 
 const count = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`;

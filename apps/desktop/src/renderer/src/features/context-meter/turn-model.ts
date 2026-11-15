@@ -12,10 +12,18 @@ import type {Turn} from './use-thread-context';
 
 /** What a prompt is made of. */
 export const SEGMENTS = [
-  {key: 'system', label: 'System prompt', color: 'bg-[#8d8d8d]'},
+  {
+    key: 'system',
+    label: 'System prompt',
+    color: 'bg-[#6f6f6f] dark:bg-[#8d8d8d]',
+  },
   {key: 'tools', label: 'Tools', color: 'bg-[#7a4ea3]'},
   {key: 'memory', label: 'Observations', color: 'bg-[#3c8f55]'},
-  {key: 'history', label: 'Earlier messages', color: 'bg-[#cbb6ff]'},
+  {
+    key: 'history',
+    label: 'Earlier messages',
+    color: 'bg-[#9b7ee6] dark:bg-[#cbb6ff]',
+  },
   {key: 'fresh', label: 'This message', color: 'bg-[#3d86d9]'},
 ] as const;
 
@@ -25,7 +33,11 @@ export type SegmentKey = (typeof SEGMENTS)[number]['key'];
 export const CACHE = [
   {key: 'read', label: 'Read from cache', color: 'bg-[#5aa872]'},
   {key: 'written', label: 'Written to cache', color: 'bg-[#d98a3d]'},
-  {key: 'uncached', label: 'Not cached', color: 'bg-[#c9c4bb]'},
+  {
+    key: 'uncached',
+    label: 'Not cached',
+    color: 'bg-[#a39d93] dark:bg-[#c9c4bb]',
+  },
 ] as const;
 
 type CacheKey = (typeof CACHE)[number]['key'];

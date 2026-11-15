@@ -149,7 +149,11 @@ export function TabPath({
               ? `${conflicts.count} ${conflicts.count === 1 ? 'file has' : 'files have'} conflicts. Resolve them`
               : 'A merge is waiting to be finished'
           }
-          className={cn(ITEM, LINK, 'text-attention hover:text-attention')}
+          className={cn(
+            ITEM,
+            LINK,
+            'text-attention-ink hover:text-attention-ink',
+          )}
           onClick={conflicts.open}
         >
           <GitMergeIcon size={14} />

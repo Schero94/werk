@@ -89,7 +89,7 @@ export function WorkspaceLine({
           >
             <GitBranchIcon size={11} />
             {branch}
-            <span className="opacity-70">
+            <span className="dark:opacity-70">
               ({worktree ? worktree.name : 'Local'})
             </span>
           </span>

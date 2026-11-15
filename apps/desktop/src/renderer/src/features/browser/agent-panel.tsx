@@ -90,7 +90,7 @@ export function AgentPanel({
       {ask.kind === 'done' ? (
         <CheckCircle2Icon size={14} className="shrink-0 text-success-ink" />
       ) : (
-        <MessageSquareIcon size={14} className="shrink-0 text-attention" />
+        <MessageSquareIcon size={14} className="shrink-0 text-attention-ink" />
       )}
       <span className="min-w-0 flex-1 truncate type-small text-ink">
         {ask.kind === 'done'

@@ -10,7 +10,7 @@
   --color-canvas: oklch(95.5% 0.002 90);
   --color-surface: oklch(97.6% 0.002 90);
   --color-surface-soft: oklch(94.8% 0.002 90);
-  --color-surface-card: oklch(93% 0.002 90);
+  --color-surface-card: oklch(91% 0.002 90);
   --color-surface-strong: oklch(89.6% 0.002 90);
   --color-floor: oklch(93% 0.002 90);
   --color-floor-hover: rgb(0 0 0 / 5%);
@@ -21,9 +21,10 @@
   --color-body-strong: oklch(20.46% 0 89.88);
   --color-body: oklch(20.46% 0 89.88);
   --color-muted: oklch(38.67% 0 89.88);
-  --color-muted-soft: oklch(55.55% 0 89.88);
+  /* Darker than n8n's neutral-600 so 12px meta text clears 4.5:1 on the sidebar and hovered rows. */
+  --color-muted-soft: oklch(50% 0 89.88);
   --color-hairline: rgb(0 0 0 / 10%);
-  --color-hairline-soft: rgb(0 0 0 / 5%);
+  --color-hairline-soft: rgb(0 0 0 / 8%);
   --color-hairline-strong: rgb(0 0 0 / 20%);
   --color-input-border: rgb(0 0 0 / 20%);
   --color-primary: oklch(78.07% 0.136 5.02);
@@ -50,6 +51,8 @@
   --color-attention: var(--color-primary);
   --color-on-attention: var(--color-on-primary);
   --color-attention-ring: oklch(78.07% 0.136 5.02 / 0.45);
+  /* The brand pink is too pale to read as text or an icon on a light page (2:1); this one clears 4.5:1. */
+  --color-attention-ink: oklch(52% 0.18 5);
   --color-unread: oklch(79.14% 0.2091 151.66);
   --color-unread-ring: oklch(79.14% 0.2091 151.66 / 0.45);
   --color-success-ink: oklch(44.68% 0.1187 151.4);

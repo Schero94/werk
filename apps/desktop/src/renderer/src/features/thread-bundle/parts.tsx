@@ -45,7 +45,7 @@ export function Row({
         <span
           className={cn(
             'mt-0.5 flex shrink-0 text-muted-soft [&_svg]:size-3.25',
-            tone === 'warn' && 'text-attention',
+            tone === 'warn' && 'text-attention-ink',
           )}
         >
           {icon}

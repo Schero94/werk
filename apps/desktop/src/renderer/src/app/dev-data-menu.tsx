@@ -77,7 +77,7 @@ export function DevDataMenu() {
               'Development build (pnpm desktop): click to switch databases'
             }
             // The same accent as the logo tile in the sidebar, so the two always match.
-            className="mr-1.5 shrink-0 cursor-pointer rounded-full bg-accent-3 px-2 py-px text-[10px] leading-4 font-semibold tracking-wide text-white uppercase [-webkit-app-region:no-drag] disabled:opacity-60"
+            className="mr-1.5 shrink-0 cursor-pointer rounded-full bg-accent-3 px-2 py-px text-[10px] leading-4 font-semibold tracking-wide text-on-accent-3 uppercase [-webkit-app-region:no-drag] disabled:opacity-60"
             disabled={busy}
           />
         }

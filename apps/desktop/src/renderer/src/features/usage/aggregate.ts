@@ -94,7 +94,7 @@ export function dailyTotals(
 }
 
 export const COST_PARTS = [
-  {key: 'input', label: 'Input', color: 'bg-[#c9c4bb]'},
+  {key: 'input', label: 'Input', color: 'bg-[#a39d93] dark:bg-[#c9c4bb]'},
   {key: 'cacheRead', label: 'Cache reads', color: 'bg-[#3c8f55]'},
   {key: 'cacheWrite', label: 'Cache writes', color: 'bg-[#d98a3d]'},
   {key: 'output', label: 'Output', color: 'bg-[#3d86d9]'},
