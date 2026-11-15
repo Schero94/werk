@@ -593,7 +593,7 @@ const api: Record<string, unknown> = {
   getThreadContext: () =>
     later({
       system:
-        "You are Rokura, a coding agent working inside the user's repository. You read code, make changes and run commands using the tools provided.\n\n# How to work\n- Explore before editing…",
+        "You are n8n Loop, an agent that gets work done for the user: in their files and code, in the services they've connected, and in the browser.\n\n# How to work\n- Look before you act…",
       tools: [
         'read_file',
         'search',

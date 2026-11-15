@@ -27,6 +27,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import {saveAttachment} from './attachments';
+import {automationRunGuidance} from './automation-run';
 import {AutomationScheduler} from './automations';
 import {browserTools} from './browser';
 import {canvasTools} from './canvas';
@@ -315,6 +316,7 @@ export class AppContext {
           skills,
           mcp,
           askUserTools(),
+          automationRunGuidance(() => this.automations.view(), threadId),
           codeGuideTools({threadDir: store.attachmentsDir(threadId)}),
           canvasTools({
             threadId,

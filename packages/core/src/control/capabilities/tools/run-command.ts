@@ -34,7 +34,8 @@ const DENIED_HINT =
 export const runCommand = defineTool({
   description:
     'Run a shell command and return its combined stdout/stderr and exit code. ' +
-    'Use for builds, tests, git and package managers. Commands are non-interactive.\n' +
+    'Use for builds, tests, linters, git and package managers. Commands are non-interactive. ' +
+    "Don't change the workspace's files with it: no sed -i, no scripts that rewrite files, no redirects or heredocs.\n" +
     'Long-running commands (dev servers, releases, long builds or test runs): pass background: true. The command keeps ' +
     'running after the call returns its job id, the user sees its output live, and command_output waits for it or ' +
     'reads what it printed. Never detach commands yourself with nohup or & and poll a log with sleep. A foreground ' +

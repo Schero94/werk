@@ -59,7 +59,7 @@ test('a subagent works in its own context and only its report reaches the parent
   const parentSystem = JSON.stringify(model.doStreamCalls[0]!.prompt[0]);
   assert.match(
     parentSystem,
-    /# How to work\\n- Explore before editing[^\\]*\\n- When exploring would mean reading across many files/,
+    /# How to work\\n- Look before you act[^\\]*\\n- Hand exploration that would mean reading across many files/,
   );
 
   assert.match(parentSystem, /It costs far more than doing the work yourself/);

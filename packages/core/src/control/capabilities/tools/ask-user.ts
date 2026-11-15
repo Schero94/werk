@@ -28,7 +28,7 @@ const DESCRIPTION = `Ask the user one or more questions on a card and wait for t
 - text: a typed answer, one line or multiline, with an optional placeholder or default.
 The user may skip the card; then decide yourself and say what you assumed.`;
 
-const SECTION = `${ASK_USER} shows the user a card with questions and returns their answers. Use it when you need a decision or a detail only the user has, rather than ending your turn with a question. Prefer choice questions with concrete options over open text. Don't use it for what you can find out by reading the code, to approve edits or commands (those are asked about automatically), or for secrets such as API keys.`;
+const SECTION = `${ASK_USER} shows the user a card with questions and returns their answers. Use it when you need a decision or a detail only the user has, rather than ending your turn with a question. Prefer choice questions with concrete options over open text. Don't use it for what you can find out yourself, to approve edits or commands (those are asked about automatically), or for secrets such as API keys.`;
 
 /** The tool that lets the agent ask the user questions, for hosts with a user to answer them. */
 export function askUserTools(): ToolProvider {

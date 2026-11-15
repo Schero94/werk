@@ -283,9 +283,11 @@ test("the catalog is searched without asking, and adding from it proposes the en
   );
 
   assert.match(search?.output ?? '', /from_catalog/);
+  // The tool's own description says to look in the catalog first; the system prompt doesn't repeat it.
   assert.match(
-    JSON.stringify(model.doStreamCalls[0]?.prompt),
-    /search loop_mcp's catalog first/,
+    model.doStreamCalls[0]?.tools?.find(t => t.name === 'loop_mcp')
+      ?.description ?? '',
+    /search_catalog first and add with from_catalog/,
   );
 
   const [request] = approvals(events);

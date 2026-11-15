@@ -32,6 +32,7 @@ test('the system prompt holds fixed guidance in a fixed order, and nothing about
     [
       {slot: 'app', title: "n8n Loop's own setup", body: 'app'},
       {slot: 'mcp', title: 'MCP servers', context: '- fx: connected'},
+      {slot: 'automation', title: 'Automation runs', body: 'runs'},
       {
         slot: 'skills',
         title: 'Skills',
@@ -46,10 +47,13 @@ test('the system prompt holds fixed guidance in a fixed order, and nothing about
   const headings = prompt.split('\n').filter(l => l.startsWith('# '));
   assert.deepEqual(headings, [
     '# How to work',
+    '# Working on code',
+    '# Acting in outside services',
     '# Your reply',
     '# Context',
     '# Tool catalog',
     '# Skills',
+    '# Automation runs',
     "# n8n Loop's own setup",
   ]);
 
@@ -57,6 +61,20 @@ test('the system prompt holds fixed guidance in a fixed order, and nothing about
     prompt,
     /deploy|fx: connected|Workspace root|Today's date/,
   );
+});
+
+test("the system prompt leaves how to call a tool to the tool's own description", () => {
+  const prompt = buildSystemPrompt(undefined, undefined, {catalog: true});
+
+  // Each of these is said by a built-in tool's description, which the model always has.
+  assert.doesNotMatch(
+    prompt,
+    /multi_edit|write_file|command_output|command_stop|nohup|sed -i|pkill/,
+  );
+
+  // A subagent's role has no sections for kinds of work it doesn't do.
+  const sub = buildSystemPrompt([], {intro: 'Sub.', howToWork: '- Read.'});
+  assert.doesNotMatch(sub, /Working on code|outside services|Your reply/);
 });
 
 test("a section's habit joins How to work after the first bullet, only while its section is there", () => {

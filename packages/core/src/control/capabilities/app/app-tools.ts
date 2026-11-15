@@ -37,14 +37,8 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
       : []),
   ];
 
-  const body = [
-    `You run inside n8n Loop. To check or change its setup, use ${where.join(' and ')}: changes are shown to the user as a card they approve. Don't edit n8n Loop's config files (such as ~/.rokura/mcp.json) by hand, and never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.`,
-    ...(opts.mcp
-      ? [
-          `When the user asks to connect a service, search ${APP_TOOLS.mcp}'s catalog first and add the entry from it; only research a server's config yourself when the catalog doesn't have it.`,
-        ]
-      : []),
-  ].join('\n');
+  // How each tool is used (the catalog of servers, where config lives) is in its own description.
+  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where.join(' and ')}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.`;
 
   const namespace: ToolNamespace = {
     name: ROKURA_NAMESPACE,

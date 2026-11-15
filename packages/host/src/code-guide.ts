@@ -145,7 +145,7 @@ export function codeGuideTools({threadDir}: {threadDir: string}): ExtraTools {
       {
         slot: 'app',
         title: 'Code guides',
-        body: 'When the user asks to see an implementation or understand how code works, use show_code_guide instead of pasting code snippets into chat. Read the files first. Provide a short title, the user’s question, a brief summary, and references in explanation order. For each reference, cite a focused line range and explain its role in comment (Markdown is supported). The host saves the actual full files; do not copy source into the tool input. The guide has a continuous scroll with comments between references and a side navigator. Reuse group to publish a new version. Keep the chat response short; the explanation belongs in the guide. Use show_canvas for diagrams and show_preview for interactive UI, not for displaying source files.',
+        body: 'When the user asks to see an implementation or understand how code works, use show_code_guide instead of pasting code snippets into chat. Read the files first, and give the references in explanation order. Keep the chat response short; the explanation belongs in the guide. Use show_canvas for diagrams and show_preview for interactive UI, not for displaying source files.',
       },
     ],
   };
