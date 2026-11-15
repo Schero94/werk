@@ -53,6 +53,8 @@ export const invokeChannels = {
   attachmentImage: 'attachment:image',
   openAttachment: 'attachment:open',
   stagePendingPage: 'attachment:stage-page',
+  stagePendingFile: 'attachment:stage-file',
+  attachmentText: 'attachment:text',
   getThreadContext: 'thread:context',
   getAgentTranscript: 'thread:agent',
   getCodeGuide: 'thread:code-guide',

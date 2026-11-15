@@ -90,6 +90,38 @@ export function FileView({
         />
       </div>
     );
+  } else if (file.type === 'pdf') {
+    // Unsandboxed, since Chromium won't show its viewer in a sandboxed frame; the PDF itself runs no code.
+    body = (
+      <div className="size-full px-10 pt-1 pb-4">
+        <iframe
+          title={file.relative}
+          src={file.url}
+          className="block size-full rounded-[10px] border-0 bg-surface shadow-(--shadow-md) ring-1 ring-hairline-soft"
+        />
+      </div>
+    );
+  } else if (file.type === 'video') {
+    body = (
+      <div className="flex size-full items-center justify-center p-6">
+        <video
+          src={file.url}
+          controls
+          className="max-h-full max-w-full rounded-[8px] bg-black shadow-(--shadow-md)"
+        >
+          {/* A project file, which comes with no captions. */}
+          <track kind="captions" />
+        </video>
+      </div>
+    );
+  } else if (file.type === 'audio') {
+    body = (
+      <div className="flex size-full items-center justify-center p-6">
+        <audio src={file.url} controls className="w-full max-w-xl">
+          <track kind="captions" />
+        </audio>
+      </div>
+    );
   } else if (markdown && view === 'rendered') {
     body = (
       <div className="size-full overflow-y-auto">

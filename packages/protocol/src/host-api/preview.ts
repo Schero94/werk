@@ -78,7 +78,46 @@ export const kitUrl = (file: string): string =>
 /** The host part that serves a thread's attached files instead of a preview. */
 export const ATTACHMENT_KEY = 'attachments';
 
-/** An attached HTML file, served sandboxed with no network, like a preview. */
+/** How the app shows a file itself, rather than handing it to another app. */
+export type FileViewKind = 'page' | 'pdf' | 'video' | 'audio' | 'svg' | 'text';
+
+/**
+ * Files the app shows in its own viewer, by extension, and the type each is served as. Pages, PDFs, media and SVGs are
+ * served on the preview scheme; text is read and shown by the app.
+ */
+const VIEWED_FILES: Record<string, {kind: FileViewKind; type: string}> = {
+  '.html': {kind: 'page', type: 'text/html; charset=utf-8'},
+  '.htm': {kind: 'page', type: 'text/html; charset=utf-8'},
+  '.pdf': {kind: 'pdf', type: 'application/pdf'},
+  '.mp4': {kind: 'video', type: 'video/mp4'},
+  '.m4v': {kind: 'video', type: 'video/mp4'},
+  // QuickTime files are nearly always H.264 in an MP4-like container, which Chromium plays when it's told it's MP4.
+  '.mov': {kind: 'video', type: 'video/mp4'},
+  '.webm': {kind: 'video', type: 'video/webm'},
+  '.mp3': {kind: 'audio', type: 'audio/mpeg'},
+  '.wav': {kind: 'audio', type: 'audio/wav'},
+  '.m4a': {kind: 'audio', type: 'audio/mp4'},
+  '.aac': {kind: 'audio', type: 'audio/aac'},
+  '.ogg': {kind: 'audio', type: 'audio/ogg'},
+  '.flac': {kind: 'audio', type: 'audio/flac'},
+  '.svg': {kind: 'svg', type: 'image/svg+xml'},
+  '.txt': {kind: 'text', type: 'text/plain; charset=utf-8'},
+  '.md': {kind: 'text', type: 'text/markdown; charset=utf-8'},
+  '.markdown': {kind: 'text', type: 'text/markdown; charset=utf-8'},
+  '.csv': {kind: 'text', type: 'text/csv; charset=utf-8'},
+  '.json': {kind: 'text', type: 'application/json; charset=utf-8'},
+};
+
+/** How the app shows a file of this name itself, and what it's served as; undefined for anything else. */
+export function fileView(
+  name: string,
+): {kind: FileViewKind; type: string} | undefined {
+  const dot = name.lastIndexOf('.');
+
+  return dot < 0 ? undefined : VIEWED_FILES[name.slice(dot).toLowerCase()];
+}
+
+/** An attached file the app shows itself (see fileView): HTML sandboxed with no network, like a preview. */
 export const attachmentUrl = (threadId: string, id: string): string =>
   `${PREVIEW_SCHEME}://${threadId.toLowerCase()}.${ATTACHMENT_KEY}/${encodeURIComponent(id)}`;
 

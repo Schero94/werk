@@ -16,6 +16,8 @@ export function registerPreviewScheme(): void {
         secure: true,
         supportFetchAPI: true,
         corsEnabled: true,
+        // Video and audio play from it, seeking with byte ranges.
+        stream: true,
       },
     },
   ]);

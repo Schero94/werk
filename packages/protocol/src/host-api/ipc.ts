@@ -52,6 +52,7 @@ import {
   RepoName,
   MergeCurrentInput,
   MergeWorktreeInput,
+  MAX_ATTACHMENT_BYTES,
   MessageInput,
   ModelUpdate,
   Place,
@@ -240,6 +241,20 @@ export const invokes = {
   openAttachment: returns()(z.tuple([Id, Attachment.shape.id])),
   /** Holds an HTML file that's about to be sent and returns a sandboxed URL to view it at. */
   stagePendingPage: returns<string>()(z.tuple([z.string().max(20_000_000)])),
+  /**
+   * Holds a PDF, video or audio file that's about to be sent and returns a URL to view it at, or null when the app
+   * doesn't show its kind of file.
+   */
+  stagePendingFile: returns<string | null>()(
+    z.tuple([
+      z.string().max(500),
+      z
+        .instanceof(Uint8Array)
+        .refine(d => d.byteLength <= MAX_ATTACHMENT_BYTES),
+    ]),
+  ),
+  /** An attached text file's contents (text, Markdown, CSV, JSON), or null when it isn't one or isn't readable. */
+  attachmentText: returns<string | null>()(z.tuple([Id, Attachment.shape.id])),
   /** The system prompt, tool definitions and messages the model works from in a thread. */
   getThreadContext: returns<ThreadContext>()(z.tuple([Id])),
   /** A subagent's own transcript in a thread, or null when it wasn't saved. */

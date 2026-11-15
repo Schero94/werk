@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
-import {readFile} from 'node:fs/promises';
+import {readFile, stat} from 'node:fs/promises';
 import {basename, extname, join} from 'node:path';
 
 import type {AttachmentReader} from '@n8n-loop/core';
@@ -9,6 +9,7 @@ import {
   type AttachmentInput,
   MAX_ATTACHMENT_BYTES,
 } from '@n8n-loop/protocol/host-api/inputs';
+import {fileView} from '@n8n-loop/protocol/host-api/preview';
 
 import type {DesktopShell, ImageCodec} from './env';
 
@@ -22,13 +23,29 @@ const MEDIA_TYPES: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.gif': 'image/gif',
   '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
   '.pdf': 'application/pdf',
   '.json': 'application/json',
   '.csv': 'text/csv',
   '.md': 'text/markdown',
+  '.markdown': 'text/markdown',
   '.html': 'text/html',
+  '.htm': 'text/html',
   '.txt': 'text/plain',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
 };
+
+/** Text files bigger than this aren't shown in the app; they open in their own app instead. */
+const MAX_VIEWED_TEXT = 5 * 1024 * 1024;
 
 function mediaTypeOf(name: string): string {
   return MEDIA_TYPES[extname(name).toLowerCase()] ?? 'application/octet-stream';
@@ -108,6 +125,25 @@ export async function attachmentImage(
 
   // Pasted images may be stored without an extension; let the codec sniff them.
   return images.dataUrl(file);
+}
+
+/** A stored text, Markdown, CSV or JSON file's contents, or null when it isn't one, is too big, or isn't UTF-8. */
+export async function attachmentText(
+  dir: string,
+  id: string,
+): Promise<string | null> {
+  if (fileView(id)?.kind !== 'text') return null;
+  const file = storedFile(dir, id);
+  const info = await stat(file).catch(() => null);
+  if (!info?.isFile() || info.size > MAX_VIEWED_TEXT) return null;
+  const bytes = await readFile(file);
+  if (bytes.subarray(0, 8192).includes(0)) return null;
+
+  try {
+    return new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+  } catch {
+    return null;
+  }
 }
 
 /**

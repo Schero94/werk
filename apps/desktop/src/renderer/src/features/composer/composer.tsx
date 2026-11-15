@@ -1,7 +1,11 @@
 import type {MessageWhileRunning, SkillInfo} from '@n8n-loop/protocol';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {fileView} from '@n8n-loop/protocol/host-api/preview';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
-import {AttachmentChip} from '@/components/attachment-chip';
+import {
+  AttachmentChip,
+  type AttachmentView,
+} from '@/components/attachment-chip';
 import {ArrowUpIcon, PaperclipIcon, StopIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {host} from '@/lib/host';
@@ -10,6 +14,7 @@ import {cn} from '@/lib/utils';
 import {
   ComposerInput,
   type ComposerInputHandle,
+  imageTokensToSegments,
   type Segment,
   segmentsToText,
 } from './composer-input';
@@ -35,8 +40,9 @@ export function ComposerDock({
 }
 
 /**
- * A file waiting to be sent. An HTML page is handed to main, which serves it sandboxed like a sent one, so it can be
- * viewed with its scripts running before it's stored.
+ * A file waiting to be sent. An HTML page, PDF, video or audio file is handed to main, which serves it like a sent
+ * one, so it can be viewed (a page with its scripts running, sandboxed) before it's stored; a text file is read here.
+ * Images, SVGs included, show their thumbnail.
  */
 export function PendingChip({
   attachment,
@@ -46,27 +52,41 @@ export function PendingChip({
   onRemove: () => void;
 }) {
   const {file} = attachment;
-  const isPage = file.type === 'text/html' || /\.html?$/i.test(file.name);
-  const [page, setPage] = useState<string>();
+  const kind = fileView(file.name)?.kind;
+  const served =
+    kind === 'page' || kind === 'pdf' || kind === 'video' || kind === 'audio';
+
+  const [url, setUrl] = useState<string | null>();
   useEffect(() => {
-    if (!isPage) return;
+    if (!served) return;
     let live = true;
-    file
-      .text()
-      .then(html => host.stagePendingPage(html))
-      .then(url => live && setPage(url))
+    (kind === 'page'
+      ? file.text().then(html => host.stagePendingPage(html))
+      : file
+          .arrayBuffer()
+          .then(data => host.stagePendingFile(file.name, new Uint8Array(data)))
+    )
+      .then(staged => live && setUrl(staged))
       .catch(() => {});
 
     return () => {
       live = false;
     };
-  }, [file, isPage]);
+  }, [file, kind, served]);
+
+  const loadText = useCallback(() => file.text(), [file]);
+  const view: AttachmentView | undefined =
+    served && url
+      ? {kind, src: url}
+      : kind === 'text'
+        ? {kind, load: loadText}
+        : undefined;
 
   return (
     <AttachmentChip
       name={file.name || 'Pasted image'}
       preview={attachment.preview}
-      page={page}
+      view={view}
       onRemove={onRemove}
     />
   );
@@ -96,6 +116,11 @@ const WHILE_RUNNING: Record<
 
 /** Unsent text per thread (with its link chips), so switching threads and back keeps what was typed. */
 const textDrafts = new Map<string, Segment[]>();
+
+/** Images that already got their chip in the text, so deleting the chip doesn't bring it back. */
+const placedImages = new Set<string>();
+
+const isImage = (a: PendingAttachment) => a.file.type.startsWith('image/');
 
 export function Composer({
   draftKey,
@@ -163,8 +188,17 @@ export function Composer({
   const segments =
     draft.key === draftKey ? draft.segments : (textDrafts.get(draftKey) ?? []);
 
-  // Chips are only how links are shown: the full URL is what's sent.
-  const text = segmentsToText(segments);
+  // The attached images, in the strip's order; their chips in the text are numbered by it.
+  const images = useMemo(
+    () =>
+      attachments.items
+        .filter(isImage)
+        .map(a => ({key: a.key, preview: a.preview})),
+    [attachments.items],
+  );
+
+  // Chips are only how links and images are shown: the full URL and `[Image n]` are what's sent.
+  const text = segmentsToText(segments, images);
 
   const onInputChange = useCallback(
     (next: Segment[]) =>
@@ -191,18 +225,29 @@ export function Composer({
     attachments.clear();
   };
 
-  // Put a stopped message back, ahead of anything typed since.
+  // A newly attached image gets a chip where the caret is; deleting the chip later leaves the image attached.
+  useEffect(() => {
+    const fresh = images.filter(i => !placedImages.has(i.key)).map(i => i.key);
+    if (!fresh.length) return;
+    for (const key of fresh) placedImages.add(key);
+    input.current?.insertImages(fresh);
+  }, [images]);
+
+  // Put a stopped message back, ahead of anything typed since, its `[Image n]` as chips again.
   const {add} = attachments;
   useEffect(() => {
     if (!restored) return;
+    const keys = add(restored.files.map(a => a.file))
+      .filter(isImage)
+      .map(a => a.key);
+
+    for (const key of keys) placedImages.add(key);
     const current = input.current?.get() ?? [];
+    const message = imageTokensToSegments(restored.text, keys);
     input.current?.set(
-      segmentsToText(current).trim()
-        ? [`${restored.text}\n`, ...current]
-        : [restored.text],
+      segmentsToText(current).trim() ? [...message, '\n', ...current] : message,
     );
 
-    if (restored.files.length) add(restored.files.map(a => a.file));
     onRestored?.();
   }, [restored, onRestored, add]);
 
@@ -248,6 +293,7 @@ export function Composer({
           onSubmit={submit}
           onPasteFiles={files => attachments.add(files)}
           skills={skills}
+          images={images}
         />
         <div className="flex items-center justify-between gap-2">
           {/* Pulled left so the chips' text lines up with the text box. */}

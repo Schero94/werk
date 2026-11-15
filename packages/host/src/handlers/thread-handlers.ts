@@ -34,6 +34,7 @@ import type {AppContext} from '../app-context';
 import {
   attachmentImage,
   attachmentPreview,
+  attachmentText,
   openAttachment,
   saveAttachment,
 } from '../attachments';
@@ -44,7 +45,7 @@ import {requireDesktop} from '../env';
 import {forkThreadData} from '../fork';
 import {git, hasUpstream, isRepo} from '../git';
 import {locateFile} from '../locate-file';
-import {stagePendingPage} from '../preview';
+import {stagePendingFile, stagePendingPage} from '../preview';
 import {
   commitFiles,
   type OtherThread,
@@ -79,6 +80,8 @@ type ThreadHandlers = Pick<
   | 'attachmentImage'
   | 'openAttachment'
   | 'stagePendingPage'
+  | 'stagePendingFile'
+  | 'attachmentText'
   | 'getThreadContext'
   | 'getAgentTranscript'
   | 'getCodeGuide'
@@ -516,6 +519,16 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
     stagePendingPage(html) {
       return stagePendingPage(html);
+    },
+
+    stagePendingFile(name, data) {
+      return stagePendingFile(name, data);
+    },
+
+    async attachmentText(threadId, id) {
+      if (!store.thread(threadId)) return null;
+
+      return attachmentText(store.attachmentsDir(threadId), id);
     },
   };
 

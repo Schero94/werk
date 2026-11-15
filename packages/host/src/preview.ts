@@ -1,10 +1,12 @@
-import {existsSync} from 'node:fs';
-import {readFile} from 'node:fs/promises';
+import {createReadStream, existsSync} from 'node:fs';
+import {readFile, stat} from 'node:fs/promises';
 import {basename, extname, join, normalize} from 'node:path';
+import {Readable} from 'node:stream';
 
 import {
   ATTACHMENT_KEY,
   DESKTOP_WIDTH,
+  fileView,
   KIT_HOST,
   PREVIEW_SCHEME,
   THUMB_PATH,
@@ -113,8 +115,91 @@ const ATTACHMENT_HOST = new RegExp(
   `^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.${ATTACHMENT_KEY}$`,
 );
 
-/** An attached HTML file of a thread, as `rokura-preview://<threadId>.attachments/<id>`, sandboxed like a preview. */
-async function serveAttachment(dir: string, url: URL): Promise<Response> {
+/** An HTML file the user sent or is sending, sandboxed like a preview. */
+const pageResponse = (html: string): Response =>
+  new Response(injectScript(html, REPORTER), {
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': CSP,
+      'cache-control': 'no-store',
+    },
+  });
+
+/**
+ * A PDF, video, audio or SVG file, from disk or memory. Byte ranges are honoured, so video and audio can seek. PDFs
+ * get no CSP, since their viewer is Chromium's own page and a PDF runs no code; an SVG gets one that stops any script
+ * in it should it be opened as a page.
+ */
+async function fileResponse(
+  req: Request,
+  source: {path: string} | {bytes: Uint8Array},
+  type: string,
+): Promise<Response> {
+  const size =
+    'bytes' in source
+      ? source.bytes.byteLength
+      : await stat(source.path).then(
+          s => (s.isFile() ? s.size : null),
+          () => null,
+        );
+
+  if (size === null)
+    return new Response('This file is no longer there.', {status: 404});
+
+  const headers: Record<string, string> = {
+    'content-type': type,
+    'accept-ranges': 'bytes',
+    'cache-control': 'no-store',
+    ...(type === 'image/svg+xml'
+      ? {
+          'content-security-policy':
+            "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+        }
+      : {}),
+  };
+
+  let start = 0;
+  let end = size - 1;
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') ?? '');
+
+  if (range && (range[1] || range[2])) {
+    // "bytes=-500" is the last 500 bytes; "bytes=100-" runs to the end.
+    if (range[1]) {
+      start = Number(range[1]);
+      if (range[2]) end = Math.min(Number(range[2]), size - 1);
+    } else start = Math.max(0, size - Number(range[2]));
+
+    if (start > end || start >= size)
+      return new Response(null, {
+        status: 416,
+        headers: {'content-range': `bytes */${size}`},
+      });
+    headers['content-range'] = `bytes ${start}-${end}/${size}`;
+  }
+
+  headers['content-length'] = String(size === 0 ? 0 : end - start + 1);
+  const status = headers['content-range'] ? 206 : 200;
+  if (size === 0) return new Response(null, {status, headers});
+
+  const body =
+    'bytes' in source
+      ? source.bytes.slice(start, end + 1)
+      : (Readable.toWeb(
+          createReadStream(source.path, {start, end}),
+        ) as ReadableStream<Uint8Array>);
+
+  return new Response(body, {status, headers});
+}
+
+/**
+ * An attached file of a thread, as `rokura-preview://<threadId>.attachments/<id>`: an HTML page sandboxed like a
+ * preview, or a PDF, video, audio or SVG file for Chromium to show (see fileView).
+ */
+async function serveAttachment(
+  req: Request,
+  dir: string,
+  url: URL,
+): Promise<Response> {
   let id: string;
 
   try {
@@ -123,48 +208,69 @@ async function serveAttachment(dir: string, url: URL): Promise<Response> {
     return new Response(null, {status: 400});
   }
 
-  if (!id || basename(id) !== id || !/\.html?$/i.test(id))
+  const view = fileView(id);
+  if (!id || basename(id) !== id || !view || view.kind === 'text')
     return new Response(null, {status: 404});
+
+  if (view.kind !== 'page')
+    return fileResponse(req, {path: join(dir, id)}, view.type);
   const body = await readFile(join(dir, id)).catch(() => null);
   if (!body)
     return new Response('This attachment is no longer there.', {status: 404});
 
-  return new Response(injectScript(body.toString('utf8'), REPORTER), {
-    headers: {
-      'content-type': 'text/html; charset=utf-8',
-      'content-security-policy': CSP,
-      'cache-control': 'no-store',
-    },
-  });
+  return pageResponse(body.toString('utf8'));
 }
 
-/** HTML files the user is about to send, held in memory so they can be viewed before they're stored. */
-const pendingPages = new Map<string, string>();
-const MAX_PENDING_PAGES = 20;
+/**
+ * Files shown before they're part of a thread, each under a random name: HTML pages and other files the user is about
+ * to send, held in memory, and project files opened in a tab, read from disk when they're asked for.
+ */
+type Staged =
+  | {html: string}
+  | {type: string; bytes: Uint8Array}
+  | {type: string; path: string};
+
+const staged = new Map<string, Staged>();
+const MAX_STAGED = 30;
 const PENDING_HOST = `pending.${ATTACHMENT_KEY}`;
 
-/** Holds a not-yet-sent HTML file and returns where it's served, sandboxed like an attachment. */
-export function stagePendingPage(html: string): string {
-  const key = `${crypto.randomUUID()}.html`;
-  pendingPages.set(key, html);
-  while (pendingPages.size > MAX_PENDING_PAGES)
-    pendingPages.delete(pendingPages.keys().next().value!);
+function stage(file: Staged): string {
+  const key = crypto.randomUUID();
+  staged.set(key, file);
+  while (staged.size > MAX_STAGED) staged.delete(staged.keys().next().value!);
 
   return `${PREVIEW_SCHEME}://${PENDING_HOST}/${key}`;
 }
 
-function servePending(url: URL): Response {
-  const html = pendingPages.get(url.pathname.slice(1));
-  if (html === undefined)
-    return new Response('This file is no longer there.', {status: 404});
+/** Holds a not-yet-sent HTML file and returns where it's served, sandboxed like an attachment. */
+export const stagePendingPage = (html: string): string => stage({html});
 
-  return new Response(injectScript(html, REPORTER), {
-    headers: {
-      'content-type': 'text/html; charset=utf-8',
-      'content-security-policy': CSP,
-      'cache-control': 'no-store',
-    },
-  });
+/** Holds a not-yet-sent PDF, video or audio file and returns where it's served; null for any other kind of file. */
+export function stagePendingFile(
+  name: string,
+  bytes: Uint8Array,
+): string | null {
+  const view = fileView(name);
+  if (!view || !['pdf', 'video', 'audio'].includes(view.kind)) return null;
+
+  return stage({type: view.type, bytes});
+}
+
+/** Serves a project file (a PDF, video or audio file) from disk, and returns where; null for any other kind of file. */
+export function stageLocalFile(path: string): string | null {
+  const view = fileView(path);
+  if (!view || !['pdf', 'video', 'audio'].includes(view.kind)) return null;
+
+  return stage({type: view.type, path});
+}
+
+function serveStaged(req: Request, url: URL): Promise<Response> | Response {
+  const file = staged.get(url.pathname.slice(1));
+  if (!file)
+    return new Response('This file is no longer there.', {status: 404});
+  if ('html' in file) return pageResponse(file.html);
+
+  return fileResponse(req, file, file.type);
 }
 
 /** The kit's shared files, the same for every page; cacheable, and readable by fonts and scripts on opaque origins. */
@@ -194,9 +300,9 @@ export function previewHandler(
   return async req => {
     const url = new URL(req.url);
     if (url.hostname === KIT_HOST) return serveKit(url, kitDir);
-    if (url.hostname === PENDING_HOST) return servePending(url);
+    if (url.hostname === PENDING_HOST) return serveStaged(req, url);
     const attached = ATTACHMENT_HOST.exec(url.hostname);
-    if (attached) return serveAttachment(threadDir(attached[1]!), url);
+    if (attached) return serveAttachment(req, threadDir(attached[1]!), url);
     const host = HOST.exec(url.hostname);
     if (!host) return new Response(null, {status: 404});
     const root = join(threadDir(host[1]!), 'previews', host[2]!);

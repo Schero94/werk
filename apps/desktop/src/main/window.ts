@@ -62,6 +62,9 @@ function openViewableFile(url: string): void {
   void shell.openPath(path);
 }
 
+/** Chromium's built-in PDF viewer, which a frame showing a PDF attachment navigates into. */
+const PDF_VIEWER = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/';
+
 /** The app's single window, and the only page allowed to talk to the main process. */
 export class MainWindow {
   private win: BrowserWindow | null = null;
@@ -117,11 +120,12 @@ export class MainWindow {
     });
 
     win.webContents.on('will-navigate', e => e.preventDefault());
-    // Component previews run agent-written code in frames; they may only show their own page.
+    // Component previews run agent-written code in frames; they may only show their own page (or a PDF's viewer).
     win.webContents.on('will-frame-navigate', e => {
       if (
         !e.isMainFrame &&
         !e.url.startsWith(`${PREVIEW_SCHEME}:`) &&
+        !e.url.startsWith(PDF_VIEWER) &&
         !e.url.startsWith('about:')
       )
         e.preventDefault();

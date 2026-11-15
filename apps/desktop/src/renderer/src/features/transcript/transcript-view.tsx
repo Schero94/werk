@@ -3,7 +3,7 @@ import type {
   MemoryLearned,
   RecalledEntry,
 } from '@n8n-loop/protocol';
-import {attachmentUrl} from '@n8n-loop/protocol/host-api/preview';
+import {attachmentUrl, fileView} from '@n8n-loop/protocol/host-api/preview';
 import type {ModelPricing} from '@n8n-loop/protocol/host-api/types';
 import {GaugeIcon, HistoryIcon, SquareIcon} from 'lucide-react';
 import {
@@ -19,7 +19,10 @@ import {
 } from 'react';
 import type {ReactNode} from 'react';
 
-import {AttachmentChip} from '@/components/attachment-chip';
+import {
+  AttachmentChip,
+  type AttachmentView,
+} from '@/components/attachment-chip';
 import {CostTag} from '@/components/cost-tag';
 import {BrainIcon, ChevronRightIcon, ForkIcon} from '@/components/icons';
 import {Markdown} from '@/components/markdown';
@@ -1118,7 +1121,7 @@ function WorkedGroup({
           {cost !== null && (
             <CostTag
               usd={cost}
-              className="opacity-70"
+              className="dark:opacity-70"
               onClick={onShowCost && (() => onShowCost(item.turnsAfter))}
             >
               Cost of this message
@@ -1303,9 +1306,12 @@ function SentAttachment({
   attachment: Attachment;
 }) {
   const key = `${threadId}/${attachment.id}`;
-  const isImage = attachment.mediaType.startsWith('image/');
-  const [preview, setPreview] = useState<string | null | undefined>(() =>
-    previewCache.get(key),
+  const kind = fileView(attachment.id)?.kind;
+  // An SVG is its own thumbnail, served with scripts blocked (and an <img> runs none anyway).
+  const svg = kind === 'svg' ? attachmentUrl(threadId, attachment.id) : null;
+  const isImage = attachment.mediaType.startsWith('image/') && !svg;
+  const [preview, setPreview] = useState<string | null | undefined>(
+    () => svg ?? previewCache.get(key),
   );
 
   useEffect(() => {
@@ -1336,8 +1342,17 @@ function SentAttachment({
     [threadId, attachment.id],
   );
 
-  const isPage =
-    attachment.mediaType === 'text/html' && /\.html?$/i.test(attachment.id);
+  const loadText = useCallback(
+    () => host.attachmentText(threadId, attachment.id),
+    [threadId, attachment.id],
+  );
+
+  const view: AttachmentView | undefined =
+    kind === 'page' || kind === 'pdf' || kind === 'video' || kind === 'audio'
+      ? {kind, src: attachmentUrl(threadId, attachment.id)}
+      : kind === 'text'
+        ? {kind, load: loadText}
+        : undefined;
 
   const openExternal = useCallback(
     () =>
@@ -1357,9 +1372,9 @@ function SentAttachment({
   return (
     <AttachmentChip
       name={attachment.name}
-      preview={preview ?? null}
-      full={full}
-      page={isPage ? attachmentUrl(threadId, attachment.id) : undefined}
+      preview={svg ?? preview ?? null}
+      full={svg ?? full}
+      view={view}
       onOpenExternal={
         attachment.mediaType.startsWith('image/') || !local()
           ? undefined

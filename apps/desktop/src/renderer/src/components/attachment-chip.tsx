@@ -2,6 +2,7 @@ import {ExternalLinkIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {FileIcon, XIcon} from '@/components/icons';
+import {Markdown} from '@/components/markdown';
 import {
   Dialog,
   DialogClose,
@@ -13,15 +14,24 @@ import {
 type FullImage = string | (() => Promise<string | null>);
 
 /**
+ * How the app shows a file that isn't an image: an HTML page, PDF, video or audio file from where it's served, or a
+ * text file's contents, loaded when it's opened (null when it can't be shown).
+ */
+export type AttachmentView =
+  | {kind: 'page' | 'pdf' | 'video' | 'audio'; src: string}
+  | {kind: 'text'; load: () => Promise<string | null>};
+
+/**
  * An attached file: a thumbnail for images that have one, otherwise its name.
- * Clicking a thumbnail opens the image in a larger viewer; clicking an HTML page shows it sandboxed; clicking another
- * file opens it in its default app.
+ * Clicking a thumbnail opens the image in a larger viewer; clicking a file with a view shows it in the app (an HTML
+ * page sandboxed, a PDF in Chromium's viewer, media in a player, text as it reads); clicking another file opens it in
+ * its default app.
  */
 export function AttachmentChip({
   name,
   preview,
   full,
-  page,
+  view,
   onOpenExternal,
   onRemove,
 }: {
@@ -29,8 +39,8 @@ export function AttachmentChip({
   preview?: string | null;
   /** Defaults to the preview itself. */
   full?: FullImage;
-  /** Where an HTML page is served sandboxed, to view it in the app. */
-  page?: string;
+  /** How to show the file in the app, when it can be. */
+  view?: AttachmentView;
   /** Opens the file in its default app. */
   onOpenExternal?: () => void;
   onRemove?: () => void;
@@ -59,7 +69,7 @@ export function AttachmentChip({
     </>
   );
 
-  const onLabel = page ? () => setOpen(true) : onOpenExternal;
+  const onLabel = view ? () => setOpen(true) : onOpenExternal;
 
   return (
     <div
@@ -110,12 +120,12 @@ export function AttachmentChip({
           )}
         </Dialog>
       )}
-      {!preview && page && (
+      {!preview && view && (
         <Dialog open={open} onOpenChange={setOpen}>
           {open && (
-            <PageViewer
+            <FileViewer
               name={name}
-              src={page}
+              view={view}
               onOpenExternal={onOpenExternal}
             />
           )}
@@ -125,14 +135,14 @@ export function AttachmentChip({
   );
 }
 
-/** An HTML page in a sandboxed frame: its scripts run, but it can't reach the app or the network. */
-function PageViewer({
+/** A file shown in the app, in a dialog with its name, a way to open it elsewhere, and a close button. */
+function FileViewer({
   name,
-  src,
+  view,
   onOpenExternal,
 }: {
   name: string;
-  src: string;
+  view: AttachmentView;
   onOpenExternal?: () => void;
 }) {
   return (
@@ -152,7 +162,7 @@ function PageViewer({
             className="flex h-7 items-center gap-1.5 rounded-md px-2 type-small text-muted-ink hover:bg-surface hover:text-ink"
           >
             <ExternalLinkIcon size={13} />
-            Open in browser
+            {view.kind === 'page' ? 'Open in browser' : 'Open in default app'}
           </button>
         )}
         {onOpenExternal && <div className="mx-1 h-4 w-px bg-hairline" />}
@@ -163,14 +173,95 @@ function PageViewer({
           <XIcon size={15} />
         </DialogClose>
       </div>
-      <iframe
-        title={name}
-        src={src}
-        // No allow-same-origin: the page gets an opaque origin, so it can't touch the app.
-        sandbox="allow-scripts allow-forms"
-        className="min-h-0 flex-1 border-0 bg-white"
-      />
+      <FileBody name={name} view={view} />
     </DialogContent>
+  );
+}
+
+function FileBody({name, view}: {name: string; view: AttachmentView}) {
+  switch (view.kind) {
+    case 'page':
+      return (
+        <iframe
+          title={name}
+          src={view.src}
+          // No allow-same-origin: the page gets an opaque origin, so it can't touch the app.
+          sandbox="allow-scripts allow-forms"
+          className="min-h-0 flex-1 border-0 bg-white"
+        />
+      );
+    case 'pdf':
+      // Unsandboxed, since Chromium won't show its viewer in a sandboxed frame; the PDF itself runs no code.
+      return (
+        <iframe
+          title={name}
+          src={view.src}
+          className="min-h-0 flex-1 border-0 bg-surface"
+        />
+      );
+    case 'video':
+      return (
+        <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
+          <video
+            src={view.src}
+            controls
+            autoPlay
+            className="max-h-full max-w-full"
+          >
+            {/* The user's own file, which comes with no captions. */}
+            <track kind="captions" />
+          </video>
+        </div>
+      );
+    case 'audio':
+      return (
+        <div className="flex min-h-0 flex-1 items-center justify-center bg-surface p-8">
+          <audio src={view.src} controls autoPlay className="w-full max-w-xl">
+            <track kind="captions" />
+          </audio>
+        </div>
+      );
+    case 'text':
+      return <TextBody name={name} load={view.load} />;
+  }
+}
+
+/** A text file as it reads: Markdown rendered, anything else as plain monospace text. */
+function TextBody({
+  name,
+  load,
+}: {
+  name: string;
+  load: () => Promise<string | null>;
+}) {
+  const [text, setText] = useState<string | null>();
+  useEffect(() => {
+    let live = true;
+    load()
+      .then(t => live && setText(t))
+      .catch(() => live && setText(null));
+
+    return () => {
+      live = false;
+    };
+  }, [load]);
+
+  return (
+    <div className="min-h-0 flex-1 overflow-auto bg-surface">
+      {text === undefined ? null : text === null ? (
+        <p className="p-6 type-small text-muted-ink">
+          This file can't be shown here.
+        </p>
+      ) : /\.(md|markdown)$/i.test(name) ? (
+        <div className="mx-auto max-w-(--content-width) px-8 py-6">
+          <Markdown text={text} />
+        </div>
+      ) : (
+        <pre className="p-6 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink">
+          {text}
+        </pre>
+      )}
+    </div>
   );
 }
 

@@ -8,12 +8,13 @@ import type {
   DirEntry,
   FileArtifact,
 } from '@n8n-loop/protocol/host-api/artifacts';
+import {fileView} from '@n8n-loop/protocol/host-api/preview';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {locateFile} from '../locate-file';
-import {stagePendingPage} from '../preview';
+import {stageLocalFile, stagePendingPage} from '../preview';
 
 /** Past these a file isn't shown in a tab: open it in its own app instead. */
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
@@ -202,6 +203,13 @@ export function fileHandlers(
             type: 'unsupported',
             reason: "Images in a cloud sandbox can't be shown yet.",
           };
+        const kind = fileView(abs)?.kind;
+        if (kind === 'pdf' || kind === 'video' || kind === 'audio')
+          return {
+            ...where,
+            type: 'unsupported',
+            reason: `${kind === 'pdf' ? 'PDFs' : 'Video and audio files'} in a cloud sandbox can't be shown yet.`,
+          };
         if (info.size > MAX_TEXT_BYTES)
           return {
             ...where,
@@ -233,6 +241,18 @@ export function fileHandlers(
         return {...where, type: 'unsupported', reason: "It's a folder."};
       const ext = extname(file.absolute).toLowerCase();
       const image = IMAGE_TYPES[ext];
+
+      // PDFs, video and audio are served from disk for Chromium to show, however big.
+      const view = fileView(file.absolute);
+
+      if (
+        view?.kind === 'pdf' ||
+        view?.kind === 'video' ||
+        view?.kind === 'audio'
+      ) {
+        const url = stageLocalFile(file.absolute);
+        if (url) return {...where, type: view.kind, url};
+      }
 
       if (image) {
         if (info.size > MAX_IMAGE_BYTES)
