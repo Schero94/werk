@@ -44,10 +44,11 @@ export const linkChipClass = {
   arrow: 'ml-1 text-[0.85em]',
 };
 
-const CHIP_SELECTOR = '[data-link-url], [data-url]';
+// Sent image chips (data-image-text) copy as their `[Image n]`, the way link chips copy as their URL.
+const CHIP_SELECTOR = '[data-link-url], [data-url], [data-image-text]';
 
 const chipUrl = (chip: HTMLElement) =>
-  chip.dataset.linkUrl ?? chip.dataset.url ?? '';
+  chip.dataset.linkUrl ?? chip.dataset.url ?? chip.dataset.imageText ?? '';
 
 /** Plain text of the selection inside `root`, with every link chip it touches written as its full URL. */
 export function selectedTextWithUrls(root: HTMLElement): string | null {

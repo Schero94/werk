@@ -22,12 +22,14 @@ import type {ReactNode} from 'react';
 import {
   AttachmentChip,
   type AttachmentView,
+  ImageViewer,
 } from '@/components/attachment-chip';
 import {CostTag} from '@/components/cost-tag';
 import {BrainIcon, ChevronRightIcon, ForkIcon} from '@/components/icons';
 import {Markdown} from '@/components/markdown';
 import {Mascot} from '@/components/mascot';
 import {Button} from '@/components/ui/button';
+import {Dialog} from '@/components/ui/dialog';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactCard} from '@/features/artifacts';
@@ -940,7 +942,25 @@ function GroupedItemBody({
           ) : review ? (
             <ReviewMessageCard review={review} />
           ) : (
-            item.text && <UserMessageText text={item.text} />
+            item.text && (
+              <UserMessageText
+                text={item.text}
+                renderImage={n => {
+                  // `[Image n]` counts the attached images only, as the composer numbered them.
+                  const image = item.attachments.filter(a =>
+                    a.mediaType.startsWith('image/'),
+                  )[n - 1];
+
+                  return image ? (
+                    <SentImageChip
+                      threadId={item.threadId}
+                      attachment={image}
+                      n={n}
+                    />
+                  ) : null;
+                }}
+              />
+            )
           )}
           {item.steered && (
             <span className="px-1.5 type-caption text-muted-soft">
@@ -1298,13 +1318,8 @@ function ForkButton({onClick}: {onClick: () => void}) {
 /** Thumbnails already loaded, by thread and attachment, so revisiting a thread shows them at once. */
 const previewCache = new Map<string, string | null>();
 
-function SentAttachment({
-  threadId,
-  attachment,
-}: {
-  threadId: string;
-  attachment: Attachment;
-}) {
+/** An attachment's thumbnail: undefined while it loads, null when there is none. */
+function useAttachmentPreview(threadId: string, attachment: Attachment) {
   const key = `${threadId}/${attachment.id}`;
   const kind = fileView(attachment.id)?.kind;
   // An SVG is its own thumbnail, served with scripts blocked (and an <img> runs none anyway).
@@ -1336,6 +1351,78 @@ function SentAttachment({
       live = false;
     };
   }, [key, isImage, threadId, attachment.id]);
+
+  return {kind, svg, isImage, preview: svg ?? preview};
+}
+
+/** `[Image n]` in a sent message, drawn as the composer's image chip: thumbnail and label; copies as `[Image n]`. */
+function SentImageChip({
+  threadId,
+  attachment,
+  n,
+}: {
+  threadId: string;
+  attachment: Attachment;
+  n: number;
+}) {
+  const {svg, preview} = useAttachmentPreview(threadId, attachment);
+  const [open, setOpen] = useState(false);
+  const full = useCallback(
+    () => host.attachmentImage(threadId, attachment.id),
+    [threadId, attachment.id],
+  );
+
+  return (
+    <span
+      data-image-text={`[Image ${n}]`}
+      title={attachment.name}
+      role="button"
+      tabIndex={0}
+      onClick={() => preview && setOpen(true)}
+      onKeyDown={e => {
+        if ((e.key === 'Enter' || e.key === ' ') && preview) {
+          e.preventDefault();
+          setOpen(true);
+        }
+      }}
+      className="mx-px inline cursor-zoom-in rounded-[6px] transition-colors duration-(--duration-fast) hover:bg-ink/10 box-decoration-clone bg-ink/[0.06] py-px pr-1.5 pl-[3px] align-baseline text-ink selection:bg-transparent data-selected:bg-(--color-selection)"
+    >
+      {preview ? (
+        <img
+          src={preview}
+          alt=""
+          className="mr-1 inline-block size-[15px] -translate-y-px rounded-[3px] bg-ink/10 object-cover align-middle ring-1 ring-hairline"
+        />
+      ) : (
+        <span className="mr-1 inline-block size-[15px] -translate-y-px rounded-[3px] bg-ink/10 align-middle ring-1 ring-hairline" />
+      )}
+      <span>Image {n}</span>
+      {preview && (
+        <Dialog open={open} onOpenChange={setOpen}>
+          {open && (
+            <ImageViewer
+              name={attachment.name}
+              preview={preview}
+              full={svg ?? full}
+            />
+          )}
+        </Dialog>
+      )}
+    </span>
+  );
+}
+
+function SentAttachment({
+  threadId,
+  attachment,
+}: {
+  threadId: string;
+  attachment: Attachment;
+}) {
+  const {kind, svg, isImage, preview} = useAttachmentPreview(
+    threadId,
+    attachment,
+  );
 
   const full = useCallback(
     () => host.attachmentImage(threadId, attachment.id),

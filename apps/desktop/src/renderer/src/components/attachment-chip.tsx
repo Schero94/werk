@@ -287,7 +287,8 @@ function TextBody({
   );
 }
 
-function ImageViewer({
+/** The larger image viewer a thumbnail opens; render inside an open Dialog. */
+export function ImageViewer({
   name,
   preview,
   full,

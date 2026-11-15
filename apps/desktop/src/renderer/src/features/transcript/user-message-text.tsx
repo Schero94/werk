@@ -1,5 +1,11 @@
 import {ChevronDownIcon} from 'lucide-react';
-import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
+import {
+  Fragment,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {copyWithUrls, LinkChip, useChipSelection} from '@/components/link-chip';
 import {cn} from '@/lib/utils';
@@ -8,16 +14,30 @@ import {cn} from '@/lib/utils';
 const COLLAPSED_PX = 240;
 
 const URL_RE = /https?:\/\/[^\s<>"'`]+/g;
+const CHIP_RE = /https?:\/\/[^\s<>"'`]+|\[Image (\d+)\]/g;
 
-/** Splits text into plain runs and clickable links (opened in the system browser). */
-function linkify(text: string): ReactNode[] {
+/** Draws the chip for `[Image n]` (1-based), or null when the message has no such image. */
+export type RenderImageChip = (n: number) => ReactNode | null;
+
+/** Splits text into plain runs, clickable links (opened in the system browser) and `[Image n]` image chips. */
+function linkify(text: string, renderImage?: RenderImageChip): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
 
-  for (const match of text.matchAll(URL_RE)) {
+  for (const match of text.matchAll(renderImage ? CHIP_RE : URL_RE)) {
+    const start = match.index ?? 0;
+
+    if (match[1]) {
+      const chip = renderImage?.(Number(match[1]));
+      if (!chip) continue;
+      if (start > last) out.push(text.slice(last, start));
+      out.push(<Fragment key={start}>{chip}</Fragment>);
+      last = start + match[0].length;
+      continue;
+    }
+
     // Trailing punctuation usually ends the sentence, not the URL.
     const url = match[0].replace(/[.,;:!?)\]}]+$/, '');
-    const start = match.index ?? 0;
     if (start > last) out.push(text.slice(last, start));
     out.push(<LinkChip key={start} url={url} />);
 
@@ -30,7 +50,13 @@ function linkify(text: string): ReactNode[] {
 }
 
 /** A sent user message's text bubble; long ones collapse behind a fade that is itself the "Show more" toggle. */
-export function UserMessageText({text}: {text: string}) {
+export function UserMessageText({
+  text,
+  renderImage,
+}: {
+  text: string;
+  renderImage?: RenderImageChip;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
   const [open, setOpen] = useState(false);
@@ -61,7 +87,7 @@ export function UserMessageText({text}: {text: string}) {
         style={collapsed ? {maxHeight: COLLAPSED_PX} : undefined}
         onCopy={copyWithUrls}
       >
-        {linkify(text)}
+        {linkify(text, renderImage)}
         {overflows && (
           // The faded bottom edge is the toggle, so the whole strip is clickable.
           <button
