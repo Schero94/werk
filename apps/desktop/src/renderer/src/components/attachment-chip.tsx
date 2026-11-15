@@ -1,5 +1,6 @@
+import type {PreviewMessage} from '@n8n-loop/protocol/host-api/preview';
 import {ExternalLinkIcon} from 'lucide-react';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 import {FileIcon, XIcon} from '@/components/icons';
 import {Markdown} from '@/components/markdown';
@@ -127,6 +128,7 @@ export function AttachmentChip({
               name={name}
               view={view}
               onOpenExternal={onOpenExternal}
+              onClose={() => setOpen(false)}
             />
           )}
         </Dialog>
@@ -140,13 +142,33 @@ function FileViewer({
   name,
   view,
   onOpenExternal,
+  onClose,
 }: {
   name: string;
   view: AttachmentView;
   onOpenExternal?: () => void;
+  onClose: () => void;
 }) {
+  // A page with focus keeps its keys in its frame; it posts the Escape presses it didn't use, which close the dialog.
+  const body = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      const msg = e.data as PreviewMessage;
+      if (msg?.source !== 'rokura-preview' || msg.type !== 'escape') return;
+      const frame = body.current?.querySelector('iframe');
+      if (frame && frame.contentWindow === e.source) close.current();
+    };
+
+    window.addEventListener('message', onMessage);
+
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
   return (
     <DialogContent
+      ref={body}
       showCloseButton={false}
       className="flex h-[calc(100dvh-6rem)] w-[calc(100vw-6rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
     >

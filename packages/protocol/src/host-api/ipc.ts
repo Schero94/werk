@@ -626,6 +626,11 @@ export interface Pushes {
   /** The window entered or left full screen; macOS hides the traffic lights there. */
   fullscreenChanged: boolean;
   /**
+   * Escape was pressed in a frame that keeps its keys and has no script of ours to pass it on (Chromium's PDF viewer),
+   * so the app's own Escape handling doesn't see it.
+   */
+  frameEscape: null;
+  /**
    * A browser tab opened, changed or (`closed`) went away; `reveal` when the agent opened something the user should
    * see; `touched` when the user clicked, typed or scrolled in the page themselves.
    */

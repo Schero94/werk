@@ -65,6 +65,14 @@ function openViewableFile(url: string): void {
 /** Chromium's built-in PDF viewer, which a frame showing a PDF attachment navigates into. */
 const PDF_VIEWER = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/';
 
+/** Whether a frame is Chromium's PDF viewer or inside it (the PDF itself sits in a frame of the viewer's). */
+function inPdfViewer(frame: Electron.WebFrameMain | null): boolean {
+  for (let f = frame; f; f = f.parent)
+    if (f.url.startsWith(PDF_VIEWER)) return true;
+
+  return false;
+}
+
 /** The app's single window, and the only page allowed to talk to the main process. */
 export class MainWindow {
   private win: BrowserWindow | null = null;
@@ -129,6 +137,16 @@ export class MainWindow {
         !e.url.startsWith('about:')
       )
         e.preventDefault();
+    });
+
+    // A focused PDF keeps its keys and runs none of our script, so its Escape never reaches the app; pass it on.
+    win.webContents.on('before-input-event', (_e, input) => {
+      if (
+        input.type === 'keyDown' &&
+        input.key === 'Escape' &&
+        inPdfViewer(win.webContents.focusedFrame)
+      )
+        this.push('frameEscape', null);
     });
 
     if (process.env.ELECTRON_RENDERER_URL)

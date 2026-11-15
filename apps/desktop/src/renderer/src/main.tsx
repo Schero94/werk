@@ -17,6 +17,18 @@ local()?.onFullscreenChanged(on => {
   document.body.toggleAttribute('data-fullscreen', on);
 });
 
+// Escape pressed in a PDF's frame, which keeps its keys: replay it on the frame's element, so whatever shows the PDF
+// (a dialog, a file tab) handles it as if the key had reached the app.
+local()?.onFrameEscape(() => {
+  (document.activeElement ?? document.body).dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+});
+
 applyTheme();
 showScrollbarsWhileScrolling();
 

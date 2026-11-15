@@ -163,6 +163,7 @@ export const pushChannels = {
   tabsChanged: 'tabs:changed',
   cloudProgress: 'cloud:progress',
   fullscreenChanged: 'window:fullscreen-changed',
+  frameEscape: 'window:frame-escape',
   browserChanged: 'browser:changed',
   findShow: 'find:show',
   findResult: 'find:result',

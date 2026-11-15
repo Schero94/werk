@@ -58,6 +58,7 @@ const LOCAL_ONLY_PUSHES = [
   'terminalExit',
   'tabsChanged',
   'fullscreenChanged',
+  'frameEscape',
   'browserChanged',
   'findShow',
   'findResult',
