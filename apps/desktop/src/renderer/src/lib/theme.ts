@@ -3,7 +3,8 @@ export type ColorMode = 'light' | 'dark';
 
 const STORAGE_KEY = 'rokura:theme';
 const listeners = new Set<() => void>();
-let preference: ThemePreference = 'system';
+const DEFAULT_PREFERENCE: ThemePreference = 'dark';
+let preference: ThemePreference = DEFAULT_PREFERENCE;
 let media: MediaQueryList | undefined;
 let initialized = false;
 
@@ -15,9 +16,9 @@ function readPreference(): ThemePreference {
   try {
     const value = localStorage.getItem(STORAGE_KEY);
 
-    return isThemePreference(value) ? value : 'system';
+    return isThemePreference(value) ? value : DEFAULT_PREFERENCE;
   } catch {
-    return 'system';
+    return DEFAULT_PREFERENCE;
   }
 }
 
@@ -73,8 +74,7 @@ export function setThemePreference(value: ThemePreference): void {
   preference = value;
 
   try {
-    if (value === 'system') localStorage.removeItem(STORAGE_KEY);
-    else localStorage.setItem(STORAGE_KEY, value);
+    localStorage.setItem(STORAGE_KEY, value);
   } catch {
     // Keep the choice for this session when storage is unavailable.
   }
