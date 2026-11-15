@@ -1,13 +1,11 @@
 import {
   describeAnswer,
-  describeQuestions,
   type Question,
   type QuestionAnswer,
 } from '@n8n-loop/protocol';
 import {
   type KeyboardEvent,
   useEffect,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -17,15 +15,11 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  PencilIcon,
-  SparkIcon,
   SpinnerIcon,
   XIcon,
 } from '@/components/icons';
-import {Kbd, ProposalNote} from '@/components/proposal-card';
+import {Kbd} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
-import {Input} from '@/components/ui/input';
-import {Textarea} from '@/components/ui/textarea';
 import {cn} from '@/lib/utils';
 
 import type {ApprovalItem} from './group-items';
@@ -55,12 +49,8 @@ function toAnswer(q: Question, d: Draft): QuestionAnswer | null {
   };
 }
 
-/** The tint of a picked option. */
-const PICKED =
-  'bg-[color-mix(in_srgb,var(--color-attention)_14%,var(--color-surface))]';
-
-const PICKED_HOVER =
-  'hover:bg-[color-mix(in_srgb,var(--color-attention)_20%,var(--color-surface))]';
+/** The row the keyboard is on, or the pointer is over. */
+const CURSOR = 'bg-[color-mix(in_srgb,var(--color-ink)_5%,transparent)]';
 
 /** Questions the agent asked: a form while waiting, then the answers given, left in place. */
 export function QuestionCard({
@@ -73,21 +63,18 @@ export function QuestionCard({
   const {action} = item;
   if (action.kind !== 'question') return null;
 
-  if (item.status === 'rejected') {
-    return (
-      <ProposalNote icon={<XIcon size={12} />}>
-        Not answered: {describeQuestions(action.questions)}
-      </ProposalNote>
-    );
-  }
+  // Skipped or dismissed, the questions settle into the same card as answers, each row reading "Skipped".
+  if (item.status === 'rejected')
+    return <Answered questions={action.questions} title="Not answered" />;
 
   if (item.status === 'approved') {
     if (action.skipped || !action.answers) {
-      return (
-        <ProposalNote icon={<XIcon size={12} />}>
-          Skipped: {describeQuestions(action.questions)}
-        </ProposalNote>
-      );
+      const title =
+        action.questions.length > 1
+          ? 'You skipped all questions'
+          : 'You skipped the question';
+
+      return <Answered questions={action.questions} title={title} />;
     }
 
     return <Answered questions={action.questions} answers={action.answers} />;
@@ -99,13 +86,81 @@ export function QuestionCard({
 }
 
 /** How long a picked answer stays in view before the next question opens. */
-const ADVANCE_MS = 220;
+const ADVANCE_MS = 500;
+
+/** One row of the menu. */
+interface Row {
+  /**
+   * option: one of the question's options. yes, no: a confirm's two answers. own: the "Add …" row made from what's
+   * typed into the filter. added: the user's own answer to a pick-any question, once added.
+   */
+  kind: 'option' | 'yes' | 'no' | 'own' | 'added';
+  /** The option or the typed answer itself. */
+  value: string;
+  label: string;
+  description?: string;
+  recommended?: boolean;
+  selected: boolean;
+}
+
+/** A question's rows: its options narrowed by the filter, then the user's own answer, added or to add. */
+function rowsOf(q: Question, d: Draft, query: string): Row[] {
+  if (q.type === 'confirm')
+    return [true, false].map(yes => {
+      const label = q.labels?.[yes ? 0 : 1] ?? (yes ? 'Yes' : 'No');
+
+      return {
+        kind: yes ? 'yes' : 'no',
+        value: label,
+        label,
+        selected: d.yes === yes,
+      };
+    });
+  if (q.type !== 'choice') return [];
+
+  const typed = query.trim();
+  const lower = typed.toLowerCase();
+  const options = q.options ?? [];
+  const rows: Row[] = options
+    .filter(o => o.label.toLowerCase().includes(lower))
+    .map(o => ({
+      kind: 'option',
+      value: o.label,
+      label: o.label,
+      description: o.description,
+      recommended: o.label === q.recommended,
+      selected: d.choices.includes(o.label),
+    }));
+
+  const added = d.text.trim();
+
+  if (q.multiple && added)
+    rows.push({kind: 'added', value: added, label: added, selected: true});
+
+  if (typed && !options.some(o => o.label.toLowerCase() === lower))
+    rows.push({
+      kind: 'own',
+      value: typed,
+      label: `Add “${typed}”`,
+      selected: false,
+    });
+
+  return rows;
+}
+
+/** What a row says at its end: the description where the cursor is, else a quiet tag. */
+function rowMeta(row: Row, current: boolean): string {
+  if (current && row.description) return row.description;
+  if (row.recommended) return 'Recommended';
+
+  return row.kind === 'added' ? 'Your own' : '';
+}
 
 /**
- * The questions one at a time: a progress bar and the open question on top, the others as one-line rows under it,
- * answered ones showing their answer. Picking a single answer (or Enter in a one-line field) moves on; any row or
- * progress segment reopens its question. Questions left blank go back as unanswered, so Send works once at least one
- * has an answer.
+ * The questions one at a time, as a small command menu: the question, a field to filter the options or type your own,
+ * and tight rows with a round mark for one answer or a checkbox for any. Picking one answer moves on (and sends, after
+ * the last); a pick-any question toggles with ↵ and moves on with ⌘↵ or the button. Questions left blank go back as
+ * unanswered.
  */
 function Pending({
   item,
@@ -121,8 +176,8 @@ function Pending({
   );
 
   const [step, setStep] = useState(0);
-  // How far the user has got, so rows they passed without answering read "Skipped" rather than not yet seen.
-  const [reached, setReached] = useState(0);
+  const [cursor, setCursor] = useState(0);
+  const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -131,25 +186,35 @@ function Pending({
   const multi = questions.length > 1;
   const last = step === questions.length - 1;
   const q = questions[step]!;
+  const d = drafts[step]!;
+  const many = q.type === 'choice' && !!q.multiple;
+
+  // Focus the open question's field so typing filters and the arrows move at once, as in a command menu.
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = card.current;
+    const field = el?.querySelector<HTMLElement>('input, textarea');
+    (field ?? el)?.focus({preventScroll: true});
+  }, [step]);
 
   const go = (i: number) => {
     clearTimeout(timer.current);
-    const to = Math.max(0, Math.min(questions.length - 1, i));
-    setStep(to);
-    setReached(r => Math.max(r, to));
+    setQuery('');
+    setCursor(0);
+    setStep(Math.max(0, Math.min(questions.length - 1, i)));
   };
 
   const update = (i: number, change: Partial<Draft>) =>
-    setDrafts(ds => ds.map((d, j) => (j === i ? {...d, ...change} : d)));
+    setDrafts(ds => ds.map((x, j) => (j === i ? {...x, ...change} : x)));
 
-  const respond = async (skipped: boolean) => {
-    if (busy || (!skipped && answered === 0)) return;
+  const respond = async (skipped: boolean, given = answers) => {
+    if (busy || (!skipped && !given.some(Boolean))) return;
     clearTimeout(timer.current);
     setBusy(true);
     const revised = {
       kind: 'question' as const,
       questions,
-      ...(skipped ? {skipped: true} : {answers}),
+      ...(skipped ? {skipped: true} : {answers: given}),
     };
 
     await onAnswer(item.id, true, undefined, revised).catch(() =>
@@ -159,514 +224,380 @@ function Pending({
 
   const next = () => (last ? void respond(false) : go(step + 1));
 
+  /** Leave the open question blank and move on; after the last, send what was answered, or skip if nothing was. */
+  const skipOne = () => {
+    const blank = {choices: [], text: '', yes: undefined};
+    update(step, blank);
+    if (!last) return go(step + 1);
+
+    const answersLeft = answers.map((a, i) => (i === step ? null : a));
+    void respond(!answersLeft.some(Boolean), answersLeft);
+  };
+
+  /** A single answer was picked: show it for a beat, then move on, sending after the last question. */
+  const picked = (change: Partial<Draft>) => {
+    update(step, change);
+    clearTimeout(timer.current);
+    const from = step;
+    // The draft above lands on the next render, so the send works from its own copy.
+    const given = questions.map((x, i) =>
+      toAnswer(x, i === from ? {...drafts[i]!, ...change} : drafts[i]!),
+    );
+
+    timer.current = setTimeout(
+      () =>
+        from === questions.length - 1
+          ? void respond(false, given)
+          : go(from + 1),
+      ADVANCE_MS,
+    );
+  };
+
+  const choose = (row: Row) => {
+    if (row.kind === 'yes' || row.kind === 'no')
+      return picked({yes: row.kind === 'yes'});
+    if (row.kind === 'added') return update(step, {text: ''});
+    setQuery('');
+    if (row.kind === 'own')
+      return many
+        ? update(step, {text: row.value})
+        : picked({text: row.value, choices: []});
+    if (!many) return picked({choices: [row.value], text: ''});
+    update(step, {
+      choices: row.selected
+        ? d.choices.filter(c => c !== row.value)
+        : [...d.choices, row.value],
+    });
+  };
+
+  const rows = rowsOf(q, d, query);
+
+  const at = Math.min(cursor, Math.max(0, rows.length - 1));
+  const count = d.choices.length + (d.text.trim() ? 1 : 0);
+  const nextLabel = last ? (multi ? 'Send' : 'Answer') : 'Next';
+
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      void respond(false);
-    }
+    if (busy) return;
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) next();
+    else if (e.key === 'ArrowDown' && rows.length)
+      setCursor(Math.min(rows.length - 1, at + 1));
+    else if (e.key === 'ArrowUp' && rows.length) setCursor(Math.max(0, at - 1));
+    else if (e.key === 'Enter' && !e.shiftKey) {
+      // In a long text answer, Enter is a new line.
+      if (q.type === 'text' && q.multiline) return;
+      if (q.type === 'text') next();
+      else if (rows[at]) choose(rows[at]);
+    } else return;
+    e.preventDefault();
   };
 
   return (
-    // role="presentation": it only catches ⌘↵ from the fields inside, and isn't a control itself.
-    // Shrinks to fit when its container caps the height: the question and the actions stay put, the answers scroll.
+    // role="presentation": it only routes the menu's keys from the field inside, and isn't a control itself.
+    // Shrinks to fit when its container caps the height: the question and the footer stay put, the rows scroll.
     <div
+      ref={card}
       role="presentation"
+      tabIndex={-1}
       onKeyDown={onKeyDown}
-      className="flex min-h-0 flex-col"
+      className="flex min-h-0 flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md) outline-none"
     >
-      {/* One card holds it all, like a settings group: the question as its first row, the answers as rows under it,
-          and the actions on the last row. */}
-      <div className="flex min-h-0 flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface px-5 shadow-(--shadow-sm)">
-        {/* Where you are, then the question. The progress bar stands in for a number tile. */}
-        <div className="flex shrink-0 flex-col gap-1.5 py-4">
-          <div className="flex items-center gap-3">
-            <span className="type-small font-medium text-muted-ink">
-              {multi
-                ? `Question ${step + 1} of ${questions.length}`
-                : 'A question for you'}
-              {q.type === 'choice' && q.multiple && ' · Pick any'}
-            </span>
-            {multi && (
-              // Mouse shortcut only: the rows below are the keyboard and screen reader way to jump.
-              <div className="ml-auto flex items-center gap-1" aria-hidden>
-                {questions.map((_, i) => (
-                  <button
-                    // The questions never change
-                    key={i}
-                    type="button"
-                    tabIndex={-1}
-                    disabled={busy}
-                    onClick={() => go(i)}
-                    className={cn(
-                      'h-1.5 rounded-full transition-all duration-(--duration-base) ease-(--ease-out)',
-                      i === step
-                        ? 'w-5 bg-attention'
-                        : answers[i]
-                          ? 'w-2.5 bg-ink'
-                          : 'w-2.5 bg-[color-mix(in_srgb,var(--color-ink)_14%,transparent)]',
-                    )}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-          <h3 className="type-body text-pretty whitespace-pre-wrap text-ink">
-            {q.prompt}
-          </h3>
-        </div>
-
-        <div className="-mx-5 min-h-0 overflow-y-auto px-5">
-          <QuestionField
-            key={step}
-            question={q}
-            draft={drafts[step]!}
+      <div className="flex shrink-0 items-baseline gap-2 px-4 pt-3.5 pb-1">
+        {step > 0 && (
+          <button
+            type="button"
+            onClick={() => go(step - 1)}
             disabled={busy}
-            onChange={change => update(step, change)}
-            onPicked={() => {
-              if (last) return;
-              clearTimeout(timer.current);
-              const from = step;
-              timer.current = setTimeout(() => go(from + 1), ADVANCE_MS);
-            }}
-            onSubmit={next}
-          />
-        </div>
-
-        {/* The last row: your own answer (for a choice) on the left, the actions on the right. */}
-        <div className="-mx-5 flex min-h-12 shrink-0 items-center gap-3 border-t border-hairline-soft px-5 py-2.5">
-          {multi && step > 0 && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="-ml-2"
-              onClick={() => go(step - 1)}
-              disabled={busy}
-            >
-              <ChevronLeftIcon size={13} />
-              Back
-            </Button>
-          )}
-          {q.type === 'choice' ? (
-            <OtherAnswer
-              key={step}
-              question={q}
-              draft={drafts[step]!}
-              disabled={busy}
-              onChange={change => update(step, change)}
-              onSubmit={next}
-            />
-          ) : (
-            <span className="flex-1" />
-          )}
-          <div className="flex shrink-0 items-center gap-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-muted-ink"
-              onClick={() => void respond(true)}
-              disabled={busy}
-            >
-              {multi ? 'Skip all' : 'Skip'}
-            </Button>
-            {last ? (
-              <Button
-                size="sm"
-                onClick={() => void respond(false)}
-                disabled={busy || answered === 0}
-              >
-                {busy && <SpinnerIcon size={13} />}
-                {!multi
-                  ? 'Answer'
-                  : answered === 0
-                    ? 'Send answers'
-                    : `Send ${answered} ${answered === 1 ? 'answer' : 'answers'}`}
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant={answers[step] ? 'default' : 'outline'}
-                onClick={next}
-                disabled={busy}
-              >
-                {answers[step] ? 'Next' : 'Skip'}
-                <ChevronRightIcon size={13} />
-              </Button>
-            )}
-          </div>
-        </div>
-
-        {/* The other questions, under the open one's actions. */}
-        {multi && (
-          <div className="-mx-5 flex max-h-32 shrink-0 flex-col overflow-y-auto border-t border-hairline-soft px-3 py-2">
-            {questions.map((other, i) =>
-              i === step ? null : (
-                <QuestionRow
-                  // The questions never change
-                  key={i}
-                  number={i + 1}
-                  prompt={other.prompt}
-                  answer={describeAnswer(other, answers[i])}
-                  passed={i <= reached}
-                  disabled={busy}
-                  onOpen={() => go(i)}
-                />
-              ),
-            )}
-          </div>
+            className="-ml-1 self-center text-muted-soft transition-colors duration-(--duration-fast) hover:text-ink"
+            aria-label="Previous question"
+          >
+            <ChevronLeftIcon size={13} />
+          </button>
         )}
+        <h3 className="min-w-0 flex-1 type-body text-pretty whitespace-pre-wrap text-ink">
+          {q.prompt}
+          {many && (
+            <span className="ml-2 type-small text-muted-soft">Pick any</span>
+          )}
+        </h3>
+        {multi && (
+          <span className="shrink-0 type-small text-muted-soft tabular-nums">
+            {step + 1} / {questions.length}
+          </span>
+        )}
+      </div>
+
+      <QuestionInput
+        question={q}
+        value={q.type === 'text' ? d.text : query}
+        disabled={busy}
+        onChange={value => {
+          if (q.type === 'text') update(step, {text: value});
+          else {
+            setQuery(value);
+            setCursor(0);
+          }
+        }}
+      />
+
+      {rows.length > 0 && (
+        <fieldset
+          disabled={busy}
+          className="flex min-h-0 min-w-0 flex-col overflow-y-auto p-1.5"
+        >
+          <legend className="sr-only">{q.prompt}</legend>
+          {rows.map((row, n) => (
+            <MenuRow
+              key={`${row.kind}:${row.value}`}
+              row={row}
+              round={!many}
+              current={n === at}
+              onHover={() => setCursor(n)}
+              onPick={() => choose(row)}
+            />
+          ))}
+        </fieldset>
+      )}
+
+      <div className="flex h-10 shrink-0 items-center gap-3 border-t border-hairline-soft bg-surface-soft pr-2 pl-4 type-caption text-muted-soft">
+        <Hints question={q} nextLabel={nextLabel} />
+        <span className="ml-auto flex items-center gap-2.5">
+          {many && (
+            <span className="tabular-nums">
+              {count ? `${count} picked` : 'None picked'}
+            </span>
+          )}
+          <Button
+            size="xs"
+            variant="ghost"
+            className="text-muted-ink"
+            onClick={skipOne}
+            disabled={busy}
+          >
+            Skip
+          </Button>
+          {/* Picking one answer moves on by itself, so only pick-any and typed answers need the button, and the
+              last of several questions, to send what was answered after going back. */}
+          {(many || q.type === 'text' || (last && multi)) && (
+            <Button
+              size="xs"
+              // Same light fill as a ticked checkbox, so finishing reads as part of picking.
+              className="bg-ink text-canvas hover:bg-ink/85"
+              onClick={next}
+              disabled={busy || (last && answered === 0)}
+            >
+              {busy && <SpinnerIcon size={12} />}
+              {nextLabel}
+              {!last && <ChevronRightIcon size={12} />}
+            </Button>
+          )}
+        </span>
       </div>
     </div>
   );
 }
 
-/** A question that isn't open, in one line: its prompt, and the answer given or "Skipped" once the user passed it. */
-function QuestionRow({
-  number,
-  prompt,
-  answer,
-  passed,
+/** The line under the question: a filter that also takes your own answer, or the answer field of a text question. */
+function QuestionInput({
+  question: q,
+  value,
   disabled,
-  onOpen,
+  onChange,
 }: {
-  number: number;
-  prompt: string;
-  answer: string | null;
-  passed: boolean;
+  question: Question;
+  value: string;
   disabled: boolean;
-  onOpen: () => void;
+  onChange: (value: string) => void;
 }) {
+  if (q.type === 'confirm') return null;
+  const line =
+    'mx-4 shrink-0 border-b border-hairline-soft bg-transparent type-small text-ink outline-none placeholder:text-muted-soft';
+
+  if (q.type === 'choice')
+    return (
+      <input
+        value={value}
+        disabled={disabled}
+        aria-label="Filter the answers, or type your own"
+        placeholder="Filter, or type your own…"
+        onChange={e => onChange(e.target.value)}
+        className={cn(line, 'h-9')}
+      />
+    );
+
+  const props = {
+    value,
+    disabled,
+    'aria-label': q.prompt,
+    placeholder: q.placeholder ?? 'Type your answer…',
+  };
+
+  return q.multiline ? (
+    <textarea
+      {...props}
+      onChange={e => onChange(e.target.value)}
+      className={cn(line, 'mb-2 min-h-20 resize-none py-2')}
+    />
+  ) : (
+    <input
+      {...props}
+      onChange={e => onChange(e.target.value)}
+      className={cn(line, 'mb-2 h-9')}
+    />
+  );
+}
+
+/** One tight row: its mark, the answer, and at the end its description where the cursor is. */
+function MenuRow({
+  row,
+  round,
+  current,
+  onHover,
+  onPick,
+}: {
+  row: Row;
+  round: boolean;
+  current: boolean;
+  onHover: () => void;
+  onPick: () => void;
+}) {
+  const own = row.kind === 'own';
+
   return (
     <button
       type="button"
-      onClick={onOpen}
-      disabled={disabled}
-      aria-label={`Question ${number}: ${prompt}${answer ? `. Answered: ${answer}` : passed ? '. Skipped' : ''}`}
-      className="group/q flex min-w-0 items-center gap-3 rounded-(--radius-control) px-2 py-1.5 text-left outline-none transition-colors duration-(--duration-fast) hover:bg-surface-soft focus-visible:bg-surface-soft"
+      aria-pressed={own ? undefined : row.selected}
+      title={row.description}
+      onMouseMove={onHover}
+      onClick={onPick}
+      className={cn(
+        'flex min-h-8 min-w-0 shrink-0 items-center gap-2.5 rounded-(--radius-control) px-2.5 py-1.5 text-left type-small outline-none',
+        current && CURSOR,
+      )}
     >
-      <StatusMarker number={number} answered={!!answer} />
+      <Mark selected={row.selected} round={round} dashed={own} />
       <span
         className={cn(
-          'min-w-0 flex-1 truncate type-small',
-          answer || passed ? 'text-muted-ink' : 'text-muted-soft',
+          'min-w-0 shrink-0 truncate',
+          own ? 'text-muted-ink' : 'text-ink',
         )}
       >
-        {prompt}
+        {row.label}
       </span>
-      {answer ? (
-        <span className="max-w-[40%] shrink-0 truncate type-small font-medium text-ink">
-          {answer}
-        </span>
-      ) : passed ? (
-        <span className="shrink-0 type-small text-muted-soft">Skipped</span>
-      ) : (
-        <ChevronRightIcon
-          size={12}
-          className="shrink-0 text-muted-soft opacity-0 transition-opacity duration-(--duration-fast) group-hover/q:opacity-100 group-focus-visible/q:opacity-100"
-        />
-      )}
+      <span className="ml-auto min-w-0 truncate text-muted-soft">
+        {rowMeta(row, current)}
+      </span>
     </button>
   );
 }
 
-/** A question's state in a list: a filled check once answered, its number in a ring while not. */
-function StatusMarker({number, answered}: {number: number; answered: boolean}) {
+/** The keys that work on the open question, in the footer. */
+function Hints({
+  question: q,
+  nextLabel,
+}: {
+  question: Question;
+  nextLabel: string;
+}) {
+  if (q.type === 'text')
+    return <Hint keys={q.multiline ? '⌘↵' : '↵'} label={nextLabel} />;
+  if (q.type === 'choice' && q.multiple)
+    return (
+      <>
+        <Hint keys="↵" label="Toggle" />
+        <Hint keys="⌘↵" label={nextLabel} />
+      </>
+    );
+
   return (
-    <span
-      aria-hidden
-      className={cn(
-        'inline-flex size-[18px] shrink-0 items-center justify-center rounded-full text-[10px] font-semibold tabular-nums',
-        answered
-          ? 'bg-ink text-canvas'
-          : 'border border-[color-mix(in_srgb,var(--color-ink)_18%,transparent)] text-muted-ink',
-      )}
-    >
-      {answered ? <CheckIcon size={10} /> : number}
+    <>
+      <Hint keys="↑↓" label="Move" />
+      <Hint keys="↵" label="Pick" />
+    </>
+  );
+}
+
+/** A key and what it does, in the footer. */
+function Hint({keys, label}: {keys: string; label: string}) {
+  return (
+    <span className="flex items-center gap-1">
+      <Kbd>{keys}</Kbd> {label}
     </span>
   );
 }
 
-/** Whether a key press came from somewhere the user types. */
-const fromTextField = (e: KeyboardEvent) => {
-  const t = e.target as HTMLElement;
-
-  return (
-    t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable
-  );
-};
-
-function QuestionField({
-  question: q,
-  draft,
-  disabled,
-  onChange,
-  onPicked,
-  onSubmit,
+/** An option's mark on the left of its row: round for one answer, a checkbox for any, filled once picked. */
+function Mark({
+  selected,
+  round,
+  dashed,
 }: {
-  question: Question;
-  draft: Draft;
-  disabled: boolean;
-  onChange: (change: Partial<Draft>) => void;
-  /** A single answer was picked, so the card can move on to the next question. */
-  onPicked: () => void;
-  onSubmit: () => void;
+  selected: boolean;
+  round: boolean;
+  dashed?: boolean;
 }) {
-  const submitOnEnter = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
-      e.preventDefault();
-      onSubmit();
-    }
-  };
-
-  // Choices and yes/no share one list of rows, picked by click or by number key.
-  const rows: {
-    label: string;
-    description?: string;
-    recommended?: boolean;
-    selected: boolean;
-    pick: () => void;
-  }[] =
-    q.type === 'choice'
-      ? (q.options ?? []).map(o => {
-          const selected = draft.choices.includes(o.label);
-
-          return {
-            label: o.label,
-            description: o.description,
-            recommended: o.label === q.recommended,
-            selected,
-            pick: () => {
-              if (q.multiple) {
-                onChange({
-                  choices: selected
-                    ? draft.choices.filter(c => c !== o.label)
-                    : [...draft.choices, o.label],
-                });
-              } else {
-                onChange({choices: [o.label], text: ''});
-                onPicked();
-              }
-            },
-          };
-        })
-      : q.type === 'confirm'
-        ? [true, false].map(yes => ({
-            label: q.labels ? q.labels[yes ? 0 : 1] : yes ? 'Yes' : 'No',
-            selected: draft.yes === yes,
-            pick: () => {
-              onChange({yes});
-              onPicked();
-            },
-          }))
-        : [];
-
-  // Each option's marker shows its number key, up to 9.
-  const numbered = rows.length > 1 && rows.length <= 9;
-
-  const pickByNumber = (e: KeyboardEvent) => {
-    if (
-      !numbered ||
-      disabled ||
-      fromTextField(e) ||
-      e.metaKey ||
-      e.ctrlKey ||
-      e.altKey
-    )
-      return;
-    const n = Number(e.key);
-
-    if (Number.isInteger(n) && n >= 1 && n <= rows.length) {
-      e.preventDefault();
-      rows[n - 1]!.pick();
-    }
-  };
-
-  const field = useRef<HTMLFieldSetElement>(null);
-  // Focus the question itself when it opens, not its first option: number keys pick straight away and Tab moves into
-  // the options, but no option shows the keyboard focus mark before the user has moved to it.
-  // A question's rows don't change while it's open, so this runs once.
-  const hasRows = rows.length > 0;
-  useEffect(() => {
-    if (hasRows) field.current?.focus({preventScroll: true});
-  }, [hasRows]);
-
-  return (
-    // tabIndex -1: focused from code so number keys work, never a Tab stop.
-    <fieldset
-      ref={field}
-      tabIndex={-1}
-      onKeyDown={pickByNumber}
-      className="min-w-0 outline-none"
-      disabled={disabled}
-    >
-      <legend className="sr-only">{q.prompt}</legend>
-
-      {rows.length > 0 && (
-        // Settings rows: the answer on the left, its number key and marker on the right, hairlines between. Rows bleed
-        // to the card's edge so their hover tint spans it, and pull their text back in line with the card's inset.
-        <div className="-mx-5 flex flex-col">
-          {rows.map((row, i) => (
-            <button
-              key={row.label}
-              type="button"
-              aria-pressed={row.selected}
-              onClick={row.pick}
-              className={cn(
-                'group/row flex w-full items-center gap-6 border-t border-hairline-soft px-5 py-3 text-left outline-none transition-colors duration-(--duration-fast) focus-visible:shadow-[inset_2px_0_0_var(--color-ink)]',
-                row.selected
-                  ? cn(PICKED, PICKED_HOVER)
-                  : 'hover:bg-[color-mix(in_srgb,var(--color-ink)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--color-ink)_4%,transparent)]',
-              )}
-            >
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 type-small font-medium text-ink">
-                  {row.label}
-                  {row.recommended && (
-                    <span className="inline-flex h-[18px] items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-attention)_22%,var(--color-surface))] px-1.5 text-[10.5px] font-medium text-ink">
-                      <SparkIcon size={9} />
-                      Recommended
-                    </span>
-                  )}
-                </span>
-                {row.description && (
-                  <span className="type-small text-pretty text-muted-ink">
-                    {row.description}
-                  </span>
-                )}
-              </span>
-              <span className="flex shrink-0 items-center gap-2">
-                {numbered && <Kbd className="opacity-60">{i + 1}</Kbd>}
-                <Mark
-                  selected={row.selected}
-                  round={q.type !== 'choice' || !q.multiple}
-                />
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {q.type === 'text' && (
-        <div className="border-t border-hairline-soft pt-3 pb-3">
-          {q.multiline ? (
-            <Textarea
-              value={draft.text}
-              placeholder={q.placeholder ?? 'Type your answer…'}
-              onChange={e => onChange({text: e.target.value})}
-              autoFocus
-              className="min-h-24 bg-surface"
-            />
-          ) : (
-            <Input
-              value={draft.text}
-              placeholder={q.placeholder ?? 'Type your answer…'}
-              onChange={e => onChange({text: e.target.value})}
-              onKeyDown={submitOnEnter}
-              autoFocus
-              className="h-9 bg-surface"
-            />
-          )}
-        </div>
-      )}
-    </fieldset>
-  );
-}
-
-/** An option's control on the right of its row: a radio for one answer, a checkbox for any, filled once picked. */
-function Mark({selected, round}: {selected: boolean; round: boolean}) {
   return (
     <span
       aria-hidden
       className={cn(
-        'inline-flex size-[18px] shrink-0 items-center justify-center border transition-colors duration-(--duration-fast)',
-        round ? 'rounded-full' : 'rounded-[5px]',
-        selected
-          ? 'border-ink bg-ink text-canvas'
-          : 'border-hairline bg-surface group-hover/row:border-[color-mix(in_srgb,var(--color-ink)_45%,transparent)]',
+        'flex size-3.5 shrink-0 items-center justify-center border transition-colors duration-(--duration-fast)',
+        round ? 'rounded-full' : 'rounded-[4px]',
+        selected ? 'border-ink bg-ink text-canvas' : 'border-muted-soft/60',
+        dashed && 'border-dashed',
       )}
     >
-      {selected && <CheckIcon size={10} />}
+      {selected && <CheckIcon size={9} />}
     </span>
-  );
-}
-
-/** Your own answer to a choice, typed into the card's last row beside the actions. */
-function OtherAnswer({
-  question: q,
-  draft,
-  disabled,
-  onChange,
-  onSubmit,
-}: {
-  question: Question;
-  draft: Draft;
-  disabled: boolean;
-  onChange: (change: Partial<Draft>) => void;
-  onSubmit: () => void;
-}) {
-  const id = useId();
-
-  return (
-    <label
-      htmlFor={id}
-      className="flex min-w-0 flex-1 cursor-text items-center gap-2.5"
-    >
-      <PencilIcon size={12} className="shrink-0 text-muted-soft" />
-      <span className="sr-only">Your own answer</span>
-      <Input
-        id={id}
-        value={draft.text}
-        disabled={disabled}
-        placeholder={
-          q.multiple ? 'Anything else? Type it here…' : 'Something else…'
-        }
-        onChange={e =>
-          onChange(
-            q.multiple
-              ? {text: e.target.value}
-              : {text: e.target.value, choices: []},
-          )
-        }
-        onKeyDown={e => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
-            e.preventDefault();
-            onSubmit();
-          }
-        }}
-        className="h-7 rounded-none border-0 bg-transparent px-0 py-0 type-small shadow-none focus-visible:ring-0 dark:bg-transparent"
-      />
-    </label>
   );
 }
 
 /**
- * Answered questions stay a card, settled and compact: one summary line, then a row per question with the same
- * markers as the form's rows and the answer at the end of the line. A row that doesn't fit expands to show it all.
+ * Answered questions stay a card, settled and read-only: "Answered" with the same filled mark a picked answer gets,
+ * then a row per question, the prompt quiet and the answer at the end of the line. A row that doesn't fit expands.
  */
 function Answered({
   questions,
   answers,
+  title,
 }: {
   questions: Question[];
-  answers: (QuestionAnswer | null)[];
+  /** None when the whole set was skipped: the header says so, with a crossed mark, and every row reads "Skipped". */
+  answers?: (QuestionAnswer | null)[];
+  title?: string;
 }) {
-  const given = questions.map((q, i) => describeAnswer(q, answers[i]));
+  const given = questions.map((q, i) =>
+    answers ? describeAnswer(q, answers[i]) : null,
+  );
+
   const count = given.filter(Boolean).length;
 
   return (
-    // The same card as the form, so the question settles in place.
+    // The same card as the form, so the question settles in place; no shadow, as nothing waits on the user.
     <div className="flex flex-col rounded-(--radius-card) border border-hairline bg-surface">
-      {/* Lined up with the row markers below. */}
-      <div className="px-5 pt-3.5 pb-1 type-small font-medium text-muted-ink">
-        {questions.length === 1
-          ? 'You answered a question'
-          : `You answered ${count} of ${questions.length} questions`}
+      <div className="flex items-baseline gap-3 px-4 pt-3.5 pb-1">
+        <span className="flex min-w-0 flex-1 items-center gap-2 type-body text-ink">
+          {answers ? (
+            <Mark selected round />
+          ) : (
+            <span
+              aria-hidden
+              className="flex size-3.5 shrink-0 items-center justify-center rounded-full border border-muted-soft/60 text-muted-soft"
+            >
+              <XIcon size={8} />
+            </span>
+          )}
+          {title ?? 'Answered'}
+        </span>
+        {answers && questions.length > 1 && (
+          <span className="shrink-0 type-small text-muted-soft tabular-nums">
+            {count} of {questions.length}
+          </span>
+        )}
       </div>
-      <ol className="flex flex-col px-3 pb-2.5">
+      <ol className="flex flex-col p-1.5">
         {questions.map((q, i) => (
           <AnsweredRow
             // The questions never change
             key={i}
-            number={i + 1}
             prompt={q.prompt}
             answer={given[i]?.trim() || null}
           />
@@ -681,11 +612,9 @@ function Answered({
  * lines, the row toggles open to show the whole prompt and the whole answer under it.
  */
 function AnsweredRow({
-  number,
   prompt,
   answer,
 }: {
-  number: number;
   prompt: string;
   answer: string | null;
 }) {
@@ -715,7 +644,6 @@ function AnsweredRow({
 
   const line = (
     <>
-      <StatusMarker number={number} answered={!!answer} />
       <span
         ref={promptRef}
         className={cn(
@@ -730,7 +658,7 @@ function AnsweredRow({
           ref={answerRef}
           className={cn(
             'max-w-[45%] shrink-0 truncate text-right type-small',
-            answer ? 'font-medium text-ink' : 'text-muted-soft',
+            answer ? 'text-ink' : 'text-muted-soft',
           )}
         >
           {answer ? (
@@ -758,7 +686,7 @@ function AnsweredRow({
   );
 
   const row = cn(
-    'flex w-full min-w-0 gap-3 px-2 py-1.5 text-left',
+    'flex min-h-8 w-full min-w-0 gap-3 px-2.5 py-1.5 text-left',
     open ? 'items-start' : 'items-center',
   );
 
@@ -782,9 +710,8 @@ function AnsweredRow({
         <div className={row}>{line}</div>
       )}
       {open && (
-        // Indented to line up with the prompt, past the marker.
-        <div className="pr-2 pb-2 pl-[38px]">
-          <div className="type-small font-medium whitespace-pre-wrap wrap-break-word text-ink">
+        <div className="px-2.5 pb-2">
+          <div className="type-small whitespace-pre-wrap wrap-break-word text-ink">
             {answer ? (
               <>
                 <span className="sr-only">You answered: </span>
