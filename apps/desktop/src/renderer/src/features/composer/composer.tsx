@@ -225,12 +225,17 @@ export function Composer({
     attachments.clear();
   };
 
-  // A newly attached image gets a chip where the caret is; deleting the chip later leaves the image attached.
+  // A newly attached image gets a chip where the caret is, once there's something typed for it to sit in; on an
+  // empty box it only goes in the strip. Deleting the chip later leaves the image attached.
   useEffect(() => {
     const fresh = images.filter(i => !placedImages.has(i.key)).map(i => i.key);
     if (!fresh.length) return;
     for (const key of fresh) placedImages.add(key);
-    input.current?.insertImages(fresh);
+    const typed = (input.current?.get() ?? []).some(s =>
+      typeof s === 'string' ? s.trim() !== '' : 'url' in s,
+    );
+
+    if (typed) input.current?.insertImages(fresh);
   }, [images]);
 
   // Put a stopped message back, ahead of anything typed since, its `[Image n]` as chips again.

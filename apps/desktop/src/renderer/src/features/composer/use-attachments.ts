@@ -54,6 +54,8 @@ export function useAttachments(draftKey: string) {
 
         reader.readAsDataURL(file);
       }
+
+      return added;
     },
     [update],
   );

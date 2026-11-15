@@ -85,8 +85,14 @@ export function copyWithUrls(e: ClipboardEvent<HTMLElement>): boolean {
   return true;
 }
 
-/** Marks the link chips inside `ref` that the selection covers, so each takes the selection colour whole. */
-export function useChipSelection(ref: RefObject<HTMLElement | null>): void {
+/**
+ * Marks the link chips inside `ref` that the selection covers, so each takes the selection colour whole. `also` adds
+ * other chips that should, e.g. the composer's image chips.
+ */
+export function useChipSelection(
+  ref: RefObject<HTMLElement | null>,
+  also?: string,
+): void {
   useEffect(() => {
     const update = () => {
       const root = ref.current;
@@ -94,7 +100,9 @@ export function useChipSelection(ref: RefObject<HTMLElement | null>): void {
       const selection = window.getSelection();
       const active = !!selection && !selection.isCollapsed;
 
-      for (const chip of root.querySelectorAll<HTMLElement>(CHIP_SELECTOR)) {
+      const selector = also ? `${CHIP_SELECTOR}, ${also}` : CHIP_SELECTOR;
+
+      for (const chip of root.querySelectorAll<HTMLElement>(selector)) {
         chip.toggleAttribute(
           'data-selected',
           active && selection.containsNode(chip, true),
@@ -105,7 +113,7 @@ export function useChipSelection(ref: RefObject<HTMLElement | null>): void {
     document.addEventListener('selectionchange', update);
 
     return () => document.removeEventListener('selectionchange', update);
-  }, [ref]);
+  }, [ref, also]);
 }
 
 /** An "L2" link chip in a sent message: icon, underlined short label and ↗; hover shows the URL, click opens it. */
