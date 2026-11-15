@@ -7,6 +7,7 @@ import {
   CpuIcon,
   FileDiffIcon,
   FileInputIcon,
+  FolderIcon,
   LifeBuoyIcon,
   MessageSquareIcon,
   PanelLeftIcon,
@@ -36,6 +37,11 @@ export interface AppCommandsInput {
   threads: ThreadSummary[];
   currentThreadId: string | null;
   projectName: (projectId: string) => string | undefined;
+  /** Every project, for the switcher. */
+  projects?: {id: string; name: string}[];
+  currentProjectId?: string | null;
+  /** Opens a new thread in another project. */
+  switchProject?: (projectId: string) => void;
   /** Set when a local thread is open: the explorer rows show then. */
   openExplorer?: (path?: string) => void;
   /** Set when the open thread has changes to show. */
@@ -69,6 +75,32 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       icon: <PlusIcon />,
       run: a.newThread,
     });
+
+  if (a.switchProject && (a.projects?.length ?? 0) > 1) {
+    const current = a.projects!.find(p => p.id === a.currentProjectId);
+    actions.push({
+      id: 'project',
+      group: 'Actions',
+      label: 'Switch project',
+      icon: <FolderIcon />,
+      keywords: 'project workspace open change',
+      meta: current?.name,
+      placeholder: 'Pick a project…',
+      items: () =>
+        a.projects!.map(p => ({
+          id: p.id,
+          group: 'Project',
+          label: p.name,
+          icon: <FolderIcon />,
+          meta: p.id === current?.id ? 'Current' : undefined,
+          back: true,
+          run: () => {
+            if (p.id !== current?.id) a.switchProject!(p.id);
+          },
+        })),
+    });
+  }
+
   if (a.settings?.models.length)
     actions.push({
       id: 'model',

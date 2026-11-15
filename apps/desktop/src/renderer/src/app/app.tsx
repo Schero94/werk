@@ -477,7 +477,11 @@ export function App() {
   }, [commandTabs.tabs, transcript.items]);
 
   // The project's files, browsed IDE-style with the sidebar as the tree.
-  const explorer = useExplorerTab(threadId);
+  // Keyed by thread, or by project on a new thread's page, so files can be browsed before the first message.
+  const explorerKey =
+    threadId ?? (session?.projectId ? `new:${session.projectId}` : null);
+
+  const explorer = useExplorerTab(explorerKey);
   const openExplorer = explorer.open;
   const cloudThread =
     workspace?.threads.find(t => t.id === threadId)?.placement === 'cloud';
@@ -1242,7 +1246,7 @@ export function App() {
         void host.newThread(id);
       },
       openExplorer:
-        session.threadId && !cloudThread
+        explorerKey && !cloudThread && placement !== 'cloud'
           ? path => {
               toThread();
               setActiveTabId(openExplorer(path));
@@ -2156,7 +2160,7 @@ export function App() {
                     >
                       {/* Keyed by thread so each thread's explorer starts at its own project. */}
                       <ExplorerView
-                        key={threadId}
+                        key={explorerKey}
                         active={showingArtifact && activeExplorer}
                         reveal={explorer.reveal}
                         sidebarHost={sidebarOpen ? artifactSidebarHost : null}

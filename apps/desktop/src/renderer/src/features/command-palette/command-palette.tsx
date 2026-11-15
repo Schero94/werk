@@ -23,6 +23,8 @@ export interface PaletteCommand {
   meta?: ReactNode;
   keywords?: string;
   run?: () => void;
+  /** In a nested list: after `run`, go back to the list above instead of closing the palette. */
+  back?: boolean;
   items?: () => PaletteCommand[] | Promise<PaletteCommand[]>;
   /** Search placeholder once `items` is open. */
   placeholder?: string;
@@ -195,6 +197,14 @@ export function CommandPalette({
       return;
     }
 
+    if (c.back && stack.length) {
+      c.run?.();
+      setStack(s => s.slice(0, -1));
+      setQuery('');
+
+      return;
+    }
+
     onOpenChange(false);
     c.run?.();
   };
@@ -252,9 +262,10 @@ export function CommandPalette({
       <DialogContent
         flush
         showCloseButton={false}
-        overlayClassName="bg-black/45 backdrop-blur-[2px]"
+        overlayClassName="bg-black/15 backdrop-blur-[2px] dark:bg-black/45"
         // Glass: a see-through surface that blurs and brightens what's behind, with a light top edge and inner sheen.
-        className="top-[18%] translate-y-0 bg-black/50 bg-linear-to-b from-white/[0.04] to-transparent shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_24px_64px_-12px_rgb(0_0_0/0.45)] ring-white/12 backdrop-blur-2xl backdrop-saturate-150 sm:max-w-160"
+        // Light mode: a frosted white sheet with a dark hairline instead.
+        className="top-[18%] translate-y-0 bg-white/75 bg-linear-to-b from-white/40 to-transparent shadow-[inset_0_1px_0_rgb(255_255_255/0.6),0_24px_64px_-12px_rgb(0_0_0/0.25)] ring-black/10 backdrop-blur-2xl backdrop-saturate-150 sm:max-w-160 dark:bg-black/50 dark:from-white/[0.04] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_24px_64px_-12px_rgb(0_0_0/0.45)] dark:ring-white/12"
         onKeyDown={onKeyDown}
       >
         {parent && (
@@ -269,6 +280,14 @@ export function CommandPalette({
         )}
         <CommandSearch
           autoFocus
+          // A row that keeps the palette open (`back`) may open something that grabs focus, like a new thread's
+          // composer; take it back so the keys keep working here.
+          onBlur={e => {
+            const input = e.currentTarget;
+            const dialog = input.closest('[role="dialog"]');
+            if (!dialog?.contains(e.relatedTarget as Node | null))
+              requestAnimationFrame(() => input.isConnected && input.focus());
+          }}
           value={query}
           onChange={e => setQuery(e.target.value)}
           placeholder={
@@ -356,7 +375,7 @@ export function CommandPalette({
           )}
         </div>
         <CommandFooter
-          className="bg-white/[0.03]"
+          className="bg-black/[0.03] dark:bg-white/[0.03]"
           keys={[
             ['↑↓', 'Navigate'],
             ['↵', shown[active]?.expand ? 'Open' : 'Run'],

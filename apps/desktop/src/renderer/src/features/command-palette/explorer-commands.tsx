@@ -44,14 +44,16 @@ async function around(path: string, line: number, query: string) {
   };
 
   return (
-    <pre className="max-h-60 overflow-auto border-y border-white/8 bg-black/30 py-1.5 font-mono text-[12px] leading-5">
+    <pre className="max-h-60 overflow-auto border-y border-black/8 bg-black/[0.04] py-1.5 dark:border-white/8 dark:bg-black/30 font-mono text-[12px] leading-5">
       {lines.slice(from - 1, to).map((text, i) => {
         const n = from + i;
 
         return (
           <div
             key={n}
-            className={n === line ? 'bg-white/8 text-ink' : 'text-body'}
+            className={
+              n === line ? 'bg-black/6 text-ink dark:bg-white/8' : 'text-body'
+            }
           >
             <span className="inline-block w-12 pr-3 text-right text-muted-ink select-none">
               {n}
