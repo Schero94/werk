@@ -2,11 +2,14 @@ import type {DevDataState} from '@n8n-loop/protocol/host-api/types';
 import {
   CheckIcon,
   DatabaseIcon,
+  FlaskConicalIcon,
   FolderOpenIcon,
+  LoaderCircleIcon,
   SparklesIcon,
   Trash2Icon,
 } from 'lucide-react';
 
+import {type Branding, setBranding, useBranding} from '@/lib/branding';
 import {local as localApi} from '@/lib/host';
 import {getThemePreference, setThemePreference} from '@/lib/theme';
 
@@ -15,6 +18,11 @@ const APPEARANCES: {id: Appearance; label: string}[] = [
   {id: 'light', label: 'Light'},
   {id: 'dark', label: 'Dark'},
   {id: 'system', label: 'Follow system'},
+];
+
+const BRANDINGS: {id: Branding; label: string}[] = [
+  {id: 'default', label: 'Default (n8n Loop)'},
+  {id: 'share', label: 'Share (Roku)'},
 ];
 
 import {useState} from 'react';
@@ -34,7 +42,7 @@ function threads(n: number): string {
 }
 
 /**
- * The DEV pill, which in the dev build switches the app's data folder: a fresh one (factory settings),
+ * The dev button (a flask), which in the dev build switches the app's data folder: a fresh one (factory settings),
  * one saved earlier, or the folder shared with the stable app. Switching reloads the window.
  */
 export function DevDataMenu() {
@@ -42,6 +50,7 @@ export function DevDataMenu() {
   const [state, setState] = useState<DevDataState | null>(null);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<Appearance>(getThemePreference);
+  const branding = useBranding();
 
   const pickAppearance = (next: Appearance) => {
     // The app's own theme preference wins over the system hint, so set both.
@@ -76,13 +85,17 @@ export function DevDataMenu() {
               state?.path ??
               'Development build (pnpm desktop): click to switch databases'
             }
-            // The same accent as the logo tile in the sidebar, so the two always match.
-            className="mr-1.5 shrink-0 cursor-pointer rounded-full bg-accent-3 px-2 py-px text-[10px] leading-4 font-semibold tracking-wide text-on-accent-3 uppercase [-webkit-app-region:no-drag] disabled:opacity-60"
+            aria-label={busy ? 'Switching database' : 'Development build'}
+            className="mr-1.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-ink text-surface [-webkit-app-region:no-drag] hover:bg-ink/85 disabled:opacity-60"
             disabled={busy}
           />
         }
       >
-        {busy ? 'Switching…' : 'Dev'}
+        {busy ? (
+          <LoaderCircleIcon size={12} className="animate-spin" />
+        ) : (
+          <FlaskConicalIcon size={12} />
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
@@ -169,6 +182,22 @@ export function DevDataMenu() {
                 <CheckIcon size={13} />
               </span>
               {a.label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Branding</DropdownMenuLabel>
+          {BRANDINGS.map(b => (
+            <DropdownMenuItem
+              key={b.id}
+              closeOnClick={false}
+              onClick={() => setBranding(b.id)}
+            >
+              <span className={branding === b.id ? '' : 'invisible'}>
+                <CheckIcon size={13} />
+              </span>
+              {b.label}
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>

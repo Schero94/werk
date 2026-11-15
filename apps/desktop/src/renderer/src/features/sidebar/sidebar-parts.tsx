@@ -1,7 +1,9 @@
 import type {ComponentProps} from 'react';
 
 import {Logo} from '@/components/logo';
+import {ShareLogo} from '@/components/share-logo';
 import {Button} from '@/components/ui/button';
+import {useBranding} from '@/lib/branding';
 import {cn} from '@/lib/utils';
 
 /** The sidebar column. It keeps its width while the app's shell animates around it, and slides out when hidden. */
@@ -19,8 +21,13 @@ function SidebarFrame({className, ...props}: ComponentProps<'aside'>) {
   );
 }
 
-/** The app's logo and name, above the sidebar's content. The window controls live in the top bar. */
+/**
+ * The app's logo and name, above the sidebar's content. The window controls live in the top bar.
+ * The dev build can switch it to the old Roku bunny for sharing (see `lib/branding`).
+ */
 function SidebarTop({className, ...props}: ComponentProps<'div'>) {
+  const share = useBranding() === 'share';
+
   return (
     <div
       className={cn(
@@ -29,8 +36,10 @@ function SidebarTop({className, ...props}: ComponentProps<'div'>) {
       )}
       {...props}
     >
-      <Logo size={28} />
-      <span className="truncate type-body font-semibold text-ink">Loop</span>
+      {share ? <ShareLogo size={28} /> : <Logo size={28} />}
+      <span className="truncate type-body font-semibold text-ink">
+        {share ? 'Roku' : 'Loop'}
+      </span>
     </div>
   );
 }
