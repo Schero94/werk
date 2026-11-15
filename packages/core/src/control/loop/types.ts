@@ -11,6 +11,7 @@ import type {AgentRole} from '../../intelligence/context/system-prompt.ts';
 import type {ModelHarness} from '../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../intelligence/models/model-config.ts';
 import type {Tools} from '../capabilities/tools/registry.ts';
+import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
 
 /**
  * The conversation as it changed since the last checkpoint: `messages` replace the history from index `at` on (see
@@ -48,6 +49,8 @@ export interface ChildOptions {
   id: string;
   role: AgentRole;
   tools: Tools;
+  /** Tools it looks up in a tool catalog of its own, beside `tools`; without them it has no catalog. */
+  deferred?: readonly ToolNamespace[];
   maxSteps: number;
   policy?: ApprovalPolicy;
   model?: LanguageModel;

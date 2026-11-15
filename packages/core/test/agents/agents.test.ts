@@ -5,7 +5,15 @@ import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
 import {MockLanguageModelV4} from 'ai/test';
+import {z} from 'zod';
 
+import {
+  defineTool,
+  ok,
+  type Tool,
+  toolFromDef,
+} from '../../src/control/capabilities/tools/define-tool.ts';
+import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
 import {
   AGENT_TYPES,
   type AgentRecord,
@@ -18,6 +26,7 @@ import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 function setup(
   steps: ReturnType<typeof textStep>[],
   store = new MemoryAgentStore(),
+  services?: ToolNamespace[],
 ) {
   const {dir, sandbox} = tempSandbox();
   writeFileSync(path.join(dir, 'auth.ts'), 'export function login() {}\n');
@@ -35,6 +44,7 @@ function setup(
         sandbox,
         store,
         parentId: 'thread-1',
+        ...(services ? {services} : {}),
       }),
     onEvent: e => events.push(e),
   });
@@ -202,6 +212,79 @@ test('a subagent that runs out of steps says how to resume it', async () => {
   assert.match(parentPrompt, /it used all its steps/);
   assert.match(parentPrompt, /resume: \\"call-1\\"/);
   assert.equal(store.load('call-1')?.status, 'step-limit');
+});
+
+/** A connected service's tool as an MCP server gives it: asked about unless the policy lets it through. */
+function serviceTool(name: string, readOnly: boolean, ran: string[]): Tool {
+  const tool = toolFromDef(
+    defineTool({
+      description: `${name} in the tracker.`,
+      schema: z.object({}),
+      approval: async input => ({
+        decision: 'ask',
+        action: {kind: 'mcp', server: 'tracker', tool: name, input},
+      }),
+      async run() {
+        ran.push(name);
+
+        return ok('3 open issues', name);
+      },
+    }),
+  );
+
+  return {...tool, policy: {...tool.policy, readOnly}};
+}
+
+test("a subagent reads connected services without asking, and can't reach the tools that change them", async () => {
+  const ran: string[] = [];
+  const call = (tool: string, id: string) =>
+    callsStep(['call_tool', {namespace: 'tracker', tool}, id]);
+
+  const {model, events, session} = setup(
+    [
+      spawn('call-1', {task: 'How many issues are open?'}),
+      call('list_issues', 'sub-1'),
+      call('create_issue', 'sub-2'),
+      textStep('3 issues are open.'),
+      textStep('Three.'),
+    ],
+    undefined,
+    [
+      {
+        name: 'tracker',
+        tools: {
+          list_issues: serviceTool('list_issues', true, ran),
+          create_issue: serviceTool('create_issue', false, ran),
+        },
+      },
+      // Nothing in it reads, so the subagent isn't told about it at all.
+      {name: 'mailer', tools: {send: serviceTool('send', false, ran)}},
+    ],
+  );
+
+  await session.handle({type: 'session.message', text: 'how many issues?'});
+
+  const childCall = model.doStreamCalls[1]!;
+  assert.deepEqual(childCall.tools?.map(t => t.name).sort(), [
+    'call_tool',
+    'find_tools',
+    'list_files',
+    'read_file',
+    'run_command',
+    'search',
+  ]);
+
+  const childPrompt = JSON.stringify(childCall.prompt);
+  assert.match(childPrompt, /# Tool catalog\\n- tracker: list_issues\\n/);
+  assert.doesNotMatch(childPrompt, /create_issue|mailer/);
+
+  // The read ran without a question; the write was never there to call.
+  assert.deepEqual(ran, ['list_issues']);
+  assert.equal(events.filter(e => e.type === 'approval.request').length, 0);
+  assert.match(
+    JSON.stringify(model.doStreamCalls[3]!.prompt),
+    /No tool \\"create_issue\\" in tracker/,
+  );
 });
 
 function record(patch: Partial<AgentRecord>): AgentRecord {

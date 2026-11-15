@@ -28,6 +28,7 @@ import {
   toolFromDef,
 } from '../tools/define-tool.ts';
 import {builtinTools, type Tools} from '../tools/registry.ts';
+import {readOnlyNamespaces, type ToolNamespace} from '../tools/tool-catalog.ts';
 
 /** A kind of subagent: what it's for, how it's told to work, and what it may use. */
 export interface AgentType {
@@ -35,6 +36,8 @@ export interface AgentType {
   description: string;
   role: AgentRole;
   tools: Tools;
+  /** It also gets the connected services' tools that only read, in a tool catalog of its own. */
+  services?: boolean;
   maxSteps: number;
 }
 
@@ -47,15 +50,16 @@ const SUBAGENT_INTRO =
 export const AGENT_TYPES: Record<string, AgentType> = {
   explore: {
     description:
-      'Read-only research in the workspace: finds where things are, how code works, what calls what. Returns a report with file:line references.',
+      'Read-only research in the workspace and in connected services: finds where things are, how code works, what calls what, what a service holds. Returns a report with file:line references and links.',
     role: {
       intro: SUBAGENT_INTRO,
-      howToWork: `- You are read-only: you find and read, you never change files. Only read-only commands run (ls, cat, rg, git log/diff/show and the like).
-- Search broadly first (list_files, search), then read what matters. Call several tools in one reply when they don't depend on each other; they run at the same time.
+      howToWork: `- You are read-only: you find and read, you never change anything. Only read-only commands run (ls, cat, rg, git log/diff/show and the like), and of a connected service's tools you have only the ones that read.
+- Search broadly first (list_files and search in the workspace; the tool catalog, when the context gives one, for a connected service), then read what matters. Call several tools in one reply when they don't depend on each other; they run at the same time.
 - Stop as soon as you can answer. Don't read further than the task needs.
-- Your final message is all the main agent gets, so make it the report: lead with the answer, cite places as path:line instead of pasting long code, and say what you couldn't find or aren't sure of. Keep it under about 400 words unless the task asks for more.`,
+- Your final message is all the main agent gets, so make it the report: lead with the answer, cite places as path:line instead of pasting long code and records by their link or id, and say what you couldn't find or aren't sure of. Keep it under about 400 words unless the task asks for more.`,
     },
     tools: pick('read_file', 'list_files', 'search', 'run_command'),
+    services: true,
     maxSteps: 200,
   },
 };
@@ -113,6 +117,11 @@ export interface AgentToolsOptions {
   modelHarness?: ModelHarness;
   /** Where subagents work; the parent session's sandbox by default. */
   sandbox?: Sandbox;
+  /**
+   * The connected services, as the parent's tool catalog has them. Subagents that work in services get each one's
+   * read-only tools, allowed without asking; without this they work in the workspace only.
+   */
+  services?: readonly ToolNamespace[];
   store: AgentStore;
   /** The parent session's id; subagents of the same kind share a prompt cache key under it. */
   parentId: string;
@@ -128,15 +137,15 @@ const RESUME_MESSAGE =
   'You were interrupted before you finished. Carry on with the task from where you left off, then give your final report.';
 
 const SECTION = `${SPAWN_AGENT} hands a task to a subagent that works in its own context and returns only its report, which keeps this conversation small. Several calls in one reply run in parallel.
-- Use it for open-ended exploration across many files ("how does X work", "find everything that uses Y"), and for several independent questions at once.
+- Use it for open-ended exploration across many files, or many records in a connected service ("how does X work", "find everything that uses Y", "what was decided about Z"), and for several independent questions at once.
 - It costs far more than doing the work yourself: a subagent starts from nothing, rereads the project and makes its own model calls, often several times the tokens of a direct search or read. Spawn one only when it saves this conversation a lot of reading, or lets independent work run in parallel.
-- Don't use it for what one read or search answers, when you already know which files to look at, or for anything that changes files: subagents are read-only, and you make the changes.
+- Don't use it for what one read or search answers, when you already know where to look, or for anything that changes files or a service: subagents are read-only (of a service's tools they have only the ones its server marks as reading), and you make the changes.
 - A subagent can't see this conversation. Brief it like a colleague who just walked in: the goal, what you already know, where to start, and what its report should contain.
 - Its report is a lead, not a fact: check what you rely on before acting on it.
 - Its report is notes for you, not your answer: don't paste it to the user. Work out what matters and say it in your own words, as Your reply describes.`;
 
 /** The habit the main agent's "How to work" list gets while subagents are available. */
-const HOW_TO_WORK = `Hand exploration that would mean reading across many files to subagents with ${SPAWN_AGENT}, and do small, targeted lookups yourself (see Subagents).`;
+const HOW_TO_WORK = `Hand exploration that would mean reading across many files, or many records in a connected service, to subagents with ${SPAWN_AGENT}, and do small, targeted lookups yourself (see Subagents).`;
 
 /** The `spawn_agent` tool and the system prompt section that says when to use it. */
 export function agentTools(opts: AgentToolsOptions): ToolProvider {
@@ -246,6 +255,16 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
   };
 }
 
+/** The connected services' read-only tools, for a kind of subagent that works in services, where there are any. */
+function servicesFor(
+  type: AgentType,
+  opts: AgentToolsOptions,
+): {deferred?: ToolNamespace[]} {
+  return type.services && opts.services
+    ? {deferred: readOnlyNamespaces(opts.services)}
+    : {};
+}
+
 async function runAgent(
   opts: AgentToolsOptions,
   type: AgentType,
@@ -293,6 +312,7 @@ async function runAgent(
     policy: 'read-only',
     maxSteps: type.maxSteps,
     tools: type.tools,
+    ...servicesFor(type, opts),
     role: type.role,
     cacheKey: `${opts.parentId}:${record.agent}`,
     history,

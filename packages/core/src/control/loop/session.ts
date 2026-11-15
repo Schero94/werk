@@ -431,6 +431,8 @@ export class Session {
 
   /** A child run on this session's engine, e.g. a subagent: same ports, no more permissive than this session. */
   private spawn(opts: ChildOptions): ChildRun {
+    const deferred = opts.deferred && [...opts.deferred];
+
     return new Session({
       id: opts.id,
       model: opts.model ?? this.opts.model,
@@ -442,6 +444,12 @@ export class Session {
       policy: narrowerPolicy(opts.policy ?? 'read-only', this.opts.policy),
       maxSteps: opts.maxSteps,
       tools: opts.tools,
+      // A catalog of its own, without what else comes with extra tools: it's still a child, not a main agent.
+      ...(deferred && {
+        loadTools: async () => ({tools: {}, deferred}),
+        watchWorkspace: false,
+        memory: false,
+      }),
       role: opts.role,
       cacheKey: opts.cacheKey,
       middleware: this.opts.middleware,

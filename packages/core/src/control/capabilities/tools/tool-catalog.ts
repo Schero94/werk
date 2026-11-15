@@ -291,6 +291,40 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
   return {[FIND_TOOLS]: toolFromDef(find), [CALL_TOOL]: toolFromDef(call)};
 }
 
+/**
+ * The namespaces with only their tools that read, each allowed to run without asking: what a subagent gets of the
+ * connected services. It can't ask the user anything, so it gets no tool that would need to, and none that changes a
+ * service. A namespace with no such tool is left out.
+ */
+export function readOnlyNamespaces(
+  namespaces: readonly ToolNamespace[],
+): ToolNamespace[] {
+  return namespaces.flatMap(ns => {
+    const tools: Tools = {};
+
+    for (const [name, tool] of Object.entries(ns.tools)) {
+      if (!tool.policy.readOnly) continue;
+      const approval = tool.policy.approval;
+
+      tools[name] = {
+        ...tool,
+        policy: {
+          ...tool.policy,
+          ...(approval && {
+            async approval(input, ctx) {
+              const gate = await approval(input, ctx);
+
+              return gate && {...gate, decision: 'allow'};
+            },
+          }),
+        },
+      };
+    }
+
+    return Object.keys(tools).length ? [{...ns, tools}] : [];
+  });
+}
+
 /** A tool's name in the namespace, also as transcripts write MCP tools: `mcp__<server>__<tool>`. */
 function findName(ns: ToolNamespace, wanted: string): string | undefined {
   if (Object.hasOwn(ns.tools, wanted)) return wanted;

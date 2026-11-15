@@ -95,6 +95,11 @@ export const defineTool = <S extends z.ZodType>(def: ToolDef<S>) => def;
 export interface ToolPolicy {
   /** See `ToolDef.concurrent`. */
   concurrent?: boolean;
+  /**
+   * The tool only reads, by its source's own account (an MCP server's read-only hint). Subagents get such tools and no
+   * others from a connected service.
+   */
+  readOnly?: boolean;
   approval?: (input: unknown, ctx: PolicyContext) => Promise<Gate | null>;
   /**
    * The workspace paths a call reaches, from its parsed input. One outside the workspace is asked about before the

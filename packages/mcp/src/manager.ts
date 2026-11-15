@@ -284,6 +284,7 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
           : {ok: false, error: 'Expected an object.'},
     },
     policy: {
+      readOnly,
       async approval(input, {policy}) {
         return {
           decision: decideMcp(policy, readOnly),

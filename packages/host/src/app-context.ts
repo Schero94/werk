@@ -310,6 +310,8 @@ export class AppContext {
             providerOptions,
             modelHarness,
             sandbox: runtime.sandbox,
+            // The MCP servers this thread has; subagents get their read-only tools.
+            services: mcp.deferred ?? [],
             store: store.agentStore(threadId),
             parentId: threadId,
           }),
