@@ -35,9 +35,10 @@ const none = {auth: 'none' as const, secrets: []};
 
 /**
  * Servers whose config was checked against the vendor's docs, and for OAuth ones that the endpoint
- * offers dynamic client registration (Rokura signs in as its own client). Vercel and Figma are left
- * out: their servers only accept clients they approved. Checked October 2026. Slack's server has no dynamic
- * client registration either and isn't in the registry, so it's listed with a user token. Checked November 2026.
+ * offers dynamic client registration (Rokura signs in as its own client). Vercel is left out: its server
+ * only accepts clients it approved. Checked October 2026. Slack's server has no dynamic client registration
+ * either and isn't in the registry, so it's listed with a user token. Figma's remote server refuses to
+ * register Rokura (403), so it's listed as the Figma desktop app's local server. Checked November 2026.
  */
 export const CURATED: readonly Curated[] = [
   {
@@ -157,6 +158,31 @@ export const CURATED: readonly Curated[] = [
     site: 'atlassian.com',
     tags: ['jira', 'confluence', 'issues', 'wiki'],
     config: {url: 'https://mcp.atlassian.com/v1/mcp'},
+    ...oauth,
+  },
+  {
+    id: 'figma',
+    server: 'figma',
+    name: 'Figma',
+    description:
+      'Designs, components and variables from the Figma desktop app on this computer.',
+    homepage: 'https://developers.figma.com/docs/figma-mcp-server/',
+    site: 'figma.com',
+    tags: ['design', 'ui', 'mockups'],
+    // Served by the desktop app once its MCP server is turned on (Preferences → Enable Dev Mode MCP Server).
+    config: {url: 'http://127.0.0.1:3845/mcp'},
+    ...none,
+  },
+  {
+    id: 'miro',
+    server: 'miro',
+    name: 'Miro',
+    description:
+      'Read and create Miro boards: diagrams, docs, sticky notes and tables.',
+    homepage: 'https://developers.miro.com/docs/miro-mcp',
+    site: 'miro.com',
+    tags: ['whiteboard', 'boards', 'diagrams', 'design'],
+    config: {url: 'https://mcp.miro.com/'},
     ...oauth,
   },
   {
