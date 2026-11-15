@@ -5,6 +5,8 @@ export {
   SidebarLabel,
   SidebarMeta,
   SidebarNav,
+  SidebarRow,
+  SidebarRowMain,
   SidebarScroll,
   SidebarSection,
   SidebarTop,

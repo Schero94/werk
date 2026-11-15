@@ -11,9 +11,6 @@
   border-right: 1px solid var(--color-hairline-soft);
   background: var(--color-surface-soft);
 }
-.code-guide-nav {
-  padding: 8px 0 16px;
-}
 .code-guide-intro {
   padding: 24px 26px;
   border-bottom: 1px solid var(--color-hairline);
@@ -38,83 +35,6 @@
   color: var(--color-body);
   max-width: 760px;
   margin: 0;
-}
-.code-guide-nav-heading {
-  display: flex;
-  justify-content: space-between;
-  padding: 0 10px 8px;
-  font-size: 9px;
-  letter-spacing: 0.04em;
-  color: var(--color-muted-ink);
-}
-.code-guide-nav-heading > span:first-child {
-  text-transform: uppercase;
-}
-.code-guide-nav nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.code-guide-reference {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 9px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  text-align: left;
-  background: none;
-  color: var(--color-muted-ink);
-  width: 100%;
-  cursor: pointer;
-}
-.code-guide-reference:hover {
-  background: var(--color-surface-card);
-}
-.code-guide-reference:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: -2px;
-}
-.code-guide-reference.is-current {
-  background: var(--color-surface);
-  border-color: var(--color-hairline);
-  color: var(--color-ink);
-  box-shadow: var(--shadow-sm);
-}
-.code-guide-number {
-  width: 18px;
-  height: 18px;
-  border: 1px solid var(--color-hairline);
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  line-height: 1;
-  font-size: 10px;
-  flex-shrink: 0;
-}
-.is-current .code-guide-number {
-  background: var(--color-primary);
-  color: var(--color-surface);
-  border-color: transparent;
-}
-.code-guide-reference-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.code-guide-reference-text strong {
-  font-size: 11px;
-  font-weight: 550;
-}
-.code-guide-reference-text > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 10px;
-  color: var(--color-muted-ink);
-  font-family: monospace;
 }
 .code-guide-main {
   display: flex;

@@ -1,11 +1,6 @@
 import type {CodeGuideSnapshot} from '@n8n-loop/protocol/host-api/code-guide';
 import {cn} from 'cn';
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  FileCode2Icon,
-  XIcon,
-} from 'lucide-react';
+import {ChevronLeftIcon, FileCode2Icon, XIcon} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 
@@ -13,8 +8,12 @@ import {Markdown} from '@/components/markdown';
 import {CodeViewer} from '@/features/changes/lazy-viewers';
 import {
   SidebarFrame,
+  SidebarLabel,
   SidebarNav,
+  SidebarRow,
+  SidebarRowMain,
   SidebarScroll,
+  SidebarSection,
   SidebarTop,
 } from '@/features/sidebar';
 import {host} from '@/lib/host';
@@ -207,45 +206,49 @@ function CodeGuideContent({
         </SidebarNav>
       </div>
       <SidebarScroll>
-        <div className="code-guide-nav">
-          <div className="code-guide-nav-heading">
-            <span>Walkthrough</span>
-            <span>{guide.references.length} references</span>
-          </div>
-          <nav aria-label="Code references">
-            {guide.references.map((reference, i) => (
-              <button
+        <SidebarSection>Walkthrough</SidebarSection>
+        {/* Rows like the thread list's: step number, title (up to two lines). */}
+        <nav aria-label="Code references" className="flex flex-col gap-px">
+          {guide.references.map((reference, i) => {
+            const path = guide.files[reference.file]?.path;
+
+            return (
+              <SidebarRow
                 key={i}
-                type="button"
-                className={cn(
-                  'code-guide-reference',
-                  i === index && 'is-current',
-                )}
-                aria-current={i === index ? 'step' : undefined}
-                onClick={() =>
-                  sections.current[i]?.scrollIntoView({
-                    behavior: window.matchMedia(
-                      '(prefers-reduced-motion: reduce)',
-                    ).matches
-                      ? 'instant'
-                      : 'smooth',
-                    block: 'start',
-                  })
-                }
+                active={i === index}
+                className="h-auto min-h-[30px]"
               >
-                <span className="code-guide-number">{i + 1}</span>
-                <span className="code-guide-reference-text">
-                  <strong>{reference.title}</strong>
-                  <span>
-                    {guide.files[reference.file]?.path.split('/').pop()}:
-                    {reference.startLine}
+                <SidebarRowMain
+                  className="items-start py-1.5"
+                  aria-current={i === index ? 'step' : undefined}
+                  title={`${reference.title}\n${path ?? ''}:${reference.startLine}`}
+                  onClick={() =>
+                    sections.current[i]?.scrollIntoView({
+                      behavior: window.matchMedia(
+                        '(prefers-reduced-motion: reduce)',
+                      ).matches
+                        ? 'instant'
+                        : 'smooth',
+                      block: 'start',
+                    })
+                  }
+                >
+                  <span
+                    className={cn(
+                      'w-3 shrink-0 text-center type-caption tabular-nums',
+                      i === index ? 'text-ink' : 'text-muted-soft',
+                    )}
+                  >
+                    {i + 1}
                   </span>
-                </span>
-                {i === index && <ChevronRightIcon size={14} />}
-              </button>
-            ))}
-          </nav>
-        </div>
+                  <SidebarLabel className="line-clamp-2 whitespace-normal">
+                    {reference.title}
+                  </SidebarLabel>
+                </SidebarRowMain>
+              </SidebarRow>
+            );
+          })}
+        </nav>
       </SidebarScroll>
     </>
   );
