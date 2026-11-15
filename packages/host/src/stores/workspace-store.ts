@@ -21,7 +21,7 @@ import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
 import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
 
 import {hostId} from '../host-id';
-import {threadPreviewRoot} from '../preview-files';
+import {threadPagesRoot} from '../preview-files';
 import {dropSnapshot} from '../snapshot';
 import {
   migrateLegacySources,
@@ -670,7 +670,7 @@ export class WorkspaceStore {
       : undefined;
 
     if (projectDir)
-      rmSync(threadPreviewRoot(projectDir, id), {recursive: true, force: true});
+      rmSync(threadPagesRoot(projectDir, id), {recursive: true, force: true});
     // Its snapshots, kept in the repositories it worked in: the worktree's, or the project's own for Local.
     const project = meta ? this.project(meta.projectId) : undefined;
     const worktree = meta?.worktreeId
