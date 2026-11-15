@@ -40,6 +40,28 @@ export const AppProposal = z.discriminatedUnion('domain', [
     /** The entry's text now, for changes to one, so the card can show before and after. */
     current: z.string().max(1000).optional(),
   }),
+  z.object({
+    domain: z.literal('worktree'),
+    /** Make a new worktree and move the thread into it, or move the thread to an existing place. */
+    action: z.enum(['create', 'switch']),
+    /** create: the new branch, or the existing one to check out. switch: the branch the target is on. */
+    branch: z.string().min(1).max(200),
+    /** create: the branch it starts from; null when it opens an existing branch. */
+    base: z.string().max(200).nullable(),
+    /** create: open `branch` as it exists rather than cutting a new one from `base`. */
+    existing: z.boolean().optional(),
+    /** switch: the worktree, or null for the main checkout. */
+    worktreeId: z.string().nullable().optional(),
+    /** Where the thread works now and where it would go, as the user knows them, e.g. "Local" or a worktree's name. */
+    from: z.string().max(200),
+    to: z.string().max(200),
+    /** Uncommitted files in the checkout being left, workspace-relative; the card asks whether to bring them. */
+    changes: z.array(z.string().max(500)).max(200),
+    /** The user's answer: bring `changes` along (stash and apply). Only ever true when they ticked it. */
+    carry: z.boolean(),
+    /** Why the agent wants to move, in its words. */
+    reason: z.string().max(500).optional(),
+  }),
 ]);
 export type AppProposal = z.infer<typeof AppProposal>;
 export type AppDomain = AppProposal['domain'];
@@ -49,12 +71,17 @@ export const APP_TOOLS = {
   mcp: 'loop_mcp',
   settings: 'loop_settings',
   memory: 'memory',
+  worktree: 'loop_worktree',
 } as const satisfies Record<AppDomain, string>;
 
 /** A proposal in one line, for clients that show it as text. */
 export function describeProposal(p: AppProposal): string {
   if (p.domain === 'mcp') return describeMcp(p.request);
   if (p.domain === 'memory') return describeMemory(p);
+  if (p.domain === 'worktree')
+    return p.action === 'create'
+      ? `Move this thread to a new worktree on ${p.branch}`
+      : `Move this thread to ${p.to}`;
 
   return describeSettings(p.request, p.subject);
 }

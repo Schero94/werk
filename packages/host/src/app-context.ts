@@ -38,6 +38,7 @@ import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {invalidateSessions} from './handlers/mcp-handlers';
 import {applySettings} from './handlers/settings-handlers';
+import {threadWorktreeHost} from './handlers/worktree-handlers';
 import {
   longTermForObserver,
   memoryOn,
@@ -269,7 +270,7 @@ export class AppContext {
         durable: (projectId, threadId, candidates) =>
           this.memoryWatch.observed(projectId, threadId, candidates),
       },
-      extraTools: async (projectId, threadId) => {
+      extraTools: async (projectId, threadId, sessionSandbox) => {
         const project = this.mcpProject(projectId) ?? {id: projectId, dirs: []};
         const onChanged = () => invalidateSessions(this);
 
@@ -302,13 +303,17 @@ export class AppContext {
         const {model, modelName, providerOptions, modelHarness} =
           resolveSubagentModel(settings) ?? runtime;
 
+        // One sandbox per thread: subagents and pages see the folders the session sees, including after it
+        // moves to a worktree mid-turn.
+        const sandbox = sessionSandbox ?? runtime.sandbox;
+
         return mergeProviders(
           agentTools({
             model,
             modelName,
             providerOptions,
             modelHarness,
-            sandbox: runtime.sandbox,
+            sandbox,
             // The MCP servers this thread has; subagents get their read-only tools.
             services: mcp.deferred ?? [],
             store: store.agentStore(threadId),
@@ -322,7 +327,7 @@ export class AppContext {
           pageTools({
             threadId,
             threadDir: store.attachmentsDir(threadId),
-            sandbox: runtime.sandbox,
+            sandbox,
             designDir: project.dirs[0],
             choices: this.themeChoices,
             inspect: this.env.desktop?.inspectPage,
@@ -338,6 +343,10 @@ export class AppContext {
           appTools({
             mcp: mcpAppTool({service: this.mcp, onChanged}),
             settings: {host: this.settingsHost, threadId},
+            // Cloud threads move between worktrees from the workspace bar only, for now.
+            ...(store.thread(threadId)?.placement !== 'cloud' && {
+              worktree: threadWorktreeHost(this, threadId),
+            }),
           }),
           ...(memory ? [memory] : []),
         );

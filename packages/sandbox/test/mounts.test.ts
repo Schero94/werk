@@ -131,3 +131,47 @@ test('folder names must be unique and path-free', () => {
     /at least one folder/,
   );
 });
+
+test('retarget moves paths and commands to the new folder', async () => {
+  const main = tempDir('rokura-main-');
+  const worktree = tempDir('rokura-wt-');
+  const sandbox = new LocalSandbox({
+    mounts: [{name: 'repo', path: main}],
+    isolation: 'none',
+  });
+
+  sandbox.retarget([{name: 'repo', path: worktree}]);
+
+  assert.equal(sandbox.resolve('src/a.ts'), path.join(worktree, 'src/a.ts'));
+  await sandbox.writeFile('note.txt', 'hi');
+  assert.equal(await sandbox.readFile('note.txt'), 'hi');
+  const {output} = await sandbox.exec('pwd');
+  assert.equal(realpathSync(output.trim()), worktree);
+  // A path into the checkout it left is refused, not offered for approval, and names the new one.
+  const old = path.join(main, 'x');
+  assert.equal(sandbox.outsideFolder(old), undefined);
+  assert.throws(
+    () => sandbox.resolve(old),
+    new RegExp(`Use ${path.join(worktree, 'x')} instead`),
+  );
+
+  // Moving back makes the main checkout usable again.
+  sandbox.retarget([{name: 'repo', path: main}]);
+  assert.equal(sandbox.resolve(old), old);
+  assert.throws(() => sandbox.resolve(path.join(worktree, 'x')), /moved out/);
+});
+
+test('a bad retarget changes nothing', () => {
+  const main = tempDir('rokura-main-');
+  const sandbox = new LocalSandbox({
+    mounts: [{name: 'repo', path: main}],
+    isolation: 'none',
+  });
+
+  assert.throws(() => sandbox.retarget([]), /at least one folder/);
+  assert.throws(() =>
+    sandbox.retarget([{name: 'repo', path: path.join(main, 'missing')}]),
+  );
+
+  assert.equal(sandbox.mounts[0]?.path, main);
+});

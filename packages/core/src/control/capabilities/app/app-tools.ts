@@ -5,6 +5,7 @@ import type {Tool} from '../tools/define-tool.ts';
 import type {Tools} from '../tools/registry.ts';
 import type {ToolNamespace} from '../tools/tool-catalog.ts';
 import {type SettingsAppToolOptions, settingsAppTool} from './settings-tool.ts';
+import {type WorktreeHost, worktreeAppTool} from './worktree-tool.ts';
 
 /** The namespace of the tool catalog holding n8n Loop's own deferred tools. */
 const ROKURA_NAMESPACE = 'loop';
@@ -15,6 +16,8 @@ export interface AppToolsOptions {
   mcp?: Tool;
   /** Only for hosts that keep settings, such as the desktop app. */
   settings?: SettingsAppToolOptions;
+  /** Moving the thread into worktrees; only for hosts that make them, and threads in a git project. */
+  worktree?: WorktreeHost;
 }
 
 /**
@@ -27,7 +30,9 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   if (opts.mcp) tools[APP_TOOLS.mcp] = opts.mcp;
   if (opts.settings)
     deferred[APP_TOOLS.settings] = settingsAppTool(opts.settings);
-  if (!opts.mcp && !opts.settings) return {tools};
+  if (opts.worktree)
+    deferred[APP_TOOLS.worktree] = worktreeAppTool(opts.worktree);
+  if (!opts.mcp && !opts.settings && !opts.worktree) return {tools};
   const where = [
     ...(opts.mcp ? [APP_TOOLS.mcp] : []),
     ...(opts.settings
@@ -37,13 +42,18 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
       : []),
   ];
 
+  const worktree = opts.worktree
+    ? `\n\nWhen work needs its own branch, e.g. a ticket, move this thread into a worktree with ${APP_TOOLS.worktree} (in the ${ROKURA_NAMESPACE} namespace) instead of running git worktree add or switching the user's checkout. Name the branch from what you know about the task. The user approves the move on a card.`
+    : '';
+
   // How each tool is used (the catalog of servers, where config lives) is in its own description.
-  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where.join(' and ')}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.`;
+  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where.join(' and ')}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}`;
 
   const namespace: ToolNamespace = {
     name: ROKURA_NAMESPACE,
     summary:
-      "n8n Loop's settings: this thread's model, reasoning effort, approval policy, enabled models and API keys",
+      "n8n Loop's settings: this thread's model, reasoning effort, approval policy, enabled models and API keys" +
+      (opts.worktree ? '; moving this thread into a git worktree' : ''),
     tools: deferred,
   };
 

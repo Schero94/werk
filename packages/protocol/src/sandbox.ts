@@ -80,6 +80,11 @@ export interface Sandbox {
   readonly description: string;
   /** Resolves a workspace path to an absolute one, throwing if it falls outside every mount. */
   resolve(workspacePath: string): string;
+  /**
+   * Points the sandbox at other folders mid-session, e.g. when its thread moves to a worktree. Validates first, so a
+   * bad list changes nothing. Absent where folders can't change without a new sandbox.
+   */
+  retarget?(mounts: readonly Mount[]): void;
   /** Like `resolve`, except the root of a multi-folder workspace expands to every mount. */
   locate(workspacePath: string): Location[];
   readFile(workspacePath: string): Promise<string>;

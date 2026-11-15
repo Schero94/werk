@@ -30,7 +30,8 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_OUTPUT = 64 * 1024;
 
 export class LocalSandbox implements Sandbox {
-  readonly mounts: readonly Mount[];
+  /** Read live on every call, so `retarget` moves everything that uses the sandbox at once. */
+  mounts: readonly Mount[];
   readonly description: string;
   readonly platform: Platform = {
     os: process.platform,
@@ -47,6 +48,8 @@ export class LocalSandbox implements Sandbox {
   private readonly maxOutputBytes: number;
   /** Folders outside the mounts the user allowed, absolute and symlink-resolved. */
   private readonly allowed = new Set<string>();
+  /** Folders a retarget moved away from, each with the folder that took its place. */
+  private moved: {from: string; to: string}[] = [];
 
   constructor(opts: LocalSandboxOptions) {
     const mounts =
@@ -55,17 +58,7 @@ export class LocalSandbox implements Sandbox {
         ? [{name: path.basename(path.resolve(opts.root)), path: opts.root}]
         : []);
 
-    if (mounts.length === 0)
-      throw new Error('A sandbox needs at least one folder');
-    const names = new Set<string>();
-    this.mounts = mounts.map(({name, path: dir}) => {
-      if (!name || name === '.' || name === '..' || /[\\/]/.test(name))
-        throw new Error(`Invalid folder name: "${name}"`);
-      if (names.has(name)) throw new Error(`Duplicate folder name: "${name}"`);
-      names.add(name);
-
-      return {name, path: realpathSync(path.resolve(dir))};
-    });
+    this.mounts = checkMounts(mounts);
 
     const net = opts.allowNetwork ?? 'off';
     this.network = net === true ? 'full' : net === false ? 'off' : net;
@@ -84,6 +77,28 @@ export class LocalSandbox implements Sandbox {
     this.description = this.useSeatbelt
       ? `macOS seatbelt: writes limited to workspace and temp dirs, network ${{off: 'blocked', git: 'limited to SSH, HTTP(S) and git ports', full: 'allowed'}[this.network]}`
       : "no OS isolation: commands run with your user's full permissions";
+  }
+
+  /**
+   * Points the sandbox at other folders, e.g. a worktree of the same repository, without rebuilding it. Everything
+   * checked first: a bad list changes nothing. Commands already running keep the folder they started in.
+   */
+  retarget(mounts: readonly Mount[]): void {
+    const next = checkMounts(mounts);
+    // Paths the agent already holds into the old folders would otherwise count as "outside the workspace", and an
+    // approval would let them write the checkout the thread just left. They're refused, naming the new path.
+    const moved = this.mounts
+      .map(m => ({from: m.path, to: next.find(n => n.name === m.name)?.path}))
+      .filter(
+        (m): m is {from: string; to: string} => !!m.to && m.to !== m.from,
+      );
+
+    this.moved = [
+      ...this.moved.filter(m => !next.some(n => n.path === m.from)),
+      ...moved,
+    ];
+
+    this.mounts = next;
   }
 
   resolve(workspacePath: string): string {
@@ -237,6 +252,15 @@ export class LocalSandbox implements Sandbox {
       path.relative(existing, abs),
     );
 
+    const left = this.moved.find(
+      m => inside(m.from, real) && !this.mounts.some(n => inside(n.path, real)),
+    );
+
+    if (left)
+      throw new Error(
+        `This thread moved out of ${left.from}. Use ${path.join(left.to, path.relative(left.from, real))} instead.`,
+      );
+
     return {real, candidates};
   }
 
@@ -373,6 +397,22 @@ function folderFor(real: string): string {
   }
 
   return dir;
+}
+
+/** Validated, symlink-resolved folders; throws on an empty list, a bad or repeated name, or a missing folder. */
+function checkMounts(mounts: readonly Mount[]): Mount[] {
+  if (mounts.length === 0)
+    throw new Error('A sandbox needs at least one folder');
+  const names = new Set<string>();
+
+  return mounts.map(({name, path: dir}) => {
+    if (!name || name === '.' || name === '..' || /[\\/]/.test(name))
+      throw new Error(`Invalid folder name: "${name}"`);
+    if (names.has(name)) throw new Error(`Duplicate folder name: "${name}"`);
+    names.add(name);
+
+    return {name, path: realpathSync(path.resolve(dir))};
+  });
 }
 
 function isRootPath(p: string): boolean {

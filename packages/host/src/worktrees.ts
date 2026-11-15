@@ -54,6 +54,10 @@ export async function createWorktrees(
       ((await g.branchExists(root, from)) ||
         (await g.remoteBranchExists(root, from)));
 
+    // Starting somewhere else than asked would put the work on the wrong base without anyone noticing.
+    if (from && !known)
+      throw new Error(`${name(root)} has no branch called ${from}.`);
+
     const base =
       (known ? from : null) ??
       (await g.currentBranch(root)) ??

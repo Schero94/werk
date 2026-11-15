@@ -27,6 +27,10 @@ export type {
   SettingsAppToolOptions,
   SettingsHost,
 } from './control/capabilities/app/settings-tool.ts';
+export type {
+  WorktreeHost,
+  WorktreePlan,
+} from './control/capabilities/app/worktree-tool.ts';
 export {estimateContextBreakdown} from './control/loop/estimate.ts';
 export {
   Job,

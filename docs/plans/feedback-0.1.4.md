@@ -11,7 +11,7 @@ Source: "initial notes - n8n Loop - Version 0.1.4" (one user, working on n8n in 
 | 3   | History collapsed under "Worked for…" after questions    | `foldTurn` folds everything before the last reply, questions included                                            | Keep questions, and the text before them, outside the fold                                              | S      | P0  |
 | 4   | Can't see the code the agent writes                      | Edits sit inside a closed activity group, then a closed row; the diff mounts 2–3 clicks deep                     | Inline, height-capped diff card per edit                                                                | M      | P0  |
 | 5   | ⌘-click a file path should open the editor               | Every click opens a menu; no editor setting                                                                      | ⌘-click opens; "Open in editor" with a configurable command and line number                             | S      | P1  |
-| 6   | Editor opened the main checkout, not the worktree        | Paths resolve against project folders; an agent-made `git worktree add ../x` is unknown to the app               | Adopt agent-made worktrees into the thread                                                              | M      | P1  |
+| 6   | Editor opened the main checkout, not the worktree        | Paths resolve against project folders; an agent-made `git worktree add ../x` is unknown to the app               | `create_worktree` tool: the app makes the worktree, moves the thread and swaps its one sandbox mid-turn | M+     | P1  |
 | 7   | Didn't assign the Linear ticket / move it to In Progress | Nothing tells the agent about tracker etiquette                                                                  | Tracker hint in the catalog guidance                                                                    | S      | P2  |
 | 8   | Inline `[Image #1]` like Claude Code                     | Pasted images become chips above the input and are appended after the text                                       | Insert an image chip at the caret; send the image at that spot                                          | M      | P2  |
 | 9   | Too eager to implement                                   | The prompt says how to edit, never whether to                                                                    | Prompt rule: change files only when asked; optional Plan mode                                           | S (+M) | P0  |
@@ -20,9 +20,9 @@ Source: "initial notes - n8n Loop - Version 0.1.4" (one user, working on n8n in 
 | 12  | ⌘F find in thread                                        | Not implemented; no app menu                                                                                     | Find bar over the transcript                                                                            | M      | P1  |
 | 13  | Can't add worktree folders under ~/work to a thread      | Folders live on the project only; no thread-level add                                                            | "Add folder…" on the composer's workspace line                                                          | M      | P1  |
 | 14  | Bug: folders can't be removed from projects              | X only edits a draft; nothing saves until Save, and leaving drops it silently                                    | Save on remove (or show unsaved state); verify with a real project                                      | S      | P0  |
-| 15  | Agent confused by sandbox limits, then does it anyway    | Prompt says "try, and if blocked retry with `outside_sandbox`"; under yolo the retry just runs                   | Say up front that worktrees outside the workspace need it; make new worktrees writable                  | S      | P1  |
+| 15  | Agent confused by sandbox limits, then does it anyway    | Prompt says "try, and if blocked retry with `outside_sandbox`"; under yolo the retry just runs                   | Mostly solved by 6; badge outside-sandbox runs; hint when the agent runs `git worktree add` anyway      | S      | P1  |
 
-Sizes: S ≤ 1 day, M 2–4 days.
+Sizes: S ≤ 1 day, M 2–4 days, M+ 3–4 days.
 
 ## Composer and steering
 
@@ -143,15 +143,84 @@ Fix
 
 `locateFile` (`packages/host/src/locate-file.ts:5-29`) resolves paths against the thread's mounts. A thread only knows about worktrees the app created (`thread.worktreeId`, `packages/host/src/stores/workspace-store.ts:323`). The agent made its own with `git worktree add ../n8n-ast-1974`, so relative paths resolved to the main checkout and the wrong file opened.
 
-Fix: when a command creates a worktree for a project repo (detected by comparing `git worktree list` before and after a `run_command`, or by a dedicated tool), the host adopts it: adds it to the project's worktrees through the existing `createWorktree({existing})` path (`packages/host/src/handlers/worktree-handlers.ts:626`), points the thread at it (`setThreadsWorktree`, `workspace-store.ts:409`) and makes it writable (see 15). The composer's workspace line shows "worktree: n8n-ast-1974". Better still: tell the agent in the prompt to use the app's worktree support instead of raw `git worktree add` when the project has it.
+The app already has worktree support that does this right. `createWorktree` (`packages/host/src/handlers/worktree-handlers.ts:626-669`) makes them under `<dataDir>/worktrees/<projectId>/<id>`, one per git folder (`packages/host/src/worktrees.ts:164-209`, all rolled back if one fails). A thread on a worktree gets its folders swapped for the worktree's copies (`sandboxMounts`, `packages/host/src/sources.ts:163`; non-git folders stay shared), and the sandbox can write the shared `.git` (`externalGitDirs`, `packages/sandbox/src/seatbelt.ts:80`). Nothing goes in the repo. The agent just has no way to use it.
 
-- [ ] Detect new worktrees after commands; adopt into the project and thread.
-- [ ] Workspace line shows the active worktree, with "Switch back to main checkout".
-- [ ] Prompt line on creating worktrees.
+**Design.** The agent calls `create_worktree`. The host makes an app worktree, moves this thread onto it, and swaps the thread's sandbox folders in place, so the rest of the same turn runs there. Folder names stay the same, so `n8n/src/x.ts` keeps its meaning and now points at the worktree.
+
+Considered instead: end the turn after the tool and continue in a rebuilt session, which is what the host already does when a thread moves (`invalidate` marks it stale, `packages/host/src/thread-registry.ts:589-593`, rebuilt after the turn, `:523`). Rejected: it needs a turn with no user message, splits the work in the transcript, drops allow-once folder grants, and still needs guards 5–7 below because the history holds main-checkout paths. Once a thread has one sandbox (1), swapping in place is the smaller change.
+
+**What has to be true.** Each point was checked in code; the first four are the reason the earlier draft wasn't enough.
+
+1. **One sandbox per thread.** Today a thread has three: the session's (`thread-registry.ts:197`), and a second one `extraTools` builds (`packages/host/src/app-context.ts:301`) for subagents (`:311`) and pages (`:325`). The factory makes a new instance on every call (`packages/sandbox/src/factory.ts:26`). Swapping only the session's would leave subagents on the main checkout. Fix: the registry builds the sandbox once and passes it to `extraTools`. Side benefit: allow-once folder grants (`local-sandbox.ts:49,179`) now reach subagents too.
+2. **`retarget(mounts)` on `LocalSandbox`.** `mounts` becomes a private field behind a getter (the `Sandbox` interface already declares it `readonly`, `packages/protocol/src/sandbox.ts:78`). Retarget reuses the constructor's checks (names, duplicates, realpath, `local-sandbox.ts:58-68`). Nothing else needs recomputing: the seatbelt profile, including `externalGitDirs`, is rebuilt on every exec (`local-sandbox.ts:318-341` → `seatbelt.ts:75-121`), and the allowed-folders set doesn't depend on mounts.
+3. **Cloud: retarget a view, never the machine.** The machine object is shared by every cloud thread in the project (`packages/host/src/cloud.ts:76-98`), and `prepare()` clones into its mounts (`packages/sandbox/src/cloud-sandbox.ts:338`). A cloud thread's sandbox becomes `machine.view(worktreeMounts(w))` (`cloud.ts:116-136`, `cloud-sandbox.ts:196-198`), and the machine refuses `retarget`.
+4. **Readers that capture folders once.** Most code reads mounts on each call (search, list, code guide, file links, the host's `store.mounts`). Two don't:
+   - `workspaceWatch` keeps its folder list (`packages/core/src/intelligence/context/workspace-watch.ts:110`), and its git state is keyed by folder name (`:27`), so it would compare the main checkout with the worktree and report "HEAD moved, files changed by the user". Add `reset()` that takes a new baseline, and call it after the swap.
+   - Page tools keep `projectDir` and `root` (`packages/host/src/page.ts:203-234`), so pages would still be written to the main checkout. Read them per call.
+5. **The main checkout is off-limits for writes while on a worktree.** The model still holds absolute paths from earlier in the turn. After the swap they are outside the workspace (`local-sandbox.ts:160-177`), and an outside-folder approval, automatic under yolo, would write the main checkout again: the original bug in a new form. Retarget records the old roots, and a write or command cwd there is refused with: "That's the main checkout. This thread is on worktree n8n-ast-1974 at <path>; use the same relative path." Reads stay allowed.
+6. **Running background jobs keep their old cwd.** The cwd is fixed when the process starts (`packages/core/src/execution/jobs.ts:123-130`). A dev server keeps serving the main checkout. Don't kill anything: the tool result lists the running jobs and says they still run in the main checkout.
+7. **The model learns about the swap from the tool result only.** Context is built once per turn (`session.ts:634`), and steering adds none (`:867-897`). So the result has to carry everything: each folder's new path, the branch and its base, what stayed behind, and the jobs from 6. On the next turn, the reminder diffs the Environment (`session.ts:757-784`), so the workspace line itself should name the worktree and branch (`packages/core/src/intelligence/context/context-block.ts:75-82` prints only the path today; the name comes from the store, `workspace-store.ts:290,347-358`).
+8. **Moving a running thread.** Every worktree operation refuses while a thread runs (`assertIdle`, `worktree-handlers.ts:147-162`). `moveThread` exempts only the calling thread, and only from inside its own tool call.
+
+**Tools**
+
+- `create_worktree {branch?, from?, existing?, name?}`. This is `CreateWorktreeInput` (`packages/protocol/src/host-api/inputs.ts:180-197`) without `placement`, which comes from the thread. It goes in `appTools`' deferred set (`packages/core/src/control/capabilities/app/app-tools.ts:26-29`), with the thread id added to `AppToolsOptions` (`:13-18`, passed at `app-context.ts:338-341`). It isn't a second `loop` provider, because namespaces with the same name overwrite each other (`tool-catalog.ts:39`).
+- `switch_worktree {worktree: id | name | "main"}`: the same move and swap, back to the main checkout or to an existing worktree.
+- Order inside the tool: `makeWorktree` → `moveThread` → `sandbox.retarget` → `watch.reset`. If the swap throws, the thread is moved back, the worktree stays, and the result says where it is.
+- Approval: always asks the user, under every policy including auto and yolo; refused when read-only. It does not go through `decideWrite` (`approval-policy.ts:42`), which would let it run silently under yolo. The card can't be the generic "Apply <path>" (`approval-card.tsx:72`). It says "Create worktree on riqwan/ast-1974 from master and move this thread there." Declining returns a tool error and nothing changes. `switch_worktree` asks the same way.
+- Branch name: the agent picks it from what it knows (a ticket id, the task). The prompt section says so; `rokura/<id8>` stays as the fallback when it passes none.
+- Uncommitted edits in the main checkout: when there are any, the same card lists them and asks whether to carry them over (stash and apply in the worktree) or leave them. Nothing is carried without the user's answer. If the apply conflicts, the stash is kept and the result says so.
+
+**Host**
+
+- Split `createWorktree`: lines `:630-657` become `makeWorktree(projectId, input) → {id, repos, name}` with no `activate`. The UI handler calls it and then activates, as today.
+- `moveThread(projectId, threadId, worktreeId | null)`: `setThreadsWorktree` (`workspace-store.ts:433-447`), `invalidate`, and the `workspaceChanged` broadcast (`app-context.ts:686`). The renderer already follows that broadcast (`apps/desktop/src/renderer/src/app.tsx:598-601`), so the workspace line, tabs and sidebar update with no new code. File links resolve per call, so they follow too.
+- Two gaps in today's create, which an agent will hit:
+  - An unknown `from` is silently ignored (`worktrees.ts:52-58`). Make it an error.
+  - A detached HEAD falls back to the default branch. The result says which base was used.
+
+| Case                                    | Result                                                                                                                |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Project has no git folder               | Tool error: "This project has no git repository." (`requireRoots`)                                                    |
+| Branch already exists                   | Tool error naming the branch; the agent can pass `existing`                                                           |
+| Unknown `from`                          | Tool error (today: silently ignored)                                                                                  |
+| Another worktree operation running      | Tool error from `exclusive`; nothing changed                                                                          |
+| Main checkout has uncommitted changes   | Card asks whether to carry them over; the result says which happened                                                  |
+| User declines the card                  | Tool error "The user declined"; nothing created or moved                                                              |
+| Multi-repo project, one repo fails      | All rolled back by `addWorktrees`; no move, no swap                                                                   |
+| Swap throws after create                | Thread moved back, worktree kept; the result says where it is                                                         |
+| Agent writes an old main-checkout path  | Refused with the worktree path to use instead (5)                                                                     |
+| Dev server running in the main checkout | Keeps running there; listed in the result (6)                                                                         |
+| Subagent started after the switch       | Runs in the worktree (1)                                                                                              |
+| User has this thread open               | View stays on the thread; workspace line, tabs and file links switch. Older transcript links open the worktree's copy |
+| Worktree folder deleted outside the app | Next session fails with `ProjectError` (`runtime.ts:110-118`), as today; out of scope                                 |
+| Agent runs `git worktree add` anyway    | Blocked outside the workspace as today; a step note (15) points at create_worktree                                    |
+| Cloud thread                            | Same, on its own view of the machine (3)                                                                              |
+
+**Work, in order**
+
+- [ ] One sandbox per thread, shared by the session, subagents and pages; page tools read their folders per call. No behaviour change; ship alone.
+- [ ] `retarget` on `LocalSandbox` and on cloud views. Tests in `packages/sandbox/test/mounts.test.ts` and `seatbelt.test.ts`: resolve and exec cwd follow the new folders, the worktree is writable, the old root is refused, a bad retarget changes nothing, and the machine refuses.
+- [ ] `workspaceWatch.reset()`. Test in the style of `packages/core/test/session/reminders.test.ts:126-185`: a swap produces no "HEAD moved" note.
+- [ ] `makeWorktree` split, `moveThread`, `from` and detached-HEAD fixes. Tests in `packages/host/test/worktrees.test.ts` and `cloud-place.test.ts`.
+- [ ] `create_worktree` and `switch_worktree`, approval card, result text. Test style: `packages/core/test/app/settings-tool.test.ts`.
+- [ ] Workspace line in the context names the worktree and branch; prompt section (slot `app`, as in `code-guide.ts:144-150`).
+- [ ] UI: "Back to main checkout" on the composer's workspace line; transcript label (`APP_TOOL_LABELS`, `group-items.ts:364`).
+- [ ] End-to-end test: in one turn, edit a file in the main checkout, create a worktree, write the same file through a relative path, start a subagent that reads it, and run `git status` with no cwd. The worktree has the new write, the subagent sees it, the main checkout is unchanged since the first edit, and a write to the old absolute path is refused.
+
+Size: M+ (3–4 days), mostly in the first two items.
+
+**Decided**
+
+- Creating or switching a worktree always asks the user, whatever the approval policy.
+- The agent names the branch.
+- Carrying over uncommitted edits is asked on the card, never automatic.
 
 ### 13. Add folders to a thread
 
 Folders belong to the project only (`apps/desktop/src/renderer/src/features/projects/project-page.tsx:319`). A thread can only gain access through an outside-folder approval (`sandbox.allowFolder`, `packages/core/src/control/loop/session.ts:1417`).
+
+For worktrees, 6 makes this unnecessary: a worktree made through the app is the thread's workspace. What's left is folders that really live elsewhere.
 
 Fix: "Add folder…" in the composer's workspace line (`apps/desktop/src/renderer/src/features/composer/workspace-line.tsx`) picks a folder and adds it to this thread: `allowFolder` on the live sandbox, recorded on `ThreadMeta` so it survives a restart, and announced in the next context reminder. A checkbox "Also add to project" saves it to the project.
 
@@ -174,12 +243,11 @@ The seatbelt profile allows writes to the mounts and temp dirs only (`packages/s
 
 Fix
 
-- The sandbox description says up front that creating worktrees or files next to the workspace needs `outside_sandbox`, so the agent asks once instead of failing first.
-- After a worktree is adopted (6), it's writable inside the sandbox; later commands there don't need `outside_sandbox`.
-- The transcript row for an outside-sandbox command shows a "outside sandbox" badge with the justification, so the user sees it happened.
+- With 6, worktrees live in the app's own folder and the sandbox covers them, so the main reason to leave the sandbox goes away.
+- A step note (`NoteSource` with `at: ['step']`, the same as `memory-tool.ts:240-248`) spots `git worktree add` in a `run_command` and tells the agent to use create_worktree. Nothing in run_command inspects commands today, so this is new.
+- The transcript row for an outside-sandbox command shows an "outside sandbox" badge with the justification, so the user sees it happened.
 
-- [ ] Sandbox description line.
-- [ ] `allowFolder` on adopted worktrees.
+- [ ] Step note for `git worktree add`.
 - [ ] Badge on outside-sandbox command rows.
 
 ## Agent behaviour

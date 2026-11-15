@@ -20,7 +20,9 @@ export interface AppToolDef<D extends AppDomain, S extends z.ZodType> {
   description: string;
   schema: S;
   /** The change a call would make, or null for calls that only read. Throws when the call can't be made. */
-  propose(input: z.infer<S>): ProposalOf<D> | null;
+  propose(
+    input: z.infer<S>,
+  ): ProposalOf<D> | null | Promise<ProposalOf<D> | null>;
   /** The proposal to apply after the user changed `proposed` on the card; throws if the change isn't allowed. */
   revise?(proposed: ProposalOf<D>, revised: ProposalOf<D>): ProposalOf<D>;
   /** Whether the change runs without a card; asks when absent. */
@@ -42,11 +44,15 @@ export interface Approved<D extends AppDomain> {
 export function appTool<D extends AppDomain, S extends z.ZodType>(
   def: AppToolDef<D, S>,
 ): Tool {
-  const proposals = new WeakMap<object, ProposalOf<D> | null>();
+  const proposals = new WeakMap<object, Promise<ProposalOf<D> | null>>();
 
   const propose = (input: z.infer<S>) => {
     const key = input as object;
-    if (!proposals.has(key)) proposals.set(key, def.propose(input));
+    if (!proposals.has(key))
+      proposals.set(
+        key,
+        Promise.resolve().then(() => def.propose(input)),
+      );
 
     return proposals.get(key)!;
   };
@@ -55,7 +61,7 @@ export function appTool<D extends AppDomain, S extends z.ZodType>(
     description: def.description,
     schema: def.schema,
     async approval(input) {
-      const proposal = propose(input);
+      const proposal = await propose(input);
       if (!proposal) return null;
 
       return {
@@ -80,8 +86,8 @@ export function appTool<D extends AppDomain, S extends z.ZodType>(
         },
       };
     },
-    run(input, ctx) {
-      const proposed = propose(input);
+    async run(input, ctx) {
+      const proposed = await propose(input);
       if (!proposed) return def.run(input, null, ctx);
       if (ctx.approved?.kind !== 'app')
         throw new Error("This change needs the user's approval.");

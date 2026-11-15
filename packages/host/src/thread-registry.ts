@@ -29,6 +29,8 @@ import {changedTurnRuntime, turnRuntime} from './turn-runtime';
 /** A thread that has been opened since launch. Its session is created lazily and dropped when settings change. */
 interface LiveThread {
   session: Session | null;
+  /** The session's sandbox, shared with its subagents and pages; retargeted in place when the thread moves mid-turn. */
+  sandbox?: Runtime['sandbox'];
   history: History;
   events: CoreEvent[];
   status: ThreadStatus;
@@ -47,7 +49,12 @@ export interface ThreadRegistryDeps {
   store: WorkspaceStore;
   runtime(projectId: string, threadId: string | null): Runtime;
   /** Tools beyond the built-in ones: the project's skills, its MCP tools once its servers have started, and those that manage Rokura. */
-  extraTools(projectId: string, threadId: string): Promise<ExtraTools>;
+  extraTools(
+    projectId: string,
+    threadId: string,
+    /** The session's own sandbox, shared with its subagents and pages so a thread has one view of its folders. */
+    sandbox?: Runtime['sandbox'],
+  ): Promise<ExtraTools>;
   /** Long-term memory: what the Observer is shown, and where the facts it finds worth keeping go. */
   longTerm?: {
     render(projectId: string): Promise<string>;
@@ -196,6 +203,8 @@ export class ThreadRegistry {
       effort,
     } = this.deps.runtime(meta.projectId, threadId);
 
+    t.sandbox = sandbox;
+
     t.session = new Session({
       id: threadId,
       model,
@@ -239,7 +248,7 @@ export class ThreadRegistry {
           ),
           this.live.get(threadId)?.events ?? [],
         ),
-      loadTools: () => this.deps.extraTools(meta.projectId, threadId),
+      loadTools: () => this.deps.extraTools(meta.projectId, threadId, sandbox),
       onEvent: event => this.onSessionEvent(threadId, event),
       onCheckpoint: checkpoint => this.journal(threadId, checkpoint),
       memory: {
@@ -324,6 +333,21 @@ export class ThreadRegistry {
       const meta = this.deps.store.thread(id);
       t.session.setPolicy(meta?.policy ?? this.deps.settings.policy);
     }
+  }
+
+  /**
+   * Points a thread's live sandbox at other folders now, for a move in the middle of its turn; the session itself is
+   * rebuilt after the turn as usual (invalidate). False when there's no live session or its sandbox can't move.
+   */
+  retarget(
+    id: string,
+    mounts: Parameters<NonNullable<Runtime['sandbox']['retarget']>>[0],
+  ): boolean {
+    const t = this.live.get(id);
+    if (!t?.session || !t.sandbox?.retarget) return false;
+    t.sandbox.retarget(mounts);
+
+    return true;
   }
 
   /** Rebuilds one thread's session with current settings, after its turn if one is running. */
@@ -614,6 +638,7 @@ export class ThreadRegistry {
     }
 
     t.session = null;
+    t.sandbox = undefined;
     t.stale = false;
   }
 

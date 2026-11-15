@@ -364,6 +364,7 @@ export function progressLabel(tool: string): string {
 export const APP_TOOL_LABELS: Record<string, string> = {
   [APP_TOOLS.mcp]: 'checked MCP servers',
   [APP_TOOLS.settings]: 'checked settings',
+  [APP_TOOLS.worktree]: 'checked worktrees',
   // Their names before the rename, so older threads still read the same.
   rokura_mcp: 'checked MCP servers',
   rokura_settings: 'checked settings',
