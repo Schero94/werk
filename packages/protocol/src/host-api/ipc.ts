@@ -205,10 +205,10 @@ export const invokes = {
   queueMessage: returns()(z.tuple([MessageInput])),
   /**
    * Acts on a queued message of a thread: `send` stops the running turn and sends it as the next one, `steer` hands it
-   * to the running turn without stopping it, `remove` drops it.
+   * to the running turn without stopping it, `unsteer` takes it back from the turn if not yet read, `remove` drops it.
    */
   queuedMessage: returns()(
-    z.tuple([Id, Id, z.enum(['send', 'steer', 'remove'])]),
+    z.tuple([Id, Id, z.enum(['send', 'steer', 'unsteer', 'remove'])]),
   ),
   /** Approvals and cancels for a thread that isn't the open one, e.g. a run answered from the Inbox. */
   sendToThread: returns()(z.tuple([Id, ClientMsg])),

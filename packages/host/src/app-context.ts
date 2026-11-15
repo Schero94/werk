@@ -405,6 +405,8 @@ export class AppContext {
       start: (threadId, message) => this.startTurn(threadId, message),
       steer: (threadId, {text, attachments}) =>
         this.threads.session(threadId).steer(text, attachments),
+      unsteer: (threadId, index) =>
+        this.threads.session(threadId).unsteer(index),
       cancel: threadId => this.threads.session(threadId).cancel(),
       onChanged: (threadId, queued) => push('queueChanged', {threadId, queued}),
     });

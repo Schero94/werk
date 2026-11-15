@@ -8,10 +8,14 @@ import {
   XIcon,
 } from 'lucide-react';
 
-import {TAB_ACTION as ACTION, ComposerTab} from '@/components/composer-tab';
+import {
+  ComposerTab,
+  TAB_ICON_ACTION_LAST,
+  TabIconAction,
+} from '@/components/composer-tab';
 import {cn} from '@/lib/utils';
 
-export type QueueAction = 'send' | 'steer' | 'remove';
+export type QueueAction = 'send' | 'steer' | 'unsteer' | 'remove';
 
 /**
  * A strip above the composer listing messages sent while the agent was working, one row each, like the changes bar.
@@ -59,45 +63,46 @@ export function QueueBar({
               {m.attachments.length}
             </span>
           )}
-          {m.steering || m.interrupting ? (
-            <span className="shrink-0 px-2 text-muted-ink">
+          {(m.steering || m.interrupting) && (
+            <span className="shrink-0 px-1 text-muted-ink">
               {m.interrupting ? 'Sending…' : 'Steering…'}
             </span>
-          ) : (
+          )}
+          {!m.interrupting && (
             <>
-              {running && (
-                <button
-                  type="button"
-                  className={ACTION}
-                  title="Give the agent this message now, without stopping it; it reads it after its current step"
+              {running && !m.steering && (
+                <TabIconAction
+                  label="Steer: the agent reads it after its current step, without stopping"
                   onClick={() => onAction(m.id, 'steer')}
                 >
-                  <CornerDownRightIcon size={12} />
-                  Steer
-                </button>
+                  <CornerDownRightIcon size={13} />
+                </TabIconAction>
               )}
-              <button
-                type="button"
-                className={ACTION}
-                title={
+              {/* The main action: the same shape as the others, picked out by its brighter icon. */}
+              <TabIconAction
+                label={
                   running
-                    ? 'Stop the agent and send this message instead'
-                    : 'Send this message'
+                    ? 'Send now: stop the agent and send this instead'
+                    : 'Send now'
                 }
+                className="text-ink"
                 onClick={() => onAction(m.id, 'send')}
               >
-                <ArrowUpIcon size={12} />
-                Send now
-              </button>
-              <button
-                type="button"
-                className={cn(ACTION, 'px-1')}
-                title="Remove from the queue"
-                aria-label="Remove from the queue"
-                onClick={() => onAction(m.id, 'remove')}
+                <ArrowUpIcon size={13} />
+              </TabIconAction>
+              <TabIconAction
+                label={
+                  m.steering
+                    ? 'Stop steering: it waits for the turn to finish'
+                    : 'Remove from the queue'
+                }
+                className={TAB_ICON_ACTION_LAST}
+                onClick={() =>
+                  onAction(m.id, m.steering ? 'unsteer' : 'remove')
+                }
               >
-                <XIcon size={12} />
-              </button>
+                <XIcon size={13} />
+              </TabIconAction>
             </>
           )}
         </div>

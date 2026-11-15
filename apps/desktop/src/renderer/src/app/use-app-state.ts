@@ -331,7 +331,7 @@ export function useAppState(callbacks: Callbacks) {
 
   /** Sends a queued message now, steers the running turn with it, or drops it. */
   const actOnQueued = useCallback(
-    async (id: string, action: 'send' | 'steer' | 'remove') => {
+    async (id: string, action: 'send' | 'steer' | 'unsteer' | 'remove') => {
       const threadId = openThread.current;
       if (!threadId) return;
 

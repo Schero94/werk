@@ -29,6 +29,7 @@ function setup() {
 
       return true;
     },
+    unsteer: (_t, i) => state.steered.splice(i, 1).length === 1,
     cancel: () => {
       state.cancelled++;
     },

@@ -284,6 +284,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (action === 'send') ctx.queue.sendNow(threadId, id);
       else if (action === 'steer') ctx.queue.steer(threadId, id);
+      else if (action === 'unsteer') ctx.queue.unsteer(threadId, id);
       else ctx.queue.remove(threadId, id);
     },
 

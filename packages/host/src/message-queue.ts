@@ -15,6 +15,8 @@ export interface MessageQueueDeps {
   start(threadId: string, message: OutgoingMessage): void;
   /** Hands the message to the running turn; false when no turn is running. */
   steer(threadId: string, message: OutgoingMessage): boolean;
+  /** Withdraws the nth message handed to the running turn; false when the turn already took it. */
+  unsteer(threadId: string, index: number): boolean;
   cancel(threadId: string): void;
   onChanged(threadId: string, queued: QueuedMessage[]): void;
 }
@@ -58,11 +60,14 @@ export class MessageQueue {
     return id;
   }
 
-  /** Sends the message as the next turn, stopping the running one first. */
+  /**
+   * Sends the message as the next turn, stopping the running one first. A message still waiting to steer the turn can
+   * go out this way too: if the turn takes it before it stops, it's gone from the queue and nothing more is sent.
+   */
   sendNow(threadId: string, id: string): void {
     const q = this.threads.get(threadId);
     const message = q?.messages.find(m => m.id === id);
-    if (!q || !message || message.steering) return;
+    if (!q || !message || message.interrupting) return;
     if (this.deps.running(threadId)) {
       q.sendNext = id;
       message.interrupting = true;
@@ -83,6 +88,15 @@ export class MessageQueue {
     }
 
     message.steering = true;
+    this.changed(threadId);
+  }
+
+  /** Takes back a message handed to the running turn, if the turn hasn't read it yet; it goes back to waiting. */
+  unsteer(threadId: string, id: string): void {
+    const steering = this.list(threadId).filter(m => m.steering);
+    const index = steering.findIndex(m => m.id === id);
+    if (index === -1 || !this.deps.unsteer(threadId, index)) return;
+    steering[index]!.steering = false;
     this.changed(threadId);
   }
 

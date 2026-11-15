@@ -281,6 +281,8 @@ export class Session {
   private abort: AbortController | undefined;
   /** Messages the user steered the running turn with, waiting for the agent's next step. */
   private readonly steers: {text: string; attachments: Attachment[]}[] = [];
+  /** The first steered message is being read into the conversation, so it can no longer be withdrawn. */
+  private takingSteer = false;
   private seq: number;
   /** How much of `messages` the last checkpoint covered. */
   private checkpointed: number;
@@ -473,6 +475,18 @@ export class Session {
     this.steers.push({text, attachments});
     // An agent waiting on a command gets the message now rather than when the wait ends.
     this.jobs?.wake();
+
+    return true;
+  }
+
+  /**
+   * Withdraws a steered message the turn hasn't taken yet, by its place among those waiting. False when it's already
+   * been taken or is being taken.
+   */
+  unsteer(index: number): boolean {
+    if (index < 0 || index >= this.steers.length) return false;
+    if (index === 0 && this.takingSteer) return false;
+    this.steers.splice(index, 1);
 
     return true;
   }
@@ -871,9 +885,16 @@ export class Session {
 
     while (this.steers.length) {
       const {text, attachments} = this.steers[0]!;
-      const content = read
-        ? await userContent(text, attachments, read, inputs)
-        : text;
+      this.takingSteer = true;
+      let content: Awaited<ReturnType<typeof userContent>> | string;
+
+      try {
+        content = read
+          ? await userContent(text, attachments, read, inputs)
+          : text;
+      } finally {
+        this.takingSteer = false;
+      }
 
       this.steers.shift();
       this.emit({
