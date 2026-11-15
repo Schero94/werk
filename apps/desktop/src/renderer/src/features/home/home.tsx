@@ -467,7 +467,12 @@ export function NewThread({
         <div className="mx-auto w-full max-w-(--content-width) px-8 pb-4">
           <StartingPoints
             threads={threads
-              .filter(t => t.projectId === project.id && t.archivedAt === null)
+              .filter(
+                t =>
+                  t.projectId === project.id &&
+                  t.archivedAt === null &&
+                  !t.automationId,
+              )
               .sort((a, b) => b.updatedAt - a.updatedAt)
               .slice(0, RECENT_LIMIT)}
             onOpenThread={onOpenThread}
