@@ -2,7 +2,6 @@ import type {MessageIntent} from '@n8n-loop/protocol';
 import {
   ArrowUpIcon,
   CheckIcon,
-  ChevronRightIcon,
   ClockIcon,
   FileDiffIcon,
   GitCommitHorizontalIcon,
@@ -13,9 +12,9 @@ import {
 import {type FormEvent, useEffect, useRef, useState} from 'react';
 
 import {
-  TAB_ACTION as ACTION,
   ComposerTab,
-  TAB_ACTION_PRIMARY,
+  TAB_ICON_ACTION_LAST,
+  TabIconAction,
 } from '@/components/composer-tab';
 import {cn} from '@/lib/utils';
 
@@ -151,7 +150,7 @@ export function ChangesBar({
           <button
             type="button"
             onClick={onOpen}
-            className="group flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1 text-left"
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1 text-left"
           >
             <FileDiffIcon size={12} className="shrink-0 text-muted-ink" />
             <span className="font-medium">
@@ -163,46 +162,48 @@ export function ChangesBar({
             <span className="font-mono text-[11px] text-diff-delete-ink">
               −{deletions}
             </span>
-            <span className="ml-auto inline-flex h-6 items-center gap-1 rounded-md border border-hairline pr-1.5 pl-2 font-medium text-ink transition-colors group-hover:bg-surface-soft">
-              Review
-              <ChevronRightIcon size={12} />
-            </span>
           </button>
         ) : (
           // Everything is committed; all that's left is pushing it.
-          // Same height as the changes row, whose Review button sets it, so the bar doesn't jump between states.
+          // Same height as the changes row, so the bar doesn't jump between states.
           <span className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 text-muted-ink">
             <CheckIcon size={12} className="shrink-0" />
             {state?.unpushed} {state?.unpushed === 1 ? 'commit' : 'commits'} to
             push
           </span>
         )}
+        {changes.length > 0 && (
+          <TabIconAction label="Review changes" onClick={onOpen}>
+            <FileDiffIcon size={13} />
+          </TabIconAction>
+        )}
         {canCommit && message === null && (
-          <button
-            type="button"
-            className={cn(ACTION, TAB_ACTION_PRIMARY)}
+          // The main action: the same shape as the others, picked out by its brighter icon.
+          <TabIconAction
+            label="Commit"
+            className={cn('text-ink', !canPush && TAB_ICON_ACTION_LAST)}
             disabled={busy !== null}
             onClick={() => setMessage('')}
           >
-            <GitCommitHorizontalIcon size={12} />
-            Commit
-          </button>
+            <GitCommitHorizontalIcon size={13} />
+          </TabIconAction>
         )}
         {canPush && (
-          <button
-            type="button"
-            className={ACTION}
+          <TabIconAction
+            label={`Push ${state.unpushed} ${state.unpushed === 1 ? 'commit' : 'commits'}`}
+            className={TAB_ICON_ACTION_LAST}
             disabled={busy !== null}
             onClick={() => void git.push()}
           >
             {busy === 'push' ? (
-              <LoaderIcon size={12} className="animate-spin" />
+              <LoaderIcon size={13} className="animate-spin" />
             ) : (
-              <ArrowUpIcon size={12} />
+              <ArrowUpIcon size={13} />
             )}
-            Push
-            <span className="text-muted-ink">{state.unpushed}</span>
-          </button>
+            <span className="font-mono text-[11px] tabular-nums">
+              {state.unpushed}
+            </span>
+          </TabIconAction>
         )}
       </div>
 
@@ -224,15 +225,13 @@ export function ChangesBar({
               · {running ? 'after the agent finishes' : 'starting…'}
             </span>
           </span>
-          <button
-            type="button"
-            className={cn(ACTION, 'px-1')}
-            title="Cancel the queued commit"
-            aria-label="Cancel the queued commit"
+          <TabIconAction
+            label="Cancel the queued commit"
+            className={TAB_ICON_ACTION_LAST}
             onClick={() => setQueued(null)}
           >
-            <XIcon size={12} />
-          </button>
+            <XIcon size={13} />
+          </TabIconAction>
         </div>
       )}
 
@@ -247,7 +246,8 @@ export function ChangesBar({
         canCommit && (
           <form
             onSubmit={submit}
-            className="flex items-center gap-1.5 border-t border-hairline py-1.5 pr-1.5 pl-3"
+            // Same padding and actions as the row above, so its icon buttons line up in the same columns.
+            className="flex items-center gap-1.5 border-t border-hairline py-1 pr-2 pl-4"
           >
             <input
               // Opened by clicking Commit, so typing the message comes next
@@ -259,40 +259,30 @@ export function ChangesBar({
               aria-label="Commit message"
               className="min-w-0 flex-1 self-center bg-transparent py-0.5 text-ink outline-none placeholder:text-muted-ink"
             />
-            <button
-              type="button"
-              className={ACTION}
-              onClick={() => setMessage(null)}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className={ACTION}
-              disabled={busy !== null}
-              title={
+            <TabIconAction label="Cancel" onClick={() => setMessage(null)}>
+              <XIcon size={13} />
+            </TabIconAction>
+            <TabIconAction
+              label={
                 running
-                  ? 'Once the agent finishes this run, stage the changes and ask it to commit them'
-                  : 'Stage the changes and ask the agent to commit them, writing the message itself'
+                  ? `Agent commit ${files} once the agent finishes`
+                  : `Agent commit ${files}: the agent writes the message`
               }
+              disabled={busy !== null}
               onClick={() =>
                 running ? queue({kind: 'agent'}) : void flow.agentCommit()
               }
             >
-              <SparklesIcon size={12} />
-              Agent commit {files}
-            </button>
-            <button
+              <SparklesIcon size={13} />
+            </TabIconAction>
+            <TabIconAction
               type="submit"
+              label={running ? `Commit ${files} when done` : `Commit ${files}`}
               disabled={!message.trim() || busy !== null}
-              className={cn(
-                ACTION,
-                'bg-ink text-surface hover:bg-ink/85 hover:text-surface',
-              )}
+              className={cn('text-ink', TAB_ICON_ACTION_LAST)}
             >
-              {running ? <ClockIcon size={12} /> : <CheckIcon size={12} />}
-              {running ? `Commit ${files} when done` : `Commit ${files}`}
-            </button>
+              {running ? <ClockIcon size={13} /> : <CheckIcon size={13} />}
+            </TabIconAction>
           </form>
         )
       )}

@@ -1,7 +1,13 @@
 import {shortCommand} from '@n8n-loop/protocol';
+import {EyeIcon, SquareIcon} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 
-import {TAB_ACTION as ACTION, ComposerTab} from '@/components/composer-tab';
+import {
+  ComposerTab,
+  TAB_ICON_ACTION_DANGER,
+  TAB_ICON_ACTION_LAST,
+  TabIconAction,
+} from '@/components/composer-tab';
 import {useArtifacts} from '@/features/artifacts/context';
 import {cn} from '@/lib/utils';
 
@@ -135,21 +141,20 @@ export function JobBar({
                 {clock(now - job.startedAt)}
               </span>
               {ref && (
-                <button
-                  type="button"
-                  className={ACTION}
+                <TabIconAction
+                  label="Show in transcript"
                   onClick={() => showJobRow(job.id, ref, openCommand)}
                 >
-                  Show
-                </button>
+                  <EyeIcon size={13} />
+                </TabIconAction>
               )}
-              <button
-                type="button"
-                className={cn(ACTION, 'hover:text-danger')}
+              <TabIconAction
+                label="Stop"
+                className={cn(TAB_ICON_ACTION_LAST, TAB_ICON_ACTION_DANGER)}
                 onClick={() => stopJob(job.id)}
               >
-                Stop
-              </button>
+                <SquareIcon size={11} />
+              </TabIconAction>
             </div>
           </ComposerTab>
         );
