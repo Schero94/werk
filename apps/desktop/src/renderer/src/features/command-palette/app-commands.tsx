@@ -10,6 +10,7 @@ import {
   FolderIcon,
   LifeBuoyIcon,
   MessageSquareIcon,
+  MessagesSquareIcon,
   PanelLeftIcon,
   PlugIcon,
   PlusIcon,
@@ -66,6 +67,8 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   const model = a.settings?.models.find(m => m.id === a.modelId);
   const levels = model?.reasoning?.levels ?? [];
   const actions: PaletteCommand[] = [];
+  // Each project, found from the top level once something is typed (it's also under "Switch project").
+  const projects: PaletteCommand[] = [];
 
   if (a.newThread)
     actions.push({
@@ -99,6 +102,20 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
           },
         })),
     });
+
+    for (const p of a.projects!)
+      projects.push({
+        id: `project:${p.id}`,
+        group: 'Projects',
+        label: p.name,
+        icon: <FolderIcon />,
+        keywords: 'project',
+        meta: p.id === current?.id ? 'Current project' : 'Project',
+        searchOnly: true,
+        run: () => {
+          if (p.id !== current?.id) a.switchProject!(p.id);
+        },
+      });
   }
 
   if (a.settings?.models.length)
@@ -192,6 +209,15 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     });
 
   const pages: PaletteCommand[] = [
+    {
+      id: 'threads',
+      group: 'Go to',
+      label: 'Threads…',
+      icon: <MessagesSquareIcon />,
+      keywords: 'recent history conversations switch',
+      placeholder: 'Search threads…',
+      items: () => threads,
+    },
     ...(a.openChanges
       ? [
           {
@@ -228,9 +254,9 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   ];
 
   return [
-    ...actions,
     ...(a.openExplorer ? explorerCommands(a.openExplorer) : []),
-    ...threads,
+    ...actions,
     ...pages,
+    ...projects,
   ];
 }

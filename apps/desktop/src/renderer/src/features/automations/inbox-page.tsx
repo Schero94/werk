@@ -181,7 +181,8 @@ export function InboxPage({
           {groups.map(g => (
             <div key={g.label}>
               <SidebarSection className="px-2.5">{g.label}</SidebarSection>
-              <div className="flex flex-col">
+              {/* A small gap, so tinted rows next to each other don't run together. */}
+              <div className="flex flex-col gap-0.5">
                 {g.items.map(item => {
                   const {id, title, state, unread} = item;
                   const active = id === selected;

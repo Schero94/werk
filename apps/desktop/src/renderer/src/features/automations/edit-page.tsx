@@ -349,7 +349,25 @@ export function EditPage({
 
         <SettingsGroup>
           <SettingsGroupHead>
-            <SettingsGroupTitle>MCP servers</SettingsGroupTitle>
+            <SettingsGroupTitle className="flex-1">
+              MCP servers
+            </SettingsGroupTitle>
+            {/* While picking: clear every switch at once, or turn them all back on once none are. */}
+            {d.mcpServers !== null && servers.length > 0 && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() =>
+                  set({
+                    mcpServers: d.mcpServers?.length
+                      ? []
+                      : servers.map(s => s.name),
+                  })
+                }
+              >
+                {d.mcpServers.length ? 'Deselect all' : 'Select all'}
+              </Button>
+            )}
           </SettingsGroupHead>
           {/* The MCP servers tab's rows, with a switch for whether runs get each one. */}
           <SettingsCard>

@@ -104,6 +104,90 @@ function ripgrep(cwd: string, query: string): Promise<CodeMatch[]> {
   });
 }
 
+const MAX_FILES_LISTED = 200_000;
+const MAX_FILE_MATCHES = 100;
+
+/** Every file in a folder, as ripgrep sees them (honouring .gitignore, hidden files in, .git out). Paths relative to cwd. */
+function listFiles(cwd: string): Promise<string[]> {
+  return new Promise((resolve, reject) => {
+    const rg = spawn(
+      'rg',
+      ['--files', '--hidden', '--color=never', '-g', '!.git', '.'],
+      {cwd, stdio: ['ignore', 'pipe', 'pipe']},
+    );
+
+    const files: string[] = [];
+    let rest = '';
+    let stderr = '';
+
+    rg.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      if (files.length >= MAX_FILES_LISTED) return;
+      const lines = (rest + chunk).split('\n');
+      rest = lines.pop() ?? '';
+
+      for (const l of lines) {
+        if (l)
+          files.push(
+            l
+              .replace(/^\.[\\/]/, '')
+              .split('\\')
+              .join('/'),
+          );
+
+        if (files.length >= MAX_FILES_LISTED) {
+          rg.kill();
+          break;
+        }
+      }
+    });
+
+    rg.stderr.setEncoding('utf8').on('data', (c: string) => (stderr += c));
+    rg.on('error', err =>
+      reject(
+        (err as NodeJS.ErrnoException).code === 'ENOENT'
+          ? new Error('File search needs ripgrep (rg) installed.')
+          : err,
+      ),
+    );
+
+    // 0: files, 1: none, 2: some unreadable (still a list), a signal: we had enough.
+    rg.on('close', (code, signal) =>
+      code === 0 || code === 1 || code === 2 || signal
+        ? resolve(files)
+        : reject(new Error(stderr.trim() || `ripgrep exited with ${code}`)),
+    );
+  });
+}
+
+/** Subsequence match, scored so prefix and word-start hits rank first; -1 for no match. */
+function fuzzy(q: string, t: string): number {
+  const at = t.indexOf(q);
+  if (at === 0) return 1000;
+  if (at > 0) return (/[\s/._-]/.test(t[at - 1]!) ? 800 : 500) - at;
+  let i = 0;
+  let s = 0;
+
+  for (let j = 0; j < t.length && i < q.length; j++)
+    if (t[j] === q[i]) {
+      s += j === 0 || /[\s/._-]/.test(t[j - 1]!) ? 10 : 1;
+      i++;
+    }
+
+  return i === q.length ? s : -1;
+}
+
+/** How well a path matches a file-name search: hits in the file's own name beat hits in its folders. */
+function pathScore(query: string, path: string): number {
+  const q = query.toLowerCase().replace(/\s+/g, '');
+  const p = path.toLowerCase();
+  const name = p.slice(p.lastIndexOf('/') + 1);
+  const inName = fuzzy(q, name);
+  if (inName >= 0) return 10_000 + inName - name.length;
+  const inPath = fuzzy(q, p);
+
+  return inPath < 0 ? -1 : inPath - p.length / 100;
+}
+
 /**
  * Files the agent mentions in its replies, opened from the transcript. Paths are looked up in the open project's
  * folders, and anything outside them is refused: the transcript shows agent output, which can't be trusted.
@@ -112,7 +196,12 @@ export function fileHandlers(
   ctx: AppContext,
 ): Pick<
   Handlers,
-  'findFile' | 'openFile' | 'readFile' | 'listDir' | 'searchCode'
+  | 'findFile'
+  | 'openFile'
+  | 'readFile'
+  | 'listDir'
+  | 'searchCode'
+  | 'searchFiles'
 > {
   const {store} = ctx;
 
@@ -129,6 +218,19 @@ export function fileHandlers(
     if (!abs) throw new Error(`${path} isn't in this project.`);
 
     return abs;
+  }
+
+  /** The folders a search covers: one given as for listDir, or (for "") every folder of the open project. */
+  function searchDirs(path: string) {
+    const projectId = store.activeProjectId;
+
+    return path
+      ? [{name: path, abs: folderPath(path)}]
+      : projectId && store.project(projectId)
+        ? store
+            .mounts(projectId, store.activeThreadId)
+            .map(m => ({name: m.name, abs: m.path}))
+        : [];
   }
 
   function find(path: string) {
@@ -326,25 +428,33 @@ export function fileHandlers(
     },
 
     async searchCode(path, query): Promise<CodeMatch[]> {
-      // "" searches every folder of the project.
-      const projectId = store.activeProjectId;
-      const dirs = path
-        ? [{name: path, abs: folderPath(path)}]
-        : projectId && store.project(projectId)
-          ? store
-              .mounts(projectId, store.activeThreadId)
-              .map(m => ({name: m.name, abs: m.path}))
-          : [];
-
       const out: CodeMatch[] = [];
 
-      for (const {name, abs} of dirs) {
+      for (const {name, abs} of searchDirs(path)) {
         if (!abs || out.length >= MAX_MATCHES) continue;
         for (const m of await ripgrep(abs, query))
           out.push({...m, path: `${name}/${m.path.split('\\').join('/')}`});
       }
 
       return out.slice(0, MAX_MATCHES);
+    },
+
+    async searchFiles(path, query): Promise<string[]> {
+      const scored: {path: string; s: number}[] = [];
+
+      for (const {name, abs} of searchDirs(path)) {
+        if (!abs) continue;
+
+        for (const f of await listFiles(abs)) {
+          const s = pathScore(query, f);
+          if (s >= 0) scored.push({path: `${name}/${f}`, s});
+        }
+      }
+
+      return scored
+        .sort((a, b) => b.s - a.s)
+        .slice(0, MAX_FILE_MATCHES)
+        .map(x => x.path);
     },
 
     async openFile(path, action) {

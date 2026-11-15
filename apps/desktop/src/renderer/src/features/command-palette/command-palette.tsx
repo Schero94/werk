@@ -33,6 +33,10 @@ export interface PaletteCommand {
    * under the filtered items, under their own group's header.
    */
   search?: (query: string) => Promise<PaletteCommand[]>;
+  /** Once `items` is open and empty, what to type, e.g. "Type to search inside files." */
+  emptyHint?: string;
+  /** Hidden until something is typed: rows also reachable through a group, like each thread under "Threads". */
+  searchOnly?: boolean;
   /** A second, quieter line under the label, e.g. where a code match is. */
   detail?: ReactNode;
   /** More to show under the row when it's expanded (Tab, or its chevron), e.g. the code around a match. */
@@ -78,6 +82,10 @@ export function CommandPalette({
   );
 
   const list = useRef<HTMLDivElement>(null);
+  // Where each level of the stack was left: its search and the row that was opened, so going back lands there.
+  const trail = useRef<{query: string; id: string}[]>([]);
+  // The row to select once the list gone back to has it (a nested list may still be loading).
+  const reselect = useRef<string | undefined>(undefined);
 
   // Each opening starts fresh, at the top level with an empty search.
   const [wasOpen, setWasOpen] = useState(open);
@@ -121,7 +129,8 @@ export function CommandPalette({
   if (parent && !nested) empty = 'Loading…';
   else if (nested && !Array.isArray(nested)) empty = nested.error;
   else if (query.trim()) empty = 'No matches';
-  else if (parent?.search) empty = 'Empty. Type to search inside files.';
+  else if (parent?.search)
+    empty = parent.emptyHint ?? 'Empty. Type to search inside files.';
   const source = useMemo(
     () =>
       parent ? (Array.isArray(nested) ? nested : []) : open ? commands() : [],
@@ -165,7 +174,7 @@ export function CommandPalette({
   const searching = Boolean(searchKey) && !results;
 
   const shown = useMemo(() => {
-    if (!term) return source;
+    if (!term) return source.filter(c => !c.searchOnly);
 
     const ranked = source
       .map(c => ({c, s: score(term, `${c.label} ${c.keywords ?? ''}`)}))
@@ -180,7 +189,23 @@ export function CommandPalette({
     Array.isArray(results) ? results.map(r => r.group) : [],
   );
 
-  useEffect(() => setActive(0), [query, parent]);
+  // A fresh opening forgets a row still waiting to be reselected.
+  useEffect(() => {
+    if (open) reselect.current = undefined;
+  }, [open]);
+
+  useEffect(() => {
+    if (!reselect.current) setActive(0);
+  }, [query, parent]);
+
+  useEffect(() => {
+    if (!reselect.current) return;
+    const i = shown.findIndex(c => c.id === reselect.current);
+    if (i < 0) return;
+    reselect.current = undefined;
+    setActive(i);
+  }, [shown]);
+
   useEffect(() => {
     list.current
       ?.querySelector(`[data-index="${active}"]`)
@@ -191,6 +216,13 @@ export function CommandPalette({
     if (!c) return;
 
     if (c.items) {
+      // Cut to the stack's depth: a fresh opening starts with an empty stack but keeps the old trail.
+      trail.current = [
+        ...trail.current.slice(0, stack.length),
+        {query, id: c.id},
+      ];
+
+      reselect.current = undefined;
       setStack(s => [...s, c]);
       setQuery('');
 
@@ -199,14 +231,22 @@ export function CommandPalette({
 
     if (c.back && stack.length) {
       c.run?.();
-      setStack(s => s.slice(0, -1));
-      setQuery('');
+      back();
 
       return;
     }
 
     onOpenChange(false);
     c.run?.();
+  };
+
+  // Up one level, back to the search and row it was left on.
+  const back = () => {
+    const left = trail.current.at(-1);
+    trail.current = trail.current.slice(0, -1);
+    reselect.current = left?.id;
+    setStack(s => s.slice(0, -1));
+    setQuery(left?.query ?? '');
   };
 
   const toggle = (c: PaletteCommand | undefined) => {
@@ -231,7 +271,13 @@ export function CommandPalette({
   const onKeyDown = (e: React.KeyboardEvent) => {
     const n = shown.length;
 
-    if (e.key === 'Tab' && shown[active]?.expand) {
+    if (e.key === 'Tab' && e.shiftKey && stack.length) {
+      e.preventDefault();
+      back();
+    } else if (e.key === 'Tab' && !e.shiftKey && shown[active]?.items) {
+      e.preventDefault();
+      choose(shown[active]);
+    } else if (e.key === 'Tab' && !e.shiftKey && shown[active]?.expand) {
       e.preventDefault();
       toggle(shown[active]);
     } else if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) {
@@ -245,12 +291,11 @@ export function CommandPalette({
       choose(shown[active]);
     } else if (e.key === 'Backspace' && !query && stack.length) {
       e.preventDefault();
-      setStack(s => s.slice(0, -1));
+      back();
     } else if (e.key === 'Escape' && stack.length) {
       e.preventDefault();
       e.stopPropagation();
-      setStack(s => s.slice(0, -1));
-      setQuery('');
+      back();
     }
   };
 
@@ -289,10 +334,11 @@ export function CommandPalette({
               requestAnimationFrame(() => input.isConnected && input.focus());
           }}
           value={query}
-          onChange={e => setQuery(e.target.value)}
-          placeholder={
-            parent?.placeholder ?? 'Type a command or search threads…'
-          }
+          onChange={e => {
+            reselect.current = undefined;
+            setQuery(e.target.value);
+          }}
+          placeholder={parent?.placeholder ?? 'Search commands and projects…'}
         />
         {/* No scrollbar track: the app's is 10px and invisible until scrolling, which left the rows lopsided. */}
         <div
@@ -378,11 +424,15 @@ export function CommandPalette({
           className="bg-black/[0.03] dark:bg-white/[0.03]"
           keys={[
             ['↑↓', 'Navigate'],
-            ['↵', shown[active]?.expand ? 'Open' : 'Run'],
-            ...(shown[active]?.expand
-              ? [['⇥', 'Expand'] as [string, string]]
+            // A row with a list opens on either key, so one hint names both.
+            shown[active]?.items
+              ? ['↵ / tab', 'Open']
+              : ['↵', shown[active]?.expand ? 'Open' : 'Run'],
+            ...(shown[active]?.expand && !shown[active]?.items
+              ? [['tab', 'Expand'] as [string, string]]
               : []),
-            [stack.length ? '⌫' : 'esc', stack.length ? 'Back' : 'Close'],
+            ...(stack.length ? [['⇧ tab', 'Back'] as [string, string]] : []),
+            ['esc', stack.length ? 'Back' : 'Close'],
           ]}
         />
       </DialogContent>

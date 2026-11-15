@@ -1,5 +1,6 @@
 import {
   FileIcon,
+  FileSearchIcon,
   FolderIcon,
   FolderTreeIcon,
   TextSearchIcon,
@@ -86,6 +87,25 @@ function searchIn(dir: string, openExplorer: (path?: string) => void) {
     });
 }
 
+/** Files in the folder whose path matches what's typed; picking one opens it in the explorer. */
+function filesIn(dir: string, openExplorer: (path?: string) => void) {
+  return async (query: string): Promise<PaletteCommand[]> =>
+    (await host.searchFiles(dir, query)).map(path => {
+      // Paths are relative to the folder being searched, so they stay short.
+      const shown = dir ? path.slice(dir.length + 1) : path;
+      const cut = shown.lastIndexOf('/');
+
+      return {
+        id: `file:${path}`,
+        group: 'Files',
+        label: shown.slice(cut + 1),
+        icon: <FileIcon />,
+        detail: cut > 0 ? shown.slice(0, cut) : undefined,
+        run: () => openExplorer(path),
+      };
+    });
+}
+
 /** One folder of the project, read with listDir: folders drill in, files open in the explorer. */
 function folder(dir: string, openExplorer: (path?: string) => void) {
   return async (): Promise<PaletteCommand[]> => {
@@ -110,7 +130,7 @@ function folder(dir: string, openExplorer: (path?: string) => void) {
               group: 'Files',
               label: e.name,
               icon: <FolderIcon />,
-              placeholder: `Search ${e.name} by name or code…`,
+              placeholder: `Search ${e.name} by name or contents…`,
               items: folder(join(dir, e.name), openExplorer),
               search: searchIn(join(dir, e.name), openExplorer),
             }
@@ -132,12 +152,26 @@ export function explorerCommands(
 ): PaletteCommand[] {
   return [
     {
-      id: 'explorer:open',
+      id: 'explorer:files',
       group: 'Explorer',
-      label: 'Open explorer',
-      icon: <FolderTreeIcon />,
-      keywords: 'files tree',
-      run: () => openExplorer(),
+      label: 'Search file names…',
+      icon: <FileSearchIcon />,
+      keywords: 'find files go to open quick',
+      placeholder: 'Search the project’s files by name…',
+      emptyHint: 'Type to search files by name.',
+      items: async () => [],
+      search: filesIn('', openExplorer),
+    },
+    {
+      id: 'explorer:search',
+      group: 'Explorer',
+      label: 'Search file contents…',
+      icon: <TextSearchIcon />,
+      keywords: 'code grep find in files text',
+      placeholder: 'Search inside the project’s files…',
+      emptyHint: 'Type to search inside files.',
+      items: async () => [],
+      search: searchIn('', openExplorer),
     },
     {
       id: 'explorer:browse',
@@ -145,19 +179,17 @@ export function explorerCommands(
       label: 'Browse files…',
       icon: <FolderIcon />,
       keywords: 'explorer open file',
-      placeholder: 'Search files by name or code…',
+      placeholder: 'Search files by name or contents…',
       items: folder('', openExplorer),
       search: searchIn('', openExplorer),
     },
     {
-      id: 'explorer:search',
+      id: 'explorer:open',
       group: 'Explorer',
-      label: 'Search code…',
-      icon: <TextSearchIcon />,
-      keywords: 'grep find in files text',
-      placeholder: 'Search inside the project’s files…',
-      items: async () => [],
-      search: searchIn('', openExplorer),
+      label: 'Open file explorer',
+      icon: <FolderTreeIcon />,
+      keywords: 'files tree',
+      run: () => openExplorer(),
     },
   ];
 }

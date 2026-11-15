@@ -508,6 +508,13 @@ export const invokes = {
   searchCode: returns<CodeMatch[]>()(
     z.tuple([z.string().max(4096), z.string().min(1).max(500)]),
   ),
+  /**
+   * Files whose path matches the text (fuzzy, best first; hits in the file's own name rank above hits in its
+   * folders) in a folder of the open project, given as for listDir. Honours .gitignore; capped at a hundred.
+   */
+  searchFiles: returns<string[]>()(
+    z.tuple([z.string().max(4096), z.string().min(1).max(500)]),
+  ),
   /** Token use across every thread, by day, with each thread's prices. */
   getUsage: returns<UsageReport>()(none),
   /** The tabs beside the threads of a checkout: the project's main one, or a worktree. */
