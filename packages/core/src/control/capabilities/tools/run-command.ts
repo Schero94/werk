@@ -42,6 +42,14 @@ export const runCommand = defineTool({
     'command still running at timeout_ms becomes a background job instead of being killed.',
   schema: z.object({
     command: z.string().min(1),
+    description: z
+      .string()
+      .max(80)
+      .optional()
+      .describe(
+        'A few plain words, shown to the user while it runs, on what the command does, e.g. "Preview server on port 8000" ' +
+          'or "Running the desktop tests". Give one with background: true.',
+      ),
     cwd: z
       .string()
       .optional()

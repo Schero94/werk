@@ -15,6 +15,8 @@ export interface JobRef {
   /** The run_command call that started it, whose row shows it. */
   callId: string;
   command: string;
+  /** What the agent said the command does, when it said. */
+  description?: string;
   waiting: boolean;
 }
 
@@ -31,10 +33,16 @@ export function jobIndex(items: readonly Item[]): JobIndex {
 
   for (const item of items) {
     if (item.kind !== 'tool' || !item.job) continue;
-    const {command} = (item.input ?? {}) as {command?: unknown};
+    const {command, description} = (item.input ?? {}) as {
+      command?: unknown;
+      description?: unknown;
+    };
+
     byId.set(item.job.id, {
       callId: item.id,
       command: typeof command === 'string' ? command : item.job.id,
+      ...(typeof description === 'string' &&
+        description.trim() && {description: description.trim()}),
       waiting: item.job.waiting,
     });
 

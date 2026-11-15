@@ -13,6 +13,8 @@ interface RunningJob {
   id: string;
   callId: string;
   command: string;
+  /** What the agent said the command does, shown in place of the command when it said. */
+  description?: string;
   startedAt: number;
   waiting: boolean;
   /** The last line it printed. */
@@ -39,11 +41,17 @@ export function runningJobs(items: readonly Item[]): RunningJob[] {
 
   for (const item of items) {
     if (item.kind !== 'tool' || item.job?.state !== 'running') continue;
-    const {command} = (item.input ?? {}) as {command?: unknown};
+    const {command, description} = (item.input ?? {}) as {
+      command?: unknown;
+      description?: unknown;
+    };
+
     out.push({
       id: item.job.id,
       callId: item.id,
       command: typeof command === 'string' ? command : item.job.id,
+      ...(typeof description === 'string' &&
+        description.trim() && {description: description.trim()}),
       startedAt: item.job.startedAt,
       waiting: item.job.waiting,
       latest: lastLine(item.job.output),
@@ -55,8 +63,9 @@ export function runningJobs(items: readonly Item[]): RunningJob[] {
 
 /**
  * The thread's background commands, in a tab above the message box while they run (like the queue and changes bars),
- * so a dev server or a release scrolled far up the transcript stays in sight: each shows its latest line, how long it
- * has run, Show (its row in the transcript) and Stop.
+ * so a dev server or a release scrolled far up the transcript stays in sight: each shows what it does (the agent's
+ * description, else the command's short name), its latest line, how long it has run, Show (its row in the transcript)
+ * and Stop.
  */
 export function JobBar({
   items,
@@ -96,12 +105,21 @@ export function JobBar({
                   <span className="relative inline-flex size-2 rounded-full bg-diff-insert-ink" />
                 </span>
               </span>
-              <span
-                className="shrink-0 py-1 font-mono text-[11.5px] font-medium"
-                title={job.command}
-              >
-                {shortCommand(job.command)}
-              </span>
+              {job.description ? (
+                <span
+                  className="max-w-[60%] shrink-0 truncate py-1 text-[12.5px] font-medium"
+                  title={job.command}
+                >
+                  {job.description}
+                </span>
+              ) : (
+                <span
+                  className="shrink-0 py-1 font-mono text-[11.5px] font-medium"
+                  title={job.command}
+                >
+                  {shortCommand(job.command)}
+                </span>
+              )}
               <span
                 className="ml-1 min-w-0 flex-1 truncate font-mono text-[11px] text-muted-ink"
                 title={job.latest}

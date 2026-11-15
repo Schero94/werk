@@ -261,7 +261,7 @@ function jobCallSubject(
   item: Extract<Item, {kind: 'tool'}>,
   ref: JobRef | undefined,
 ): string {
-  const name = ref ? shortCommand(ref.command) : undefined;
+  const name = ref ? (ref.description ?? shortCommand(ref.command)) : undefined;
   if (item.status === 'running') return name ?? 'background command';
 
   return item.summary ?? name ?? '';
