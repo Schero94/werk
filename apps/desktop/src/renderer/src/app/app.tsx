@@ -2198,7 +2198,13 @@ export function App() {
                             )
                           }
                           onBack={() => selectTab(null)}
-                          onClose={() => closeTab(t.id)}
+                          // Opened from the peek while the agent still works there, X folds it back into the
+                          // peek rather than closing the page out from under the agent.
+                          onClose={() =>
+                            t.id === peekBrowser?.id
+                              ? selectTab(null)
+                              : closeTab(t.id)
+                          }
                         />
                       </div>
                     );
