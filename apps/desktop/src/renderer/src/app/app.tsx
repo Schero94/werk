@@ -1235,6 +1235,12 @@ export function App() {
       threads: workspace?.threads ?? [],
       currentThreadId: session.threadId ?? null,
       projectName: id => workspace?.projects.find(p => p.id === id)?.name,
+      projects: workspace?.projects,
+      currentProjectId: project?.id ?? null,
+      switchProject: id => {
+        toThread();
+        void host.newThread(id);
+      },
       openExplorer:
         session.threadId && !cloudThread
           ? path => {
@@ -1537,7 +1543,12 @@ export function App() {
                   page={
                     hubPage?.page === 'inbox'
                       ? 'inbox'
-                      : hubPage
+                      : hubPage ||
+                          // An automation's run thread belongs under Automations.
+                          (thread?.automationId &&
+                            !showingUsage &&
+                            !showSettings &&
+                            editingProject === undefined)
                         ? 'automations'
                         : null
                   }
