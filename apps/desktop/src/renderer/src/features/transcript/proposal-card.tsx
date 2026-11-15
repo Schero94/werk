@@ -9,6 +9,7 @@ import type {ProposalCardProps} from '@/components/proposal-card';
 import {McpProposalCard} from '@/features/mcp';
 import {MemoryProposalCard} from '@/features/memory/memory-proposal-card';
 import {SettingsProposalCard} from '@/features/settings';
+import {WorktreeProposalCard} from '@/features/worktrees/worktree-proposal-card';
 
 import type {ApprovalItem, ToolItem} from './group-items';
 import type {Answer, Item} from './transcript-reducer';
@@ -44,6 +45,7 @@ const CARDS: {
   mcp: McpProposalCard,
   settings: SettingsProposalCard,
   memory: MemoryProposalCard,
+  worktree: WorktreeProposalCard,
 };
 
 /** A change to Rokura the agent proposed, drawn by its domain's card; it stays in place, live, once answered. */
@@ -59,7 +61,12 @@ export function ProposalCard({
   const live = useContext(LiveProposals);
   if (item.action.kind !== 'app') return null;
   const {proposal} = item.action;
-  const Card = CARDS[proposal.domain] as ComponentType<ProposalCardProps>;
+  // A thread saved by a newer build can hold a domain this build has no card for; skip it rather than crash.
+  const Card = CARDS[proposal.domain] as
+    | ComponentType<ProposalCardProps>
+    | undefined;
+
+  if (!Card) return null;
 
   return (
     <Card
