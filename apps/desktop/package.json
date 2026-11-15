@@ -47,6 +47,7 @@
     "electron": "^44.4.5",
     "electron-builder": "^26.18.0",
     "electron-vite": "^5.0.0",
+    "elkjs": "^0.12.1",
     "lucide-react": "^1.49.0",
     "mermaid": "^11.17.2",
     "monaco-editor": "^0.52.2",

@@ -17,6 +17,7 @@
     "@n8n-loop/mcp": "workspace:*",
     "@n8n-loop/protocol": "workspace:*",
     "@n8n-loop/sandbox": "workspace:*",
+    "elkjs": "^0.12.1",
     "fflate": "^0.8.3",
     "mermaid": "^11.17.2",
     "smol-toml": "^1.9.1",

@@ -111,6 +111,9 @@ importers:
       electron-vite:
         specifier: ^5.0.0
         version: 5.0.0(vite@7.3.6(@types/node@24.19.1)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.15)(yaml@2.9.1))
+      elkjs:
+        specifier: ^0.12.1
+        version: 0.12.1
       lucide-react:
         specifier: ^1.49.0
         version: 1.50.0(@types/react@19.3.0)(react@19.3.0)
@@ -235,6 +238,9 @@ importers:
       '@n8n-loop/sandbox':
         specifier: workspace:*
         version: link:../sandbox
+      elkjs:
+        specifier: ^0.12.1
+        version: 0.12.1
       fflate:
         specifier: ^0.8.3
         version: 0.8.3
@@ -2777,6 +2783,9 @@ packages:
     resolution: {integrity: sha512-lx7AYoFIiyvEvgvpyWO9kOC60xtNPpiPZAth6Fmg9NutzpCAMLwpUlaBY2EXfZyIgUdzEmLMj9KvK0Vrokl1yQ==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
+
+  elkjs@0.12.1:
+    resolution: {integrity: sha512-IhMYKHE4S2vtx0QrhBP3lYOIKDeIiJXBrdq9MGYkuB8ZHqhrBnHNfSUndjXFewrX1CPK8chwq+2NA0K0hliYuw==}
 
   emoji-regex@10.6.0:
     resolution: {integrity: sha512-toUI84YS5YmxW219erniWD0CIVOo46xGKColeNQRgOzDorgBi1v4D71/OFzgD9GO2UGKIv1C3Sp8DAn0+j5w7A==}
@@ -7212,6 +7221,8 @@ snapshots:
       '@types/node': 24.19.1
     transitivePeerDependencies:
       - supports-color
+
+  elkjs@0.12.1: {}
 
   emoji-regex@10.6.0: {}
 
