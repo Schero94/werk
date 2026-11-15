@@ -137,8 +137,8 @@ export function ProposalNote({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-2 px-1.5 py-1 type-small text-muted-ink">
-      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-card">
+    <div className="flex items-center gap-1.5 px-1.5 py-[3px] type-small text-muted-soft">
+      <span className="flex size-3 shrink-0 items-center justify-center">
         {icon}
       </span>
       <span className="min-w-0 flex-1 truncate">{children}</span>
