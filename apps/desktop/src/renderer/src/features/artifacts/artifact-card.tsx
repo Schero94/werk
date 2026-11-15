@@ -56,6 +56,9 @@ function InlinePage({
   return (
     <div className="group/page relative w-full">
       <iframe
+        // Remount on a mode switch: a src that differs only in its #mode hash doesn't reload the page, and its
+        // diagrams bake their colours in when drawn.
+        key={mode}
         ref={frame}
         title={v.title}
         src={pageFrameUrl(previewUrl(threadId, v.callId, page.file), {

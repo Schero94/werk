@@ -264,6 +264,9 @@ function FitFrame({
           }}
         >
           <iframe
+            // Remount on a mode switch: a src that differs only in its #mode hash doesn't reload the page, and its
+            // diagrams bake their colours in when drawn.
+            key={kit ? mode : undefined}
             ref={frame}
             title={page.label}
             src={kit ? pageFrameUrl(src, {mode}) : src}
