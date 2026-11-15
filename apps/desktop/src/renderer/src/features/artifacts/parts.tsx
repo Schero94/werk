@@ -14,7 +14,6 @@ import {
   FileTextIcon,
   FolderTreeIcon,
   GlobeIcon,
-  PresentationIcon,
   SquareTerminalIcon,
 } from 'lucide-react';
 import {type ReactNode, useState} from 'react';
@@ -23,7 +22,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 
 import type {ArtifactVersion} from './model';
 
-/** A page the agent built, a canvas it drew, a project file the user opened, a browser tab or a command's output. */
+/** A page the agent showed (a canvas or a built prototype), a project file the user opened, a browser tab or a command's output. */
 export function ArtifactIcon({
   kind,
   size = 14,
@@ -36,17 +35,15 @@ export function ArtifactIcon({
   const Icon =
     kind === 'code-guide'
       ? FileCode2Icon
-      : kind === 'canvas'
-        ? PresentationIcon
-        : kind === 'file'
-          ? FileTextIcon
-          : kind === 'browser'
-            ? GlobeIcon
-            : kind === 'explorer'
-              ? FolderTreeIcon
-              : kind === 'command'
-                ? SquareTerminalIcon
-                : AppWindowIcon;
+      : kind === 'file'
+        ? FileTextIcon
+        : kind === 'browser'
+          ? GlobeIcon
+          : kind === 'explorer'
+            ? FolderTreeIcon
+            : kind === 'command'
+              ? SquareTerminalIcon
+              : AppWindowIcon;
 
   return (
     <Icon
@@ -57,7 +54,7 @@ export function ArtifactIcon({
   );
 }
 
-/** The artifact's kind by name, e.g. "Canvas", so users know what they're looking at. */
+/** The artifact's kind by name, e.g. "Page", so users know what they're looking at. */
 export function KindTag({
   kind,
   className,

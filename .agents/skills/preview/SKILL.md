@@ -1,11 +1,11 @@
 ---
 name: preview
-description: Build a static, offline preview of desktop renderer components (real components, Tailwind theme, Monaco) with a mocked window.n8nLoop, for show_preview.
+description: Build a static, offline preview of desktop renderer components (real components, Tailwind theme, Monaco) with a mocked window.n8nLoop, for show_page. This is n8n Loop's own recipe for the built-in prototype skill.
 ---
 
 # Previewing desktop UI
 
-1. Make a folder `.n8n-loop/previews/<thread>/<name>/` and copy `vite.config.mts` from this skill into it.
+1. Make a folder `.n8n-loop/pages/<thread>/<name>/` and copy `vite.config.mts` from this skill into it.
 2. Add `src/index.html` (a `#root` div, `html, body, #root { height: 100% }`, and `<script type="module" src="./main.tsx">`).
 3. Add `src/mock.ts` and `src/main.tsx`:
    - In `mock.ts`, set `window.n8nLoop` to a mock with just the calls the components make (see `src/shared/ipc.ts`
@@ -20,8 +20,9 @@ description: Build a static, offline preview of desktop renderer components (rea
      the rail or sidebar.
    - Realistic data: a small tsx script can call main-process modules (e.g. `apps/desktop/src/main/github.ts`) and
      write a `fixture.json` next to the config; run it with `pnpm exec tsx <script>` from `apps/desktop`.
-4. Build from `apps/desktop`: `pnpm exec vite build --config ../../.n8n-loop/previews/<thread>/<name>/vite.config.mts`.
-5. Check it renders before showing it, since show_preview doesn't report what the user sees. From `apps/desktop`:
+4. Build from `apps/desktop`: `pnpm exec vite build --config ../../.n8n-loop/pages/<thread>/<name>/vite.config.mts`.
+5. show_page loads the page out of sight and reports script errors, missing styles and the rendered text. For a
+   closer look before showing it (which classes compute, the body font), from `apps/desktop`:
    `pnpm exec electron --no-sandbox --user-data-dir=$TMPDIR/preview-check ../../.agents/skills/preview/check.cjs <abs out dir> [page.html]`.
    It loads the page the way n8n Loop does (custom scheme, same CSP, sandboxed frame) and prints the stylesheets,
    whether `.flex` elements compute to `display: flex`, the body font, and errors. `flex count 0` or `display=block`
@@ -29,16 +30,16 @@ description: Build a static, offline preview of desktop renderer components (rea
    Vite doesn't typecheck. To check the preview against the real components' props, give it a `tsconfig.json` that
    extends `apps/desktop/tsconfig.web.json` with `baseUrl` at `apps/desktop` and paths for `@/*`, `react`
    (`./node_modules/@types/react`), `@n8n-loop/protocol` (`../../packages/protocol/src/index.ts`) and `*`
-   (`./node_modules/*`); see `.n8n-loop/previews/3be43510-5aa1-471c-a0af-f8d09c81af6f/automations/tsconfig.json`. Run
-   `npx tsc -p <that tsconfig> | grep previews` from `apps/desktop`. Its `walk.cjs` clicks through views and prints
+   (`./node_modules/*`); see `.n8n-loop/pages/3be43510-5aa1-471c-a0af-f8d09c81af6f/automations/tsconfig.json`. Run
+   `npx tsc -p <that tsconfig> | grep pages` from `apps/desktop`. Its `walk.cjs` clicks through views and prints
    each one's text and any errors.
-6. `show_preview` with `dir` set to `.n8n-loop/previews/<thread>/<name>/out`. A shown card is a snapshot: rebuilding
+6. `show_page` with `dir` set to `.n8n-loop/pages/<thread>/<name>/out`. A shown card is a snapshot: rebuilding
    afterwards doesn't change it, so show it again.
 
 Whole app: to preview the real `<App />` (window bar, rail, sidebar, transcript), mock `window.n8nLoop` as a `Proxy`:
 known calls return fixtures, `on*` calls store the listener and return an unsubscribe, anything else rejects. Push
 `onSessionChanged`/`onWorkspaceChanged` from `openThread`/`newThread` so sidebar clicks navigate. See
-`.n8n-loop/previews/71f025d9-62b1-44c2-96cf-57bf45e8de31/structure/src/main.tsx`. For variants, give each page its own
+`.n8n-loop/pages/71f025d9-62b1-44c2-96cf-57bf45e8de31/structure/src/main.tsx`. For variants, give each page its own
 html with a `data-variant` attribute and list them in `build.rollupOptions.input`.
 
 Screenshots (e.g. for the landing page in `apps/web`): `landing-screens/` holds a whole-app mock with one page per
@@ -52,9 +53,9 @@ same tools without pnpm from `apps/desktop`: `node --import tsx <script>`, `npx 
 `npx electron …`. A fixture script kept in the preview folder sits outside the workspace packages, so import
 workspace code by relative path (`../../../../packages/core/src/index.ts`, and zod from
 `packages/core/node_modules/zod/index.js`) rather than by package name. For the context page, see
-`.n8n-loop/previews/9c284c11-e6d8-4150-a8de-3d5e4c6ad044/context-page/make-fixture.ts`, which builds a fixture from a
+`.n8n-loop/pages/9c284c11-e6d8-4150-a8de-3d5e4c6ad044/context-page/make-fixture.ts`, which builds a fixture from a
 saved thread with the real system prompt and tools. For observational memory (observations, reflection, a resumed
-turn), `.n8n-loop/previews/03ff546c-c45a-4ef3-bc06-b211f0af88b3/memory-context/make-fixture.ts` runs a real Session on
+turn), `.n8n-loop/pages/03ff546c-c45a-4ef3-bc06-b211f0af88b3/memory-context/make-fixture.ts` runs a real Session on
 mock models so the history carries real memory marks; agent sessions in fixture scripts need `policy: "yolo"`, or a
 write waits forever for approval.
 
@@ -62,13 +63,13 @@ Proposed UI inside the real app: swap single modules where the app imports them,
 (`enforce: 'pre'`) that matches the importer's path and the import id, and returns the preview's own file; the
 wrapper imports the real module and re-exports it with changes. Vite's alias runs before it, so `@/…` ids arrive
 already turned into absolute paths: match both forms. A walkthrough panel above dialogs needs `z-[60]`. See
-`.n8n-loop/previews/00fea80c-6600-4135-b20f-ad177f0db212/export-flow/` (its `walk.cjs` presses Next through every
+`.n8n-loop/pages/00fea80c-6600-4135-b20f-ad177f0db212/export-flow/` (its `walk.cjs` presses Next through every
 step in Electron and prints what's on screen, a quick check without viewing screenshots).
 
 Proposed behaviour inside real components (a few lines changed, not a whole module): a `transform` plugin
 (`enforce: 'pre'`) that string-replaces exact snippets in the real files and throws when one is missing, gated at
 runtime by the page's `data-variant`, so one build serves "Today" and "Proposed". See
-`.n8n-loop/previews/10c85231-9ceb-40ce-86fa-44992def49fe/keep-open/` (its `walk.cjs` plays scenarios and prints what's
+`.n8n-loop/pages/10c85231-9ceb-40ce-86fa-44992def49fe/keep-open/` (its `walk.cjs` plays scenarios and prints what's
 open). React fires a `<details>`' `onToggle` for nested `<details>` too: check `e.target === e.currentTarget`.
 
 Notes: the preview has no network, so remote images (avatars) fall back to initials. Bare imports in the preview's

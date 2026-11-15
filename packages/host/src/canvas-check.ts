@@ -1,12 +1,14 @@
 /**
- * Checks a canvas before the user sees it, so the agent fixes what's broken first. Some checks read the HTML and run
- * anywhere; the rest need the page drawn, which only the desktop app can do (a hidden window, see `PageInspector`).
+ * Checks a page before the user sees it, so the agent fixes what's broken first: a canvas against the kit's rules, a
+ * built page for whether it rendered at all. Some checks read the HTML and run anywhere; the rest need the page drawn,
+ * which only the desktop app can do (a hidden window, see `PageInspector`).
  */
 
-/** What drawing a page found: script errors, and problems a person would see. */
+/** What drawing a page found: script errors, problems a person would see, and (for built pages) the text it shows. */
 export interface PageInspection {
   errors: string[];
   issues: string[];
+  text?: string;
 }
 
 /** Draws a page out of sight and runs `script` in it; null when it can't. Only the desktop app has one. */
@@ -16,8 +18,11 @@ export type PageInspector = (opts: {
   script: string;
 }) => Promise<PageInspection | null>;
 
-/** Most boxes a first view should show; more goes behind steps or a second picture. */
-const MAX_BOXES = 9;
+/** Most boxes one picture can hold and still be read at the chat's width. */
+const MAX_BOXES = 14;
+
+/** How far a diagram may be shrunk to fit before its text is too small. */
+const MIN_SCALE = 0.8;
 
 /** What app UI is made of: controls and layout chrome. */
 const UI_MARKUP =
@@ -32,7 +37,7 @@ const MAX_UI_MARKUP = 6;
 
 /**
  * A mockup of an app screen rather than an explanation: lots of controls and
- * chrome and none of the kit's explaining parts. That belongs in show_preview.
+ * chrome and none of the kit's explaining parts. That belongs in a built page (a prototype).
  */
 export function looksLikeAppUi(html: string): boolean {
   if (KIT_MARKUP.test(html)) return false;
@@ -40,16 +45,9 @@ export function looksLikeAppUi(html: string): boolean {
   return (html.match(UI_MARKUP)?.length ?? 0) > MAX_UI_MARKUP;
 }
 
-/** Problems visible in the HTML itself. */
+/** Problems visible in the HTML itself. How the page is composed is the agent's call; only what breaks is checked. */
 export function checkSource(html: string): string[] {
   const issues: string[] = [];
-  if (!/<h1[\s>]/i.test(html))
-    issues.push('No h1: start with a title that names what the picture shows.');
-  if (!/class\s*=\s*["'][^"']*\blead\b/i.test(html))
-    issues.push(
-      'No p.lead: say the one thing to take away in a line under the title.',
-    );
-
   const raw = new Set<string>();
   const colour = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\([^)]*\)/gi;
   const contexts = [
@@ -72,7 +70,7 @@ export function checkSource(html: string): string[] {
     for (const m of text.matchAll(colour)) raw.add(m[0]);
   if (raw.size)
     issues.push(
-      `Raw colours (${[...raw].slice(0, 4).join(', ')}${raw.size > 4 ? ', …' : ''}) won't follow the user's design system; use the kit's variables, e.g. var(--color-primary) or var(--zone-2).`,
+      `Raw colours (${[...raw].slice(0, 4).join(', ')}${raw.size > 4 ? ', …' : ''}) won't follow the saved design or the app's dark mode, where the page has no background of its own; use the kit's variables, e.g. var(--color-ink), var(--color-surface-card) or var(--color-primary).`,
     );
 
   return issues;
@@ -107,7 +105,7 @@ export const CHECK_SCRIPT = `(async () => {
   const through = [];
   const pathsOf = () => {
     const out = [];
-    document.querySelectorAll("pre.mermaid").forEach((p) => (p.__graph ? p.__graph.edges : []).forEach((e) => out.push({ path: e.path, ends: [p.__graph.nodes.get(e.from), p.__graph.nodes.get(e.to)] })));
+    document.querySelectorAll("pre.mermaid, .dg").forEach((p) => (p.__graph ? p.__graph.edges : []).forEach((e) => out.push({ path: e.path, ends: [p.__graph.nodes.get(e.from), p.__graph.nodes.get(e.to)] })));
     document.querySelectorAll("svg.wires path").forEach((path) => out.push({ path, ends: null }));
     return out;
   };
@@ -145,17 +143,26 @@ export const CHECK_SCRIPT = `(async () => {
   // Wider than the window.
   if (document.documentElement.scrollWidth > innerWidth + 2) issues.push("The page is wider than the window (" + document.documentElement.scrollWidth + "px for " + innerWidth + "px); it scrolls sideways.");
 
-  // Too much in one picture.
-  const pictures = [...document.querySelectorAll("pre.mermaid svg")].map((s) => s.querySelectorAll("g.node").length);
+  // Too much in one picture, or one shrunk until its text is small.
+  const pictures = [...document.querySelectorAll("pre.mermaid svg, .dg svg")].map((s) => s.querySelectorAll("g.node").length);
   const loose = [...document.querySelectorAll(".node")].filter((n) => n instanceof HTMLElement && shown(n)).length;
   const most = Math.max(0, loose, ...pictures);
-  if (most > ${MAX_BOXES}) issues.push("One picture has " + most + " boxes; show about 7 at first and move detail into steps or a second picture.");
+  if (most > ${MAX_BOXES}) issues.push("One picture has " + most + " boxes, too many to read at this size; split it into two pictures or leave out the detail.");
+  document.querySelectorAll(".dg svg").forEach((s) => {
+    const natural = s.viewBox.baseVal.width, scale = natural ? rect(s).width / natural : 1;
+    if (scale < ${MIN_SCALE}) issues.push("A diagram is " + Math.round(natural) + "px wide and shown at " + Math.round(scale * 100) + "% to fit the chat (" + innerWidth + "px), so its text is small. Use direction: \\"tb\\", shorter labels and notes, or fewer boxes.");
+  });
 
   // Text that's hard to read.
   const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   const rgb = (css) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = "#000"; ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
   const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
-  const bgOf = (e) => { for (let n = e; n; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c[3] > 0.5) return c; } return rgb(getComputedStyle(document.body).backgroundColor); };
+  // The page has no background of its own: behind it is the chat, which the kit's canvas colour stands for.
+  const probe = document.body.appendChild(document.createElement("i"));
+  probe.style.backgroundColor = "var(--color-canvas, #fff)";
+  const behind = rgb(getComputedStyle(probe).backgroundColor);
+  probe.remove();
+  const bgOf = (e) => { for (let n = e; n; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c[3] > 0.5) return c; } return behind; };
   const low = new Set();
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   let count = 0;
@@ -171,4 +178,54 @@ export const CHECK_SCRIPT = `(async () => {
   if (low.size) issues.push("Hard to read, low contrast: " + [...low].slice(0, 3).join(", ") + ".");
 
   return { errors, issues };
+})()`;
+
+/** Longest a built page may keep changing before it's checked as it is. */
+const SETTLE_MS = 6000;
+
+/**
+ * Runs in a built page (a prototype); resolves to a PageInspection with the text it rendered. Whatever the stack, it
+ * checks what any page needs: that it rendered something, its scripts ran without errors, its files loaded, it didn't
+ * reach for the network it doesn't have, and it has styles. The page's own reporter (preview.ts) records what happened
+ * while it loaded, before this runs.
+ */
+export const PAGE_CHECK_SCRIPT = `(async () => {
+  if (document.readyState !== "complete") await new Promise((r) => addEventListener("load", r, { once: true }));
+  // Wait for the page to stop changing (an app fetching its data and rendering it), or give up and check it as it is.
+  await new Promise((resolve) => {
+    let quiet;
+    const done = () => { observer.disconnect(); clearTimeout(quiet); resolve(); };
+    const observer = new MutationObserver(() => { clearTimeout(quiet); quiet = setTimeout(done, 500); });
+    observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    quiet = setTimeout(done, 500);
+    setTimeout(done, ${SETTLE_MS});
+  });
+  const page = window.__pageReport || { errors: [], failed: [], blocked: [] };
+  const errors = [...new Set(page.errors)].slice(0, 8);
+  const issues = [];
+  const short = (u) => { try { const url = new URL(u, location.href); return url.origin === location.origin ? url.pathname : url.href; } catch { return String(u); } };
+  const list = (xs) => [...new Set(xs.map(short))].slice(0, 5).join(", ");
+
+  const text = (document.body ? document.body.innerText : "").replace(/[ \\t]+\\n/g, "\\n").replace(/\\n{3,}/g, "\\n\\n").trim();
+  const drawn = [...document.querySelectorAll("body *")].some((e) => {
+    if (!/^(IMG|SVG|CANVAS|VIDEO|svg)$/.test(e.tagName) && !(e instanceof HTMLElement && e.childElementCount === 0 && e.textContent.trim())) return false;
+    const r = e.getBoundingClientRect();
+    return r.width > 2 && r.height > 2 && getComputedStyle(e).visibility !== "hidden";
+  });
+  if (!text && !drawn) issues.push("The page is blank: nothing rendered." + (errors.length ? " The script errors above are the likely cause." : " Check that its script loaded and mounted into an element that exists."));
+
+  const failed = [
+    ...page.failed,
+    ...performance.getEntriesByType("resource").filter((e) => e.responseStatus >= 400).map((e) => e.name),
+  ];
+  if (failed.length) issues.push("Files that didn't load: " + list(failed) + ". Paths are served from the page's folder; build them into it.");
+  if (page.blocked.length) issues.push("Requests blocked because the page has no network: " + list(page.blocked) + ". Answer them from fixtures in the page, or bundle the files.");
+
+  let rules = 0;
+  for (const sheet of document.styleSheets) { try { rules += sheet.cssRules.length; } catch { rules++; } }
+  if (!rules && !document.querySelector("[style]") && (text || drawn)) issues.push("No styles applied: the page has no CSS, so it won't look like the app. Include the project's styles in the build.");
+
+  if (document.documentElement.scrollWidth > innerWidth + 2) issues.push("The page is wider than the window (" + document.documentElement.scrollWidth + "px for " + innerWidth + "px); it scrolls sideways.");
+
+  return { errors, issues, text: text.slice(0, 4000) };
 })()`;

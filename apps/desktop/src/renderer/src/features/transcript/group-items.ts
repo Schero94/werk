@@ -7,7 +7,7 @@ import {
   SPAWN_AGENT,
 } from '@n8n-loop/protocol';
 import {ARTIFACT_TOOLS} from '@n8n-loop/protocol/host-api/artifacts';
-import {SHOW_CANVAS} from '@n8n-loop/protocol/host-api/canvas';
+import {SHOW_CANVAS, SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
 import {SHOW_PREVIEW} from '@n8n-loop/protocol/host-api/preview';
 
 import {JOB_TOOLS, jobOfCall} from './job-refs';
@@ -302,8 +302,9 @@ export const TOOL_VERBS: Record<string, [string, string]> = {
   edit_file: ['edited', 'file'],
   multi_edit: ['edited', 'file'],
   [SPAWN_AGENT]: ['ran', 'subagent'],
-  [SHOW_PREVIEW]: ['showed', 'preview'],
-  [SHOW_CANVAS]: ['showed', 'canvas'],
+  [SHOW_PAGE]: ['showed', 'page'],
+  [SHOW_PREVIEW]: ['showed', 'page'],
+  [SHOW_CANVAS]: ['showed', 'page'],
   ask_user: ['asked', 'question'],
   memory: ['checked memory', 'time'],
   browser_open: ['opened', 'page'],
@@ -329,6 +330,7 @@ const TOOL_PROGRESS: Record<string, string> = {
   edit_file: 'editing file',
   multi_edit: 'editing file',
   [SPAWN_AGENT]: 'running subagent',
+  [SHOW_PAGE]: 'checking page',
   [SHOW_PREVIEW]: 'building preview',
   [SHOW_CANVAS]: 'drawing canvas',
   [LOAD_SKILL]: 'loading skill',

@@ -1,13 +1,13 @@
 // Builds a static preview of desktop renderer components with the app's own aliases, React and Tailwind setup.
 // Copy next to a preview's `src/` folder (index.html + main.tsx) and build from apps/desktop:
 //   pnpm exec vite build --config <preview-dir>/vite.config.mts
-// The output goes to <preview-dir>/out, ready for show_preview.
+// The output goes to <preview-dir>/out, ready for show_page.
 import {createRequire} from 'node:module';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-// Previews live in .n8n-loop/previews/<thread>/<name>, four levels below the repository root.
+// Pages live in .n8n-loop/pages/<thread>/<name>, four levels below the repository root.
 const desktop = path.resolve(here, '../../../../apps/desktop');
 // The plugins are the desktop app's dependencies, so they resolve from there.
 const require = createRequire(path.join(desktop, 'package.json'));

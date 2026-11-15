@@ -1,4 +1,4 @@
-/** The tool that shows a page the agent built, live in the transcript. */
+/** Replaced by `show_page`; kept so threads that used it still show their previews. */
 export const SHOW_PREVIEW = 'show_preview';
 
 /**
@@ -16,6 +16,18 @@ export const THUMB_PATH = '/__thumb__/';
 /** The size pages without a fixed width are laid out, captured and shown at. */
 export const DESKTOP_WIDTH = 1280;
 export const DESKTOP_HEIGHT = 800;
+
+/** The width a page written as HTML is checked at: the chat's column, where it sits as part of the reply. */
+export const INLINE_WIDTH = 772;
+
+/**
+ * A page's address for a frame, telling the page what's around it: the app's light or dark mode, and whether it sits
+ * in the chat (`inline`) rather than in its own tab. The design kit reads it; other pages ignore it.
+ */
+export const pageFrameUrl = (
+  url: string,
+  opts: {mode: 'light' | 'dark'; inline?: boolean},
+): string => `${url}#mode=${opts.mode}${opts.inline ? '&inline' : ''}`;
 
 /** A page of a preview: an HTML file in its folder, and the label it's chosen by. */
 export interface PreviewPage {
@@ -79,21 +91,22 @@ export const previewThumbUrl = (
   `${PREVIEW_SCHEME}://${threadId.toLowerCase()}.${previewKey(callId)}${THUMB_PATH}${encodePath(page.file)}?w=${page.width ?? DESKTOP_WIDTH}`;
 
 /**
- * A show_preview call's pages, read from its input as the transcript stored it. `group` ties iterations of one
+ * A show_page (or older show_preview or show_canvas) call's pages, read from its input as the transcript stored it. `group` ties iterations of one
  * exploration together: the call's own group, or else its title.
  */
 export function previewPages(input: unknown): {
   title: string;
   group: string;
   pages: PreviewPage[];
+  /** Written as HTML on the design kit, so it's shown in the chat itself; a built folder gets a card. */
+  inline: boolean;
 } {
   const raw = (input && typeof input === 'object' ? input : {}) as Record<
     string,
     unknown
   >;
 
-  const title =
-    typeof raw.title === 'string' && raw.title ? raw.title : 'Preview';
+  const title = typeof raw.title === 'string' && raw.title ? raw.title : 'Page';
 
   const group =
     typeof raw.group === 'string' && raw.group.trim()
@@ -114,6 +127,7 @@ export function previewPages(input: unknown): {
     title,
     group,
     pages: pages.length ? pages : [{file: 'index.html', label: title}],
+    inline: typeof raw.html === 'string',
   };
 }
 
@@ -122,4 +136,8 @@ export type PreviewMessage =
   | {source: 'rokura-preview'; type: 'height'; height: number}
   | {source: 'rokura-preview'; type: 'error'; message: string}
   /** Escape pressed in the page, which didn't handle it. */
-  | {source: 'rokura-preview'; type: 'escape'};
+  | {source: 'rokura-preview'; type: 'escape'}
+  /** The page asks the app to show a project file, as "path" or "path:line". */
+  | {source: 'rokura-preview'; type: 'open-file'; path: string}
+  /** The page starts a question: text for the composer, which the user finishes and sends. */
+  | {source: 'rokura-preview'; type: 'ask'; text: string};

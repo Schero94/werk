@@ -1,5 +1,6 @@
 import {execFile} from 'node:child_process';
 import {homedir} from 'node:os';
+import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 
@@ -126,6 +127,15 @@ function desktopShell(
   };
 }
 
+/**
+ * The skills shipped with the app: copied next to it by electron-builder (extraResources), read from the repo in dev.
+ */
+function appSkillsDir(): string {
+  return app.isPackaged
+    ? join(process.resourcesPath, 'skills')
+    : join(app.getAppPath(), '..', '..', 'packages', 'host', 'skills');
+}
+
 /** The host environment of the desktop app, on the current userData folder (which the dev build can switch). */
 export function electronEnv(
   window: MainWindow,
@@ -140,5 +150,6 @@ export function electronEnv(
     sandboxes: localSandboxes('auto'),
     desktop: desktopShell(window, browser),
     app: {version: app.getVersion(), electron: process.versions.electron},
+    appSkillsDir: appSkillsDir(),
   };
 }

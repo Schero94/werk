@@ -10,7 +10,7 @@ import {
   type ThreadImportPreview,
 } from '@n8n-loop/protocol/host-api/thread-bundle';
 
-import {ensurePreviewsIgnored, threadPreviewRoot} from '../preview-files';
+import {ensurePagesIgnored, threadPagesRoot} from '../preview-files';
 import type {SettingsStore} from '../stores/settings-store';
 import type {
   ThreadData,
@@ -129,7 +129,10 @@ export function importThreadBundle(
         home: deps.homeDir,
         projects: folders,
         thread: dirs.attachments,
-      }).replaceAll(`previews/${manifest.threadId}`, `previews/${dirs.id}`);
+      })
+        .replaceAll(`pages/${manifest.threadId}`, `pages/${dirs.id}`)
+        // Exports from before pages were built in .n8n-loop/pages.
+        .replaceAll(`previews/${manifest.threadId}`, `pages/${dirs.id}`);
 
     const saved = mapStrings(parse(files.get('thread.json')), restore) as
       | Partial<ThreadData>
@@ -168,8 +171,8 @@ export function importThreadBundle(
       ...(!hasContext && {noContext: true}),
     };
 
-    // Previews go in the project folder, outside the thread's own folders, so they're written last.
-    const previews: [string, Uint8Array][] = [];
+    // Pages go in the project folder, outside the thread's own folders, so they're written last.
+    const pages: [string, Uint8Array][] = [];
 
     for (const [path, bytes] of files) {
       const [top, ...rest] = path.split('/');
@@ -189,13 +192,14 @@ export function importThreadBundle(
         write(join(dirs.agents, name), restoreJson(bytes, restore, dirs.id));
       else if (top === 'context' || top === 'logs' || top === 'origin')
         write(join(dirs.imported, top, name), bytes);
-      else if (top === 'previews') previews.push([name, bytes]);
+      // `previews` in exports from before show_page.
+      else if (top === 'pages' || top === 'previews') pages.push([name, bytes]);
     }
 
-    if (folders[0] && previews.length > 0) {
-      ensurePreviewsIgnored(folders[0]);
-      const root = threadPreviewRoot(folders[0], dirs.id);
-      for (const [name, bytes] of previews) write(join(root, name), bytes);
+    if (folders[0] && pages.length > 0) {
+      ensurePagesIgnored(folders[0]);
+      const root = threadPagesRoot(folders[0], dirs.id);
+      for (const [name, bytes] of pages) write(join(root, name), bytes);
     }
 
     return {

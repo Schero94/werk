@@ -1,9 +1,11 @@
 /**
- * The design kit every canvas page is wrapped in: the app's tokens, a few classes and helpers, so the agent writes plain
- * HTML that looks like Rokura. Token values mirror renderer/src/styles/themes/n8n.css, the default when the project has no
- * design system of its own; keep them in step when it changes. A theme (canvas-theme.ts) goes on top of them. Graphs are
- * laid out by Mermaid, served with the font from the app's own files (canvas-assets.ts), so pages never need the network.
- * The kit's reference for the agent is KIT_REFERENCE, in the tool's system prompt section.
+ * The design kit every canvas page is wrapped in: tokens, a few classes and helpers, so the agent writes plain HTML
+ * that sits in the chat like part of the reply. The page has no background of its own and follows the app's light or
+ * dark mode, which the frame's address says (`#mode=dark`, see `pageFrameUrl`). Token values mirror the renderer's
+ * n8n-light.css and n8n-dark.css, the default when no design is saved; keep them in step. A theme (canvas-theme.ts)
+ * goes on top of them. canvas.diagram is laid out by ELK and Mermaid draws its own blocks, both served with the font
+ * from the app's own files (canvas-assets.ts), so pages never need the network.
+ * The kit's reference for the agent is the app's canvas skill (packages/host/skills/canvas/SKILL.md); keep it in step.
  */
 
 import {kitUrl} from '@n8n-loop/protocol/host-api/preview';
@@ -12,7 +14,8 @@ const KIT_CSS = `
 @font-face { font-family: "Inter Variable"; src: url("${kitUrl('inter.woff2')}") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
   color-scheme: light;
-  --color-canvas: #fafafa; --color-surface: #ffffff; --color-surface-soft: #f8f8f8; --color-surface-card: #f1f1f1;
+  /* canvas is what's behind the page (the chat); surface fills boxes and cards. */
+  --color-canvas: #f8f8f7; --color-surface: #ffffff; --color-surface-soft: #f8f8f8; --color-surface-card: #f1f1f1;
   --color-selected: #eaeaea; --color-ink: #191919; --color-body: #242424; --color-muted: #676767;
   --color-muted-soft: #868686; --color-hairline: #e0e0e0; --color-hairline-strong: #bfbfbf;
   --color-primary: #ff91ac; --color-on-primary: #191919; --color-danger: #87003c;
@@ -23,6 +26,15 @@ const KIT_CSS = `
   --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
+:root[data-mode="dark"] {
+  color-scheme: dark;
+  --color-canvas: #303030; --color-surface: #303030; --color-surface-soft: #363636; --color-surface-card: #3b3b3b;
+  --color-selected: #4a4a4a; --color-ink: #ffffff; --color-body: #f2f2f2; --color-muted: #c4c4c4;
+  --color-muted-soft: #9a9a9a; --color-hairline: #4d4d4d; --color-hairline-strong: #6b6b6b;
+  --color-primary: #ff91ac; --color-on-primary: #191919; --color-danger: #ff9aa2;
+  --color-warning-ink: #ffc2cf; --color-warning-soft: #4f3a40; --color-error-ink: #ff9aa2; --color-error-soft: #4a3336;
+  --series-1: #ff91ac; --series-2: #ffffff; --series-3: #ff9aa2; --series-4: #9a9a9a; --series-5: #7a4c58; --series-6: #6b6b6b;
+}
 /* Layout rules (after Linear's system):
    - Spacing is on a 4px grid: 4, 8, 12, 16, 24, 32, 48. Nothing else.
    - Five text sizes: 20 title, 15 lead, 13 body, 12 secondary, 11 only for tiny tags.
@@ -32,7 +44,11 @@ const KIT_CSS = `
    - Groups are separated by space, not lines: 32px between sections, 16px inside one. */
 :root { --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --w-medium: 510; --w-semi: 590; }
 * { box-sizing: border-box; }
-body { margin: 0; padding: var(--s6) var(--s7); background: var(--color-canvas); color: var(--color-body); font: 13px/1.55 var(--font-sans); position: relative; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; }
+html { background: transparent; }
+body { margin: 0; padding: var(--s6) var(--s7); background: transparent; color: var(--color-body); font: 13px/1.55 var(--font-sans); position: relative; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; }
+/* In the chat the page is flush with the reply's text; a couple of pixels keep outlines from being clipped. */
+html[data-inline] body { padding: 2px; }
+body > :last-child { margin-bottom: 0; }
 h1 { font-size: 20px; line-height: 1.3; letter-spacing: -.012em; color: var(--color-ink); margin: 0 0 var(--s2); font-weight: var(--w-semi); }
 h2 { font-size: 13px; margin: var(--s6) 0 var(--s3); color: var(--color-ink); font-weight: var(--w-semi); }
 h1 + h2, h2:first-child { margin-top: 0; }
@@ -49,7 +65,7 @@ pre { font-family: var(--font-mono); font-size: 12px; background: var(--color-su
 .group { border: 1px dashed var(--color-hairline-strong); border-radius: var(--radius-card); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .group > .title { font-size: 12px; font-weight: var(--w-medium); color: var(--color-muted); }
 
-.node { background: var(--color-surface); border: 1px solid var(--color-hairline); border-radius: var(--radius-control); padding: 8px 10px; cursor: pointer; transition: opacity .15s, border-color .15s, box-shadow .15s; position: relative; z-index: 1; }
+.node { background: var(--color-surface); border: 1px solid var(--color-hairline-strong); border-radius: var(--radius-control); padding: 8px 10px; cursor: pointer; transition: opacity .15s, border-color .15s, box-shadow .15s; position: relative; z-index: 1; }
 .node b { display: block; font-weight: 600; color: var(--color-ink); } .node small { color: var(--color-muted); display: block; }
 .node .path { font-family: var(--font-mono); font-size: 11px; color: var(--color-muted-soft); }
 .node.hot { border-color: var(--color-ink); box-shadow: 0 0 0 1px var(--color-ink); } .node.dim { opacity: .3; }
@@ -127,7 +143,7 @@ pre.mermaid:not(.mm) { color: transparent; min-height: 80px; }
 .mm g.node.hot > :is(rect, path, polygon, circle, ellipse) { stroke: var(--color-ink) !important; stroke-width: 1.5px !important; }
 .mm g.node.on > :is(rect, path, polygon, circle, ellipse) { stroke: var(--color-primary) !important; stroke-width: 2px !important; }
 .mm g.node > rect { rx: 6px; ry: 6px; }
-.mm g.cluster > rect { stroke: none !important; }
+.mm g.cluster > rect { fill: none !important; stroke: var(--color-hairline) !important; }
 /* Label rules also match the container Mermaid measures text in (#dmermaid-…), so boxes are sized for the text as styled. */
 :is(.mm, [id^="dmermaid"]) .cluster-label :is(.nodeLabel, p) { font-size: 12px; font-weight: 510; color: var(--color-muted); line-height: 16px; }
 :is(.mm, [id^="dmermaid"]) .nodeLabel { line-height: 18px; }
@@ -137,8 +153,34 @@ pre.mermaid:not(.mm) { color: transparent; min-height: 80px; }
 :is(.mm, [id^="dmermaid"]) .edgeLabel p { padding: 0 var(--s1); }
 .mm circle.dot { fill: var(--color-primary); stroke: var(--color-ink); stroke-width: 1; pointer-events: none; }
 svg.wires circle.dot { fill: var(--color-primary); stroke: var(--color-ink); stroke-width: 1; }
-.detail { margin-top: var(--s3); min-height: 18px; font-size: 12px; line-height: 18px; color: var(--color-muted); }
-.detail b { color: var(--color-ink); font-weight: var(--w-medium); } .detail .path { font-family: var(--font-mono); font-size: 12px; color: var(--color-muted); margin-left: var(--s2); }
+.detail { margin-top: var(--s3); min-height: 24px; font-size: 12px; line-height: 24px; color: var(--color-muted); display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s2); }
+.detail b { color: var(--color-ink); font-weight: var(--w-medium); } .detail .path { font-family: var(--font-mono); font-size: 12px; color: var(--color-muted); }
+.detail button { background: transparent; }
+.detail:empty { display: none; }
+/* Anything that opens a project file or starts a question in the app (canvas.open, canvas.ask). */
+[data-open], [data-ask] { cursor: pointer; }
+:is(code, span, a, b)[data-open] { text-decoration: underline; text-decoration-color: var(--color-hairline-strong); text-underline-offset: 3px; }
+:is(code, span, a, b)[data-open]:hover { color: var(--color-ink); text-decoration-color: currentColor; }
+
+/* Diagrams laid out by canvas.diagram: outlined boxes, right-angle arrows, quiet labels; nothing dimmed until asked. */
+.dg svg { display: block; max-width: 100%; height: auto; overflow: visible; }
+.dg g.node { cursor: pointer; transition: opacity .15s; outline: none; }
+.dg g.node .shape { fill: var(--color-canvas); stroke: var(--color-hairline-strong); stroke-width: 1; stroke-linejoin: round; transition: stroke .15s; }
+.dg g.node .name { fill: var(--color-ink); font-size: 13px; font-weight: 510; }
+.dg g.node .note { fill: var(--color-muted); font-size: 12px; }
+.dg g.node.new .shape { stroke: var(--color-primary); stroke-width: 1.5; }
+.dg g.node.bad .shape { stroke: var(--color-danger); stroke-width: 1.5; }
+.dg g.node.on .shape { stroke: var(--color-ink); }
+.dg g.node:is(.hot, :focus-visible) .shape { stroke: var(--color-ink); stroke-width: 1.5; }
+.dg g.zone rect { fill: none; stroke: var(--color-hairline); }
+.dg g.zone text { fill: var(--color-muted); font-size: 12px; font-weight: 510; }
+.dg path.link { fill: none; stroke: var(--color-muted-soft); stroke-width: 1.25; transition: stroke .15s, opacity .15s; }
+.dg path.link.dashed { stroke-dasharray: 4 3; }
+.dg path.link.issue { stroke: var(--color-danger); stroke-dasharray: 4 3; }
+.dg path.link.hot { stroke: var(--color-ink); }
+.dg text.elabel { fill: var(--color-muted); font-size: 11.5px; transition: opacity .15s; }
+.dg :is(g.node, path.link, text.elabel).dim { opacity: .3; }
+.dg circle.dot { fill: var(--color-primary); stroke: var(--color-ink); stroke-width: 1; pointer-events: none; }
 
 /* Steps under a diagram: numbered stops, a caption, and what's in play lit up. */
 .walk { display: flex; gap: var(--s4); align-items: center; margin-top: var(--s5); }
@@ -147,6 +189,7 @@ svg.wires circle.dot { fill: var(--color-primary); stroke: var(--color-ink); str
 .walk .stops button { width: 24px; padding: 0; font-variant-numeric: tabular-nums; color: var(--color-muted); }
 .walk .stops button.on { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-surface); }
 .walk .cap { font-size: 13px; line-height: 20px; color: var(--color-ink); max-width: 72ch; }
+.walk .cap:empty::before { content: "Step through it"; color: var(--color-muted); }
 .walk + .finding { margin-top: var(--s6); }
 
 /* Before and after, side by side. */
@@ -167,6 +210,19 @@ const KIT_JS = `(() => {
   let svg;
   const el = (s) => (typeof s === "string" ? document.querySelector(s) : s);
   const NS = "http://www.w3.org/2000/svg";
+
+  // The page's way out of its frame: the app opens a project file beside the chat, or starts a question in the composer.
+  const post = (msg) => { if (parent !== window) parent.postMessage(Object.assign({ source: "rokura-preview" }, msg), "*"); };
+  /** open("src/file.ts:12"): shows that project file in the app. Any element with data-open does the same on click. */
+  const open = (path) => post({ type: "open-file", path: String(path) });
+  /** ask("About X: "): puts the text in the composer for the user to finish. Any element with data-ask does the same. */
+  const ask = (text) => post({ type: "ask", text: String(text) });
+  document.addEventListener("click", (e) => {
+    const t = e.target && e.target.closest ? e.target.closest("[data-open], [data-ask]") : null;
+    if (!t) return;
+    e.preventDefault();
+    if (t.hasAttribute("data-open")) open(t.getAttribute("data-open")); else ask(t.getAttribute("data-ask"));
+  });
 
   function layer() {
     if (svg) return svg;
@@ -499,13 +555,11 @@ const KIT_JS = `(() => {
       }
     });
     (b.__edges || []).forEach((e) => { if (!e.issue) return; edges.filter((x) => x.from === e.from && x.to === e.to).forEach((x) => x.path.classList.add("issue")); });
-    // Zones, tinted in the order the source declares them.
-    const order = [...src.matchAll(/^\\s*subgraph\\s+([^\\s\\[]+)/gm)].map((m) => m[1]);
+    // Zones are outlined, not filled.
     svg.querySelectorAll("g.cluster").forEach((g) => {
-      const i = order.findIndex((id) => g.id.endsWith("-" + id) || g.id === id);
       const rect = g.querySelector("rect");
       if (rect) {
-        rect.style.fill = "var(--zone-" + (((i < 0 ? 0 : i) % 4) + 1) + ")"; rect.setAttribute("rx", 10); rect.setAttribute("ry", 10);
+        rect.setAttribute("rx", 10); rect.setAttribute("ry", 10);
         // Zone names sit top-left, like a section label, instead of centred.
         const label = g.querySelector(".cluster-label");
         if (label) {
@@ -526,59 +580,207 @@ const KIT_JS = `(() => {
     });
   }
 
-  const shape = { start: ['(["', '"])'], end: ['(["', '"])'], decision: ['{"', '"}'], store: ['[("', '")]'], io: ['[/"', '"/]'] };
-  const mq = (s) => String(s == null ? "" : s).replace(/&/g, "#amp;").replace(/"/g, "#quot;").replace(/</g, "#lt;").replace(/>/g, "#gt;");
+  // ------------------------------------------------------------------------------------------- diagrams (ELK)
+  let elkLoad;
+  function loadElk() {
+    return (elkLoad = elkLoad || new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "${kitUrl('elk.js')}";
+      s.onload = () => resolve(new window.ELK());
+      s.onerror = () => reject(new Error("The layout library didn't load."));
+      document.head.appendChild(s);
+    }));
+  }
+  const meter = document.createElement("canvas").getContext("2d");
+  const widthOf = (text, font) => { meter.font = font; return meter.measureText(text).width; };
+  /** Text broken into at most three lines no wider than max. */
+  function wrap(text, font, max) {
+    const lines = [];
+    let line = "";
+    text.split(/\\s+/).forEach((w) => {
+      const next = line ? line + " " + w : w;
+      if (line && widthOf(next, font) > max) { lines.push(line); line = w; } else line = next;
+    });
+    if (line) lines.push(line);
+    if (lines.length > 3) { lines.length = 3; lines[2] += "\\u2026"; }
+    return lines;
+  }
+  /** A path through the points with its corners rounded. Bends a pixel or two apart are layout rounding, not turns. */
+  function route(given) {
+    const pts = [given[0]];
+    for (let i = 1; i < given.length; i++) {
+      const a = pts[pts.length - 1], b = { x: given[i].x, y: given[i].y };
+      if (Math.abs(b.x - a.x) < 4) b.x = a.x;
+      if (Math.abs(b.y - a.y) < 4) b.y = a.y;
+      if (b.x === a.x && b.y === a.y) continue;
+      // A point on the way along a straight run isn't a corner.
+      const before = pts[pts.length - 2];
+      if (before && ((before.x === a.x && a.x === b.x) || (before.y === a.y && a.y === b.y))) pts.pop();
+      pts.push(b);
+    }
+    if (pts.length < 2) pts.push(given[given.length - 1]);
+    let d = "M" + pts[0].x + "," + pts[0].y;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+      const r = Math.min(8, Math.hypot(b.x - a.x, b.y - a.y) / 2, Math.hypot(c.x - b.x, c.y - b.y) / 2);
+      const toward = (q) => { const len = Math.hypot(q.x - b.x, q.y - b.y) || 1; return (b.x + (q.x - b.x) * r / len) + "," + (b.y + (q.y - b.y) * r / len); };
+      d += " L" + toward(a) + " Q" + b.x + "," + b.y + " " + toward(c);
+    }
+    const z = pts[pts.length - 1];
+    return d + " L" + z.x + "," + z.y;
+  }
+  /** A box's outline for its kind, at x, y with size w, h. */
+  function outline(kind, x, y, w, h) {
+    const pts = (list) => '<polygon class="shape" points="' + list.map((p) => p.join(",")).join(" ") + '"/>';
+    if (kind === "decision") return pts([[x + 12, y], [x + w - 12, y], [x + w, y + h / 2], [x + w - 12, y + h], [x + 12, y + h], [x, y + h / 2]]);
+    if (kind === "io") return pts([[x + 10, y], [x + w, y], [x + w - 10, y + h], [x, y + h]]);
+    if (kind === "store") {
+      const rx = w / 2, top = "M" + x + "," + (y + 5) + " a" + rx + ",5 0 0 1 " + w + ",0";
+      return '<path class="shape" d="' + top + " v" + (h - 10) + " a" + rx + ",5 0 0 1 " + -w + ",0 z" + '"/><path class="shape" style="fill:none" d="M' + x + "," + (y + 5) + " a" + rx + ",5 0 0 0 " + w + ',0"/>';
+    }
+    return '<rect class="shape" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (kind === "start" || kind === "end" ? h / 2 : 8) + '"/>';
+  }
+
+  const drawing = [];
+  let diagrams = 0;
+  async function drawDiagram(host, stage, detail, o) {
+    await domReady;
+    const elk = await loadElk();
+    try { await document.fonts.load('13px "Inter Variable"'); await document.fonts.ready; } catch {}
+    const family = getComputedStyle(document.body).fontFamily;
+    const nameFont = "510 13px " + family, noteFont = "400 12px " + family, labelFont = "400 11.5px " + family;
+    const nodes = (o.nodes || []).slice(), edges = o.edges || [], groups = o.groups || [];
+    const meta = new Map(nodes.map((n) => [n.id, n]));
+    // A box named only by an arrow or a group still gets drawn.
+    const need = (id) => { if (!meta.has(id)) { const n = { id }; meta.set(id, n); nodes.push(n); } };
+    edges.forEach((e) => { need(e.from); need(e.to); });
+    groups.forEach((g) => (g.nodes || []).forEach(need));
+
+    const size = new Map();
+    nodes.forEach((n) => {
+      const name = String(n.label || n.id), lines = n.note ? wrap(String(n.note), noteFont, 170) : [];
+      const pad = n.kind === "decision" || n.kind === "io" ? 22 : 14, top = n.kind === "store" ? 6 : 0;
+      const w = Math.max(widthOf(name, nameFont), ...lines.map((l) => widthOf(l, noteFont)));
+      size.set(n.id, { name, lines, pad, top, w: Math.max(88, Math.ceil(w) + pad * 2), h: 38 + lines.length * 16 + top });
+    });
+
+    const spacing = {
+      "elk.spacing.nodeNode": "20", "elk.layered.spacing.nodeNodeBetweenLayers": "36", "elk.spacing.edgeNode": "18",
+      "elk.spacing.edgeEdge": "12", "elk.layered.spacing.edgeNodeBetweenLayers": "16", "elk.spacing.edgeLabel": "4",
+    };
+    const box = (id) => ({ id: "n:" + id, width: size.get(id).w, height: size.get(id).h });
+    const arrange = (down) => {
+      const placed = new Set();
+      const children = groups.map((g, i) => ({
+        id: "g:" + i,
+        layoutOptions: Object.assign({ "elk.padding": "[top=36,left=16,bottom=16,right=16]" }, spacing),
+        children: (g.nodes || []).filter((id) => !placed.has(id) && placed.add(id)).map(box),
+      }));
+      nodes.forEach((n) => { if (!placed.has(n.id)) children.push(box(n.id)); });
+      return elk.layout({
+        id: "root",
+        layoutOptions: Object.assign({
+          "elk.algorithm": "layered", "elk.direction": down ? "DOWN" : "RIGHT", "elk.edgeRouting": "ORTHOGONAL",
+          "elk.hierarchyHandling": "INCLUDE_CHILDREN", "elk.padding": "[top=2,left=2,bottom=2,right=2]",
+          "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX", "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
+        }, spacing),
+        children,
+        edges: edges.map((e, i) => ({
+          id: "e:" + i, sources: ["n:" + e.from], targets: ["n:" + e.to],
+          labels: e.label ? [{ text: String(e.label), width: Math.ceil(widthOf(String(e.label), labelFont)) + 8, height: 16 }] : [],
+        })),
+      });
+    };
+    // Left to right reads best, but only while it fits: with no direction asked for, a picture too wide for its
+    // place is laid out top to bottom instead when that needs less shrinking.
+    let laid = await arrange(o.direction === "tb");
+    const room = stage.clientWidth || innerWidth;
+    if (!o.direction && laid.width > room) {
+      const tall = await arrange(true);
+      if (tall.width < laid.width) laid = tall;
+    }
+
+    // ELK places children relative to their parent, and an arrow relative to the box that contains both its ends.
+    const at = new Map([["root", { x: 0, y: 0 }]]), drawn = [];
+    (function walk(parent, ox, oy) {
+      (parent.edges || []).forEach((e) => drawn.push({ e, inside: parent.id }));
+      (parent.children || []).forEach((c) => {
+        at.set(c.id, { x: ox + c.x, y: oy + c.y, w: c.width, h: c.height });
+        walk(c, ox + c.x, oy + c.y);
+      });
+    })(laid, 0, 0);
+
+    const mark = "dg-arrow-" + ++diagrams;
+    let s = '<defs><marker id="' + mark + '" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1.5,1.5 L8.5,5 L1.5,8.5" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>';
+    groups.forEach((g, i) => {
+      const b = at.get("g:" + i);
+      if (!b) return;
+      s += '<g class="zone"><rect x="' + b.x + '" y="' + b.y + '" width="' + b.w + '" height="' + b.h + '" rx="12"/><text x="' + (b.x + 16) + '" y="' + (b.y + 23) + '">' + esc(g.label || g.id || "") + "</text></g>";
+    });
+    drawn.forEach(({ e, inside }) => {
+      const off = at.get(e.container || inside) || at.get("root"), given = edges[+e.id.slice(2)] || {};
+      (e.sections || []).forEach((sec) => {
+        const pts = [sec.startPoint].concat(sec.bendPoints || [], [sec.endPoint]).map((p) => ({ x: p.x + off.x, y: p.y + off.y }));
+        s += '<path class="link' + (given.dashed ? " dashed" : "") + (given.issue ? " issue" : "") + '" data-edge="' + esc(e.id) + '" d="' + route(pts) + '" marker-end="url(#' + mark + ')"/>';
+      });
+      (e.labels || []).forEach((l) => {
+        s += '<text class="elabel" data-edge="' + esc(e.id) + '" x="' + (l.x + off.x + 4) + '" y="' + (l.y + off.y + 12) + '">' + esc(l.text) + "</text>";
+      });
+    });
+    nodes.forEach((n, i) => {
+      const b = at.get("n:" + n.id), z = size.get(n.id);
+      if (!b) return;
+      let y = b.y + z.top + (b.h - z.top - 18 - z.lines.length * 16) / 2 + 13;
+      s += '<g class="node' + (n.kind ? " " + esc(n.kind) : "") + '" data-node="' + i + '" tabindex="0" role="button">' + outline(n.kind, b.x, b.y, b.w, b.h) + '<text class="name" x="' + (b.x + z.pad) + '" y="' + y + '">' + esc(z.name) + "</text>";
+      z.lines.forEach((l) => { y += 16; s += '<text class="note" x="' + (b.x + z.pad) + '" y="' + (y + 1) + '">' + esc(l) + "</text>"; });
+      s += "</g>";
+    });
+    stage.innerHTML = '<svg xmlns="' + NS + '" viewBox="0 0 ' + Math.ceil(laid.width) + " " + Math.ceil(laid.height) + '" width="' + Math.ceil(laid.width) + '" height="' + Math.ceil(laid.height) + '">' + s + "</svg>";
+
+    const svgEl = stage.firstChild, byId = new Map(), links = [];
+    svgEl.querySelectorAll("g.node").forEach((g) => { g.__id = nodes[+g.getAttribute("data-node")].id; byId.set(g.__id, g); });
+    edges.forEach((e, i) => {
+      const path = svgEl.querySelector('path[data-edge="e:' + i + '"]');
+      if (path) links.push({ from: e.from, to: e.to, path, label: svgEl.querySelector('text[data-edge="e:' + i + '"]') });
+    });
+    const graph = (host.__graph = { nodes: byId, edges: links, layer: svgEl });
+
+    // Pointing at a box shows what it connects to; clicking keeps that and says what the box is and where it lives.
+    const around = (id) => {
+      const near = links.filter((x) => x.from === id || x.to === id);
+      light(graph, [id].concat(near.flatMap((x) => [x.from, x.to])), near.map((x) => [x.from, x.to]), false, id);
+    };
+    const rest = () => { if (host.__picked != null) around(host.__picked); else if (host.__step) host.__step(); else light(graph, [], [], true); };
+    const describe = () => {
+      const n = host.__picked != null ? meta.get(host.__picked) : null;
+      if (!n) { detail.innerHTML = ""; return; }
+      const name = String(n.label || n.id);
+      detail.innerHTML = "<b>" + esc(name) + "</b>" + (n.note ? "<span>" + esc(n.note) + "</span>" : "")
+        + (n.path ? '<span class="path" data-open="' + esc(n.path) + '" title="Open in the app">' + esc(n.path) + "</span>" : "")
+        + '<button type="button" data-ask="' + esc('About "' + name + '"' + (n.path ? " (" + n.path + ")" : "") + ": ") + '">Ask about this</button>';
+    };
+    const pick = (id) => { host.__picked = id == null || host.__picked === id ? null : id; describe(); rest(); };
+    host.__unpick = () => { host.__picked = null; describe(); };
+    svgEl.addEventListener("mouseover", (e) => { const g = e.target.closest("g.node"); if (g && host.__picked == null) around(g.__id); });
+    svgEl.addEventListener("mouseout", (e) => { const g = e.target.closest("g.node"); if (g && !g.contains(e.relatedTarget)) rest(); });
+    svgEl.addEventListener("click", (e) => { const g = e.target.closest("g.node"); pick(g ? g.__id : null); });
+    svgEl.addEventListener("keydown", (e) => {
+      const g = e.target.closest("g.node");
+      if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pick(g.__id); }
+    });
+  }
 
   /**
    * diagram(target, { direction: "lr" | "tb", groups: [{ id, label, nodes: [ids] }], nodes: [{ id, label, note, path, kind }],
-   * edges: [{ from, to, label, dashed, issue }], steps: [{ text, nodes, edges }] }), laid out by Mermaid.
+   * edges: [{ from, to, label, dashed, issue }], steps: [{ text, nodes, edges }] }), laid out by ELK with right-angle arrows.
    */
   function diagram(target, o) {
     const host = el(target);
-    const nodes = o.nodes || [], edges = o.edges || [], groups = o.groups || [];
-    const meta = {}, ids = new Map(), safe = new Map();
-    nodes.forEach((n) => (meta[n.id] = n));
-    const sid = (id) => {
-      if (!safe.has(id)) { const s = "n" + safe.size; safe.set(id, s); ids.set(s, id); }
-      return safe.get(id);
-    };
-    const def = (id) => {
-      const n = meta[id] || { id };
-      const [a, z] = shape[n.kind] || ['["', '"]'];
-      return sid(id) + a + "<b>" + mq(n.label || n.id) + "</b>" + (n.note ? "<small>" + mq(n.note) + "</small>" : "") + z;
-    };
-    let src = "flowchart " + (o.direction === "tb" ? "TB" : "LR") + "\\n";
-    const placed = new Set();
-    groups.forEach((g, i) => {
-      src += "subgraph z" + i + '["' + mq(g.label || g.id || "") + '"]\\n';
-      if (g.direction) src += "  direction " + (g.direction === "tb" ? "TB" : "LR") + "\\n";
-      (g.nodes || []).forEach((id) => { placed.add(id); src += "  " + def(id) + "\\n"; });
-      src += "end\\n";
-    });
-    nodes.forEach((n) => { if (!placed.has(n.id)) src += def(n.id) + "\\n"; });
-    // An arrow back into an earlier zone is laid out as if it pointed forward (head drawn at
-    // the start), so returning to "Your computer" doesn't drag that box past every other zone.
-    const zoneOf = new Map();
-    groups.forEach((g, i) => (g.nodes || []).forEach((id) => zoneOf.set(id, i)));
-    edges.forEach((e) => {
-      const back = zoneOf.has(e.from) && zoneOf.has(e.to) && zoneOf.get(e.to) < zoneOf.get(e.from);
-      const [a, b] = back ? [e.to, e.from] : [e.from, e.to];
-      const arrow = back ? (e.dashed ? "<-.-" : "<--") : (e.dashed ? "-.->" : "-->");
-      src += sid(a) + " " + arrow + (e.label ? '|"' + mq(e.label) + '"|' : "") + " " + sid(b) + "\\n";
-    });
-    host.innerHTML = "";
-    const pre = document.createElement("pre");
-    pre.className = "mermaid";
-    pre.textContent = src;
-    pre.__ids = ids; pre.__meta = meta; pre.__edges = edges;
-    host.appendChild(pre);
-    if (nodes.some((n) => n.note || n.path)) {
-      const d = document.createElement("div");
-      d.className = "detail";
-      d.__hint = d.innerHTML = nodes.some((n) => n.path) ? "Click a box to see where it lives in the code." : "";
-      host.appendChild(d);
-    }
-    if (o.steps && o.steps.length) steps(host, o.steps);
+    host.classList.add("dg");
+    host.innerHTML = '<div></div><div class="detail"></div>';
+    host.__graph = null; host.__picked = null;
+    drawing.push(drawDiagram(host, host.children[0], host.children[1], o || {}).catch((e) => report("The diagram didn't draw: " + ((e && e.message) || e))));
+    if (o && o.steps && o.steps.length) steps(host, o.steps);
     return host;
   }
 
@@ -606,6 +808,8 @@ const KIT_JS = `(() => {
   // ------------------------------------------------------------------------------------------------------- steps
   /** The boxes and arrows inside target: a Mermaid diagram's, else hand-made .node boxes and canvas.connect() arrows. */
   function graphOf(host) {
+    const dg = host.classList && host.classList.contains("dg") ? host : host.querySelector && host.querySelector(".dg");
+    if (dg) return dg.__graph;
     const pre = host.matches && host.matches("pre.mermaid") ? host : host.querySelector("pre.mermaid");
     if (pre && pre.__graph) return pre.__graph;
     const nodes = new Map();
@@ -635,7 +839,7 @@ const KIT_JS = `(() => {
       if (e.label) e.label.classList && e.label.classList.toggle("dim", any && !lit);
       if (lit && !hot) {
         const dot = document.createElementNS(NS, "circle");
-        dot.setAttribute("r", 5);
+        dot.setAttribute("r", 4);
         dot.classList.add("dot");
         e.path.parentNode.appendChild(dot);
         const len = e.path.getTotalLength(), m = { dot, raf: 0 }, t0 = performance.now();
@@ -654,7 +858,8 @@ const KIT_JS = `(() => {
 
   /**
    * steps(target, [{ text, nodes: [ids], edges: [[from, to]] }]): numbered stops under a diagram; each lights up its boxes,
-   * dims the rest and sends a dot along its arrows, with text as the caption.
+   * dims the rest and sends a dot along its arrows, with text as the caption. The whole picture shows until one is
+   * pressed, and pressing the lit stop again goes back to it.
    */
   function steps(target, list) {
     const host = el(target);
@@ -666,20 +871,27 @@ const KIT_JS = `(() => {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = i + 1;
-      b.onclick = () => go(i);
+      b.onclick = () => go(i === at ? -1 : i);
       ui.querySelector(".stops").appendChild(b);
       return b;
     });
-    let i = 0;
-    const go = (j) => {
-      i = Math.max(0, Math.min(list.length - 1, j));
-      stops.forEach((b, k) => b.classList.toggle("on", k === i));
-      ui.querySelector(".cap").innerHTML = list[i].text || "";
-      light(graphOf(host), list[i].nodes || [], list[i].edges || []);
+    let at = -1;
+    const show = () => {
+      const g = graphOf(host);
+      if (!g) return;
+      if (at < 0) light(g, [], [], true); else light(g, list[at].nodes || [], list[at].edges || []);
     };
-    ui.querySelector(".ctl > button:first-child").onclick = () => go(i - 1);
-    ui.querySelector(".ctl > button:last-child").onclick = () => go(i + 1);
-    rendered.then(() => requestAnimationFrame(() => go(0)));
+    const go = (j) => {
+      at = Math.max(-1, Math.min(list.length - 1, j));
+      stops.forEach((b, k) => b.classList.toggle("on", k === at));
+      ui.querySelector(".cap").innerHTML = at < 0 ? "" : list[at].text || "";
+      if (host.__unpick) host.__unpick();
+      show();
+    };
+    // What a diagram goes back to after the pointer leaves a box.
+    host.__step = show;
+    ui.querySelector(".ctl > button:first-child").onclick = () => go(at - 1);
+    ui.querySelector(".ctl > button:last-child").onclick = () => go(at + 1);
   }
 
   // ------------------------------------------------------------------------------------------- sequence diagrams
@@ -714,28 +926,15 @@ const KIT_JS = `(() => {
     players();
     new ResizeObserver(draw).observe(document.body);
   });
-  const rendered = domReady.then(renderMermaid).catch(report);
+  const rendered = domReady.then(() => Promise.all([renderMermaid()].concat(drawing))).catch(report);
   Promise.all([rendered, loaded])
     .then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
     .then(() => markReady());
-  window.canvas = { connect, chart, diagram, compare, steps, flowchart, sequence, redraw: draw };
+  window.canvas = { connect, chart, diagram, compare, steps, flowchart, sequence, open, ask, redraw: draw };
 })();`;
 
-/** What the agent is told about the kit; short, since it sits in the system prompt. */
-export const KIT_REFERENCE = `The page is wrapped in a kit with the app's design. Write plain HTML with these, call the helpers from a <script> at the end, and add your own <style>, SVG or script for anything they don't cover.
-- Text: h1, h2 (small caps label), h3, p.lead (muted intro), .muted, code, pre.
-- Layout: .row (equal columns), .col, .grid-2, .grid-3, .card, .group (dashed box, first child .title).
-- Boxes: .node with <b>name</b><small>note</small> and optional <span class="path">file:line</span>; .node.new for proposed, .node.bad for a problem; flowchart shapes .node.start, .end, .decision, .io, .store. Give each an id.
-- Boxes and arrows: use canvas.diagram, never hand-placed boxes with arrows; it lays the graph out (Mermaid) so arrows don't cross boxes or clip labels. canvas.diagram("#el", { direction: "lr" | "tb", groups: [{ id, label, nodes: [ids] }], nodes: [{ id, label, note, path, kind: "start" | "end" | "decision" | "io" | "store" | "new" | "bad" }], edges: [{ from, to, label, dashed, issue }], steps: [{ text, nodes: [ids], edges: [[from, to]] }] }).
-  - groups are places (your computer, the cloud, GitHub; a process, a package), drawn as tinted zones. Show about 7 boxes; put file paths in path, shown when a box is clicked, not in the label.
-  - steps walk through it: each lights up its boxes, dims the rest and sends a dot along its arrows, with text as the caption. Use them for anything that happens in order (a request, a sync, a build).
-  - You can also write Mermaid yourself in <pre class="mermaid">…</pre> (any diagram type), and canvas.steps("#el", [...]) on its box ids.
-- Before and after: canvas.compare("#el", { before: { title, diagram | html }, after: { title, diagram | html } }), one picture per side; mark changes with kind "new" and "bad".
-- Charts with axes, legend and hover values: canvas.chart("#el", { type: "line" | "area" | "bar" | "stacked" | "hbar" | "scatter" | "donut", labels: [...], series: [{ name, values: [...] }], xLabel, yLabel, format: "%" | "ms" | fn, height, min, notes: [{ at: label, text }] }). Scatter values are [x, y]; donut takes one series.
-- Sequence diagrams: canvas.sequence("#el", { actors: ["UI", "Main"], messages: [{ from, to, label, reply, issue }] }).
-- Status and takeaways: .badge (.new .bad .warn), .finding (.ok .note), table, .bar with <i style="width:40%">.
-- Steps: a .steps list of [data-step] items plus <div class="player" data-for="#that-list"></div> to play through them.
-- Colours as CSS variables: --color-ink, --color-body, --color-muted, --color-surface, --color-surface-card, --color-hairline, --color-primary (the one accent), --color-danger, and --series-1 to --series-6 for your own charts.`;
+/** Runs first: the frame's address says which mode the app is in and whether the page sits in the chat. */
+const MODE_JS = `(() => { const h = location.hash, r = document.documentElement; r.dataset.mode = /\\bmode=dark\\b/.test(h) ? "dark" : "light"; if (/\\binline\\b/.test(h)) r.dataset.inline = ""; })();`;
 
 /** The agent's HTML as a full page with the kit in its head, and a theme's CSS (canvas-theme.ts) over the kit's tokens. */
 export function canvasDocument(
@@ -743,7 +942,7 @@ export function canvasDocument(
   html: string,
   theme = '',
 ): string {
-  const head = `<meta charset="utf-8"><style>${KIT_CSS}${theme}</style><script>${KIT_JS}</script>`;
+  const head = `<meta charset="utf-8"><script>${MODE_JS}</script><style>${KIT_CSS}${theme}</style><script>${KIT_JS}</script>`;
   if (/<head[\s>]/i.test(html))
     return html.replace(/<head(\s[^>]*)?>/i, m => `${m}${head}`);
   if (/<html[\s>]/i.test(html))

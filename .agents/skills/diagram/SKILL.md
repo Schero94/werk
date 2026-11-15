@@ -8,10 +8,10 @@ description: Draw how this codebase fits together (architecture, data flow, a re
 1. Explore first. For anything spanning many files, give a subagent the questions: layers and their key modules
    (path, `wc -l`, one-line role), who calls whom with a short label, backwards or cyclic deps, and one concrete
    flow traced as file:function steps. Check what you rely on before drawing it.
-2. Call `show_canvas` with HTML on the design kit (its reference is in the system prompt). Use `canvas.flowchart` for
-   a process, `canvas.sequence` for calls over time, `canvas.chart` for numbers. For architecture: `.group` per layer,
-   `.node` per module with an id, name, note and `.path`, `canvas.connect()` for calls (with `issue: true` for cycles
-   and backwards deps), a `.steps` list with a `.player` for the traced flow, and `.finding` blocks for problems.
-   For current vs proposed, put both side by side in a `.grid-2` with `.node.new` for what's added.
-3. Use `show_preview` only when the page needs the project's real components (see the preview skill).
-4. Reply briefly: what the canvas shows and the two or three things worth acting on. Don't restate its contents.
+2. Load the built-in canvas skill, then call `show_page` with `html`; the page appears inside your reply. Use
+   `canvas.diagram` for structure or a process, `canvas.sequence` for calls over time, `canvas.chart` for numbers.
+   For architecture: one `groups` entry per layer, a node per module with its name, a short `note` and its `path`,
+   edges for calls (with `issue: true` for cycles and backwards deps), and `steps` for the traced flow. For current
+   vs proposed, use `canvas.compare` with kind `"new"` for what's added.
+3. Use `show_page` with `dir` only when the page needs the project's real components (see the preview skill).
+4. Put the explanation and the two or three things worth acting on in your reply, around the picture, not on it.

@@ -1,6 +1,7 @@
 import {
   DESKTOP_HEIGHT,
   DESKTOP_WIDTH,
+  pageFrameUrl,
   type PreviewMessage,
   type PreviewPage,
   previewThumbUrl,
@@ -51,6 +52,7 @@ import {
   latest,
   versionAt,
 } from './model';
+import {useColorMode, usePageMessages} from './page-frame';
 import {ArtifactIcon, choiceText, IconButton, KindTag, Thumb} from './parts';
 
 /** Which artifact a frame shows, for naming it in a fix. */
@@ -198,17 +200,22 @@ function ErrorNotice({
 function FitFrame({
   src,
   page,
+  kit,
   of,
   interactive = true,
 }: {
   src: string;
   page: PreviewPage;
+  /** On the design kit: no background of its own, and it follows the app's light or dark mode. */
+  kit?: boolean;
   /** Which artifact this is, for Fix it; absent shows the error without it. */
   of?: FrameOf;
   interactive?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
+  const mode = useColorMode();
+  usePageMessages(frame);
   const [size, setSize] = useState({w: 0, h: 0});
   const [error, setError] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
@@ -245,7 +252,10 @@ function FitFrame({
     <div ref={box} className="relative size-full overflow-hidden">
       {scale > 0 && (
         <div
-          className="absolute overflow-hidden rounded-[10px] bg-white shadow-(--shadow-md) ring-1 ring-hairline-soft"
+          className={cn(
+            'absolute overflow-hidden rounded-[10px] shadow-(--shadow-md) ring-1 ring-hairline-soft',
+            kit ? 'bg-surface' : 'bg-white',
+          )}
           style={{
             width: width * scale,
             height: height * scale,
@@ -256,7 +266,7 @@ function FitFrame({
           <iframe
             ref={frame}
             title={page.label}
-            src={src}
+            src={kit ? pageFrameUrl(src, {mode}) : src}
             // No allow-same-origin: the page gets an opaque origin, so it can't touch the app or other artifacts.
             sandbox="allow-scripts allow-forms"
             className="block border-0"
@@ -266,6 +276,7 @@ function FitFrame({
               transform: `scale(${scale})`,
               transformOrigin: '0 0',
               pointerEvents: interactive ? 'auto' : 'none',
+              ...(kit && {colorScheme: mode}),
             }}
           />
         </div>
@@ -293,8 +304,8 @@ function SliderCompare({
   shown,
   base,
 }: {
-  shown: {src: string; page: PreviewPage};
-  base: {src: string; page: PreviewPage};
+  shown: {src: string; page: PreviewPage; kit?: boolean};
+  base: {src: string; page: PreviewPage; kit?: boolean};
 }) {
   const [pos, setPos] = useState(50);
   const area = useRef<HTMLDivElement>(null);
@@ -623,6 +634,7 @@ function PageArtifactView({
   const frame = (p: PreviewPage) => ({
     src: previewUrl(threadId, v.callId, p.file),
     page: p,
+    kit: v.kind !== 'code-guide' && v.inline,
   });
 
   // Picking the newest version follows it again; picking an older one pins it.

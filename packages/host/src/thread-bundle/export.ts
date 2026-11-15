@@ -12,7 +12,7 @@ import {
 } from '@n8n-loop/protocol/host-api/thread-bundle';
 import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 
-import {threadPreviewRoot} from '../preview-files';
+import {threadPagesRoot} from '../preview-files';
 import type {SettingsStore} from '../stores/settings-store';
 import type {WorkspaceStore} from '../stores/workspace-store';
 import {bundleRuntime} from './runtime';
@@ -124,8 +124,8 @@ export async function buildThreadExport(
   addFolder(src.agents, 'agents', 'Subagents');
   addFolder(src.turns, 'turns', 'File changes');
   addFolder(src.attachments, 'attachments', 'Attachments');
-  const previewDir = mounts[0] && threadPreviewRoot(mounts[0], threadId);
-  if (previewDir) addFolder(previewDir, 'previews', 'Previews');
+  const pagesDir = mounts[0] && threadPagesRoot(mounts[0], threadId);
+  if (pagesDir) addFolder(pagesDir, 'pages', 'Pages');
   // An import being sent on keeps what it came with: who made it, and their settings and Context.
   if (meta.imported) addFolder(src.imported, 'origin', 'Context');
 

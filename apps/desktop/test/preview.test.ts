@@ -13,7 +13,9 @@ import path from 'node:path';
 import {mock, test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
+import {SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
 import {
+  pageFrameUrl,
   previewKey,
   previewPages,
   previewThumbUrl,
@@ -44,8 +46,17 @@ const load = async () => ({
 
 const THREAD = '0d84a5f2-10b6-4e73-8e31-2cc8aeb30bad';
 
-async function setup() {
-  const {previewTools, threadPreviewRoot} = await load();
+type Inspect = (opts: {
+  url: string;
+  width: number;
+  script: string;
+}) => Promise<{errors: string[]; issues: string[]; text?: string} | null>;
+
+async function setup({
+  inspect,
+  before,
+}: {inspect?: Inspect; before?: (project: string) => void} = {}) {
+  const {pageTools, threadPagesRoot} = await load();
   const base = realpathSync(
     mkdtempSync(path.join(tmpdir(), 'rokura-preview-')),
   );
@@ -53,15 +64,17 @@ async function setup() {
   const project = path.join(base, 'project');
   const data = path.join(base, 'data');
   mkdirSync(project, {recursive: true});
+  before?.(project);
   const mounts = [{name: 'project', path: project}];
   const sandbox = {mounts, resolve: (p: string) => path.resolve(project, p)};
-  const {tools} = previewTools({
+  const {tools, sections} = pageTools({
     threadId: THREAD,
     threadDir: path.join(data, THREAD),
     sandbox: sandbox as never,
+    ...(inspect && {inspect}),
   });
 
-  const tool = tools[SHOW_PREVIEW]!;
+  const tool = tools[SHOW_PAGE]!;
 
   const run = (input: unknown, callId = 'toolu_01AbC') => {
     const parsed = tool.spec.parse(input);
@@ -71,7 +84,7 @@ async function setup() {
   };
 
   const build = (name: string, files: Record<string, string>) => {
-    const dir = path.join(threadPreviewRoot(project, THREAD), name);
+    const dir = path.join(threadPagesRoot(project, THREAD), name);
 
     for (const [file, text] of Object.entries(files)) {
       mkdirSync(path.dirname(path.join(dir, file)), {recursive: true});
@@ -81,7 +94,7 @@ async function setup() {
     return path.relative(project, dir);
   };
 
-  return {project, data, run, build};
+  return {project, data, run, build, sections};
 }
 
 test('preview keys are stable lowercase hex, so they survive as hosts', () => {
@@ -99,7 +112,11 @@ test('previewPages falls back to index.html under the title', () => {
     title: 'Sidebar',
     group: 'Sidebar',
     pages: [{file: 'index.html', label: 'Sidebar'}],
+    inline: false,
   });
+
+  // A page written as HTML is shown in the chat itself.
+  assert.equal(previewPages({title: 'Flow', html: '<p>x</p>'}).inline, true);
 
   assert.deepEqual(
     previewPages({
@@ -119,14 +136,254 @@ test('previewPages groups iterations by their group, or else their title', () =>
   assert.equal(previewPages({title: 'Sidebar', group: '  '}).group, 'Sidebar');
 });
 
-test('loading the tool keeps the previews folder out of git', async () => {
-  const {project} = await setup();
+test('loading the tool keeps the pages folder out of git', async () => {
+  const {project, sections} = await setup();
   assert.equal(
-    readFileSync(path.join(project, '.n8n-loop/previews/.gitignore'), 'utf8')
+    readFileSync(path.join(project, '.n8n-loop/pages/.gitignore'), 'utf8')
       .split('\n')
       .at(-2),
     '*',
   );
+
+  assert.match(
+    sections?.[0]?.context ?? '',
+    /pages folder: `\.n8n-loop\/pages\/0d84a5f2-[^`]+\/`/,
+  );
+});
+
+test('pages built in the old previews folder move to the pages folder', async () => {
+  const {project} = await setup({
+    before: p => {
+      const old = path.join(p, '.n8n-loop/previews', THREAD, 'one');
+      mkdirSync(old, {recursive: true});
+      writeFileSync(path.join(old, 'index.html'), '<p>1</p>');
+    },
+  });
+
+  assert.equal(existsSync(path.join(project, '.n8n-loop/previews')), false);
+  assert.equal(
+    readFileSync(
+      path.join(project, '.n8n-loop/pages', THREAD, 'one/index.html'),
+      'utf8',
+    ),
+    '<p>1</p>',
+  );
+});
+
+test('a page is html or dir, never both or neither', async () => {
+  const {run, build} = await setup();
+  const dir = build('one', {'index.html': '<p>1</p>'});
+  const both = await run({title: 'X', html: '<h1>x</h1>', dir});
+  assert.equal(both.ok, false);
+  assert.match(both.output, /not both/);
+  const neither = await run({title: 'X'});
+  assert.equal(neither.ok, false);
+  assert.match(neither.output, /Give html .* or dir/);
+});
+
+test("a canvas is written onto the kit under the thread's data", async () => {
+  const {data, run} = await setup();
+  const result = await run({
+    title: 'Flow',
+    html: '<h1>How it flows</h1><p class="lead">A to B.</p>',
+  });
+
+  assert.equal(result.ok, true, result.output);
+  assert.match(result.output, /Showing the page inside your reply/);
+  // No desktop here to draw it.
+  assert.match(result.output, /couldn't be drawn here/);
+  const saved = readFileSync(
+    path.join(
+      data,
+      THREAD,
+      'previews',
+      previewKey('toolu_01AbC'),
+      'index.html',
+    ),
+    'utf8',
+  );
+
+  assert.match(saved, /window\.canvas = /);
+  assert.match(saved, /<h1>How it flows<\/h1>/);
+  // The mode the frame's address gives is set before any style applies.
+  assert.ok(saved.indexOf('dataset.mode') < saved.indexOf('<style>'));
+});
+
+test('a canvas that throws is never shown, and one with lesser problems is held back once', async () => {
+  const calls: {url: string; width: number}[] = [];
+  let found: {errors: string[]; issues: string[]} = {
+    errors: ['nope is not defined'],
+    issues: [],
+  };
+
+  const {run} = await setup({
+    inspect: async ({url, width}) => {
+      calls.push({url, width});
+
+      return found;
+    },
+  });
+
+  const html = '<div id="d"></div>';
+  const thrown = await run({title: 'Flow', html});
+  assert.equal(thrown.ok, false);
+  assert.match(thrown.output, /Not shown to the user/);
+  assert.match(thrown.output, /Script errors:\n- nope is not defined/);
+  // Checked the way it's shown: in the chat's column, as part of the reply.
+  assert.deepEqual(calls[0], {
+    url: pageFrameUrl(previewUrl(THREAD, 'toolu_01AbC', 'index.html'), {
+      mode: 'light',
+      inline: true,
+    }),
+    width: 772,
+  });
+
+  assert.equal((await run({title: 'Flow', html}, 'toolu_02')).ok, false);
+
+  found = {errors: [], issues: ['Text is cut off: "A".']};
+  const first = await run({title: 'Chart', html}, 'toolu_03');
+  assert.equal(first.ok, false);
+  assert.match(first.output, /Text is cut off/);
+  const second = await run({title: 'Chart', html}, 'toolu_04');
+  assert.equal(second.ok, true, second.output);
+  assert.match(second.output, /shown with these left/);
+
+  found = {errors: [], issues: []};
+  const clean = await run({title: 'Other', html}, 'toolu_05');
+  assert.equal(clean.ok, true, clean.output);
+  assert.match(clean.output, /no problems found/);
+});
+
+test('only the last page of a turn shows in the chat, and one written as HTML shows inline', async () => {
+  const {collectArtifacts, supersededInTurn} =
+    await import('../src/renderer/src/features/artifacts/model.ts');
+
+  const user = (id: string, steered = false) => ({
+    kind: 'user' as const,
+    id,
+    text: 'x',
+    threadId: THREAD,
+    attachments: [],
+    steered,
+  });
+
+  const page = (id: string, input: object) => ({
+    kind: 'tool' as const,
+    id,
+    tool: SHOW_PAGE,
+    input: {title: 'Memory', ...input},
+    output: '',
+    status: 'ok' as const,
+  });
+
+  const artifact = collectArtifacts([
+    user('u1'),
+    page('a', {html: '<p>1</p>'}),
+    // Steering the turn doesn't start a new one.
+    user('u2', true),
+    page('b', {html: '<p>2</p>'}),
+    user('u3'),
+    page('c', {dir: 'x'}),
+  ]).byGroup.get('Memory')!;
+
+  const [a, b, c] = artifact.versions;
+  assert.deepEqual(
+    [a, b, c].map(v => v!.kind === 'page' && v!.inline),
+    [true, true, false],
+  );
+
+  // The first try was replaced before the turn ended; the second stands for that turn even after a later one.
+  assert.equal(supersededInTurn(artifact, a!), true);
+  assert.equal(supersededInTurn(artifact, b!), false);
+  assert.equal(supersededInTurn(artifact, c!), false);
+});
+
+test('an app mockup sent as a canvas is turned away to the prototype skill', async () => {
+  const {run} = await setup();
+  const html =
+    '<nav><button>Home</button><button>Settings</button></nav><aside><input placeholder="Search"><button>New</button></aside><main><button>Save</button><select><option>A</option></select></main>';
+
+  const result = await run({title: 'Settings', html});
+  assert.equal(result.ok, false);
+  assert.match(result.output, /prototype skill/);
+  assert.match(result.output, /\.n8n-loop\/pages\//);
+});
+
+test('a built page is loaded out of sight, and what broke comes back with its text', async () => {
+  const calls: {url: string; width: number}[] = [];
+  const {run, build} = await setup({
+    inspect: async ({url, width, script}) => {
+      calls.push({url, width});
+      assert.match(script, /__pageReport/);
+
+      return url.endsWith('b.html')
+        ? {
+            errors: ['TypeError: x is undefined'],
+            issues: ['1 file failed to load: /assets/b.css'],
+            text: 'Sidebar B',
+          }
+        : {errors: [], issues: [], text: 'Sidebar now'};
+    },
+  });
+
+  const dir = build('sidebar', {
+    'now.html': '<p>now</p>',
+    'b.html': '<p>b</p>',
+  });
+
+  const result = await run({
+    title: 'Sidebar',
+    dir,
+    pages: [
+      {file: 'now.html', label: 'Now'},
+      {file: 'b.html', label: 'B', width: 264},
+    ],
+  });
+
+  // A broken try is held back, so the user doesn't see it.
+  assert.equal(result.ok, false);
+  assert.match(result.output, /Not shown to the user/);
+  assert.deepEqual(calls, [
+    {url: previewUrl(THREAD, 'toolu_01AbC', 'now.html'), width: 1280},
+    {url: previewUrl(THREAD, 'toolu_01AbC', 'b.html'), width: 264},
+  ]);
+
+  assert.match(
+    result.output,
+    /b\.html \(B\): script errors:\n- TypeError: x is undefined/,
+  );
+
+  assert.match(
+    result.output,
+    /b\.html \(B\): problems the user will see:\n- 1 file failed/,
+  );
+
+  assert.match(result.output, /Sidebar now/);
+  assert.match(result.output, /Fix them, rebuild/);
+
+  // The same again is shown as it is: a check that's wrong about a page can't keep it from the user.
+  const again = await run(
+    {
+      title: 'Sidebar',
+      dir,
+      pages: [
+        {file: 'now.html', label: 'Now'},
+        {file: 'b.html', label: 'B', width: 264},
+      ],
+    },
+    'toolu_03',
+  );
+
+  assert.equal(again.ok, true, again.output);
+  assert.match(again.output, /2 versions side by side/);
+  assert.match(again.output, /shown with these left/);
+
+  const clean = await run(
+    {title: 'Sidebar', dir, pages: [{file: 'now.html', label: 'Now'}]},
+    'toolu_02',
+  );
+
+  assert.match(clean.output, /loaded and checked: no errors/);
 });
 
 test("a preview is copied to the thread's data and served from its own host", async () => {
@@ -214,12 +471,12 @@ test("previews only come from the thread's own folder", async () => {
   assert.equal(outside.ok, false);
   assert.match(
     outside.output,
-    /this thread's preview folder, \.n8n-loop\/previews\/0d84a5f2/,
+    /this thread's pages folder, \.n8n-loop\/pages\/0d84a5f2/,
   );
 
   const other = path.join(
     project,
-    '.n8n-loop/previews/11111111-1111-1111-1111-111111111111/x',
+    '.n8n-loop/pages/11111111-1111-1111-1111-111111111111/x',
   );
 
   mkdirSync(other, {recursive: true});
@@ -311,7 +568,7 @@ test('a shown preview stays out of the folded work, a failed one stays a tool ro
     ev({
       type: 'tool.started',
       callId: 'p1',
-      tool: SHOW_PREVIEW,
+      tool: SHOW_PAGE,
       input: {title: 'A', dir: 'x'},
     }),
     ev({

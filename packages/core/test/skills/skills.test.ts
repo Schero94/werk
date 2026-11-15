@@ -157,4 +157,36 @@ test('skills are listed per root, by name, once each, with broken ones as proble
   const globalOnly = await listSkills(null, skillRoots([], home));
   assert.deepEqual(globalOnly.projectFolders, []);
   assert.equal(globalOnly.skills.length, 2);
+
+  // The app's own skills come first, under the app's name.
+  const app = path.join(home, 'app-skills');
+  writeSkill(app, 'canvas', '---\ndescription: Draws.\n---\n');
+  const withApp = skillRoots([project], home, app);
+  assert.deepEqual(
+    withApp.map(r => [r.scope, r.label]),
+    [
+      ['app', 'n8n Loop'],
+      ['global', '~/.agents/skills'],
+      ['project', '.agents/skills'],
+    ],
+  );
+
+  const appView = await listSkills('p1', withApp);
+  assert.deepEqual(
+    appView.skills[0] && [appView.skills[0].name, appView.skills[0].scope],
+    ['canvas', 'app'],
+  );
+});
+
+test("the skills shipped with the app parse, so they're listed", async () => {
+  const shipped = path.resolve(import.meta.dirname, '../../../host/skills');
+  const view = await listSkills(null, [
+    {dir: shipped, scope: 'app', label: 'n8n Loop'},
+  ]);
+
+  assert.deepEqual(view.problems, []);
+  assert.deepEqual(view.skills.map(s => s.name).sort(), [
+    'canvas',
+    'prototype',
+  ]);
 });

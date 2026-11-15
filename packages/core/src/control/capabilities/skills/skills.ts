@@ -14,10 +14,17 @@ export interface SkillRoot {
   label: string;
 }
 
-/** Where to look for skills: the home folder's, then each project folder's. */
+/** What the app's own skills folder is called where the user sees it. */
+const APP_SKILLS_LABEL = 'n8n Loop';
+
+/**
+ * Where to look for skills: the ones shipped with the app (`appDir`, when it has any), the home folder's, then each
+ * project folder's.
+ */
 export function skillRoots(
   projectDirs: readonly string[],
   home = os.homedir(),
+  appDir?: string,
 ): SkillRoot[] {
   const tilde = (p: string) =>
     p === home || p.startsWith(home + path.sep)
@@ -26,6 +33,9 @@ export function skillRoots(
 
   const global = path.join(home, SKILL_FOLDER);
   const roots: SkillRoot[] = [
+    ...(appDir
+      ? [{dir: appDir, scope: 'app' as const, label: APP_SKILLS_LABEL}]
+      : []),
     {dir: global, scope: 'global', label: tilde(global)},
   ];
 

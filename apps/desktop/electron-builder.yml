@@ -11,6 +11,21 @@ files:
   - out/renderer/**
   - resources/**
   - package.json
+# The skills shipped with the app (canvas, prototype…), as plain files the agent's shell can read: Resources/skills.
+extraResources:
+  - from: ../../packages/host/skills
+    to: skills
+  # The design kit's files (packages/host/src/canvas-assets.ts), which pages load from the app instead of the network:
+  # Resources/kit. Only these three files, not their packages, which are devDependencies and don't ship.
+  - from: node_modules/mermaid/dist
+    to: kit
+    filter: [mermaid.min.js]
+  - from: node_modules/elkjs/lib
+    to: kit
+    filter: [elk.bundled.js]
+  - from: node_modules/@fontsource-variable/inter/files
+    to: kit
+    filter: [inter-latin-wght-normal.woff2]
 # node-pty is a native module; it has to live outside the asar archive to be loaded.
 asarUnpack:
   - '**/node_modules/node-pty/**'

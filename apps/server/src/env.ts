@@ -1,6 +1,7 @@
 import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {resolve} from 'node:path';
+import {dirname, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 import {type HostEnv, KeyCipher, passthroughImages} from '@n8n-loop/host';
 import type {CloudProvider, SandboxFactory} from '@n8n-loop/sandbox';
@@ -71,5 +72,10 @@ export function serverEnv(
     sandboxes: noLocalSandboxes,
     cloudProvider,
     cloudOnly: true,
+    // The server runs from the repo, so the app's skills are read where they're kept.
+    appSkillsDir: resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      '../../../packages/host/skills',
+    ),
   };
 }

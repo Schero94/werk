@@ -67,6 +67,13 @@ export function SkillsPanel({projectId}: {projectId: string | null}) {
   const shown = view.skills.filter(s => matches(s, q));
   const globalSkills = shown.filter(s => s.scope === 'global');
   const projectSkills = shown.filter(s => s.scope === 'project');
+  // Shipped with the app; one of the same name in the home or project folder replaces it.
+  const builtIn = shown.filter(
+    s =>
+      s.scope === 'app' &&
+      !view.skills.some(o => o.scope !== 'app' && o.name === s.name),
+  );
+
   const mine = projectId ? projectSkills : globalSkills;
   const mineTotal = view.skills.filter(
     s => s.scope === (projectId ? 'project' : 'global'),
@@ -143,6 +150,25 @@ export function SkillsPanel({projectId}: {projectId: string | null}) {
           </SettingsGroupHead>
           <SettingsCard>
             <SkillList skills={globalSkills} />
+          </SettingsCard>
+        </SettingsGroup>
+      )}
+
+      {builtIn.length > 0 && (
+        <SettingsGroup>
+          <SettingsGroupHead>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <SettingsGroupTitle>
+                Built in <SettingsCount>{builtIn.length}</SettingsCount>
+              </SettingsGroupTitle>
+              <SettingsGroupHint>
+                Shipped with n8n Loop. A skill of the same name in your skills
+                folders replaces one.
+              </SettingsGroupHint>
+            </div>
+          </SettingsGroupHead>
+          <SettingsCard>
+            <SkillList skills={builtIn} />
           </SettingsCard>
         </SettingsGroup>
       )}

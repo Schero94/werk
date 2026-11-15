@@ -112,6 +112,11 @@ export interface HostEnv {
   cloudOnly?: boolean;
   /** Absent on a headless host. */
   desktop?: DesktopShell;
+  /**
+   * The skills shipped with the app (e.g. how to draw a canvas or build a prototype for `show_page`): the host package's
+   * `skills` folder, copied into the installed app. Absent for none.
+   */
+  appSkillsDir?: string;
   /** The app running the host, named in thread exports; absent where there's no versioned app (tests). */
   app?: {version: string; electron?: string};
 }

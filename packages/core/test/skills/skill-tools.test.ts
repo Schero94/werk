@@ -56,6 +56,37 @@ test('skills are listed in the context, a project skill replacing a global one o
   assert.doesNotMatch(sections?.[0]?.body ?? '', /deploy/);
 });
 
+test("the app's own skills are listed and loaded, and a home or project skill of the same name replaces one", async () => {
+  const {base, home, project} = setup();
+  const app = path.join(base, 'app-skills');
+  write(
+    path.join(app, 'canvas/SKILL.md'),
+    '---\nname: canvas\ndescription: Draws diagrams.\n---\nUse the kit.',
+  );
+
+  write(
+    path.join(app, 'prototype/SKILL.md'),
+    '---\nname: prototype\ndescription: Builds UI.\n---\nApp prototype.',
+  );
+
+  write(
+    path.join(project, '.agents/skills/prototype/SKILL.md'),
+    '---\ndescription: Our own way.\n---\nProject prototype.',
+  );
+
+  const {tools, sections} = await skillsForSession([project], home, app);
+  assert.deepEqual(sections?.[0]?.context?.split('\n'), [
+    '- canvas: Draws diagrams. (built in)',
+    '- prototype: Our own way. (this project)',
+  ]);
+
+  const canvas = await tools[LOAD_SKILL]!.run({name: 'canvas'}, ctx);
+  assert.ok(canvas.ok);
+  assert.match(canvas.output, /Use the kit\./);
+  const prototype = await tools[LOAD_SKILL]!.run({name: 'prototype'}, ctx);
+  assert.match(prototype.output, /Project prototype\./);
+});
+
 test('without skills the tool and its guidance stay, so the first skill only changes the context', async () => {
   const {home, project} = setup();
   const withNone = await skillsForSession([project], home);

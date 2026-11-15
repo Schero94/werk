@@ -1,14 +1,18 @@
 import {
   DESKTOP_HEIGHT,
   DESKTOP_WIDTH,
+  pageFrameUrl,
   previewThumbUrl,
+  previewUrl,
 } from '@n8n-loop/protocol/host-api/preview';
 import {cn} from 'cn';
 import {Maximize2Icon} from 'lucide-react';
+import {useRef, useState} from 'react';
 
 import {CodeGuideCard} from './code-guide-card';
 import {useArtifacts} from './context';
-import {latest} from './model';
+import {type ArtifactVersion, latest, supersededInTurn} from './model';
+import {useColorMode, usePageMessages} from './page-frame';
 import {
   ArtifactIcon,
   choiceText,
@@ -22,9 +26,64 @@ import {
 const THUMB_HEIGHT = 130;
 const THUMB_HEIGHT_ALONE = 200;
 
+/** A page in the chat before it has said how tall it is, and the tallest it gets before it scrolls inside. */
+const INLINE_HEIGHT = 120;
+const INLINE_MAX_HEIGHT = 2400;
+
 /**
- * An artifact in the transcript: each page of one version as a thumbnail that opens it in its tab. Once a newer
- * version is shown, this one shrinks to a line that still opens it.
+ * A page the assistant wrote as HTML, live in the chat as part of the reply: no card or title around it, as wide as
+ * the text and as tall as what it holds, with no background of its own. It follows the app's light or dark mode.
+ */
+function InlinePage({
+  threadId,
+  v,
+  onOpen,
+}: {
+  threadId: string;
+  v: ArtifactVersion;
+  onOpen: () => void;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const mode = useColorMode();
+  const [height, setHeight] = useState(INLINE_HEIGHT);
+  usePageMessages(frame, h =>
+    setHeight(Math.min(INLINE_MAX_HEIGHT, Math.max(24, h))),
+  );
+
+  const page = v.pages[0];
+  if (!page) return null;
+
+  return (
+    <div className="group/page relative w-full">
+      <iframe
+        ref={frame}
+        title={v.title}
+        src={pageFrameUrl(previewUrl(threadId, v.callId, page.file), {
+          mode,
+          inline: true,
+        })}
+        // No allow-same-origin: the page gets an opaque origin, so it can't touch the app or other artifacts.
+        sandbox="allow-scripts allow-forms"
+        loading="lazy"
+        className="block w-full rounded-[10px] border-0 bg-transparent"
+        // The frame is see-through only while its colour scheme matches the page's.
+        style={{height, colorScheme: mode}}
+      />
+      <IconButton
+        label="Open in a tab"
+        onClick={onOpen}
+        className="absolute top-0 right-0 bg-surface opacity-0 shadow-(--shadow-sm) transition-opacity group-hover/page:opacity-100 focus-visible:opacity-100"
+      >
+        <Maximize2Icon size={12} />
+      </IconButton>
+    </div>
+  );
+}
+
+/**
+ * An artifact in the transcript. A page written as HTML is the page itself, live. A built one is a card with each of
+ * its pages as a thumbnail that opens it in its tab; once a newer version is shown in a later turn, it shrinks to a
+ * line that still opens it. Tries the assistant replaced within the same turn aren't shown at all.
  */
 export function ArtifactCard({callId}: {callId: string}) {
   const {threadId, artifacts, onDraft, open} = useArtifacts();
@@ -48,6 +107,10 @@ export function ArtifactCard({callId}: {callId: string}) {
         onOpen={() => show(0)}
       />
     );
+
+  if (supersededInTurn(artifact, v)) return null;
+  if (v.inline)
+    return <InlinePage threadId={threadId} v={v} onOpen={() => show(0)} />;
 
   if (v !== newest)
     return (

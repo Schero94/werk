@@ -13,44 +13,51 @@ import {dirname, isAbsolute, join, relative} from 'node:path';
 
 import type {Sandbox} from '@n8n-loop/sandbox';
 
-/** Where threads build previews in a project folder; ignored by git through the .gitignore the app puts there. */
-export const PREVIEWS_DIR = join('.n8n-loop', 'previews');
+/** Where threads build pages in a project folder; ignored by git through the .gitignore the app puts there. */
+export const PAGES_DIR = join('.n8n-loop', 'pages');
 
 /** The project's folder from when the app was called Rokura; it moves to `.n8n-loop` the first time it's used. */
 const LEGACY_DIR = '.rokura';
 
-function migrateProjectFolder(projectDir: string): void {
-  const legacy = join(projectDir, LEGACY_DIR);
-  const dir = join(projectDir, '.n8n-loop');
-  if (existsSync(dir) || !existsSync(legacy)) return;
+/** Where pages were built before show_page replaced show_preview; it moves to `PAGES_DIR` the first time it's used. */
+const LEGACY_PAGES_DIR = join('.n8n-loop', 'previews');
+
+function moveIfFree(from: string, to: string): void {
+  if (existsSync(to) || !existsSync(from)) return;
 
   try {
-    renameSync(legacy, dir);
+    renameSync(from, to);
   } catch {
-    // Left where it is; new previews go to the new folder.
+    // Left where it is; new pages go to the new folder.
   }
 }
 
-/** The folder one thread's previews are built in, inside a project folder. */
-export const threadPreviewRoot = (
+function migrateProjectFolder(projectDir: string): void {
+  moveIfFree(join(projectDir, LEGACY_DIR), join(projectDir, '.n8n-loop'));
+  moveIfFree(join(projectDir, LEGACY_PAGES_DIR), join(projectDir, PAGES_DIR));
+}
+
+/** The folder one thread's pages are built in, inside a project folder. */
+export const threadPagesRoot = (
   projectDir: string,
   threadId: string,
 ): string => {
   migrateProjectFolder(projectDir);
 
-  return join(projectDir, PREVIEWS_DIR, threadId);
+  return join(projectDir, PAGES_DIR, threadId);
 };
 
-/** Keeps the previews folder out of git: its .gitignore ignores everything in it, itself included. */
-export function ensurePreviewsIgnored(projectDir: string): void {
+/** What the pages folder's .gitignore says. */
+export const PAGES_GITIGNORE =
+  "# Pages n8n Loop's agent builds: scratch files, never committed.\n*\n";
+
+/** Keeps the pages folder out of git: its .gitignore ignores everything in it, itself included. */
+export function ensurePagesIgnored(projectDir: string): void {
   migrateProjectFolder(projectDir);
-  const file = join(projectDir, PREVIEWS_DIR, '.gitignore');
+  const file = join(projectDir, PAGES_DIR, '.gitignore');
   if (existsSync(file)) return;
   mkdirSync(dirname(file), {recursive: true});
-  writeFileSync(
-    file,
-    "# Previews n8n Loop's agent builds: scratch files, never committed.\n*\n",
-  );
+  writeFileSync(file, PAGES_GITIGNORE);
 }
 
 /** Whether `child` is `parent` or inside it. Both should be absolute and symlink-resolved. */
@@ -96,7 +103,7 @@ export async function snapshotFolder(
 
         if (files.length > limits.maxFiles) {
           throw new Error(
-            `The preview folder has more than ${limits.maxFiles} files; build only what the page needs.`,
+            `The page's folder has more than ${limits.maxFiles} files; build only what the page needs.`,
           );
         }
       }
@@ -108,7 +115,7 @@ export async function snapshotFolder(
   if (bytes > limits.maxBytes) {
     const mb = (n: number) => `${Math.ceil(n / 1024 / 1024)} MB`;
     throw new Error(
-      `The preview folder is ${mb(bytes)}, over the ${mb(limits.maxBytes)} limit.`,
+      `The page's folder is ${mb(bytes)}, over the ${mb(limits.maxBytes)} limit.`,
     );
   }
 
@@ -149,20 +156,20 @@ find . -type f | while IFS= read -r f; do printf '%s\\n' "$f"; base64 < "$f" | t
 
   if (res.exitCode !== 0)
     throw new Error(
-      `Couldn't read the preview folder: ${(res.stderr || res.stdout).trim()}`,
+      `Couldn't read the page's folder: ${(res.stderr || res.stdout).trim()}`,
     );
   const lines = res.stdout.split('\n');
   const [count, bytes] = (lines[0] ?? '').trim().split(/\s+/).map(Number);
 
   if (count! > limits.maxFiles)
     throw new Error(
-      `The preview folder has more than ${limits.maxFiles} files; build only what the page needs.`,
+      `The page's folder has more than ${limits.maxFiles} files; build only what the page needs.`,
     );
 
   if (bytes! > limits.maxBytes) {
     const mb = (n: number) => `${Math.ceil(n / 1024 / 1024)} MB`;
     throw new Error(
-      `The preview folder is ${mb(bytes!)}, over the ${mb(limits.maxBytes)} limit.`,
+      `The page's folder is ${mb(bytes!)}, over the ${mb(limits.maxBytes)} limit.`,
     );
   }
 

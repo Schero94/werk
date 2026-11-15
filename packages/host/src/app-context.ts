@@ -30,7 +30,6 @@ import {saveAttachment} from './attachments';
 import {automationRunGuidance} from './automation-run';
 import {AutomationScheduler} from './automations';
 import {browserTools} from './browser';
-import {canvasTools} from './canvas';
 import {ThemeChoices} from './canvas-theme';
 import {CloudThreads} from './cloud';
 import {codeGuideTools} from './code-guide';
@@ -49,7 +48,7 @@ import {goneFromCode, readMemorySource} from './memory-source';
 import {MemoryWatch} from './memory-watch';
 import {eventsTranscript} from './memory-watch/transcript';
 import {MessageQueue, type OutgoingMessage} from './message-queue';
-import {previewTools} from './preview';
+import {pageTools} from './page';
 import {
   CloudSetupError,
   ProjectError,
@@ -275,7 +274,7 @@ export class AppContext {
         const onChanged = () => invalidateSessions(this);
 
         const [skills, mcp, memory] = await Promise.all([
-          skillsForSession(project.dirs),
+          skillsForSession(project.dirs, undefined, this.env.appSkillsDir),
           // An automation's run gets only the servers it was given.
           this.mcp.forSession(store.thread(threadId)?.mcpServers),
           memoryOn(store, projectId)
@@ -320,17 +319,13 @@ export class AppContext {
           askUserTools(),
           automationRunGuidance(() => this.automations.view(), threadId),
           codeGuideTools({threadDir: store.attachmentsDir(threadId)}),
-          canvasTools({
-            threadId,
-            threadDir: store.attachmentsDir(threadId),
-            projectDir: project.dirs[0],
-            choices: this.themeChoices,
-            inspect: this.env.desktop?.inspectPage,
-          }),
-          previewTools({
+          pageTools({
             threadId,
             threadDir: store.attachmentsDir(threadId),
             sandbox: runtime.sandbox,
+            designDir: project.dirs[0],
+            choices: this.themeChoices,
+            inspect: this.env.desktop?.inspectPage,
           }),
           ...(this.env.desktop?.browser
             ? [

@@ -3,9 +3,10 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {dirname, join, relative} from 'node:path';
 
 /**
- * Where a canvas's look comes from, in order: a style the user named, the project's own design system, else n8n (the
- * kit's built-in tokens). A theme only sets the few base colours; the kit derives the rest from them, so no theme can
- * make a page busier, only look different.
+ * Where a canvas's look comes from, in order: the design saved for the project (one the agent read from the project or
+ * the user named), the project's own design system as found here, else n8n (the kit's built-in tokens). A theme only
+ * sets the few base colours and the font; the kit derives the rest from them. Pages follow the app's light or dark
+ * mode, so a theme's surface and ink apply in the mode they were made for and its accent, font and corners in both.
  */
 export interface ThemeTokens {
   /** Page and box background. */
@@ -24,6 +25,10 @@ export interface ThemeTokens {
   onPrimary?: string;
   /** Corner radius of boxes, e.g. "6px". */
   radius?: string;
+  /** The font family for text, e.g. "Geist, system-ui"; only fonts on the user's computer load. */
+  font?: string;
+  /** The same roles for dark mode; without it dark mode keeps the kit's surfaces with this theme's accent. */
+  dark?: Omit<ThemeTokens, 'radius' | 'font' | 'dark'>;
 }
 
 /** Built-in styles the user can name. n8n is the kit itself. Others are close approximations of public looks. */
@@ -80,9 +85,54 @@ export interface ResolvedTheme {
 
 const safe = (v: string): string => v.replace(/[;{}<>]/g, '');
 
-/** The CSS that puts a theme over the kit's n8n tokens; empty for n8n. */
+/** Whether a colour written as hex is a dark one; anything else counts as light. */
+function isDark(colour: string | undefined): boolean {
+  const m = /^#([0-9a-f]{3,8})$/i.exec(colour?.trim() ?? '');
+  if (!m) return false;
+  const h = m[1]!;
+  const [r, g, b] =
+    h.length < 6
+      ? [0, 1, 2].map(i => parseInt(h[i]! + h[i]!, 16))
+      : [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! < 110;
+}
+
+/** The CSS that puts a theme over the kit's n8n tokens, for light and dark mode; empty for n8n. */
 export function themeCss(t: ThemeTokens | null): string {
   if (!t) return '';
+  const {dark, radius, font, ...own} = t;
+  const accent = {
+    primary: own.primary,
+    danger: own.danger,
+    onPrimary: own.onPrimary,
+  };
+
+  // A design made dark is the dark look; the other mode keeps the kit's surfaces and takes its accent.
+  const day = isDark(own.surface) ? accent : own;
+  const night = dark
+    ? {...accent, ...dark}
+    : isDark(own.surface)
+      ? own
+      : accent;
+
+  const shared: string[] = [];
+
+  if (radius)
+    shared.push(
+      `--radius-control: ${safe(radius)};`,
+      `--radius-card: calc(${safe(radius)} + 4px);`,
+    );
+  if (font)
+    shared.push(
+      `--font-sans: ${safe(font)}, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;`,
+    );
+
+  return `:root { ${[...colours(day), ...shared].join(' ')} } :root[data-mode="dark"] { ${colours(night).join(' ')} }`;
+}
+
+/** One mode's colours as declarations, with the kit's other tokens derived from them. */
+function colours(t: Omit<ThemeTokens, 'radius' | 'font' | 'dark'>): string[] {
   const v: string[] = [];
 
   const set = (name: string, value: string | undefined) => {
@@ -144,13 +194,7 @@ export function themeCss(t: ThemeTokens | null): string {
     `--series-6: var(--color-hairline-strong);`,
   );
 
-  if (t.radius)
-    v.push(
-      `--radius-control: ${safe(t.radius)};`,
-      `--radius-card: calc(${safe(t.radius)} + 4px);`,
-    );
-
-  return `:root { ${v.join(' ')} }`;
+  return v;
 }
 
 // ------------------------------------------------------------------------------------------ the project's tokens
@@ -284,7 +328,9 @@ function resolveValue(
 }
 
 /** For each role, names that fill it, best first. Names are matched without a leading "color-". */
-const ROLES: Record<keyof ThemeTokens, RegExp[]> = {
+type Role = Exclude<keyof ThemeTokens, 'font' | 'dark'>;
+
+const ROLES: Record<Role, RegExp[]> = {
   surface: [
     /^surface$/,
     /^(background|bg)$/,
@@ -323,10 +369,7 @@ export function tokensFromProperties(
   const t: ThemeTokens = {};
   const names = [...props.keys()];
 
-  for (const [role, patterns] of Object.entries(ROLES) as [
-    keyof ThemeTokens,
-    RegExp[],
-  ][]) {
+  for (const [role, patterns] of Object.entries(ROLES) as [Role, RegExp[]][]) {
     for (const p of patterns) {
       const name = names.find(n => p.test(n.replace(/^color-/, '')));
       if (!name) continue;
@@ -494,7 +537,7 @@ export async function resolveTheme({
   if (typeof named === 'object')
     return {
       tokens: named,
-      source: 'the colours the user gave (saved for this project)',
+      source: 'the design saved for this project',
     };
 
   if (typeof named === 'string' && named !== 'project') {
@@ -515,6 +558,7 @@ export async function resolveTheme({
 
   return {
     tokens: null,
-    source: 'n8n, the default (no design system found in the project)',
+    source:
+      'n8n, the default: no design is saved for this project and none was found in its stylesheets',
   };
 }

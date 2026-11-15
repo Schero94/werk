@@ -1,3 +1,5 @@
+import {join} from 'node:path';
+
 import {previewHandler} from '@n8n-loop/host';
 import {PREVIEW_SCHEME} from '@n8n-loop/protocol/host-api/preview';
 import {protocol} from 'electron';
@@ -21,5 +23,14 @@ export function registerPreviewScheme(): void {
 
 /** Serves saved previews, attachments and pending pages on the preview scheme, with thumbnails from a hidden window. */
 export function handlePreviews(threadDir: (threadId: string) => string): void {
-  protocol.handle(PREVIEW_SCHEME, previewHandler(threadDir, pageThumbnail));
+  // An installed app has the design kit's files beside it (electron-builder's extraResources); a dev build reads
+  // them from the packages instead.
+  const kitDir = process.resourcesPath
+    ? join(process.resourcesPath, 'kit')
+    : undefined;
+
+  protocol.handle(
+    PREVIEW_SCHEME,
+    previewHandler(threadDir, pageThumbnail, kitDir),
+  );
 }

@@ -14,21 +14,24 @@ const MAX_LISTED_FILES = 100;
 const MAX_DEPTH = 4;
 
 /**
- * The skills in the home folder's and the project's `.agents/skills`, as a list in the context and a tool that loads
- * one. A project skill replaces a global one of the same name. The list is read again at each turn, so a skill saved
+ * The skills shipped with the app (`appDir`) and in the home folder's and the project's `.agents/skills`, as a list in
+ * the context and a tool that loads one. A project skill replaces a global one of the same name, and both replace the
+ * app's. The list is read again at each turn, so a skill saved
  * mid-session shows up in the next reminder; the tool reads the files when called, so edits show up too. The tool and its guidance are there even
  * without skills, so saving the first one changes the context rather than the system prompt and tool list.
  */
 export async function skillsForSession(
   projectDirs: readonly string[],
   home?: string,
+  appDir?: string,
 ): Promise<ToolProvider> {
-  let byName = await scanSkills(projectDirs, home);
+  const scan = () => scanSkills(projectDirs, home, appDir);
+  let byName = await scan();
 
-  const body = `Skills are instructions the user saved for specific kinds of tasks; the context lists them. Before starting a task that matches a skill's description, call ${LOAD_SKILL} with its name and follow what it says.`;
+  const body = `Skills are instructions for specific kinds of tasks, saved by the user or shipped with the app; the context lists them. Before starting a task that matches a skill's description, call ${LOAD_SKILL} with its name and follow what it says.`;
 
   const refreshContext = async () => {
-    byName = await scanSkills(projectDirs, home);
+    byName = await scan();
 
     return renderList(byName);
   };
@@ -48,7 +51,7 @@ export async function skillsForSession(
     }),
     async run({name, file}) {
       // A skill saved after the session started isn't in the map yet: look again before giving up.
-      if (!byName.has(name)) byName = await scanSkills(projectDirs, home);
+      if (!byName.has(name)) byName = await scan();
       const skill = byName.get(name);
       if (!skill)
         return fail(
@@ -115,23 +118,34 @@ function renderList(byName: Map<string, SkillInfo>): string {
     ? listed
         .map(
           s =>
-            `- ${s.name}: ${s.description}${s.scope === 'project' ? ' (this project)' : ''}`,
+            `- ${s.name}: ${s.description}${s.scope === 'project' ? ' (this project)' : s.scope === 'app' ? ' (built in)' : ''}`,
         )
         .join('\n')
     : 'No skills saved.';
 }
 
-/** The skills by name; a project skill replaces a global one of the same name. */
+const PRECEDENCE: Record<SkillInfo['scope'], number> = {
+  app: 0,
+  global: 1,
+  project: 2,
+};
+
+/** The skills by name; a project skill replaces a global one of the same name, and both replace the app's. */
 async function scanSkills(
   projectDirs: readonly string[],
   home?: string,
+  appDir?: string,
 ): Promise<Map<string, SkillInfo>> {
-  const {skills} = await listSkills(null, skillRoots(projectDirs, home));
+  const {skills} = await listSkills(
+    null,
+    skillRoots(projectDirs, home, appDir),
+  );
+
   const byName = new Map<string, SkillInfo>();
 
   for (const s of skills) {
     const prev = byName.get(s.name);
-    if (!prev || (prev.scope === 'global' && s.scope === 'project'))
+    if (!prev || PRECEDENCE[s.scope] > PRECEDENCE[prev.scope])
       byName.set(s.name, s);
   }
 

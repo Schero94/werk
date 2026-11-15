@@ -8,7 +8,10 @@ function skillsFor(ctx: AppContext, projectId: string | undefined) {
   const project = projectId ? ctx.mcpProject(projectId) : undefined;
   if (projectId && !project) throw new Error('Project not found.');
 
-  return listSkills(project?.id ?? null, skillRoots(project?.dirs ?? []));
+  return listSkills(
+    project?.id ?? null,
+    skillRoots(project?.dirs ?? [], undefined, ctx.env.appSkillsDir),
+  );
 }
 
 export function skillHandlers(

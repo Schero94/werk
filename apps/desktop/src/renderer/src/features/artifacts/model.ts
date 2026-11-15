@@ -20,12 +20,19 @@ interface VersionBase {
   /** 1-based, in the order they were shown. */
   n: number;
   title: string;
+  /** Which of the thread's turns showed it, counted from its user messages. */
+  turn: number;
 }
 
 export type ArtifactVersion = VersionBase &
   (
     | {kind: 'code-guide'; guide: CodeGuideInput; pages: []}
-    | {kind: Exclude<ArtifactKind, 'code-guide'>; pages: PreviewPage[]}
+    | {
+        kind: Exclude<ArtifactKind, 'code-guide'>;
+        pages: PreviewPage[];
+        /** Written as HTML on the design kit: shown in the chat itself, not as a card. */
+        inline?: boolean;
+      }
   );
 
 /** Every version the thread showed under one group, oldest first. */
@@ -42,12 +49,23 @@ export interface Artifacts {
 
 export const latest = (a: Artifact): ArtifactVersion => a.versions.at(-1)!;
 
+/**
+ * A version the assistant replaced before the turn ended: a try it improved on. Only the turn's last one is shown in
+ * the chat; the rest stay reachable from the artifact's tab.
+ */
+export const supersededInTurn = (a: Artifact, v: ArtifactVersion): boolean =>
+  a.versions.some(x => x.n > v.n && x.turn === v.turn);
+
 /** Gathers a thread's artifacts from its transcript: each successful call is the next version of its group. */
 export function collectArtifacts(items: Item[]): Artifacts {
   const byGroup = new Map<string, Artifact>();
   const groupOf = new Map<string, string>();
+  let turn = 0;
 
   for (const item of items) {
+    // A message sent to steer a running turn is part of that turn.
+    if (item.kind === 'user' && !item.steered) turn++;
+
     if (
       item.kind !== 'tool' ||
       item.status !== 'ok' ||
@@ -61,17 +79,28 @@ export function collectArtifacts(items: Item[]): Artifacts {
 
     if (parsedGuide && !parsedGuide.success) continue;
     const guide = parsedGuide?.data;
-    const {title, group, pages} = guide
-      ? {title: guide.title, group: guide.group ?? guide.title, pages: []}
+    const {title, group, pages, inline} = guide
+      ? {
+          title: guide.title,
+          group: guide.group ?? guide.title,
+          pages: [],
+          inline: false,
+        }
       : previewPages(item.input);
 
     const artifact = byGroup.get(group) ?? {group, versions: []};
-    const base = {callId: item.id, n: artifact.versions.length + 1, title};
+    const base = {
+      callId: item.id,
+      n: artifact.versions.length + 1,
+      title,
+      turn,
+    };
+
     const kind = artifactKind(item.tool)!;
     if (guide)
       artifact.versions.push({...base, kind: 'code-guide', guide, pages: []});
     else if (kind !== 'code-guide')
-      artifact.versions.push({...base, kind, pages});
+      artifact.versions.push({...base, kind, pages, inline});
 
     byGroup.set(group, artifact);
     groupOf.set(item.id, group);

@@ -104,6 +104,7 @@ export function SkillPicker({
                 <SparklesIcon size={14} className="shrink-0 text-muted-ink" />
                 <span className="min-w-0 flex-1 truncate">{s.name}</span>
                 {s.scope === 'global' && <CommandMeta>global</CommandMeta>}
+                {s.scope === 'app' && <CommandMeta>built in</CommandMeta>}
               </CommandItem>
             ))}
           </div>

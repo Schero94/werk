@@ -16,14 +16,14 @@ export {
 export {
   type PageThumbnailer,
   previewHandler,
-  previewTools,
   stagePendingPage,
 } from './preview.ts';
+export {pageTools} from './page.ts';
 export {
   injectScript,
   isInside,
   snapshotFolder,
-  threadPreviewRoot,
+  threadPagesRoot,
 } from './preview-files.ts';
 export {codeGuideTools, readCodeGuide} from './code-guide.ts';
 export {sandboxMounts} from './sources.ts';
