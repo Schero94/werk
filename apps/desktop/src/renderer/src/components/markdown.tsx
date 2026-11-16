@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm';
 import {cn} from '@/lib/utils';
 
 import {CodeBlock, languageFor} from './code-block';
+import {CopyButton} from './copy-button';
 import {FileLink, hrefPath, looksLikePath} from './file-link';
 import {endsInOpenFence, markdownBlocks} from './markdown-blocks';
 import {remarkFileLinks} from './remark-file-links';
@@ -68,12 +69,20 @@ function renderCode(
     );
   }
 
+  const block = text.replace(/\n$/, '');
+
   return (
-    <CodeBlock
-      className={BLOCK}
-      code={text.replace(/\n$/, '')}
-      language={highlight ? languageFor(tag) : undefined}
-    />
+    <div className={cn('group/code relative', BLOCK)}>
+      <CodeBlock
+        code={block}
+        language={highlight ? languageFor(tag) : undefined}
+      />
+      <CopyButton
+        text={block}
+        label="Copy"
+        className="absolute top-2 right-2 bg-code-bg group-hover/code:opacity-100"
+      />
+    </div>
   );
 }
 

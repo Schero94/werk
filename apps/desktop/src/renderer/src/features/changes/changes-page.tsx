@@ -1,14 +1,12 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
 import {
   ArrowUpIcon,
-  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
   CircleCheckIcon,
   CircleIcon,
-  CopyIcon,
   FileDiffIcon,
   FileTextIcon,
   GitCommitHorizontalIcon,
@@ -25,6 +23,7 @@ import {
   useState,
 } from 'react';
 
+import {CopyButton} from '@/components/copy-button';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
@@ -439,7 +438,11 @@ function FileCard({
               <OpenablePath path={change.path} />
             )}
           </span>
-          <CopyButton text={change.path} label="Copy file path" />
+          <CopyButton
+            text={change.path}
+            label="Copy file path"
+            className="group-hover/header:opacity-100"
+          />
           {!isDeleted && <OpenFileButton path={change.path} />}
           {(isNew || isDeleted) && (
             <span
@@ -594,45 +597,6 @@ function OpenFileButton({path}: {path: string}) {
         <FileTextIcon size={14} />
       </TooltipTrigger>
       <TooltipContent>View whole file</TooltipContent>
-    </Tooltip>
-  );
-}
-
-function CopyButton({text, label}: {text: string; label: string}) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-
-    return () => clearTimeout(timer);
-  }, [copied]);
-
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            type="button"
-            aria-label={label}
-            className={cn(
-              'shrink-0 cursor-pointer rounded p-1 text-muted-ink transition-opacity hover:bg-surface-card hover:text-ink focus-visible:opacity-100 group-hover/header:opacity-100',
-              copied ? 'opacity-100' : 'opacity-0',
-            )}
-            onClick={() =>
-              void navigator.clipboard
-                .writeText(text)
-                .then(() => setCopied(true))
-            }
-          />
-        }
-      >
-        {copied ? (
-          <CheckIcon size={14} className="text-success-ink" />
-        ) : (
-          <CopyIcon size={14} />
-        )}
-      </TooltipTrigger>
-      <TooltipContent>{copied ? 'Copied' : label}</TooltipContent>
     </Tooltip>
   );
 }
