@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -10,6 +16,7 @@ import type {CoreEvent} from '@n8n-loop/protocol';
 import {
   commitFiles,
   editsIn,
+  headTexts,
   otherStaged,
   othersOnly,
   ownVersion,
@@ -298,5 +305,44 @@ test("staging for the agent stages only this thread's part, and reports, keeps o
     readFileSync(path.join(root, 'c.txt'), 'utf8'),
     'c\n',
     'unstaging keeps the file on disk',
+  );
+});
+
+test('HEAD texts come back for every file git has, in folders at or below the repository root', async () => {
+  const {root} = repo();
+  // Multi-byte text first: a parser counting characters instead of bytes would garble the files after it.
+  writeFileSync(path.join(root, 'with space.txt'), 'héllo ✓\n');
+  writeFileSync(path.join(root, 'empty.txt'), '');
+  mkdirSync(path.join(root, 'sub'));
+  writeFileSync(path.join(root, 'sub', 'c.txt'), 'c\n');
+  sh(root, 'add', '.');
+  sh(root, 'commit', '-qm', 'more');
+  writeFileSync(path.join(root, 'a.txt'), 'changed on disk\n');
+  const plain = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-plain-')));
+  const at = (folder: string, name: string) => ({
+    root: folder,
+    absolute: path.join(folder, name),
+  });
+
+  const got = await headTexts([
+    at(root, 'with space.txt'),
+    at(root, 'a.txt'),
+    at(root, 'empty.txt'),
+    at(root, 'new.txt'),
+    at(path.join(root, 'sub'), 'c.txt'),
+    at(plain, 'x.txt'),
+  ]);
+
+  assert.deepEqual(
+    Object.fromEntries(
+      [...got].map(([file, text]) => [path.relative(root, file), text]),
+    ),
+    {
+      'with space.txt': 'héllo ✓\n',
+      'a.txt': 'one\ntwo\nthree\n',
+      'empty.txt': '',
+      'sub/c.txt': 'c\n',
+    },
+    'new files and folders outside git are left out',
   );
 });
