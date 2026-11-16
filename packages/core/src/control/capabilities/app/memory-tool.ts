@@ -65,12 +65,16 @@ const Input = z.object({
     .describe(
       'remember/update: where you learned it, so it can be checked again later: "user" (they said it), "file:<path>", "command:<cmd>", "mcp:<server>" (a connected tool), "web:<url>". Omit when you concluded it yourself.',
     ),
+  // Capped here, not only by the memory watch: the model sees the limit in the schema, and a longer summary comes
+  // back as an error it can fix by shortening, instead of a drop after the fact.
   text: z
     .string()
-    .max(500)
+    .max(MEMORY_SUMMARY_CHARS, {
+      error: `Keep the summary under ${MEMORY_SUMMARY_CHARS} characters; move exact ids, paths and versions to details.`,
+    })
     .optional()
     .describe(
-      `remember/update: a plain-language summary a person can read at a glance, one short sentence (under ${MEMORY_SUMMARY_CHARS} characters). Leave exact ids, timestamps and versions to details.`,
+      `remember/update: a plain-language summary a person can read at a glance, one short sentence (under ${MEMORY_SUMMARY_CHARS} characters). One subject per entry: two facts are two calls. A lasting fact, not a figure from one run or a note on a change just made. Leave exact ids, timestamps and versions to details.`,
     ),
   details: z
     .array(MemoryDetail)
