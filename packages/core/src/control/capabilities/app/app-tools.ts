@@ -43,7 +43,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   ];
 
   const worktree = opts.worktree
-    ? `\n\nWhen work needs its own branch, e.g. a ticket, move this thread into a worktree with ${APP_TOOLS.worktree} (in the ${ROKURA_NAMESPACE} namespace) instead of running git worktree add or switching the user's checkout. Name the branch from what you know about the task. The user approves the move on a card.`
+    ? `\n\nWhen work needs its own branch, e.g. a ticket, use a worktree by default unless the user asks for a different Git workflow or has a saved preference. Follow the user's current request first, then their saved preference: if either calls for working directly in the existing checkout, use git switch or git checkout there instead of creating a worktree. Check the checkout's status first and preserve uncommitted work; don't force a switch or discard changes. When using a worktree, move this thread with ${APP_TOOLS.worktree} (in the ${ROKURA_NAMESPACE} namespace) instead of running git worktree add yourself. Name the branch from what you know about the task. The user approves the worktree move on a card.`
     : '';
 
   // How each tool is used (the catalog of servers, where config lives) is in its own description.

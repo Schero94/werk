@@ -15,10 +15,12 @@ export function DiffStat({
   additions,
   deletions,
   compact = false,
+  squares = true,
 }: {
   additions: number;
   deletions: number;
   compact?: boolean;
+  squares?: boolean;
 }) {
   const total = additions + deletions;
   const green = total ? Math.round((additions / total) * 5) : 0;
@@ -38,22 +40,24 @@ export function DiffStat({
     >
       <span className={cn('text-diff-insert-ink', counts)}>+{additions}</span>
       <span className={cn('text-diff-delete-ink', counts)}>−{deletions}</span>
-      <span className="inline-flex gap-px">
-        {Array.from({length: 5}, (_, i) => (
-          <span
-            // Five fixed squares
-            key={i}
-            className={cn(
-              'size-2 rounded-[2px]',
-              i < green
-                ? 'bg-diff-insert-ink'
-                : i < green + red
-                  ? 'bg-diff-delete-ink'
-                  : 'bg-surface-strong',
-            )}
-          />
-        ))}
-      </span>
+      {squares && (
+        <span className="inline-flex gap-px">
+          {Array.from({length: 5}, (_, i) => (
+            <span
+              // Five fixed squares
+              key={i}
+              className={cn(
+                'size-2 rounded-[2px]',
+                i < green
+                  ? 'bg-diff-insert-ink'
+                  : i < green + red
+                    ? 'bg-diff-delete-ink'
+                    : 'bg-surface-strong',
+              )}
+            />
+          ))}
+        </span>
+      )}
     </span>
   );
 }
