@@ -13,7 +13,7 @@ import type {FileChange} from './file-changes';
 
 export interface GitActions {
   state: GitState | null;
-  busy: 'commit' | 'push' | 'agent' | null;
+  busy: 'commit' | 'push' | 'agent' | 'discard' | null;
   error: string | null;
   /** Whether the project asks what to do with files other threads changed too before committing them. */
   warnShared: boolean;
@@ -29,6 +29,8 @@ export interface GitActions {
     others?: 'include' | 'unstage',
   ) => Promise<AgentStaging | null>;
   push: () => Promise<void>;
+  /** Throws away the uncommitted changes in these files; returns the paths left as they were, or null when it failed. */
+  discard: (files: string[]) => Promise<string[] | null>;
   /** Bumps after a commit, so diffs against HEAD load again. */
   version: number;
 }
@@ -180,6 +182,29 @@ export function useGitState(
     }
   }, [threadId, paths, setState]);
 
+  const discard = useCallback(
+    async (files: string[]) => {
+      if (!threadId || !paths) return null;
+      setBusy('discard');
+      setError(null);
+
+      try {
+        const skipped = await host.discardChanges(threadId, files);
+        setState(await host.getGitState(threadId, paths.split('\n')));
+        setVersion(v => v + 1);
+
+        return skipped;
+      } catch (err) {
+        setError(ipcErrorMessage(err));
+
+        return null;
+      } finally {
+        setBusy(null);
+      }
+    },
+    [threadId, paths, setState],
+  );
+
   return {
     state,
     busy,
@@ -189,6 +214,7 @@ export function useGitState(
     sharedChanges,
     stageForAgent,
     push,
+    discard,
     version,
   };
 }
