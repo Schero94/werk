@@ -3,4 +3,4 @@ export {
   CloudSecretsDialog,
   CloudSetup,
 } from './cloud-setup';
-export {NewThread, StartError, Welcome} from './home';
+export {BackdropHostContext, NewThread, StartError, Welcome} from './home';

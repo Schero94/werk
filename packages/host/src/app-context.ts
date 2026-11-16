@@ -610,7 +610,8 @@ export class AppContext {
     return this.env.cloudOnly ? [...cloud] : ['local', ...cloud];
   }
 
-  sessionInfo(): SessionInfo {
+  /** The open session; `withEvents: false` leaves out the thread's events (see `SessionInfo.eventsOmitted`). */
+  sessionInfo(withEvents = true): SessionInfo {
     const {settings, store} = this;
     const projectId = store.activeProjectId;
     const threadId = store.activeThreadId;
@@ -631,7 +632,8 @@ export class AppContext {
       sandbox: null,
       error: null,
       errorSource: null,
-      events: threadId ? this.threads.events(threadId) : [],
+      events: threadId && withEvents ? this.threads.events(threadId) : [],
+      ...(withEvents ? {} : {eventsOmitted: true}),
       queued: threadId ? this.queue.list(threadId) : [],
     };
 
@@ -698,8 +700,12 @@ export class AppContext {
     this.events.push('workspaceChanged', this.workspace());
   }
 
-  broadcastSession(): void {
-    this.events.push('sessionChanged', this.sessionInfo());
+  /**
+   * Pushes the open session to the windows. `withEvents: false` when only its settings changed (model, policy, a
+   * project's options): the thread's whole event log needn't go to the window again and be replayed there.
+   */
+  broadcastSession(withEvents = true): void {
+    this.events.push('sessionChanged', this.sessionInfo(withEvents));
   }
 
   broadcastSettings(): void {

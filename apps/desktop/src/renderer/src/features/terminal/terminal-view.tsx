@@ -1,5 +1,6 @@
 import type {TerminalSnapshot} from '@n8n-loop/protocol/host-api/types';
 import {FitAddon} from '@xterm/addon-fit';
+import {WebglAddon} from '@xterm/addon-webgl';
 
 import '@xterm/xterm/css/xterm.css';
 import {Terminal} from '@xterm/xterm';
@@ -34,6 +35,23 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
     const fit = new FitAddon();
     t.loadAddon(fit);
     t.open(el);
+    // Drawn on the GPU: the default DOM renderer lays out every changed row as elements, which a busy shell makes the
+    // most expensive thing on screen. A browser allows only a few GL contexts at once, so it falls back to the DOM
+    // renderer when this one's taken away or can't be made.
+    let webgl: WebglAddon | null = null;
+
+    try {
+      webgl = new WebglAddon();
+      webgl.onContextLoss(() => {
+        webgl?.dispose();
+        webgl = null;
+      });
+
+      t.loadAddon(webgl);
+    } catch {
+      webgl = null;
+    }
+
     term.current = t;
     const offTheme = subscribeTheme(() => {
       t.options.theme = terminalLook().theme;

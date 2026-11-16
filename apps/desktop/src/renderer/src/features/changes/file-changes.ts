@@ -1,4 +1,5 @@
-import {type Item, multiEditStrings} from '@/features/transcript';
+import {multiEditStrings} from '../transcript/edit-input';
+import type {Item} from '../transcript/transcript-reducer';
 
 interface Hunk {
   removed: string[];
@@ -16,46 +17,66 @@ export interface FileChange {
 
 const lines = (s: string) => (s === '' ? [] : s.replace(/\n$/, '').split('\n'));
 
+/** Whether `fileChanges` reads the item: the rest of the transcript can change without changing its result. */
+export function touchesFiles(item: Item): boolean {
+  return (
+    item.kind === 'tool' &&
+    item.status === 'ok' &&
+    (item.tool === 'edit_file' ||
+      item.tool === 'multi_edit' ||
+      item.tool === 'write_file')
+  );
+}
+
+/** Each call's hunks, worked out once: splitting a long write into lines on every change of the thread adds up. */
+const hunksOfItem = new WeakMap<Item, Hunk[] | null>();
+
+function hunksOf(item: Item, input: Record<string, unknown>): Hunk[] | null {
+  const known = hunksOfItem.get(item);
+  if (known !== undefined) return known;
+  const hunks = splitHunks(item, input);
+  hunksOfItem.set(item, hunks);
+
+  return hunks;
+}
+
+function splitHunks(item: Item, input: Record<string, unknown>): Hunk[] | null {
+  if (item.kind !== 'tool') return null;
+
+  if (item.tool === 'edit_file') {
+    if (
+      typeof input.old_string !== 'string' ||
+      typeof input.new_string !== 'string'
+    )
+      return null;
+
+    return [{removed: lines(input.old_string), added: lines(input.new_string)}];
+  }
+
+  if (item.tool === 'multi_edit') {
+    const hunks = multiEditStrings(input).map(edit => ({
+      removed: lines(edit.oldString),
+      added: lines(edit.newString),
+    }));
+
+    return hunks.length ? hunks : null;
+  }
+
+  return typeof input.content === 'string'
+    ? [{removed: [], added: lines(input.content)}]
+    : null;
+}
+
 /** Every file the thread's successful edit_file and write_file calls touched, in first-touched order. */
 export function fileChanges(items: Item[]): FileChange[] {
   const byPath = new Map<string, FileChange>();
 
   for (const item of items) {
-    if (item.kind !== 'tool' || item.status !== 'ok') continue;
-    if (
-      item.tool !== 'edit_file' &&
-      item.tool !== 'multi_edit' &&
-      item.tool !== 'write_file'
-    )
-      continue;
+    if (item.kind !== 'tool' || !touchesFiles(item)) continue;
     const input = item.input as Record<string, unknown> | null;
     if (!input || typeof input.path !== 'string') continue;
-
-    const hunks: Hunk[] = [];
-
-    if (item.tool === 'edit_file') {
-      if (
-        typeof input.old_string !== 'string' ||
-        typeof input.new_string !== 'string'
-      )
-        continue;
-      hunks.push({
-        removed: lines(input.old_string),
-        added: lines(input.new_string),
-      });
-    } else if (item.tool === 'multi_edit') {
-      for (const edit of multiEditStrings(input)) {
-        hunks.push({
-          removed: lines(edit.oldString),
-          added: lines(edit.newString),
-        });
-      }
-
-      if (hunks.length === 0) continue;
-    } else {
-      if (typeof input.content !== 'string') continue;
-      hunks.push({removed: [], added: lines(input.content)});
-    }
+    const hunks = hunksOf(item, input);
+    if (!hunks) continue;
 
     let change = byPath.get(input.path);
 

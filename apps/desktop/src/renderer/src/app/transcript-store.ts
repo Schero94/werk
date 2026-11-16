@@ -19,6 +19,24 @@ export function onlyStreams(action: Action): boolean {
 }
 
 /**
+ * Events that arrive often while subagents work and change nothing the shell must show at once: a subagent's tool
+ * calls and steps, and context use. They update the transcript view straight away; the shell can be a moment behind.
+ */
+const BACKGROUND = new Set<CoreEvent['type']>([
+  'agent.tool',
+  'agent.step',
+  'context.updated',
+]);
+
+/** Whether the shell can see an action a moment late: it streams text or reports subagents' progress. */
+export function onlyProgress(action: Action): boolean {
+  return (
+    action.type === 'events' &&
+    action.events.every(e => STREAMED.has(e.type) || BACKGROUND.has(e.type))
+  );
+}
+
+/**
  * The open thread's transcript, outside React state, so streamed tokens re-render only the transcript view that
  * subscribes to it, not the whole app shell.
  */

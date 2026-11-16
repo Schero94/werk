@@ -60,7 +60,7 @@ import {
   type Grouped,
   groupItemsCached,
 } from './group-items';
-import {jobIndex, JobIndexContext} from './job-refs';
+import {jobIndex, JobIndexContext, sameJobIndex} from './job-refs';
 import {KeyErrorCard, type KeyFix, KeyFixContext} from './key-error-card';
 import {MemoryMarks, useLearned} from './memory-marks';
 import {learnedByTurn} from './memory-turns';
@@ -483,13 +483,25 @@ export function TranscriptView({
   );
 
   const stopId = useMemo(() => lastStopId(items), [items]);
-  const commits = useMemo(
-    () => ({outcomes: commitOutcomes(items), running}),
-    [items, running],
+  // These are worked out again each frame a reply streams, and every row that reads them re-renders when they're new
+  // objects, so an unchanged result keeps its old object.
+  const commits = useStable(
+    useMemo(
+      () => ({outcomes: commitOutcomes(items), running}),
+      [items, running],
+    ),
+    (a, b) => a.running === b.running && sameMap(a.outcomes, b.outcomes),
   );
 
-  const liveProposals = useMemo(() => liveProposalIds(items), [items]);
-  const jobs = useMemo(() => jobIndex(items), [items]);
+  const liveProposals = useStable(
+    useMemo(() => liveProposalIds(items), [items]),
+    sameSet,
+  );
+
+  const jobs = useStable(
+    useMemo(() => jobIndex(items), [items]),
+    sameJobIndex,
+  );
 
   // Only the latest turns are rendered; scrolling to the top brings in earlier ones.
   const hidden = Math.max(0, segments.length - shown);
@@ -1076,6 +1088,41 @@ function GroupedItemBody({
 }
 
 /** The id of the latest "Stopped." marker, unless the user has sent anything since; other trailing items don't count. */
+/** `value`, or the one given before when `equal` finds them the same, so what depends on it doesn't change. */
+function useStable<T>(value: T, equal: (a: T, b: T) => boolean): T {
+  const kept = useRef(value);
+  if (kept.current !== value && !equal(kept.current, value))
+    kept.current = value;
+
+  return kept.current;
+}
+
+function sameSet<T>(a: ReadonlySet<T>, b: ReadonlySet<T>): boolean {
+  if (a.size !== b.size) return false;
+  for (const x of a) if (!b.has(x)) return false;
+
+  return true;
+}
+
+/** Whether two maps hold the same keys with shallowly equal values. */
+function sameMap<K, V extends object>(
+  a: ReadonlyMap<K, V>,
+  b: ReadonlyMap<K, V>,
+): boolean {
+  if (a.size !== b.size) return false;
+
+  for (const [k, x] of a) {
+    const y = b.get(k);
+    if (!y) return false;
+    const xs = Object.entries(x);
+    if (xs.length !== Object.keys(y).length) return false;
+    for (const [key, v] of xs)
+      if ((y as Record<string, unknown>)[key] !== v) return false;
+  }
+
+  return true;
+}
+
 function lastStopId(items: Item[]): string | undefined {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];

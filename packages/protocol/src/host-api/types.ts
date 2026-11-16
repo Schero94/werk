@@ -548,6 +548,11 @@ export interface SessionInfo {
   errorSource: 'project' | 'settings' | 'cloud' | null;
   /** The thread's events so far, for rebuilding its transcript. */
   events: CoreEvent[];
+  /**
+   * Set when only the session's settings changed: `events` is then empty, and a window already showing this thread
+   * keeps its transcript instead of rebuilding it. One showing another thread asks for the whole session.
+   */
+  eventsOmitted?: boolean;
   /** Messages waiting for the thread's running turn to finish. */
   queued: QueuedMessage[];
 }

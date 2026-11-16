@@ -50,6 +50,8 @@ export interface JobInfo {
   waiting: boolean;
   /** What it printed: streamed while it runs; after a reload, the end of it that came with its ending. */
   output: string;
+  /** How many characters of output streamed in all, counting what was cut from the start; absent when it didn't stream. */
+  streamed?: number;
   logFile?: string;
 }
 
@@ -74,6 +76,11 @@ export type Item =
       tool: string;
       input: unknown;
       output: string;
+      /**
+       * How many characters of output streamed in all, counting what was cut from the start, so a terminal showing it
+       * can write only what's new even after the start was cut. Absent until it streams.
+       */
+      streamed?: number;
       status: 'running' | 'ok' | 'error';
       summary?: string;
       /** The model is still writing the call; it hasn't run yet. */
@@ -214,6 +221,19 @@ let nextId = 0;
 const localId = () => `local-${nextId++}`;
 
 const MAX_TOOL_OUTPUT = 50_000;
+
+/**
+ * A streaming tool's output with `chunk` added, cut back to MAX_TOOL_OUTPUT only once it's twice that. Cutting on every
+ * chunk would copy it whole each time and change its start, which makes the command's terminal redraw from scratch
+ * every frame instead of writing only what's new.
+ */
+function appendOutput(output: string, chunk: string): string {
+  const next = output + chunk;
+
+  return next.length > 2 * MAX_TOOL_OUTPUT
+    ? next.slice(-MAX_TOOL_OUTPUT)
+    : next;
+}
 
 export function reduce(state: Transcript, action: Action): Transcript {
   switch (action.type) {
@@ -476,12 +496,17 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
                 ...item,
                 job: {
                   ...item.job,
-                  output: (item.job.output + e.chunk).slice(-MAX_TOOL_OUTPUT),
+                  output: appendOutput(item.job.output, e.chunk),
+                  streamed:
+                    (item.job.streamed ?? item.job.output.length) +
+                    e.chunk.length,
                 },
               }
             : {
                 ...item,
-                output: (item.output + e.chunk).slice(-MAX_TOOL_OUTPUT),
+                output: appendOutput(item.output, e.chunk),
+                streamed:
+                  (item.streamed ?? item.output.length) + e.chunk.length,
               },
       );
 
@@ -490,7 +515,9 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         if (item.kind !== 'tool') return item;
         // It starts with what its call streamed before returning; the call's result replaces that output.
         const output = item.job?.output ?? item.output;
+        const streamed = item.job ? item.job.streamed : item.streamed;
         const tail = e.output ?? '';
+        const kept = tail.length <= output.length;
 
         return {
           ...item,
@@ -502,7 +529,8 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
               e.state === 'running' &&
               (e.waiting ?? item.job?.waiting ?? false),
             // Streamed output is lost from saved threads; the ending's tail stands in for it then.
-            output: tail.length > output.length ? tail : output,
+            output: kept ? output : tail,
+            ...(kept && streamed !== undefined && {streamed}),
             ...(e.endedAt !== undefined && {endedAt: e.endedAt}),
             ...(e.exitCode !== undefined && {exitCode: e.exitCode}),
             ...(e.stoppedBy && {stoppedBy: e.stoppedBy}),

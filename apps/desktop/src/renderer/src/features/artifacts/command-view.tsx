@@ -13,6 +13,8 @@ export interface CommandCall {
   command: string;
   cwd?: string;
   output: string;
+  /** How many characters streamed in all while it runs, so the terminal writes only what's new. */
+  streamed?: number;
   status: 'running' | 'ok' | 'error';
   /** Set while it runs in the background, so it can be stopped from here. */
   jobId?: string;
@@ -99,6 +101,7 @@ export function CommandView({
               command={call.command}
               cwd={call.cwd}
               output={call.output}
+              streamed={call.streamed}
               running={call.status === 'running'}
               failed={call.status === 'error'}
               fill

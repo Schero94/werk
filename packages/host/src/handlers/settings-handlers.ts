@@ -119,7 +119,8 @@ export function applySettings(ctx: AppContext, req: SettingsRequest): void {
 
   if (checkSoon) startCredentialCheck(ctx, checkSoon);
 
-  ctx.broadcastSession();
+  // Settings don't change what the thread did, so its events stay out of the push.
+  ctx.broadcastSession(false);
   ctx.broadcastSettings();
 }
 
@@ -195,7 +196,7 @@ export function settingsHandlers(ctx: AppContext): SettingsHandlers {
 
         // Sessions build their subagent tool and memory, and their models, when they're created.
         ctx.threads.invalidateAll();
-        ctx.broadcastSession();
+        ctx.broadcastSession(false);
         ctx.broadcastSettings();
       }
 

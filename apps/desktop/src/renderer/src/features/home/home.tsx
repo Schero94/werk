@@ -1,6 +1,13 @@
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {ArrowRightIcon, PlugIcon} from 'lucide-react';
-import {useEffect, useRef, type ReactNode} from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  type ReactNode,
+} from 'react';
+import {createPortal} from 'react-dom';
 
 import {
   BranchIcon,
@@ -50,6 +57,7 @@ import {ProjectGlyph} from '@/features/projects';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {local} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
+import {cn} from '@/lib/utils';
 
 interface Step {
   title: string;
@@ -341,11 +349,18 @@ const CELL = 5;
 const DOT = 2;
 
 /**
+ * A layer behind the scrolling page, edge to edge with the card. PixelDither draws there when it's given one, as
+ * the page itself stops short of the card's right edge by the scrollbar gutter it reserves.
+ */
+export const BackdropHostContext = createContext<HTMLElement | null>(null);
+
+/**
  * A pixelated, dithered dot grid behind the empty thread: dense and bright in the bottom-right corner,
  * thinning out to a sparse grid across the page. Tinted with the theme's primary colour.
  */
 export function PixelDither() {
   const ref = useRef<HTMLCanvasElement>(null);
+  const host = useContext(BackdropHostContext);
 
   useEffect(() => {
     const canvas = ref.current;
@@ -367,8 +382,9 @@ export function PixelDither() {
 
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
-          const x = c * CELL;
-          const y = r * CELL;
+          // Laid out from the bottom-right corner, so the densest dots sit flush with both edges.
+          const x = width - DOT - c * CELL;
+          const y = height - DOT - r * CELL;
           // Glow from the bottom-right corner, with a floor so the whole page keeps a faint grid.
           const glow = Math.max(
             0,
@@ -388,15 +404,20 @@ export function PixelDither() {
     observer.observe(canvas);
 
     return () => observer.disconnect();
-  }, []);
+  }, [host]);
 
-  return (
+  const canvas = (
     <canvas
       ref={ref}
       aria-hidden
-      className="pointer-events-none absolute inset-0 -z-10 size-full text-primary opacity-[0.18]"
+      className={cn(
+        'pointer-events-none absolute inset-0 size-full text-primary opacity-[0.18]',
+        !host && '-z-10',
+      )}
     />
   );
+
+  return host ? createPortal(canvas, host) : canvas;
 }
 
 /** An empty thread: the project it works in, the composer front and centre, and a way back to recent work. */

@@ -14,7 +14,10 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {shareStructure} from './share-structure';
-import {onlyStreams, TranscriptStore} from './transcript-store';
+import {onlyProgress, onlyStreams, TranscriptStore} from './transcript-store';
+
+/** How far behind the transcript the shell's copy may be when only subagents' progress changed. */
+const SHELL_LAG_MS = 250;
 
 /** A message the user sent and then stopped before the agent did anything, to put back in the composer. */
 export interface Restored {
@@ -27,7 +30,8 @@ interface Callbacks {
   onSettingsLoaded(settings: AppSettings): void;
   /**
    * A session is shown; `navigated` when it's a different project or thread than before. `replaced` when that's only
-   * because the open thread was archived or deleted and main put a blank one in its place: the user didn't go anywhere.
+   * because the open thread was archived or deleted and main put another (the next in the list, or a blank one) in its
+   * place: the user didn't go anywhere.
    */
   onSessionShown(
     info: SessionInfo,
@@ -45,12 +49,35 @@ export function useAppState(callbacks: Callbacks) {
   // nothing but streamed text, so a reply being written doesn't re-render the sidebar, composer and the rest each frame.
   const [store] = useState(() => new TranscriptStore());
   const [transcript, setShellTranscript] = useState(emptyTranscript);
+  // With several subagents running their progress arrives many times a second; each copy re-renders the whole shell
+  // and recomputes what it derives from the transcript (file changes, artifacts), so those wait a moment and go together.
+  const shellTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dispatch = useCallback(
     (action: Action) => {
       const next = store.dispatch(action);
-      if (!onlyStreams(action)) setShellTranscript(next);
+      if (onlyStreams(action)) return;
+
+      if (onlyProgress(action)) {
+        shellTimer.current ??= setTimeout(() => {
+          shellTimer.current = null;
+          setShellTranscript(store.get());
+        }, SHELL_LAG_MS);
+
+        return;
+      }
+
+      if (shellTimer.current) clearTimeout(shellTimer.current);
+      shellTimer.current = null;
+      setShellTranscript(next);
     },
     [store],
+  );
+
+  useEffect(
+    () => () => {
+      if (shellTimer.current) clearTimeout(shellTimer.current);
+    },
+    [],
   );
 
   const [queued, setQueued] = useState<QueuedMessage[]>([]);
@@ -206,15 +233,32 @@ export function useAppState(callbacks: Callbacks) {
       // Main pushes the workspace before the session, so the thread that was open is already archived or gone in it.
       const was = openThread.current;
       const before = lastWorkspace.current?.threads.find(t => t.id === was);
+      const navigated =
+        info.threadId !== was || info.projectId !== openProject.current;
 
-      showSession(
-        info,
-        info.threadId !== was || info.projectId !== openProject.current,
+      // Main opens the next thread in the list, or a blank one when there's none.
+      const replaced =
         was !== null &&
-          info.threadId === null &&
-          info.projectId === openProject.current &&
-          (!before || !!before.archivedAt),
-      );
+        info.threadId !== was &&
+        info.projectId === openProject.current &&
+        (!before || !!before.archivedAt);
+
+      // Only settings changed: the transcript shown is still right, and output streaming into it carries on.
+      if (info.eventsOmitted) {
+        if (!navigated && seenSession.current) {
+          setSession(info);
+          setQueued(info.queued);
+        } else {
+          // Not the thread shown here: its events come with the whole session.
+          void host
+            .getSession()
+            .then(full => showSession(full, navigated, replaced));
+        }
+
+        return;
+      }
+
+      showSession(info, navigated, replaced);
     });
 
     const offQueue = host.onQueueChanged(({threadId, queued}) => {

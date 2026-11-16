@@ -8,6 +8,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {subscribeTheme} from '@/lib/theme';
 
+import {continueLive, type Live, liveAfter} from './live-output';
 import {terminalLook} from './xterm-style';
 
 /** Taller output scrolls inside the terminal, showing its latest lines; shorter output is shown whole. */
@@ -61,6 +62,24 @@ function screen(
   return text;
 }
 
+/** How much of what was written is compared with the new screen to tell it only grew. */
+const SEAM = 512;
+
+/**
+ * Whether `next` is `written` with more after it. The screen only grows while a command runs, or starts over when its
+ * earliest output is dropped, which changes the text everywhere; so comparing the end of what was written, and the
+ * prompt at the start, tells the two apart without comparing up to 100K characters every frame.
+ */
+function grewFrom(next: string, written: string): boolean {
+  if (next.length < written.length) return false;
+  if (written.length <= 2 * SEAM) return next.startsWith(written);
+
+  return (
+    next.startsWith(written.slice(0, SEAM)) &&
+    next.startsWith(written.slice(-SEAM), written.length - SEAM)
+  );
+}
+
 /**
  * Sets the columns to the width it's shown at and the rows to the lines in use, up to MAX_ROWS, and keeps the latest
  * lines in view; `fill` takes the whole area instead. Returns how many lines are above the view, or null when it can't
@@ -101,6 +120,7 @@ export function CommandTerminal({
   command,
   cwd,
   output,
+  streamed,
   running,
   failed,
   fill = false,
@@ -109,6 +129,12 @@ export function CommandTerminal({
   command: string;
   cwd?: string;
   output: string;
+  /**
+   * How many characters of output streamed in all while it runs, counting what was cut from the start of `output`. It
+   * lets the terminal write only what's new even after the start was cut, keeping what it had in its own scrollback,
+   * instead of starting the screen over.
+   */
+  streamed?: number;
   running: boolean;
   /** Whether the call failed, which colours the status; by default only a timeout counts, since the exit code is the command's own result. */
   failed?: boolean;
@@ -118,9 +144,13 @@ export function CommandTerminal({
   onOpenTab?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const state = useRef<{t: Terminal; fit: FitAddon; written: string} | null>(
-    null,
-  );
+  const state = useRef<{
+    t: Terminal;
+    fit: FitAddon;
+    written: string;
+    /** What the last write showed while running, to continue from when only new output arrived; else null. */
+    live: Live | null;
+  } | null>(null);
 
   // Lines scrolled out above the view, for the note under the terminal.
   const [above, setAbove] = useState(0);
@@ -172,7 +202,7 @@ export function CommandTerminal({
       return e.deltaY < 0 ? viewportY > 0 : viewportY < baseY;
     });
 
-    state.current = {t, fit, written: ''};
+    state.current = {t, fit, written: '', live: null};
     const observer = new ResizeObserver(() => refit(t, fit));
     observer.observe(el);
 
@@ -189,8 +219,20 @@ export function CommandTerminal({
     const s = state.current;
     if (!s) return;
     const {t, fit} = s;
+    const head = `${cwd ?? ''}\0${command}`;
+    // Only new output arrived, though the start of `output` may have been cut since: the terminal keeps what it showed
+    // in its own scrollback, so just the new part is written.
+    const next = continueLive(s.live, head, output, streamed, running);
 
-    if (text.startsWith(s.written)) {
+    if (next) {
+      t.write(next.write, () => refit(t, fit));
+      s.live = next.live;
+      s.written = text;
+
+      return;
+    }
+
+    if (grewFrom(text, s.written)) {
       t.write(
         (s.written ? '' : HIDE_CURSOR) + text.slice(s.written.length),
         () => refit(t, fit),
@@ -201,6 +243,9 @@ export function CommandTerminal({
     }
 
     s.written = text;
+    s.live = liveAfter(head, output, streamed, running);
+    // `output`, `streamed`, `running`, `command` and `cwd` are read only alongside `text`, which changes with them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, refit]);
 
   return (

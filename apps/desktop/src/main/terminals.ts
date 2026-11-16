@@ -8,6 +8,13 @@ import {type IPty, spawn} from 'node-pty';
 
 /** What a shell printed is kept up to this many characters, so a tab shown again later has recent output. */
 const MAX_BUFFER = 256 * 1024;
+/**
+ * How far past MAX_BUFFER the buffer may grow before it's cut back. Cutting on every chunk once it's full copies the
+ * whole buffer each time; with slack it's copied once per this many characters.
+ */
+const BUFFER_SLACK = 64 * 1024;
+/** How long output waits to go to the window together: about a frame. A busy shell prints thousands of small chunks. */
+const SEND_MS = 16;
 
 interface Shell {
   id: string;
@@ -19,6 +26,9 @@ interface Shell {
   buffer: string;
   /** Characters printed since the shell started; lets the renderer line a snapshot up with pushed output. */
   end: number;
+  /** Printed but not yet sent to the window: see SEND_MS. */
+  unsent: string;
+  timer: NodeJS.Timeout | null;
 }
 
 export interface TerminalEvents {
@@ -46,6 +56,8 @@ export class Terminals {
       exited: false,
       buffer: '',
       end: 0,
+      unsent: '',
+      timer: null,
     };
 
     this.shells.set(shell.id, shell);
@@ -74,6 +86,7 @@ export class Terminals {
       );
 
       shell.exited = true;
+      this.send(shell);
       this.events.onExit(shell.id, -1);
 
       return;
@@ -84,23 +97,41 @@ export class Terminals {
       // A shell closed on purpose is already gone; only one that ended by itself is reported.
       if (this.shells.get(shell.id) !== shell) return;
       shell.exited = true;
+      this.send(shell);
       this.events.onExit(shell.id, exitCode);
     });
   }
 
   private output(shell: Shell, data: string): void {
     shell.buffer += data;
-    if (shell.buffer.length > MAX_BUFFER)
+    if (shell.buffer.length > MAX_BUFFER + BUFFER_SLACK)
       shell.buffer = shell.buffer.slice(-MAX_BUFFER);
     shell.end += data.length;
+    shell.unsent += data;
+    shell.timer ??= setTimeout(() => this.send(shell), SEND_MS);
+  }
+
+  /**
+   * Sends what's waiting in one message. Its `end` is the shell's, so a snapshot taken meanwhile (which already has
+   * this output) and the message line up.
+   */
+  private send(shell: Shell): void {
+    if (shell.timer) clearTimeout(shell.timer);
+    shell.timer = null;
+    if (!shell.unsent) return;
+    const data = shell.unsent;
+    shell.unsent = '';
     this.events.onData(shell.id, data, shell.end);
   }
 
   /** What a shell has printed so far, or null once it's closed. */
   snapshot(id: string): TerminalSnapshot | null {
     const s = this.shells.get(id);
+    if (!s) return null;
+    // What's waiting goes first, so no message carries output from both before and after the snapshot.
+    this.send(s);
 
-    return s ? {data: s.buffer, end: s.end} : null;
+    return {data: s.buffer, end: s.end};
   }
 
   write(id: string, data: string): void {
@@ -131,6 +162,7 @@ export class Terminals {
     const s = this.shells.get(id);
     if (!s) return;
     this.shells.delete(id);
+    if (s.timer) clearTimeout(s.timer);
     if (!s.exited) s.pty?.kill();
   }
 

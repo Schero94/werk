@@ -105,7 +105,8 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       }
 
       ctx.broadcastWorkspace();
-      if (store.activeProjectId === id) ctx.broadcastSession();
+      // The project's options don't change what the open thread did, so its events stay out of the push.
+      if (store.activeProjectId === id) ctx.broadcastSession(false);
     },
 
     moveProject(id, index) {

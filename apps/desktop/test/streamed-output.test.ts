@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import type {CoreEvent} from '@n8n-loop/protocol';
+
+import {
+  collectArtifacts,
+  shapesArtifacts,
+} from '../src/renderer/src/features/artifacts/model.ts';
+import {
+  fileChanges,
+  touchesFiles,
+} from '../src/renderer/src/features/changes/file-changes.ts';
+import {
+  continueLive,
+  liveAfter,
+} from '../src/renderer/src/features/terminal/live-output.ts';
+import {
+  emptyTranscript,
+  type Item,
+  reduce,
+} from '../src/renderer/src/features/transcript/transcript-reducer.ts';
+
+let seq = 0;
+const ev = (e: object) => ({sessionId: 't1', seq: seq++, ...e}) as CoreEvent;
+const run = (events: CoreEvent[]) =>
+  reduce(emptyTranscript, {type: 'events', events});
+
+const tool = (items: Item[], id: string) =>
+  items.find(i => i.kind === 'tool' && i.id === id) as Extract<
+    Item,
+    {kind: 'tool'}
+  >;
+
+const line = (i: number) => `line ${i} ${'x'.repeat(40)}\n`;
+
+test('streamed counts every chunk, even once the start of the output is cut', () => {
+  const chunks = Array.from({length: 5_000}, (_, i) => line(i));
+  let t = run([
+    ev({type: 'turn.started', text: 'go', at: 1}),
+    ev({
+      type: 'tool.started',
+      callId: 'c',
+      tool: 'run_command',
+      input: {command: 'yes'},
+    }),
+  ]);
+
+  for (const chunk of chunks)
+    t = reduce(t, {
+      type: 'event',
+      event: ev({type: 'tool.output', callId: 'c', chunk}),
+    });
+
+  const item = tool(t.items, 'c');
+  const total = chunks.join('');
+  assert.equal(item.streamed, total.length);
+  assert.ok(item.output.length < total.length, 'the output was cut');
+  assert.ok(total.endsWith(item.output));
+});
+
+test("a job keeps its streamed count, and loses it when the ending's tail replaces its output", () => {
+  const start = [
+    ev({type: 'turn.started', text: 'go', at: 1}),
+    ev({
+      type: 'tool.started',
+      callId: 'c',
+      tool: 'run_command',
+      input: {command: 'dev'},
+    }),
+    ev({type: 'tool.output', callId: 'c', chunk: 'ready\n'}),
+    ev({
+      type: 'job.updated',
+      callId: 'c',
+      jobId: 'j',
+      state: 'running',
+      startedAt: 1,
+    }),
+    ev({type: 'tool.output', callId: 'c', chunk: 'GET /\n'}),
+  ];
+
+  const kept = tool(run(start).items, 'c');
+  assert.equal(kept.job?.streamed, 'ready\nGET /\n'.length);
+
+  const replaced = tool(
+    run([
+      ...start,
+      ev({
+        type: 'job.updated',
+        callId: 'c',
+        jobId: 'j',
+        state: 'exited',
+        startedAt: 1,
+        exitCode: 0,
+        output: 'a much longer tail than what streamed\n',
+      }),
+    ]).items,
+    'c',
+  );
+
+  assert.equal(replaced.job?.streamed, undefined);
+});
+
+test('the terminal writes only new output and ends up showing all of it, across cuts', () => {
+  const head = '\0yes';
+  const chunks = Array.from({length: 4_000}, (_, i) =>
+    i % 7 === 0 ? `${line(i)}\n  ` : line(i),
+  );
+
+  let t = run([
+    ev({type: 'turn.started', text: 'go', at: 1}),
+    ev({
+      type: 'tool.started',
+      callId: 'c',
+      tool: 'run_command',
+      input: {command: 'yes'},
+    }),
+  ]);
+
+  let screen = '';
+  let live = null as ReturnType<typeof liveAfter>;
+  let redraws = 0;
+
+  // Several chunks a frame, as the batcher hands them over.
+  for (let i = 0; i < chunks.length; i += 3) {
+    t = reduce(t, {
+      type: 'events',
+      events: chunks
+        .slice(i, i + 3)
+        .map(chunk => ev({type: 'tool.output', callId: 'c', chunk})),
+    });
+
+    const {output, streamed} = tool(t.items, 'c');
+    const next = continueLive(live, head, output, streamed, true);
+
+    if (next) {
+      screen += next.write;
+      live = next.live;
+    } else {
+      redraws++;
+      screen = output.replace(/\s+$/, '');
+      live = liveAfter(head, output, streamed, true);
+    }
+  }
+
+  assert.equal(screen, chunks.join('').replace(/\s+$/, ''));
+  assert.equal(redraws, 1, 'only the first output starts the screen');
+});
+
+test('the terminal starts over when the command changes, it stops, or more arrived than the output holds', () => {
+  const live = liveAfter('\0a', 'out\n', 4, true)!;
+  assert.equal(live.held, '\n');
+  assert.equal(continueLive(live, '\0b', 'out\nmore', 8, true), null);
+  assert.equal(continueLive(live, '\0a', 'out\nmore', 8, false), null);
+  assert.equal(continueLive(live, '\0a', 'more', 20, true), null);
+  assert.equal(continueLive(live, '\0a', 'out\n', 4, true), null);
+  assert.deepEqual(
+    continueLive(live, '\0a', 'out\nmore', 8, true)?.write,
+    '\nmore',
+  );
+
+  assert.equal(liveAfter('\0a', '  ', 2, true)?.body, false);
+  assert.equal(liveAfter('\0a', 'x', 1, true)?.body, true);
+});
+
+test('edits and artifacts come out the same from only the items they read', () => {
+  const events: CoreEvent[] = [];
+
+  for (let n = 0; n < 30; n++) {
+    events.push(ev({type: 'turn.started', text: `t${n}`, at: n}));
+    events.push(
+      ev({type: 'assistant.delta', text: 'working'}),
+      ev({
+        type: 'tool.started',
+        callId: `e${n}`,
+        tool: n % 3 === 0 ? 'write_file' : 'edit_file',
+        input:
+          n % 3 === 0
+            ? {path: `f${n % 4}.ts`, content: 'a\nb\n'}
+            : {path: `f${n % 4}.ts`, old_string: 'a', new_string: 'b\nc'},
+      }),
+      ev({type: 'tool.finished', callId: `e${n}`, ok: n % 5 !== 0}),
+      ev({
+        type: 'tool.started',
+        callId: `p${n}`,
+        tool: 'show_page',
+        input: {title: `Page ${n % 3}`, html: '<p>x</p>'},
+      }),
+      ev({type: 'tool.finished', callId: `p${n}`, ok: true}),
+      ev({
+        type: 'tool.started',
+        callId: `r${n}`,
+        tool: 'read_file',
+        input: {path: 'x'},
+      }),
+      ev({type: 'tool.finished', callId: `r${n}`, ok: true}),
+      ev({
+        type: 'turn.finished',
+        status: 'completed',
+        usage: {inputTokens: 1, outputTokens: 1},
+        steps: [],
+      }),
+    );
+  }
+
+  const {items} = run(events);
+
+  assert.deepEqual(fileChanges(items.filter(touchesFiles)), fileChanges(items));
+  const all = collectArtifacts(items);
+  assert.ok(all.byGroup.size > 0);
+  assert.deepEqual(collectArtifacts(items.filter(shapesArtifacts)), all);
+});

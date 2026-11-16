@@ -117,9 +117,18 @@ export function useMemory() {
     [projects, systems],
   );
 
+  // Every workspace push brings new project objects, e.g. when a turn starts or ends; entries are fetched again only
+  // when the places they're kept in change, not on each push.
+  const scopesKey = places.map(p => p.key).join('\n');
+  const scopes = useMemo(
+    () => places.map(p => p.scope),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the scopes, not the places' identity
+    [scopesKey],
+  );
+
   const refresh = useCallback(async () => {
     try {
-      const entries = await findAll(places.map(p => p.scope));
+      const entries = await findAll(scopes);
       const next = new Map<string, number>();
 
       for (const e of entries) {
@@ -142,7 +151,7 @@ export function useMemory() {
     } catch (err) {
       setError(ipcErrorMessage(err));
     }
-  }, [places]);
+  }, [scopes]);
 
   useEffect(() => {
     void refresh();

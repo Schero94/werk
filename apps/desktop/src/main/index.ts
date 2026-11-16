@@ -93,6 +93,8 @@ const batcher = new EventBatcher(
 
 events.subscribe((name, payload) => {
   if (name === 'event') batcher.push(payload as Pushes['event']);
+  // A shell's output has no order to keep with session events, so it doesn't cut their frame short.
+  else if (name === 'terminalData') window.push(name, payload);
   else {
     // Keeps pushes in the order they happened.
     batcher.flush();

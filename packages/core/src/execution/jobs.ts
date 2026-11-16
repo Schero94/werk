@@ -30,6 +30,12 @@ const MAX_KEPT_CHARS = 16 * 1024 * 1024;
 const MAX_UNREAD_CHARS = 1_000_000;
 /** How much of the output's end goes with the event that ends a job, so the row still shows it after a reload. */
 const TAIL_CHARS = 50_000;
+/**
+ * How far past their limits the unread output and the tail may grow before they're cut back. Cutting on every chunk
+ * once they're full copies them whole each time, which a fast command does thousands of times a second.
+ */
+const UNREAD_SLACK = 256_000;
+const TAIL_SLACK = 50_000;
 
 /** Why a wait on a job returned. */
 export type WaitResult = 'ended' | 'timeout' | 'quiet' | 'woken' | 'aborted';
@@ -109,14 +115,12 @@ export class Job {
       }
 
       this.unread += chunk;
+      if (this.unread.length > MAX_UNREAD_CHARS + UNREAD_SLACK)
+        this.trimUnread();
 
-      if (this.unread.length > MAX_UNREAD_CHARS) {
-        const cut = this.unread.length - MAX_UNREAD_CHARS;
-        this.unreadDropped += cut;
-        this.unread = safeSlice(this.unread, cut);
-      }
-
-      this.tail = safeSlice(this.tail + chunk, -TAIL_CHARS);
+      this.tail += chunk;
+      if (this.tail.length > TAIL_CHARS + TAIL_SLACK)
+        this.tail = safeSlice(this.tail, -TAIL_CHARS);
       this.forward(chunk);
     };
 
@@ -167,6 +171,7 @@ export class Job {
 
   /** Its output since the last read, as the agent should get it: colours removed, progress lines at their last state. */
   read(): string {
+    this.trimUnread();
     const dropped = this.unreadDropped;
     const text = forModel(this.unread);
     this.unread = '';
@@ -179,7 +184,15 @@ export class Job {
 
   /** The end of its output, for a short look at how it ended. */
   last(chars: number): string {
-    return forModel(safeSlice(this.tail, -chars));
+    return forModel(safeSlice(this.tail, -Math.min(chars, TAIL_CHARS)));
+  }
+
+  /** Drops the start of the unread output past MAX_UNREAD_CHARS. */
+  private trimUnread(): void {
+    if (this.unread.length <= MAX_UNREAD_CHARS) return;
+    const before = this.unread.length;
+    this.unread = safeSlice(this.unread, before - MAX_UNREAD_CHARS);
+    this.unreadDropped += before - this.unread.length;
   }
 
   /** Leaves it running after its call returns: from now on its output goes to the thread on its own. */

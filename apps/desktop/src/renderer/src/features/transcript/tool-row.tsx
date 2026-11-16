@@ -227,6 +227,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
           <CommandTerminal
             {...command}
             output={shown!.output}
+            streamed={shown!.streamed}
             running={status === 'running'}
             failed={status === 'error'}
             onOpenTab={
@@ -371,13 +372,26 @@ function RunningIndicator() {
  */
 export function commandState(item: Extract<Item, {kind: 'tool'}>): {
   output: string;
+  /** How many characters streamed in all while it runs; see the item's `streamed`. */
+  streamed?: number;
   status: 'running' | 'ok' | 'error';
   job?: JobInfo;
 } {
   const {job} = item;
-  if (!job) return {output: item.output, status: item.status};
+  if (!job)
+    return {
+      output: item.output,
+      status: item.status,
+      ...(item.status === 'running' &&
+        item.streamed !== undefined && {streamed: item.streamed}),
+    };
   if (job.state === 'running')
-    return {output: job.output, status: 'running', job};
+    return {
+      output: job.output,
+      status: 'running',
+      job,
+      ...(job.streamed !== undefined && {streamed: job.streamed}),
+    };
   const ending =
     job.state === 'exited'
       ? `exit code ${job.exitCode ?? 'null'}`

@@ -53,6 +53,28 @@ export function jobIndex(items: readonly Item[]): JobIndex {
   return {byId, waitingId};
 }
 
+/**
+ * Whether two indexes find the same commands. Every row reads the index, so a new one that says the same re-renders
+ * every row in the transcript; the view keeps the old one instead.
+ */
+export function sameJobIndex(a: JobIndex, b: JobIndex): boolean {
+  if (a.waitingId !== b.waitingId || a.byId.size !== b.byId.size) return false;
+
+  for (const [id, x] of a.byId) {
+    const y = b.byId.get(id);
+    if (
+      !y ||
+      x.callId !== y.callId ||
+      x.command !== y.command ||
+      x.description !== y.description ||
+      x.waiting !== y.waiting
+    )
+      return false;
+  }
+
+  return true;
+}
+
 export const JobIndexContext = createContext<JobIndex>({byId: new Map()});
 
 /**

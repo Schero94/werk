@@ -154,9 +154,10 @@ export class ThreadRegistry {
    */
   peekEdits(id: string): PathEdits[] {
     const running = this.runningEvents(id);
-    // A running turn only adds events, so its count tells whether the edits can have changed.
+    // A running turn only adds events, and its edits change only when a call finishes, so where the last one finished
+    // tells whether they can have changed. Not the count of events: every streamed token changes that.
     const key = running
-      ? `running:${running.length}`
+      ? `running:${running.findLastIndex(e => e.type === 'tool.finished')}`
       : this.deps.store.eventsVersion(id);
 
     const hit = this.edits.get(id);
@@ -390,6 +391,7 @@ export class ThreadRegistry {
     for (const [, t] of running) t.session?.cancel();
     // They can't outlive the app; the next launch marks them as ended when it closed.
     for (const jobs of this.jobs.values()) jobs.stopAll();
+    this.deps.store.flushAgentSaves();
   }
 
   private jobsOf(threadId: string): Jobs {

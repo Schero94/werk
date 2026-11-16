@@ -7,7 +7,7 @@ import {
   renameSync,
   rmSync,
 } from 'node:fs';
-import {basename, join} from 'node:path';
+import {basename, dirname, join} from 'node:path';
 
 import type {AgentRecord, AgentStore, SessionOptions} from '@n8n-loop/core';
 import type {
@@ -138,6 +138,13 @@ const MAX_TITLE = 60;
 /** How recently another copy of the app must have written a turn's journal for the turn to count as still running. */
 const LIVE_JOURNAL_MS = 30 * 60_000;
 
+/**
+ * How often a running subagent's record is written at most. It's saved after every tool result, whole, and a busy one
+ * with a long record would otherwise rewrite and flush megabytes many times a second, blocking the main process.
+ * The first save and the last (once it has finished) go straight to disk; a crash loses at most this much progress.
+ */
+const AGENT_SAVE_MS = 1000;
+
 /** Projects and thread metadata live in one file; each thread's conversation lives in its own. */
 export class WorkspaceStore {
   private readonly file: string;
@@ -152,6 +159,12 @@ export class WorkspaceStore {
 
   /** The version of the file this copy last read or wrote. */
   private version = 0;
+
+  /** Subagent records waiting for their next write, by file: see AGENT_SAVE_MS. */
+  private readonly agentSaves = new Map<
+    string,
+    {record: AgentRecord | null; timer: NodeJS.Timeout}
+  >();
 
   constructor(
     legacyWorkspace: string | null,
@@ -602,6 +615,9 @@ export class WorkspaceStore {
     this.refresh();
     const thread = this.thread(id);
     if (!thread) return;
+    // Marking a thread read that already is, and the like, happens often and needn't rewrite the file.
+    const keys = Object.keys(patch) as (keyof typeof patch)[];
+    if (keys.every(k => thread[k] === patch[k])) return;
     Object.assign(thread, patch);
     this.save();
   }
@@ -648,6 +664,7 @@ export class WorkspaceStore {
       cpSync(attachments, this.attachmentsDir(id), {recursive: true});
     // Subagent transcripts too, so the fork can show them and resume an interrupted one.
     const agents = this.agentsDir(sourceId);
+    this.flushAgentSaves(agents);
     if (existsSync(agents))
       cpSync(agents, this.agentsDir(id), {recursive: true});
     const imported = this.importedDir(sourceId);
@@ -690,6 +707,7 @@ export class WorkspaceStore {
     rmSync(this.threadFile(id), {force: true});
     rmSync(this.journalFile(id), {force: true});
     rmSync(this.attachmentsDir(id), {recursive: true, force: true});
+    this.dropAgentSaves(this.agentsDir(id));
     rmSync(this.agentsDir(id), {recursive: true, force: true});
     rmSync(this.importedDir(id), {recursive: true, force: true});
     this.save();
@@ -784,6 +802,8 @@ export class WorkspaceStore {
     turns: string;
     imported: string;
   } {
+    this.flushAgentSaves(this.agentsDir(id));
+
     return {
       saved: this.readThreadFile(id),
       journal: readLines<JournalEntry>(this.journalFile(id)),
@@ -886,19 +906,85 @@ export class WorkspaceStore {
       return join(this.agentsDir(threadId), `${agentId}.json`);
     };
 
+    const write = (path: string, record: AgentRecord) => {
+      mkdirSync(this.agentsDir(threadId), {recursive: true});
+      writeFileAtomic(path, JSON.stringify(record));
+    };
+
     return {
       load: agentId => {
+        const path = file(agentId);
+        this.flushAgentSave(path);
+
         try {
-          return JSON.parse(readFileSync(file(agentId), 'utf8')) as AgentRecord;
+          return JSON.parse(readFileSync(path, 'utf8')) as AgentRecord;
         } catch {
           return undefined;
         }
       },
       save: record => {
-        mkdirSync(this.agentsDir(threadId), {recursive: true});
-        writeFileAtomic(file(record.id), JSON.stringify(record));
+        const path = file(record.id);
+        const waiting = this.agentSaves.get(path);
+
+        // Finished: written now, along with anything waiting.
+        if (record.status !== 'running') {
+          if (waiting) clearTimeout(waiting.timer);
+          this.agentSaves.delete(path);
+          write(path, record);
+
+          return;
+        }
+
+        // Saved recently: the latest state goes when the wait is over. The caller goes on adding events to the record
+        // and replaces its history at each checkpoint, so a shallow copy keeps the two matching.
+        if (waiting) {
+          waiting.record = {...record, events: [...record.events]};
+
+          return;
+        }
+
+        write(path, record);
+        const timer = setTimeout(
+          () => this.flushAgentSave(path),
+          AGENT_SAVE_MS,
+        );
+
+        timer.unref?.();
+        this.agentSaves.set(path, {record: null, timer});
       },
     };
+  }
+
+  /** Writes a subagent record waiting for its turn, if there is one. */
+  private flushAgentSave(path: string): void {
+    const waiting = this.agentSaves.get(path);
+    if (!waiting) return;
+    clearTimeout(waiting.timer);
+    this.agentSaves.delete(path);
+    if (!waiting.record) return;
+
+    try {
+      mkdirSync(dirname(path), {recursive: true});
+      writeFileAtomic(path, JSON.stringify(waiting.record));
+    } catch (err) {
+      console.error(`Couldn't save the subagent record ${path}:`, err);
+    }
+  }
+
+  /** Writes the subagent records waiting for their turn, all of them (e.g. before the app quits) or those in `dir`. */
+  flushAgentSaves(dir?: string): void {
+    // Deleting entries while iterating a Map is safe.
+    for (const path of this.agentSaves.keys())
+      if (!dir || dirname(path) === dir) this.flushAgentSave(path);
+  }
+
+  /** Forgets the subagent records waiting in `dir`, which is being removed. */
+  private dropAgentSaves(dir: string): void {
+    for (const [path, waiting] of this.agentSaves) {
+      if (dirname(path) !== dir) continue;
+      clearTimeout(waiting.timer);
+      this.agentSaves.delete(path);
+    }
   }
 
   private readThreadFile(id: string): ThreadData {
@@ -1035,7 +1121,9 @@ export class WorkspaceStore {
       toPortable(p, this.dataDir),
     );
 
-    writeFileAtomic(this.file, JSON.stringify(portable, null, 2));
+    // Not indented: it's rewritten whenever a turn starts or ends, and with hundreds of threads indenting doubles the
+    // time and size. It still reads as JSON.
+    writeFileAtomic(this.file, JSON.stringify(portable));
     this.version = fileVersion(this.file);
   }
 }

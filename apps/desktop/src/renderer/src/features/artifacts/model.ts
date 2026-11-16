@@ -56,6 +56,18 @@ export const latest = (a: Artifact): ArtifactVersion => a.versions.at(-1)!;
 export const supersededInTurn = (a: Artifact, v: ArtifactVersion): boolean =>
   a.versions.some(x => x.n > v.n && x.turn === v.turn);
 
+/**
+ * Whether `collectArtifacts` reads the item: the user's messages, which count the turns, and successful presentation
+ * calls. The rest of the transcript can change without changing its result.
+ */
+export function shapesArtifacts(item: Item): boolean {
+  return item.kind === 'user'
+    ? !item.steered
+    : item.kind === 'tool' &&
+        item.status === 'ok' &&
+        ARTIFACT_TOOLS.has(item.tool);
+}
+
 /** Gathers a thread's artifacts from its transcript: each successful call is the next version of its group. */
 export function collectArtifacts(items: Item[]): Artifacts {
   const byGroup = new Map<string, Artifact>();
