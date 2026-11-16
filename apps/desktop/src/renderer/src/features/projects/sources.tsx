@@ -21,7 +21,7 @@ export function repoInput(text: string): SourceInput | null {
 
 /**
  * What the "Add" menu offers, one entry per kind. Folders are picked with the host machine's own dialog, so a remote
- * host offers only repos, which are cloned into cloud sandboxes.
+ * host offers only repos, which are cloned into cloud sandboxes; a local host offers only folders.
  */
 export function addableKinds(): AddableKind[] {
   const repo: AddableKind = {kind: 'repo', label: 'Git repository…'};
@@ -35,7 +35,6 @@ export function addableKinds(): AddableKind[] {
       pick: async () =>
         (await api.pickFolders()).map(path => ({kind: 'folder', path})),
     },
-    repo,
   ];
 }
 
