@@ -1,7 +1,6 @@
-import {execFile} from 'node:child_process';
 import {existsSync, readFileSync} from 'node:fs';
-import {basename, relative} from 'node:path';
-import {promisify} from 'node:util';
+import {basename, join, relative} from 'node:path';
+import {setImmediate as nextTurn} from 'node:timers/promises';
 
 import {
   generateThreadTitle,
@@ -48,6 +47,7 @@ import {locateFile} from '../locate-file';
 import {stagePendingFile, stagePendingPage} from '../preview';
 import {
   commitFiles,
+  headTexts,
   type OtherThread,
   otherStaged,
   othersOnly,
@@ -466,27 +466,43 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     async getFileDiff(threadId, path) {
       const cloud = cloudGit(threadId);
       if (cloud) return cloud.diff(path);
+      const folders = threadFolders(threadId);
 
-      return localDiff(threadId, path, threadFolders(threadId), () =>
-        otherThreads(threadId),
+      return localDiff(
+        threadId,
+        path,
+        folders,
+        () => otherThreads(threadId),
+        await atHead(folders, [path]),
       );
     },
 
     async getFileDiffs(threadId, paths) {
+      const asError = (err: unknown) => ({
+        error: err instanceof Error ? err.message : String(err),
+      });
+
       const cloud = cloudGit(threadId);
-      const folders = cloud ? [] : threadFolders(threadId);
+      // A few at a time: each runs git in the cloud box, and a thread can touch hundreds of files.
+      if (cloud)
+        return mapLimit(paths, DIFF_CONCURRENCY, path =>
+          cloud.diff(path).catch(asError),
+        );
+      const folders = threadFolders(threadId);
+      const head = await atHead(folders, paths);
       let others: OtherThread[] | undefined;
       const lazyOthers = () => (others ??= otherThreads(threadId));
 
-      // A few at a time: each spawns git, and a thread can touch hundreds of files.
-      return mapLimit(paths, DIFF_CONCURRENCY, path =>
-        (cloud
-          ? cloud.diff(path)
-          : localDiff(threadId, path, folders, lazyOthers)
-        ).catch((err: unknown) => ({
-          error: err instanceof Error ? err.message : String(err),
-        })),
-      );
+      // Still a few at a time: a file other threads edited too runs git on its own to count its lines.
+      return mapLimit(paths, DIFF_CONCURRENCY, async path => {
+        // A turn of the event loop per file: git has answered already, so nothing else would let the host, which
+        // shares Electron's main process, answer anyone else during thousands of files.
+        await nextTurn();
+
+        return localDiff(threadId, path, folders, lazyOthers, head).catch(
+          asError,
+        );
+      });
     },
 
     attachmentPreview(threadId, id) {
@@ -539,6 +555,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     path: string,
     folders: Folder[],
     others: () => OtherThread[],
+    head: AtHead,
   ): Promise<FileDiff> {
     const file = locateFile(folders, path);
     if (!file) throw new Error(`${path} is outside the project's folders.`);
@@ -546,7 +563,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       ? readFileSync(file.absolute, 'utf8')
       : '';
 
-    const original = await gitHead(file.root, file.absolute);
+    // "" when git doesn't know the file.
+    const original = head.texts.get(file.absolute) ?? '';
 
     // When other threads edited the file too, show only this thread's part of it, if it can be told apart.
     if (modified !== '') {
@@ -571,7 +589,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     return {
       original,
       modified,
-      ...(await lineCounts(file.root, file.absolute, original, modified)),
+      ...lineCounts(original, modified, head.counts.get(file.absolute)),
     };
   }
 
@@ -861,21 +879,74 @@ function run(turn: Promise<void>): void {
   turn.catch((err: Error) => console.error('Session error:', err));
 }
 
-const exec = promisify(execFile);
+interface LineCounts {
+  additions: number;
+  deletions: number;
+}
 
-/** The file's contents at HEAD, or "" when git doesn't know it. */
-async function gitHead(root: string, absolute: string): Promise<string> {
-  try {
-    const rel = relative(root, absolute).split('\\').join('/');
-    const {stdout} = await exec('git', ['show', `HEAD:./${rel}`], {
-      cwd: root,
-      maxBuffer: 20 * 1024 * 1024,
-    });
+/** Files' text at HEAD and the lines changed since, by absolute path. */
+interface AtHead {
+  texts: Map<string, string>;
+  counts: Map<string, LineCounts>;
+}
 
-    return stdout;
-  } catch {
-    return '';
+/** Up to this many files, `git diff` names them; past it, it takes the whole folder, keeping the command line short. */
+const NUMSTAT_NAMED = 100;
+
+/**
+ * The files' text at HEAD and their changed lines, with two git processes per folder: starting one blocks the host,
+ * which shares Electron's main process, for a few milliseconds.
+ */
+async function atHead(folders: Folder[], paths: string[]): Promise<AtHead> {
+  const files = paths.flatMap(path => locateFile(folders, path) ?? []);
+  const roots = [...new Set(files.map(f => f.root))];
+  const [texts, counts] = await Promise.all([
+    headTexts(files),
+    Promise.all(
+      roots.map(root =>
+        numstat(
+          root,
+          files
+            .filter(f => f.root === root)
+            .map(f => relative(root, f.absolute).split('\\').join('/')),
+        ),
+      ),
+    ),
+  ]);
+
+  return {texts, counts: new Map(counts.flatMap(c => [...c]))};
+}
+
+/** Lines added and removed since HEAD in those of the files that changed, by absolute path; none outside git. */
+async function numstat(
+  root: string,
+  rels: string[],
+): Promise<Map<string, LineCounts>> {
+  // Named when few: a reload of two files stays quick in a folder with thousands of other changes.
+  const out = await git(root, [
+    'diff',
+    '--numstat',
+    '--no-renames',
+    '--relative',
+    '-z',
+    'HEAD',
+    '--',
+    ...(rels.length <= NUMSTAT_NAMED ? rels : ['.']),
+  ]).catch(() => '');
+
+  const counts = new Map<string, LineCounts>();
+
+  for (const entry of out.split('\0')) {
+    const [added, removed, rel] = entry.split('\t');
+    // Binary files show "-".
+    if (rel)
+      counts.set(join(root, rel), {
+        additions: Number(added) || 0,
+        deletions: Number(removed) || 0,
+      });
   }
+
+  return counts;
 }
 
 /** How many of a project's most recently updated threads listProjectArtifacts reads, so the list stays quick. */
@@ -927,30 +998,16 @@ const lineCount = (text: string) =>
   text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
 
 /** Lines added and removed since HEAD; a file git doesn't track is all additions, a missing one all deletions. */
-async function lineCounts(
-  root: string,
-  absolute: string,
+function lineCounts(
   original: string,
   modified: string,
-): Promise<{additions: number; deletions: number}> {
+  counted: LineCounts | undefined,
+): LineCounts {
   if (original === '') return {additions: lineCount(modified), deletions: 0};
   if (modified === '') return {additions: 0, deletions: lineCount(original)};
 
-  try {
-    const rel = relative(root, absolute).split('\\').join('/');
-    const {stdout} = await exec(
-      'git',
-      ['diff', '--numstat', 'HEAD', '--', rel],
-      {cwd: root},
-    );
-
-    const [added, removed] = stdout.split('\t');
-
-    // Binary files show "-"; an unchanged file shows nothing.
-    return {additions: Number(added) || 0, deletions: Number(removed) || 0};
-  } catch {
-    return {additions: 0, deletions: 0};
-  }
+  // An unchanged file isn't in git's list.
+  return counted ?? {additions: 0, deletions: 0};
 }
 
 /** A fork of an automation's run is named "<automation> (Run <n>)", so it's clear which run it came from. */

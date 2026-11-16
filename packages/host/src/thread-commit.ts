@@ -1,3 +1,4 @@
+import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {
   existsSync,
@@ -8,6 +9,7 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, relative} from 'node:path';
+import {setImmediate as nextTurn} from 'node:timers/promises';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
 import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
@@ -274,15 +276,24 @@ export async function othersOnly(
   others: () => OtherThread[],
 ): Promise<Set<string>> {
   const mine = threadEdits(folders, events);
-  const candidates: {path: string; absolute: string}[] = [];
-
-  for (const path of paths) {
+  const files = paths.flatMap(path => {
     const file = locateFile(folders, path);
     const edits = file && mine.get(file.absolute);
-    if (!file || !edits?.length || !existsSync(file.absolute)) continue;
-    const head = await headText(file.root, file.absolute);
-    if (head !== null && ownVersion(head, edits) === head)
-      candidates.push({path, absolute: file.absolute});
+
+    return file && edits?.length && existsSync(file.absolute)
+      ? [{path, ...file, edits}]
+      : [];
+  });
+
+  const heads = await headTexts(files);
+  const candidates: typeof files = [];
+
+  for (const f of files) {
+    // A turn of the event loop per file, so thousands of replays don't hold up the host in Electron's main process.
+    await nextTurn();
+    const head = heads.get(f.absolute);
+    if (head !== undefined && ownVersion(head, f.edits) === head)
+      candidates.push(f);
   }
 
   if (candidates.length === 0) return new Set();
@@ -293,6 +304,84 @@ export async function othersOnly(
   return new Set(
     candidates.filter(c => touched.has(c.absolute)).map(c => c.path),
   );
+}
+
+/**
+ * Files' text at HEAD by absolute path, with one git process per folder rather than one per file: a thread can touch
+ * thousands of files, and starting git can take 100 ms. A file HEAD doesn't have, or a folder outside git, is left out.
+ */
+export async function headTexts(
+  files: {root: string; absolute: string}[],
+): Promise<Map<string, string>> {
+  const byRoot = new Map<string, string[]>();
+
+  for (const {root, absolute} of files) {
+    const list = byRoot.get(root) ?? [];
+    list.push(absolute);
+    byRoot.set(root, list);
+  }
+
+  const out = new Map<string, string>();
+
+  await Promise.all(
+    [...byRoot].map(async ([root, all]) => {
+      // cat-file reads one name per line, so a path with a newline in it can't be asked for.
+      const absolutes = all.filter(a => !a.includes('\n'));
+      const texts = await catFile(
+        root,
+        absolutes.map(a => `HEAD:./${toRel(root, a)}`),
+      ).catch(() => []);
+
+      absolutes.forEach((absolute, i) => {
+        const text = texts[i];
+        if (typeof text === 'string') out.set(absolute, text);
+      });
+    }),
+  );
+
+  return out;
+}
+
+/** Each named file's content from one `git cat-file --batch`, in order; null for a name git has no file for. */
+function catFile(root: string, names: string[]): Promise<(string | null)[]> {
+  if (names.length === 0) return Promise.resolve([]);
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      'git',
+      ['cat-file', '--batch=%(objecttype) %(objectsize)'],
+      {cwd: root},
+    );
+
+    const chunks: Buffer[] = [];
+    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+    // Outside a repository git exits before reading its input; the exit code reports that, not the broken pipe.
+    child.stdin.on('error', () => {});
+    child.on('error', reject);
+    child.on('close', code => {
+      if (code !== 0)
+        return reject(new Error(`git cat-file exited with ${code}`));
+      const out = Buffer.concat(chunks);
+      let at = 0;
+
+      resolve(
+        names.map(() => {
+          const end = out.indexOf(10, at);
+          // "blob 12" then the content and a newline; a name it can't find is echoed back with "missing".
+          const header = /^(\w+) (\d+)$/.exec(out.toString('utf8', at, end));
+          at = end + 1;
+          if (!header) return null;
+          const size = Number(header[2]);
+          const text = out.toString('utf8', at, at + size);
+          at += size + 1;
+
+          return header[1] === 'blob' ? text : null;
+        }),
+      );
+    });
+
+    child.stdin.end(names.map(n => `${n}\n`).join(''));
+  });
 }
 
 /** The file's text at HEAD, or null when it isn't there. */
