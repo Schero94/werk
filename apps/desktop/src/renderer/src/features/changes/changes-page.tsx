@@ -462,7 +462,7 @@ function FileCard({
               viewed && 'opacity-50',
             )}
           >
-            <DiffStat {...lineStats(change, diff)} compact />
+            <DiffStat {...lineStats(change, diff)} />
           </span>
           <ViewedToggle
             viewed={viewed}

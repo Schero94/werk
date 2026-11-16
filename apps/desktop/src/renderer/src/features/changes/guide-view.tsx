@@ -14,6 +14,10 @@ import {
 import {cn} from '@/lib/utils';
 
 import {AskCard, StepAsk} from './ask-card';
+import {DiffStat} from './diff-stat';
+import type {FileChange} from './file-changes';
+import {guideSteps} from './guide-steps';
+import {type LoadedDiff, lineStats} from './use-file-diffs';
 import type {ReviewApi} from './use-review';
 
 export type ReviewMode = 'files' | 'guide';
@@ -96,23 +100,7 @@ export function GuideBody({
     );
   }
 
-  const changed = new Set(paths);
-  const steps = guide.steps
-    .map(s => ({...s, files: s.files.filter(f => changed.has(f.path))}))
-    .filter(s => s.files.length > 0);
-
-  // Files changed since the guide was made, so none go unseen.
-  const placed = new Set(steps.flatMap(s => s.files.map(f => f.path)));
-  const unplaced = paths.filter(p => !placed.has(p));
-
-  if (unplaced.length)
-    steps.push({
-      id: 'new-since',
-      title: 'Changed since the guide was made',
-      why: 'These files weren’t part of the change when the guide was made.',
-      supporting: true,
-      files: unplaced.map(path => ({path, note: ''})),
-    });
+  const steps = guideSteps(guide.steps, paths);
 
   const core = steps.filter(s => !s.supporting);
   const supporting = steps.filter(s => s.supporting);
@@ -245,54 +233,90 @@ function Step({
   );
 }
 
-/** The sidebar in Guide mode: a row per step, like the code guide's walkthrough. */
+/** The sidebar in Guide mode: each step and its changed files. */
 export function GuideNav({
   review,
-  paths,
+  changes,
+  diffs,
+  onSelect,
 }: {
   review: ReviewApi;
-  paths: string[];
+  changes: FileChange[];
+  diffs: Map<string, LoadedDiff>;
+  onSelect: (path: string) => void;
 }) {
   const {guide, viewed} = review;
   if (!guide) return null;
-  const changed = new Set(paths);
-  const steps = guide.steps
-    .map(s => ({...s, files: s.files.filter(f => changed.has(f.path))}))
-    .filter(s => s.files.length > 0);
+  const byPath = new Map(changes.map(c => [c.path, c]));
+  const steps = guideSteps(
+    guide.steps,
+    changes.map(c => c.path),
+  );
 
   const row = (s: ReviewGuideStep, label: ReactNode) => {
     const seen = s.files.filter(f => viewed.has(f.path)).length;
     const done = seen === s.files.length;
 
     return (
-      <SidebarRow key={s.id} className="h-auto min-h-[30px]">
-        <SidebarRowMain
-          className="items-start py-1.5"
-          title={s.title}
-          onClick={() =>
-            document
-              .getElementById(stepAnchor(s.id))
-              ?.scrollIntoView({block: 'start'})
-          }
-        >
-          {label}
-          <SidebarLabel
-            className={cn(
-              'line-clamp-2 whitespace-normal',
-              done && 'text-muted-ink',
-            )}
+      <div key={s.id} className="flex flex-col gap-px pb-2">
+        <SidebarRow className="h-auto min-h-[30px]">
+          <SidebarRowMain
+            className="items-start py-1.5"
+            title={s.title}
+            onClick={() =>
+              document
+                .getElementById(stepAnchor(s.id))
+                ?.scrollIntoView({block: 'start'})
+            }
           >
-            {s.title}
-          </SidebarLabel>
-          {done ? (
-            <CheckIcon size={13} className="mt-0.5 shrink-0 text-success-ink" />
-          ) : (
-            <SidebarMeta className="mt-0.5">
-              {seen}/{s.files.length}
-            </SidebarMeta>
-          )}
-        </SidebarRowMain>
-      </SidebarRow>
+            {label}
+            <SidebarLabel
+              className={cn(
+                'line-clamp-2 whitespace-normal',
+                done && 'text-muted-ink',
+              )}
+            >
+              {s.title}
+            </SidebarLabel>
+            {done ? (
+              <CheckIcon
+                size={13}
+                className="mt-0.5 shrink-0 text-success-ink"
+              />
+            ) : (
+              <SidebarMeta className="mt-0.5">
+                {seen}/{s.files.length}
+              </SidebarMeta>
+            )}
+          </SidebarRowMain>
+        </SidebarRow>
+        {s.files.map(({path}) => {
+          const change = byPath.get(path);
+          if (!change) return null;
+
+          return (
+            <SidebarRow key={path}>
+              <SidebarRowMain
+                className="pl-7"
+                title={path}
+                onClick={() => onSelect(path)}
+              >
+                <SidebarLabel
+                  className={cn(viewed.has(path) && 'text-muted-ink')}
+                >
+                  {path.split(/[\\/]/).pop()}
+                </SidebarLabel>
+                <span className="shrink-0 whitespace-nowrap">
+                  <DiffStat
+                    {...lineStats(change, diffs.get(path))}
+                    squares={false}
+                  />
+                </span>
+              </SidebarRowMain>
+            </SidebarRow>
+          );
+        })}
+      </div>
     );
   };
 

@@ -1580,7 +1580,13 @@ export function App() {
                         reviewMode === 'guide' && reviewState.guide ? (
                           <GuideNav
                             review={reviewState}
-                            paths={changes.map(c => c.path)}
+                            changes={changes}
+                            diffs={diffs}
+                            onSelect={path =>
+                              document
+                                .getElementById(anchor(path))
+                                ?.scrollIntoView({block: 'start'})
+                            }
                           />
                         ) : (
                           <ChangedFiles

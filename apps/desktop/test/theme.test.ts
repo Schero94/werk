@@ -12,7 +12,7 @@ import {
   subscribeTheme,
 } from '../src/renderer/src/lib/theme.ts';
 
-test('theme follows the system by default and preserves explicit choices', async t => {
+test('theme defaults to dark and preserves explicit choices', async t => {
   const saved = new Map<string, string>();
   let blocked = false;
   const storage = {
@@ -77,19 +77,19 @@ test('theme follows the system by default and preserves explicit choices', async
   };
 
   await t.test(
-    'missing preference uses the OS and initialization is idempotent',
+    'missing preference uses dark mode and initialization is idempotent',
     () => {
       applyTheme();
       applyTheme();
       assert.equal(mediaCalls, 1);
-      assert.equal(getThemePreference(), 'system');
+      assert.equal(getThemePreference(), 'dark');
       assert.equal(getColorMode(), 'dark');
       assert.equal(dataset.theme, 'n8n');
       assert.equal(dataset.colorMode, 'dark');
       assert.equal(darkClass, true);
       system(false);
-      assert.equal(dataset.colorMode, 'light');
-      assert.equal(darkClass, false);
+      assert.equal(dataset.colorMode, 'dark');
+      assert.equal(darkClass, true);
     },
   );
 
@@ -111,7 +111,12 @@ test('theme follows the system by default and preserves explicit choices', async
       off();
       setThemePreference('system');
       assert.deepEqual(seen, ['dark', 'light']);
-      assert.equal(saved.has('rokura:theme'), false);
+      assert.equal(saved.get('rokura:theme'), 'system');
+      assert.equal(dataset.colorMode, 'dark');
+      system(false);
+      assert.equal(dataset.colorMode, 'light');
+      assert.equal(darkClass, false);
+      system(true);
       assert.equal(dataset.colorMode, 'dark');
     },
   );
@@ -129,8 +134,13 @@ test('theme follows the system by default and preserves explicit choices', async
       assert.equal(getThemePreference(), 'light');
       saved.set('rokura:theme', 'invalid');
       sync();
-      assert.equal(getThemePreference(), 'system');
+      assert.equal(getThemePreference(), 'dark');
       assert.equal(dataset.colorMode, 'dark');
+      saved.set('rokura:theme', 'system');
+      sync();
+      assert.equal(getThemePreference(), 'system');
+      system(false);
+      assert.equal(dataset.colorMode, 'light');
       assert.equal(isThemePreference('invalid'), false);
       assert.equal(isThemePreference(null), false);
     },
@@ -144,7 +154,8 @@ test('theme follows the system by default and preserves explicit choices', async
       win.dispatchEvent(Object.assign(new Event('storage'), {key: null})),
     );
 
-    assert.equal(getThemePreference(), 'system');
+    assert.equal(getThemePreference(), 'dark');
+    assert.equal(getColorMode(), 'dark');
   });
 });
 
