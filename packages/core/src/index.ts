@@ -92,6 +92,10 @@ export {
   type ResolvedModel,
 } from './intelligence/models/model-config.ts';
 export {resolveModel} from './intelligence/models/resolve-model.ts';
+export {
+  answerReviewQuestion,
+  generateReviewGuideSteps,
+} from './intelligence/models/review-guide.ts';
 export {testModelConnection} from './intelligence/models/test-connection.ts';
 export {
   cleanTitle,

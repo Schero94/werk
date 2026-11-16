@@ -1,0 +1,101 @@
+import {z} from 'zod';
+
+/** A review comment waiting to be sent, as the review page keeps it. */
+export const SavedReviewComment = z.object({
+  id: z.string().max(100),
+  path: z.string().min(1).max(4096),
+  side: z.enum(['new', 'old']),
+  startLine: z.number().int().min(1),
+  endLine: z.number().int().min(1),
+  anchor: z.number().int().min(0),
+  code: z.string().max(50_000),
+  text: z.string().max(20_000),
+});
+
+export const ReviewGuideStep = z.object({
+  id: z.string().max(100),
+  title: z.string().max(300),
+  /** Why these files changed together, for the reader to understand before reading the diff. */
+  why: z.string().max(4000),
+  /** Glue, renames, tests and wiring: read after the core steps, or skimmed. */
+  supporting: z.boolean(),
+  files: z
+    .array(z.object({path: z.string().max(4096), note: z.string().max(1000)}))
+    .max(500),
+});
+export type ReviewGuideStep = z.infer<typeof ReviewGuideStep>;
+
+/** The changed files put in reading order, story first, for the diff they were made from. */
+export const ReviewGuide = z.object({
+  /** Of the diffs the guide was made from; another means the files changed since. */
+  fingerprint: z.string().max(200),
+  steps: z.array(ReviewGuideStep).max(100),
+});
+export type ReviewGuide = z.infer<typeof ReviewGuide>;
+
+/** A follow-up question in a question's thread, and its answer. */
+export const ReviewAskReply = z.object({
+  question: z.string().min(1).max(10_000),
+  answer: z.string().max(100_000).optional(),
+  error: z.string().max(4000).optional(),
+});
+export type ReviewAskReply = z.infer<typeof ReviewAskReply>;
+
+/** A question about the change, answered on the side; never part of the conversation. */
+export const ReviewAsk = z.object({
+  id: z.string().max(100),
+  question: z.string().min(1).max(10_000),
+  /** The step it was asked from, when asked about a step. */
+  stepId: z.string().max(100).optional(),
+  /** The lines it was asked on, when asked on lines. */
+  path: z.string().max(4096).optional(),
+  side: z.enum(['new', 'old']).optional(),
+  startLine: z.number().int().min(1).optional(),
+  endLine: z.number().int().min(1).optional(),
+  anchor: z.number().int().min(0).optional(),
+  code: z.string().max(50_000).optional(),
+  answer: z.string().max(100_000).optional(),
+  error: z.string().max(4000).optional(),
+  /** Follow-ups asked in the same thread, oldest first. */
+  replies: z.array(ReviewAskReply).max(100).optional(),
+});
+export type ReviewAsk = z.infer<typeof ReviewAsk>;
+
+/** A thread's review page, kept with the thread so a reload or a thread switch doesn't lose it. */
+export const ReviewState = z.object({
+  viewed: z.array(z.string().max(4096)).max(10_000),
+  comments: z.array(SavedReviewComment).max(1000),
+  guide: ReviewGuide.nullable(),
+  asks: z.array(ReviewAsk).max(1000),
+});
+export type ReviewState = z.infer<typeof ReviewState>;
+
+export const EMPTY_REVIEW: ReviewState = {
+  viewed: [],
+  comments: [],
+  guide: null,
+  asks: [],
+};
+
+/** What a question is about, for the model answering it. */
+export const ReviewQuestion = ReviewAsk.pick({
+  question: true,
+  stepId: true,
+  path: true,
+  side: true,
+  startLine: true,
+  endLine: true,
+  code: true,
+}).extend({
+  /** The thread so far, for a follow-up: earlier questions and their answers, oldest first. */
+  earlier: z
+    .array(
+      z.object({
+        question: z.string().max(10_000),
+        answer: z.string().max(100_000),
+      }),
+    )
+    .max(100)
+    .optional(),
+});
+export type ReviewQuestion = z.infer<typeof ReviewQuestion>;

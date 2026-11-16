@@ -45,6 +45,8 @@ interface Props {
   onStartDraft?: (draft: Draft) => void;
   onCancelDraft?: () => void;
   onAddComment?: (text: string) => void;
+  /** Asks about the drafted lines instead of commenting; without it the draft can only comment. */
+  onAsk?: (text: string) => void;
   onDeleteComment?: (id: string) => void;
   lineNumbers?: boolean;
   notes?: DiffNote[];
@@ -107,6 +109,7 @@ export function DiffViewer(props: Props) {
   } = props;
 
   const lineNumbers = props.lineNumbers ?? true;
+  const canAsk = Boolean(props.onAsk);
   const deletedFile = modified === '' && original !== '';
   const wholeFile = deletedFile || (original === '' && modified !== '');
   // The diff's changed ranges, to place notes on removed lines; null until Monaco has worked them out.
@@ -605,6 +608,7 @@ export function DiffViewer(props: Props) {
             label={lineLabel(draft)}
             onCancel={() => latest.current.onCancelDraft?.()}
             onSubmit={text => latest.current.onAddComment?.(text)}
+            onAsk={canAsk ? text => latest.current.onAsk?.(text) : undefined}
           />
         ),
       });
@@ -681,7 +685,7 @@ export function DiffViewer(props: Props) {
         for (const {root} of made) root.unmount();
       });
     };
-  }, [editor, comments, draft, reviewing, deletedFile]);
+  }, [editor, comments, draft, reviewing, deletedFile, canAsk]);
 
   // Notes keep one zone and React root each while their key and place stay, so state in them (a half-typed reply)
   // survives the parent rendering again.
@@ -965,10 +969,12 @@ function DraftCard({
   label,
   onCancel,
   onSubmit,
+  onAsk,
 }: {
   label: string;
   onCancel: () => void;
   onSubmit: (text: string) => void;
+  onAsk?: (text: string) => void;
 }) {
   const [text, setText] = useState('');
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -982,7 +988,11 @@ function DraftCard({
         ref={ref}
         value={text}
         rows={2}
-        placeholder={`Comment on ${label.toLowerCase()}…`}
+        placeholder={
+          onAsk
+            ? `Comment on ${label.toLowerCase()}, or ask about it…`
+            : `Comment on ${label.toLowerCase()}…`
+        }
         className="block min-h-[44px] w-full resize-none bg-transparent text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
         onChange={e => setText(e.target.value)}
         onKeyDown={e => {
@@ -1002,6 +1012,18 @@ function DraftCard({
         >
           Cancel
         </Button>
+        {onAsk && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-full px-3.5"
+            disabled={!text.trim()}
+            title="Get an answer here, without sending anything to the agent"
+            onClick={() => text.trim() && onAsk(text.trim())}
+          >
+            Ask
+          </Button>
+        )}
         <Button
           size="sm"
           className="rounded-full px-3.5"

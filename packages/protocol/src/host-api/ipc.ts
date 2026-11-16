@@ -67,6 +67,7 @@ import {
   WorktreeName,
 } from './inputs.ts';
 import type {invokeChannels, pushChannels} from './ipc-channels.ts';
+import {type ReviewGuide, ReviewQuestion, ReviewState} from './review.ts';
 import type {
   ThreadExportSummary,
   ThreadImportPreview,
@@ -265,6 +266,15 @@ export const invokes = {
   getCodeGuide: returns<CodeGuideSnapshot>()(
     z.tuple([Id, z.string().min(1).max(1000)]),
   ),
+  /** A thread's review page: viewed files, pending comments, its guide and questions. */
+  getReview: returns<ReviewState>()(z.tuple([Id])),
+  saveReview: returns()(z.tuple([Id, ReviewState])),
+  /** Puts these changed files in reading order with the thread's model, and saves it under the fingerprint. */
+  generateReviewGuide: returns<ReviewGuide>()(
+    z.tuple([Id, Paths.min(1), z.string().min(1).max(200)]),
+  ),
+  /** Answers a question about the thread's change on the side, without touching the conversation. */
+  askReview: returns<string>()(z.tuple([Id, ReviewQuestion])),
   /** Artifacts the project's other recent threads showed, newest thread first; `except` is left out. */
   listProjectArtifacts: returns<ThreadArtifact[]>()(
     z.tuple([Id, Id.nullable()]),

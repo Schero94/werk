@@ -20,14 +20,18 @@ import {threadHandlers} from './handlers/thread-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
 import {refreshRepoIdentities} from './repo-identity';
+import {reviewHandlers} from './review';
 import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
 
 function hostHandlers(ctx: AppContext) {
+  const threads = threadHandlers(ctx);
+
   return {
     ...settingsHandlers(ctx),
     ...projectHandlers(ctx),
-    ...threadHandlers(ctx),
+    ...threads,
+    ...reviewHandlers(ctx, threads.getFileDiffs),
     ...bundleHandlers(ctx),
     ...mcpHandlers(ctx),
     ...skillHandlers(ctx),

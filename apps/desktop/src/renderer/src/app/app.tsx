@@ -65,9 +65,11 @@ import {
   fileChanges,
   fileStatus,
   formatReview,
-  type ReviewComment,
+  GuideNav,
+  type ReviewMode,
   useFileDiffs,
   useGitState,
+  useReview,
 } from '@/features/changes';
 import {appCommands} from '@/features/command-palette/app-commands';
 import {CommandPalette} from '@/features/command-palette/command-palette';
@@ -275,15 +277,8 @@ export function App() {
     setShowChangesState(open);
   };
 
-  const [review, setReview] = useState<ReviewComment[]>([]);
-  const [viewed, setViewed] = useState<Set<string>>(() => new Set());
-  const toggleViewed = (path: string) =>
-    setViewed(prev => {
-      const next = new Set(prev);
-      if (!next.delete(path)) next.add(path);
-
-      return next;
-    });
+  // Files first; the guide is opened by choice, per thread.
+  const [reviewMode, setReviewMode] = useState<ReviewMode>('files');
 
   const [showContext, setShowContextState] = useState(
     () => localStorage.getItem(CONTEXT_KEY) === '1',
@@ -363,8 +358,7 @@ export function App() {
       setShowChanges(false);
       setShowNewArtifactState(false);
       setActiveTabId(null);
-      setReview([]);
-      setViewed(new Set());
+      setReviewMode('files');
 
       if (
         artifactsAfterSwitch.current &&
@@ -578,6 +572,15 @@ export function App() {
 
   const changesTree = useMemo(() => buildTree(changes), [changes]);
   const diffs = useFileDiffs(session?.threadId ?? null, changes, git.version);
+  const reviewState = useReview(
+    session?.threadId ?? null,
+    diffs,
+    useMemo(() => changes.map(c => c.path), [changes]),
+  );
+
+  const review = reviewState.comments;
+  const viewed = reviewState.viewed;
+
   const statuses = useMemo(
     () =>
       new Map(
@@ -1573,20 +1576,26 @@ export function App() {
               changesView={
                 showingChanges
                   ? {
-                      files: (
-                        <ChangedFiles
-                          count={changes.length}
-                          nodes={changesTree}
-                          comments={review}
-                          viewed={viewed}
-                          statuses={statuses}
-                          onSelect={path =>
-                            document
-                              .getElementById(anchor(path))
-                              ?.scrollIntoView({block: 'start'})
-                          }
-                        />
-                      ),
+                      files:
+                        reviewMode === 'guide' && reviewState.guide ? (
+                          <GuideNav
+                            review={reviewState}
+                            paths={changes.map(c => c.path)}
+                          />
+                        ) : (
+                          <ChangedFiles
+                            count={changes.length}
+                            nodes={changesTree}
+                            comments={review}
+                            viewed={viewed}
+                            statuses={statuses}
+                            onSelect={path =>
+                              document
+                                .getElementById(anchor(path))
+                                ?.scrollIntoView({block: 'start'})
+                            }
+                          />
+                        ),
                       onClose: () => setShowChanges(false),
                     }
                   : null
@@ -1829,9 +1838,9 @@ export function App() {
                       <ChangesPage
                         diffs={diffs}
                         changes={changes}
-                        comments={review}
-                        viewed={viewed}
-                        onToggleViewed={toggleViewed}
+                        review={reviewState}
+                        mode={reviewMode}
+                        onMode={setReviewMode}
                         running={transcript.running}
                         git={git}
                         onAskAgent={({text, intent}) => {
@@ -1840,10 +1849,9 @@ export function App() {
                             setAgentCommitAsked(true);
                           setShowChanges(false);
                         }}
-                        onComments={setReview}
                         onSend={summary => {
                           void send(formatReview(review, summary), []);
-                          setReview([]);
+                          reviewState.clearComments();
                           setShowChanges(false);
                         }}
                       />

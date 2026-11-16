@@ -16,6 +16,7 @@ import {
   SparklesIcon,
 } from 'lucide-react';
 import {
+  type ComponentProps,
   type FormEvent,
   type RefObject,
   useEffect,
@@ -29,12 +30,14 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
 import {cn} from '@/lib/utils';
 
+import {AskCard, askAsComment} from './ask-card';
 import {OpenablePath} from './change-card';
 import {CommitWarning, useCommitFlow} from './commit-flow';
 import {DiffStat, FilePath} from './diff-stat';
 import type {Draft} from './diff-viewer';
 import type {FileChange} from './file-changes';
 import {buildTree, treeOrder} from './file-tree';
+import {GuideBody, ModeTabs, type ReviewMode} from './guide-view';
 import {DiffViewer} from './lazy-viewers';
 import type {ReviewComment} from './review';
 import {
@@ -44,6 +47,7 @@ import {
   totalStats,
 } from './use-file-diffs';
 import type {GitActions} from './use-git-state';
+import type {ReviewApi} from './use-review';
 
 // The toolbar includes the gap above the first card, so a stuck file header keeps the same gap and the code
 // scrolling past it stays hidden.
@@ -63,29 +67,37 @@ export const ERROR_BANNER =
 export function ChangesPage({
   diffs,
   changes,
-  comments,
+  review,
+  mode,
+  onMode,
   running,
-  viewed,
-  onToggleViewed,
-  onComments,
   onSend,
   git,
   onAskAgent,
 }: {
   git: GitActions;
+  /** The thread's saved review: comments, viewed files, guide and questions. */
+  review: ReviewApi;
+  mode: ReviewMode;
+  onMode: (mode: ReviewMode) => void;
   /** Sends the agent a message, as if the user typed it. */
   onAskAgent: (message: {text: string; intent: MessageIntent}) => void;
   diffs: Map<string, LoadedDiff>;
   changes: FileChange[];
-  comments: ReviewComment[];
   /** The agent is mid-turn, so it can't take the review yet. */
   running: boolean;
-  /** Files marked viewed, which stay collapsed. */
-  viewed: Set<string>;
-  onToggleViewed: (path: string) => void;
-  onComments: (comments: ReviewComment[]) => void;
   onSend: (summary: string) => void;
 }) {
+  const {comments, viewed, setComments: onComments} = review;
+  const onToggleViewed = review.toggleViewed;
+
+  // The Guide tab is the user's call; opening it is what makes the guide, never a turn ending.
+  const openMode = (next: ReviewMode) => {
+    onMode(next);
+    if (next === 'guide' && !review.guide && changes.length > 0)
+      review.generateGuide();
+  };
+
   const [draft, setDraft] = useState<(Draft & {path: string}) | null>(null);
   const tree = useMemo(() => buildTree(changes), [changes]);
   const {additions, deletions} = totalStats(changes, diffs);
@@ -121,9 +133,7 @@ export function ChangesPage({
           'sticky top-0 z-30 flex min-w-0 items-center gap-3 bg-surface px-4',
         )}
       >
-        <span className="shrink-0 font-semibold whitespace-nowrap">
-          Files changed
-        </span>
+        <ModeTabs mode={mode} onMode={openMode} />
         <span className="shrink-0 rounded-full bg-surface-card px-1.5 text-[12px] font-medium">
           {changes.length}
         </span>
@@ -188,34 +198,19 @@ export function ChangesPage({
               </span>
             </div>
           )}
-          {treeOrder(tree).map(change => (
-            <FileCard
-              key={change.path}
-              diff={diffs.get(change.path)}
-              change={change}
-              viewed={viewed.has(change.path)}
-              open={isOpen(change.path)}
-              onToggleOpen={() => toggleOpen(change.path)}
-              onToggleViewed={() => toggleViewed(change.path)}
-              comments={comments.filter(c => c.path === change.path)}
-              reviewing={comments.length > 0}
-              draft={draft?.path === change.path ? draft : null}
-              onStartDraft={d => setDraft({...d, path: change.path})}
-              onCancelDraft={() => setDraft(null)}
-              onAddComment={text => {
-                if (!draft) return;
-                onComments([
-                  ...comments,
-                  {id: crypto.randomUUID(), text, ...draft},
-                ]);
+          {mode === 'guide' && changes.length > 0 ? (
+            <GuideBody
+              review={review}
+              paths={changes.map(c => c.path)}
+              renderFile={path => {
+                const change = changes.find(c => c.path === path);
 
-                setDraft(null);
+                return change ? fileCard(change, true) : null;
               }}
-              onDeleteComment={id =>
-                onComments(comments.filter(c => c.id !== id))
-              }
             />
-          ))}
+          ) : (
+            treeOrder(tree).map(change => fileCard(change, false))
+          )}
           {changes.length > 0 && allViewed && (
             <AllReviewed
               files={changes.length}
@@ -228,6 +223,77 @@ export function ChangesPage({
       </div>
     </div>
   );
+
+  /** A file's card. In the guide, the draft on its lines can also ask about them, and questions show under them. */
+  function fileCard(change: FileChange, asking: boolean) {
+    const path = change.path;
+    const asks = asking
+      ? review.asks.filter(a => a.path === path && a.startLine !== undefined)
+      : [];
+
+    return (
+      <FileCard
+        key={path}
+        diff={diffs.get(path)}
+        change={change}
+        viewed={viewed.has(path)}
+        open={isOpen(path)}
+        onToggleOpen={() => toggleOpen(path)}
+        onToggleViewed={() => toggleViewed(path)}
+        comments={comments.filter(c => c.path === path)}
+        reviewing={comments.length > 0}
+        draft={draft?.path === path ? draft : null}
+        onStartDraft={d => setDraft({...d, path})}
+        onCancelDraft={() => setDraft(null)}
+        onAddComment={text => {
+          if (!draft) return;
+          onComments([...comments, {id: crypto.randomUUID(), text, ...draft}]);
+
+          setDraft(null);
+        }}
+        onAsk={
+          asking
+            ? question => {
+                if (!draft) return;
+                const {path: _, ...where} = draft;
+                review.ask({question, path, ...where});
+                setDraft(null);
+              }
+            : undefined
+        }
+        notes={asks.map(a => ({
+          key: a.id,
+          side: a.side ?? 'new',
+          line: (a.side === 'old' ? a.endLine : a.anchor) ?? a.endLine ?? 1,
+          node: (
+            <AskCard
+              ask={a}
+              answering={review.asking.has(a.id)}
+              onDismiss={() => review.dismissAsk(a.id)}
+              onReply={text => review.reply(a.id, text)}
+              onMakeComment={() => {
+                review.dismissAsk(a.id);
+                onComments([
+                  ...review.comments,
+                  {
+                    id: crypto.randomUUID(),
+                    path,
+                    side: a.side ?? 'new',
+                    startLine: a.startLine ?? 1,
+                    endLine: a.endLine ?? 1,
+                    anchor: a.anchor ?? a.endLine ?? 1,
+                    code: a.code ?? '',
+                    text: askAsComment(a),
+                  },
+                ]);
+              }}
+            />
+          ),
+        }))}
+        onDeleteComment={id => onComments(comments.filter(c => c.id !== id))}
+      />
+    );
+  }
 }
 
 /** How far outside the view a file's diff starts loading, so scrolling rarely meets a placeholder. */
@@ -280,8 +346,12 @@ function FileCard({
   onStartDraft,
   onCancelDraft,
   onAddComment,
+  onAsk,
+  notes,
   onDeleteComment,
 }: {
+  onAsk?: (text: string) => void;
+  notes?: ComponentProps<typeof DiffViewer>['notes'];
   /** Undefined while it loads. */
   diff: LoadedDiff | undefined;
   change: FileChange;
@@ -411,7 +481,7 @@ function FileCard({
             <p className="px-4 py-6 text-center type-small text-error-ink">
               {diff.error}
             </p>
-          ) : !near && !draft && comments.length === 0 ? (
+          ) : !near && !draft && comments.length === 0 && !notes?.length ? (
             // Off screen, a placeholder about the diff's size stands in: an editor per file stalls a page of hundreds.
             <div style={{height: placeholderHeight(change, diff)}} />
           ) : (
@@ -425,6 +495,8 @@ function FileCard({
               onStartDraft={onStartDraft}
               onCancelDraft={onCancelDraft}
               onAddComment={onAddComment}
+              onAsk={onAsk}
+              notes={notes}
               onDeleteComment={onDeleteComment}
             />
           )}
