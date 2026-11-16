@@ -397,6 +397,54 @@ export function ProjectThreads({
     });
   };
 
+  /** Hands a git job in a main checkout to the agent, in a new thread there. */
+  const askAgentHere = async (pl: Placement, text: string) => {
+    setNotice(null);
+    await host.newThread(project.id, undefined, pl);
+    await host.sendMessage({text, attachments: []});
+  };
+
+  /** Checks a branch out in a main checkout; if git refuses (a clash with uncommitted work…), the agent takes over. */
+  const switchLocal = async (
+    pl: Placement,
+    branch: string,
+    repo?: string,
+    create?: boolean,
+  ) => {
+    const main = pl === 'cloud' ? 'Cloud' : 'Local';
+    setBusy(true);
+    let problem: string | null = null;
+
+    try {
+      const result = await host.checkoutLocal(
+        project.id,
+        branch,
+        pl,
+        repo,
+        create,
+      );
+
+      setNotice({result, worktreeId: null, inLocal: false, placement: pl});
+    } catch (err) {
+      problem = cleanError(err);
+    } finally {
+      await reload();
+      setBusy(false);
+    }
+
+    if (problem === null) return;
+    await askAgentHere(
+      pl,
+      [
+        `Switching ${main} to \`${branch}\` (\`git checkout ${create ? '-b ' : ''}${branch}\`) failed:`,
+        '```',
+        problem,
+        '```',
+        `Work out why, then lay out the ways to get ${main} onto \`${branch}\` (e.g. stash the changes, commit them, or bring them along and resolve the clash) and ask which I want before doing anything that could lose work. Then do it.`,
+      ].join('\n'),
+    );
+  };
+
   /**
    * A main checkout and its worktrees: Local's on this computer, or Cloud's on the project's machine. Cloud mirrors
    * Local, so both are drawn by the same code; only the machine (and what only a folder here can do) differs.
@@ -447,15 +495,9 @@ export function ProjectThreads({
         dirty={repo ? repo.dirty : (status?.current.dirty ?? 0)}
         disabled={busy}
         onSwitch={(branch, create) =>
-          void run(
-            () =>
-              host.checkoutLocal(project.id, branch, pl, repo?.name, create),
-            null,
-            false,
-            undefined,
-            pl,
-          )
+          void switchLocal(pl, branch, repo?.name, create)
         }
+        onAgent={text => void askAgentHere(pl, text)}
         onWorktree={branch =>
           void run(
             () =>
@@ -1584,8 +1626,9 @@ function PlaceHeader({
 
 /**
  * Local's branch, as a command-menu popover: type to filter or name a new branch, arrows to move, Enter to switch
- * (or create, or go to the worktree that has it), ⌘Enter to open the highlighted branch in a new worktree instead.
- * Branches are loaded each time it opens.
+ * (or create), ⌘Enter to open the highlighted branch in a new worktree instead. When switching isn't clean (uncommitted
+ * changes, or a worktree has the branch) it asks what should happen, and hands anything past a plain checkout to the
+ * agent. Branches are loaded each time it opens.
  */
 function BranchPicker({
   asTitle = false,
@@ -1599,6 +1642,7 @@ function BranchPicker({
   onSwitch,
   onWorktree,
   onGoTo,
+  onAgent,
   onNewWorktree,
 }: {
   /** Drawn as the place's name rather than a line under it: no icon of its own, in the name's type. */
@@ -1620,12 +1664,16 @@ function BranchPicker({
   onWorktree: (branch: string) => void;
   /** Goes to the worktree that has a branch checked out, by its name. */
   onGoTo: (worktree: string) => void;
+  /** Asks the agent, in a new thread in this checkout, to do a git job. */
+  onAgent: (text: string) => void;
   onNewWorktree: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [branches, setBranches] = useState<LocalBranch[] | null>(null);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  /** The branch being switched to while it asks what to do first. */
+  const [pending, setPending] = useState<LocalBranch | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   const then = (fn: () => void) => () => {
@@ -1648,16 +1696,77 @@ function BranchPicker({
   const canCreate = !!q && !exact && /^[^-\s]\S*$/.test(q);
   const place = repo ?? (placement === 'cloud' ? 'Cloud' : 'Local');
 
-  // Every row the arrows walk, top to bottom: Create, the branches, New worktree.
+  interface Choice {
+    label: string;
+    hint?: string;
+    act: () => void;
+  }
+  const changes = `${dirty} uncommitted ${dirty === 1 ? 'change' : 'changes'}`;
+
+  /** What switching to `b` can do first, when it isn't a clean checkout. */
+  const choicesFor = (b: LocalBranch): Choice[] => {
+    const back = {label: 'Back', act: () => setPending(null)};
+    const leftover = dirty
+      ? ` ${place} also has ${changes}: ask me what to do with them before switching.`
+      : '';
+
+    if (b.heldBy) {
+      const held = b.heldBy;
+
+      return [
+        {
+          label: `Move ${b.name} into ${place}`,
+          hint: 'agent',
+          act: () =>
+            onAgent(
+              `I want \`${b.name}\` checked out in ${place}, but the ${held} worktree has it. Check that worktree for uncommitted or unpushed work and ask me before dropping any, then free the branch there and check \`${b.name}\` out in ${place}.${leftover}`,
+            ),
+        },
+        {label: `Go to the ${held} worktree`, act: () => onGoTo(held)},
+        back,
+      ];
+    }
+
+    return [
+      {
+        label: 'Bring them along',
+        hint: 'git checkout',
+        act: () => onSwitch(b.name),
+      },
+      {
+        label: 'Stash them, then switch',
+        hint: 'agent',
+        act: () =>
+          onAgent(
+            `Stash the ${changes} in ${place} with a message saying where they came from, then check out \`${b.name}\`. Tell me the stash's name so I can get them back.`,
+          ),
+      },
+      {
+        label: 'Commit them, then switch',
+        hint: 'agent',
+        act: () =>
+          onAgent(
+            `Commit the ${changes} in ${place} on \`${current ?? 'HEAD'}\` with a fitting message (show me the message and files first), then check out \`${b.name}\`.`,
+          ),
+      },
+      back,
+    ];
+  };
+
+  // Every row the arrows walk, top to bottom: Create, the branches, New worktree; or what to do first.
   type Item =
     | {kind: 'create'}
     | {kind: 'branch'; branch: LocalBranch}
-    | {kind: 'worktree'};
-  const items: Item[] = [
-    ...(canCreate ? [{kind: 'create'} as const] : []),
-    ...(ordered ?? []).map(branch => ({kind: 'branch', branch}) as const),
-    {kind: 'worktree'},
-  ];
+    | {kind: 'worktree'}
+    | {kind: 'choice'; choice: Choice};
+  const choices = pending ? choicesFor(pending) : null;
+  const items: Item[] = choices
+    ? choices.map(choice => ({kind: 'choice', choice}) as const)
+    : [
+        ...(canCreate ? [{kind: 'create'} as const] : []),
+        ...(ordered ?? []).map(branch => ({kind: 'branch', branch}) as const),
+        {kind: 'worktree'},
+      ];
 
   const at = Math.min(active, items.length - 1);
 
@@ -1670,13 +1779,27 @@ function BranchPicker({
   /** What a row does: Enter or click, or with ⌘ a new worktree for a branch that can have one. */
   const run = (item: Item | undefined, alt = false) => {
     if (!item) return;
+
+    if (item.kind === 'choice') {
+      if (item.choice.label === 'Back') return item.choice.act();
+
+      return then(item.choice.act)();
+    }
+
     if (item.kind === 'create') return then(() => onSwitch(q, true))();
     if (item.kind === 'worktree') return then(onNewWorktree)();
     const b = item.branch;
     if (b.name === current) return;
-    const held = b.heldBy;
-    if (held) return then(() => onGoTo(held))();
-    then(() => (alt ? onWorktree(b.name) : onSwitch(b.name)))();
+    if (alt && !b.heldBy) return then(() => onWorktree(b.name))();
+
+    if (b.heldBy || dirty > 0) {
+      setPending(b);
+      setActive(0);
+
+      return;
+    }
+
+    then(() => onSwitch(b.name))();
   };
 
   const row = cn(menuItemClass, 'cursor-pointer');
@@ -1696,6 +1819,7 @@ function BranchPicker({
         if (!next) return;
         setQuery('');
         setActive(0);
+        setPending(null);
         setBranches(null);
         void host
           .listLocalBranches(projectId, placement, repo)
@@ -1731,6 +1855,7 @@ function BranchPicker({
           value={query}
           onChange={e => {
             setQuery(e.target.value);
+            setPending(null);
             setActive(0);
           }}
           onKeyDown={e => {
@@ -1750,7 +1875,32 @@ function BranchPicker({
           {/* A fixed height (a label and five rows) whatever the query matches: the popover keeps its size as you
               type, so it doesn't flip or jump; the rest scroll, and New worktree stays in view below. */}
           <div className="h-44 overflow-y-auto">
-            {canCreate && (
+            {pending && choices && (
+              <>
+                <CommandLabel>
+                  {pending.heldBy
+                    ? `${pending.name} is in the ${pending.heldBy} worktree`
+                    : `${changes} in ${place}`}
+                </CommandLabel>
+                {choices.map((c, i) => (
+                  <button
+                    key={c.label}
+                    type="button"
+                    {...hover(i)}
+                    onClick={() => run(items[i])}
+                    className={row}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{c.label}</span>
+                    {c.hint && (
+                      <span className="shrink-0 type-caption text-muted-soft">
+                        {c.hint}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </>
+            )}
+            {!pending && canCreate && (
               <>
                 <CommandLabel>Create</CommandLabel>
                 <button
@@ -1771,117 +1921,103 @@ function BranchPicker({
                 </button>
               </>
             )}
-            {ordered === null && (
+            {!pending && ordered === null && (
               <CommandNote>
                 <SpinnerIcon size={11} />
                 Loading branches
               </CommandNote>
             )}
-            {ordered?.length === 0 && !canCreate && (
+            {!pending && ordered?.length === 0 && !canCreate && (
               <CommandNote>
                 {q ? 'No matching branches' : 'No branches'}
               </CommandNote>
             )}
-            {!!ordered?.length && <CommandLabel>Branches</CommandLabel>}
-            {ordered?.map((b, n) => {
-              const i = firstBranch + n;
-              const isCurrent = b.name === current;
-              const canWorktree = !isCurrent && !b.heldBy;
+            {!pending && !!ordered?.length && (
+              <CommandLabel>Branches</CommandLabel>
+            )}
+            {!pending &&
+              ordered?.map((b, n) => {
+                const i = firstBranch + n;
+                const isCurrent = b.name === current;
 
-              return (
-                <div
-                  key={b.name}
-                  role="button"
-                  tabIndex={-1}
-                  {...hover(i)}
-                  onClick={() => run(items[i])}
-                  onKeyDown={e =>
-                    e.key === 'Enter' && run(items[i], e.metaKey || e.ctrlKey)
-                  }
-                  title={
-                    isCurrent
-                      ? `${place} is on ${b.name}`
-                      : b.heldBy
-                        ? `Go to the ${b.heldBy} worktree`
-                        : `Check out ${b.name} in ${place}`
-                  }
-                  className={cn('group/branch', row)}
-                >
-                  {b.heldBy ? (
-                    <GitForkIcon
-                      size={14}
-                      className="shrink-0 text-muted-ink"
-                    />
-                  ) : (
-                    <GitBranchIcon
-                      size={14}
-                      className="shrink-0 text-muted-ink"
-                    />
-                  )}
-                  <span
-                    className={cn(
-                      'min-w-0 flex-1 truncate',
-                      isCurrent && 'font-medium text-ink',
-                    )}
+                return (
+                  <div
+                    key={b.name}
+                    role="button"
+                    tabIndex={-1}
+                    {...hover(i)}
+                    onClick={() => run(items[i])}
+                    onKeyDown={e =>
+                      e.key === 'Enter' && run(items[i], e.metaKey || e.ctrlKey)
+                    }
+                    title={
+                      isCurrent
+                        ? `${place} is on ${b.name}`
+                        : b.heldBy
+                          ? `In the ${b.heldBy} worktree`
+                          : `Check out ${b.name} in ${place}`
+                    }
+                    className={cn('group/branch', row)}
                   >
-                    {b.name}
-                  </span>
-                  {canWorktree && (
-                    // Mouse route to ⌘↵: shows on the highlighted row only.
-                    <button
-                      type="button"
-                      onClick={e => {
-                        e.stopPropagation();
-                        run(items[i], true);
-                      }}
-                      title={`Open ${b.name} in a new worktree, beside ${place}`}
-                      className="hidden shrink-0 cursor-pointer rounded-(--radius-xs) px-1 type-caption text-muted-soft hover:text-ink group-data-active/branch:block"
-                    >
-                      ⌘↵ worktree
-                    </button>
-                  )}
-                  {(b.heldBy || (b.isDefault && !isCurrent)) && (
+                    {b.heldBy ? (
+                      <GitForkIcon
+                        size={14}
+                        className="shrink-0 text-muted-ink"
+                      />
+                    ) : (
+                      <GitBranchIcon
+                        size={14}
+                        className="shrink-0 text-muted-ink"
+                      />
+                    )}
                     <span
                       className={cn(
-                        'max-w-28 shrink-0 truncate type-caption text-muted-soft',
-                        canWorktree && 'group-data-active/branch:hidden',
+                        'min-w-0 flex-1 truncate',
+                        isCurrent && 'font-medium text-ink',
                       )}
                     >
-                      {b.heldBy ?? 'default'}
+                      {b.name}
                     </span>
-                  )}
-                  {isCurrent && (
-                    <CheckIcon size={14} className="shrink-0 text-primary!" />
-                  )}
-                </div>
-              );
-            })}
+                    {(b.heldBy || (b.isDefault && !isCurrent)) && (
+                      <span className="max-w-28 shrink-0 truncate type-caption text-muted-soft">
+                        {b.heldBy ?? 'default'}
+                      </span>
+                    )}
+                    {isCurrent && (
+                      <CheckIcon size={14} className="shrink-0 text-primary!" />
+                    )}
+                  </div>
+                );
+              })}
           </div>
-          <CommandLabel>Worktree</CommandLabel>
-          <button
-            type="button"
-            {...hover(items.length - 1)}
-            onClick={() => run(items[items.length - 1])}
-            className={row}
-          >
-            <GitForkIcon size={14} className="shrink-0 text-muted-ink" />
-            <span className="flex-1">New worktree…</span>
-            {dirty > 0 && (
-              <span
-                className="shrink-0 type-caption text-muted-soft"
-                title={`${dirty} uncommitted ${dirty === 1 ? 'file comes' : 'files come'} along when ${place} switches`}
+          {!pending && (
+            <>
+              <CommandLabel>Worktree</CommandLabel>
+              <button
+                type="button"
+                {...hover(items.length - 1)}
+                onClick={() => run(items[items.length - 1])}
+                className={row}
               >
-                {dirty} uncommitted
-              </span>
-            )}
-          </button>
+                <GitForkIcon size={14} className="shrink-0 text-muted-ink" />
+                <span className="flex-1">New worktree…</span>
+              </button>
+            </>
+          )}
         </div>
         <CommandFooter
-          keys={[
-            ['↵', 'Switch'],
-            ['⌘↵', 'Worktree'],
-            ['esc', 'Close'],
-          ]}
+          keys={
+            pending
+              ? [
+                  ['↵', 'Choose'],
+                  ['esc', 'Close'],
+                ]
+              : [
+                  ['↵', 'Switch'],
+                  ['⌘↵', 'Worktree'],
+                  ['esc', 'Close'],
+                ]
+          }
         />
       </PopoverContent>
     </Popover>
