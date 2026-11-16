@@ -1021,6 +1021,7 @@ function worktreeKit(ctx: AppContext) {
         const roots = await requireRoots(m);
         assertIdle(projectId, [null], placement);
         const warnings: string[] = [];
+        const conflicts: string[] = [];
         let pulled = 0;
         let tried = 0;
 
@@ -1048,9 +1049,19 @@ function worktreeKit(ctx: AppContext) {
             const before = await m.g.headCommit(root);
 
             try {
-              // Fast-forward only: a pull never makes a merge commit or leaves conflicts behind.
-              await m.g.git(root, ['pull', '--ff-only']);
+              // Unpushed local commits are replayed on top of the remote's, so a diverged branch never needs a merge
+              // commit; uncommitted changes are stashed for the pull and put back after.
+              await m.g.git(root, ['pull', '--rebase', '--autostash']);
             } catch (err) {
+              // A rebase that stopped on conflicts is left in progress, for them to be resolved like a sync's.
+              const files = await m.g.unmergedFiles(root);
+
+              if (files.length) {
+                conflicts.push(...files.map(f => `${name}/${f}`));
+                pulled++;
+                continue;
+              }
+
               warnings.push(
                 `${name}: ${err instanceof Error ? err.message : String(err)}`,
               );
@@ -1065,6 +1076,14 @@ function worktreeKit(ctx: AppContext) {
         }
 
         if (tried === 0) throw new Error(warnings[0] ?? 'Nothing to pull.');
+
+        if (conflicts.length) {
+          return result(
+            `The pull hit conflicts. Resolve them in ${m.label}, or ask the agent to.`,
+            {warnings, conflicts},
+          );
+        }
+
         const message = pulled
           ? 'Pulled the latest changes.'
           : warnings.length

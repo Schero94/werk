@@ -357,7 +357,7 @@ export function ProjectThreads({
     if (latest) await host.openThread(latest.id);
     else await host.newThread(project.id, worktreeId ?? undefined, pl);
     await host.sendMessage({
-      text: "A merge here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.",
+      text: "A merge or rebase here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge or rebase. Don't discard either side's changes without saying so.",
       attachments: [],
     });
 
@@ -373,7 +373,8 @@ export function ProjectThreads({
     try {
       const result = await host.pullCurrent(project.id, pl);
       const warnings = result.warnings ?? [];
-      if (warnings.length) problem = warnings.join('\n\n');
+      if (warnings.length && !result.conflicts?.length)
+        problem = warnings.join('\n\n');
       else setNotice({result, worktreeId: null, inLocal: true, placement: pl});
     } catch (err) {
       problem = cleanError(err);
@@ -387,7 +388,7 @@ export function ProjectThreads({
     await host.newThread(project.id, undefined, pl);
     await host.sendMessage({
       text: [
-        `Pulling \`${branch}\` in ${main} (\`git pull --ff-only\`) failed:`,
+        `Pulling \`${branch}\` in ${main} (\`git pull --rebase --autostash\`) failed:`,
         '```',
         problem,
         '```',
