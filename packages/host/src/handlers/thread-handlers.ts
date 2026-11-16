@@ -45,6 +45,7 @@ import {forkThreadData} from '../fork';
 import {git, hasUpstream, isRepo} from '../git';
 import {locateFile} from '../locate-file';
 import {stagePendingFile, stagePendingPage} from '../preview';
+import type {ThreadMeta} from '../stores/workspace-store';
 import {
   commitFiles,
   headTexts,
@@ -168,7 +169,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
     archiveThreads(ids, archived) {
       const now = Date.now();
-      let leftActive: {projectId: string; worktreeId?: string} | null = null;
+      let leftActive: ThreadMeta | null = null;
 
       for (const id of ids) {
         const meta = store.thread(id);
@@ -184,10 +185,22 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         store.updateThread(id, {archivedAt: archived ? now : undefined});
       }
 
-      // An archived thread doesn't stay open; its project gets a blank thread instead.
-      if (leftActive)
-        ctx.activate(leftActive.projectId, null, leftActive.worktreeId ?? null);
-      else ctx.broadcastWorkspace();
+      // An archived thread doesn't stay open: the one above it in its place's list opens instead, the one below when it
+      // was at the top, or a blank thread there when it was the only one.
+      if (leftActive) {
+        const next =
+          threadBefore(store.threads, leftActive) ??
+          threadAfter(store.threads, leftActive);
+
+        if (next) ctx.activate(next.projectId, next.id);
+        else
+          ctx.activate(
+            leftActive.projectId,
+            null,
+            leftActive.worktreeId ?? null,
+            leftActive.placement ?? 'local',
+          );
+      } else ctx.broadcastWorkspace();
     },
 
     getSession() {
@@ -1008,6 +1021,59 @@ function lineCounts(
 
   // An unchanged file isn't in git's list.
   return counted ?? {additions: 0, deletions: 0};
+}
+
+/**
+ * The thread listed before `thread` in the sidebar (newest first): the next newer one in the same place (project,
+ * worktree and machine), not archived. Automation runs aren't listed there, so archiving one has nothing to move on to.
+ */
+export function threadBefore(
+  threads: readonly ThreadMeta[],
+  thread: ThreadMeta,
+): ThreadMeta | undefined {
+  return closest(
+    listedWith(threads, thread).filter(t => t.createdAt > thread.createdAt),
+    (a, b) => a.createdAt < b.createdAt,
+  );
+}
+
+/** The thread listed after `thread` in the sidebar: the next older one in the same place. */
+export function threadAfter(
+  threads: readonly ThreadMeta[],
+  thread: ThreadMeta,
+): ThreadMeta | undefined {
+  return closest(
+    listedWith(threads, thread).filter(t => t.createdAt < thread.createdAt),
+    (a, b) => a.createdAt > b.createdAt,
+  );
+}
+
+/** The other threads the sidebar lists alongside `thread`; none for an automation run, which isn't listed. */
+function listedWith(
+  threads: readonly ThreadMeta[],
+  thread: ThreadMeta,
+): ThreadMeta[] {
+  if (thread.automationId) return [];
+
+  return threads.filter(
+    t =>
+      t.id !== thread.id &&
+      !t.archivedAt &&
+      !t.automationId &&
+      t.projectId === thread.projectId &&
+      t.worktreeId === thread.worktreeId &&
+      t.placement === thread.placement,
+  );
+}
+
+function closest(
+  threads: ThreadMeta[],
+  nearer: (a: ThreadMeta, b: ThreadMeta) => boolean,
+): ThreadMeta | undefined {
+  return threads.reduce<ThreadMeta | undefined>(
+    (best, t) => (!best || nearer(t, best) ? t : best),
+    undefined,
+  );
 }
 
 /** A fork of an automation's run is named "<automation> (Run <n>)", so it's clear which run it came from. */
