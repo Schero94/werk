@@ -35,6 +35,7 @@ export type MemoryEvent =
   | {
       type: typeof MEMORY_EVENT.observed;
       covers: number;
+      durationMs: number;
       tokens: number;
       reflected: boolean;
       usage: MemoryUsage;
@@ -48,4 +49,12 @@ export type MemoryEvent =
       idleMs: number;
       changed: string[];
     }
-  | {type: typeof MEMORY_EVENT.failed; error: string};
+  | {
+      type: typeof MEMORY_EVENT.failed;
+      error: string;
+      durationMs: number;
+      /** How many messages it was writing up. */
+      messages: number;
+      /** Failures in a row, this one included. */
+      failures: number;
+    };

@@ -52,6 +52,8 @@ export interface MemoryPolicy {
   workingSetShare: number;
   /** How long after the last model call the prompt cache is taken to have expired. */
   cacheTtlMs: number;
+  /** How long after a failed observation it's tried again, between turns. */
+  retryMs: number;
 }
 
 /** What a memory policy hook knows about the model. */

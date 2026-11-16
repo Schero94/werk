@@ -258,7 +258,9 @@ export class ThreadRegistry {
         }),
       },
       onMemory: event => {
-        console.info(`[memory] thread ${threadId}:`, event);
+        if (event.type === MEMORY_EVENT.failed)
+          console.warn(`[memory] thread ${threadId}: save failed`, event);
+        else console.info(`[memory] thread ${threadId}:`, event);
 
         if (event.type === MEMORY_EVENT.observed && event.durable.length)
           this.deps.longTerm?.durable(meta.projectId, threadId, event.durable);

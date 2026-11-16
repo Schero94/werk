@@ -8,6 +8,8 @@ import type {
   LanguageModelV4Prompt,
 } from '@ai-sdk/provider';
 import type {CoreEvent} from '@n8n-loop/protocol';
+import type {ModelMessage} from 'ai';
+import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
@@ -34,7 +36,13 @@ import {
   REFLECTOR_SYSTEM,
   touchedFiles,
 } from '../../src/intelligence/memory/index.ts';
-import {callsStep, tempSandbox, textStep, usage} from '../helpers.ts';
+import {
+  callChunks,
+  callsStep,
+  tempSandbox,
+  textStep,
+  usage,
+} from '../helpers.ts';
 
 /** A model reply of `text`, counted as `tokens` output tokens. */
 const reply = (text: string, tokens = 5) => ({
@@ -1104,6 +1112,180 @@ test('the working set is replaced when the Observer writes one, kept when it lea
   assert.equal(reflected.result.reflected, true);
   assert.doesNotMatch(userOf(reflected.calls[1]!), /1A/);
   assert.equal(reflected.result.workingSet, 'Plan\n- [x] 1A');
+});
+
+test('a backlog bigger than the batch size is observed in several calls, and a failed later call keeps the earlier ones', async () => {
+  const messages = ['one', 'two', 'three'].map(word => ({
+    role: ROLE.user,
+    content: `${word} ${'x'.repeat(4_000)}`,
+  }));
+
+  const batched = memoryModel('<observations>\n* 🔴 a batch\n</observations>');
+  const all = await observe({
+    memory: {model: batched.model},
+    messages,
+    batchTokens: 1_500,
+  });
+
+  assert.equal(batched.calls.length, 3);
+  assert.equal(all.count, 3);
+
+  let calls = 0;
+  const failing = new MockLanguageModelV4({
+    doGenerate: async () => {
+      if (++calls > 1) throw new Error('overloaded');
+
+      return reply('<observations>\n* 🔴 the first\n</observations>');
+    },
+  });
+
+  const partial = await observe({
+    memory: {model: failing},
+    messages,
+    batchTokens: 1_500,
+  });
+
+  assert.equal(partial.count, 1);
+  assert.equal(partial.observations, '* 🔴 the first');
+  await assert.rejects(
+    observe({memory: {model: failing}, messages, batchTokens: 1_500}),
+    /overloaded/,
+  );
+});
+
+test('an observation is kept when messages it covers were replaced by copies meanwhile', async () => {
+  const {sandbox} = tempSandbox();
+  let release!: () => void;
+  const gate = new Promise<void>(r => (release = r));
+  const observer = new MockLanguageModelV4({
+    doGenerate: async () => {
+      await gate;
+
+      return reply('<observations>\n* 🔴 User said hello\n</observations>');
+    },
+  });
+
+  const session = new Session({
+    model: new MockLanguageModelV4({doStream: [textStep('Hi.')]}),
+    contextWindow: 1_000_000,
+    memory: {model: {model: observer}, observeAtShare: 0},
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.handle({type: 'session.message', text: 'hello'});
+  // As dropping signed thinking does: the same message, a new object.
+  const history = session.history as ModelMessage[];
+  history[history.length - 1] = {...history.at(-1)!};
+  release();
+  await session.settled();
+
+  assert.equal(
+    latestObservation(session.history)?.observation.covers,
+    session.history.length,
+  );
+});
+
+test('a full turn stops waiting for the Observer once it failed twice in a row, and says why it failed', async () => {
+  const {sandbox} = tempSandbox();
+  let observerCalls = 0;
+  const observer = new MockLanguageModelV4({
+    doGenerate: async () => {
+      observerCalls++;
+      throw new Error('overloaded');
+    },
+  });
+
+  // Each call measures 46K tokens of a 50K window: past the 90% where the turn waits, short of over it.
+  const fullStep = (id: string) => ({
+    stream: simulateReadableStream({
+      chunks: callChunks(['ping', {}, id]).map(c =>
+        c.type === 'finish'
+          ? {
+              ...c,
+              usage: {
+                ...usage,
+                inputTokens: {...usage.inputTokens, total: 46_000},
+              },
+            }
+          : c,
+      ),
+    }),
+  });
+
+  const events: CoreEvent[] = [];
+  const model = new MockLanguageModelV4({
+    doStream: [
+      fullStep('c1'),
+      fullStep('c2'),
+      fullStep('c3'),
+      fullStep('c4'),
+      textStep('Done.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    tools: longTurnTools(0),
+    contextWindow: 50_000,
+    memory: {model: {model: observer}, observeAtShare: 1},
+    sandbox,
+    onEvent: e => events.push(e),
+  });
+
+  const result = await session.run('do the big thing');
+  await session.settled();
+  session.dispose();
+
+  assert.equal(result.status, 'completed', result.error);
+  const forced = events.filter(
+    e => e.type === 'memory.updated' && e.phase === 'observing' && e.forced,
+  );
+
+  assert.equal(forced.length, 2);
+  assert.ok(observerCalls >= 2);
+  const failed = events.find(
+    e => e.type === 'memory.updated' && e.phase === 'failed',
+  );
+
+  assert.ok(failed?.type === 'memory.updated');
+  assert.match(failed.error ?? '', /overloaded/);
+  assert.equal(typeof failed.durationMs, 'number');
+  assert.equal(failed.failures, 1);
+});
+
+test('a failed observation is tried again after a pause, between turns', async () => {
+  const {sandbox} = tempSandbox();
+  let calls = 0;
+  const observer = new MockLanguageModelV4({
+    doGenerate: async () => {
+      if (++calls === 1) throw new Error('overloaded');
+
+      return reply('<observations>\n* 🔴 User said hello\n</observations>');
+    },
+  });
+
+  const session = new Session({
+    model: new MockLanguageModelV4({doStream: [textStep('Hi.')]}),
+    contextWindow: 1_000_000,
+    memory: {model: {model: observer}, observeAtShare: 0, retryMs: 20},
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.handle({type: 'session.message', text: 'hello'});
+  await session.settled();
+  assert.equal(latestObservation(session.history), undefined);
+
+  await new Promise(r => setTimeout(r, 50));
+  await session.settled();
+  assert.equal(calls, 2);
+  assert.match(
+    latestObservation(session.history)?.observation.observations ?? '',
+    /said hello/,
+  );
+
+  session.dispose();
 });
 
 test("a model resolved for one-shot requests isn't asked to cache them", () => {

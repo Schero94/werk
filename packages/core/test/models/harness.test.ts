@@ -54,6 +54,7 @@ test('the memory policy runs through the layers', () => {
     reflectToShare: 0.09,
     workingSetShare: 0.01,
     cacheTtlMs: 300_000,
+    retryMs: 30_000,
   };
 
   const p = modelHarnessFor({

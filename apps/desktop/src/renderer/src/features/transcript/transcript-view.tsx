@@ -130,7 +130,19 @@ function memoryLabel(item: Extract<Item, {kind: 'memory'}>): {
 } {
   switch (item.phase) {
     case 'observing':
-      return {text: 'Saving memory…', hint: 'Summarising in the background.'};
+      return item.forced
+        ? {
+            text: 'Saving memory before continuing…',
+            hint: 'Context window is nearly full; the agent goes on once the summary is saved.',
+          }
+        : {text: 'Saving memory…', hint: 'Summarising in the background.'};
+    case 'failed':
+      return {
+        text: 'Memory save failed',
+        hint: item.error
+          ? `${item.error}. Tried again shortly.`
+          : 'Tried again shortly.',
+      };
     case 'resumed':
       return item.limit
         ? {
@@ -171,9 +183,11 @@ function MemoryDivider({item}: {item: MemoryItem}) {
           <div
             className={cn(
               'flex items-center gap-1.5 py-1 type-caption text-muted-soft transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:text-muted-ink',
-              // Hidden until the turn is hovered, like the time; kept while observing.
+              // Hidden until the turn is hovered, like the time; kept while observing, and after a failure.
               item.phase !== 'observing' &&
+                item.phase !== 'failed' &&
                 'opacity-0 group-hover/turn:opacity-100',
+              item.phase === 'failed' && 'text-danger',
             )}
           />
         }
@@ -204,6 +218,8 @@ function memorySummary(memory: MemoryItem[]): {
   memoryFirst?: number;
   saves: number;
   observing: boolean;
+  /** The latest memory change, when it's a save under way or one that failed: shown even without resumes. */
+  pending?: MemoryItem;
 } | null {
   const resumes: MemoryItem[] = [];
   const memoryAt: (number | undefined)[] = [];
@@ -222,10 +238,22 @@ function memorySummary(memory: MemoryItem[]): {
     }
   }
 
-  const observing = memory.at(-1)?.phase === 'observing';
-  if (resumes.length === 0 && !observing) return null;
+  const last = memory.at(-1);
+  const observing = last?.phase === 'observing';
+  const pending =
+    last?.phase === 'observing' || last?.phase === 'failed' ? last : undefined;
 
-  return {resumes, memoryAt, memoryNow, memoryFirst, saves, observing};
+  if (resumes.length === 0 && !pending) return null;
+
+  return {
+    resumes,
+    memoryAt,
+    memoryNow,
+    memoryFirst,
+    saves,
+    observing,
+    ...(pending && {pending}),
+  };
 }
 
 /**
@@ -237,15 +265,12 @@ function MemoryChip({
 }: {
   summary: NonNullable<ReturnType<typeof memorySummary>>;
 }) {
-  const {resumes, memoryAt, memoryNow, memoryFirst, saves, observing} = summary;
+  const {resumes, memoryAt, memoryNow, memoryFirst, saves, observing, pending} =
+    summary;
 
-  if (resumes.length === 0)
-    return (
-      <div className="flex items-center gap-1.5 py-1 type-caption text-muted-soft">
-        <BrainIcon size={12} className="shrink-0 opacity-70" />
-        <span className="animate-pulse">Saving memory…</span>
-      </div>
-    );
+  // A save under way or failed is shown on its own, so it's seen.
+  if (resumes.length === 0 || pending?.phase === 'failed')
+    return pending ? <MemoryDivider item={pending} /> : null;
 
   const allFull = resumes.every(r => r.limit);
 

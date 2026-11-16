@@ -129,6 +129,10 @@ export type Item =
       reflected?: boolean;
       tokensBefore?: number;
       tokensAfter?: number;
+      /** When `failed`, why. */
+      error?: string;
+      /** When `observing`, a turn too full to go on is waiting for it. */
+      forced?: boolean;
     }
   /** Marks the end of a turn; its items fold into a "Worked for…" block. */
   | {
@@ -368,17 +372,18 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         ...(e.reflected !== undefined && {reflected: e.reflected}),
         ...(e.tokensBefore !== undefined && {tokensBefore: e.tokensBefore}),
         ...(e.tokensAfter !== undefined && {tokensAfter: e.tokensAfter}),
+        ...(e.error && {error: e.error}),
+        ...(e.forced && {forced: true}),
       };
 
       const items = [...state.items];
-      // Writing finished (or failed): the "writing" divider becomes the result.
+      // Writing finished (or failed): the "writing" divider becomes the result, a failure included, so it shows.
       const writing = items.findLastIndex(
         i => i.kind === 'memory' && i.phase === 'observing',
       );
 
       if (e.phase !== 'observing' && e.phase !== 'resumed' && writing !== -1) {
-        if (e.phase === 'failed') items.splice(writing, 1);
-        else items[writing] = {...item, id: items[writing]!.id};
+        items[writing] = {...item, id: items[writing]!.id};
 
         return {...state, items};
       }

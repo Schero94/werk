@@ -47,6 +47,10 @@ export interface ObserveInput {
    * Only applies when the memory model's window is known and the messages don't fit one call.
    */
   maxBatches?: number;
+  /** Most tokens one Observer call is sent, when that's less than the memory model's window allows. */
+  batchTokens?: number;
+  /** Most time one Observer or Reflector call may take; `OBSERVER_CALL_TIMEOUT_MS` when absent. */
+  callTimeoutMs?: number;
   /** Long-term memory as rendered for the prompt, so the Observer doesn't suggest keeping what's already kept. */
   longTerm?: string;
   signal?: AbortSignal;
@@ -61,6 +65,9 @@ export interface ObserveResult extends Memory {
   durable: DurableCandidate[];
 }
 
+/** Most time one Observer or Reflector call may take before it's given up on. */
+const OBSERVER_CALL_TIMEOUT_MS = 90_000;
+
 /**
  * Runs the Observer on the new messages and appends what it observed to the log; then, if the log has grown too big,
  * the Reflector, which rewrites it shorter. Messages that don't fit the memory model's window in one call are observed
@@ -73,6 +80,12 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     ? Math.floor(input.memory.contextWindow * REQUEST_SHARE)
     : Number.POSITIVE_INFINITY;
 
+  // Only the Observer's batches are held to it; the Reflector still reads all it can.
+  const batchBudget = Math.min(
+    budget,
+    input.batchTokens ?? Number.POSITIVE_INFINITY,
+  );
+
   const usage: MemoryUsage = {
     inputTokens: 0,
     outputTokens: 0,
@@ -81,6 +94,7 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
   };
 
   const durable: DurableCandidate[] = [];
+  const callTimeout = input.callTimeoutMs ?? OBSERVER_CALL_TIMEOUT_MS;
 
   const ask = async (
     system: string,
@@ -93,7 +107,10 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
       // The transcript quotes tool output, which may hold a string cut mid-character; one would fail the request.
       messages: [{role: ROLE.user, content: wellFormed(prompt)}],
       temperature: 0.3,
-      abortSignal: input.signal,
+      // Each call has its own limit, so a stuck one fails fast instead of using up the whole observation's time.
+      abortSignal: input.signal
+        ? AbortSignal.any([input.signal, AbortSignal.timeout(callTimeout)])
+        : AbortSignal.timeout(callTimeout),
     });
 
     const {
@@ -154,12 +171,20 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     count < messages.length &&
     batches < (input.maxBatches ?? Number.POSITIVE_INFINITY)
   ) {
-    const room = budget - (memory?.tokens ?? 0);
+    const room = batchBudget - (memory?.tokens ?? 0);
     const end = batchEnd(messages, count, room);
-    const observed = await ask(
-      OBSERVER_SYSTEM,
-      observerPrompt(memory, messages.slice(count, end), input.longTerm),
-    );
+    let observed: Awaited<ReturnType<typeof ask>>;
+
+    try {
+      observed = await ask(
+        OBSERVER_SYSTEM,
+        observerPrompt(memory, messages.slice(count, end), input.longTerm),
+      );
+    } catch (err) {
+      // The batches before it are kept; the next observation picks up from there.
+      if (batches > 0) break;
+      throw err;
+    }
 
     durable.push(...observed.durable);
 

@@ -262,6 +262,16 @@ export const CoreEvent = z.discriminatedUnion('type', [
     tokensAfter: z.number().optional(),
     step: StepUsage.optional(),
     model: z.string().optional(),
+    /** When `failed`, why: kept with the thread, so a stuck save can be diagnosed later. */
+    error: z.string().optional(),
+    /** When `observed` or `failed`, how long the Observer and Reflector took. */
+    durationMs: z.number().optional(),
+    /** How many messages it was writing up (`observing`, `failed`) or wrote up (`observed`). */
+    messages: z.number().optional(),
+    /** When `observing`, that a turn too full to go on is waiting for it. */
+    forced: z.boolean().optional(),
+    /** When `failed`, failures in a row, this one included. */
+    failures: z.number().optional(),
   }),
   /**
    * Long-term memory entries were brought up for the agent because the turn's work touched them: on the user's

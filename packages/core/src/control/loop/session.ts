@@ -152,6 +152,7 @@ const MEMORY_DEFAULTS: MemoryPolicy = {
   reflectToShare: 0.09,
   workingSetShare: 0.01,
   cacheTtlMs: 5 * 60_000,
+  retryMs: 30_000,
 };
 
 type MemorySettings = MemoryPolicy & {model: MemoryModel};
@@ -300,6 +301,15 @@ export class Session {
   private lastCallAt: number | undefined;
   /** The observation being written, if any. */
   private observing: Promise<void> | undefined;
+  /**
+   * Observations that failed in a row. Past `MAX_FORCED_FAILURES`, a turn that's too full stops waiting on new ones and
+   * goes on without, so a broken memory model can't hold every step up for the Observer's whole timeout.
+   */
+  private observeFailures = 0;
+  /** Counts the times turns were taken back, so an observation written meanwhile knows its messages may be gone. */
+  private takenBack = 0;
+  /** The retry of a failed observation, scheduled; see `observe`. */
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly historyTool = historyTool(() => this.messages);
   /** Rokura's tool names by the names the model sees, for tools the model harness renamed. */
   private modelNames: Record<string, string> = {};
@@ -429,6 +439,8 @@ export class Session {
   dispose(): void {
     this.unwatch?.();
     this.unwatch = undefined;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
   }
 
   /** A child run on this session's engine, e.g. a subagent: same ports, no more permissive than this session. */
@@ -732,6 +744,7 @@ export class Session {
       // Messages the app wrote (e.g. continuing an interrupted turn) aren't the user's to edit, so those stay.
       if (abort.signal.aborted && !intent && this.seq === quietSeq) {
         this.messages.length = turnStart;
+        this.takenBack++;
         this.checkpointed = Math.min(this.checkpointed, turnStart);
         this.checkpoint();
 
@@ -1096,9 +1109,15 @@ export class Session {
    * After a turn on a long thread, has the Observer add what happened since the last observation to the log, and the
    * Reflector condense it if it grew too big. In the background; the next turn can start meanwhile.
    */
-  private observe(force = false, covers = this.messages.length): void {
+  private observe(
+    force = false,
+    covers = this.messages.length,
+    retry = false,
+  ): void {
     const memory = this.memory;
     if (!memory || this.observing) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
     // Observations are of use once a resume may start from them, so not before the thread is big enough for one; that
     // takes knowing the window.
     if (
@@ -1113,7 +1132,8 @@ export class Session {
     // smaller window: the Observer must be able to read it.
     const window = this.memoryWindow(memory);
 
-    if (!force && previous && window) {
+    // A retry catches up on what the failed one couldn't, whatever its size.
+    if (!force && !retry && previous && window) {
       const fresh = tokens(
         textLength(this.messages.slice(previous.covers, covers)),
       );
@@ -1121,28 +1141,70 @@ export class Session {
       if (fresh < window * memory.observeNewShare) return;
     }
 
-    this.emit({type: 'memory.updated', phase: 'observing'});
+    const startedAt = Date.now();
+    const pending = covers - (previous?.covers ?? 0);
+    this.emit({
+      type: 'memory.updated',
+      phase: 'observing',
+      messages: pending,
+      ...(force && {forced: true}),
+    });
+
+    const failed = (error: string, takenBack = false) => {
+      if (!takenBack) this.observeFailures++;
+      const durationMs = Date.now() - startedAt;
+      this.emit({
+        type: 'memory.updated',
+        phase: 'failed',
+        error,
+        durationMs,
+        messages: pending,
+        failures: this.observeFailures,
+      });
+
+      this.opts.onMemory?.({
+        type: MEMORY_EVENT.failed,
+        error,
+        durationMs,
+        messages: pending,
+        failures: this.observeFailures,
+      });
+
+      if (!takenBack) this.scheduleRetry();
+    };
+
     // After a turn, a backlog too big for a few Observer calls is caught up over the next turns; when the turn needs
-    // the room, all of it at once.
+    // the room, all of it at once. After a failure, one call at a time, so each try is short and its work kept.
     this.observing = this.writeObservation(
       memory,
       covers,
-      force ? undefined : MAX_OBSERVER_BATCHES,
+      this.observeFailures > 0 ? 1 : force ? undefined : MAX_OBSERVER_BATCHES,
+      startedAt,
     )
       .then(written => {
-        // The turn it would cover was taken back meanwhile.
-        if (!written) this.emit({type: 'memory.updated', phase: 'failed'});
+        if (written) this.observeFailures = 0;
+        else failed('The turn it covered was taken back meanwhile', true);
       })
-      .catch(err => {
-        this.emit({type: 'memory.updated', phase: 'failed'});
-        this.opts.onMemory?.({
-          type: MEMORY_EVENT.failed,
-          error: errorMessage(err),
-        });
-      })
+      .catch(err => failed(errorMessage(err)))
       .finally(() => {
         this.observing = undefined;
       });
+  }
+
+  /**
+   * Tries a failed observation again after a pause, between turns: the next turn's end would be too late when the
+   * backlog it leaves is what makes the turn slow. A running turn tries again itself, in `keepFitting` and at its end.
+   */
+  private scheduleRetry(): void {
+    const memory = this.memory;
+    if (!memory || this.observeFailures > MAX_OBSERVER_RETRIES) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      if (!this.running) this.observe(false, this.messages.length, true);
+    }, memory.retryMs);
+
+    this.retryTimer.unref?.();
   }
 
   /**
@@ -1161,6 +1223,9 @@ export class Session {
       await this.observing;
       await this.continueMidTurn(turnStart);
     }
+
+    // The Observer keeps failing: going on without it beats waiting out its timeout at every step.
+    if (this.observeFailures >= MAX_FORCED_FAILURES) return;
 
     if (tooFull()) {
       this.observe(true);
@@ -1242,8 +1307,10 @@ export class Session {
     memory: MemorySettings,
     upTo: number,
     maxBatches?: number,
+    startedAt = Date.now(),
   ): Promise<boolean> {
     if (!this.messages[upTo - 1]) return false;
+    const takenBack = this.takenBack;
     const before = this.messages.slice(0, upTo);
     // The turn's last call, which the cache's age counts from; the Observer's own calls don't refresh it.
     const lastCallAt = this.lastCallAt ?? Date.now();
@@ -1266,23 +1333,28 @@ export class Session {
         workingSetTokens: Math.floor(window * memory.workingSetShare),
       }),
       ...(maxBatches !== undefined && {maxBatches}),
+      // Batches the size of the smaller window, not the memory model's alone: one call over a huge backlog is slow and
+      // the first to time out.
+      ...(window && {batchTokens: Math.floor(window * OBSERVER_BATCH_SHARE)}),
       signal: AbortSignal.timeout(300_000),
     });
 
     const covers = start + result.count;
-    const last = before[covers - 1]!;
     const touched = touchedFiles(
       this.messages.slice(0, covers),
       name => this.toolByModelName(name)?.spec,
     );
 
     const files = await hashFiles(this.opts.sandbox, touched);
-    // The turn it covers was taken back meanwhile.
-    if (this.messages[covers - 1] !== last) return false;
+    // The turn it covers was taken back meanwhile. Compared by count, not identity: messages are replaced in place
+    // (thinking dropped, resume marks) without being taken back.
+    if (this.takenBack !== takenBack || this.messages.length < covers)
+      return false;
+    const current = this.messages[covers - 1]!;
     const {reflected, usage, durable, count: _, ...memoryState} = result;
     const model = memory.model.id;
     const cacheModel = this.opts.modelId;
-    this.messages[covers - 1] = withObservation(last, {
+    this.messages[covers - 1] = withObservation(current, {
       ...memoryState,
       covers,
       at: lastCallAt,
@@ -1304,10 +1376,13 @@ export class Session {
       tokensAfter: memoryState.tokens,
       step: usage,
       ...(model && {model}),
+      durationMs: Date.now() - startedAt,
+      messages: result.count,
     });
 
     this.opts.onMemory?.({
       type: MEMORY_EVENT.observed,
+      durationMs: Date.now() - startedAt,
       covers,
       tokens: memoryState.tokens,
       reflected,
@@ -1812,6 +1887,15 @@ export class Session {
 
 /** Most Observer calls for one observation after a turn; see `observe`. */
 const MAX_OBSERVER_BATCHES = 5;
+
+/** Failed observations in a row after which a too-full turn stops waiting for the Observer; see `keepFitting`. */
+const MAX_FORCED_FAILURES = 2;
+
+/** Most of the smaller window one Observer call reads; see `writeObservation`. */
+const OBSERVER_BATCH_SHARE = 0.5;
+
+/** Failures in a row after which a failed observation isn't tried again until a turn ends; see `scheduleRetry`. */
+const MAX_OBSERVER_RETRIES = 3;
 
 /** Tokens in this many characters, roughly; errs high, so the window isn't overrun. */
 function tokens(chars: number): number {
