@@ -30,7 +30,7 @@ import {AddCredentialDialog} from './add-credential-dialog';
 import type {Save} from './agent-tab';
 import {CredentialStatusDot} from './credential-status';
 import {ModelControls} from './model-controls';
-import {ProviderCard} from './provider-card';
+import {ProviderCard, quietOthers, RECOMMENDED_PROVIDER} from './provider-card';
 import {ProviderPage} from './provider-page';
 import {TaskModels} from './task-models';
 import {useProviders} from './use-settings';
@@ -239,6 +239,12 @@ export function ModelsTab({
                 providerId={p.id}
                 name={p.name}
                 detail={`${p.modelCount} ${p.modelCount === 1 ? 'model' : 'models'}`}
+                recommended={p.id === RECOMMENDED_PROVIDER}
+                // Only for someone who hasn't connected a provider yet; after that the list is just a list.
+                quiet={
+                  settings.credentials.length === 0 &&
+                  quietOthers(available, p.id)
+                }
                 action={
                   <Button
                     size="xs"

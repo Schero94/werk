@@ -19,7 +19,11 @@ import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {ProviderCard} from '@/features/settings/provider-card';
+import {
+  ProviderCard,
+  quietOthers,
+  RECOMMENDED_PROVIDER,
+} from '@/features/settings/provider-card';
 import {host, local} from '@/lib/host';
 import {type ColorMode, getColorMode, setThemePreference} from '@/lib/theme';
 import {cn} from '@/lib/utils';
@@ -540,6 +544,8 @@ export function Onboarding({
                         detail={p.detail}
                         selected={p.id === provider}
                         disabled={locked}
+                        recommended={p.id === RECOMMENDED_PROVIDER}
+                        quiet={quietOthers(allProviders, p.id, provider)}
                         onOpen={() => {
                           pickProvider(p.id);
                           setShowOthers(false);
@@ -570,6 +576,8 @@ export function Onboarding({
                         detail={p.detail}
                         selected={p.id === provider}
                         disabled={locked}
+                        recommended={p.id === RECOMMENDED_PROVIDER}
+                        quiet={quietOthers(shownCards, p.id, provider)}
                         onOpen={() => pickProvider(p.id)}
                       />
                     ))}
