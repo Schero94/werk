@@ -996,15 +996,18 @@ export function ProjectThreads({
           onClose={() => setNaming(null)}
           onCreate={async input => {
             // Errors stay in the dialog, so the user can fix the name or pick another branch.
+            // The dialog closes once the worktree exists; refreshing every place's git status can take a while
+            // longer (Cloud's especially), so it carries on behind, still holding the git actions that would race it.
             setBusy(true);
+
+            const refresh = () => void reload().finally(() => setBusy(false));
 
             try {
               setNotice({
                 result: await host.createWorktree(project.id, input),
               });
             } finally {
-              await reload();
-              setBusy(false);
+              refresh();
             }
           }}
         />
@@ -1139,16 +1142,26 @@ function worktreeMenu({
           )
         )
           return;
+        // Removing deletes the folder and its branch, which can take a while on a big checkout.
+        const progress = showNotice({
+          tone: 'busy',
+          title: 'Removing worktree',
+          lines: ['This might take a few seconds'],
+          sticky: true,
+        });
+
         void run(() =>
-          host.removeWorktree(project.id, worktree.id, {
-            threads: 'archive',
-            force,
-          }),
+          host
+            .removeWorktree(project.id, worktree.id, {
+              threads: 'archive',
+              force,
+            })
+            .finally(() => dismissNotice(progress)),
         );
       }}
     >
       <TrashIcon size={13} />
-      Remove worktree{merged ? ' (merged)' : ''}…
+      Remove worktree…
     </DropdownMenuItem>
   );
 
