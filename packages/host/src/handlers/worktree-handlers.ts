@@ -632,6 +632,7 @@ function worktreeKit(ctx: AppContext) {
                 c.path,
                 `n8n Loop: brought to ${where}`,
               );
+
               if (!sha) continue;
               if (await m.g.stashApply(dest.path, sha))
                 await m.g.stashDrop(c.path, sha);

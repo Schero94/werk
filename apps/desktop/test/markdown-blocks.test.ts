@@ -39,5 +39,6 @@ test('reference definitions keep the text whole', () => {
 test('joining the blocks gives back the text', () => {
   const text =
     '# H\n\npara\n\n```\ncode\n\n```\n\n> quote\n\n| a |\n|---|\n\nend\n';
+
   assert.equal(markdownBlocks(text).join('\n'), text);
 });
