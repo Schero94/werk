@@ -1,5 +1,6 @@
 import {existsSync, readFileSync} from 'node:fs';
 import {basename, join, relative} from 'node:path';
+import {setImmediate as nextTurn} from 'node:timers/promises';
 
 import {
   generateThreadTitle,
@@ -493,9 +494,15 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       const lazyOthers = () => (others ??= otherThreads(threadId));
 
       // Still a few at a time: a file other threads edited too runs git on its own to count its lines.
-      return mapLimit(paths, DIFF_CONCURRENCY, path =>
-        localDiff(threadId, path, folders, lazyOthers, head).catch(asError),
-      );
+      return mapLimit(paths, DIFF_CONCURRENCY, async path => {
+        // A turn of the event loop per file: git has answered already, so nothing else would let the host, which
+        // shares Electron's main process, answer anyone else during thousands of files.
+        await nextTurn();
+
+        return localDiff(threadId, path, folders, lazyOthers, head).catch(
+          asError,
+        );
+      });
     },
 
     attachmentPreview(threadId, id) {
@@ -883,37 +890,39 @@ interface AtHead {
   counts: Map<string, LineCounts>;
 }
 
-/** How many files one `git diff` names: few processes, and well under Windows' 32K-character command line. */
-const NUMSTAT_BATCH = 100;
+/** Up to this many files, `git diff` names them; past it, it takes the whole folder, keeping the command line short. */
+const NUMSTAT_NAMED = 100;
 
-/** The files' text at HEAD and their changed lines, with one git process per folder and one per 100 files. */
+/**
+ * The files' text at HEAD and their changed lines, with two git processes per folder: starting one blocks the host,
+ * which shares Electron's main process, for a few milliseconds.
+ */
 async function atHead(folders: Folder[], paths: string[]): Promise<AtHead> {
   const files = paths.flatMap(path => locateFile(folders, path) ?? []);
-  const batches: {root: string; rels: string[]}[] = [];
-
-  for (const root of new Set(files.map(f => f.root))) {
-    const rels = files
-      .filter(f => f.root === root)
-      .map(f => relative(root, f.absolute).split('\\').join('/'));
-
-    for (let i = 0; i < rels.length; i += NUMSTAT_BATCH)
-      batches.push({root, rels: rels.slice(i, i + NUMSTAT_BATCH)});
-  }
-
+  const roots = [...new Set(files.map(f => f.root))];
   const [texts, counts] = await Promise.all([
     headTexts(files),
-    mapLimit(batches, DIFF_CONCURRENCY, b => numstat(b.root, b.rels)),
+    Promise.all(
+      roots.map(root =>
+        numstat(
+          root,
+          files
+            .filter(f => f.root === root)
+            .map(f => relative(root, f.absolute).split('\\').join('/')),
+        ),
+      ),
+    ),
   ]);
 
   return {texts, counts: new Map(counts.flatMap(c => [...c]))};
 }
 
-/** Lines added and removed since HEAD in those of the named files that changed, by absolute path; none outside git. */
+/** Lines added and removed since HEAD in those of the files that changed, by absolute path; none outside git. */
 async function numstat(
   root: string,
   rels: string[],
 ): Promise<Map<string, LineCounts>> {
-  // Named, not the whole folder: a reload of two files stays quick in a folder with thousands of other changes.
+  // Named when few: a reload of two files stays quick in a folder with thousands of other changes.
   const out = await git(root, [
     'diff',
     '--numstat',
@@ -922,7 +931,7 @@ async function numstat(
     '-z',
     'HEAD',
     '--',
-    ...rels,
+    ...(rels.length <= NUMSTAT_NAMED ? rels : ['.']),
   ]).catch(() => '');
 
   const counts = new Map<string, LineCounts>();

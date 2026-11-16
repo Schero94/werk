@@ -23,7 +23,7 @@ test("diffs count each file's changed lines, for a project folder inside a repos
   writeFileSync(join(app, 'mod.txt'), 'a\nb\nc\n');
   writeFileSync(join(app, 'gone.txt'), 'x\ny\n');
   writeFileSync(join(app, 'same.txt'), 'same\n');
-  // More files than one git call names, so the counts come from several.
+  // More files than git is given by name, so their counts come from the whole folder's.
   const many = Array.from({length: 150}, (_, i) => `many/f${i}.txt`);
   mkdirSync(join(app, 'many'));
   for (const rel of many) writeFileSync(join(app, rel), 'old\n');

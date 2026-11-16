@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, relative} from 'node:path';
+import {setImmediate as nextTurn} from 'node:timers/promises';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
 import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
@@ -285,11 +286,15 @@ export async function othersOnly(
   });
 
   const heads = await headTexts(files);
-  const candidates = files.filter(f => {
-    const head = heads.get(f.absolute);
+  const candidates: typeof files = [];
 
-    return head !== undefined && ownVersion(head, f.edits) === head;
-  });
+  for (const f of files) {
+    // A turn of the event loop per file, so thousands of replays don't hold up the host in Electron's main process.
+    await nextTurn();
+    const head = heads.get(f.absolute);
+    if (head !== undefined && ownVersion(head, f.edits) === head)
+      candidates.push(f);
+  }
 
   if (candidates.length === 0) return new Set();
   const touched = new Set(
