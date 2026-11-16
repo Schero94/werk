@@ -148,7 +148,7 @@ function rowsOf(q: Question, d: Draft, query: string): Row[] {
   return rows;
 }
 
-/** What a row says at its end: the description where the cursor is, else a quiet tag. */
+/** The description below the current row's label, else a quiet tag at its end. */
 function rowMeta(row: Row, current: boolean): string {
   if (current && row.description) return row.description;
   if (row.recommended) return 'Recommended';
@@ -446,7 +446,7 @@ function QuestionInput({
   );
 }
 
-/** One tight row: its mark, the answer, and at the end its description where the cursor is. */
+/** One tight row, with the current option's full description wrapped below its label. */
 function MenuRow({
   row,
   round,
@@ -470,21 +470,32 @@ function MenuRow({
       onMouseMove={onHover}
       onClick={onPick}
       className={cn(
-        'flex min-h-8 min-w-0 shrink-0 items-center gap-2.5 rounded-(--radius-control) px-2.5 py-1.5 text-left type-small outline-none',
+        'flex min-h-8 min-w-0 shrink-0 items-start gap-2.5 rounded-(--radius-control) px-2.5 py-1.5 text-left type-small outline-none',
         current && CURSOR,
       )}
     >
-      <Mark selected={row.selected} round={round} dashed={own} />
-      <span
-        className={cn(
-          'min-w-0 shrink-0 truncate',
-          own ? 'text-muted-ink' : 'text-ink',
-        )}
-      >
-        {row.label}
+      <span className="flex h-lh shrink-0 items-center">
+        <Mark selected={row.selected} round={round} dashed={own} />
       </span>
-      <span className="ml-auto min-w-0 truncate text-muted-soft">
-        {rowMeta(row, current)}
+      <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5">
+        <span
+          className={cn(
+            'min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere',
+            own ? 'text-muted-ink' : 'text-ink',
+          )}
+        >
+          {row.label}
+        </span>
+        <span
+          className={cn(
+            'text-muted-soft',
+            current && row.description
+              ? 'mt-0.5 w-full whitespace-pre-wrap wrap-anywhere'
+              : 'ml-auto shrink-0',
+          )}
+        >
+          {rowMeta(row, current)}
+        </span>
       </span>
     </button>
   );
