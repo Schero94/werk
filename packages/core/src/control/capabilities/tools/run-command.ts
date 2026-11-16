@@ -15,6 +15,23 @@ import {defineTool} from './define-tool.ts';
 const MAX_KEPT_CHARS = 16 * 1024 * 1024;
 /** How long a foreground command runs when the call gives no limit; the sandbox's own default. */
 const DEFAULT_TIMEOUT_MS = 120_000;
+/** How long a stopped command gets to finish closing before the turn stops waiting on it. */
+const STOP_GRACE_MS = 3_000;
+
+/**
+ * Waits for a stopped job to finish closing, at most `STOP_GRACE_MS`. `done` waits for the output pipes to close, which
+ * a daemon the command left behind can hold open forever, so a stop gives up waiting after a moment rather than hang.
+ */
+export async function settleStopped(job: Job): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    job.done,
+    new Promise<void>(r => (timer = setTimeout(r, STOP_GRACE_MS))),
+  ]);
+
+  clearTimeout(timer);
+}
+
 /** How long a background start waits before returning, to report a command that fails right away. */
 const START_GRACE_MS = 1500;
 
@@ -133,7 +150,14 @@ export const runCommand = defineTool({
       if (ended === 'aborted') {
         // Stopping the turn stops a command the turn is waiting on; one already in the background keeps running.
         job.stop();
-        await job.done;
+        await settleStopped(job);
+
+        if (job.running || !job.result)
+          return {
+            ok: false,
+            output: `${job.read() || '(no output)'}\n\n[stopped]`,
+            summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → stopped`,
+          };
       }
 
       if (job.running) {

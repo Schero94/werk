@@ -444,7 +444,8 @@ export function clock(ms: number): string {
 /** How a job ended, in a few words, e.g. "exited 1 after 3:25". */
 export function jobEnding(job: Job): string {
   const after = `after ${clock((job.endedAt ?? Date.now()) - job.startedAt)}`;
-  if (job.state === 'stopped')
+  // A stopped job whose pipes a leftover daemon holds open is still `running`, but it was stopped all the same.
+  if (job.state === 'stopped' || job.stoppedBy)
     return job.stoppedBy === 'user'
       ? `was stopped by the user ${after}`
       : `was stopped ${after}`;

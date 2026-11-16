@@ -47,9 +47,15 @@ export function decideWrite(policy: ApprovalPolicy): Decision {
 
 /**
  * Reaching a folder outside the workspace is asked about under every policy but "yolo"; "read-only" asks too, since
- * reading there is fine and writes are still refused by the write check that follows.
+ * reading there is fine and writes are still refused by the write check that follows. A read-only subagent asks only
+ * when its parent would, so it never asks under a "yolo" parent.
  */
-export function decideExternal(policy: ApprovalPolicy): Decision {
+export function decideExternal(
+  policy: ApprovalPolicy,
+  parent?: ApprovalPolicy,
+): Decision {
+  if (policy === 'read-only' && parent) return decideExternal(parent);
+
   return policy === 'yolo' ? 'allow' : 'ask';
 }
 
@@ -66,10 +72,20 @@ export function decideOutsideSandbox(policy: ApprovalPolicy): Decision {
 /**
  * MCP tools can't be inspected, so only the server's own read-only hint lets them skip a question. That hint is the
  * server's claim, not something Rokura checked, so under the "read-only" policy it isn't enough on its own: those calls
- * are asked about, and the rest refused.
+ * are asked about, and the rest refused. A read-only subagent asks only when its parent would, which for read-only
+ * tools is only under a read-only parent.
  */
-export function decideMcp(policy: ApprovalPolicy, readOnly: boolean): Decision {
-  if (policy === 'read-only') return readOnly ? 'ask' : 'deny';
+export function decideMcp(
+  policy: ApprovalPolicy,
+  readOnly: boolean,
+  parent?: ApprovalPolicy,
+): Decision {
+  if (policy === 'read-only') {
+    if (!readOnly) return 'deny';
+
+    return parent ? decideMcp(parent, readOnly) : 'ask';
+  }
+
   if (readOnly) return 'allow';
 
   return policy === 'auto' || policy === 'yolo' ? 'allow' : 'ask';

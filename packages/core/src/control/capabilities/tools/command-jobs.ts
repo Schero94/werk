@@ -11,6 +11,7 @@ import {
 } from '../../../execution/jobs.ts';
 import {spillLargeOutput} from '../../../execution/tool-output.ts';
 import {defineTool, type RunContext} from './define-tool.ts';
+import {settleStopped} from './run-command.ts';
 
 /** Longest a single `command_output` call waits; it waits this long unless told otherwise. */
 const MAX_WAIT_MS = 600_000;
@@ -152,7 +153,7 @@ export const commandStop = defineTool({
 
     if (job.running) {
       job.stop('agent');
-      await job.done;
+      await settleStopped(job);
     }
 
     job.reported = true;

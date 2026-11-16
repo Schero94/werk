@@ -57,9 +57,9 @@ function browserTool<S extends z.ZodType>(
   return toolFromDef({
     description: def.description,
     schema: def.schema,
-    async approval(input, {policy}) {
+    async approval(input, {policy, parentPolicy}) {
       return {
-        decision: decideMcp(policy, readOnly),
+        decision: decideMcp(policy, readOnly, parentPolicy),
         action: {kind: 'mcp', server: SERVER, tool: name, input},
       };
     },

@@ -18,6 +18,11 @@ import type {Decision} from '../../policy/approval-policy.ts';
  */
 export interface PolicyContext {
   policy: ApprovalPolicy;
+  /**
+   * For a subagent, the policy of the thread that started it. A read-only subagent's reads are asked about only when
+   * the parent would ask about them.
+   */
+  parentPolicy?: ApprovalPolicy;
   workspace: WorkspaceView;
   signal: AbortSignal;
 }

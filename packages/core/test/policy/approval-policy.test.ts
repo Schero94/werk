@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import {decideExternal} from '../../src/control/policy/approval-policy.ts';
 import {decideExec, decideMcp} from '../../src/index.ts';
 
 test('read-only allows chains of safe commands', () => {
@@ -33,4 +34,13 @@ test("an MCP server's read-only hint isn't trusted alone under the read-only pol
   assert.equal(decideMcp('read-only', false), 'deny');
   assert.equal(decideMcp('ask', true), 'allow');
   assert.equal(decideMcp('ask', false), 'ask');
+});
+
+test('a read-only subagent asks about reads only when its parent would', () => {
+  assert.equal(decideMcp('read-only', true, 'ask'), 'allow');
+  assert.equal(decideMcp('read-only', true, 'read-only'), 'ask');
+  assert.equal(decideMcp('read-only', false, 'yolo'), 'deny');
+  assert.equal(decideExternal('read-only', 'yolo'), 'allow');
+  assert.equal(decideExternal('read-only', 'auto'), 'ask');
+  assert.equal(decideExternal('read-only'), 'ask');
 });

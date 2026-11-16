@@ -233,7 +233,22 @@ export interface SessionOptions {
    * saves it before returning loses at most the step in progress if the app dies.
    */
   onCheckpoint?: (checkpoint: Checkpoint) => void;
+  /**
+   * Asks about gated calls on this session's behalf instead of emitting its own approval events. A subagent's events
+   * don't reach the client, so its questions go to the parent, whose card the user can see and answer.
+   */
+  /** For a subagent, the policy of the thread that started it; see PolicyContext.parentPolicy. */
+  parentPolicy?: ApprovalPolicy;
+  askApproval?: (
+    gate: Gate,
+    callId: string,
+    signal?: AbortSignal,
+  ) => Promise<ApprovalOutcome>;
 }
+
+type ApprovalOutcome =
+  | {approved: false; note?: string}
+  | {approved: true; action: PendingAction};
 
 /** How far each policy lets the agent go, so a child run never gets more than its parent. */
 const POLICY_RANK: Record<ApprovalPolicy, number> = {
@@ -472,6 +487,10 @@ export class Session {
       firstSeq: opts.firstSeq,
       onEvent: opts.onEvent,
       onCheckpoint: opts.onCheckpoint,
+      // The top thread's policy, so nested subagents ask exactly when the thread the user sees would.
+      parentPolicy: this.opts.parentPolicy ?? this.opts.policy,
+      askApproval: (gate, callId, signal) =>
+        this.requestApproval(gate, callId, signal),
     });
   }
 
@@ -1621,7 +1640,10 @@ export class Session {
           reason: "The user's saved permission rules don't allow this action.",
         };
 
-      if ((ruled ?? decideExternal(this.opts.policy)) === 'ask') {
+      if (
+        (ruled ?? decideExternal(this.opts.policy, this.opts.parentPolicy)) ===
+        'ask'
+      ) {
         const decision = await this.requestApproval(
           {decision: 'ask', action},
           callId,
@@ -1698,6 +1720,7 @@ export class Session {
     // sees the policy.
     const policyCtx: PolicyContext = {
       policy: this.opts.policy,
+      ...(this.opts.parentPolicy && {parentPolicy: this.opts.parentPolicy}),
       workspace: this.opts.sandbox,
       signal,
     };
@@ -1830,16 +1853,30 @@ export class Session {
   private requestApproval(
     gate: Gate,
     callId: string,
-  ): Promise<
-    {approved: false; note?: string} | {approved: true; action: PendingAction}
-  > {
+    signal: AbortSignal | undefined = this.abort?.signal,
+  ): Promise<ApprovalOutcome> {
+    if (this.opts.askApproval)
+      return this.opts.askApproval(gate, callId, signal);
+    if (signal?.aborted)
+      return Promise.resolve({approved: false, note: 'Cancelled'});
     const requestId = randomUUID();
     const suggest = this.opts.permissions?.remember
       ? suggestRules(gate.action)
       : [];
 
     return new Promise(resolve => {
+      // A stopped turn or subagent mustn't stay waiting on a card nobody answers.
+      const onAbort = () => {
+        if (!this.approvals.delete(requestId)) return;
+        this.emit({type: 'approval.resolved', requestId, approved: false});
+        resolve({approved: false, note: 'Cancelled'});
+      };
+
+      signal?.addEventListener('abort', onAbort, {once: true});
+
       this.approvals.set(requestId, ({approved, note, revised, remember}) => {
+        signal?.removeEventListener('abort', onAbort);
+
         if (!approved) {
           this.emit({type: 'approval.resolved', requestId, approved});
 
