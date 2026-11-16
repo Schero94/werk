@@ -1286,8 +1286,9 @@ function PendingRow({
           >
             {shortDay(proposal.createdAt)}
           </span>
-          {/* Quiet until the row is hovered or focused, over the date, like the memory lists. */}
-          <div className="-mt-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">
+          {/* Quiet until the row is hovered or focused, over the date, like the memory lists. `relative` keeps it above
+              the faded date: at opacity 0 the date paints in the positioned layer and would otherwise take the clicks. */}
+          <div className="relative -mt-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">
             {change.kind !== 'remove' && !unworded && (
               <Button
                 size="icon-sm"
