@@ -2066,6 +2066,7 @@ export function App() {
                               })
                             }
                             keyFix={keyFix}
+                            onEditWorkingWords={() => openSettings('editor')}
                             onAnswer={answer}
                             header={
                               session.threadId && thread?.automationId ? (

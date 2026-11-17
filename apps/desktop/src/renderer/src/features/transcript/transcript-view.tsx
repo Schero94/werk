@@ -37,6 +37,11 @@ import {totalCost} from '@/lib/cost';
 import {host, local} from '@/lib/host';
 import {parseReviewMessage} from '@/lib/review-message';
 import {cn} from '@/lib/utils';
+import {
+  markWorkingWordsHintSeen,
+  useWorkingWords,
+  useWorkingWordsHintSeen,
+} from '@/lib/working-words';
 
 import {ActivityGroup} from './activity-group';
 import {AgentsCard} from './agent-row';
@@ -97,13 +102,18 @@ const WORKING_LINES = [
 
 const WORKING_INTERVAL_MS = 4000;
 
-/** A working line that starts at random and moves to another every few seconds. */
+/**
+ * A working line: "Thinking…" in plain mode, otherwise an n8n pun that starts at random and moves to another every
+ * few seconds.
+ */
 function WorkingLabel() {
+  const words = useWorkingWords();
   const [index, setIndex] = useState(() =>
     Math.floor(Math.random() * WORKING_LINES.length),
   );
 
   useEffect(() => {
+    if (words === 'plain') return;
     const id = setInterval(() => {
       setIndex(
         i =>
@@ -113,9 +123,45 @@ function WorkingLabel() {
     }, WORKING_INTERVAL_MS);
 
     return () => clearInterval(id);
-  }, []);
+  }, [words]);
 
-  return <span className="animate-thinking">{WORKING_LINES[index]}</span>;
+  return (
+    <span className="animate-thinking">
+      {words === 'plain' ? 'Thinking…' : WORKING_LINES[index]}
+    </span>
+  );
+}
+
+/** Once ever, next to the n8n puns: a way to switch them off in settings, or to keep them and never see this again. */
+function WorkingWordsHint({onEdit}: {onEdit: () => void}) {
+  const seen = useWorkingWordsHintSeen();
+  const words = useWorkingWords();
+
+  if (seen || words !== 'playful') return null;
+
+  return (
+    <span className="inline-flex items-center gap-0.5">
+      <Button
+        variant="ghost"
+        size="xs"
+        className="font-normal text-muted-soft"
+        onClick={() => {
+          markWorkingWordsHintSeen();
+          onEdit();
+        }}
+      >
+        Edit
+      </Button>
+      <Button
+        variant="ghost"
+        size="xs"
+        className="font-normal text-muted-soft"
+        onClick={markWorkingWordsHintSeen}
+      >
+        Dismiss
+      </Button>
+    </span>
+  );
 }
 
 /** "12.3K" for a token count. */
@@ -417,6 +463,7 @@ export function TranscriptView({
   keyFix,
   onAnswer,
   header,
+  onEditWorkingWords,
 }: {
   /** The thread shown. Its artifacts' cards come from the ArtifactsContext around it. */
   threadId?: string | null;
@@ -441,6 +488,8 @@ export function TranscriptView({
   onAnswer: Answer;
   /** Shown above the first turn, e.g. where an imported thread came from; hidden while earlier turns aren't loaded. */
   header?: ReactNode;
+  /** Opens the setting for what the working row says; absent hides its one-time hint. */
+  onEditWorkingWords?: () => void;
 }) {
   const end = useRef<HTMLDivElement>(null);
   // Stable callbacks, so memoized rows don't re-render when the parent passes new closures.
@@ -604,6 +653,11 @@ export function TranscriptView({
                                 <>
                                   <Mascot size={24} expression="thinking" />
                                   <WorkingLabel />
+                                  {onEditWorkingWords && (
+                                    <WorkingWordsHint
+                                      onEdit={onEditWorkingWords}
+                                    />
+                                  )}
                                 </>
                               )}
                             </div>

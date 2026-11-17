@@ -7,7 +7,7 @@ export const SETTINGS_TABS = [
     id: 'editor',
     label: 'Editor',
     icon: MonitorIcon,
-    blurb: 'Set the appearance of your editor on this device.',
+    blurb: 'Set how n8n Loop looks and reads on this device.',
   },
   {
     id: 'models',

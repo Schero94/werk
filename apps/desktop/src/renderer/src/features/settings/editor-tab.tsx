@@ -1,4 +1,10 @@
-import {MonitorIcon, MoonIcon, SunIcon} from 'lucide-react';
+import {
+  MonitorIcon,
+  MoonIcon,
+  PartyPopperIcon,
+  SunIcon,
+  TypeIcon,
+} from 'lucide-react';
 import {useSyncExternalStore} from 'react';
 
 import {
@@ -13,6 +19,11 @@ import {
   setThemePreference,
   subscribeTheme,
 } from '@/lib/theme';
+import {
+  isWorkingWords,
+  setWorkingWords,
+  useWorkingWords,
+} from '@/lib/working-words';
 
 const options = [
   {value: 'system', label: 'System', icon: <MonitorIcon size={12} />},
@@ -20,8 +31,26 @@ const options = [
   {value: 'dark', label: 'Dark', icon: <MoonIcon size={12} />},
 ];
 
+const wordOptions = [
+  {
+    value: 'plain',
+    label: 'Plain',
+    description: 'Shows “Thinking…” while the agent works.',
+    icon: <TypeIcon size={12} />,
+  },
+  {
+    value: 'playful',
+    label: 'n8n flavoured',
+    description:
+      'Rotates n8n puns like “Bribing the IF…” and “Code node cooking…”.',
+    icon: <PartyPopperIcon size={12} />,
+  },
+];
+
 export function EditorTab({blurb}: {blurb: string}) {
   const theme = useSyncExternalStore(subscribeTheme, getThemePreference);
+  const words = useWorkingWords();
+  const chosenWords = wordOptions.find(option => option.value === words);
 
   return (
     <>
@@ -38,6 +67,23 @@ export function EditorTab({blurb}: {blurb: string}) {
             options={options}
             onValueChange={value => {
               if (isThemePreference(value)) setThemePreference(value);
+            }}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title="Working status"
+          description={
+            chosenWords?.description ??
+            'What the transcript says while the agent works.'
+          }
+        >
+          <SettingsSelect
+            aria-label="Working status"
+            label={chosenWords?.label}
+            value={words}
+            options={wordOptions}
+            onValueChange={value => {
+              if (isWorkingWords(value)) setWorkingWords(value);
             }}
           />
         </SettingsRow>
