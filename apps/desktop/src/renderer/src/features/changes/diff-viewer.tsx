@@ -52,6 +52,9 @@ interface Props {
   notes?: DiffNote[];
 }
 
+/** The most a diff shows of its file while the unchanged lines aren't folded away yet. */
+const UNFOLDED_HEIGHT = 400;
+
 const NO_COMMENTS: ReviewComment[] = [];
 const NO_NOTES: DiffNote[] = [];
 
@@ -150,6 +153,9 @@ export function DiffViewer(props: Props) {
     const commentSide = whole === 'deleted' ? 'old' : 'new';
     let diff: monaco.editor.IStandaloneDiffEditor | null = null;
     let side: monaco.editor.ICodeEditor;
+    // Until the diff is worked out the editor holds the whole file, with nothing folded away yet. Growing to fit
+    // that made Monaco draw every line of a long file, only to fold nearly all of them a moment later.
+    let folded = true;
     const options: monaco.editor.IEditorOptions = {
       ...EDITOR_OPTIONS,
       ...codeEditorOptions(),
@@ -213,7 +219,14 @@ export function DiffViewer(props: Props) {
 
       diff.setModel({original: originalModel, modified: modifiedModel});
       const changed = diff;
-      changed.onDidUpdateDiff(() => setLineChanges(changed.getLineChanges()));
+      folded = false;
+      changed.onDidUpdateDiff(() => {
+        setLineChanges(changed.getLineChanges());
+        if (folded) return;
+        folded = true;
+        fit();
+      });
+
       // In the unified view the modified editor shows everything, so it sets the height and takes comments.
       side = diff.getModifiedEditor();
 
@@ -251,8 +264,9 @@ export function DiffViewer(props: Props) {
     }
 
     const fit = () => {
-      if (host.current)
-        host.current.style.height = `${Math.max(side.getContentHeight(), 20)}px`;
+      if (!host.current) return;
+      const height = Math.max(side.getContentHeight(), 20);
+      host.current.style.height = `${folded ? height : Math.min(height, UNFOLDED_HEIGHT)}px`;
     };
 
     side.onDidContentSizeChange(fit);
