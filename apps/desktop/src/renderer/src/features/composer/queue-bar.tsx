@@ -24,11 +24,14 @@ export type QueueAction = 'send' | 'steer' | 'unsteer' | 'remove';
 export function QueueBar({
   queued,
   running,
+  held = false,
   onAction,
 }: {
   queued: QueuedMessage[];
   /** The agent is working, so a message can steer it. */
   running: boolean;
+  /** A git change waits to run in the thread's place: messages go out after it, and can't be sent ahead of it. */
+  held?: boolean;
   onAction: (id: string, action: QueueAction) => void;
 }) {
   if (queued.length === 0) return null;
@@ -53,6 +56,12 @@ export function QueueBar({
           )}
           <span className="min-w-0 flex-1 truncate py-1" title={m.text}>
             {m.text || <span className="text-muted-ink">Attachments only</span>}
+            {held && !m.steering && !m.interrupting && (
+              <span className="text-muted-ink">
+                {' '}
+                · sends after the git change
+              </span>
+            )}
           </span>
           {m.attachments.length > 0 && (
             <span
@@ -79,17 +88,19 @@ export function QueueBar({
                 </TabIconAction>
               )}
               {/* The main action: the same shape as the others, picked out by its brighter icon. */}
-              <TabIconAction
-                label={
-                  running
-                    ? 'Send now: stop the agent and send this instead'
-                    : 'Send now'
-                }
-                className="text-ink"
-                onClick={() => onAction(m.id, 'send')}
-              >
-                <ArrowUpIcon size={13} />
-              </TabIconAction>
+              {!held && (
+                <TabIconAction
+                  label={
+                    running
+                      ? 'Send now: stop the agent and send this instead'
+                      : 'Send now'
+                  }
+                  className="text-ink"
+                  onClick={() => onAction(m.id, 'send')}
+                >
+                  <ArrowUpIcon size={13} />
+                </TabIconAction>
+              )}
               <TabIconAction
                 label={
                   m.steering

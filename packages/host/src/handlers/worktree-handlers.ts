@@ -6,6 +6,7 @@ import type {WorktreeHost} from '@n8n-loop/core';
 import type {
   BranchChoice,
   BranchStatus,
+  GitJob,
   Placement,
   WorktreeRepo,
   WorktreeResult,
@@ -18,6 +19,7 @@ import * as conflicts from '../conflicts';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {type Git, localRepos, splitRemoteRef} from '../git';
+import type {GitPlace} from '../git-queue';
 import {mapLimit} from '../map-limit';
 import {sandboxMounts, type StoredWorktree} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
@@ -37,6 +39,7 @@ type WorktreeHandlers = Pick<
   | 'syncWorktree'
   | 'syncCurrent'
   | 'pullCurrent'
+  | 'gitJob'
   | 'mergeWorktree'
   | 'mergeCurrent'
   | 'removeWorktree'
@@ -165,6 +168,42 @@ function worktreeKit(ctx: AppContext) {
           `"${running.title}" is still working. Wait for it to finish or stop it first.`,
         );
     }
+  }
+
+  /**
+   * Runs a git change now when its place is quiet, or else puts it in the git queue to run once every thread there has
+   * finished its turn: the result then says it's queued, and the real one arrives as `gitJobFinished`.
+   */
+  async function nowOrQueued(
+    place: GitPlace,
+    job: {
+      kind: GitJob['kind'];
+      /** What it does; worked out only when it queues, as it may take git to name. */
+      label: () => Promise<string>;
+      place: string;
+    },
+    run: () => Promise<WorktreeResult>,
+  ): Promise<WorktreeResult> {
+    const busyNow = () =>
+      threadsIn(place.projectId, place.worktreeId, place.placement).filter(
+        t => ctx.threads.status(t.id) !== 'idle',
+      ).length;
+
+    if (busyNow() === 0 && !ctx.gitQueue.pending(place)) return run();
+    const label = await job.label().catch(() => 'Update');
+    // Naming it took a moment, in which the place may have gone quiet.
+    const busy = busyNow();
+    if (busy === 0 && !ctx.gitQueue.pending(place)) return run();
+    const queued = ctx.gitQueue.add({...place, ...job, label}, run);
+
+    return result(
+      busy === 1
+        ? `${label} queued. It runs in ${job.place} once its working thread finishes.`
+        : busy > 1
+          ? `${label} queued. It runs in ${job.place} once its ${busy} working threads finish.`
+          : `${label} queued. It runs in ${job.place} after the git changes before it.`,
+      {queued: {jobId: queued.id, busy}},
+    );
   }
 
   /** One git change at a time per machine of a project: Local's and Cloud's run independently. */
@@ -1005,114 +1044,152 @@ function worktreeKit(ctx: AppContext) {
     syncWorktree(projectId, worktreeId, input) {
       const w = worktree(project(projectId), worktreeId);
       const placement = placementOf(w);
+      const base = w.repos.find(r => r.baseBranch)?.baseBranch;
+      const job = {
+        kind: 'update' as const,
+        label: async () =>
+          base ? `Update from ${base}` : 'Update from the base branch',
+        place: nameOf(w),
+      };
 
-      return exclusive(projectId, placement, async () => {
-        const m = machineFor(projectId, placement);
-        assertIdle(projectId, [worktreeId]);
-        const report = await wt.syncWorktrees(
-          w.repos,
-          input.strategy,
-          {commit: input.commit},
-          m.g,
-        );
+      return nowOrQueued({projectId, worktreeId, placement}, job, () =>
+        exclusive(projectId, placement, async () => {
+          const m = machineFor(projectId, placement);
+          assertIdle(projectId, [worktreeId]);
+          const report = await wt.syncWorktrees(
+            w.repos,
+            input.strategy,
+            {commit: input.commit},
+            m.g,
+          );
 
-        return synced(report, nameOf(w), 'Brought the base branch in.');
-      });
+          return synced(report, nameOf(w), 'Brought the base branch in.');
+        }),
+      );
     },
 
     syncCurrent(projectId, input, placement = 'local') {
-      return exclusive(projectId, placement, async () => {
-        const m = machineFor(projectId, placement);
-        const repos = await currentRepos(await requireRoots(m), m.g);
-        assertIdle(projectId, [null], placement);
-        const report = await wt.syncWorktrees(
-          repos,
-          input.strategy,
-          {commit: input.commit},
-          m.g,
-        );
+      const job = {
+        kind: 'update' as const,
+        label: async () => {
+          const m = machineFor(projectId, placement);
+          const [root] = await requireRoots(m);
+          const base = root && (await m.g.defaultBranch(root));
 
-        return synced(report, m.label, 'Brought the default branch in.');
-      });
+          return base
+            ? `Update from ${base}`
+            : 'Update from the default branch';
+        },
+        place: placement === 'local' ? 'Local' : 'Cloud',
+      };
+
+      return nowOrQueued({projectId, worktreeId: null, placement}, job, () =>
+        exclusive(projectId, placement, async () => {
+          const m = machineFor(projectId, placement);
+          const repos = await currentRepos(await requireRoots(m), m.g);
+          assertIdle(projectId, [null], placement);
+          const report = await wt.syncWorktrees(
+            repos,
+            input.strategy,
+            {commit: input.commit},
+            m.g,
+          );
+
+          return synced(report, m.label, 'Brought the default branch in.');
+        }),
+      );
     },
 
     pullCurrent(projectId, placement = 'local') {
-      return exclusive(projectId, placement, async () => {
-        const m = machineFor(projectId, placement);
-        const roots = await requireRoots(m);
-        assertIdle(projectId, [null], placement);
-        const warnings: string[] = [];
-        const conflicts: string[] = [];
-        let pulled = 0;
-        let tried = 0;
+      const job = {
+        kind: 'pull' as const,
+        label: async () => 'Pull',
+        place: placement === 'local' ? 'Local' : 'Cloud',
+      };
 
-        try {
-          for (const root of roots) {
-            const name = basename(root);
+      return nowOrQueued({projectId, worktreeId: null, placement}, job, () =>
+        exclusive(projectId, placement, async () => {
+          const m = machineFor(projectId, placement);
+          const roots = await requireRoots(m);
+          assertIdle(projectId, [null], placement);
+          const warnings: string[] = [];
+          const conflicts: string[] = [];
+          let pulled = 0;
+          let tried = 0;
 
-            if (!(await m.g.currentBranch(root))) {
-              if (roots.length > 1)
-                warnings.push(
-                  `${name} isn't on a branch, so it wasn't pulled.`,
-                );
-              continue;
-            }
+          try {
+            for (const root of roots) {
+              const name = basename(root);
 
-            if (!(await m.g.hasUpstream(root))) {
-              warnings.push(
-                `${name}'s branch doesn't track a remote branch, so there's nothing to pull.`,
-              );
-
-              continue;
-            }
-
-            tried++;
-            const before = await m.g.headCommit(root);
-
-            try {
-              // Unpushed local commits are replayed on top of the remote's, so a diverged branch never needs a merge
-              // commit; uncommitted changes are stashed for the pull and put back after.
-              await m.g.git(root, ['pull', '--rebase', '--autostash']);
-            } catch (err) {
-              // A rebase that stopped on conflicts is left in progress, for them to be resolved like a sync's.
-              const files = await m.g.unmergedFiles(root);
-
-              if (files.length) {
-                conflicts.push(...files.map(f => `${name}/${f}`));
-                pulled++;
+              if (!(await m.g.currentBranch(root))) {
+                if (roots.length > 1)
+                  warnings.push(
+                    `${name} isn't on a branch, so it wasn't pulled.`,
+                  );
                 continue;
               }
 
-              warnings.push(
-                `${name}: ${err instanceof Error ? err.message : String(err)}`,
-              );
+              if (!(await m.g.hasUpstream(root))) {
+                warnings.push(
+                  `${name}'s branch doesn't track a remote branch, so there's nothing to pull.`,
+                );
 
-              continue;
+                continue;
+              }
+
+              tried++;
+              const before = await m.g.headCommit(root);
+
+              try {
+                // Unpushed local commits are replayed on top of the remote's, so a diverged branch never needs a merge
+                // commit; uncommitted changes are stashed for the pull and put back after.
+                await m.g.git(root, ['pull', '--rebase', '--autostash']);
+              } catch (err) {
+                // A rebase that stopped on conflicts is left in progress, for them to be resolved like a sync's.
+                const files = await m.g.unmergedFiles(root);
+
+                if (files.length) {
+                  conflicts.push(...files.map(f => `${name}/${f}`));
+                  pulled++;
+                  continue;
+                }
+
+                warnings.push(
+                  `${name}: ${err instanceof Error ? err.message : String(err)}`,
+                );
+
+                continue;
+              }
+
+              if ((await m.g.headCommit(root)) !== before) pulled++;
             }
-
-            if ((await m.g.headCommit(root)) !== before) pulled++;
+          } finally {
+            changed(threadsIn(projectId, null, placement).map(t => t.id));
           }
-        } finally {
-          changed(threadsIn(projectId, null, placement).map(t => t.id));
-        }
 
-        if (tried === 0) throw new Error(warnings[0] ?? 'Nothing to pull.');
+          if (tried === 0) throw new Error(warnings[0] ?? 'Nothing to pull.');
 
-        if (conflicts.length) {
-          return result(
-            `The pull hit conflicts. Resolve them in ${m.label}, or ask the agent to.`,
-            {warnings, conflicts},
-          );
-        }
+          if (conflicts.length) {
+            return result(
+              `The pull hit conflicts. Resolve them in ${m.label}, or ask the agent to.`,
+              {warnings, conflicts},
+            );
+          }
 
-        const message = pulled
-          ? 'Pulled the latest changes.'
-          : warnings.length
-            ? 'Nothing was pulled.'
-            : 'Already up to date.';
+          const message = pulled
+            ? 'Pulled the latest changes.'
+            : warnings.length
+              ? 'Nothing was pulled.'
+              : 'Already up to date.';
 
-        return result(message, {warnings});
-      });
+          return result(message, {warnings});
+        }),
+      );
+    },
+
+    gitJob(id, action) {
+      if (action === 'run') ctx.gitQueue.runNow(id);
+      else ctx.gitQueue.remove(id);
     },
 
     mergeWorktree(projectId, worktreeId, input) {

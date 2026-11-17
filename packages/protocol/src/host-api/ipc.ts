@@ -87,6 +87,7 @@ import type {
   ConflictState,
   DevDataState,
   FileDiff,
+  GitJobOutcome,
   GitState,
   LocalBranch,
   PlaceTabs,
@@ -391,6 +392,11 @@ export const invokes = {
   ),
   /** Pulls the branch Local has checked out from its upstream (fast-forward only), in each repository that has one. */
   pullCurrent: returns<WorktreeResult>()(z.tuple([Id, Placement.optional()])),
+  /**
+   * Acts on a queued git job: `run` stops the turns it waits for so it runs now, `remove` takes it off the queue. A job
+   * already running can't be removed.
+   */
+  gitJob: returns()(z.tuple([Id, z.enum(['run', 'remove'])])),
   /** Merges a worktree's branch into the default branch, which must be the one Local has checked out. */
   mergeWorktree: returns<WorktreeResult>()(
     z.tuple([Id, Id, MergeWorktreeInput]),
@@ -646,6 +652,8 @@ export interface Pushes {
   workspaceChanged: Workspace;
   /** A thread's queued messages changed. */
   queueChanged: {threadId: string; queued: QueuedMessage[]};
+  /** A queued git job ran (or failed): its result, to show like any git action's. */
+  gitJobFinished: GitJobOutcome;
   /** Settings changed, from any client or the agent. */
   settingsChanged: AppSettings;
   /** A server's state changed, or catalog results arrived; MCP views and catalogs should be fetched again. */

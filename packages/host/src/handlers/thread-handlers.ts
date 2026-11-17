@@ -276,11 +276,10 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       }
 
       if (created) ctx.activate(store.activeProjectId, threadId);
-      ctx.startTurn(threadId, {
-        text,
-        attachments: saved,
-        ...(intent ? {intent} : {}),
-      });
+      // A git change waiting to run in the thread's place goes first; the message waits for it.
+      const message = {text, attachments: saved, ...(intent ? {intent} : {})};
+      if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
+      else ctx.startTurn(threadId, message);
 
       if (created && text.trim()) void retitle(threadId, text);
 
@@ -324,11 +323,14 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (ctx.threads.running(threadId))
         throw new Error('The agent is still working.');
-      ctx.startTurn(threadId, {
+      const message = {
         text,
         attachments: saveAttachments(threadId, attachments),
         ...(intent ? {intent} : {}),
-      });
+      };
+
+      if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
+      else ctx.startTurn(threadId, message);
 
       return true;
     },

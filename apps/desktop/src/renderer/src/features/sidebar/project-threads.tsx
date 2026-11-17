@@ -1,5 +1,7 @@
 import type {
   BranchStatus,
+  GitJob,
+  GitJobOutcome,
   RepoBranchStatus,
   LocalBranch,
   MergeBlocked,
@@ -14,6 +16,7 @@ import type {
 import {
   ArrowDownToLineIcon,
   ChevronDownIcon,
+  ClockIcon,
   CopyIcon,
   FileDiffIcon,
   FolderOpenIcon,
@@ -276,6 +279,44 @@ export function ProjectThreads({
     }
   };
 
+  // A queued git change ran: its result shows like any git action's, with the same ways through a block or conflicts.
+  useEffect(
+    () =>
+      host.onGitJobFinished(({job, result, error}: GitJobOutcome) => {
+        if (job.projectId !== project.id) return;
+        const {worktreeId, placement} = job;
+        const sync = (commit: boolean) =>
+          worktreeId
+            ? host.syncWorktree(project.id, worktreeId, {
+                strategy: 'merge',
+                commit,
+              })
+            : host.syncCurrent(
+                project.id,
+                {strategy: 'merge', commit},
+                placement,
+              );
+
+        setNotice(
+          error !== null || !result
+            ? {error: error ?? 'The git change failed.'}
+            : {
+                result,
+                worktreeId,
+                inLocal: worktreeId === null,
+                placement,
+                ...(job.kind === 'update' && {
+                  again: {verb: 'update', run: b => sync(b.commit)},
+                }),
+              },
+        );
+
+        void reload();
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload reads the latest status hooks
+    [project.id],
+  );
+
   const grouped = localStatus?.git === true || project.worktrees.length > 0;
   // Cloud works on a clone of the project's git repository, so only a git project has a side to switch to.
   const switchable = localStatus?.git === true;
@@ -304,11 +345,18 @@ export function ProjectThreads({
     setShownPlaces(project.id, placeKeys ? placeKeys.split('\0') : []);
   }, [project.id, placeKeys]);
 
-  /** A place's fold, for its header. */
+  /** A place's fold, for its header, and the git changes waiting there. */
   const foldOf = (key: string, own: ThreadSummary[]) => ({
     folded: folds.has(key),
     onToggleFold: () => toggleFolded(project.id, key),
     threads: own,
+    jobs: workspace.gitJobs.filter(
+      j =>
+        j.projectId === project.id &&
+        (key === 'local' || key === 'cloud'
+          ? j.worktreeId === null && j.placement === key
+          : j.worktreeId === key),
+    ),
   });
 
   /** A folded place still lists the open thread, so it's never hidden. */
@@ -1534,6 +1582,7 @@ function PlaceHeader({
   folded = false,
   onToggleFold,
   threads = [],
+  jobs = [],
 }: {
   kind: 'local' | 'worktree' | 'cloud';
   name: string;
@@ -1562,6 +1611,8 @@ function PlaceHeader({
   onToggleFold?: () => void;
   /** The place's threads, for a folded place's count and dot. */
   threads?: ThreadSummary[];
+  /** Git changes waiting to run in the place. */
+  jobs?: GitJob[];
 }) {
   const [draft, setDraft] = useState(name);
   const need = folded ? sideNeed(threads) : null;
@@ -1657,6 +1708,7 @@ function PlaceHeader({
                   {name}
                 </span>
               )}
+              {!removing && <QueuedMark jobs={jobs} />}
               <span className="flex-1" />
               {removing ? null : trouble ? (
                 <ProblemMark text={trouble} />
@@ -2154,6 +2206,29 @@ function RepairCard({
   );
 }
 
+/**
+ * Beside a place's name: a clock while git changes wait for its threads (with their count when there are several), or
+ * a spinner while one runs. Kept by the name rather than with the badges, so its count can't read as part of theirs.
+ */
+function QueuedMark({jobs}: {jobs: GitJob[]}) {
+  if (jobs.length === 0) return null;
+  const running = jobs.some(j => j.running);
+
+  return (
+    <SidebarMeta
+      title={`${running ? 'Running' : 'Waiting to run'}: ${jobs.map(j => j.label).join(', ')}`}
+      className="flex items-center gap-0.5"
+    >
+      {running ? (
+        <SpinnerIcon size={11} className="shrink-0" />
+      ) : (
+        <ClockIcon size={11} className="shrink-0" />
+      )}
+      {jobs.length > 1 && jobs.length}
+    </SidebarMeta>
+  );
+}
+
 /** Uncommitted files, or a check once all its work is in its base. */
 function Badges({
   status,
@@ -2380,6 +2455,23 @@ function gitNoticeContent(
     cut > 0 ? text.slice(cut + 2).replace(/^./, c => c.toUpperCase()) : '';
 
   const actions: NoticeAction[] = [];
+  const queued = result?.queued;
+
+  // Queued behind working threads: run it now by stopping them, or take it back.
+  if (queued) {
+    if (queued.busy > 0)
+      actions.push({
+        label:
+          queued.busy === 1
+            ? 'Stop the thread and run now'
+            : `Stop ${queued.busy} threads and run now`,
+        onClick: () => void host.gitJob(queued.jobId, 'run'),
+      });
+    actions.push({
+      label: 'Remove',
+      onClick: () => void host.gitJob(queued.jobId, 'remove'),
+    });
+  }
 
   if (blocked && has.fix)
     actions.push({
@@ -2400,7 +2492,7 @@ function gitNoticeContent(
     });
 
   return {
-    tone: error ? 'error' : warn ? 'warning' : 'done',
+    tone: error ? 'error' : warn ? 'warning' : queued ? 'info' : 'done',
     title: headline,
     lines: [
       ...(detail ? [detail] : []),

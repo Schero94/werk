@@ -36,6 +36,7 @@ import {codeGuideTools} from './code-guide';
 import {Dreamer} from './dreaming';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
+import {GitQueue, type GitPlace} from './git-queue';
 import {invalidateSessions} from './handlers/mcp-handlers';
 import {applySettings} from './handlers/settings-handlers';
 import {threadWorktreeHost} from './handlers/worktree-handlers';
@@ -89,6 +90,8 @@ export class AppContext {
   private statusPushPending = false;
   /** Messages sent while a thread's agent was working. */
   readonly queue: MessageQueue;
+  /** Git changes waiting for their places' threads to finish their turns. */
+  readonly gitQueue: GitQueue;
   /** One for the app, so a global server runs once for every project. */
   readonly mcp: McpService;
   /** Local-only things kept per checkout, e.g. desktop's terminal tabs; set by the app that runs the host. */
@@ -386,6 +389,8 @@ export class AppContext {
         this.statusPushPending = true;
         setImmediate(() => {
           this.statusPushPending = false;
+          // A thread going quiet may be the last one a git change waits for.
+          this.gitQueue.check();
           this.broadcastWorkspace();
         });
       },
@@ -410,8 +415,34 @@ export class AppContext {
       },
     });
 
+    this.gitQueue = new GitQueue({
+      busy: place =>
+        this.threadsIn(place).filter(id => this.threads.status(id) !== 'idle'),
+      placeOf: threadId => {
+        const t = store.thread(threadId);
+        if (!t) return undefined;
+        const worktreeId = t.worktreeId ?? null;
+        const w =
+          worktreeId &&
+          store.project(t.projectId)?.worktrees?.find(x => x.id === worktreeId);
+
+        return {
+          projectId: t.projectId,
+          worktreeId,
+          placement: (w ? w.placement : t.placement) ?? 'local',
+        };
+      },
+      cancel: threadId => void this.threads.session(threadId).cancel(),
+      onChanged: () => this.broadcastWorkspace(),
+      onFinished: outcome => push('gitJobFinished', outcome),
+      onReleased: place => {
+        for (const id of this.threadsIn(place)) this.queue.resume(id);
+      },
+    });
+
     this.queue = new MessageQueue({
       running: threadId => this.threads.running(threadId),
+      held: threadId => this.gitQueue.holds(threadId),
       start: (threadId, message) => this.startTurn(threadId, message),
       steer: (threadId, {text, attachments}) =>
         this.threads.session(threadId).steer(text, attachments),
@@ -515,6 +546,19 @@ export class AppContext {
     return thread.id;
   }
 
+  /** The ids of a project's threads working in a place: a worktree, or a machine's main checkout. */
+  threadsIn(place: GitPlace): string[] {
+    return this.store.threads
+      .filter(
+        t =>
+          t.projectId === place.projectId &&
+          (t.worktreeId ?? null) === place.worktreeId &&
+          (place.worktreeId !== null ||
+            (t.placement ?? 'local') === place.placement),
+      )
+      .map(t => t.id);
+  }
+
   /** The repositories a thread works in, wherever it runs. */
   threadRepos(threadId: string): Promise<LiveRepo[]> {
     const meta = this.store.thread(threadId);
@@ -601,6 +645,7 @@ export class AppContext {
       // A cloud-only host has nowhere else to run threads, whatever was saved.
       activePlacement: this.env.cloudOnly ? 'cloud' : store.draftPlacement,
       placements: this.placements(),
+      gitJobs: this.gitQueue.list(),
     };
   }
 

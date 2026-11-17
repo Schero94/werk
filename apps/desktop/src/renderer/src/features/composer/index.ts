@@ -7,6 +7,7 @@ export {
   textToSegments,
 } from './composer-input';
 export {ComposerControls} from './composer-controls';
+export {GitQueueBar} from './git-queue-bar';
 export {QueueBar} from './queue-bar';
 export {
   type PendingAttachment,

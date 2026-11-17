@@ -11,6 +11,8 @@ export type OutgoingMessage = Pick<
 
 export interface MessageQueueDeps {
   running(threadId: string): boolean;
+  /** A git change is waiting to run in the thread's place: messages wait for it even with the thread idle. */
+  held(threadId: string): boolean;
   /** Starts a turn with the message; throws when the thread can't run one. */
   start(threadId: string, message: OutgoingMessage): void;
   /** Hands the message to the running turn; false when no turn is running. */
@@ -46,7 +48,11 @@ export class MessageQueue {
    * Returns the queued message's id, or null when it went out at once.
    */
   add(threadId: string, message: OutgoingMessage): string | null {
-    if (!this.deps.running(threadId) && this.list(threadId).length === 0) {
+    if (
+      !this.deps.running(threadId) &&
+      !this.deps.held(threadId) &&
+      this.list(threadId).length === 0
+    ) {
       this.deps.start(threadId, message);
 
       return null;
@@ -73,13 +79,23 @@ export class MessageQueue {
       message.interrupting = true;
       this.changed(threadId);
       this.deps.cancel(threadId);
-    } else this.send(threadId, id);
+    } else if (!this.deps.held(threadId)) this.send(threadId, id);
+  }
+
+  /** Sends the first waiting message once the git change that held the thread's messages has run. */
+  resume(threadId: string): void {
+    const next = this.list(threadId)[0];
+    if (!next || this.deps.running(threadId) || this.deps.held(threadId))
+      return;
+    this.send(threadId, next.id);
   }
 
   /** Hands the message to the running turn; with no turn running, it simply goes out. */
   steer(threadId: string, id: string): void {
     const message = this.list(threadId).find(m => m.id === id);
     if (!message || message.steering) return;
+
+    if (this.deps.held(threadId) && !this.deps.running(threadId)) return;
 
     if (!this.deps.running(threadId) || !this.deps.steer(threadId, message)) {
       this.sendNow(threadId, id);
@@ -146,7 +162,9 @@ export class MessageQueue {
     const next =
       sendNext ?? (status === 'completed' ? q.messages[0]?.id : undefined);
 
-    if (next && !this.deps.running(threadId)) this.send(threadId, next);
+    // A git change waiting for this turn goes first; the message follows once it has run.
+    if (next && !this.deps.running(threadId) && !this.deps.held(threadId))
+      this.send(threadId, next);
     else this.changed(threadId);
   }
 

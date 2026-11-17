@@ -76,6 +76,7 @@ import {
   Composer,
   ComposerControls,
   ComposerDock,
+  GitQueueBar,
   QueueBar,
   useAttachments,
   useFileDrop,
@@ -660,6 +661,33 @@ export function App() {
       'local')
     : (workspace?.activePlacement ?? 'local');
 
+  // Git changes waiting in the open thread's place, and the threads there they wait for.
+  const inPlace = <T extends {worktreeId: string | null; placement: string}>(
+    x: T,
+  ) =>
+    x.worktreeId === placeWorktreeId &&
+    (placeWorktreeId !== null || x.placement === placement);
+
+  const placeGitJobs = useMemo(
+    () =>
+      (workspace?.gitJobs ?? []).filter(
+        j => j.projectId === session?.projectId && inPlace(j),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- inPlace reads only the deps listed
+    [workspace?.gitJobs, session?.projectId, placeWorktreeId, placement],
+  );
+
+  const placeThreads = useMemo(
+    () =>
+      placeGitJobs.length
+        ? (workspace?.threads ?? []).filter(
+            t => t.projectId === session?.projectId && inPlace(t),
+          )
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- inPlace reads only the deps listed
+    [placeGitJobs, workspace?.threads, session?.projectId],
+  );
+
   const toolTabs = usePlaceTabs(session?.projectId ?? null, placeWorktreeId);
   // Whether a tab of the current thread is still open; another thread's tabs are checked once it's shown.
   const tabOpen = (tab: string) =>
@@ -1221,9 +1249,20 @@ export function App() {
               {cloudProgress}
             </div>
           )}
+          <GitQueueBar
+            jobs={placeGitJobs}
+            threads={placeThreads}
+            threadId={session.threadId}
+            onAction={(id, action) =>
+              void host
+                .gitJob(id, action)
+                .catch((err: unknown) => console.error(err))
+            }
+          />
           <QueueBar
             queued={queued}
             running={transcript.running}
+            held={placeGitJobs.length > 0}
             onAction={(id, action) => void actOnQueued(id, action)}
           />
           <ChangesBar

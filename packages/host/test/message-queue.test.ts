@@ -11,6 +11,7 @@ const T = 'thread';
 function setup() {
   const state = {
     running: true,
+    held: false,
     started: [] as string[],
     steered: [] as string[],
     cancelled: 0,
@@ -19,6 +20,7 @@ function setup() {
 
   const queue = new MessageQueue({
     running: () => state.running,
+    held: () => state.held,
     start: (_t, m: OutgoingMessage) => {
       state.started.push(m.text);
       state.running = true;
@@ -138,4 +140,24 @@ test('with no turn running, a message goes straight out', () => {
   state.running = false;
   queue.steer(T, idOf('again'));
   assert.deepEqual(state.started, ['hi', 'again']);
+});
+
+test('while a git change waits for the place, messages wait behind it, even after the turn completes', async () => {
+  const {state, queue, add, finish} = setup();
+  state.held = true;
+  add('one');
+  await finish('completed');
+  assert.deepEqual(state.started, []);
+  add('two');
+  assert.deepEqual(state.started, [], 'an idle thread holds new messages too');
+
+  queue.resume(T);
+  assert.deepEqual(state.started, [], 'still held');
+  state.held = false;
+  queue.resume(T);
+  assert.deepEqual(state.started, ['one']);
+  assert.deepEqual(
+    state.queued.map(m => m.text),
+    ['two'],
+  );
 });

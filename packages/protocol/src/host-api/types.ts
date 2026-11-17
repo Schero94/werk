@@ -233,6 +233,34 @@ export interface Workspace {
   activePlacement: Placement;
   /** Where new threads can run on this host right now: cloud needs a cloud sandbox set up in settings. */
   placements: Placement[];
+  /** Git changes waiting for their places' threads to finish, in the order they run. */
+  gitJobs: GitJob[];
+}
+
+/**
+ * A git change asked for while threads in its place were working: it waits for every one of them to finish its turn, so
+ * no files change under an agent, then runs. Messages sent to the place's threads meanwhile wait behind it.
+ */
+export interface GitJob {
+  id: string;
+  projectId: string;
+  /** Its place: a worktree, or null for the main checkout on `placement`. */
+  worktreeId: string | null;
+  placement: Placement;
+  kind: 'update' | 'pull';
+  /** What it does, e.g. "Update from main". */
+  label: string;
+  /** What its place is called: the worktree's name, Local or Cloud. */
+  place: string;
+  /** Its place went quiet and it's running now. */
+  running: boolean;
+}
+
+/** How a queued git job ended: its result, or why it failed. */
+export interface GitJobOutcome {
+  job: GitJob;
+  result: WorktreeResult | null;
+  error: string | null;
 }
 
 /** Where a thread's files are and its commands run. */
@@ -347,6 +375,8 @@ export interface WorktreeResult {
   conflicts: string[];
   /** The worktree that was created, if any. */
   worktreeId: string | null;
+  /** Set when nothing ran yet: threads in the place are working, so the change waits for them in the git queue. */
+  queued?: {jobId: string; busy: number};
 }
 
 /** A message in the conversation as the model receives it. Content is a string or a list of typed parts. */
