@@ -140,13 +140,14 @@ export class MainWindow {
     });
 
     // A focused PDF keeps its keys and runs none of our script, so its Escape never reaches the app; pass it on.
-    win.webContents.on('before-input-event', (_e, input) => {
+    win.webContents.on('before-input-event', (e, input) => {
       if (
         input.type === 'keyDown' &&
         input.key === 'Escape' &&
         inPdfViewer(win.webContents.focusedFrame)
       )
         this.push('frameEscape', null);
+      this.takeCloseKey(e, input);
     });
 
     if (process.env.ELECTRON_RENDERER_URL)
@@ -163,6 +164,28 @@ export class MainWindow {
     });
 
     this.win = win;
+  }
+
+  /**
+   * Cmd+W (Ctrl+W elsewhere) goes to the app's page instead of the menu, which would close the window: the page leaves
+   * whatever sits over the thread first, and closes the window itself when nothing does. Taken here, in main, because
+   * a focused frame or browser tab keeps its keys from the page.
+   */
+  takeCloseKey(e: Electron.Event, input: Electron.Input): void {
+    const mod = process.platform === 'darwin' ? input.meta : input.control;
+    const other = process.platform === 'darwin' ? input.control : input.meta;
+
+    if (
+      input.type !== 'keyDown' ||
+      input.key.toLowerCase() !== 'w' ||
+      !mod ||
+      other ||
+      input.alt ||
+      input.shift
+    )
+      return;
+    e.preventDefault();
+    if (!input.isAutoRepeat) this.push('closeKey', null);
   }
 
   push<K extends keyof Pushes>(name: K, payload: Pushes[K]): void {

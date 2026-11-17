@@ -742,6 +742,11 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
+  // Cmd+W leaves what sits over the thread (an artifact, a tab, code review) before it closes the window. Main sends
+  // the key, since a focused frame or browser tab keeps it from this page.
+  const closeKey = useRef<() => void>(() => window.close());
+  useEffect(() => local?.onCloseKey(() => closeKey.current()), [local]);
+
   // Cmd+K (Ctrl+K elsewhere) opens the command palette. Capture phase, so a focused terminal doesn't take it.
   const [paletteOpen, setPaletteOpen] = useState(false);
   useEffect(() => {
@@ -1103,6 +1108,13 @@ export function App() {
     if (!showingThreadArea || !local) return;
     if (showingTool) selectTab(null);
     else showTerminal();
+  };
+
+  closeKey.current = () => {
+    if (showingTab) selectTab(null);
+    else if (showingNewArtifact) setShowNewArtifactState(false);
+    else if (showingChanges) setShowChanges(false);
+    else window.close();
   };
 
   /**

@@ -172,6 +172,7 @@ export const pushChannels = {
   cloudProgress: 'cloud:progress',
   fullscreenChanged: 'window:fullscreen-changed',
   frameEscape: 'window:frame-escape',
+  closeKey: 'window:close-key',
   browserChanged: 'browser:changed',
   findShow: 'find:show',
   findResult: 'find:result',
