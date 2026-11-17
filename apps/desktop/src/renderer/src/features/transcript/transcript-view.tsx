@@ -1017,7 +1017,8 @@ function GroupedItemBody({
 
     case 'assistant':
       return (
-        <div className="text-[14.5px] leading-[1.65] wrap-break-word text-body-strong">
+        // Prose lines stop at 72 characters (WCAG 1.4.8 asks for at most 80); code blocks and tables keep the full width.
+        <div className="text-[15px] leading-[1.6] wrap-break-word text-prose [&_:is(p,li,blockquote,h1,h2,h3,h4)]:max-w-[72ch]">
           <AssistantText id={item.id} text={item.text} />
         </div>
       );

@@ -1,4 +1,4 @@
-import {createElement, type JSX, memo} from 'react';
+import {Children, createElement, type JSX, memo, type ReactNode} from 'react';
 import ReactMarkdown, {type Components, type ExtraProps} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -23,10 +23,68 @@ function styled<T extends keyof JSX.IntrinsicElements>(
     createElement(tag, {...props, className: cn(classes, className)});
 }
 
-const BLOCK = 'mb-3';
+// Gaps between blocks are well over the line gap, so where a paragraph or point ends is visible (WCAG 1.4.8).
+const BLOCK = 'mb-[1.1em]';
 const HEADING = 'mt-6 mb-2 type-h3 text-ink';
 const LIST = cn(BLOCK, 'pl-[22px] [li>&]:mt-[3px] [li>&]:mb-0');
 const CELL = 'border-b border-hairline-soft px-3 py-1.5 text-left';
+// A solid underline in the text's own colour marks a file, without depending on telling pink from grey (WCAG 1.4.1).
+const FILE_LINK =
+  'decoration-solid decoration-current/55 decoration-1 underline-offset-[3px] hover:decoration-current';
+
+interface HastNode {
+  type: string;
+  value?: string;
+  children?: HastNode[];
+}
+
+const textLength = (node: HastNode): number =>
+  (node.value?.length ?? 0) +
+  (node.children ?? []).reduce((sum, child) => sum + textLength(child), 0);
+
+/** A list with a point over this many characters (about 1.5 lines) is a list of findings, not a short list. */
+const LONG_POINT = 100;
+
+/**
+ * A list whose points run over a line or so gets room between them, and points opening with a bold phrase get it as
+ * a line of their own, so they can be scanned by their leads. Short lists ("**Owner:** Riqwan") stay compact.
+ */
+function list(tag: 'ul' | 'ol', classes: string) {
+  return ({
+    node,
+    className,
+    ...props
+  }: JSX.IntrinsicElements['ul'] & ExtraProps) => {
+    const roomy = node?.children.some(
+      c => c.type === 'element' && textLength(c) > LONG_POINT,
+    );
+
+    return createElement(tag, {
+      ...props,
+      'data-roomy': roomy || undefined,
+      className: cn(LIST, classes, className),
+    });
+  };
+}
+
+/** "Title (P1)." in bold becomes an outlined "P1" tag before the title: the priority reads by shape and text, not colour. */
+function withPriorityTag(children: ReactNode): ReactNode {
+  const list = Children.toArray(children);
+  const last = list.at(-1);
+  if (typeof last !== 'string') return children;
+  const match = /\s*\((P\d)\)(\.?)\s*$/.exec(last);
+  if (!match) return children;
+
+  return (
+    <>
+      <span className="mr-2 inline-block rounded-(--radius-xs) border border-hairline-strong px-1.5 align-[1px] font-mono text-[11px] leading-[17px] font-medium text-ink">
+        {match[1]}
+      </span>
+      {list.slice(0, -1)}
+      {last.slice(0, match.index)}
+    </>
+  );
+}
 
 /** Inline code, or a fenced block; `highlight` false leaves the block unhighlighted, for one still being streamed. */
 function renderCode(
@@ -43,12 +101,10 @@ function renderCode(
 
   // Fenced blocks always end in a newline; inline code never contains one.
   if (!tag && !text.includes('\n')) {
+    // Monospace alone marks code; a box on every identifier breaks the line into patches.
     const code = (
       <code
-        className={cn(
-          'rounded-(--radius-xs) bg-surface-card px-[5px] py-px font-mono text-[0.86em] text-ink',
-          className,
-        )}
+        className={cn('font-mono text-[0.88em] text-ink', className)}
         {...props}
       >
         {children}
@@ -59,11 +115,7 @@ function renderCode(
     if (!looksLikePath(text)) return code;
 
     return (
-      <FileLink
-        path={text}
-        fallback={code}
-        className="rounded-(--radius-xs) hover:[&>code]:bg-surface-strong"
-      >
+      <FileLink path={text} fallback={code} className={FILE_LINK}>
         {code}
       </FileLink>
     );
@@ -97,7 +149,7 @@ const components: Components = {
         <FileLink
           path={path}
           fallback={<span className={className}>{props.children}</span>}
-          className="text-ink"
+          className={cn('text-ink', FILE_LINK)}
         >
           {props.children}
         </FileLink>
@@ -121,12 +173,28 @@ const components: Components = {
   code: props => renderCode(props, true),
   p: styled('p', BLOCK),
   // Tailwind's preflight strips list markers, so they're set here; task lists keep their checkboxes instead.
-  ul: styled(
+  ul: list(
     'ul',
-    cn(LIST, 'list-disc [li>&]:list-[circle] [&.contains-task-list]:list-none'),
+    'list-disc [li>&]:list-[circle] [&.contains-task-list]:list-none',
   ),
-  ol: styled('ol', cn(LIST, 'list-decimal')),
-  li: styled('li', 'my-[3px] marker:text-muted-ink'),
+  ol: list('ol', 'list-decimal'),
+  // In a roomy list (see `list`), a point opening with a bold phrase gets it as a line of its own.
+  li: ({node, className, ...props}) => {
+    const first = node?.children.find(c => c.type !== 'text' || c.value.trim());
+    const lead = first?.type === 'element' && first.tagName === 'strong';
+
+    return (
+      <li
+        {...props}
+        className={cn(
+          'my-[3px] marker:text-muted-ink [[data-roomy]>&]:my-[0.7em]',
+          lead &&
+            '[[data-roomy]>&]:mt-[1.1em] [[data-roomy]>&]:first:mt-0 [[data-roomy]>&]:[&>strong:first-child]:mb-0.5 [[data-roomy]>&]:[&>strong:first-child]:block',
+          className,
+        )}
+      />
+    );
+  },
   blockquote: styled(
     'blockquote',
     cn(BLOCK, 'border-l-3 border-hairline pl-3 text-body'),
@@ -137,7 +205,11 @@ const components: Components = {
   h2: styled('h2', cn(HEADING, '[--text-h3-size:17px]')),
   h3: styled('h3', HEADING),
   h4: styled('h4', HEADING),
-  strong: styled('strong', 'font-semibold text-ink'),
+  strong: ({node: _node, className, children, ...props}) => (
+    <strong className={cn('font-semibold text-ink', className)} {...props}>
+      {withPriorityTag(children)}
+    </strong>
+  ),
   table: ({node: _node, className, ...props}) => (
     <div className={cn(BLOCK, 'overflow-x-auto')}>
       <table

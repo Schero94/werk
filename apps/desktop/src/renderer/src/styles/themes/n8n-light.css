@@ -20,6 +20,7 @@
   --color-ink: oklch(20.46% 0 89.88);
   --color-body-strong: oklch(20.46% 0 89.88);
   --color-body: oklch(20.46% 0 89.88);
+  --color-prose: var(--color-body-strong);
   --color-muted: oklch(38.67% 0 89.88);
   /* Darker than n8n's neutral-600 so 12px meta text clears 4.5:1 on the sidebar and hovered rows. */
   --color-muted-soft: oklch(50% 0 89.88);

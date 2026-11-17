@@ -18,6 +18,8 @@
   --color-ink: #ffffff;
   --color-body-strong: #ffffff;
   --color-body: #ffffff;
+  /* Replies: pure white on dark glows for readers with astigmatism; 88% is still about 11:1 on the canvas. */
+  --color-prose: oklch(88% 0 0);
   --color-muted: oklch(92.19% 0 89.88);
   --color-muted-soft: oklch(79.21% 0 89.88);
   --color-hairline: rgb(255 255 255 / 15%);

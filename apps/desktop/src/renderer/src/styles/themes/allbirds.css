@@ -27,6 +27,7 @@
   --color-ink: #212121;
   --color-body-strong: #212121;
   --color-body: #575757;
+  --color-prose: var(--color-body-strong);
   --color-muted: #6a6767;
   --color-muted-soft: #a8a2a7;
 
