@@ -539,6 +539,37 @@ export async function commitFiles(
   return true;
 }
 
+/**
+ * Puts files back as they are at HEAD, and deletes the ones HEAD lacks. `rels` are relative to the folder, and must be
+ * files git lists as changed, so nothing ignored is ever deleted.
+ */
+export async function discardFiles(
+  root: string,
+  rels: string[],
+): Promise<void> {
+  // ls-tree takes and prints paths relative to the folder, like `rels`. No HEAD yet means none are tracked.
+  const tracked = (
+    await git(root, [
+      'ls-tree',
+      '-r',
+      '-z',
+      '--name-only',
+      'HEAD',
+      '--',
+      ...rels,
+    ]).catch(() => '')
+  )
+    .split('\0')
+    .filter(Boolean);
+
+  const known = new Set(tracked);
+  const fresh = rels.filter(rel => !known.has(rel));
+  if (tracked.length) await git(root, ['checkout', 'HEAD', '--', ...tracked]);
+  if (fresh.length === 0) return;
+  await git(root, ['rm', '--cached', '-q', '--ignore-unmatch', '--', ...fresh]);
+  for (const rel of fresh) rmSync(join(root, rel), {force: true});
+}
+
 /** The files' names relative to the top of the repository, mapped to their paths as the agent wrote them. */
 async function topNames(
   root: string,

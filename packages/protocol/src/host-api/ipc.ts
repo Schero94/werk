@@ -77,6 +77,7 @@ import type {
   AgentTranscript,
   AppSettings,
   BranchChoice,
+  BranchLog,
   CatalogProviderSummary,
   ConflictState,
   DevDataState,
@@ -319,6 +320,13 @@ export const invokes = {
   pushChanges: returns<GitState>()(
     z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)]),
   ),
+  /**
+   * Throws away the uncommitted changes in these files of a thread: back to HEAD, or deleted when HEAD lacks them. Files
+   * other threads changed too, and files outside git, are left as they are and returned. Not for cloud threads.
+   */
+  discardChanges: returns<string[]>()(z.tuple([Id, Paths.min(1)])),
+  /** The thread's branch in its first repository, with its latest commits; null outside git and for cloud threads. */
+  getBranchLog: returns<BranchLog | null>()(z.tuple([Id])),
   /** How Local and each worktree of a project stand: changes, and commits ahead of or behind the base. */
   getWorktreeStatus: returns<WorktreeStatus>()(
     z.tuple([Id, Placement.optional()]),
