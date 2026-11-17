@@ -27,6 +27,7 @@ type WorktreeHandlers = Pick<
   | 'getWorktreeStatus'
   | 'createWorktree'
   | 'listBranches'
+  | 'fetchBranches'
   | 'listLocalBranches'
   | 'checkoutLocal'
   | 'renameWorktree'
@@ -928,6 +929,20 @@ function worktreeKit(ctx: AppContext) {
           worktreeId: id,
         });
       });
+    },
+
+    async fetchBranches(projectId, placement = 'local') {
+      const m = machineFor(projectId, placement);
+      const root = (await m.roots())[0];
+      if (!root) return false;
+
+      // No prompt for a sign-in: nobody can answer it, and it would hold the fetch up.
+      return m.g
+        .git(root, ['fetch', '-q', '--all'], {GIT_TERMINAL_PROMPT: '0'})
+        .then(
+          () => true,
+          () => false,
+        );
     },
 
     async listBranches(projectId, query, placement = 'local') {

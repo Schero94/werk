@@ -340,6 +340,11 @@ export const invokes = {
   listBranches: returns<BranchChoice[]>()(
     z.tuple([Id, z.string().max(200), Placement.optional()]),
   ),
+  /**
+   * Fetches the remotes of the project's first repository, so `listBranches` sees branches pushed since; false when it
+   * couldn't (offline, or the remote wants a sign-in).
+   */
+  fetchBranches: returns<boolean>()(z.tuple([Id, Placement.optional()])),
   /** Local branches for Local (or Cloud) to check out: the default first, then the most recently committed to. */
   listLocalBranches: returns<LocalBranch[]>()(
     z.tuple([Id, Placement.optional(), RepoName.optional()]),

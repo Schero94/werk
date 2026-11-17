@@ -43,8 +43,22 @@ export interface PaletteCommand {
   expand?: () => Promise<ReactNode>;
 }
 
+/** The palette's look, shared with other ⌘K-style dialogs (the new worktree one). */
+export const paletteOverlayClass =
+  'bg-black/15 backdrop-blur-[2px] dark:bg-black/45';
+
+// Glass: a see-through surface that blurs and brightens what's behind, with a light top edge and inner sheen.
+// Light mode: a frosted white sheet with a dark hairline instead.
+export const paletteContentClass =
+  'top-[18%] translate-y-0 bg-white/75 bg-linear-to-b from-white/40 to-transparent shadow-[inset_0_1px_0_rgb(255_255_255/0.6),0_24px_64px_-12px_rgb(0_0_0/0.25)] ring-black/10 backdrop-blur-2xl backdrop-saturate-150 sm:max-w-160 dark:bg-black/50 dark:from-white/[0.04] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_24px_64px_-12px_rgb(0_0_0/0.45)] dark:ring-white/12';
+
+export const paletteItemClass =
+  'data-active:bg-ink/12 data-active:text-ink data-active:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)] data-active:[&_svg]:text-ink';
+
+export const paletteFooterClass = 'bg-black/[0.03] dark:bg-white/[0.03]';
+
 /** Subsequence match, scored so prefix and word-start hits rank first. Returns -1 for no match. */
-export function score(query: string, text: string): number {
+function score(query: string, text: string): number {
   const q = query.toLowerCase().trim();
   if (!q) return 0;
   const t = text.toLowerCase();
@@ -307,10 +321,8 @@ export function CommandPalette({
       <DialogContent
         flush
         showCloseButton={false}
-        overlayClassName="bg-black/15 backdrop-blur-[2px] dark:bg-black/45"
-        // Glass: a see-through surface that blurs and brightens what's behind, with a light top edge and inner sheen.
-        // Light mode: a frosted white sheet with a dark hairline instead.
-        className="top-[18%] translate-y-0 bg-white/75 bg-linear-to-b from-white/40 to-transparent shadow-[inset_0_1px_0_rgb(255_255_255/0.6),0_24px_64px_-12px_rgb(0_0_0/0.25)] ring-black/10 backdrop-blur-2xl backdrop-saturate-150 sm:max-w-160 dark:bg-black/50 dark:from-white/[0.04] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_24px_64px_-12px_rgb(0_0_0/0.45)] dark:ring-white/12"
+        overlayClassName={paletteOverlayClass}
+        className={paletteContentClass}
         onKeyDown={onKeyDown}
       >
         {parent && (
@@ -364,7 +376,7 @@ export function CommandPalette({
                     data-index={i}
                     active={i === active}
                     className={cn(
-                      'data-active:bg-ink/12 data-active:text-ink data-active:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)] data-active:[&_svg]:text-ink',
+                      paletteItemClass,
                       c.detail && 'h-auto py-1.5',
                       c.expand && 'pr-9',
                     )}
@@ -421,7 +433,7 @@ export function CommandPalette({
           )}
         </div>
         <CommandFooter
-          className="bg-black/[0.03] dark:bg-white/[0.03]"
+          className={paletteFooterClass}
           keys={[
             ['↑↓', 'Navigate'],
             // A row with a list opens on either key, so one hint names both.
