@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "say": "This answer streams slowly so there is time to press stop before it finishes. It keeps going for a while.",
+      "chunkDelayMs": 400
+    }
+  ]
+}

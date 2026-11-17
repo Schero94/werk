@@ -1,0 +1,26 @@
+{
+  "turns": [
+    {
+      "expect": "pick a database",
+      "tools": [
+        {
+          "name": "ask_user",
+          "args": {
+            "questions": [
+              {
+                "type": "choice",
+                "prompt": "Which database?",
+                "options": [
+                  {"label": "Postgres"},
+                  {"label": "SQLite", "description": "A file, no server"}
+                ],
+                "recommended": "SQLite"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {"expect": "SQLite", "say": "Going with SQLite."}
+  ]
+}
