@@ -9,6 +9,10 @@ import {useSyncExternalStore} from 'react';
 
 import {
   SettingsCard,
+  SettingsGroup,
+  SettingsGroupHead,
+  SettingsGroupHint,
+  SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
 } from '@/components/settings-group';
@@ -55,39 +59,63 @@ export function EditorTab({blurb}: {blurb: string}) {
   return (
     <>
       <SettingsHeader title="Editor" description={blurb} />
-      <SettingsCard>
-        <SettingsRow
-          title="Theme"
-          description="Choose a light or dark appearance. System follows your device settings."
-        >
-          <SettingsSelect
-            aria-label="Editor theme"
-            label={options.find(option => option.value === theme)?.label}
-            value={theme}
-            options={options}
-            onValueChange={value => {
-              if (isThemePreference(value)) setThemePreference(value);
-            }}
-          />
-        </SettingsRow>
-        <SettingsRow
-          title="Working status"
-          description={
-            chosenWords?.description ??
-            'What the transcript says while the agent works.'
-          }
-        >
-          <SettingsSelect
-            aria-label="Working status"
-            label={chosenWords?.label}
-            value={words}
-            options={wordOptions}
-            onValueChange={value => {
-              if (isWorkingWords(value)) setWorkingWords(value);
-            }}
-          />
-        </SettingsRow>
-      </SettingsCard>
+
+      <SettingsGroup>
+        <SettingsGroupHead>
+          <div className="flex flex-col gap-0.5">
+            <SettingsGroupTitle>Appearance</SettingsGroupTitle>
+            <SettingsGroupHint>
+              How the app's windows and panels look.
+            </SettingsGroupHint>
+          </div>
+        </SettingsGroupHead>
+        <SettingsCard>
+          <SettingsRow
+            title="Theme"
+            description="Choose a light or dark appearance. System follows your device settings."
+          >
+            <SettingsSelect
+              aria-label="Editor theme"
+              label={options.find(option => option.value === theme)?.label}
+              value={theme}
+              options={options}
+              onValueChange={value => {
+                if (isThemePreference(value)) setThemePreference(value);
+              }}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsGroup>
+
+      <SettingsGroup>
+        <SettingsGroupHead>
+          <div className="flex flex-col gap-0.5">
+            <SettingsGroupTitle>Transcript</SettingsGroupTitle>
+            <SettingsGroupHint>
+              What a thread shows while the agent is working.
+            </SettingsGroupHint>
+          </div>
+        </SettingsGroupHead>
+        <SettingsCard>
+          <SettingsRow
+            title="Working status"
+            description={
+              chosenWords?.description ??
+              'What the transcript says while the agent works.'
+            }
+          >
+            <SettingsSelect
+              aria-label="Working status"
+              label={chosenWords?.label}
+              value={words}
+              options={wordOptions}
+              onValueChange={value => {
+                if (isWorkingWords(value)) setWorkingWords(value);
+              }}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsGroup>
     </>
   );
 }
