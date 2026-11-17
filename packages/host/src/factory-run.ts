@@ -1,0 +1,157 @@
+import {
+  FACTORY_STEP_KEYS,
+  FACTORY_STEPS,
+  type FactoryCheck,
+  type FactoryMergeRule,
+  type FactoryStep,
+  type FactoryStepRecord,
+} from '@n8n-loop/protocol/host-api/factory';
+import {z} from 'zod';
+
+/** Fixed, so it can sit in the system prompt of every Factory thread; what this piece of work is, is in its context. */
+export const FACTORY_SECTION = `Factory works one goal end to end in its own worktree and branch, one step per turn: ${FACTORY_STEPS.map(s => s.key).join(', ')}. When the context says this thread is Factory work:
+- The context names the step you are on, its rules and its skills. Follow the rules. Load a skill by reading its SKILL.md. When none of your step's skills fits, borrow another step's and name it in factory_step's borrowed.
+- Keep what you make in the work's folder, which the context names: spec.md, proof/ (logs, screenshots, reports), mistakes.md (every mistake you made or caught: what happened, what it cost, the fix) and lessons.md (what should change how Factory works in this project). Commit them with the work. Never edit .factory/memory.md or another piece's folder; the host writes log.md.
+- Finish a step only by calling factory_step. The host checks the proof before it accepts; when it refuses, fix what it says and call it again. When it accepts, end your turn: the next step starts in a turn of its own, maybe on another model.
+- Prove as close to a customer as you can: the running app, a packaged build, a real customer's state. When no skill can reproduce a situation, write one in your step's skills/ folder (a SKILL.md with the steps), even if it takes long.
+- Factory has its own memory, in the context. n8n Loop's long-term memory isn't used here; lessons go in lessons.md.
+- The user approves the spec and the merge on the Factory page, not in the thread. Use ask_user only for a trade-off the spec doesn't settle.`;
+
+/** What `factory_step` needs for each step, as the context tells it. Kept beside the checks the host makes. */
+export const STEP_NEEDS: Record<FactoryStep, string> = {
+  spec: 'spec.md in the work folder, and checks: the "Done when" list, each something a command, a screenshot or a file can prove.',
+  repro:
+    'proof: files in proof/ that show the problem before any fix, e.g. a failing test run. At least one must show a failure.',
+  build: 'the change itself: files changed on the branch outside .factory/.',
+  prove:
+    'checks: every check from the spec, each with the proof file that shows it holds.',
+  review:
+    'proof: the review (e.g. proof/review.md) by a fresh subagent you started with spawn_agent in this step, given only the spec, the diff and the proof. Fix or answer every finding first.',
+  verify:
+    'verdict: agree or disagree, from a fresh subagent you started with spawn_agent in this step that reran every proof from a clean start; proof: its report. Disagree sends the work back to Build.',
+  pr: 'pr: the pull request link. Everything committed and pushed first; the PR description has the spec, the checks and links to their proof.',
+  merge:
+    'merged: true, once the pull request is merged. Push the branch before merging so the last log entry goes with it.',
+};
+
+export const FactoryStepInput = z.object({
+  step: z
+    .enum(FACTORY_STEP_KEYS)
+    .describe('The step you finished; the one the context says you are on.'),
+  summary: z
+    .string()
+    .trim()
+    .min(1)
+    .max(4000)
+    .describe('What you did and why, in a short paragraph, for log.md.'),
+  proof: z
+    .array(z.string().min(1).max(500))
+    .max(50)
+    .optional()
+    .describe(
+      'Proof files this step made, relative to the work folder, e.g. proof/red.log.',
+    ),
+  checks: z
+    .array(
+      z.object({
+        text: z.string().trim().min(1).max(1000),
+        proof: z.string().min(1).max(500).optional(),
+      }),
+    )
+    .max(50)
+    .optional()
+    .describe(
+      'Spec: the "Done when" checks. Prove: every check with its proof file.',
+    ),
+  borrowed: z
+    .array(z.string().min(1).max(200))
+    .max(20)
+    .optional()
+    .describe("Skills you used from other steps' folders, by name."),
+  verdict: z.enum(['agree', 'disagree']).optional().describe('Verify only.'),
+  pr: z.string().url().optional().describe('PR only: the pull request link.'),
+  merged: z.boolean().optional().describe('Merge only.'),
+});
+export type FactoryStepInput = z.infer<typeof FactoryStepInput>;
+
+export const FactoryHandOffInput = z.object({
+  goal: z
+    .string()
+    .trim()
+    .min(1)
+    .max(20_000)
+    .describe(
+      'What Factory should do, with what you found: links, errors, how to reproduce.',
+    ),
+});
+
+export interface StepSkill {
+  step: FactoryStep;
+  name: string;
+  description: string;
+  path: string;
+}
+
+/** What a Factory thread is told about its work at each turn. */
+export function factoryRunContext(w: {
+  title: string;
+  goal: string;
+  branch: string;
+  folder: string;
+  step: FactoryStep;
+  merge: FactoryMergeRule;
+  rules: string[];
+  skills: StepSkill[];
+  checks: FactoryCheck[];
+  history: FactoryStepRecord[];
+  refused: string | null;
+  memory: string;
+}): string {
+  const at = FACTORY_STEPS.findIndex(s => s.key === w.step);
+  const step = FACTORY_STEPS[at] ?? FACTORY_STEPS[0];
+  const own = w.skills.filter(s => s.step === w.step);
+  const others = w.skills.filter(s => s.step !== w.step);
+  const skill = (s: StepSkill) =>
+    `- ${s.name}${s.step === w.step ? '' : ` (${s.step})`}: ${s.description || 'no description'} (\`${s.path}\`)`;
+
+  return [
+    `This thread is Factory work "${w.title}", on branch \`${w.branch}\` in its own worktree. Its folder: \`${w.folder}/\`.`,
+    `Goal, in the user's words:\n${w.goal}`,
+    `You are on step ${at + 1} of ${FACTORY_STEPS.length}, ${step.label}: ${step.does}`,
+    `factory_step needs: ${STEP_NEEDS[w.step]}`,
+    `Rules for ${step.label} (\`.factory/steps/${w.step}/RULES.md\`):\n${w.rules.length ? w.rules.map(r => `- ${r}`).join('\n') : '- none'}`,
+    `${step.label}'s skills:\n${own.length ? own.map(skill).join('\n') : '- none yet'}`,
+    ...(others.length
+      ? [`Other steps' skills, to borrow:\n${others.map(skill).join('\n')}`]
+      : []),
+    ...(w.checks.length
+      ? [
+          `Checks in the spec:\n${w.checks.map(c => `- [${c.proof ? 'x' : ' '}] ${c.text}${c.proof ? ` (\`${c.proof}\`)` : ''}`).join('\n')}`,
+        ]
+      : []),
+    ...(w.history.length
+      ? [
+          `Done so far:\n${w.history.map(h => `- ${h.step}: ${h.summary.split('\n')[0]}`).join('\n')}`,
+        ]
+      : []),
+    ...(w.refused
+      ? [`The host last refused factory_step because: ${w.refused}`]
+      : []),
+    `Merging: ${w.merge === 'auto' ? 'on its own once Verify agreed.' : 'only after the user approves it on the Factory page.'}`,
+    `Factory's memory for this project:\n${w.memory.trim() || 'Nothing yet.'}`,
+  ].join('\n\n');
+}
+
+/** What a watch automation's run is asked: look for regressions since the merge, and hand them back to Factory. */
+export function watchPrompt(w: {
+  title: string;
+  pr: string | null;
+  mergedAt: number;
+  until: number;
+}): string {
+  const when = (t: number) => new Date(t).toISOString();
+
+  return `Factory merged "${w.title}"${w.pr ? ` (${w.pr})` : ''} at ${when(w.mergedAt)}. Until ${when(w.until)}, check whether it caused a regression: new errors in Sentry, drops in PostHog, reports in Slack, failing checks on the default branch, using the services this project has connected.
+
+If you find one this change could have caused, call factory_hand_off with what you found (links, errors, how to reproduce) so Factory fixes it. If not, say what you checked in one line.`;
+}

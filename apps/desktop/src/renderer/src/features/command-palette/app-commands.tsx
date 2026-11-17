@@ -60,6 +60,8 @@ export interface AppCommandsInput {
   reportProblem?: () => void;
   /** Set when threads can be imported from a file here. */
   importThread?: () => void;
+  /** Factory's rows, shown after the actions. */
+  factory?: PaletteCommand[];
 }
 
 /** Everything the Cmd+K palette offers, given what's open now. */
@@ -256,6 +258,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   return [
     ...(a.files ? explorerCommands(a.files) : []),
     ...actions,
+    ...(a.factory ?? []),
     ...pages,
     ...projects,
   ];

@@ -85,7 +85,7 @@ export function Sidebar({
   settingsTab,
   onSettingsTab,
   onCloseSettings,
-  memoryNav,
+  pageNav,
   projectTab,
   projectName,
   onProjectTab,
@@ -109,8 +109,8 @@ export function Sidebar({
   settingsTab: SettingsTabId | null;
   onSettingsTab: (tab: SettingsTabId) => void;
   onCloseSettings: () => void;
-  /** Non-null while the Memory page is open; the sidebar then shows its places. Back closes it like settings. */
-  memoryNav?: ReactNode;
+  /** Non-null while the Memory or Factory page is open; the sidebar then shows its navigation. Back closes it like settings. */
+  pageNav?: ReactNode;
   /** Non-null while an existing project is being edited; the sidebar then shows its sections. */
   projectTab: ProjectTabId | null;
   projectName: string;
@@ -276,7 +276,7 @@ export function Sidebar({
     );
   }
 
-  if (memoryNav) {
+  if (pageNav) {
     return (
       <SidebarFrame>
         <SidebarTop />
@@ -286,7 +286,7 @@ export function Sidebar({
             Back
           </SidebarNav>
         </div>
-        <SidebarScroll>{memoryNav}</SidebarScroll>
+        <SidebarScroll>{pageNav}</SidebarScroll>
       </SidebarFrame>
     );
   }
