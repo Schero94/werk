@@ -55,32 +55,45 @@ function useFetch(projectId: string, placement: Placement): Fetch {
 }
 
 /**
- * The branches whose name has `query` in it, read again as it changes, a moment after typing stops, and once the
- * fetch is over.
+ * Every branch, read once when the dialog opens and again once the fetch is over. Typing filters this list rather than
+ * asking git again: in a repository with thousands of branches each read takes a noticeable moment.
  */
 function useBranches(
   projectId: string,
-  query: string,
   placement: Placement,
   fetched: Fetch,
 ): BranchChoice[] | null {
   const [branches, setBranches] = useState<BranchChoice[] | null>(null);
   useEffect(() => {
     let live = true;
-    const timer = setTimeout(() => {
-      host
-        .listBranches(projectId, query, placement)
-        .then(list => live && setBranches(list))
-        .catch(() => live && setBranches([]));
-    }, 150);
+    host
+      .listBranches(projectId, '', placement)
+      .then(list => live && setBranches(list))
+      .catch(() => live && setBranches(b => b ?? []));
 
     return () => {
       live = false;
-      clearTimeout(timer);
     };
-  }, [projectId, query, placement, fetched]);
+  }, [projectId, placement, fetched]);
 
   return branches;
+}
+
+/** Rows shown of each kind, local and remote-only, so a long list stays quick to draw; typing narrows it. */
+const SHOWN = 60;
+
+/** The free branches whose name has `query` in it, at most `SHOWN` local and `SHOWN` remote-only ones. */
+function filter(all: Branch[], query: string): Branch[] {
+  const q = query.toLowerCase();
+  const counts = {local: 0, remote: 0};
+
+  return all.filter(b => {
+    if (b.taken) return false;
+    if (q && !b.name.toLowerCase().includes(q)) return false;
+    const kind = b.remote ? 'remote' : 'local';
+
+    return counts[kind]++ < SHOWN;
+  });
 }
 
 /** One branch as the dialog shows it: a remote one goes by its plain name, as the local branch it will become. */
@@ -160,16 +173,15 @@ export function NewWorktreeDialog({
   const list = useRef<HTMLDivElement>(null);
 
   const fetched = useFetch(projectId, placement);
-  const found = useBranches(projectId, query.trim(), placement, fetched);
-  const matches = useMemo(() => merge(found ?? []), [found]);
+  const found = useBranches(projectId, placement, fetched);
+  const all = useMemo(() => merge(found ?? []), [found]);
+  const matches = useMemo(() => filter(all, query.trim()), [all, query]);
 
   // Spaces become dashes, since a branch name can't have them.
   const name = query.trim().replace(/\s+/g, '-');
-  const same = matches.find(b => b.name === name);
+  const same = all.find(b => b.name === name);
   const rows: Row[] = [
-    ...matches
-      .filter(b => !b.taken)
-      .map(b => ({kind: 'branch' as const, branch: b})),
+    ...matches.map(b => ({kind: 'branch' as const, branch: b})),
     ...(name && !same ? [{kind: 'create' as const, name}] : []),
   ];
 
@@ -245,7 +257,9 @@ export function NewWorktreeDialog({
   };
 
   let enter: ReactNode = row?.kind === 'create' ? 'Create' : 'Open';
-  if (pending) enter = <SpinnerIcon key="pending" size={11} />;
+  // Inline, so the hint keeps its line: the spinner is a block otherwise.
+  if (pending)
+    enter = <SpinnerIcon size={11} className="inline-block align-[-1px]" />;
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>

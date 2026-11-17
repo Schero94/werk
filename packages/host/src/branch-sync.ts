@@ -34,18 +34,24 @@ export async function refreshWorktreeBranches(
   const {store} = ctx;
   const project = store.project(projectId);
   if (!project?.worktrees?.length) return false;
-  const actual = new Map<string, (string | null)[]>();
-
-  for (const w of project.worktrees) {
-    actual.set(
-      w.id,
-      await Promise.all(
-        w.repos.map(r =>
-          g.exists(r.path).then(e => (e ? g.currentBranch(r.path) : null)),
-        ),
+  // All at once: reading a branch is quick, but one worktree after another adds up across dozens.
+  const actual = new Map<string, (string | null)[]>(
+    await Promise.all(
+      project.worktrees.map(
+        async w =>
+          [
+            w.id,
+            await Promise.all(
+              w.repos.map(r =>
+                g
+                  .exists(r.path)
+                  .then(e => (e ? g.currentBranch(r.path) : null)),
+              ),
+            ),
+          ] as const,
       ),
-    );
-  }
+    ),
+  );
 
   // Another operation may have started while git was being read; what was read could be half way through it.
   if (moving.has(projectId)) return false;

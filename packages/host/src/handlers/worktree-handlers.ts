@@ -18,6 +18,7 @@ import * as conflicts from '../conflicts';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {type Git, localRepos, splitRemoteRef} from '../git';
+import {mapLimit} from '../map-limit';
 import {sandboxMounts, type StoredWorktree} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
 import * as wt from '../worktrees';
@@ -55,6 +56,9 @@ interface PlaceMachine {
   /** What the main checkout is called: Local or Cloud. */
   label: string;
 }
+
+/** Worktrees whose status is read at once: enough to overlap git's waits, few enough not to swamp the disk. */
+const STATUS_CONCURRENCY = 6;
 
 const EMPTY: BranchStatus = {
   dirty: 0,
@@ -699,14 +703,18 @@ function worktreeKit(ctx: AppContext) {
       const m = machineFor(projectId, placement);
       const roots = await m.roots();
       const repos = await currentRepos(roots, m.g);
-      const worktrees: WorktreeStatus['worktrees'] = {};
+      // A few at a time rather than one after another: each runs git status, which takes about half a second in a
+      // large repository, and a project can have dozens of worktrees.
+      const own = (p.worktrees ?? []).filter(w => placementOf(w) === placement);
+      const [current, statuses] = await Promise.all([
+        wt.branchStatus(repos, m.g),
+        mapLimit(own, STATUS_CONCURRENCY, w => wt.branchStatus(w.repos, m.g)),
+      ]);
 
-      for (const w of p.worktrees ?? []) {
-        if (placementOf(w) !== placement) continue;
-        worktrees[w.id] = await wt.branchStatus(w.repos, m.g);
-      }
+      const worktrees: WorktreeStatus['worktrees'] = Object.fromEntries(
+        own.map((w, i) => [w.id, statuses[i] ?? EMPTY]),
+      );
 
-      const current = await wt.branchStatus(repos, m.g);
       // Every repository gets a line, detached ones too (branchStatus only sees those on a branch).
       const each =
         roots.length > 1
@@ -967,12 +975,10 @@ function worktreeKit(ctx: AppContext) {
       const remotes = await m.g.remoteNames(root);
       const q = query.trim().toLowerCase();
       const out: BranchChoice[] = [];
-      const counts = {local: 0, remote: 0};
 
+      // All of them: the dialog reads the list once and filters it as the user types.
       for (const b of all) {
         if (q && !b.name.toLowerCase().includes(q)) continue;
-        if (counts[b.kind] >= 60) continue;
-        counts[b.kind]++;
         let taken: string | null = null;
 
         if (b.kind === 'local') taken = where.get(b.name) ?? null;
