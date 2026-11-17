@@ -33,6 +33,8 @@ export function resolveRuntime(
   projectId: string,
   threadId: string | null,
   cloud?: CloudThreads,
+  /** Folders outside the project a local sandbox may write, e.g. where learned skills' scripts keep state. */
+  writable: readonly string[] = [],
 ) {
   const project = store.project(projectId);
   if (!project) throw new ProjectError('Project not found.');
@@ -52,7 +54,15 @@ export function resolveRuntime(
     } catch (err) {
       throw new ProjectError((err as Error).message);
     }
-  } else sandbox = localSandbox(settings, store, sandboxes, project, threadId);
+  } else
+    sandbox = localSandbox(
+      settings,
+      store,
+      sandboxes,
+      project,
+      threadId,
+      writable,
+    );
 
   const thread = threadId ? store.thread(threadId) : undefined;
   const config = settings.modelFor(thread?.modelId);
@@ -97,6 +107,7 @@ function localSandbox(
   sandboxes: SandboxFactory,
   project: StoredProject,
   threadId: string | null,
+  writable: readonly string[] = [],
 ): Sandbox {
   const problem = project.sources.map(sourceProblem).find(Boolean);
   if (problem)
@@ -131,7 +142,10 @@ function localSandbox(
 
   const sandbox = sandboxes({mounts, allowNetwork: network});
   // Folders outside the project the user always allows are open from the start, so shell commands can write there too.
-  for (const dir of allowedFolders(settings.rules, project.id))
+  for (const dir of [
+    ...allowedFolders(settings.rules, project.id),
+    ...writable,
+  ])
     sandbox.allowFolder?.(dir);
 
   return sandbox;

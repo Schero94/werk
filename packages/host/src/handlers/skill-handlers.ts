@@ -10,7 +10,12 @@ function skillsFor(ctx: AppContext, projectId: string | undefined) {
 
   return listSkills(
     project?.id ?? null,
-    skillRoots(project?.dirs ?? [], undefined, ctx.env.appSkillsDir),
+    skillRoots(
+      project?.dirs ?? [],
+      undefined,
+      ctx.env.appSkillsDir,
+      projectId ? ctx.learnedFor(projectId)?.dir : undefined,
+    ),
   );
 }
 

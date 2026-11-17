@@ -2,33 +2,66 @@ import type {Dirent} from 'node:fs';
 import {readdir, readFile, realpath} from 'node:fs/promises';
 import path from 'node:path';
 
-import {LOAD_SKILL, type SkillInfo} from '@n8n-loop/protocol';
+import {
+  APP_TOOLS,
+  LOAD_SKILL,
+  type SkillInfo,
+  WRITE_SKILL,
+} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import type {ToolProvider} from '../providers.ts';
-import {clip, defineTool, fail, ok, toolFromDef} from '../tools/define-tool.ts';
+import {
+  clip,
+  defineTool,
+  fail,
+  ok,
+  type Tool,
+  toolFromDef,
+} from '../tools/define-tool.ts';
+import type {LearnedSkills} from './learned.ts';
+import {skillWriteTool} from './skill-write-tool.ts';
 import {frontmatter, listSkills, skillRoots} from './skills.ts';
 
 const MAX_FILE_CHARS = 100_000;
 const MAX_LISTED_FILES = 100;
 const MAX_DEPTH = 4;
 
+/** The project's learned skills, for a thread whose project keeps long-term memory. */
+export interface LearnedSkillsOptions {
+  store: LearnedSkills;
+  threadId: string;
+}
+
+const LEARNED_BODY = [
+  `Skills you learned for this project are listed as (learned): n8n Loop keeps them, not the repository. Use ${WRITE_SKILL} to improve them as you work:`,
+  `- note: when following a skill surprised you (a step was wrong, missing, or needed a workaround), one or two sentences. Works on any listed skill.`,
+  `- update: when you had to depart from your learned skill and the new way worked; say why in reason.`,
+  `- create: when you finished a multi-step procedure for this project that will come up again, especially one with a script that took work to get right. A single fact goes to ${APP_TOOLS.memory} instead; a procedure goes here.`,
+  `If a skill's steps fail, finish the task, then fix the skill in the same turn. Every change is kept in its history and can be undone. A skill's scripts may keep what they need between runs in its state folder, which ${LOAD_SKILL} names.`,
+].join('\n');
+
 /**
- * The skills shipped with the app (`appDir`) and in the home folder's and the project's `.agents/skills`, as a list in
- * the context and a tool that loads one. A project skill replaces a global one of the same name, and both replace the
- * app's. The list is read again at each turn, so a skill saved
+ * The skills shipped with the app (`appDir`), in the home folder's `.agents/skills`, learned for the project
+ * (`learned`) and in the project's `.agents/skills`, as a list in the context and a tool that loads one. Each replaces
+ * one of the same name earlier in that order. The list is read again at each turn, so a skill saved
  * mid-session shows up in the next reminder; the tool reads the files when called, so edits show up too. The tool and its guidance are there even
  * without skills, so saving the first one changes the context rather than the system prompt and tool list.
+ * With `learned`, a `skill` tool writes the project's learned skills and notes on any of them.
  */
 export async function skillsForSession(
   projectDirs: readonly string[],
   home?: string,
   appDir?: string,
+  learned?: LearnedSkillsOptions,
 ): Promise<ToolProvider> {
-  const scan = () => scanSkills(projectDirs, home, appDir);
+  const scan = () => scanSkills(projectDirs, home, appDir, learned?.store.dir);
   let byName = await scan();
 
-  const body = `Skills are instructions for specific kinds of tasks, saved by the user or shipped with the app; the context lists them. Before starting a task that matches a skill's description, call ${LOAD_SKILL} with its name and follow what it says.`;
+  const body = [
+    `Skills are instructions for specific kinds of tasks, saved by the user or shipped with the app; the context lists them. Before starting a task that matches a skill's description, call ${LOAD_SKILL} with its name and follow what it says.`,
+    ...(learned ? [LEARNED_BODY] : []),
+  ].join('\n');
 
   const refreshContext = async () => {
     byName = await scan();
@@ -81,12 +114,26 @@ export async function skillsForSession(
       const text = await readFile(skill.file, 'utf8');
       const instructions = (frontmatter(text)?.body ?? text).trim();
       const files = (await listFiles(dir)).filter(f => f !== 'SKILL.md');
+      const notes = learned
+        ? (await learned.store.notes(name).catch(() => '')).trim()
+        : '';
+
       const output = [
         `Skill folder: ${dir}`,
+        ...(learned
+          ? [
+              `State folder (its scripts may read and write here between runs): ${learned.store.stateDir(name)}`,
+            ]
+          : []),
         clip(instructions, MAX_FILE_CHARS),
         ...(files.length
           ? [
               `Other files, read with ${LOAD_SKILL}'s file:\n${files.map(f => `- ${f}`).join('\n')}`,
+            ]
+          : []),
+        ...(notes
+          ? [
+              `Notes from earlier uses (newest last; they win where they disagree with the steps):\n${notes}`,
             ]
           : []),
       ].join('\n\n');
@@ -95,8 +142,16 @@ export async function skillsForSession(
     },
   });
 
+  const tools: Record<string, Tool> = {[LOAD_SKILL]: toolFromDef(loadSkill)};
+
+  if (learned)
+    tools[WRITE_SKILL] = skillWriteTool({
+      ...learned,
+      skills: async () => (byName = await scan()),
+    });
+
   return {
-    tools: {[LOAD_SKILL]: toolFromDef(loadSkill)},
+    tools,
     sections: [
       {
         slot: 'skills',
@@ -116,29 +171,38 @@ function renderList(byName: Map<string, SkillInfo>): string {
 
   return listed.length
     ? listed
-        .map(
-          s =>
-            `- ${s.name}: ${s.description}${s.scope === 'project' ? ' (this project)' : s.scope === 'app' ? ' (built in)' : ''}`,
-        )
+        .map(s => `- ${s.name}: ${s.description}${SCOPE_LABEL[s.scope]}`)
         .join('\n')
     : 'No skills saved.';
 }
 
+const SCOPE_LABEL: Record<SkillInfo['scope'], string> = {
+  app: ' (built in)',
+  global: '',
+  learned: ' (learned)',
+  project: ' (this project)',
+};
+
 const PRECEDENCE: Record<SkillInfo['scope'], number> = {
   app: 0,
   global: 1,
-  project: 2,
+  learned: 2,
+  project: 3,
 };
 
-/** The skills by name; a project skill replaces a global one of the same name, and both replace the app's. */
-async function scanSkills(
+/**
+ * The skills by name; each replaces one of the same name earlier in the order app, global, learned, project. A skill
+ * the team checked into the repository wins over what the agent learned on its own.
+ */
+export async function scanSkills(
   projectDirs: readonly string[],
   home?: string,
   appDir?: string,
+  learnedDir?: string,
 ): Promise<Map<string, SkillInfo>> {
   const {skills} = await listSkills(
     null,
-    skillRoots(projectDirs, home, appDir),
+    skillRoots(projectDirs, home, appDir, learnedDir),
   );
 
   const byName = new Map<string, SkillInfo>();

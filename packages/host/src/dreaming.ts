@@ -1,7 +1,12 @@
 import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {dream, type MemoryModel} from '@n8n-loop/core';
+import {
+  dream,
+  type LearnedSkills,
+  type MemoryModel,
+  skillPass,
+} from '@n8n-loop/core';
 import {
   type MemoryEntry,
   type MemoryScope,
@@ -55,6 +60,17 @@ export interface DreamerDeps {
     scope: MemoryScope,
     entries: readonly MemoryEntry[],
   ): Promise<Record<string, string[]>>;
+  /**
+   * The learned skills kept for a scope, with the other skills its project sees, when it's a project's with memory
+   * on; their pass runs after memory's.
+   */
+  skills?(scope: MemoryScope): Promise<
+    | {
+        store: LearnedSkills;
+        others: {name: string; description: string}[];
+      }
+    | undefined
+  >;
 }
 
 /** What a run changed. */
@@ -197,6 +213,31 @@ export class Dreamer {
           outputTokens += result.usage.outputTokens;
         } catch (err) {
           console.warn(`[memory] dreaming over ${key} failed:`, err);
+        }
+
+        // After memory's pass, so a skill made from entries sees them tidied.
+        try {
+          const skills = await this.deps.skills?.(scope);
+
+          if (skills) {
+            const result = await skillPass({
+              store: skills.store,
+              model,
+              runId,
+              memory: {store: this.deps.memory, scope},
+              others: skills.others,
+              now,
+            });
+
+            applied += result.applied;
+            calls += result.calls;
+            inputTokens += result.usage.inputTokens;
+            outputTokens += result.usage.outputTokens;
+            for (const line of result.log)
+              console.info(`[skills] ${key}: ${line}`);
+          }
+        } catch (err) {
+          console.warn(`[skills] the skill pass over ${key} failed:`, err);
         }
       }
     } finally {

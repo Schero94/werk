@@ -16,15 +16,18 @@ export interface SkillRoot {
 
 /** What the app's own skills folder is called where the user sees it. */
 const APP_SKILLS_LABEL = 'n8n Loop';
+/** What the folder of the project's learned skills is called where the user sees it. */
+export const LEARNED_SKILLS_LABEL = 'Learned by n8n Loop';
 
 /**
- * Where to look for skills: the ones shipped with the app (`appDir`, when it has any), the home folder's, then each
- * project folder's.
+ * Where to look for skills: the ones shipped with the app (`appDir`, when it has any), the home folder's, the ones the
+ * agent learned for the project (`learnedDir`, kept by the host), then each project folder's.
  */
 export function skillRoots(
   projectDirs: readonly string[],
   home = os.homedir(),
   appDir?: string,
+  learnedDir?: string,
 ): SkillRoot[] {
   const tilde = (p: string) =>
     p === home || p.startsWith(home + path.sep)
@@ -37,6 +40,15 @@ export function skillRoots(
       ? [{dir: appDir, scope: 'app' as const, label: APP_SKILLS_LABEL}]
       : []),
     {dir: global, scope: 'global', label: tilde(global)},
+    ...(learnedDir
+      ? [
+          {
+            dir: learnedDir,
+            scope: 'learned' as const,
+            label: LEARNED_SKILLS_LABEL,
+          },
+        ]
+      : []),
   ];
 
   for (const project of projectDirs) {

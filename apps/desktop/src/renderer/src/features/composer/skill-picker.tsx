@@ -105,6 +105,7 @@ export function SkillPicker({
                 <span className="min-w-0 flex-1 truncate">{s.name}</span>
                 {s.scope === 'global' && <CommandMeta>global</CommandMeta>}
                 {s.scope === 'app' && <CommandMeta>built in</CommandMeta>}
+                {s.scope === 'learned' && <CommandMeta>learned</CommandMeta>}
               </CommandItem>
             ))}
           </div>

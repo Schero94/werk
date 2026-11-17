@@ -8,6 +8,7 @@ import {
   type Catalog,
   memoryTools,
   mergeProviders,
+  scanSkills,
   type SettingsHost,
   skillsForSession,
   snapshotCatalog,
@@ -57,9 +58,11 @@ import {
   resolveRuntime,
   resolveSubagentModel,
 } from './runtime';
+import {SkillWatch} from './skill-watch';
 import {sandboxMounts} from './sources';
 import {JsonMemoryStore} from './stores/memory-store';
 import type {SettingsStore} from './stores/settings-store';
+import {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
 import {ThreadRegistry} from './thread-registry';
 import {localThreadRepos} from './thread-repos';
@@ -102,6 +105,10 @@ export class AppContext {
   readonly memory: MemoryStore;
   /** Tidies long-term memory once a day, as proposals the user approves. */
   readonly dreamer: Dreamer;
+  /** Skills the agent learned for each project, kept in the data folder rather than the repository. */
+  readonly learnedSkills: SkillStores;
+  /** Records how each use of a skill went, for the daily pass. */
+  readonly skillWatch: SkillWatch;
   /** The single gate for background memory writes, and the triggers that feed it. */
   readonly memoryWatch: MemoryWatch;
   /** Cloud threads' sandboxes, one box each. */
@@ -153,6 +160,18 @@ export class AppContext {
 
     const memory = new JsonMemoryStore(env, () => settings.secretValues());
     this.memory = memory;
+    this.learnedSkills = new SkillStores(env.dataDir, () =>
+      settings.secretValues(),
+    );
+
+    this.skillWatch = new SkillWatch({
+      storeFor: threadId => {
+        const projectId = store.thread(threadId)?.projectId;
+
+        return projectId ? this.learnedFor(projectId) : undefined;
+      },
+    });
+
     this.memory.watch(() => push('memoryChanged', null));
     this.dreamer = new Dreamer({
       env,
@@ -170,6 +189,24 @@ export class AppContext {
           .filter(s => s.kind === 'system'),
       ],
       readSource: async (scope, from) => readMemorySource(store, scope, from),
+      skills: async scope => {
+        const project = store.projects.find(
+          p =>
+            memoryOn(store, p.id) &&
+            memoryScopeKey(projectMemoryScopes(store, p.id).project) ===
+              memoryScopeKey(scope),
+        );
+
+        if (!project) return undefined;
+        const dirs = this.mcpProject(project.id)?.dirs ?? [];
+        const others = [
+          ...(
+            await scanSkills(dirs, undefined, this.env.appSkillsDir)
+          ).values(),
+        ].map(s => ({name: s.name, description: s.description}));
+
+        return {store: this.learnedSkills.for(scope), others};
+      },
       gone: (scope, entries) => goneFromCode(store, scope, entries),
       // Asked when a run starts, by which time the watch exists.
       seen: () => this.memoryWatch.seen(),
@@ -279,7 +316,13 @@ export class AppContext {
         const onChanged = () => invalidateSessions(this);
 
         const [skills, mcp, memory] = await Promise.all([
-          skillsForSession(project.dirs, undefined, this.env.appSkillsDir),
+          skillsForSession(
+            project.dirs,
+            undefined,
+            this.env.appSkillsDir,
+            ((store = this.learnedFor(projectId)) =>
+              store && {store, threadId})(),
+          ),
           // An automation's run gets only the servers it was given.
           this.mcp.forSession(store.thread(threadId)?.mcpServers),
           memoryOn(store, projectId)
@@ -361,6 +404,7 @@ export class AppContext {
       },
       onThreadEvent: (threadId, event) => {
         this.memoryWatch.onEvent(threadId, event);
+        this.skillWatch.onEvent(threadId, event);
         this.automations.onThreadEvent(threadId, event);
       },
       onTurnFinished: threadId => {
@@ -594,6 +638,18 @@ export class AppContext {
   }
 
   runtime(projectId: string, threadId: string | null) {
+    const learned = this.learnedFor(projectId);
+    let writable: string[] = [];
+
+    // Opened when the sandbox is made, not when a skill is loaded: a sandbox made again later must still reach it.
+    if (learned)
+      try {
+        mkdirSync(learned.stateRoot, {recursive: true});
+        writable = [learned.stateRoot];
+      } catch {
+        // Scripts can't keep state; skills still load.
+      }
+
     return resolveRuntime(
       this.settings,
       this.store,
@@ -602,6 +658,17 @@ export class AppContext {
       projectId,
       threadId,
       this.cloud,
+      writable,
+    );
+  }
+
+  /** The project's learned skills; none while its memory is off. */
+  learnedFor(projectId: string) {
+    if (!this.store.project(projectId) || !memoryOn(this.store, projectId))
+      return undefined;
+
+    return this.learnedSkills.for(
+      projectMemoryScopes(this.store, projectId).project,
     );
   }
 

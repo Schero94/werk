@@ -1,0 +1,404 @@
+import assert from 'node:assert/strict';
+import {
+  existsSync,
+  mkdtempSync,
+  realpathSync,
+  writeFileSync,
+  mkdirSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {test} from 'node:test';
+
+import {
+  listSkills,
+  skillPass,
+  skillRoots,
+  skillsForSession,
+} from '@n8n-loop/core';
+import {LOAD_SKILL, type CoreEvent, WRITE_SKILL} from '@n8n-loop/protocol';
+
+import {SkillWatch} from '../src/skill-watch';
+import {SkillStores, scopeFolder} from '../src/stores/skill-store';
+
+const DAY = 24 * 60 * 60_000;
+const ctx = {} as never;
+
+function setup() {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'loop-learned-')));
+  const stores = new SkillStores(join(base, 'data'), () => [
+    'sk-saved-secret-value',
+  ]);
+
+  const store = stores.for({kind: 'repo', remote: 'github.com/acme/app'});
+  const project = join(base, 'project');
+  mkdirSync(project, {recursive: true});
+
+  return {base, stores, store, project};
+}
+
+const thread = {actor: 'thread:t1' as const};
+
+test('a scope keeps its skills in its own folder, shared by every checkout of the repository', () => {
+  const {stores} = setup();
+  const a = stores.for({kind: 'repo', remote: 'github.com/acme/app'});
+  const b = stores.for({kind: 'repo', remote: 'github.com/acme/app'});
+  const other = stores.for({kind: 'project', projectId: 'p1'});
+  assert.equal(a.dir, b.dir);
+  assert.notEqual(a.dir, other.dir);
+  assert.match(
+    scopeFolder({kind: 'repo', remote: 'github.com/acme/app'}),
+    /^[\w.-]+$/,
+  );
+});
+
+test('learned skills are listed between global and project ones, and a repo skill of the same name hides one', async () => {
+  const {store, project} = setup();
+  await store.writeSkill(
+    'deploy',
+    {description: 'Learned deploy.', body: '1. Ship.'},
+    thread,
+  );
+
+  await store.writeSkill(
+    'release',
+    {description: 'Cuts a release.', body: '1. Tag.'},
+    thread,
+  );
+
+  mkdirSync(join(project, '.agents/skills/deploy'), {recursive: true});
+  writeFileSync(
+    join(project, '.agents/skills/deploy/SKILL.md'),
+    '---\ndescription: The team deploy.\n---\nTeam.',
+  );
+
+  const {sections} = await skillsForSession(
+    [project],
+    join(project, 'no-home'),
+    undefined,
+    {
+      store,
+      threadId: 't1',
+    },
+  );
+
+  assert.deepEqual(sections?.[0]?.context?.split('\n'), [
+    '- deploy: The team deploy. (this project)',
+    '- release: Cuts a release. (learned)',
+  ]);
+
+  // The Skills page sees them under their own label; the store's hidden folders aren't skills.
+  await store.addNote('release', 'Push the tag too.', thread);
+  const view = await listSkills(
+    'p',
+    skillRoots([project], join(project, 'no-home'), undefined, store.dir),
+  );
+
+  const learned = view.skills
+    .filter(s => s.scope === 'learned')
+    .map(s => [s.name, s.location]);
+
+  assert.deepEqual(learned, [
+    ['deploy', 'Learned by n8n Loop'],
+    ['release', 'Learned by n8n Loop'],
+  ]);
+
+  assert.deepEqual(view.problems, []);
+});
+
+test('the agent creates, changes, notes on and restores a learned skill, and loading it shows notes and state folder', async () => {
+  const {store, project} = setup();
+  const {tools} = await skillsForSession(
+    [project],
+    join(project, 'no-home'),
+    undefined,
+    {
+      store,
+      threadId: 't1',
+    },
+  );
+
+  const skill = tools[WRITE_SKILL]!;
+  const load = tools[LOAD_SKILL]!;
+
+  const created = await skill.run(
+    {
+      action: 'create',
+      name: 'run-migrations',
+      description: 'Runs database migrations.',
+      body: '1. pnpm db:migrate',
+    },
+    ctx,
+  );
+
+  assert.ok(created.ok, created.output);
+  assert.ok(
+    (
+      await skill.run(
+        {
+          action: 'write_file',
+          name: 'run-migrations',
+          file: 'scripts/check.sh',
+          body: 'echo ok',
+        },
+        ctx,
+      )
+    ).ok,
+  );
+
+  assert.ok(
+    (
+      await skill.run(
+        {
+          action: 'update',
+          name: 'run-migrations',
+          description: 'Runs database migrations.',
+          body: '1. pnpm db:migrate --dry-run\n2. pnpm db:migrate',
+          reason: 'Dry run first caught a bad migration.',
+        },
+        ctx,
+      )
+    ).ok,
+  );
+
+  assert.ok(
+    (
+      await skill.run(
+        {
+          action: 'note',
+          name: 'run-migrations',
+          text: 'Needs the dev database up.',
+        },
+        ctx,
+      )
+    ).ok,
+  );
+
+  assert.equal(await store.version('run-migrations'), 2);
+
+  const loaded = await load.run({name: 'run-migrations'}, ctx);
+  assert.match(loaded.output, /--dry-run/);
+  assert.match(loaded.output, /Needs the dev database up\./);
+  assert.match(loaded.output, /scripts\/check\.sh/);
+  assert.ok(loaded.output.includes(store.stateDir('run-migrations')));
+
+  const restored = await skill.run(
+    {
+      action: 'restore',
+      name: 'run-migrations',
+      version: 1,
+      reason: 'The dry run flag broke.',
+    },
+    ctx,
+  );
+
+  assert.ok(restored.ok, restored.output);
+  assert.doesNotMatch((await store.read('run-migrations'))!, /dry-run/);
+  assert.equal(await store.version('run-migrations'), 3);
+
+  // Deleted, then brought back whole, with its script.
+  assert.ok(
+    (
+      await skill.run(
+        {action: 'delete', name: 'run-migrations', reason: 'Trying it.'},
+        ctx,
+      )
+    ).ok,
+  );
+
+  assert.deepEqual(await store.names(), []);
+  await store.restore('run-migrations', 3, {actor: 'user'});
+  assert.deepEqual(await store.files('run-migrations'), ['scripts/check.sh']);
+});
+
+test('the tool refuses what it must: repo skills, secrets, paths outside the folder', async () => {
+  const {store, project} = setup();
+  mkdirSync(join(project, '.agents/skills/team'), {recursive: true});
+  writeFileSync(
+    join(project, '.agents/skills/team/SKILL.md'),
+    '---\ndescription: Team.\n---\nTeam.',
+  );
+
+  const {tools} = await skillsForSession(
+    [project],
+    join(project, 'no-home'),
+    undefined,
+    {store, threadId: 't1'},
+  );
+
+  const skill = tools[WRITE_SKILL]!;
+
+  const repo = await skill.run(
+    {action: 'update', name: 'team', description: 'x', body: 'y', reason: 'z'},
+    ctx,
+  );
+
+  assert.equal(repo.ok, false);
+  assert.match(repo.output, /note/i);
+  // A note on a repo skill is fine: it is kept beside the learned ones, not in the repository.
+  assert.ok(
+    (
+      await skill.run(
+        {action: 'note', name: 'team', text: 'Step 2 is out of date.'},
+        ctx,
+      )
+    ).ok,
+  );
+
+  assert.match(await store.notes('team'), /out of date/);
+  assert.equal(
+    existsSync(join(project, '.agents/skills/team/notes.md')),
+    false,
+  );
+
+  const secret = await skill.run(
+    {
+      action: 'create',
+      name: 'leaky',
+      description: 'Leaks.',
+      body: 'export TOKEN=sk-saved-secret-value',
+    },
+    ctx,
+  );
+
+  assert.equal(secret.ok, false);
+  assert.match(secret.output, /secret/);
+
+  await store.writeSkill('ok', {description: 'Fine.', body: 'Fine.'}, thread);
+  for (const file of ['../escape.sh', '/etc/passwd', '.hidden', 'a/../../b'])
+    assert.equal(
+      (
+        await skill.run(
+          {action: 'write_file', name: 'ok', file, body: 'x'},
+          ctx,
+        )
+      ).ok,
+      false,
+      file,
+    );
+});
+
+test('the watch records each use: used when the turn ran to its end, corrected with what the user said', async () => {
+  const {store} = setup();
+  await store.writeSkill(
+    'deploy',
+    {description: 'Deploys.', body: '1. Ship.'},
+    thread,
+  );
+
+  const watch = new SkillWatch({storeFor: () => store});
+  const base = {threadId: 't1', turnId: 'u1'} as const;
+
+  const turn = (events: Partial<CoreEvent>[]) => {
+    for (const e of events) watch.onEvent('t1', {...base, ...e} as CoreEvent);
+  };
+
+  turn([
+    {type: 'turn.started', text: 'Deploy to staging'},
+    {
+      type: 'tool.started',
+      callId: 'c1',
+      tool: LOAD_SKILL,
+      input: {name: 'deploy'},
+    },
+    {type: 'tool.finished', callId: 'c1', ok: true, summary: ''},
+    {type: 'turn.finished', status: 'completed'} as Partial<CoreEvent>,
+  ]);
+
+  turn([
+    {type: 'turn.started', text: 'Deploy to prod'},
+    {
+      type: 'tool.started',
+      callId: 'c2',
+      tool: LOAD_SKILL,
+      input: {name: 'deploy'},
+    },
+    {type: 'tool.finished', callId: 'c2', ok: true, summary: ''},
+    {type: 'turn.steered', text: 'No, use the blue-green script', at: 1},
+    {type: 'turn.finished', status: 'completed'} as Partial<CoreEvent>,
+  ]);
+
+  // A turn that failed says nothing about the skill.
+  turn([
+    {type: 'turn.started', text: 'Deploy again'},
+    {
+      type: 'tool.started',
+      callId: 'c3',
+      tool: LOAD_SKILL,
+      input: {name: 'deploy'},
+    },
+    {type: 'tool.finished', callId: 'c3', ok: true, summary: ''},
+    {type: 'turn.finished', status: 'failed'} as Partial<CoreEvent>,
+  ]);
+
+  await new Promise(r => setTimeout(r, 50));
+  const runs = await store.runs('deploy');
+  assert.deepEqual(
+    runs.map(r => [r.outcome, r.version, r.steer]),
+    [
+      ['used', 1, undefined],
+      ['corrected', 1, 'No, use the blue-green script'],
+    ],
+  );
+
+  assert.deepEqual(
+    (await store.evals('deploy')).map(e => e.task),
+    ['Deploy to staging', 'Deploy to prod'],
+  );
+});
+
+test('the daily pass rolls back a version that does clearly worse, and retires what nobody uses', async () => {
+  const {store} = setup();
+  const now = Date.now();
+  await store.writeSkill(
+    'deploy',
+    {description: 'Deploys.', body: 'v1'},
+    thread,
+  );
+
+  await store.writeSkill(
+    'deploy',
+    {description: 'Deploys.', body: 'v2'},
+    thread,
+  );
+
+  for (let i = 0; i < 4; i++)
+    await store.logRun('deploy', {
+      at: now - 1000,
+      threadId: `a${i}`,
+      version: 1,
+      outcome: 'used',
+    });
+  for (let i = 0; i < 5; i++)
+    await store.logRun('deploy', {
+      at: now,
+      threadId: `b${i}`,
+      version: 2,
+      outcome: i ? 'corrected' : 'used',
+    });
+
+  await store.writeSkill('old', {description: 'Old.', body: 'Old.'}, thread);
+
+  const result = await skillPass({
+    store,
+    model: {} as never,
+    runId: 'test',
+    countOnly: true,
+    now: now + 1000,
+  });
+
+  assert.deepEqual(result.log, ['rolled deploy back to version 1']);
+  assert.match((await store.read('deploy'))!, /v1/);
+  assert.equal((await store.history('deploy')).at(-1)?.actor, 'dream:test');
+
+  const later = await skillPass({
+    store,
+    model: {} as never,
+    runId: 'later',
+    countOnly: true,
+    now: now + 61 * DAY,
+  });
+
+  assert.ok(later.log.includes('retired old'));
+  assert.ok(!(await store.names()).includes('old'));
+});

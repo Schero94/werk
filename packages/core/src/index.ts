@@ -219,13 +219,38 @@ export {
   ToolNameClash,
   type ToolProvider,
 } from './control/capabilities/providers.ts';
-export {skillsForSession} from './control/capabilities/skills/skill-tools.ts';
 export {
+  type LearnedSkillsOptions,
+  scanSkills,
+  skillsForSession,
+} from './control/capabilities/skills/skill-tools.ts';
+export {
+  frontmatter,
+  LEARNED_SKILLS_LABEL,
   listSkills,
   parseSkill,
   type SkillRoot,
   skillRoots,
 } from './control/capabilities/skills/skills.ts';
+export {
+  composeSkill,
+  LEARNED_LIMITS,
+  type LearnedSkills,
+  SKILL_NAME,
+  type SkillActor,
+  type SkillEval,
+  type SkillOutcome,
+  type SkillRevision,
+  type SkillRun,
+  type SkillWriteMeta,
+} from './control/capabilities/skills/learned.ts';
+export {
+  rollbackTarget,
+  skillPass,
+  type SkillPassInput,
+  type SkillPassResult,
+  successRate,
+} from './intelligence/skills/pass.ts';
 export {askUserTools} from './control/capabilities/tools/ask-user.ts';
 export {
   fail,
