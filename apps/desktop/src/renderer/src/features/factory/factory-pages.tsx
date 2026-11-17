@@ -5,6 +5,7 @@ import {
   type FactoryFileContent,
   type FactoryStep,
   type FactoryStepSettings,
+  type FactoryStepSkill,
   type FactoryFolder,
   type FactorySettings,
   type FactoryView,
@@ -45,6 +46,7 @@ import {
   SettingsCard,
   SettingsGroup,
   SettingsGroupHead,
+  SettingsGroupHint,
   SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
@@ -589,6 +591,46 @@ function WorkPage({
         </SettingsCard>
       </SettingsGroup>
 
+      {w.plan.length > 0 && (
+        <SettingsGroup>
+          <SettingsGroupHead>
+            <SettingsGroupTitle>Skills planned</SettingsGroupTitle>
+          </SettingsGroupHead>
+          <SettingsCard>
+            {w.plan.map(p => {
+              const ran = w.history.findLast(h => h.step === p.step);
+              const loaded = new Set(ran?.skills?.map(s => s.name));
+
+              return (
+                <ItemRow key={p.step}>
+                  <ItemMain>
+                    <ItemText>
+                      <ItemName className="font-normal">
+                        {FACTORY_STEPS.find(s => s.key === p.step)?.label}
+                      </ItemName>
+                      <ItemDetail className="font-mono">
+                        {[
+                          ...p.skills.map(n =>
+                            ran && !loaded.has(n) ? `${n} (skipped)` : n,
+                          ),
+                          ...p.write.map(n => `+ ${n}`),
+                        ].join('  ·  ') || 'No skill fits yet'}
+                      </ItemDetail>
+                    </ItemText>
+                    {ran && (
+                      <CheckIcon
+                        size={13}
+                        className="shrink-0 text-emerald-600"
+                      />
+                    )}
+                  </ItemMain>
+                </ItemRow>
+              );
+            })}
+          </SettingsCard>
+        </SettingsGroup>
+      )}
+
       {file && <FileViewer work={w} path={file} onClose={() => onFile(null)} />}
 
       <SettingsGroup>
@@ -612,6 +654,35 @@ function WorkPage({
                 <p className="type-body text-pretty whitespace-pre-wrap text-body-strong">
                   {h.summary}
                 </p>
+                {(!!h.skills?.length || !!h.tries) && (
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 type-caption text-muted-ink">
+                    {h.skills?.map(s => (
+                      <span key={s.name} className="flex items-center gap-1">
+                        <SparklesIcon size={11} className="text-muted-soft" />
+                        <span className="font-mono">{s.name}</span>
+                        {!!s.version && (
+                          <span className="text-muted-soft">v{s.version}</span>
+                        )}
+                        {s.from && (
+                          <span className="text-muted-soft">
+                            from{' '}
+                            {FACTORY_STEPS.find(x => x.key === s.from)?.label}
+                          </span>
+                        )}
+                        {s.changed && (
+                          <span className="text-emerald-700 dark:text-emerald-400">
+                            fixed
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                    {!!h.tries && (
+                      <span className="text-amber-700 dark:text-amber-400">
+                        after {h.tries} {h.tries === 1 ? 'refusal' : 'refusals'}
+                      </span>
+                    )}
+                  </span>
+                )}
                 {h.proof.length > 0 && (
                   <span className="flex flex-wrap gap-1">
                     {h.proof.map(p => (
@@ -1052,16 +1123,22 @@ function StepPage({
 
       <SettingsGroup>
         <SettingsGroupHead>
-          <SettingsGroupTitle>Skills it built</SettingsGroupTitle>
+          <SettingsGroupTitle>Skills it owns</SettingsGroupTitle>
         </SettingsGroupHead>
+        {folder && !folder.learning && (
+          <SettingsGroupHint>
+            Turn on memory for this project to let steps learn skills: n8n Loop
+            keeps them with it.
+          </SettingsGroupHint>
+        )}
         <SettingsCard>
           {kit?.skills.map(k => (
-            <SkillRow key={k.name} name={k.name} description={k.description} />
+            <SkillRow key={k.name} skill={k} />
           ))}
           {!kit?.skills.length && (
             <EmptyState
               title="None yet"
-              detail="When this step can't reproduce or prove something, it writes a skill here."
+              detail="When this step works out something no skill covers, it writes one, and fixes it when a later step or you find it wrong."
             />
           )}
         </SettingsCard>
@@ -1077,8 +1154,7 @@ function StepPage({
               k.skills.map(sk => (
                 <SkillRow
                   key={`${k.step}/${sk.name}`}
-                  name={sk.name}
-                  description={sk.description}
+                  skill={sk}
                   from={FACTORY_STEPS.find(x => x.key === k.step)?.label}
                 />
               )),
@@ -1090,15 +1166,21 @@ function StepPage({
   );
 }
 
-function SkillRow({
-  name,
-  description,
-  from,
-}: {
-  name: string;
-  description: string;
-  from?: string;
-}) {
+/** How a skill's uses went: Factory's, accepted first time or corrected. */
+function skillRecord(s: FactoryStepSkill): string {
+  const runs = s.used + s.corrected;
+  const parts = [
+    s.version ? `v${s.version}` : null,
+    runs ? `went well ${s.used} of ${runs}` : 'not used yet',
+    s.borrowedBy.length
+      ? `borrowed by ${s.borrowedBy.map(k => FACTORY_STEPS.find(x => x.key === k)?.label ?? k).join(', ')}`
+      : null,
+  ];
+
+  return parts.filter(Boolean).join(' · ');
+}
+
+function SkillRow({skill, from}: {skill: FactoryStepSkill; from?: string}) {
   return (
     <ItemRow>
       <ItemMain>
@@ -1106,14 +1188,20 @@ function SkillRow({
           <SparklesIcon size={15} />
         </ItemIcon>
         <ItemText>
-          <ItemName className="font-mono">{name}</ItemName>
-          {description && <ItemDetail>{description}</ItemDetail>}
+          <ItemName className="font-mono">{skill.name}</ItemName>
+          {skill.description && <ItemDetail>{skill.description}</ItemDetail>}
         </ItemText>
-        {from && (
-          <span className="shrink-0 type-caption text-muted-soft">
-            from {from}
-          </span>
-        )}
+        <span
+          className={cn(
+            'shrink-0 type-caption',
+            skill.corrected > skill.used
+              ? 'text-amber-700 dark:text-amber-400'
+              : 'text-muted-soft',
+          )}
+        >
+          {from ? `${from} · ` : ''}
+          {skillRecord(skill)}
+        </span>
       </ItemMain>
     </ItemRow>
   );
@@ -1173,8 +1261,8 @@ function SettingsPageView({
             title={`Factory for ${project.name}`}
             description={
               settings.enabled
-                ? 'On. Its rules, skills, memory and mistakes are in .factory/ in the repository.'
-                : 'Turning it on writes .factory/ into the repository: a folder of rules and skills per step, its own memory and a mistakes log.'
+                ? 'On. Its rules, memory and lessons are in .factory/ in the repository; the skills its steps learn are kept by n8n Loop.'
+                : 'Turning it on writes .factory/ into the repository: rules per step and its own memory. Each piece commits its spec, proof and lessons there.'
             }
           >
             <Switch

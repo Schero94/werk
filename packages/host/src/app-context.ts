@@ -171,6 +171,8 @@ export class AppContext {
 
         return projectId ? this.learnedFor(projectId) : undefined;
       },
+      // A Factory turn ending says nothing; whether the host accepted the step does, and Factory records that.
+      skip: threadId => !!store.thread(threadId)?.factoryWorkId,
     });
 
     this.memory.watch(() => push('memoryChanged', null));

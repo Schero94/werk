@@ -11,8 +11,15 @@ import {
 } from 'node:fs';
 import {extname, join, relative, resolve, sep} from 'node:path';
 
-import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
+import {
+  type ExtraTools,
+  fail,
+  type LearnedSkills,
+  ok,
+  scanSkills,
+  toolFromDef,
+} from '@n8n-loop/core';
+import {type CoreEvent, LOAD_SKILL, WRITE_SKILL} from '@n8n-loop/protocol';
 import {
   DEFAULT_WATCH_HOURS,
   FACTORY_STEP_KEYS,
@@ -23,12 +30,15 @@ import {
   type FactoryFile,
   type FactoryFileContent,
   type FactoryFolder,
+  type FactoryPlanStep,
   type FactorySettings,
   type FactorySettingsInput,
   type FactorySource,
   type FactoryStep,
   type FactoryStepKit,
   type FactoryStepRecord,
+  type FactoryStepSkill,
+  type FactorySkillUse,
   type FactoryView,
   type FactoryWork,
   type FactoryWorkInput,
@@ -73,6 +83,11 @@ export interface StoredWork {
   pr: string | null;
   history: FactoryStepRecord[];
   refused: string | null;
+  /** The skills Spec planned for each step. */
+  plan: FactoryPlanStep[];
+  /** How often the host refused the step it is on, or it was sent back to it; and the last reason. */
+  tries: number;
+  lastCorrection: string | null;
   /** The step was accepted and the next one starts in a turn of its own, once this one ends. */
   next: boolean;
   /** How many events the thread had when the step's turn started: subagents started after it count for the step. */
@@ -85,10 +100,27 @@ export interface StoredWork {
   source: FactorySource | null;
 }
 
+/** A learned skill a Factory step created: that step owns it. The skill itself is kept by n8n Loop. */
+interface SkillOwner {
+  projectId: string;
+  name: string;
+  step: FactoryStep;
+}
+
 interface FactoryData {
   settings: FactorySettings[];
   work: StoredWork[];
+  owners: SkillOwner[];
 }
+
+/** What a step did with skills, from its thread's events. */
+interface SkillActivity {
+  loaded: string[];
+  /** Skills it created, changed or noted on, with the action. */
+  written: Map<string, string>;
+}
+
+const EVAL_CHARS = 2000;
 
 /** Rules each step starts with when Factory is set up; the project's own from then on. */
 const STARTER_RULES: Record<FactoryStep, string[]> = {
@@ -106,7 +138,7 @@ const STARTER_RULES: Record<FactoryStep, string[]> = {
   ],
   prove: [
     'Prove each check as close to a customer as possible: unit, then the running app, then a packaged build.',
-    'When no skill can reproduce a customer situation, write one in skills/ before going on.',
+    'When no skill can reproduce a customer situation, create one with the skill tool before going on.',
   ],
   review: [
     'Review with a fresh subagent that sees only the spec, the diff and the proof.',
@@ -133,7 +165,7 @@ const README = `# .factory
 Factory works one goal at a time, each in its own worktree and branch, and commits what it did here:
 
 - \`steps/<step>/RULES.md\`: what each step must do. Steps: ${FACTORY_STEPS.map(s => s.key).join(', ')}.
-- \`steps/<step>/skills/\`: skills a step built for itself; any step can borrow them.
+- Skills aren't here: n8n Loop keeps them with the project's memory, so every piece sees a fix at once. A step owns the skills it created; any step can borrow them. Each piece's \`log.md\` names the skills every step loaded.
 - \`memory.md\`: Factory's own memory for this project, written by you.
 - \`work/<slug>/\`: one piece of work: \`spec.md\`, \`log.md\` (written by the host as each step's proof is accepted), \`mistakes.md\`, \`lessons.md\` and \`proof/\`.
 
@@ -223,31 +255,33 @@ function inside(dir: string, path: string): string | null {
   return full.startsWith(resolve(dir) + sep) ? full : null;
 }
 
-/** The skills every step keeps under `<base>/steps/<step>/skills/`. */
-function stepSkills(base: string): StepSkill[] {
-  return FACTORY_STEPS.flatMap(s => {
-    const dir = join(base, 'steps', s.key, 'skills');
+/** The skills a step loaded and wrote, from the thread's events since it began. */
+function skillActivity(events: readonly CoreEvent[]): SkillActivity {
+  const calls = new Map<string, {name: string; action: string}>();
+  const loaded: string[] = [];
+  const written = new Map<string, string>();
 
-    return dirNames(dir)
-      .filter(n => existsSync(join(dir, n, 'SKILL.md')))
-      .map(n => {
-        const text = readText(join(dir, n, 'SKILL.md'));
-        const description =
-          /^description:\s*(.+)$/m.exec(text)?.[1]?.trim() ??
-          text
-            .split('\n')
-            .find(l => l.trim() && !l.startsWith('#') && l.trim() !== '---')
-            ?.trim() ??
-          '';
-
-        return {
-          step: s.key,
-          name: n,
-          description,
-          path: `.factory/steps/${s.key}/skills/${n}/SKILL.md`,
-        };
+  for (const e of events) {
+    if (
+      e.type === 'tool.started' &&
+      (e.tool === LOAD_SKILL || e.tool === WRITE_SKILL)
+    ) {
+      const input = (e.input ?? {}) as {name?: unknown; action?: unknown};
+      if (typeof input.name !== 'string') continue;
+      calls.set(e.callId, {
+        name: input.name.trim(),
+        action: e.tool === LOAD_SKILL ? 'load' : String(input.action ?? ''),
       });
-  });
+    } else if (e.type === 'tool.finished') {
+      const call = calls.get(e.callId);
+      if (!call || !e.ok) continue;
+      if (call.action === 'load') {
+        if (!loaded.includes(call.name)) loaded.push(call.name);
+      } else if (call.action !== 'history') written.set(call.name, call.action);
+    }
+  }
+
+  return {loaded, written};
 }
 
 function rulesOf(base: string, step: FactoryStep): string[] {
@@ -294,6 +328,9 @@ function normalize(w: Partial<StoredWork> & {id: string}): StoredWork {
     pr: null,
     history: [],
     refused: null,
+    plan: [],
+    tries: 0,
+    lastCorrection: null,
     next: false,
     stepFrom: 0,
     base: null,
@@ -351,9 +388,10 @@ export class Factory {
       return {
         settings: (data.settings ?? []).map(settingsOf),
         work: (data.work ?? []).map(normalize),
+        owners: data.owners ?? [],
       };
     } catch {
-      return {settings: [], work: []};
+      return {settings: [], work: [], owners: []};
     }
   }
 
@@ -461,6 +499,8 @@ export class Factory {
       stepFrom: _from,
       base: _base,
       mergedAt: _merged,
+      tries: _tries,
+      lastCorrection: _last,
       ...rest
     } = w;
 
@@ -528,8 +568,6 @@ export class Factory {
         `steps/${s.key}/RULES.md`,
         `# ${s.label}\n\n${s.does}\n\n${STARTER_RULES[s.key].map(r => `- ${r}`).join('\n')}\n`,
       );
-
-      put(`steps/${s.key}/skills/.gitkeep`, '');
     }
   }
 
@@ -537,14 +575,31 @@ export class Factory {
     const root = await this.root(projectId);
     const base = root ? join(root, '.factory') : null;
     const exists = !!base && existsSync(base);
-    const skills = base ? stepSkills(base) : [];
+    const skills = await this.skillsFor(projectId);
+    const data = this.read();
+    const borrowers = (name: string, owner: FactoryStep) => [
+      ...new Set(
+        data.work
+          .filter(w => w.projectId === projectId)
+          .flatMap(w => w.history)
+          .filter(h => h.step !== owner && h.skills?.some(s => s.name === name))
+          .map(h => h.step),
+      ),
+    ];
 
     const steps: FactoryStepKit[] = FACTORY_STEPS.map(s => ({
       step: s.key,
       rules: base ? rulesOf(base, s.key) : [],
       skills: skills
         .filter(x => x.step === s.key)
-        .map(({name, description}) => ({name, description})),
+        .map((x): FactoryStepSkill => ({
+          name: x.name,
+          description: x.description,
+          version: x.version,
+          used: x.used,
+          corrected: x.corrected,
+          borrowedBy: borrowers(x.name, s.key),
+        })),
     }));
 
     return {
@@ -552,6 +607,7 @@ export class Factory {
       exists,
       root,
       steps,
+      learning: !!this.ctx.learnedFor(projectId),
       memory: base ? this.memoryOf(base) : '',
       mistakes: base ? gathered(base, 'mistakes.md') : '',
     };
@@ -777,7 +833,7 @@ export class Factory {
       case 'spec':
         text = input.approve
           ? `The user approved the spec. Go on with Repro.${note}`
-          : `The user sent the spec back.${note}\n\nChange spec.md and the checks, then finish Spec again.`;
+          : `The user sent the spec back.${note}\n\nChange spec.md, the checks and the plan, then finish Spec again.${this.blame(stored, ['spec'], `The user sent the spec back.${note}`)}`;
 
         this.update(id, w => {
           if (input.approve) w.step = 'repro';
@@ -787,7 +843,7 @@ export class Factory {
       case 'merge':
         text = input.approve
           ? `The user approved merging. Merge it.${note}`
-          : `The user didn't approve the merge.${note}\n\nAddress it, then go through the steps again from Build.`;
+          : `The user didn't approve the merge.${note}\n\nAddress it, then go through the steps again from Build.${this.blame(stored, ['build', 'prove', 'review', 'verify'], `The user sent the merge back.${note}`)}`;
 
         this.update(id, w => {
           w.step = input.approve ? 'merge' : 'build';
@@ -808,6 +864,149 @@ export class Factory {
     this.begin(id, text);
 
     return this.present(this.read().work.find(w => w.id === id) ?? stored);
+  }
+
+  /** Every skill a Factory thread in the project sees, with the step that owns it and how its uses went. */
+  private async skillsFor(projectId: string): Promise<StepSkill[]> {
+    const learned = this.ctx.learnedFor(projectId);
+    const all = await scanSkills(
+      this.ctx.mcpProject(projectId)?.dirs ?? [],
+      undefined,
+      this.ctx.env.appSkillsDir,
+      learned?.dir,
+    ).catch(() => new Map<string, never>());
+
+    const owners = this.read().owners.filter(o => o.projectId === projectId);
+
+    return Promise.all(
+      [...all.values()].map(async s => {
+        const runs = learned ? await learned.runs(s.name).catch(() => []) : [];
+        const corrected = runs.filter(r => r.outcome === 'corrected');
+        const version =
+          learned && s.scope === 'learned'
+            ? await learned.version(s.name).catch(() => 0)
+            : 0;
+
+        const last = corrected.at(-1)?.steer;
+
+        return {
+          step: owners.find(o => o.name === s.name)?.step ?? null,
+          name: s.name,
+          description: s.description,
+          version,
+          used: runs.length - corrected.length,
+          corrected: corrected.length,
+          ...(last && {lastCorrection: last}),
+        };
+      }),
+    );
+  }
+
+  /** The skill activity of the step the work is on. */
+  private activity(w: StoredWork): SkillActivity {
+    return w.threadId
+      ? skillActivity(this.ctx.threads.peekEvents(w.threadId).slice(w.stepFrom))
+      : {loaded: [], written: new Map()};
+  }
+
+  /** Skills the step created belong to it, from then on. */
+  private own(w: StoredWork, activity: SkillActivity): void {
+    const made = [...activity.written]
+      .filter(([, action]) => action === 'create')
+      .map(([name]) => name);
+
+    if (!made.length) return;
+    const data = this.read();
+
+    for (const name of made)
+      if (
+        !data.owners.some(o => o.projectId === w.projectId && o.name === name)
+      )
+        data.owners.push({projectId: w.projectId, name, step: w.step});
+
+    this.write(data);
+  }
+
+  /** What the step loaded, with versions and the step each borrowed one came from. */
+  private async uses(
+    w: StoredWork,
+    activity: SkillActivity,
+    store: LearnedSkills | undefined,
+  ): Promise<FactorySkillUse[]> {
+    const owners = this.read().owners.filter(o => o.projectId === w.projectId);
+
+    return Promise.all(
+      activity.loaded.map(async name => {
+        const from = owners.find(o => o.name === name)?.step;
+
+        return {
+          name,
+          version: store ? await store.version(name).catch(() => 0) : 0,
+          ...(from && from !== w.step && {from}),
+          ...(activity.written.has(name) && {changed: true}),
+        };
+      }),
+    );
+  }
+
+  /**
+   * How the skills went, for n8n Loop's daily pass over them: accepted first time is `used`; refused, disagreed with or
+   * sent back is `corrected`, with why. Each use is also kept as a real case to check later versions against.
+   */
+  private async logUses(
+    w: StoredWork,
+    step: FactoryStep,
+    uses: FactorySkillUse[],
+    outcome: 'used' | 'corrected',
+    why: string | null,
+  ): Promise<void> {
+    const store = this.ctx.learnedFor(w.projectId);
+    if (!store || !w.threadId) return;
+    const at = Date.now();
+    const task = `Factory ${stepLabel(step)} for: ${w.goal}`.slice(
+      0,
+      EVAL_CHARS,
+    );
+
+    const steer = why?.slice(0, 500);
+
+    for (const u of uses)
+      try {
+        await store.logRun(u.name, {
+          at,
+          threadId: w.threadId,
+          version: u.version,
+          outcome,
+          ...(steer && {steer}),
+          ...(u.changed && {changed: true}),
+        });
+
+        await store.addEval(u.name, {
+          at,
+          threadId: w.threadId,
+          task,
+          outcome,
+          ...(steer && {steer}),
+        });
+      } catch (err) {
+        console.warn(`[factory] could not record a use of ${u.name}:`, err);
+      }
+  }
+
+  /** Later steps found an earlier one's work wrong: the skills it used get a correction, and are named for fixing. */
+  private blame(w: StoredWork, steps: FactoryStep[], why: string): string {
+    const named: string[] = [];
+
+    for (const step of steps) {
+      const r = w.history.findLast(h => h.step === step);
+      if (!r?.skills?.length) continue;
+      void this.logUses(w, step, r.skills, 'corrected', why);
+      named.push(...r.skills.map(s => `${s.name} (${stepLabel(step)})`));
+    }
+
+    return named.length
+      ? `\n\nThe skills behind that work: ${named.join(', ')}. Where one led you wrong or missed this, fix it with the skill tool (note, or update with a reason) as you go.`
+      : `\n\nNo skill was behind that work. If what was missing will come up again, create one with the skill tool as you go.`;
   }
 
   /** `factory_step`: checks a step's proof and, when it holds, records the step and moves the work on. */
@@ -838,11 +1037,15 @@ export class Factory {
     if (!dir || !tree)
       return {ok: false, message: "The work's worktree is gone."};
 
+    const activity = this.activity(w);
+    this.own(w, activity);
     const problem = await this.check(w, input, dir, tree);
 
     if (problem) {
       this.update(w.id, x => {
         x.refused = problem;
+        x.tries += 1;
+        x.lastCorrection = problem;
       });
 
       await this.logMistake(
@@ -863,15 +1066,27 @@ export class Factory {
         : []),
     ];
 
+    const uses = await this.uses(w, activity, this.ctx.learnedFor(w.projectId));
+
     const record: FactoryStepRecord = {
       step: w.step,
       at: Date.now(),
       model,
       summary: input.summary,
       proof: [...new Set(proof)],
+      ...(uses.length && {skills: uses}),
+      ...(w.tries && {tries: w.tries}),
     };
 
-    await this.writeLog(w, tree, record, input.borrowed ?? []);
+    await this.writeLog(w, tree, record);
+    await this.logUses(
+      w,
+      w.step,
+      uses,
+      w.tries ? 'corrected' : 'used',
+      w.lastCorrection,
+    );
+
     const config =
       this.config(w.projectId) ?? settingsOf({projectId: w.projectId});
 
@@ -880,9 +1095,19 @@ export class Factory {
 
     const updated = this.update(w.id, x => {
       x.refused = null;
+      x.tries = 0;
+      x.lastCorrection = null;
       x.history.push(record);
-      if (input.step === 'spec')
+
+      if (input.step === 'spec') {
         x.checks = (input.checks ?? []).map(c => ({text: c.text}));
+        x.plan = (input.plan ?? []).map(p => ({
+          step: p.step,
+          skills: p.skills,
+          write: p.write ?? [],
+        }));
+      }
+
       if (input.step === 'prove') x.checks = this.proven(x.checks, input);
       if (input.pr) x.pr = input.pr;
 
@@ -931,8 +1156,19 @@ export class Factory {
       }
     });
 
-    if (input.step === 'verify' && input.verdict === 'disagree')
+    if (input.step === 'verify' && input.verdict === 'disagree') {
       await this.logMistake(w, 'verify', `Verify disagreed: ${input.summary}`);
+      message += this.blame(
+        w,
+        ['build', 'prove'],
+        `Verify disagreed: ${input.summary}`,
+      );
+    } else if (w.tries && !activity.written.size)
+      message += ` Before you do: it took ${w.tries + 1} tries (last refused: ${w.lastCorrection}). ${
+        uses.length
+          ? `If ${uses.map(u => u.name).join(' or ')} led you wrong or missed this, fix it with the skill tool.`
+          : 'If this will come up again, create a skill for it with the skill tool.'
+      }`;
     if (input.step === 'merge' && updated) this.watch(updated, config);
     this.files.delete(w.id);
 
@@ -983,7 +1219,7 @@ export class Factory {
         if (!input.checks?.length)
           return 'Give the "Done when" checks; there has to be at least one.';
 
-        return null;
+        return this.checkPlan(w, input);
 
       case 'repro': {
         if (!proof.length)
@@ -1038,6 +1274,23 @@ export class Factory {
     }
   }
 
+  /** Spec's plan names only skills that exist; ones that don't yet go under write, for their step to create. */
+  private async checkPlan(
+    w: StoredWork,
+    input: FactoryStepInput,
+  ): Promise<string | null> {
+    if (!input.plan)
+      return 'Give plan: for each later step, the skills it will load (empty when none fits) and the ones missing that it must write.';
+    const known = new Set((await this.skillsFor(w.projectId)).map(s => s.name));
+    const unknown = [
+      ...new Set(input.plan.flatMap(p => p.skills).filter(n => !known.has(n))),
+    ];
+
+    return unknown.length
+      ? `There are no skills named ${unknown.join(', ')}. Plan only skills from the list; put the ones that don't exist yet under write.`
+      : null;
+  }
+
   /** Review and Verify: a fresh subagent ran in this step, and its report is the proof. */
   private checkReport(w: StoredWork, input: FactoryStepInput): string | null {
     const ran =
@@ -1082,16 +1335,20 @@ export class Factory {
     w: StoredWork,
     tree: string,
     r: FactoryStepRecord,
-    borrowed: string[],
   ): Promise<void> {
+    const skills = r.skills ?? [];
     const n = FACTORY_STEP_KEYS.indexOf(r.step) + 1;
     const lines = [
       `## ${n}. ${stepLabel(r.step)} · ${new Date(r.at).toISOString().slice(0, 16).replace('T', ' ')}${r.model ? ` · ${r.model}` : ''}`,
       '',
       r.summary,
-      ...(borrowed.length
-        ? ['', `Borrowed skills: ${borrowed.join(', ')}`]
+      ...(skills.length
+        ? [
+            '',
+            `Skills: ${skills.map(s => `${s.name}${s.version ? ` v${s.version}` : ''}${s.from ? ` (borrowed from ${stepLabel(s.from)})` : ''}${s.changed ? ', fixed in this step' : ''}`).join('; ')}`,
+          ]
         : []),
+      ...(r.tries ? ['', `Accepted after ${r.tries} refusals.`] : []),
       ...(r.proof.length
         ? ['', `Proof: ${r.proof.map(p => `[\`${p}\`](${p})`).join(', ')}`]
         : []),
@@ -1295,7 +1552,9 @@ export class Factory {
       step: w.step,
       merge: this.config(w.projectId)?.merge ?? 'ask',
       rules: base ? rulesOf(base, w.step) : [],
-      skills: base ? stepSkills(base) : [],
+      skills: await this.skillsFor(w.projectId),
+      learning: !!this.ctx.learnedFor(w.projectId),
+      plan: w.plan,
       checks: w.checks,
       history: w.history,
       refused: w.refused,

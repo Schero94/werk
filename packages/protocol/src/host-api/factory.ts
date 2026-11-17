@@ -133,6 +133,26 @@ export interface FactoryStepRecord {
   summary: string;
   /** Proof files it made, relative to the work's folder. */
   proof: string[];
+  /** The skills it loaded, as the host saw them; `from` names the step that owns one it borrowed. */
+  skills?: FactorySkillUse[];
+  /** Times the host refused it, or it was sent back, before it was accepted. */
+  tries?: number;
+}
+
+export interface FactorySkillUse {
+  name: string;
+  /** Its version when loaded; 0 for one n8n Loop doesn't keep (the repository's or the app's). */
+  version: number;
+  from?: FactoryStep;
+  /** The step changed or noted on it. */
+  changed?: boolean;
+}
+
+/** Which skills Spec planned for a later step, and the ones it found missing, to write there. */
+export interface FactoryPlanStep {
+  step: FactoryStep;
+  skills: string[];
+  write: string[];
 }
 
 /** Where a piece of work came from: the user, or a thread (an automation's run, or a watch) handing it over. */
@@ -182,6 +202,8 @@ export interface FactoryWork {
   history: FactoryStepRecord[];
   /** Why the host last refused to let it finish a step, until it does. */
   refused: string | null;
+  /** The skills Spec planned for each step. */
+  plan: FactoryPlanStep[];
   /** While watching: when the watch ends, and the automation doing it. */
   watchUntil: number | null;
   watchAutomationId: string | null;
@@ -193,11 +215,23 @@ export interface FactoryView {
   work: FactoryWork[];
 }
 
-/** What a step keeps in `.factory/steps/<step>/`: its rules and the skills it built for itself. */
+/** A learned skill a step owns, with how it has gone. */
+export interface FactoryStepSkill {
+  name: string;
+  description: string;
+  version: number;
+  /** Uses Factory accepted first time, and ones refused, sent back or disagreed with. */
+  used: number;
+  corrected: number;
+  /** Other steps that borrowed it. */
+  borrowedBy: FactoryStep[];
+}
+
+/** A step: its rules from `.factory/steps/<step>/RULES.md`, and the learned skills it owns, kept by n8n Loop. */
 export interface FactoryStepKit {
   step: FactoryStep;
   rules: string[];
-  skills: {name: string; description: string}[];
+  skills: FactoryStepSkill[];
 }
 
 /** One project's `.factory/` folder as it is in its main checkout. */
@@ -207,6 +241,8 @@ export interface FactoryFolder {
   exists: boolean;
   root: string | null;
   steps: FactoryStepKit[];
+  /** Whether steps can learn skills: n8n Loop keeps them with the project's memory, so not while it is off. */
+  learning: boolean;
   /**
    * Factory's own memory, kept apart from n8n Loop's: `.factory/memory.md`, then the lessons of every merged piece of
    * work (`work/<slug>/lessons.md`). Each piece writes only its own file, so branches never conflict over it.

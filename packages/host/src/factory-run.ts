@@ -3,6 +3,7 @@ import {
   FACTORY_STEPS,
   type FactoryCheck,
   type FactoryMergeRule,
+  type FactoryPlanStep,
   type FactoryStep,
   type FactoryStepRecord,
 } from '@n8n-loop/protocol/host-api/factory';
@@ -10,16 +11,17 @@ import {z} from 'zod';
 
 /** Fixed, so it can sit in the system prompt of every Factory thread; what this piece of work is, is in its context. */
 export const FACTORY_SECTION = `Factory works one goal end to end in its own worktree and branch, one step per turn: ${FACTORY_STEPS.map(s => s.key).join(', ')}. When the context says this thread is Factory work:
-- The context names the step you are on, its rules and its skills. Follow the rules. Load a skill by reading its SKILL.md. When none of your step's skills fits, borrow another step's and name it in factory_step's borrowed.
+- The context names the step you are on, its rules, the skills it owns and how each has gone, and the plan Spec made. Follow the rules. Load the skills the plan names for this step with load_skill. When none of your step's skills fits, load another step's: that is borrowing, and the host records it from what you load.
+- Skills are how Factory gets better. n8n Loop keeps them, and every piece of work in this project sees a change at once. When a skill's steps were wrong or missing something, fix it with the skill tool in the same step (note, or update with a reason). When you worked out a procedure no skill had (reproducing a customer's state, driving the packaged app, replaying an event), create one, even if it takes long; the step you are on owns it.
 - Keep what you make in the work's folder, which the context names: spec.md, proof/ (logs, screenshots, reports), mistakes.md (every mistake you made or caught: what happened, what it cost, the fix) and lessons.md (what should change how Factory works in this project). Commit them with the work. Never edit .factory/memory.md or another piece's folder; the host writes log.md.
 - Finish a step only by calling factory_step. The host checks the proof before it accepts; when it refuses, fix what it says and call it again. When it accepts, end your turn: the next step starts in a turn of its own, maybe on another model.
-- Prove as close to a customer as you can: the running app, a packaged build, a real customer's state. When no skill can reproduce a situation, write one in your step's skills/ folder (a SKILL.md with the steps), even if it takes long.
-- Factory has its own memory, in the context. n8n Loop's long-term memory isn't used here; lessons go in lessons.md.
+- Prove as close to a customer as you can: the running app, a packaged build, a real customer's state. When no skill can reproduce a situation, create one with the skill tool before going on.
+- Factory has its own memory, in the context. n8n Loop's long-term memory isn't used here: a fact goes in lessons.md, a procedure in a skill.
 - The user approves the spec and the merge on the Factory page, not in the thread. Use ask_user only for a trade-off the spec doesn't settle.`;
 
 /** What `factory_step` needs for each step, as the context tells it. Kept beside the checks the host makes. */
 export const STEP_NEEDS: Record<FactoryStep, string> = {
-  spec: 'spec.md in the work folder, and checks: the "Done when" list, each something a command, a screenshot or a file can prove.',
+  spec: 'spec.md in the work folder; checks: the "Done when" list, each something a command, a screenshot or a file can prove; plan: for each later step, the skills it will load and the ones missing that it must write, picked by how each has gone.',
   repro:
     'proof: files in proof/ that show the problem before any fix, e.g. a failing test run. At least one must show a failure.',
   build: 'the change itself: files changed on the branch outside .factory/.',
@@ -63,11 +65,26 @@ export const FactoryStepInput = z.object({
     .describe(
       'Spec: the "Done when" checks. Prove: every check with its proof file.',
     ),
-  borrowed: z
-    .array(z.string().min(1).max(200))
-    .max(20)
+  plan: z
+    .array(
+      z.object({
+        step: z.enum(FACTORY_STEP_KEYS),
+        skills: z
+          .array(z.string().min(1).max(100))
+          .max(20)
+          .describe('Skills from the list it will load, its own or borrowed.'),
+        write: z
+          .array(z.string().min(1).max(100))
+          .max(10)
+          .optional()
+          .describe(
+            'Skills it needs that no one has yet, by the name to create them under.',
+          ),
+      }),
+    )
+    .max(FACTORY_STEP_KEYS.length)
     .optional()
-    .describe("Skills you used from other steps' folders, by name."),
+    .describe('Spec only: which skills each later step will use.'),
   verdict: z.enum(['agree', 'disagree']).optional().describe('Verify only.'),
   pr: z.string().url().optional().describe('PR only: the pull request link.'),
   merged: z.boolean().optional().describe('Merge only.'),
@@ -85,11 +102,16 @@ export const FactoryHandOffInput = z.object({
     ),
 });
 
+/** A skill Factory can use, with the step that owns it (none for skills it didn't write) and how it has gone. */
 export interface StepSkill {
-  step: FactoryStep;
+  step: FactoryStep | null;
   name: string;
   description: string;
-  path: string;
+  version: number;
+  used: number;
+  corrected: number;
+  /** The last time it was corrected, and why. */
+  lastCorrection?: string;
 }
 
 /** What a Factory thread is told about its work at each turn. */
@@ -102,6 +124,9 @@ export function factoryRunContext(w: {
   merge: FactoryMergeRule;
   rules: string[];
   skills: StepSkill[];
+  /** False while the project's memory is off: skills can be loaded but not written. */
+  learning: boolean;
+  plan: FactoryPlanStep[];
   checks: FactoryCheck[];
   history: FactoryStepRecord[];
   refused: string | null;
@@ -110,9 +135,18 @@ export function factoryRunContext(w: {
   const at = FACTORY_STEPS.findIndex(s => s.key === w.step);
   const step = FACTORY_STEPS[at] ?? FACTORY_STEPS[0];
   const own = w.skills.filter(s => s.step === w.step);
-  const others = w.skills.filter(s => s.step !== w.step);
-  const skill = (s: StepSkill) =>
-    `- ${s.name}${s.step === w.step ? '' : ` (${s.step})`}: ${s.description || 'no description'} (\`${s.path}\`)`;
+  const others = w.skills.filter(s => s.step && s.step !== w.step);
+
+  const skill = (s: StepSkill) => {
+    const record =
+      s.used + s.corrected
+        ? `${s.version ? `v${s.version}, ` : ''}went well ${s.used} of ${s.used + s.corrected} times`
+        : `${s.version ? `v${s.version}, ` : ''}not used yet`;
+
+    return `- ${s.name}${s.step && s.step !== w.step ? ` (${s.step})` : ''}: ${s.description || 'no description'} (${record}${s.lastCorrection ? `; last corrected: ${s.lastCorrection}` : ''})`;
+  };
+
+  const planned = w.plan.find(p => p.step === w.step);
 
   return [
     `This thread is Factory work "${w.title}", on branch \`${w.branch}\` in its own worktree. Its folder: \`${w.folder}/\`.`,
@@ -124,6 +158,16 @@ export function factoryRunContext(w: {
     ...(others.length
       ? [`Other steps' skills, to borrow:\n${others.map(skill).join('\n')}`]
       : []),
+    ...(planned
+      ? [
+          `Spec's plan for ${step.label}: load ${planned.skills.join(', ') || 'no skill'}${planned.write.length ? `; write ${planned.write.join(', ')}` : ''}. Depart from it when it's wrong, and say why in the summary.`,
+        ]
+      : []),
+    ...(w.learning
+      ? []
+      : [
+          "Skills can't be saved here: the project's memory is off, and n8n Loop keeps skills with it. Put procedures in lessons.md.",
+        ]),
     ...(w.checks.length
       ? [
           `Checks in the spec:\n${w.checks.map(c => `- [${c.proof ? 'x' : ' '}] ${c.text}${c.proof ? ` (\`${c.proof}\`)` : ''}`).join('\n')}`,
