@@ -88,7 +88,8 @@ export function ActivityGroup({items}: {items: ActivityItem[]}) {
   );
 }
 
-function Dot() {
+/** The faint separator between parts of a quiet row. */
+export function Dot() {
   return (
     <span aria-hidden className="opacity-50">
       ·

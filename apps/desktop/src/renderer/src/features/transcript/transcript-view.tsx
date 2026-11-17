@@ -43,7 +43,7 @@ import {
   useWorkingWordsHintSeen,
 } from '@/lib/working-words';
 
-import {ActivityGroup} from './activity-group';
+import {ActivityGroup, Dot} from './activity-group';
 import {AgentsCard} from './agent-row';
 import {ApprovalCard} from './approval-card';
 import {
@@ -212,8 +212,11 @@ function memoryLabel(item: Extract<Item, {kind: 'memory'}>): {
   }
 }
 
-/** A quiet row marking where observational memory changed, or is changing, the agent's context; click for why. */
-function MemoryDivider({item}: {item: MemoryItem}) {
+/**
+ * A quiet row marking where observational memory changed, or is changing, the agent's context; click for why. Inline,
+ * it takes the turn footer's text size and spacing instead of its own.
+ */
+function MemoryDivider({item, inline}: {item: MemoryItem; inline?: boolean}) {
   const {text, hint} = memoryLabel(item);
   const size =
     item.tokensAfter === undefined
@@ -228,7 +231,8 @@ function MemoryDivider({item}: {item: MemoryItem}) {
         render={
           <div
             className={cn(
-              'flex items-center gap-1.5 py-1 type-caption text-muted-soft transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:text-muted-ink',
+              'flex items-center gap-1.5 text-muted-soft transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:text-muted-ink',
+              !inline && 'py-1 type-caption',
               // Hidden until the turn is hovered, like the time; kept while observing, and after a failure.
               item.phase !== 'observing' &&
                 item.phase !== 'failed' &&
@@ -316,7 +320,7 @@ function MemoryChip({
 
   // A save under way or failed is shown on its own, so it's seen.
   if (resumes.length === 0 || pending?.phase === 'failed')
-    return pending ? <MemoryDivider item={pending} /> : null;
+    return pending ? <MemoryDivider item={pending} inline /> : null;
 
   const allFull = resumes.every(r => r.limit);
 
@@ -327,13 +331,13 @@ function MemoryChip({
           <button
             type="button"
             className={cn(
-              'flex cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-1.5 py-1 type-caption text-muted-soft transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-muted-ink data-popup-open:opacity-100',
+              'flex cursor-pointer items-center gap-1.5 text-muted-soft transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink data-popup-open:text-ink data-popup-open:opacity-100',
               !observing && 'opacity-0 group-hover/turn:opacity-100',
             )}
           />
         }
       >
-        <HistoryIcon size={12} className="shrink-0 opacity-70" />
+        <HistoryIcon size={12} className="shrink-0" />
         <span>
           {resumes.length === 1
             ? 'Resumed from memory'
@@ -341,17 +345,13 @@ function MemoryChip({
         </span>
         {observing ? (
           <>
-            <span aria-hidden className="opacity-50">
-              ·
-            </span>
+            <Dot />
             <span className="animate-pulse">saving…</span>
           </>
         ) : (
           memoryNow !== undefined && (
             <>
-              <span aria-hidden className="opacity-50">
-                ·
-              </span>
+              <Dot />
               <span className="tabular-nums opacity-70">
                 memory {kilo(memoryNow)}
               </span>
@@ -1370,6 +1370,9 @@ function ContextFullNotice({text, offer}: {text: string; offer: boolean}) {
  * Sits under a finished reply: the fork button and when the turn finished, hidden until the turn is hovered so they
  * don't compete with the conversation. A turn without a work block also shows its memory marks here, which stay in
  * view: seeing them is how the user knows what the agent knows about them.
+ *
+ * Built like an activity row (same inset, gap, text size and dots), so its first icon sits on the chevrons' column
+ * whether or not the fork and time are there.
  */
 function TurnFooter({
   at,
@@ -1384,27 +1387,27 @@ function TurnFooter({
   marks?: Marks;
 }) {
   return (
-    <div className="-mt-1 flex flex-wrap items-start gap-x-3 gap-y-1">
-      <div className="flex items-center gap-1">
-        {onFork && <ForkButton onClick={onFork} />}
-        {at !== undefined && (
-          <time
-            dateTime={new Date(at).toISOString()}
-            title={new Date(at).toLocaleString(undefined, {
-              dateStyle: 'full',
-              timeStyle: 'short',
-            })}
-            className={cn(
-              'type-small text-muted-soft opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100',
-              !onFork && 'py-1',
-            )}
-          >
-            {finishedAt(at)}
-          </time>
-        )}
-      </div>
+    <div className="-mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 px-1.5 py-[3px] type-small text-muted-soft">
+      {onFork && <ForkButton onClick={onFork} />}
+      {at !== undefined && (
+        <time
+          dateTime={new Date(at).toISOString()}
+          title={new Date(at).toLocaleString(undefined, {
+            dateStyle: 'full',
+            timeStyle: 'short',
+          })}
+          className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100"
+        >
+          {finishedAt(at)}
+        </time>
+      )}
+      {memory && (onFork || at !== undefined) && (
+        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100">
+          <Dot />
+        </span>
+      )}
       {memory && <MemoryChip summary={memory} />}
-      {marks && <MemoryMarks {...marks} className="ml-auto py-1" />}
+      {marks && <MemoryMarks {...marks} className="ml-auto" />}
     </div>
   );
 }
@@ -1432,9 +1435,9 @@ function ForkButton({onClick}: {onClick: () => void}) {
           render={<button type="button" />}
           onClick={onClick}
           aria-label="Start a new thread from this point"
-          className="inline-flex cursor-pointer items-center rounded-md p-1.5 text-muted-soft opacity-0 transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink hover:opacity-100 focus-visible:opacity-100 group-hover/turn:opacity-60"
+          className="inline-flex cursor-pointer items-center text-muted-soft opacity-0 transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink hover:opacity-100 focus-visible:opacity-100 group-hover/turn:opacity-60"
         >
-          <ForkIcon size={13} />
+          <ForkIcon size={12} />
         </TooltipTrigger>
         <TooltipContent>Start a new thread from this point</TooltipContent>
       </Tooltip>
