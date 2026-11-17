@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -17,7 +15,6 @@ import type {CoreEvent} from '@n8n-loop/protocol';
 
 import {
   commitFiles,
-  discardFiles,
   editsIn,
   headTexts,
   otherStaged,
@@ -348,25 +345,4 @@ test('HEAD texts come back for every file git has, in folders at or below the re
     },
     'new files and folders outside git are left out',
   );
-});
-
-test('discardFiles restores tracked files, deleted ones included, and deletes new ones', async () => {
-  const {root} = repo();
-  writeFileSync(path.join(root, 'a.txt'), 'changed\n');
-  unlinkSync(path.join(root, 'b.txt'));
-  writeFileSync(path.join(root, 'new.txt'), 'new\n');
-  writeFileSync(path.join(root, 'staged.txt'), 'staged\n');
-  sh(root, 'add', 'staged.txt');
-
-  await discardFiles(root, ['a.txt', 'b.txt', 'new.txt', 'staged.txt']);
-
-  assert.equal(
-    readFileSync(path.join(root, 'a.txt'), 'utf8'),
-    'one\ntwo\nthree\n',
-  );
-
-  assert.equal(readFileSync(path.join(root, 'b.txt'), 'utf8'), 'b\n');
-  assert.equal(existsSync(path.join(root, 'new.txt')), false);
-  assert.equal(existsSync(path.join(root, 'staged.txt')), false);
-  assert.equal(sh(root, 'status', '--porcelain'), '');
 });

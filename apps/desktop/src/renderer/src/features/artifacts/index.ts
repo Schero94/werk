@@ -7,6 +7,7 @@ export {
   type ArtifactsContextValue,
   useArtifacts,
 } from './context';
+export {ExplorerView} from './explorer-view';
 export {FileView} from './file-view';
 export {
   collectArtifacts,
@@ -15,7 +16,11 @@ export {
   versionAt,
 } from './model';
 export {ArtifactIcon} from './parts';
-export {ProjectTree} from './project-tree';
 export {useArtifactTabs} from './use-artifact-tabs';
+export {
+  EXPLORER_TAB_ID,
+  isExplorerTabId,
+  useExplorerTab,
+} from './use-explorer-tab';
 export {isCommandTabId, useCommandTabs} from './use-command-tabs';
 export {isFileTabId, useFileTabs} from './use-file-tabs';

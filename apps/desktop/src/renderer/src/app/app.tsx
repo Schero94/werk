@@ -7,7 +7,7 @@ import {
   GitMergeIcon,
   LayersIcon,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import type {CSSProperties} from 'react';
 
 import {PaperclipIcon, SpinnerIcon} from '@/components/icons';
@@ -21,13 +21,16 @@ import {
   shapesArtifacts,
   type CommandCall,
   CommandView,
+  EXPLORER_TAB_ID,
+  ExplorerView,
   FileView,
   isArtifactTabId,
   isCommandTabId,
+  isExplorerTabId,
   isFileTabId,
-  ProjectTree,
   useArtifactTabs,
   useCommandTabs,
+  useExplorerTab,
   useFileTabs,
   versionAt,
 } from '@/features/artifacts';
@@ -56,6 +59,8 @@ import {
 } from '@/features/browser/browser-view';
 import {
   anchor,
+  buildTree,
+  ChangedFiles,
   ChangesBar,
   ChangesPage,
   fileChanges,
@@ -64,7 +69,6 @@ import {
   formatReview,
   GuideNav,
   type ReviewMode,
-  SourceControl,
   useFileDiffs,
   useGitState,
   useReview,
@@ -153,13 +157,6 @@ import {cn} from '@/lib/utils';
 import {AppLoading} from './app-loading';
 import {AppRail} from './app-rail';
 import {LiveTranscriptView} from './live-transcript-view';
-import {
-  PANEL_TABS,
-  type PanelTab,
-  PanelTabs,
-  RightPanel,
-  usePanelWidth,
-} from './right-panel';
 import {Titlebar} from './titlebar';
 import {useAppState} from './use-app-state';
 import {useCloudProgress} from './use-cloud-progress';
@@ -282,14 +279,11 @@ export function App() {
   );
 
   // Code review and context are pages of the conversation, so opening one brings its tab to the front.
-  // Code review lists its files in the right panel, so opening it opens the panel on them.
   const setShowChanges = (open: boolean) => {
     if (open) {
       setActiveTabId(null);
       setConflictsFor(null);
       setShowNewArtifactState(false);
-      setPanelOpen(true);
-      setPanelTab('changes');
       localStorage.setItem(CHANGES_KEY, '1');
     } else localStorage.removeItem(CHANGES_KEY);
     setShowChangesState(open);
@@ -332,21 +326,6 @@ export function App() {
 
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
   const sidebarWidth = useSidebarWidth();
-  // The editor-style panel on the page's right: the project's files, and the thread's changes.
-  const [panelOpen, setPanelOpen] = useStoredState(
-    'rokura.panel',
-    false,
-    isBoolean,
-  );
-
-  const [panelTab, setPanelTab] = useStoredState<PanelTab>(
-    'rokura.panel.tab',
-    'files',
-    oneOf(PANEL_TABS),
-  );
-
-  const panelWidth = usePanelWidth();
-
   // The tab in front: an artifact of the thread, a tool tab of its checkout, or null for the conversation.
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   // The tool tab last in front, which Ctrl+` returns to.
@@ -474,13 +453,8 @@ export function App() {
     );
   }, [openAfterSwitch, threadId, artifacts, openArtifactTab]);
 
-  // The right panel's file tree and the file tabs it opens are keyed by thread, or by project on a new thread's page,
-  // so files can be browsed before the first message.
-  const explorerKey =
-    threadId ?? (session?.projectId ? `new:${session.projectId}` : null);
-
-  // Project files the user opened, from the transcript, the file tree or the palette.
-  const fileTabs = useFileTabs(explorerKey);
+  // Project files the user opened from the transcript as artifacts.
+  const fileTabs = useFileTabs(threadId);
   const openFileTab = fileTabs.open;
   // Commands' output the user opened full size from the transcript.
   const commandTabs = useCommandTabs(threadId);
@@ -510,23 +484,13 @@ export function App() {
     return calls;
   }, [commandTabs.tabs, transcript.items]);
 
-  // A file or folder the file tree was asked to show, for the tree it was asked in.
-  const [reveal, setReveal] = useState<{
-    key: string | null;
-    path: string;
-    n: number;
-  } | null>(null);
+  // The project's files, browsed IDE-style with the sidebar as the tree.
+  // Keyed by thread, or by project on a new thread's page, so files can be browsed before the first message.
+  const explorerKey =
+    threadId ?? (session?.projectId ? `new:${session.projectId}` : null);
 
-  /** Opens a project file ("folder-name/rest") in its tab and shows it in the file tree; returns the tab's id. */
-  const openProjectFile = useCallback(
-    (path: string): string => {
-      setReveal(prev => ({key: explorerKey, path, n: (prev?.n ?? 0) + 1}));
-
-      return openFileTab(path);
-    },
-    [explorerKey, openFileTab],
-  );
-
+  const explorer = useExplorerTab(explorerKey);
+  const openExplorer = explorer.open;
   const cloudThread =
     workspace?.threads.find(t => t.id === threadId)?.placement === 'cloud';
 
@@ -557,7 +521,7 @@ export function App() {
       onDraft: draft,
       fix: artifactFix,
       open: at => setActiveTabId(openArtifactTab(at)),
-      // A project file opens shown in the file tree; a cloud thread has no tree, so its tab names the path as given.
+      // A project file opens in the explorer, picked in its tree; a cloud thread has no explorer, so it gets a tab.
       openFile: threadId
         ? path => {
             if (cloudThread) {
@@ -570,7 +534,7 @@ export function App() {
               found =>
                 setActiveTabId(
                   found
-                    ? openProjectFile(`${found.folder}/${found.relative}`)
+                    ? openExplorer(`${found.folder}/${found.relative}`)
                     : openFileTab(path),
                 ),
               () => setActiveTabId(openFileTab(path)),
@@ -589,7 +553,7 @@ export function App() {
       openArtifactTab,
       openFileTab,
       openCommandTab,
-      openProjectFile,
+      openExplorer,
       cloudThread,
       setActiveTabId,
     ],
@@ -621,6 +585,7 @@ export function App() {
     return allChanges.filter(c => pending.has(c.path));
   }, [allChanges, git.state]);
 
+  const changesTree = useMemo(() => buildTree(changes), [changes]);
   const diffs = useFileDiffs(session?.threadId ?? null, changes, git.version);
   const reviewState = useReview(
     session?.threadId ?? null,
@@ -938,10 +903,18 @@ export function App() {
   const activeFile = fileTabs.tabs.find(t => t.id === activeTabId);
   const activeCommand = commandTabs.tabs.find(t => t.id === activeTabId);
   const activeBrowser = browserTabs.tabs.find(t => t.id === activeTabId);
+  const activeExplorer =
+    explorer.isOpen && activeTabId !== null && isExplorerTabId(activeTabId);
 
   const showingArtifact =
     showingThreadArea &&
-    Boolean(activeArtifact || activeFile || activeCommand || activeBrowser);
+    Boolean(
+      activeArtifact ||
+      activeFile ||
+      activeCommand ||
+      activeBrowser ||
+      activeExplorer,
+    );
 
   // A tab other than the conversation is in front, covering it.
   const showingTab = showingTool || showingArtifact;
@@ -1151,6 +1124,7 @@ export function App() {
         ...fileTabs.tabs.map(t => t.id),
         ...commandTabs.tabs.map(t => t.id),
         ...browserTabs.tabs.map(t => t.id),
+        ...(explorer.isOpen ? [EXPLORER_TAB_ID] : []),
         ...toolTabs.map(t => t.id),
       ];
 
@@ -1161,6 +1135,7 @@ export function App() {
     else if (isArtifactTabId(id)) artifactTabs.close(id);
     else if (isFileTabId(id)) fileTabs.close(id);
     else if (isCommandTabId(id)) commandTabs.close(id);
+    else if (isExplorerTabId(id)) explorer.close();
     else if (place && local)
       void local
         .closeTab(place, id)
@@ -1269,14 +1244,6 @@ export function App() {
     />
   );
 
-  /** Opens the right panel on the file tree, with the folder ("folder-name/rest") shown when given. */
-  const showFiles = (dir?: string) => {
-    setPanelOpen(true);
-    setPanelTab('files');
-    if (dir)
-      setReveal(prev => ({key: explorerKey, path: dir, n: (prev?.n ?? 0) + 1}));
-  };
-
   // Leaves overlays and pages so whatever the palette opens is what's in front.
   const toThread = () => {
     setShowSettings(false);
@@ -1299,17 +1266,11 @@ export function App() {
         toThread();
         void host.newThread(id);
       },
-      files:
+      openExplorer:
         explorerKey && !cloudThread && placement !== 'cloud'
-          ? {
-              open: path => {
-                toThread();
-                setActiveTabId(openProjectFile(path));
-              },
-              show: dir => {
-                toThread();
-                showFiles(dir);
-              },
+          ? path => {
+              toThread();
+              setActiveTabId(openExplorer(path));
             }
           : undefined,
       openChanges:
@@ -1352,12 +1313,7 @@ export function App() {
           'group/app flex h-full flex-col',
           sidebarWidth.resizing && 'cursor-col-resize select-none',
         )}
-        style={
-          {
-            '--sidebar-width': `${sidebarWidth.width}px`,
-            '--panel-width': `${panelWidth.width}px`,
-          } as CSSProperties
-        }
+        style={{'--sidebar-width': `${sidebarWidth.width}px`} as CSSProperties}
       >
         <WindowBar
           sidebarOpen={sidebarOpen}
@@ -1367,11 +1323,6 @@ export function App() {
           onBack={history.back}
           onForward={history.forward}
           onNewThread={project ? newThread : undefined}
-          panelOpen={panelOpen && showingThreadArea}
-          onTogglePanel={
-            showingThreadArea ? () => setPanelOpen(open => !open) : undefined
-          }
-          panelTabs={<PanelTabs tab={panelTab} onTab={setPanelTab} />}
         >
           <Titlebar
             settingsTab={showSettings && !showingMemory ? settingsTab : null}
@@ -1502,6 +1453,15 @@ export function App() {
                       title: browserTitle(t),
                       kind: 'browser' as const,
                     })),
+                    ...(explorer.isOpen
+                      ? [
+                          {
+                            id: EXPLORER_TAB_ID,
+                            title: 'Files',
+                            kind: 'explorer' as const,
+                          },
+                        ]
+                      : []),
                   ]}
                   tabs={toolTabs}
                   activeId={showingTab ? activeTabId : null}
@@ -1632,21 +1592,34 @@ export function App() {
                 local ? target => void openArtifactsAt(target) : undefined
               }
               changesView={
-                // The files are in the right panel; the guide's steps take the sidebar.
-                showingChanges && reviewMode === 'guide' && reviewState.guide
+                showingChanges
                   ? {
-                      files: (
-                        <GuideNav
-                          review={reviewState}
-                          changes={changes}
-                          diffs={diffs}
-                          onSelect={path =>
-                            document
-                              .getElementById(anchor(path))
-                              ?.scrollIntoView({block: 'start'})
-                          }
-                        />
-                      ),
+                      files:
+                        reviewMode === 'guide' && reviewState.guide ? (
+                          <GuideNav
+                            review={reviewState}
+                            changes={changes}
+                            diffs={diffs}
+                            onSelect={path =>
+                              document
+                                .getElementById(anchor(path))
+                                ?.scrollIntoView({block: 'start'})
+                            }
+                          />
+                        ) : (
+                          <ChangedFiles
+                            count={changes.length}
+                            nodes={changesTree}
+                            comments={review}
+                            viewed={viewed}
+                            statuses={statuses}
+                            onSelect={path =>
+                              document
+                                .getElementById(anchor(path))
+                                ?.scrollIntoView({block: 'start'})
+                            }
+                          />
+                        ),
                       onClose: () => setShowChanges(false),
                     }
                   : null
@@ -1690,7 +1663,7 @@ export function App() {
           sidebar hidden the page is the whole card, so its left corners round too. */}
           <div
             data-chrome="main"
-            className="relative mr-2 mb-2 flex min-w-0 flex-1 overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] transition-[border-radius] duration-(--duration-sidebar) ease-(--ease-sidebar) [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]"
+            className="relative mr-2 mb-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] transition-[border-radius] duration-(--duration-sidebar) ease-(--ease-sidebar) [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]"
             {...(canAttach ? drop.handlers : {})}
           >
             {canAttach && drop.dragging && (
@@ -1702,7 +1675,7 @@ export function App() {
               </div>
             )}
 
-            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="relative flex min-h-0 flex-1 flex-col">
               {/* The conversation stays laid out under a tool tab, so it comes back exactly where it was. */}
               <div
                 className={cn(
@@ -1822,6 +1795,15 @@ export function App() {
                               title: t.title,
                               kind: 'command' as const,
                             })),
+                            ...(explorer.isOpen
+                              ? [
+                                  {
+                                    id: EXPLORER_TAB_ID,
+                                    title: 'Files',
+                                    kind: 'explorer' as const,
+                                  },
+                                ]
+                              : []),
                           ]}
                           onOpenTab={id => {
                             setShowNewArtifact(false);
@@ -1867,7 +1849,7 @@ export function App() {
                             threadId && placement !== 'cloud'
                               ? () => {
                                   setShowNewArtifact(false);
-                                  showFiles();
+                                  setActiveTabId(explorer.open());
                                 }
                               : undefined
                           }
@@ -2137,11 +2119,12 @@ export function App() {
               )}
 
               {/* Every open artifact stays mounted, like tool tabs, so its page keeps its state between visits. */}
-              {artifactTabs.tabs.length +
+              {(artifactTabs.tabs.length +
                 fileTabs.tabs.length +
                 commandTabs.tabs.length +
                 browserTabs.tabs.length >
-                0 && (
+                0 ||
+                explorer.isOpen) && (
                 <div
                   className={cn(
                     'absolute inset-0 overflow-hidden',
@@ -2211,6 +2194,24 @@ export function App() {
                       </div>
                     );
                   })}
+                  {explorer.isOpen && (
+                    <div
+                      className={cn(
+                        'absolute inset-0',
+                        !(showingArtifact && activeExplorer) && 'hidden',
+                      )}
+                    >
+                      {/* Keyed by thread so each thread's explorer starts at its own project. */}
+                      <ExplorerView
+                        key={explorerKey}
+                        active={showingArtifact && activeExplorer}
+                        reveal={explorer.reveal}
+                        sidebarHost={sidebarOpen ? artifactSidebarHost : null}
+                        onBack={() => selectTab(null)}
+                        onClose={() => closeTab(EXPLORER_TAB_ID)}
+                      />
+                    </div>
+                  )}
                   {browserTabs.tabs.map(t => {
                     const active = showingArtifact && t.id === activeTabId;
 
@@ -2254,53 +2255,6 @@ export function App() {
                 </div>
               )}
             </div>
-            {panelOpen && showingThreadArea && (
-              <RightPanel
-                tab={panelTab}
-                size={panelWidth}
-                files={
-                  cloudThread || placement === 'cloud' ? (
-                    <p className="px-4 py-2 type-small text-muted-ink">
-                      A cloud thread's files aren't on this machine.
-                    </p>
-                  ) : (
-                    // Keyed by thread, so each thread's tree starts at its own project.
-                    <ProjectTree
-                      key={explorerKey}
-                      active={panelTab === 'files'}
-                      reveal={reveal?.key === explorerKey ? reveal : null}
-                      selected={
-                        showingArtifact && activeFile ? activeFile.path : null
-                      }
-                      onSelect={path => setActiveTabId(openFileTab(path))}
-                    />
-                  )
-                }
-                changes={
-                  <SourceControl
-                    threadId={session?.threadId ?? null}
-                    changes={changes}
-                    diffs={diffs}
-                    statuses={statuses}
-                    comments={review}
-                    viewed={viewed}
-                    git={git}
-                    cloud={cloudThread || placement === 'cloud'}
-                    onOpen={path => {
-                      setReviewMode('files');
-                      setShowChanges(true);
-                      // The page's file cards are drawn on the next frame.
-                      requestAnimationFrame(() =>
-                        document
-                          .getElementById(anchor(path))
-                          ?.scrollIntoView({block: 'start'}),
-                      );
-                    }}
-                    onViewAll={() => setShowChanges(true)}
-                  />
-                }
-              />
-            )}
           </div>
         </div>
       </div>

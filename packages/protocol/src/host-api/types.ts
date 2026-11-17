@@ -407,28 +407,6 @@ export interface GitState {
   hasRemote: boolean;
 }
 
-/** The branch a thread works on, for the Changes panel: how it stands against the default branch, and its latest commits. */
-export interface BranchLog {
-  /** Null when HEAD is detached. */
-  branch: string | null;
-  /** The default branch it's compared with; null when there is none. */
-  base: string | null;
-  ahead: number;
-  behind: number;
-  /** Newest first. */
-  commits: LogCommit[];
-}
-
-export interface LogCommit {
-  hash: string;
-  subject: string;
-  author: string;
-  /** Unix seconds. */
-  time: number;
-  /** The thread's branch and the base when they point at it, like `feat/x` and `origin/main`. */
-  refs: string[];
-}
-
 /** A file a thread changed that another thread working in the same checkout changed too. */
 export interface SharedFile {
   /** As the agent wrote it, like the paths of `GitState`. */
