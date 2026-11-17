@@ -8,6 +8,7 @@ import {
   ok,
   type Tool,
   toolFromDef,
+  type ToolImage,
   type ToolNamespace,
 } from '@n8n-loop/core';
 import {z} from 'zod';
@@ -50,7 +51,11 @@ function browserTool<S extends z.ZodType>(
   def: {
     description: string;
     schema: S;
-    run: (input: z.infer<S>, callId?: string) => Promise<string>;
+    /** The text for the model, with images for it to look at when there are any. */
+    run: (
+      input: z.infer<S>,
+      callId?: string,
+    ) => Promise<string | {text: string; images: ToolImage[]}>;
     summary: (input: z.infer<S>) => string;
   },
 ): Tool {
@@ -65,7 +70,11 @@ function browserTool<S extends z.ZodType>(
     },
     async run(input, ctx) {
       try {
-        return ok(await def.run(input, ctx.callId), def.summary(input));
+        const out = await def.run(input, ctx.callId);
+
+        return typeof out === 'string'
+          ? ok(out, def.summary(input))
+          : {...ok(out.text, def.summary(input)), images: out.images};
       } catch (err) {
         return fail(errorText(err));
       }
@@ -144,7 +153,7 @@ export function browserTools({
     }),
     browser_screenshot: browserTool('browser_screenshot', true, {
       description:
-        "Save a screenshot of the visible part of the built-in browser's page as a PNG and get its path, e.g. to show the user.",
+        "Take a screenshot of the visible part of the built-in browser's page: you get the image to look at, and the path of the PNG it's saved to, e.g. to show the user.",
       schema: z.object({}),
       run: async (_input, callId) => {
         const png = await browser.screenshot();
@@ -157,7 +166,10 @@ export function browserTools({
         const file = join(dir, `${callId ?? Date.now()}.png`);
         await writeFile(file, png);
 
-        return `Saved the screenshot to ${file}.`;
+        return {
+          text: `Saved the screenshot to ${file}.`,
+          images: [{data: png, mediaType: 'image/png'}],
+        };
       },
       summary: () => 'Screenshot',
     }),

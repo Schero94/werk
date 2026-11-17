@@ -40,6 +40,8 @@ export interface CloudProvider {
   ): Promise<BoxExecResult>;
   /** Rejects with an error whose `code` is "ENOENT" when nothing is there. */
   readFile(id: string, abs: string): Promise<string>;
+  /** Like `readFile`, but the bytes as they are. */
+  readBytes(id: string, abs: string): Promise<Uint8Array>;
   /** Makes missing parent folders. */
   writeFile(id: string, abs: string, data: string): Promise<void>;
   list(id: string, abs: string): Promise<DirEntry[]>;

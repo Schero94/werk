@@ -122,6 +122,10 @@ export class LocalSandbox implements Sandbox {
     return readFile(this.resolve(workspacePath), 'utf8');
   }
 
+  async readBytes(workspacePath: string): Promise<Uint8Array> {
+    return readFile(this.resolve(workspacePath));
+  }
+
   async writeFile(workspacePath: string, data: string): Promise<void> {
     const abs = this.resolve(workspacePath);
     await mkdir(path.dirname(abs), {recursive: true});

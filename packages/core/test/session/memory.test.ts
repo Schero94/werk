@@ -40,6 +40,7 @@ import {
   callChunks,
   callsStep,
   tempSandbox,
+  textChunks,
   textStep,
   usage,
 } from '../helpers.ts';
@@ -412,6 +413,83 @@ test('a history over the context window continues from observations, even while 
   assert.ok(
     events.some(e => e.type === 'turn.finished' && e.status === 'completed'),
   );
+});
+
+/** A text reply to a request the provider measured at `inputTokens`. */
+const measuredStep = (text: string, inputTokens: number) => ({
+  stream: simulateReadableStream({
+    chunks: textChunks(text).map(c =>
+      c.type === 'finish'
+        ? {
+            ...c,
+            usage: {
+              ...usage,
+              inputTokens: {
+                total: inputTokens,
+                noCache: inputTokens,
+                cacheRead: 0,
+                cacheWrite: 0,
+              },
+            },
+          }
+        : c,
+    ),
+  }),
+});
+
+test('a history past 60% of the window starts the next turn from observations, even while the cache is warm', async () => {
+  for (const [measured, resumed] of [
+    // 70% of the window: the turn would be told to observe at its first step.
+    [35_000, true],
+    // 30%: worth observing, but sent whole while the cache is warm.
+    [15_000, false],
+  ] as const) {
+    const {sandbox} = tempSandbox();
+    const memory = memoryModel(
+      '<observations>\n* 🔴 User pasted a long text\n</observations>',
+    );
+
+    const events: CoreEvent[] = [];
+    const model = new MockLanguageModelV4({
+      doStream: [measuredStep('Got it.', measured), textStep('Sure.')],
+    });
+
+    const session = new Session({
+      model,
+      contextWindow: 50_000,
+      memory: {model: {model: memory.model}},
+      sandbox,
+      onEvent: e => events.push(e),
+    });
+
+    await session.handle({
+      type: 'session.message',
+      text: `please read this: ${'x'.repeat(measured * 4)}`,
+    });
+
+    await session.settled();
+    assert.ok(latestObservation(session.history), `${measured}: observed`);
+
+    await session.handle({type: 'session.message', text: 'what next?'});
+    await session.settled();
+
+    const sent = textOf(model.doStreamCalls[1]!.prompt);
+    assert.equal(
+      /<observations>[^"]*long text/.test(sent),
+      resumed,
+      `${measured}`,
+    );
+    assert.equal(/xxxx/.test(sent), !resumed, `${measured}`);
+    assert.equal(
+      events.some(
+        e =>
+          e.type === 'memory.updated' &&
+          e.phase === 'resumed' &&
+          e.reason === 'limit',
+      ),
+      resumed,
+    );
+  }
 });
 
 test("a history over the context window with no observations yet is condensed before the turn's first call", async () => {

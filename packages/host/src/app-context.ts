@@ -259,6 +259,7 @@ export class AppContext {
       settings,
       store,
       runtime: (projectId, threadId) => this.runtime(projectId, threadId),
+      images: this.env.images,
       longTerm: {
         render: async projectId =>
           !memoryOn(store, projectId)

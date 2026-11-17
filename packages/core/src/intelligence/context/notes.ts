@@ -1,7 +1,7 @@
 import type {Observation, RecalledEntry} from '@n8n-loop/protocol';
 import type {ModelMessage, ToolResultPart} from 'ai';
 
-import {OUTPUT} from '../../shared/constants.ts';
+import {OUTPUT, PART} from '../../shared/constants.ts';
 import {renderNotes} from './context-block.ts';
 
 /**
@@ -148,6 +148,15 @@ export function appendToResults(
       results[i] = {
         ...part,
         output: {...out, value: `${out.value}\n\n${text}`},
+      };
+
+      return;
+    }
+
+    if (out.type === OUTPUT.content) {
+      results[i] = {
+        ...part,
+        output: {...out, value: [...out.value, {type: PART.text, text}]},
       };
 
       return;

@@ -115,6 +115,10 @@ function resultText(output: unknown): string {
       return String(out.value);
     case OUTPUT.executionDenied:
       return `Denied: ${out.reason ?? ''}`;
+    case OUTPUT.content:
+      return (out.value as {type: string; text?: string}[])
+        .map(item => (item.type === PART.text ? (item.text ?? '') : '[image]'))
+        .join('\n');
     default:
       return JSON.stringify(out?.value ?? out);
   }

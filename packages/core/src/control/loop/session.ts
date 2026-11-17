@@ -30,6 +30,7 @@ import {
   type AttachmentReader,
   type ModelInputs,
   resolveAttachments,
+  toolImageOutput,
   userContent,
 } from '../../intelligence/attachments.ts';
 import {
@@ -102,6 +103,7 @@ import {
   type SpawnContext,
   specsOf,
   type Tool,
+  type ToolImage,
   type ToolResult,
 } from '../capabilities/tools/define-tool.ts';
 import {builtinTools, type Tools} from '../capabilities/tools/registry.ts';
@@ -208,6 +210,11 @@ export interface SessionOptions {
   readAttachment?: AttachmentReader;
   /** What the model accepts beyond text; other attachments reach it as text or as a note naming the file. */
   modelInputs?: ModelInputs;
+  /**
+   * Stores an image a tool returned with the thread's attachments, for `readAttachment` to read back by the id it
+   * returns, possibly downscaled and so with another type. Without it, the model is told the image was left out.
+   */
+  saveImage?: (image: ToolImage) => Promise<{id: string; mediaType: string}>;
   /** The model's context window in tokens, so the agent can be told when the conversation nears it. */
   contextWindow?: number;
   /**
@@ -481,6 +488,12 @@ export class Session {
       }),
       role: opts.role,
       cacheKey: opts.cacheKey,
+      // Images its tools return are stored with this thread's; on another model, what it takes isn't known here.
+      ...(!opts.model && {
+        readAttachment: this.opts.readAttachment,
+        saveImage: this.opts.saveImage,
+        modelInputs: this.opts.modelInputs,
+      }),
       middleware: this.opts.middleware,
       permissions: this.opts.permissions,
       history: opts.history,
@@ -672,7 +685,11 @@ export class Session {
       // brought up to date first, so they cover everything before this message.
       const over = this.overLimit() > 0;
       if (over) await this.condense(turnStart);
-      const resumed = await this.resume(turnStart, over);
+      const resumed = await this.resume(
+        turnStart,
+        over ? 'over' : this.crowded() ? 'crowded' : undefined,
+      );
+
       // Only the user's own words say what the turn is about: a message the app wrote for them (continue, retry,
       // commit) is the same every time, and would bring up whatever shares its wording.
       const beforeContext = this.seq;
@@ -1023,7 +1040,11 @@ export class Session {
 
     const view = modelView(this.messages);
     const messages = this.opts.readAttachment
-      ? await resolveAttachments([...view], this.opts.readAttachment)
+      ? await resolveAttachments(
+          [...view],
+          this.opts.readAttachment,
+          this.opts.modelInputs,
+        )
       : [...view];
 
     const {tools, names} = harness.tools(
@@ -1054,15 +1075,44 @@ export class Session {
   }
 
   /**
+   * Whether the conversation, as the next request sends it, takes `observeMidTurnAtShare` of the window: a turn started
+   * like that would be told to observe at its first step, so it starts from observations already written instead.
+   */
+  private crowded(): boolean {
+    const memory = this.memory;
+
+    return (
+      Boolean(memory && this.opts.contextWindow) &&
+      this.windowShare() >= memory!.observeMidTurnAtShare
+    );
+  }
+
+  /**
    * Starts the turn at `turnStart` from the newest observation instead of the whole history, when the cache has expired
    * since the last model call, so sending the history again would mean caching all of it again. The last call is this
    * session's, or after a restart the one the observation recorded. Returns whether it did.
+   *
+   * `full` starts from observations even with the cache fresh: `over` when the conversation no longer fits the window
+   * (observations were brought up to date for it), `crowded` when it takes most of it; see `crowded`. Caching the
+   * shorter conversation once costs less than sending the long one with every step of the turn.
    */
-  private async resume(turnStart: number, overLimit = false): Promise<boolean> {
+  private async resume(
+    turnStart: number,
+    full?: 'over' | 'crowded',
+  ): Promise<boolean> {
     const memory = this.memory;
     if (!memory) return false;
+    const overLimit = full === 'over';
     let found = latestObservation(this.messages.slice(0, turnStart));
     if (!found) return false;
+
+    // Crowded but already continuing from this observation: starting from it again frees nothing.
+    if (
+      full === 'crowded' &&
+      (latestResume(this.messages)?.from ?? 0) >=
+        (resumeFrom(this.messages, found.observation.covers) ?? 0)
+    )
+      full = undefined;
     const idleMs =
       Date.now() - Math.max(this.lastCallAt ?? 0, found.observation.at);
 
@@ -1073,14 +1123,15 @@ export class Session {
       Boolean(cacheModel) &&
       cacheModel !== this.opts.modelId;
 
-    if (idleMs <= memory.cacheTtlMs && !overLimit && !switched) return false;
+    if (idleMs <= memory.cacheTtlMs && !full && !switched) return false;
     // The whole conversation as it's sent now; a small one costs little to cache again, and observations would lose
     // detail for nothing.
     const tokensBefore = this.sentTokens(turnStart);
     if (!overLimit && !this.worthResuming(tokensBefore, memory)) return false;
 
-    // An observation still being written covers more; resuming from the one before would leave it unused.
-    if (this.observing) {
+    // An observation still being written covers more; resuming from the one before would leave it unused. Merely
+    // crowded, the turn doesn't hold up for it: the next turn starts from it.
+    if (this.observing && full !== 'crowded') {
       await this.observing;
       found = latestObservation(this.messages.slice(0, turnStart)) ?? found;
     }
@@ -1113,7 +1164,7 @@ export class Session {
     this.emit({
       type: 'memory.updated',
       phase: 'resumed',
-      ...(overLimit && {reason: 'limit' as const}),
+      ...(full && {reason: 'limit' as const}),
       tokensBefore: this.contextTokens > 0 ? this.contextTokens : tokensBefore,
       tokensAfter: found.observation.tokens,
     });
@@ -1679,7 +1730,7 @@ export class Session {
       output,
     });
 
-    const finish = (r: ToolResult) => {
+    const finish = async (r: ToolResult): Promise<ToolResultPart> => {
       const output =
         r.output.length > MAX_EVENT_OUTPUT
           ? `${r.output.slice(0, MAX_EVENT_OUTPUT)}\n[truncated]`
@@ -1693,7 +1744,7 @@ export class Session {
         output,
       });
 
-      return reply({type: OUTPUT.text, value: r.output});
+      return reply(await this.toolOutput(r));
     };
 
     const def = Object.hasOwn(this.tools, toolName)
@@ -1846,6 +1897,32 @@ export class Session {
       if (signal.aborted) throw err;
 
       return finish(failure(errorMessage(err)));
+    }
+  }
+
+  /**
+   * A tool's result as history keeps it. Its images are stored like attachments, so the history holds a reference to
+   * each rather than its bytes; a model that doesn't take images, or a session that can't store them, gets a note.
+   */
+  private async toolOutput(r: ToolResult): Promise<ToolResultPart['output']> {
+    const images = r.images ?? [];
+    if (!images.length) return {type: OUTPUT.text, value: r.output};
+    const save = this.opts.saveImage;
+    const inputs = this.opts.modelInputs ?? {image: true, pdf: false};
+    const note = (why: string) => ({
+      type: OUTPUT.text,
+      value: `${r.output}\n\n[${images.length === 1 ? 'An image' : `${images.length} images`} left out: ${why}.]`,
+    });
+
+    if (!inputs.image) return note("this model doesn't take images");
+    if (!save) return note("this thread can't show images");
+
+    try {
+      const saved = await Promise.all(images.map(image => save(image)));
+
+      return toolImageOutput(r.output, saved);
+    } catch (err) {
+      return note(`it couldn't be stored (${errorMessage(err)})`);
     }
   }
 

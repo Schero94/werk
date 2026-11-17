@@ -9,8 +9,15 @@ import type {Attachment, CoreEvent} from '@n8n-loop/protocol';
 import {LocalSandbox} from '@n8n-loop/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
+import {z} from 'zod';
 
-import {type ModelInputs, Session} from '../../src/index.ts';
+import {
+  defineTool,
+  ok,
+  toolFromDef,
+} from '../../src/control/capabilities/tools/define-tool.ts';
+import {type ModelInputs, Session, type Tool} from '../../src/index.ts';
+import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const files: Record<string, Uint8Array> = {
@@ -158,6 +165,88 @@ test("PDFs go to models that read them, and a missing file doesn't break later t
 
   await session.handle({type: 'session.message', text: 'and again'});
   assert.equal(model.doStreamCalls.length, 2);
+});
+
+const snap: Tool = toolFromDef(
+  defineTool({
+    description: 'snap',
+    schema: z.object({}),
+    run: async () => ({
+      ...ok('snapped', 'snap'),
+      images: [{data: PNG, mediaType: 'image/png'}],
+    }),
+  }),
+);
+
+function toolImageSession(modelInputs: ModelInputs) {
+  const stored = new Map<string, Uint8Array>();
+  const model = new MockLanguageModelV4({
+    doStream: [callsStep(['snap', {}, 'c1']), textStep('ok')],
+  });
+
+  const session = new Session({
+    model,
+    sandbox: tempSandbox().sandbox,
+    loadTools: async () => ({tools: {snap}}),
+    memory: false,
+    readAttachment: async id => stored.get(id)!,
+    saveImage: async ({data, mediaType}) => {
+      stored.set('shot.png', data);
+
+      return {id: 'shot.png', mediaType};
+    },
+    modelInputs,
+    onEvent: () => {},
+  });
+
+  const toolOutput = (call: number) =>
+    model.doStreamCalls[call]?.prompt
+      .filter(m => m.role === 'tool')
+      .flatMap(m => m.content)
+      .find(p => p.type === 'tool-result')?.output;
+
+  return {session, stored, toolOutput};
+}
+
+test("a tool's image reaches the model as bytes while history keeps only a reference", async () => {
+  const {session, stored, toolOutput} = toolImageSession({
+    image: true,
+    pdf: false,
+  });
+
+  await session.handle({type: 'session.message', text: 'look'});
+
+  const out = toolOutput(1);
+  assert.equal(out?.type, 'content');
+  const [text, image] = out?.type === 'content' ? out.value : [];
+  assert.deepEqual(text, {type: 'text', text: 'snapped'});
+  assert.equal(image?.type === 'file' && image.mediaType, 'image/png');
+  assert.deepEqual(image?.type === 'file' && image.data, {
+    type: 'data',
+    data: PNG,
+  });
+
+  assert.equal(stored.size, 1);
+  assert.match(JSON.stringify(session.history), /rokura-attachment:shot\.png/);
+  assert.doesNotMatch(JSON.stringify(session.history), /"0":137/);
+});
+
+test("a tool's image reaches a model without image input as a note", async () => {
+  const {session, stored, toolOutput} = toolImageSession({
+    image: false,
+    pdf: false,
+  });
+
+  await session.handle({type: 'session.message', text: 'look'});
+
+  const out = toolOutput(1);
+  assert.equal(out?.type, 'text');
+  assert.match(
+    out?.type === 'text' ? out.value : '',
+    /^snapped\n\n\[An image left out: this model doesn't take images\.\]/,
+  );
+
+  assert.equal(stored.size, 0);
 });
 
 test('a session without a reader refuses attachments', async () => {

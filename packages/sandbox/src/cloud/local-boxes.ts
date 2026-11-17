@@ -76,6 +76,13 @@ export function localBoxes(root: string): CloudProvider & {
         throw notFound(abs);
       });
     },
+    async readBytes(id, abs) {
+      live(id);
+
+      return readFile(abs).catch(() => {
+        throw notFound(abs);
+      });
+    },
     async writeFile(id, abs, data) {
       live(id);
       await mkdir(path.dirname(abs), {recursive: true});

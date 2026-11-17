@@ -236,6 +236,7 @@ export {
   type SpawnContext,
   specsOf,
   type Tool,
+  type ToolImage,
   type ToolPolicy,
   type ToolResult,
   type ToolRun,

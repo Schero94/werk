@@ -15,7 +15,8 @@ import type {
   ThreadStatus,
 } from '@n8n-loop/protocol/host-api/types';
 
-import {attachmentReader} from './attachments';
+import {attachmentReader, saveAttachment} from './attachments';
+import {type ImageCodec, passthroughImages} from './env';
 import type {Runtime} from './runtime';
 import type {SettingsStore} from './stores/settings-store';
 import type {
@@ -48,6 +49,8 @@ export interface ThreadRegistryDeps {
   settings: SettingsStore;
   store: WorkspaceStore;
   runtime(projectId: string, threadId: string | null): Runtime;
+  /** Downscales images tools return before they're stored with the thread; none by default. */
+  images?: ImageCodec;
   /** Tools beyond the built-in ones: the project's skills, its MCP tools once its servers have started, and those that manage Rokura. */
   extraTools(
     projectId: string,
@@ -217,6 +220,20 @@ export class ThreadRegistry {
       readAttachment: attachmentReader(
         this.deps.store.attachmentsDir(threadId),
       ),
+      // Kept out of the thread's attachment list: only the tool result refers to it.
+      saveImage: async ({data, mediaType}) => {
+        const saved = saveAttachment(
+          this.deps.store.attachmentsDir(threadId),
+          {
+            name: `tool-image.${mediaType.split('/')[1] ?? 'png'}`,
+            mediaType,
+            data: new Uint8Array(data),
+          },
+          this.deps.images ?? passthroughImages,
+        );
+
+        return {id: saved.id, mediaType: saved.mediaType};
+      },
       modelInputs: inputs,
       ...(contextWindow ? {contextWindow} : {}),
       // An automation's run keeps the policy it was given; other threads follow the app's.

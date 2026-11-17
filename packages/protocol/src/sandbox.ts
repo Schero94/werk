@@ -88,6 +88,8 @@ export interface Sandbox {
   /** Like `resolve`, except the root of a multi-folder workspace expands to every mount. */
   locate(workspacePath: string): Location[];
   readFile(workspacePath: string): Promise<string>;
+  /** A file's bytes as they are, e.g. to tell an image or other binary file from text. Absent where only text can be read. */
+  readBytes?(workspacePath: string): Promise<Uint8Array>;
   writeFile(workspacePath: string, data: string): Promise<void>;
   exec(command: string, opts?: ExecOptions): Promise<ExecResult>;
   /**

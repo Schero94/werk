@@ -215,6 +215,13 @@ export function daytona(opts: DaytonaOptions): CloudProvider {
       return res.text();
     },
 
+    async readBytes(id, abs) {
+      const res = await call(`${await toolbox(id)}/files/download${q(abs)}`);
+      if (res.status === 404) throw notFound(abs);
+
+      return new Uint8Array(await res.arrayBuffer());
+    },
+
     async writeFile(id, abs, data) {
       const dir = abs.slice(0, abs.lastIndexOf('/')) || '/';
       await execRaw(id, `mkdir -p ${shq(dir)}`);

@@ -1,16 +1,29 @@
 import {z} from 'zod';
 
-import {isToolOutput} from '../../../execution/tool-output.ts';
+import type {Sandbox} from '../../../execution/sandbox.ts';
+import {INLINE_CHARS, isToolOutput} from '../../../execution/tool-output.ts';
+import {
+  formatBytes,
+  imageType,
+  looksBinary,
+  looksBinaryText,
+} from '../../../shared/file-kind.ts';
 import {safeSlice} from '../../../shared/text.ts';
-import {defineTool, ok} from './define-tool.ts';
+import {defineTool, fail, ok, type ToolResult} from './define-tool.ts';
 
 const MAX_READ_LINES = 2000;
 const MAX_LINE_CHARS = 2000;
+/**
+ * Largest image handed to the model. Providers take about 5 MB of base64 per image, which is this many bytes; bigger
+ * ones would fail the request, not just this call.
+ */
+const MAX_IMAGE_BYTES = 3_750_000;
 
 export const readFile = defineTool({
   description:
-    'Read a text file from the workspace. Returns lines prefixed with 1-based line numbers. ' +
-    'Use offset/limit to page through large files.',
+    'Read a file from the workspace. Text comes back as lines prefixed with 1-based line numbers; use offset/limit to ' +
+    'page through large files. Images (PNG, JPEG, GIF, WebP) come back as the image itself, for you to look at. ' +
+    'Other binary files are refused: inspect them with run_command instead.',
   concurrent: true,
   schema: z.object({
     path: z.string().describe('Workspace path of the file'),
@@ -25,32 +38,97 @@ export const readFile = defineTool({
   files: ({path}) => [path],
   async run({path: p, offset = 1, limit = MAX_READ_LINES}, {sandbox}) {
     // Large tool outputs are saved outside the workspace; their notes point here to page through them.
-    const text = (await isToolOutput(p))
-      ? await sandbox.readAbsolute(p)
-      : await sandbox.readFile(p);
+    const read = (await isToolOutput(p))
+      ? {text: await sandbox.readAbsolute(p)}
+      : await readWorkspaceFile(sandbox, p);
 
-    const lines = text.split('\n');
-    const slice = lines.slice(offset - 1, offset - 1 + limit);
-    const body = slice
-      .map((line, i) => {
-        const clipped =
-          line.length > MAX_LINE_CHARS
-            ? `${safeSlice(line, 0, MAX_LINE_CHARS)}…`
-            : line;
+    if ('result' in read) return read.result;
 
-        return `${String(offset + i).padStart(6)}|${clipped}`;
-      })
-      .join('\n');
-
-    const end = offset - 1 + slice.length;
-    const more =
-      end < lines.length
-        ? `\n\n[${lines.length - end} more lines; continue with offset=${end + 1}]`
-        : '';
-
-    return ok(
-      body + more || '(empty file)',
-      `Read ${p} (lines ${offset}-${end} of ${lines.length})`,
-    );
+    return ok(...lines(read.text, p, offset, limit));
   },
 });
+
+/** A workspace file as text, or the result to give instead: the image, or why a binary file isn't read. */
+async function readWorkspaceFile(
+  sandbox: Sandbox,
+  p: string,
+): Promise<{text: string} | {result: ToolResult}> {
+  if (!sandbox.readBytes) {
+    const text = await sandbox.readFile(p);
+
+    return looksBinaryText(text)
+      ? {result: binary(p, Buffer.byteLength(text))}
+      : {text};
+  }
+
+  const bytes = await sandbox.readBytes(p);
+  const mediaType = imageType(bytes);
+
+  if (mediaType) {
+    const size = formatBytes(bytes.byteLength);
+
+    if (bytes.byteLength > MAX_IMAGE_BYTES)
+      return {
+        result: fail(
+          `${p} is an image of ${size}, too big to look at (the limit is ${formatBytes(MAX_IMAGE_BYTES)}). Make a smaller copy with run_command (e.g. sips -Z 1568 on macOS, or ImageMagick's magick -resize) and read that.`,
+        ),
+      };
+
+    return {
+      result: {
+        ...ok(`${p} (${mediaType}, ${size})`, `Viewed ${p}`),
+        images: [{data: bytes, mediaType}],
+      },
+    };
+  }
+
+  if (looksBinary(bytes)) return {result: binary(p, bytes.byteLength)};
+
+  return {text: new TextDecoder().decode(bytes)};
+}
+
+function binary(p: string, size: number): ToolResult {
+  return fail(
+    `${p} is a binary file (${formatBytes(size)}), not text. Inspect it with run_command instead, e.g. file, xxd | head, or a tool for its format.`,
+  );
+}
+
+/**
+ * The lines asked for, numbered, stopping early so the result stays within `INLINE_CHARS`: the model is told where to
+ * continue, rather than getting everything in one go.
+ */
+function lines(
+  text: string,
+  p: string,
+  offset: number,
+  limit: number,
+): [string, string] {
+  const all = text.split('\n');
+  const slice = all.slice(offset - 1, offset - 1 + limit);
+  const out: string[] = [];
+  let size = 0;
+
+  for (const [i, line] of slice.entries()) {
+    const clipped =
+      line.length > MAX_LINE_CHARS
+        ? `${safeSlice(line, 0, MAX_LINE_CHARS)}…`
+        : line;
+
+    const numbered = `${String(offset + i).padStart(6)}|${clipped}`;
+    // Always at least one line, so paging makes progress.
+    if (out.length && size + numbered.length + 1 > INLINE_CHARS) break;
+    out.push(numbered);
+    size += numbered.length + 1;
+  }
+
+  const end = offset - 1 + out.length;
+  const more =
+    end < all.length
+      ? `\n\n[${all.length - end} more lines; continue with offset=${end + 1}]`
+      : '';
+
+  return [
+    out.join('\n') + more || '(empty file)',
+    `Read ${p} (lines ${offset}-${end} of ${all.length})`,
+  ];
+}

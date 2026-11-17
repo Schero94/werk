@@ -247,6 +247,12 @@ export class CloudSandbox implements Sandbox {
     return this.opts.provider.readFile(await this.ready(), abs);
   }
 
+  async readBytes(workspacePath: string): Promise<Uint8Array> {
+    const abs = this.resolve(workspacePath);
+
+    return this.opts.provider.readBytes(await this.ready(), abs);
+  }
+
   async writeFile(workspacePath: string, data: string): Promise<void> {
     const abs = this.resolve(workspacePath);
     await this.opts.provider.writeFile(await this.ready(), abs, data);

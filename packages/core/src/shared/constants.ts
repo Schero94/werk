@@ -26,6 +26,8 @@ export const OUTPUT = {
   text: 'text',
   errorText: 'error-text',
   executionDenied: 'execution-denied',
+  /** Text and images, e.g. a screenshot; see `toolImageOutput`. */
+  content: 'content',
 } as const;
 
 /** What observational memory reports doing; see `MemoryEvent`. */
