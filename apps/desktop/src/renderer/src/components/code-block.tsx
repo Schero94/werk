@@ -106,7 +106,8 @@ export function CodePre({className, ...props}: ComponentProps<'pre'>) {
 }
 
 // Highlighted lines don't wrap, so the line-number gutter stays aligned. The library adds "prismjs" to
-// `className`; syntax.css is scoped under it.
+// `className`; syntax.css is scoped under it. Tokens are kept inline because some Prism names are also Tailwind
+// utilities: a markdown table is `token table`, which Tailwind's `.table` turned into a table box, one token per line.
 const Pre = ({
   className,
   children,
@@ -114,7 +115,12 @@ const Pre = ({
   className?: string;
   children?: ReactNode;
 }) => (
-  <CodePre className={cn('whitespace-pre [word-break:normal]', className)}>
+  <CodePre
+    className={cn(
+      'whitespace-pre [word-break:normal] [&_.token]:inline',
+      className,
+    )}
+  >
     {children}
   </CodePre>
 );
