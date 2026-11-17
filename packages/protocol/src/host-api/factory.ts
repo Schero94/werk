@@ -1,5 +1,8 @@
 import {z} from 'zod';
 
+import {MAX_ATTACHMENTS} from '../index.ts';
+import {AttachmentInput} from './inputs.ts';
+
 /**
  * Factory: hand a project a goal and it does the whole job in its own worktree, step by step, keeping its spec, log,
  * mistakes and proof as files committed under `.factory/` in the repository. Turned on per project.
@@ -100,6 +103,8 @@ export const FactoryWorkInput = z.object({
   projectId: z.string().min(1).max(200),
   /** What the user wants done, in their words. */
   goal: z.string().trim().min(1).max(20_000),
+  /** Files (e.g. screenshots) to show the agent along with the goal. */
+  attachments: z.array(AttachmentInput).max(MAX_ATTACHMENTS).optional(),
 });
 export type FactoryWorkInput = z.infer<typeof FactoryWorkInput>;
 

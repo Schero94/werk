@@ -19,9 +19,10 @@ import {
   GitBranchIcon,
   ImageIcon,
   MessageSquareIcon,
+  PaperclipIcon,
   SparklesIcon,
 } from 'lucide-react';
-import {type ReactNode, useEffect, useState} from 'react';
+import {type ReactNode, useEffect, useRef, useState} from 'react';
 
 import {ChipSelect} from '@/components/chip-select';
 import {CopyButton} from '@/components/copy-button';
@@ -62,7 +63,17 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Switch} from '@/components/ui/switch';
 import {Textarea} from '@/components/ui/textarea';
-import {ComposerInput, type Segment, segmentsToText} from '@/features/composer';
+import {
+  ComposerInput,
+  PendingChip,
+  type Segment,
+  segmentsToText,
+} from '@/features/composer';
+import {
+  toAttachmentInputs,
+  useAttachments,
+  useFileDrop,
+} from '@/features/composer/use-attachments';
 import {useMcpView} from '@/features/mcp';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -386,45 +397,103 @@ function NewWorkPage({
 }) {
   const [segments, setSegments] = useState<Segment[]>([]);
   const [busy, setBusy] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const attachments = useAttachments(`factory:${project.id}`);
+  const {dragging, handlers} = useFileDrop(files => attachments.add(files));
   const goal = segmentsToText(segments).trim();
 
   const start = () => {
     if (!goal || busy) return;
     setBusy(true);
-    void host
-      .startFactoryWork({projectId: project.id, goal})
-      .then(onStarted)
+    void toAttachmentInputs(attachments.items)
+      .then(files =>
+        host.startFactoryWork({
+          projectId: project.id,
+          goal,
+          attachments: files,
+        }),
+      )
+      .then(w => {
+        attachments.clear();
+
+        return onStarted(w);
+      })
       .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'))
       .finally(() => setBusy(false));
   };
 
   return (
-    <FactoryPage>
-      <SettingsHeader
-        title="New work"
-        description={`Say what you want done in ${project.name}. Factory writes a spec for you to approve, then works it in its own worktree until it's proven, reviewed and ready to merge.`}
-      />
-      <div className="relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) has-[[data-composer-input]:focus]:border-hairline-strong/30">
-        <ComposerInput
-          initial={[]}
-          disabled={busy}
-          minLines={4}
-          label="What Factory should do"
-          placeholder="Sending a message with only an image fails with an empty-text error…"
-          onChange={setSegments}
-          onSubmit={start}
-          onPasteFiles={() => undefined}
-        />
-        <div className="flex items-center justify-end gap-2">
-          <span className="flex-1 type-caption text-muted-soft">
-            Enter to start · Shift+Enter for a new line
-          </span>
-          <Button size="sm" disabled={!goal || busy} onClick={start}>
-            {busy ? 'Starting…' : 'Start'}
-          </Button>
+    <div
+      {...handlers}
+      className="relative flex h-full min-h-full min-w-0 flex-1 flex-col"
+    >
+      {dragging && (
+        <div className="pointer-events-none absolute inset-0 z-50 flex animate-in items-center justify-center bg-surface-soft/50 duration-150 fade-in-0 supports-backdrop-filter:backdrop-blur-[1.5px]">
+          <div className="flex animate-in items-center gap-2 rounded-full bg-surface py-2 pr-4 pl-3 type-small text-ink shadow-(--shadow-md) ring-1 ring-hairline duration-200 ease-out zoom-in-95 slide-in-from-bottom-1">
+            <PaperclipIcon size={14} className="text-muted-ink" />
+            Drop to attach
+          </div>
         </div>
-      </div>
-    </FactoryPage>
+      )}
+      <FactoryPage>
+        <SettingsHeader
+          title="New work"
+          description={`Say what you want done in ${project.name}. Factory writes a spec for you to approve, then works it in its own worktree until it's proven, reviewed and ready to merge.`}
+        />
+        <div className="relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) has-[[data-composer-input]:focus]:border-hairline-strong/30">
+          {attachments.items.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {attachments.items.map(a => (
+                <PendingChip
+                  key={a.key}
+                  attachment={a}
+                  onRemove={() => attachments.remove(a.key)}
+                />
+              ))}
+            </div>
+          )}
+          <ComposerInput
+            initial={[]}
+            disabled={busy}
+            minLines={4}
+            label="What Factory should do"
+            placeholder="Sending a message with only an image fails with an empty-text error…"
+            onChange={setSegments}
+            onSubmit={start}
+            onPasteFiles={files => attachments.add(files)}
+          />
+          <div className="flex items-center justify-end gap-2">
+            <div className="-ml-2 flex shrink-0 items-center">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="rounded-full text-muted-ink"
+                onClick={() => picker.current?.click()}
+                title="Attach files"
+              >
+                <PaperclipIcon />
+              </Button>
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                onChange={e => {
+                  if (e.target.files) attachments.add(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+            <span className="flex-1 type-caption text-muted-soft">
+              Enter to start · Shift+Enter for a new line
+            </span>
+            <Button size="sm" disabled={!goal || busy} onClick={start}>
+              {busy ? 'Starting…' : 'Start'}
+            </Button>
+          </div>
+        </div>
+      </FactoryPage>
+    </div>
   );
 }
 

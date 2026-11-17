@@ -19,7 +19,12 @@ import {
   scanSkills,
   toolFromDef,
 } from '@n8n-loop/core';
-import {type CoreEvent, LOAD_SKILL, WRITE_SKILL} from '@n8n-loop/protocol';
+import {
+  type Attachment,
+  type CoreEvent,
+  LOAD_SKILL,
+  WRITE_SKILL,
+} from '@n8n-loop/protocol';
 import {
   DEFAULT_WATCH_HOURS,
   FACTORY_STEP_KEYS,
@@ -46,6 +51,7 @@ import {
 } from '@n8n-loop/protocol/host-api/factory';
 
 import type {AppContext} from './app-context';
+import {saveAttachment} from './attachments';
 import {gitRoots, moving} from './branch-sync';
 import {
   FACTORY_SECTION,
@@ -723,7 +729,12 @@ export class Factory {
     data.work.push(work);
     this.write(data);
 
-    this.begin(work.id, input.goal);
+    const dir = store.attachmentsDir(thread.id);
+    const saved = (input.attachments ?? []).map(a =>
+      saveAttachment(dir, a, ctx.env.images),
+    );
+
+    this.begin(work.id, input.goal, 0, saved);
     ctx.broadcastWorkspace();
 
     return this.present(this.read().work.find(w => w.id === id) ?? work);
@@ -752,14 +763,22 @@ export class Factory {
    * Starts the turn for the step the work is on, once the thread's last turn has wound down: on the step's model,
    * with the step's MCP servers, in a session rebuilt so its context names the step.
    */
-  private begin(id: string, text: string, tries = 0): void {
+  private begin(
+    id: string,
+    text: string,
+    tries = 0,
+    attachments: Attachment[] = [],
+  ): void {
     const w = this.read().work.find(x => x.id === id);
     if (!w?.threadId || !this.ctx.store.thread(w.threadId)) return;
     const threadId = w.threadId;
 
     if (this.ctx.threads.running(threadId)) {
       if (tries < 100)
-        setTimeout(() => this.begin(id, text, tries + 1), 100).unref();
+        setTimeout(
+          () => this.begin(id, text, tries + 1, attachments),
+          100,
+        ).unref();
 
       return;
     }
@@ -783,7 +802,7 @@ export class Factory {
         x.stepFrom = this.ctx.threads.peekEvents(threadId).length;
       });
 
-      this.ctx.startTurn(threadId, {text, attachments: []});
+      this.ctx.startTurn(threadId, {text, attachments});
     } catch (err) {
       this.update(id, x => {
         x.next = false;
