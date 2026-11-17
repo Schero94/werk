@@ -212,14 +212,10 @@ export const TrashIcon = (p: IconProps) => (
   </Svg>
 );
 
-// The span turns, not the svg: Chromium can't run an svg's rotation on the GPU, so it restyled the page every frame.
-// block w-fit lays the span out like the bare svg did (Tailwind makes svgs block).
-export const SpinnerIcon = ({className, ...p}: IconProps) => (
-  <span className={cn('block w-fit animate-spinner', className)}>
-    <Svg {...p}>
-      <path d="M12 3a9 9 0 1 0 9 9" />
-    </Svg>
-  </span>
+export const SpinnerIcon = (p: IconProps) => (
+  <Svg {...p} className={cn('animate-spinner', p.className)}>
+    <path d="M12 3a9 9 0 1 0 9 9" />
+  </Svg>
 );
 
 export const KeyIcon = (p: IconProps) => (

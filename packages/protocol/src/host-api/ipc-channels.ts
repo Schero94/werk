@@ -70,8 +70,6 @@ export const invokeChannels = {
   getSharedChanges: 'thread:shared-changes',
   stageForAgent: 'thread:stage-for-agent',
   pushChanges: 'thread:push',
-  discardChanges: 'thread:discard',
-  getBranchLog: 'thread:branch-log',
   getWorktreeStatus: 'worktree:status',
   createWorktree: 'worktree:create',
   listLocalBranches: 'worktree:local-branches',

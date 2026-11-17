@@ -8,61 +8,45 @@ const WIDTH_KEY = 'rokura.sidebar.width';
 export const SIDEBAR_MIN_WIDTH = 264;
 export const SIDEBAR_MAX_WIDTH = 480;
 
-const clamp = (w: number, min: number, max: number) =>
-  Math.round(Math.min(max, Math.max(min, w)));
+const clamp = (w: number) =>
+  Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, w)));
 
-/** The sidebar's width, kept in localStorage, and whether the user is dragging it right now. Another side panel passes its own key and limits. */
-export function useSidebarWidth({
-  key = WIDTH_KEY,
-  min = SIDEBAR_MIN_WIDTH,
-  max = SIDEBAR_MAX_WIDTH,
-} = {}) {
+/** The sidebar's width, kept in localStorage, and whether the user is dragging it right now. */
+export function useSidebarWidth() {
   const [width, setWidth] = useState(() => {
-    const saved = Number(localStorage.getItem(key));
+    const saved = Number(localStorage.getItem(WIDTH_KEY));
 
-    return Number.isFinite(saved) && saved > 0 ? clamp(saved, min, max) : min;
+    return Number.isFinite(saved) && saved > 0
+      ? clamp(saved)
+      : SIDEBAR_MIN_WIDTH;
   });
 
   const [resizing, setResizing] = useState(false);
 
   useEffect(() => {
     if (resizing) return;
-    if (width === min) localStorage.removeItem(key);
-    else localStorage.setItem(key, String(width));
-  }, [width, resizing, key, min]);
+    if (width === SIDEBAR_MIN_WIDTH) localStorage.removeItem(WIDTH_KEY);
+    else localStorage.setItem(WIDTH_KEY, String(width));
+  }, [width, resizing]);
 
   return {
     width,
     resizing,
     setResizing,
-    setWidth: useCallback(
-      (w: number) => setWidth(clamp(w, min, max)),
-      [min, max],
-    ),
+    setWidth: useCallback((w: number) => setWidth(clamp(w)), []),
   };
 }
 
-/** A thin grab strip on the sidebar's right edge, or on a right-hand panel's left edge. Drag to resize; double-click to reset. */
+/** A thin grab strip on the sidebar's right edge. Drag to resize; double-click to reset. */
 export function SidebarResizeHandle({
   width,
   onWidth,
   onResizing,
-  edge = 'right',
-  min = SIDEBAR_MIN_WIDTH,
-  max = SIDEBAR_MAX_WIDTH,
-  label = 'Resize sidebar',
 }: {
   width: number;
   onWidth: (w: number) => void;
   onResizing: (resizing: boolean) => void;
-  /** The edge it sits on: dragging it outward widens. */
-  edge?: 'left' | 'right';
-  min?: number;
-  max?: number;
-  label?: string;
 }) {
-  // Moving right widens a panel grabbed by its right edge, and narrows one grabbed by its left.
-  const dir = edge === 'right' ? 1 : -1;
   const start = useRef<{x: number; w: number} | null>(null);
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -75,7 +59,7 @@ export function SidebarResizeHandle({
 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!start.current) return;
-    onWidth(start.current.w + dir * (e.clientX - start.current.x));
+    onWidth(start.current.w + e.clientX - start.current.x);
   };
 
   const end = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -89,27 +73,26 @@ export function SidebarResizeHandle({
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label={label}
-      aria-valuemin={min}
-      aria-valuemax={max}
+      aria-label="Resize sidebar"
+      aria-valuemin={SIDEBAR_MIN_WIDTH}
+      aria-valuemax={SIDEBAR_MAX_WIDTH}
       aria-valuenow={width}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={end}
       onPointerCancel={end}
-      onDoubleClick={() => onWidth(min)}
+      onDoubleClick={() => onWidth(SIDEBAR_MIN_WIDTH)}
       tabIndex={0}
       onKeyDown={e => {
         const step = e.shiftKey ? 48 : 16;
-        if (e.key === 'ArrowLeft') onWidth(width - dir * step);
-        else if (e.key === 'ArrowRight') onWidth(width + dir * step);
+        if (e.key === 'ArrowLeft') onWidth(width - step);
+        else if (e.key === 'ArrowRight') onWidth(width + step);
         else return;
         e.preventDefault();
       }}
       className={cn(
-        'absolute inset-y-0 z-10 w-1.5 cursor-col-resize touch-none select-none',
-        'after:absolute after:inset-y-0 after:w-px after:bg-transparent after:transition-colors hover:after:bg-hairline active:after:bg-hairline',
-        edge === 'right' ? 'right-0 after:right-0' : 'left-0 after:left-0',
+        'absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize touch-none select-none',
+        'after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-transparent after:transition-colors hover:after:bg-hairline active:after:bg-hairline',
       )}
     />
   );

@@ -11,7 +11,7 @@ import {cn} from '@/lib/utils';
 
 /**
  * The draggable bar across the top of the window: the macOS window controls, the sidebar toggle, back and forward
- * between opened threads, then the breadcrumb (`children`), a new thread, and on the right the right panel's tabs and toggle.
+ * between opened threads, then the breadcrumb (`children`), and a new thread on the right.
  */
 export function WindowBar({
   sidebarOpen,
@@ -21,9 +21,6 @@ export function WindowBar({
   onBack,
   onForward,
   onNewThread,
-  panelOpen,
-  onTogglePanel,
-  panelTabs,
   children,
 }: {
   sidebarOpen: boolean;
@@ -34,11 +31,6 @@ export function WindowBar({
   onForward: () => void;
   /** Absent when there is no project to start a thread in. */
   onNewThread?: () => void;
-  panelOpen: boolean;
-  /** Absent when the page has no right panel. */
-  onTogglePanel?: () => void;
-  /** The open panel's tabs, drawn above it. */
-  panelTabs?: ReactNode;
   /** Where you are: the breadcrumb and the thread's tabs. */
   children?: ReactNode;
 }) {
@@ -85,26 +77,6 @@ export function WindowBar({
       >
         <ComposeIcon size={15} />
       </BarButton>
-      {/* Over the open right panel, as wide as it and continuing its edge line: its tabs on the left, the toggle in
-          the corner. */}
-      <div
-        className={cn(
-          'flex h-full shrink-0 items-center justify-between',
-          panelOpen &&
-            'ml-1 w-(--panel-width) border-l border-hairline-soft pl-1',
-        )}
-      >
-        {panelOpen && panelTabs}
-        <BarButton
-          onClick={onTogglePanel}
-          disabled={!onTogglePanel}
-          title={panelOpen ? 'Hide right panel' : 'Show right panel'}
-          aria-label={panelOpen ? 'Hide right panel' : 'Show right panel'}
-          aria-pressed={panelOpen}
-        >
-          <SidebarIcon size={15} className="-scale-x-100" />
-        </BarButton>
-      </div>
     </header>
   );
 }

@@ -24,7 +24,6 @@ import {
 import type {AttachmentInput} from '@n8n-loop/protocol/host-api/inputs';
 import {previewPages} from '@n8n-loop/protocol/host-api/preview';
 import type {
-  BranchLog,
   FileDiff,
   GitState,
   ThreadContext,
@@ -43,20 +42,12 @@ import {readCodeGuide} from '../code-guide';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {forkThreadData} from '../fork';
-import {
-  currentBranch,
-  defaultBranch,
-  git,
-  hasUpstream,
-  isRepo,
-  localRepos,
-} from '../git';
+import {git, hasUpstream, isRepo} from '../git';
 import {locateFile} from '../locate-file';
 import {stagePendingFile, stagePendingPage} from '../preview';
 import type {ThreadMeta} from '../stores/workspace-store';
 import {
   commitFiles,
-  discardFiles,
   headTexts,
   type OtherThread,
   otherStaged,
@@ -103,8 +94,6 @@ type ThreadHandlers = Pick<
   | 'getSharedChanges'
   | 'stageForAgent'
   | 'pushChanges'
-  | 'discardChanges'
-  | 'getBranchLog'
 >;
 
 export function threadHandlers(ctx: AppContext): ThreadHandlers {
@@ -487,39 +476,6 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return threadGitState(threadId, folders, paths);
     },
 
-    async discardChanges(threadId, paths) {
-      if (cloudGit(threadId))
-        throw new Error("Discarding changes isn't available in the cloud yet.");
-      const folders = threadFolders(threadId);
-      // Discarding a file other threads changed too would lose their work.
-      const skipped = (await shared(threadId, folders, paths)).map(s => s.path);
-      const rest = paths.filter(p => !skipped.includes(p));
-
-      for (const [root, files] of plan(folders, rest, [], 'all')) {
-        // Outside git there is nothing to go back to.
-        if (!(await isRepo(root))) {
-          skipped.push(...files.map(f => f.path));
-          continue;
-        }
-
-        const changed = await changedFiles(root);
-        const rels = files.map(f => f.rel).filter(rel => changed?.has(rel));
-        if (rels.length) await serially(root, () => discardFiles(root, rels));
-      }
-
-      return skipped;
-    },
-
-    async getBranchLog(threadId) {
-      if (cloudGit(threadId)) return null;
-
-      // shortcut: only the first repository's branch; a thread over several repositories shows one.
-      for (const f of threadFolders(threadId))
-        if (await isRepo(f.path)) return branchLog(f.path);
-
-      return null;
-    },
-
     async getFileDiff(threadId, path) {
       const cloud = cloudGit(threadId);
       if (cloud) return cloud.diff(path);
@@ -792,59 +748,6 @@ export async function threadContext(
   );
 
   return {...context, pricing: ctx.pricing(threadId), memoryPricing};
-}
-
-/** How many commits the log shows. */
-const LOG_LIMIT = 50;
-
-/** The branch checked out in `root`, against the default branch as the remote has it when it can, and its latest commits. */
-async function branchLog(root: string): Promise<BranchLog> {
-  const [branch, local] = await Promise.all([
-    currentBranch(root),
-    defaultBranch(root),
-  ]);
-
-  const remote = local && `origin/${local}`;
-  const base =
-    remote && (await localRepos.remoteBranchExists(root, remote))
-      ? remote
-      : local;
-
-  // Labels only the branch and the base: `%D` would read every ref, and tools add thousands (1.5s on a large repo).
-  // Before the first commit there's nothing to log.
-  const [{ahead, behind}, tips, out] = await Promise.all([
-    base ? localRepos.aheadBehind(root, base, 'HEAD') : {ahead: 0, behind: 0},
-    git(root, ['rev-parse', 'HEAD', ...(base ? [base] : [])]).catch(() => ''),
-    git(root, [
-      'log',
-      `-n${LOG_LIMIT}`,
-      '--format=%H%x1f%s%x1f%an%x1f%ct%x1e',
-    ]).catch(() => ''),
-  ]);
-
-  const [head, baseTip] = tips.split('\n');
-
-  const commits = out.split('\x1e').flatMap(record => {
-    const [hash, subject = '', author = '', time] = record.trim().split('\x1f');
-    const refs = [
-      hash === head && branch,
-      hash === baseTip && base !== branch && base,
-    ];
-
-    return hash
-      ? [
-          {
-            hash,
-            subject,
-            author,
-            time: Number(time) || 0,
-            refs: refs.filter(r => typeof r === 'string'),
-          },
-        ]
-      : [];
-  });
-
-  return {branch, base, ahead, behind, commits};
 }
 
 /** Commits on HEAD its upstream lacks, or, without one, that no remote branch has. */
