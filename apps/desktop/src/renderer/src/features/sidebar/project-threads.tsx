@@ -56,6 +56,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {menuItemClass} from '@/components/ui/menu-styles';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
 import type {ProjectTabId} from '@/features/projects';
 import {host, local as localApi} from '@/lib/host';
@@ -239,6 +240,8 @@ export function ProjectThreads({
   const [openingPreview, setOpeningPreview] = useState(false);
   /** The worktree whose name is being edited in place. */
   const [renaming, setRenaming] = useState<string | null>(null);
+  /** The worktree being removed: its row says so until it's gone (or the removal failed). */
+  const [removing, setRemoving] = useState<string | null>(null);
   /** The machine whose places show: this computer's or Cloud's. */
   const [side, setSide] = useMachineSide(project.id);
 
@@ -696,6 +699,7 @@ export function ProjectThreads({
 
         const blocked = stuck(w);
         const last = Math.max(0, ...own.map(t => t.updatedAt));
+        const going = removing === w.id;
 
         return (
           <div key={w.id}>
@@ -768,7 +772,18 @@ export function ProjectThreads({
                   )
                 )
               }
-              renaming={renaming === w.id}
+              removing={
+                going && (
+                  <RemovingLine
+                    name={w.name}
+                    branch={branch}
+                    folders={w.repos.length}
+                    threads={own.length}
+                    cloud={pl === 'cloud'}
+                  />
+                )
+              }
+              renaming={renaming === w.id && !going}
               onRename={name => {
                 setRenaming(null);
                 if (name === null || name === w.name) return;
@@ -803,6 +818,7 @@ export function ProjectThreads({
                 blocked,
                 placement: pl,
                 onRename: () => setRenaming(w.id),
+                onRemoving: setRemoving,
                 openConflicts: openConflicts && (() => openConflicts(w.id, pl)),
                 openTerminal: pl === 'local' ? openTerminal?.(w.id) : undefined,
               })}
@@ -817,7 +833,11 @@ export function ProjectThreads({
                 }
               />
             )}
-            <ul>
+            <ul
+              // Its threads are on their way to the archive.
+              className={cn(going && 'pointer-events-none opacity-50')}
+              aria-hidden={going || undefined}
+            >
               <ThreadList
                 project={project}
                 threads={shown(w.id, own)}
@@ -962,7 +982,8 @@ export function ProjectThreads({
     <div className="mt-0.5 space-y-1">
       <div className="space-y-1" aria-busy={busy}>
         {nodes}
-        {busy && (
+        {/* A worktree being removed says so on its own row. */}
+        {busy && !removing && (
           <div
             role="status"
             className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-ink"
@@ -1075,6 +1096,7 @@ function worktreeMenu({
   blocked,
   placement,
   onRename,
+  onRemoving,
   openConflicts,
   openTerminal,
 }: {
@@ -1095,6 +1117,8 @@ function worktreeMenu({
   /** The machine it's on. */
   placement: Placement;
   onRename: () => void;
+  /** Marks the worktree as being removed (its id), and unmarks it (null) once that's over. */
+  onRemoving: (worktreeId: string | null) => void;
   openConflicts?: () => void;
   /** Goes to the worktree and brings a terminal tab there to the front. */
   openTerminal?: () => void;
@@ -1151,6 +1175,9 @@ function worktreeMenu({
           sticky: true,
         });
 
+        onRemoving(worktree.id);
+
+        // The row stays marked until the sidebar has reloaded, so it never looks idle while it's still listed.
         void run(() =>
           host
             .removeWorktree(project.id, worktree.id, {
@@ -1158,7 +1185,7 @@ function worktreeMenu({
               force,
             })
             .finally(() => dismissNotice(progress)),
-        );
+        ).finally(() => onRemoving(null));
       }}
     >
       <TrashIcon size={13} />
@@ -1431,6 +1458,58 @@ function useWorktreeStatus(
   return [status, load] as const;
 }
 
+/** A worktree being removed, in place of its branch line: a spinner, with what's happening on hover. */
+function RemovingLine({
+  name,
+  branch,
+  folders,
+  threads,
+  cloud,
+}: {
+  name: string;
+  branch: string;
+  folders: number;
+  threads: number;
+  cloud: boolean;
+}) {
+  const steps = [
+    `Deleting its ${folders > 1 ? `${folders} folders` : 'folder'}${cloud ? ' from Cloud' : ''}`,
+    `Deleting the ${branch} branch, unless it has unmerged work`,
+    ...(threads
+      ? [`Archiving its ${threads === 1 ? 'thread' : `${threads} threads`}`]
+      : []),
+  ];
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="status"
+            className={cn(BRANCH_LINE, 'cursor-default text-muted-soft')}
+          />
+        }
+      >
+        <SpinnerIcon size={10} className="shrink-0" />
+        <span className="min-w-0 truncate">Removing…</span>
+      </TooltipTrigger>
+      <TooltipContent
+        // Centred on the line: the shared tooltip pins a side arrow to the popup's middle.
+        side="right"
+        className="flex-col items-start gap-0.5 py-2"
+      >
+        <span className="font-medium">Removing {name}</span>
+        {steps.map(step => (
+          <span key={step}>{step}</span>
+        ))}
+        <span className="opacity-70">
+          A big checkout can take a little while.
+        </span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 /**
  * A place's row: Local or a worktree, its name, the branch it has checked out and how it stands, with its actions on
  * hover. Local and worktrees look alike on purpose: both are places threads work in.
@@ -1441,6 +1520,7 @@ function PlaceHeader({
   title,
   tooltip,
   branch,
+  removing,
   renaming,
   onRename,
   onStartRename,
@@ -1462,6 +1542,8 @@ function PlaceHeader({
   tooltip: string;
   /** The branch, on a line under the name: Local's picker, or a worktree's label. */
   branch: ReactNode;
+  /** It's being removed: shown in place of the branch (folded or not), and its badges and actions step aside. */
+  removing?: ReactNode;
   /** The name is being edited in place. */
   renaming?: boolean;
   /** The new name, or null when editing was cancelled. */
@@ -1493,7 +1575,7 @@ function PlaceHeader({
 
   const trouble = problem ?? (status?.missing ? 'Folder missing' : null);
   // The branch gets its own line, so neither it nor the name squeezes the other. Renaming keeps the row one line.
-  const twoLines = !!branch && !renaming && !folded;
+  const twoLines = !!removing || (!!branch && !renaming && !folded);
 
   return (
     <SidebarRow header className={cn(twoLines && 'h-auto min-h-[42px]')}>
@@ -1550,7 +1632,12 @@ function PlaceHeader({
           />
         ) : (
           <div className="flex min-w-0 flex-1 flex-col">
-            <div className="flex h-5 min-w-0 items-center gap-1.5">
+            <div
+              className={cn(
+                'flex h-5 min-w-0 items-center gap-1.5',
+                removing && 'text-muted-ink',
+              )}
+            >
               {title ? (
                 title
               ) : onStartRename ? (
@@ -1571,7 +1658,7 @@ function PlaceHeader({
                 </span>
               )}
               <span className="flex-1" />
-              {trouble ? (
+              {removing ? null : trouble ? (
                 <ProblemMark text={trouble} />
               ) : folded ? (
                 <>
@@ -1593,18 +1680,20 @@ function PlaceHeader({
               ) : (
                 status && <Badges status={status} base={base} merged={merged} />
               )}
-              <ConflictBadge
-                status={status}
-                label={name}
-                onConflicts={onConflicts}
-              />
+              {!removing && (
+                <ConflictBadge
+                  status={status}
+                  label={name}
+                  onConflicts={onConflicts}
+                />
+              )}
             </div>
-            {!folded && branch}
+            {removing || (!folded && branch)}
           </div>
         )}
       </div>
       {/* Beside the name only, so a place with a line per repository keeps those lines readable on hover. */}
-      {!renaming && (
+      {!renaming && !removing && (
         <SidebarRowActions header className="inset-y-auto top-[3px] h-5">
           <DropdownMenu>
             <DropdownMenuTrigger
