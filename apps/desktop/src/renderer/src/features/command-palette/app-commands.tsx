@@ -21,7 +21,7 @@ import {
 import {capitalize} from '@/lib/model-format';
 
 import type {PaletteCommand} from './command-palette';
-import {explorerCommands} from './explorer-commands';
+import {explorerCommands, type ProjectFiles} from './explorer-commands';
 
 const ago = (t: number) => {
   const m = Math.round((Date.now() - t) / 60_000);
@@ -43,8 +43,8 @@ export interface AppCommandsInput {
   currentProjectId?: string | null;
   /** Opens a new thread in another project. */
   switchProject?: (projectId: string) => void;
-  /** Set when a local thread is open: the explorer rows show then. */
-  openExplorer?: (path?: string) => void;
+  /** Set when a local thread is open: the file rows show then. */
+  files?: ProjectFiles;
   /** Set when the open thread has changes to show. */
   openChanges?: () => void;
   /** Set when a terminal can open here. */
@@ -254,7 +254,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   ];
 
   return [
-    ...(a.openExplorer ? explorerCommands(a.openExplorer) : []),
+    ...(a.files ? explorerCommands(a.files) : []),
     ...actions,
     ...pages,
     ...projects,

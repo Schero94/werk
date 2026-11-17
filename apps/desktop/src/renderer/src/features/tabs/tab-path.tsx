@@ -35,7 +35,7 @@ export interface ArtifactTabItem {
 
 /** Matches the title bar's breadcrumb items, so the path reads as one line. */
 const ITEM =
-  'inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-(--radius-sm) px-2 type-small font-medium text-muted-ink [&_svg]:shrink-0';
+  'inline-flex h-7 min-w-0 items-center gap-1.5 rounded-(--radius-sm) px-2 type-small font-medium text-muted-ink [&_svg]:shrink-0';
 
 const LINK =
   // Focus shows as the hover fill, not the app's focus ring, which framed the title after its menu closed.
