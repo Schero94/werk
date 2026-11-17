@@ -194,7 +194,7 @@ export class AppBrowser {
     const tab = this.tabs.get(id);
     if (!tab) return;
     if (bounds) this.current.set(tab.threadId, id);
-    tab.setBounds(bounds);
+    tab.setBounds(bounds && this.toWindow(bounds));
     this.onPlaced?.(id, tab.placed());
   }
 
@@ -238,6 +238,23 @@ export class AppBrowser {
       };
     },
   };
+
+  /**
+   * The renderer measures its slot in CSS pixels; the view is placed in the window's points. They differ by the app's
+   * zoom (View > Zoom In/Out), so without this a zoomed-out app puts the page past its frame.
+   */
+  private toWindow(b: Bounds): Bounds {
+    const wc = this.window.browserWindow?.webContents;
+    const zoom = wc && !wc.isDestroyed() ? wc.getZoomFactor() : 1;
+    if (zoom === 1) return b;
+
+    return {
+      x: b.x * zoom,
+      y: b.y * zoom,
+      width: b.width * zoom,
+      height: b.height * zoom,
+    };
+  }
 
   private get(id: string): BrowserTabView {
     const tab = this.tabs.get(id);
