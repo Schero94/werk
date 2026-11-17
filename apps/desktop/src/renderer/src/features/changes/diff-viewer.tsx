@@ -22,7 +22,7 @@ export type Draft = Pick<
 >;
 
 /** Something shown under a line of either side, such as a conversation already on it. Keys keep its state. */
-interface DiffNote {
+export interface DiffNote {
   key: string;
   side: 'new' | 'old';
   /** 1-based, on that side. */

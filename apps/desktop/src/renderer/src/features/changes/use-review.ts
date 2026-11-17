@@ -1,6 +1,8 @@
 import {
   EMPTY_REVIEW,
   type ReviewAsk,
+  type ReviewFinding,
+  type ReviewFindings,
   type ReviewGuide,
   type ReviewQuestion,
   type ReviewState,
@@ -35,6 +37,15 @@ export interface ReviewApi {
   /** Asks a follow-up in a question's thread, with the thread so far. */
   reply: (id: string, text: string) => void;
   dismissAsk: (id: string) => void;
+  /** The model's review of the changes: findings on lines, with what the reviewer decided on each. */
+  findings: ReviewFindings | null;
+  /** The diffs differ from the ones the review was made from. */
+  findingsStale: boolean;
+  reviewing: boolean;
+  reviewError: string | null;
+  runReview: () => void;
+  /** Adds a finding to the review as a pending comment, dismisses it, or (null) takes that back. */
+  decideFinding: (id: string, decision: 'added' | 'dismissed' | null) => void;
   /** Sends nothing: clears comments after they went to the agent. */
   clearComments: () => void;
 }
@@ -74,6 +85,8 @@ export function useReview(
   const [generating, setGenerating] = useState(false);
   const [guideError, setGuideError] = useState<string | null>(null);
   const [asking, setAsking] = useState<Set<string>>(() => new Set());
+  const [reviewing, setReviewing] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const review = state.threadId === threadId ? state.review : EMPTY_REVIEW;
   const latest = useRef(review);
   latest.current = review;
@@ -83,6 +96,8 @@ export function useReview(
   useEffect(() => {
     setGuideError(null);
     setGenerating(false);
+    setReviewError(null);
+    setReviewing(false);
     if (!threadId) return setState({threadId, review: EMPTY_REVIEW});
     let live = true;
     void host
@@ -156,6 +171,54 @@ export function useReview(
       .catch((err: unknown) => setGuideError(ipcErrorMessage(err)))
       .finally(() => setGenerating(false));
   };
+
+  const runReview = () => {
+    if (!threadId || reviewing || paths.length === 0) return;
+    setReviewing(true);
+    setReviewError(null);
+    host
+      .reviewChanges(threadId, paths, fingerprint)
+      .then(findings =>
+        setState(prev =>
+          prev.threadId === threadId
+            ? {threadId, review: {...prev.review, findings}}
+            : prev,
+        ),
+      )
+      .catch((err: unknown) => setReviewError(ipcErrorMessage(err)))
+      .finally(() => setReviewing(false));
+  };
+
+  const decideFinding: ReviewApi['decideFinding'] = (id, decision) =>
+    update(r => {
+      const f = r.findings?.findings.find(x => x.id === id);
+      if (!r.findings || !f) return r;
+      // Undoing or changing an added finding takes its pending comment back out.
+      let comments = f.commentId
+        ? r.comments.filter(c => c.id !== f.commentId)
+        : r.comments;
+
+      let next: ReviewFinding = {
+        ...f,
+        decision: decision ?? undefined,
+        commentId: undefined,
+      };
+
+      if (decision === 'added') {
+        const comment = findingComment(f, diffs.get(f.path));
+        comments = [...comments, comment];
+        next = {...next, commentId: comment.id};
+      }
+
+      return {
+        ...r,
+        comments,
+        findings: {
+          ...r.findings,
+          findings: r.findings.findings.map(x => (x.id === id ? next : x)),
+        },
+      };
+    });
 
   const send = (
     id: string,
@@ -264,6 +327,44 @@ export function useReview(
     reply,
     dismissAsk: id =>
       update(r => ({...r, asks: r.asks.filter(a => a.id !== id)})),
+    findings: review.findings,
+    findingsStale:
+      review.findings !== null &&
+      loaded &&
+      review.findings.fingerprint !== fingerprint,
+    reviewing,
+    reviewError,
+    runReview,
+    decideFinding,
     clearComments: () => update(r => ({...r, comments: []})),
+  };
+}
+
+/** A finding as a pending comment on its lines, in words the agent can act on. */
+export function findingComment(
+  f: ReviewFinding,
+  diff: LoadedDiff | undefined,
+): ReviewComment {
+  const code =
+    diff && !('error' in diff)
+      ? diff.modified
+          .split('\n')
+          .slice(f.startLine - 1, f.endLine)
+          .join('\n')
+      : '';
+
+  const suggestion = f.suggestion
+    ? `\n\nSuggested change:\n\`\`\`\n${f.suggestion}\n\`\`\``
+    : '';
+
+  return {
+    id: crypto.randomUUID(),
+    path: f.path,
+    side: 'new',
+    startLine: f.startLine,
+    endLine: f.endLine,
+    anchor: f.endLine,
+    code,
+    text: `${f.title}. ${f.comment}${suggestion}`,
   };
 }

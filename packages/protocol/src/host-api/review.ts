@@ -33,6 +33,38 @@ export const ReviewGuide = z.object({
 });
 export type ReviewGuide = z.infer<typeof ReviewGuide>;
 
+/** How much a review finding matters: must fix before merging, should fix, a nit, or something done well. */
+export const FindingSeverity = z.enum(['must', 'should', 'nit', 'good']);
+export type FindingSeverity = z.infer<typeof FindingSeverity>;
+
+/** Something the model's review found on lines of the changed files, and what the reviewer did with it. */
+export const ReviewFinding = z.object({
+  id: z.string().max(100),
+  path: z.string().max(4096),
+  /** Lines of the file as it is now. */
+  startLine: z.number().int().min(1),
+  endLine: z.number().int().min(1),
+  severity: FindingSeverity,
+  title: z.string().max(300),
+  comment: z.string().max(10_000),
+  /** Replacement code for the lines, when the fix is that small. */
+  suggestion: z.string().max(20_000).optional(),
+  /** Added to the review as a pending comment, or dismissed; unset while undecided. */
+  decision: z.enum(['added', 'dismissed']).optional(),
+  /** The pending comment it became, so undoing removes it. */
+  commentId: z.string().max(100).optional(),
+});
+export type ReviewFinding = z.infer<typeof ReviewFinding>;
+
+/** The model's review of the changes, for the diff it was made from. */
+export const ReviewFindings = z.object({
+  /** Of the diffs the review was made from; another means the files changed since. */
+  fingerprint: z.string().max(200),
+  summary: z.string().max(10_000),
+  findings: z.array(ReviewFinding).max(200),
+});
+export type ReviewFindings = z.infer<typeof ReviewFindings>;
+
 /** A follow-up question in a question's thread, and its answer. */
 export const ReviewAskReply = z.object({
   question: z.string().min(1).max(10_000),
@@ -67,6 +99,8 @@ export const ReviewState = z.object({
   comments: z.array(SavedReviewComment).max(1000),
   guide: ReviewGuide.nullable(),
   asks: z.array(ReviewAsk).max(1000),
+  /** Reviews saved before findings existed have none. */
+  findings: ReviewFindings.nullable().default(null),
 });
 export type ReviewState = z.infer<typeof ReviewState>;
 
@@ -75,6 +109,7 @@ export const EMPTY_REVIEW: ReviewState = {
   comments: [],
   guide: null,
   asks: [],
+  findings: null,
 };
 
 /** What a question is about, for the model answering it. */

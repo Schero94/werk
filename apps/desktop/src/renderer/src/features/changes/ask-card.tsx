@@ -10,7 +10,7 @@ import {Button} from '@/components/ui/button';
 import {lineLabel} from './review';
 
 /** Plain text with `code` in backticks shown as code. */
-function Inline({text}: {text: string}) {
+export function Inline({text}: {text: string}) {
   return (
     <>
       {text.split(/(`[^`\n]+`)/).map((part, i) =>

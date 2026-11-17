@@ -20,7 +20,7 @@ import {guideSteps} from './guide-steps';
 import {type LoadedDiff, lineStats} from './use-file-diffs';
 import type {ReviewApi} from './use-review';
 
-export type ReviewMode = 'files' | 'guide';
+export type ReviewMode = 'files' | 'guide' | 'review';
 
 export const stepAnchor = (id: string) => `guide-${id}`;
 
@@ -37,6 +37,7 @@ export function ModeTabs({
       <TabsList>
         <TabsTrigger value="files">Files</TabsTrigger>
         <TabsTrigger value="guide">Guide</TabsTrigger>
+        <TabsTrigger value="review">Review</TabsTrigger>
       </TabsList>
     </Tabs>
   );

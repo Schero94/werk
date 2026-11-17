@@ -61,6 +61,7 @@ export const invokeChannels = {
   getReview: 'review:get',
   saveReview: 'review:save',
   generateReviewGuide: 'review:guide',
+  reviewChanges: 'review:findings',
   askReview: 'review:ask',
   listProjectArtifacts: 'thread:project-artifacts',
   getFileDiff: 'thread:file-diff',

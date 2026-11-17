@@ -64,6 +64,7 @@ import {
   formatReview,
   GuideNav,
   type ReviewMode,
+  ReviewNav,
   SourceControl,
   useFileDiffs,
   useGitState,
@@ -1644,7 +1645,7 @@ export function App() {
                 local ? target => void openArtifactsAt(target) : undefined
               }
               changesView={
-                // The files are in the right panel; the guide's steps take the sidebar.
+                // The files are in the right panel; the guide's steps or the review's findings take the sidebar.
                 showingChanges && reviewMode === 'guide' && reviewState.guide
                   ? {
                       files: (
@@ -1661,7 +1662,24 @@ export function App() {
                       ),
                       onClose: () => setShowChanges(false),
                     }
-                  : null
+                  : showingChanges &&
+                      reviewMode === 'review' &&
+                      reviewState.findings
+                    ? {
+                        files: (
+                          <ReviewNav
+                            review={reviewState}
+                            paths={changes.map(c => c.path)}
+                            onSelect={path =>
+                              document
+                                .getElementById(anchor(path))
+                                ?.scrollIntoView({block: 'start'})
+                            }
+                          />
+                        ),
+                        onClose: () => setShowChanges(false),
+                      }
+                    : null
               }
               contextView={
                 showingContextPage

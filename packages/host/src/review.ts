@@ -3,11 +3,13 @@ import {join} from 'node:path';
 
 import {
   answerReviewQuestion,
+  generateReviewFindings,
   generateReviewGuideSteps,
   resolveModel,
 } from '@n8n-loop/core';
 import {
   EMPTY_REVIEW,
+  type ReviewFindings,
   type ReviewGuide,
   type ReviewQuestion,
   ReviewState,
@@ -75,7 +77,117 @@ export function compactDiff(original: string, modified: string): string {
   return out.join('\n');
 }
 
-function diffText(paths: string[], diffs: (FileDiff | {error: string})[]) {
+/** Past this many line pairs the changed middle isn't matched up line by line, and shows as removed then added. */
+const MATCH_LIMIT = 4_000_000;
+
+/** How the changed middle of two files lines up: kept, removed and added lines in order, by longest common run. */
+function matchLines(a: string[], b: string[]): ('=' | '-' | '+')[] {
+  if (a.length * b.length > MATCH_LIMIT)
+    return [...a.map(() => '-' as const), ...b.map(() => '+' as const)];
+
+  const w = b.length + 1;
+  // common[i * w + j]: the longest common run of a from i and b from j.
+  const common = new Uint32Array((a.length + 1) * w);
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      common[i * w + j] =
+        a[i] === b[j]
+          ? common[(i + 1) * w + j + 1]! + 1
+          : Math.max(common[(i + 1) * w + j]!, common[i * w + j + 1]!);
+
+  const ops: ('=' | '-' | '+')[] = [];
+  let i = 0;
+  let j = 0;
+
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      ops.push('=');
+      i++;
+      j++;
+    } else if (
+      j >= b.length ||
+      (i < a.length && common[(i + 1) * w + j]! >= common[i * w + j + 1]!)
+    ) {
+      ops.push('-');
+      i++;
+    } else {
+      ops.push('+');
+      j++;
+    }
+  }
+
+  return ops;
+}
+
+/**
+ * A file's change as hunks where each kept or added line carries its line number in the file as it is now, so the
+ * model can point at lines. Unchanged runs past a little context are cut to a marker.
+ */
+export function numberedDiff(original: string, modified: string): string {
+  const a = original === '' ? [] : original.split('\n');
+  const b = modified === '' ? [] : modified.split('\n');
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+
+  const ops = [
+    ...Array.from({length: start}, () => '=' as const),
+    ...matchLines(a.slice(start, endA), b.slice(start, endB)),
+    ...Array.from({length: b.length - endB}, () => '=' as const),
+  ];
+
+  const width = String(b.length).length;
+  const rows: {changed: boolean; text: string}[] = [];
+  let i = 0;
+  let j = 0;
+
+  for (const op of ops) {
+    if (op === '-') {
+      rows.push({changed: true, text: `- ${' '.repeat(width)} ${a[i++]}`});
+    } else {
+      const n = String(j + 1).padStart(width);
+      rows.push({
+        changed: op === '+',
+        text: `${op === '+' ? '+' : ' '} ${n} ${b[j]}`,
+      });
+
+      j++;
+      if (op === '=') i++;
+    }
+  }
+
+  const ctx = 3;
+  const near = rows.map(() => false);
+  rows.forEach((r, k) => {
+    if (!r.changed) return;
+    for (
+      let x = Math.max(0, k - ctx);
+      x <= Math.min(rows.length - 1, k + ctx);
+      x++
+    )
+      near[x] = true;
+  });
+
+  const out: string[] = [];
+  rows.forEach((r, k) => {
+    if (near[k]) out.push(r.text);
+    else if (k === 0 || near[k - 1]) out.push('…');
+  });
+
+  return out.join('\n');
+}
+
+function diffText(
+  paths: string[],
+  diffs: (FileDiff | {error: string})[],
+  format: (original: string, modified: string) => string = compactDiff,
+) {
   let used = 0;
 
   return paths
@@ -86,7 +198,7 @@ function diffText(paths: string[], diffs: (FileDiff | {error: string})[]) {
       const status =
         d.original === '' ? 'new file' : d.modified === '' ? 'deleted' : '';
 
-      let body = compactDiff(d.original, d.modified);
+      let body = format(d.original, d.modified);
       if (body.length > FILE_BUDGET)
         body = `${body.slice(0, FILE_BUDGET)}\n[…]`;
       if (used + body.length > DIFF_BUDGET)
@@ -150,8 +262,12 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
     getReview: (threadId: string) => readReview(dir(threadId)),
 
     saveReview: (threadId: string, state: ReviewState) =>
-      // The guide is the host's to write; a page that loaded before it was made mustn't drop it.
-      save(threadId, prev => ({...state, guide: state.guide ?? prev.guide})),
+      // The guide and the findings are the host's to make; a page that loaded before they were made mustn't drop them.
+      save(threadId, prev => ({
+        ...state,
+        guide: state.guide ?? prev.guide,
+        findings: state.findings ?? prev.findings,
+      })),
 
     async generateReviewGuide(
       threadId: string,
@@ -199,6 +315,60 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
       await save(threadId, prev => ({...prev, guide}));
 
       return guide;
+    },
+
+    async reviewChanges(
+      threadId: string,
+      paths: string[],
+      fingerprint: string,
+    ): Promise<ReviewFindings> {
+      const loaded = await diffs(threadId, paths);
+      const {model: m, providerOptions} = model(threadId, false);
+      const proposed = await generateReviewFindings({
+        model: m,
+        providerOptions,
+        conversation: await conversation(ctx, threadId),
+        diff: diffText(paths, loaded, numberedDiff),
+        paths,
+      });
+
+      // Keep findings on lines that exist in a changed file as it is now; a deleted file has no lines to put them on.
+      const lineCount = new Map<string, number>();
+      paths.forEach((path, i) => {
+        const d = loaded[i];
+        if (d && !('error' in d) && d.modified !== '')
+          lineCount.set(path, d.modified.split('\n').length);
+      });
+
+      const findings: ReviewFindings['findings'] = proposed.findings.flatMap(
+        (f, i) => {
+          const lines = lineCount.get(f.path);
+          if (!lines) return [];
+          const clamp = (n: number) =>
+            Math.min(lines, Math.max(1, Math.round(n) || 1));
+
+          const startLine = clamp(Math.min(f.startLine, f.endLine));
+          const endLine = clamp(Math.max(f.startLine, f.endLine));
+
+          return [
+            {
+              id: `f${i + 1}`,
+              path: f.path,
+              startLine,
+              endLine,
+              severity: f.severity,
+              title: f.title,
+              comment: f.comment,
+              suggestion: f.suggestion.trim() ? f.suggestion : undefined,
+            },
+          ];
+        },
+      );
+
+      const result = {fingerprint, summary: proposed.summary, findings};
+      await save(threadId, prev => ({...prev, findings: result}));
+
+      return result;
     },
 
     async askReview(threadId: string, q: ReviewQuestion): Promise<string> {

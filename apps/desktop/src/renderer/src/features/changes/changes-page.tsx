@@ -39,6 +39,7 @@ import {buildTree, treeOrder} from './file-tree';
 import {GuideBody, ModeTabs, type ReviewMode} from './guide-view';
 import {DiffViewer} from './lazy-viewers';
 import type {ReviewComment} from './review';
+import {findingNotes, ReviewBody} from './review-view';
 import {
   fileStatus,
   type LoadedDiff,
@@ -90,11 +91,13 @@ export function ChangesPage({
   const {comments, viewed, setComments: onComments} = review;
   const onToggleViewed = review.toggleViewed;
 
-  // The Guide tab is the user's call; opening it is what makes the guide, never a turn ending.
+  // The Guide and Review tabs are the user's call; opening one is what makes it, never a turn ending.
   const openMode = (next: ReviewMode) => {
     onMode(next);
     if (next === 'guide' && !review.guide && changes.length > 0)
       review.generateGuide();
+    if (next === 'review' && !review.findings && changes.length > 0)
+      review.runReview();
   };
 
   const [draft, setDraft] = useState<(Draft & {path: string}) | null>(null);
@@ -197,7 +200,17 @@ export function ChangesPage({
               </span>
             </div>
           )}
-          {mode === 'guide' && changes.length > 0 ? (
+          {mode === 'review' && changes.length > 0 ? (
+            <ReviewBody
+              review={review}
+              paths={changes.map(c => c.path)}
+              renderFile={path => {
+                const change = changes.find(c => c.path === path);
+
+                return change ? fileCard(change, false, true) : null;
+              }}
+            />
+          ) : mode === 'guide' && changes.length > 0 ? (
             <GuideBody
               review={review}
               paths={changes.map(c => c.path)}
@@ -223,8 +236,11 @@ export function ChangesPage({
     </div>
   );
 
-  /** A file's card. In the guide, the draft on its lines can also ask about them, and questions show under them. */
-  function fileCard(change: FileChange, asking: boolean) {
+  /**
+   * A file's card. In the guide, the draft on its lines can also ask about them, and questions show under them; in
+   * the review, the findings show under theirs.
+   */
+  function fileCard(change: FileChange, asking: boolean, findings = false) {
     const path = change.path;
     const asks = asking
       ? review.asks.filter(a => a.path === path && a.startLine !== undefined)
@@ -260,35 +276,38 @@ export function ChangesPage({
               }
             : undefined
         }
-        notes={asks.map(a => ({
-          key: a.id,
-          side: a.side ?? 'new',
-          line: (a.side === 'old' ? a.endLine : a.anchor) ?? a.endLine ?? 1,
-          node: (
-            <AskCard
-              ask={a}
-              answering={review.asking.has(a.id)}
-              onDismiss={() => review.dismissAsk(a.id)}
-              onReply={text => review.reply(a.id, text)}
-              onMakeComment={() => {
-                review.dismissAsk(a.id);
-                onComments([
-                  ...review.comments,
-                  {
-                    id: crypto.randomUUID(),
-                    path,
-                    side: a.side ?? 'new',
-                    startLine: a.startLine ?? 1,
-                    endLine: a.endLine ?? 1,
-                    anchor: a.anchor ?? a.endLine ?? 1,
-                    code: a.code ?? '',
-                    text: askAsComment(a),
-                  },
-                ]);
-              }}
-            />
-          ),
-        }))}
+        notes={[
+          ...(findings ? findingNotes(review, path) : []),
+          ...asks.map(a => ({
+            key: a.id,
+            side: a.side ?? 'new',
+            line: (a.side === 'old' ? a.endLine : a.anchor) ?? a.endLine ?? 1,
+            node: (
+              <AskCard
+                ask={a}
+                answering={review.asking.has(a.id)}
+                onDismiss={() => review.dismissAsk(a.id)}
+                onReply={text => review.reply(a.id, text)}
+                onMakeComment={() => {
+                  review.dismissAsk(a.id);
+                  onComments([
+                    ...review.comments,
+                    {
+                      id: crypto.randomUUID(),
+                      path,
+                      side: a.side ?? 'new',
+                      startLine: a.startLine ?? 1,
+                      endLine: a.endLine ?? 1,
+                      anchor: a.anchor ?? a.endLine ?? 1,
+                      code: a.code ?? '',
+                      text: askAsComment(a),
+                    },
+                  ]);
+                }}
+              />
+            ),
+          })),
+        ]}
         onDeleteComment={id => onComments(comments.filter(c => c.id !== id))}
       />
     );

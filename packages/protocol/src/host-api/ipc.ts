@@ -67,7 +67,12 @@ import {
   WorktreeName,
 } from './inputs.ts';
 import type {invokeChannels, pushChannels} from './ipc-channels.ts';
-import {type ReviewGuide, ReviewQuestion, ReviewState} from './review.ts';
+import {
+  type ReviewFindings,
+  type ReviewGuide,
+  ReviewQuestion,
+  ReviewState,
+} from './review.ts';
 import type {
   ThreadExportSummary,
   ThreadImportPreview,
@@ -272,6 +277,10 @@ export const invokes = {
   saveReview: returns()(z.tuple([Id, ReviewState])),
   /** Puts these changed files in reading order with the thread's model, and saves it under the fingerprint. */
   generateReviewGuide: returns<ReviewGuide>()(
+    z.tuple([Id, Paths.min(1), z.string().min(1).max(200)]),
+  ),
+  /** Reviews these changed files with the thread's model for bugs and risks, and saves it under the fingerprint. */
+  reviewChanges: returns<ReviewFindings>()(
     z.tuple([Id, Paths.min(1), z.string().min(1).max(200)]),
   ),
   /** Answers a question about the thread's change on the side, without touching the conversation. */

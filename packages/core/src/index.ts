@@ -94,6 +94,7 @@ export {
 export {resolveModel} from './intelligence/models/resolve-model.ts';
 export {
   answerReviewQuestion,
+  generateReviewFindings,
   generateReviewGuideSteps,
 } from './intelligence/models/review-guide.ts';
 export {testModelConnection} from './intelligence/models/test-connection.ts';

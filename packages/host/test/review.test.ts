@@ -6,7 +6,12 @@ import {test} from 'node:test';
 
 import {EMPTY_REVIEW} from '@n8n-loop/protocol/host-api/review';
 
-import {compactDiff, readReview, writeReview} from '../src/review.ts';
+import {
+  compactDiff,
+  numberedDiff,
+  readReview,
+  writeReview,
+} from '../src/review.ts';
 
 test('a saved review reads back, and a missing or broken one reads as empty', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'review-'));
@@ -41,10 +46,32 @@ test('a saved review reads back, and a missing or broken one reads as empty', as
       ],
     },
     asks: [{id: 'q1', question: 'Why?', stepId: 's1', answer: 'So.'}],
+    findings: {
+      fingerprint: '1-abc',
+      summary: 'One bug.',
+      findings: [
+        {
+          id: 'f1',
+          path: 'src/a.ts',
+          startLine: 2,
+          endLine: 3,
+          severity: 'must' as const,
+          title: 'Retries never stop',
+          comment: 'Cap them.',
+          decision: 'added' as const,
+          commentId: 'c1',
+        },
+      ],
+    },
   };
 
   await writeReview(dir, state);
   assert.deepEqual(await readReview(dir), state);
+
+  // Saved before reviews had findings.
+  const {findings: _, ...older} = state;
+  await writeFile(join(dir, 'review.json'), JSON.stringify(older));
+  assert.deepEqual(await readReview(dir), {...older, findings: null});
 
   await writeFile(join(dir, 'review.json'), '{not json');
   assert.deepEqual(await readReview(dir), EMPTY_REVIEW);
@@ -60,4 +87,21 @@ test('compactDiff keeps the changed lines with a little context', () => {
   assert.match(out, /^\+ D$/m);
   assert.match(out, /^ {2}c$/m);
   assert.match(out, /^ {2}e$/m);
+});
+
+test('numberedDiff numbers kept and added lines as they are now, and cuts long unchanged runs', () => {
+  const lines = Array.from({length: 20}, (_, i) => `l${i + 1}`);
+  const after = [...lines];
+  after.splice(2, 1, 'L3'); // line 3 changed
+  after.splice(15, 0, 'new'); // a line added as line 16
+  const out = numberedDiff(lines.join('\n'), after.join('\n')).split('\n');
+
+  assert.ok(out.includes('-    l3'));
+  assert.ok(out.includes('+  3 L3'));
+  assert.ok(out.includes('   6 l6'));
+  assert.ok(out.includes('+ 16 new'));
+  assert.ok(out.includes('  17 l16'));
+  // The unchanged middle between the two changes is cut, not listed or marked as changed.
+  assert.ok(!out.some(l => l.endsWith(' l10')));
+  assert.ok(out.includes('…'));
 });
