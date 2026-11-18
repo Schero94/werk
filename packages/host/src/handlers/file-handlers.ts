@@ -107,14 +107,42 @@ function ripgrep(cwd: string, query: string): Promise<CodeMatch[]> {
 const MAX_FILES_LISTED = 200_000;
 const MAX_FILE_MATCHES = 100;
 
-/** Every file in a folder, as ripgrep sees them (honouring .gitignore, hidden files in, .git out). Paths relative to cwd. */
-function listFiles(cwd: string): Promise<string[]> {
+/**
+ * Every file in a folder, as ripgrep sees them (honouring .gitignore, hidden files in, .git out), plus
+ * gitignored .env* files (.env.local and friends), which people look for but never live in git.
+ * Paths relative to cwd.
+ */
+async function listFiles(cwd: string): Promise<string[]> {
+  const files = await rgFiles(cwd, ['!.git']);
+  const seen = new Set(files);
+  const env = await rgFiles(cwd, [
+    '--no-ignore',
+    '.env*',
+    '!**/.git',
+    '!**/node_modules',
+    '!**/dist',
+    '!**/build',
+    '!**/.turbo',
+  ]).catch(() => []);
+
+  for (const f of env) if (!seen.has(f)) files.push(f);
+
+  return files;
+}
+
+/** Runs `rg --files`; entries in `globs` are -g globs, except '--no-ignore'. */
+function rgFiles(cwd: string, globs: string[]): Promise<string[]> {
+  const args = ['--files', '--hidden', '--color=never'];
+
+  for (const g of globs)
+    if (g === '--no-ignore') args.push(g);
+    else args.push('-g', g);
+
   return new Promise((resolve, reject) => {
-    const rg = spawn(
-      'rg',
-      ['--files', '--hidden', '--color=never', '-g', '!.git', '.'],
-      {cwd, stdio: ['ignore', 'pipe', 'pipe']},
-    );
+    const rg = spawn('rg', [...args, '.'], {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
 
     const files: string[] = [];
     let rest = '';

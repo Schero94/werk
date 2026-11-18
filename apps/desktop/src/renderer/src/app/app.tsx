@@ -832,6 +832,7 @@ export function App() {
   const [quickOpen, setQuickOpen] = useState(false);
   const canQuickOpen =
     Boolean(explorerKey) && !cloudThread && placement !== 'cloud';
+
   useEffect(() => {
     if (!canQuickOpen) {
       setQuickOpen(false);
@@ -2521,6 +2522,12 @@ export function App() {
         open={quickOpen && canQuickOpen}
         onOpenChange={setQuickOpen}
         recent={fileTabs.tabs.map(t => t.path)}
+        projects={workspace.projects}
+        currentProjectId={project?.id ?? null}
+        onSwitchProject={id => {
+          toThread();
+          void host.newThread(id);
+        }}
         onOpen={path => {
           toThread();
           setActiveTabId(openProjectFile(path));
