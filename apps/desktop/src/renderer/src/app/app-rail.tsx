@@ -17,7 +17,8 @@ export function AppRail({
 }: {
   view: RailView;
   onChat: () => void;
-  onFactory: () => void;
+  /** Absent while Factory's feature flag is off: the rail then has no Factory button. */
+  onFactory?: () => void;
   /** Factory work waiting on the user, across projects. */
   factoryBadge?: number;
   onMemory: () => void;
@@ -36,13 +37,15 @@ export function AppRail({
         label="Chat"
         icon={<BotIcon size={17} />}
       />
-      <RailButton
-        active={view === 'factory'}
-        onClick={onFactory}
-        label="Factory"
-        badge={factoryBadge}
-        icon={<FactoryIcon size={17} />}
-      />
+      {onFactory && (
+        <RailButton
+          active={view === 'factory'}
+          onClick={onFactory}
+          label="Factory"
+          badge={factoryBadge}
+          icon={<FactoryIcon size={17} />}
+        />
+      )}
       <RailButton
         active={view === 'memory'}
         onClick={onMemory}

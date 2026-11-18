@@ -7,6 +7,7 @@ import {McpPanel} from '@/features/mcp';
 import {AgentTab, type Save} from './agent-tab';
 import {CloudTab} from './cloud-tab';
 import {EditorTab} from './editor-tab';
+import {FeatureFlagsTab} from './feature-flags-tab';
 import {
   type CredentialActions,
   type ModelActions,
@@ -66,6 +67,7 @@ export function SettingsPage({
           <CloudTab settings={settings} blurb={current.blurb} onSave={onSave} />
         )}
         {tab === 'updates' && <UpdatesTab blurb={current.blurb} />}
+        {tab === 'flags' && <FeatureFlagsTab blurb={current.blurb} />}
       </PageBody>
     </Page>
   );

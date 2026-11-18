@@ -1,0 +1,32 @@
+import {
+  SettingsCard,
+  SettingsGroup,
+  SettingsHeader,
+  SettingsRow,
+} from '@/components/settings-group';
+import {Switch} from '@/components/ui/switch';
+import {FEATURE_FLAGS, useFeatureFlags} from '@/features/feature-flags';
+
+/** Features still being built. Each is off until turned on here. */
+export function FeatureFlagsTab({blurb}: {blurb: string}) {
+  const flags = useFeatureFlags();
+
+  return (
+    <>
+      <SettingsHeader title="Feature flags" description={blurb} />
+      <SettingsGroup>
+        <SettingsCard>
+          {FEATURE_FLAGS.map(f => (
+            <SettingsRow key={f.id} title={f.label} description={f.description}>
+              <Switch
+                checked={flags.enabled(f.id)}
+                onCheckedChange={on => flags.set(f.id, on)}
+                aria-label={f.label}
+              />
+            </SettingsRow>
+          ))}
+        </SettingsCard>
+      </SettingsGroup>
+    </>
+  );
+}

@@ -103,6 +103,7 @@ import {
   useFactory,
   useFactoryFolder,
 } from '@/features/factory';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {
   BackdropHostContext,
@@ -717,6 +718,7 @@ export function App() {
     commandTabs.tabs.some(t => t.id === tab) ||
     toolTabs.some(t => t.id === tab);
 
+  const factoryOn = useFeatureFlag('factory');
   const factory = useFactory();
   const factoryLoc: FactoryLocation = factoryAt ?? {
     projectId: session?.projectId ?? workspace?.projects[0]?.id ?? null,
@@ -724,7 +726,9 @@ export function App() {
   };
 
   const factoryFolder = useFactoryFolder(
-    showSettings && railPage === 'factory' ? factoryLoc.projectId : null,
+    showSettings && railPage === 'factory' && factoryOn
+      ? factoryLoc.projectId
+      : null,
     factoryLoc.at.page,
   );
 
@@ -1089,7 +1093,7 @@ export function App() {
   };
 
   const showingMemory = showSettings && railPage === 'memory';
-  const showingFactory = showSettings && railPage === 'factory';
+  const showingFactory = showSettings && railPage === 'factory' && factoryOn;
 
   // Factory opens on the project in front: the open thread's, unless the user picked another in Factory.
   const openFactory = (next?: FactoryLocation) => {
@@ -1477,22 +1481,24 @@ export function App() {
       reportProblem:
         thread && canExport() ? () => openExport(thread.id) : undefined,
       importThread: canExport() ? () => void openImport() : undefined,
-      factory: factoryCommands({
-        view: factory,
-        at: showingFactory
-          ? factoryLoc
-          : {
-              projectId: project?.id ?? factoryLoc.projectId,
-              at: {page: 'inbox'},
+      factory: factoryOn
+        ? factoryCommands({
+            view: factory,
+            at: showingFactory
+              ? factoryLoc
+              : {
+                  projectId: project?.id ?? factoryLoc.projectId,
+                  at: {page: 'inbox'},
+                },
+            open: showingFactory,
+            projectName: id => workspace?.projects.find(p => p.id === id)?.name,
+            go: openFactory,
+            openThread: id => {
+              toThread();
+              void host.openThread(id);
             },
-        open: showingFactory,
-        projectName: id => workspace?.projects.find(p => p.id === id)?.name,
-        go: openFactory,
-        openThread: id => {
-          toThread();
-          void host.openThread(id);
-        },
-      }),
+          })
+        : undefined,
     });
 
   return (
@@ -1701,7 +1707,13 @@ export function App() {
         half has the card's edge shadow, clipped off on the side where they meet so the seam doesn't stack three lines. */}
         <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
           <AppRail
-            view={showSettings ? railPage : 'chat'}
+            view={
+              showSettings
+                ? railPage === 'factory' && !factoryOn
+                  ? 'settings'
+                  : railPage
+                : 'chat'
+            }
             onChat={() => {
               // Back to the conversation from any page shown over it.
               setShowSettings(false);
@@ -1709,7 +1721,7 @@ export function App() {
               setHub(null);
               setEditor(undefined);
             }}
-            onFactory={() => openFactory()}
+            onFactory={factoryOn ? () => openFactory() : undefined}
             factoryBadge={factoryWaiting}
             onMemory={openMemory}
             onSettings={() => openSettings()}
