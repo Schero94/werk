@@ -28,8 +28,9 @@ function withMarks(message: ModelMessage, marks: MemoryMarks): ModelMessage {
   return {...message, providerOptions} as unknown as ModelMessage;
 }
 
-export const withTime = (message: ModelMessage, at: number) =>
-  withMarks(message, {at});
+/** Dated; `app` names the intent when the app wrote the message for the user (commit, continue). */
+export const withTime = (message: ModelMessage, at: number, app?: string) =>
+  withMarks(message, app ? {at, app} : {at});
 export const withObservation = (
   message: ModelMessage,
   observation: Observation,

@@ -288,6 +288,35 @@ test('guards and policy: change notes and agent defaults drop; inferred preferen
   assert.ok(said.kind === 'propose' && said.autoSave);
 });
 
+test('policy: the user saying where a rule belongs wins over the classifier', () => {
+  const said = (source: 'agent' | 'observer') => {
+    const c = ctx(
+      'React components: props in a named XProps type, no default exports',
+      {
+        label: {kind: 'convention', about: 'project', why: ''},
+      },
+    );
+
+    return plan({
+      ctx: {
+        ...c,
+        candidate: {...c.candidate, source, scope: 'user', from: 'user'},
+      },
+      scopes: {project: repo, alsoRead: []},
+      rules: [],
+      agentSavesFreely: true,
+    });
+  };
+
+  const agent = said('agent');
+  assert.ok(agent.kind === 'propose' && agent.autoSave);
+  assert.deepEqual(agent.kind === 'propose' && agent.scope, {kind: 'user'});
+
+  // A background source's guess at the scope still gives way to the classifier.
+  const observer = said('observer');
+  assert.deepEqual(observer.kind === 'propose' && observer.scope, repo);
+});
+
 test('policy: an entry the source named wins, and restating merges details', () => {
   const e1 = entry('e1', 'Tests run with node test', {
     details: [
@@ -428,7 +457,7 @@ test('judge: cleanup removes duplicates, one-offs and other work, and moves misf
 
   const move = judge(
     e('g', 'Likes terse replies'),
-    L({kind: 'preference', about: 'user'}),
+    L({kind: 'preference', about: 'user', lasting: true}),
     new Set(),
     repo,
   )!;
@@ -439,6 +468,55 @@ test('judge: cleanup removes duplicates, one-offs and other work, and moves misf
       ['user', 'add'],
       ['repo', 'remove'],
     ],
+  );
+});
+
+test('judge: only a lasting preference moves to the user, goals stay, and the user is never an instruction', () => {
+  const e = (id: string, text: string, over: Partial<MemoryEntry> = {}) =>
+    entry(id, text, {createdAt: 1, confidence: 'observed', ...over});
+
+  const fromUser = {evidence: {kind: 'other' as const, from: 'user'}};
+
+  // A rule for this project, said by the user, read as about them.
+  assert.equal(
+    judge(
+      e('a', 'Previews must work for any app'),
+      {kind: 'convention', about: 'user', why: 'w'},
+      new Set(),
+      repo,
+    ),
+    undefined,
+  );
+
+  // A preference about this work only.
+  assert.equal(
+    judge(
+      e('b', 'Wants the dialog simpler'),
+      {kind: 'preference', about: 'user', lasting: false, why: 'w'},
+      new Set(),
+      repo,
+    ),
+    undefined,
+  );
+
+  assert.equal(
+    judge(
+      e('c', 'Verify all phases locally', {kind: 'goal'}),
+      {kind: 'preference', about: 'user', lasting: true, why: 'w'},
+      new Set(),
+      repo,
+    ),
+    undefined,
+  );
+
+  assert.equal(
+    judge(
+      e('d', 'Releases: commit the version bump after publishing', fromUser),
+      {kind: 'instruction', about: 'project', why: 'w'},
+      new Set(),
+      repo,
+    ),
+    undefined,
   );
 });
 

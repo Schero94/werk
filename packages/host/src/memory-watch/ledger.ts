@@ -27,10 +27,14 @@ const SOURCES = [
   'fail-pass',
 ] as const;
 
+/** Answers, worth less the longer ago they came (see `feedbackHalfLifeMs`); `at` is when they were last brought up to date. */
 const Tally = z.object({
-  approved: z.number().int().min(0),
-  rejected: z.number().int().min(0),
+  approved: z.number().min(0),
+  rejected: z.number().min(0),
+  at: z.number().min(0).default(0),
 });
+
+type Tally = z.infer<typeof Tally>;
 
 const State = z.object({
   version: z.literal(1),
@@ -42,6 +46,13 @@ const State = z.object({
     z.string(),
     z.object({source: z.enum(SOURCES), text: z.string()}),
   ),
+  /**
+   * Entries the watch saved without asking, by id, still to be judged: removed by the user soon after counts against
+   * their source, still there after `judgeSavedMs` counts for it.
+   */
+  saved: z
+    .record(z.string(), z.object({source: z.enum(SOURCES), at: z.number()}))
+    .default({}),
   /** Background candidates let through on `day`, overall and per thread. */
   day: z.string(),
   dayCount: z.number().int().min(0),
@@ -62,6 +73,7 @@ const empty = (day: string): State => ({
   tombstones: [],
   feedback: {},
   open: {},
+  saved: {},
   day,
   dayCount: 0,
   threads: {},
@@ -145,6 +157,38 @@ export class Ledger implements LedgerView {
     this.state.agentDayCount = 0;
     // A thread's share is a day's too: a long-running thread keeps learning, a little each day.
     this.state.threads = {};
+
+    // What the user kept long enough was worth saving.
+    const now = this.now();
+
+    for (const [id, s] of Object.entries(this.state.saved))
+      if (now - s.at >= WATCH_LIMITS.judgeSavedMs) {
+        delete this.state.saved[id];
+        this.count(s.source, true);
+      }
+  }
+
+  /** A source's answers as they count now: each half-life halves them. */
+  private faded(t: Tally | undefined): Tally {
+    const now = this.now();
+    if (!t) return {approved: 0, rejected: 0, at: now};
+    // In whole days, so answers given today count in full.
+    const days = Math.floor(Math.max(0, now - t.at) / 86_400_000);
+    if (!t.at || !days) return {...t, at: t.at || now};
+    const k = 0.5 ** ((days * 86_400_000) / WATCH_LIMITS.feedbackHalfLifeMs);
+
+    return {
+      approved: t.approved * k,
+      rejected: t.rejected * k,
+      at: t.at + days * 86_400_000,
+    };
+  }
+
+  private count(source: WatchSource, approved: boolean): void {
+    const t = this.faded(this.state.feedback[source]);
+    if (approved) t.approved++;
+    else t.rejected++;
+    this.state.feedback[source] = t;
   }
 
   // LedgerView
@@ -168,7 +212,9 @@ export class Ledger implements LedgerView {
   }
 
   feedback(source: WatchSource): {approved: number; rejected: number} {
-    return this.state.feedback[source] ?? {approved: 0, rejected: 0};
+    const {approved, rejected} = this.faded(this.state.feedback[source]);
+
+    return {approved, rejected};
   }
 
   rejected(text: string): boolean {
@@ -183,22 +229,53 @@ export class Ledger implements LedgerView {
       this.auditLines = this.compactAudit();
   }
 
-  /** A candidate reached the store: the agent's count against its own day; the rest against the thread's and the day's. */
+  /**
+   * A candidate reached the store: the agent's count against its own day; the rest against the thread's and the
+   * day's. A proposal waits for the user's answer; an entry saved without asking is judged by whether the user keeps
+   * it. The user's own words don't use the background budget.
+   */
   admitted(
     threadId: string,
-    proposalId: string | undefined,
+    made: {proposalId: string} | {entryId: string},
     source: WatchSource,
     text: string,
+    fromUser = false,
   ): void {
     this.roll();
 
     if (source === 'agent') this.state.agentDayCount++;
-    else {
+    else if (!fromUser) {
       this.state.threads[threadId] = this.threadCount(threadId) + 1;
       this.state.dayCount++;
     }
 
-    if (proposalId) this.state.open[proposalId] = {source, text};
+    if ('proposalId' in made) this.state.open[made.proposalId] = {source, text};
+    else this.state.saved[made.entryId] = {source, at: this.now()};
+    this.save();
+  }
+
+  /**
+   * The user removed or undid an entry. One the watch saved without asking counts against its source, the same as
+   * rejecting its card would. Returns whether it was one.
+   */
+  removed(entryId: string): boolean {
+    const s = this.state.saved[entryId];
+    if (!s) return false;
+    delete this.state.saved[entryId];
+    this.count(s.source, false);
+    this.save();
+
+    return true;
+  }
+
+  /** Forgets proposals that were settled some other way (expired, replaced, answered while the app was closed). */
+  reconcile(pendingIds: ReadonlySet<string>): void {
+    const stale = Object.keys(this.state.open).filter(
+      id => !pendingIds.has(id),
+    );
+
+    if (!stale.length) return;
+    for (const id of stale) delete this.state.open[id];
     this.save();
   }
 
@@ -207,16 +284,8 @@ export class Ledger implements LedgerView {
     const open = this.state.open[proposalId];
     if (!open) return false;
     delete this.state.open[proposalId];
-    const tally = (this.state.feedback[open.source] ??= {
-      approved: 0,
-      rejected: 0,
-    });
-
-    if (approved) tally.approved++;
-    else {
-      tally.rejected++;
-      this.state.tombstones.push(normalize(open.text));
-    }
+    this.count(open.source, approved);
+    if (!approved) this.state.tombstones.push(normalize(open.text));
 
     this.save();
 

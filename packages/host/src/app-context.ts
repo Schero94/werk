@@ -48,6 +48,7 @@ import {
 import {importLegacyMemory} from './memory-import';
 import {goneFromCode, readMemorySource} from './memory-source';
 import {MemoryWatch} from './memory-watch';
+import {MemoryCallLog} from './memory-watch/call-log';
 import {eventsTranscript} from './memory-watch/transcript';
 import {MessageQueue, type OutgoingMessage} from './message-queue';
 import {pageTools} from './page';
@@ -65,6 +66,9 @@ import {ThreadRegistry} from './thread-registry';
 import {localThreadRepos} from './thread-repos';
 import {ThreadSnapshots} from './thread-snapshots';
 import type {LiveRepo} from './turn-history';
+
+/** Recent threads read once to start the counts of everyday words in messages and commands. */
+const WORD_COUNT_THREADS = 150;
 
 /** A checkout: a project's main one (`worktreeId` null) or one of its worktrees. */
 export interface Place {
@@ -104,6 +108,8 @@ export class AppContext {
   readonly dreamer: Dreamer;
   /** The single gate for background memory writes, and the triggers that feed it. */
   readonly memoryWatch: MemoryWatch;
+  /** Every model call memory makes, for what it costs and how it fails. */
+  readonly memoryCalls: MemoryCallLog;
   /** Cloud threads' sandboxes, one box each. */
   readonly cloud: CloudThreads;
   /** Saved prompts that run on a schedule, each run in a thread of its own. */
@@ -151,6 +157,7 @@ export class AppContext {
       onChange: () => push('mcpChanged', null),
     });
 
+    this.memoryCalls = new MemoryCallLog(env.dataDir);
     const memory = new JsonMemoryStore(env, () => settings.secretValues());
     this.memory = memory;
     this.memory.watch(() => push('memoryChanged', null));
@@ -229,6 +236,28 @@ export class AppContext {
       },
     });
 
+    // Fills the counts of everyday words from recent threads, once, a thread at a time so the app stays responsive.
+    if (this.memoryWatch.needsWordCounts()) {
+      const recent = [...store.threads]
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, WORD_COUNT_THREADS);
+
+      const next = (i: number) => {
+        const meta = recent[i];
+        if (!meta) return this.memoryWatch.countedWords();
+
+        try {
+          this.memoryWatch.countThread(meta.id, store.peekEvents(meta.id));
+        } catch {
+          // A thread that can't be read is skipped.
+        }
+
+        setTimeout(() => next(i + 1), 50).unref?.();
+      };
+
+      setTimeout(() => next(0), 10_000).unref?.();
+    }
+
     // Memory an earlier copy of the app's data left behind, taken in once.
     for (const legacyDir of env.legacyDataDirs ?? [])
       void importLegacyMemory({
@@ -290,6 +319,7 @@ export class AppContext {
                 gate: write =>
                   this.memoryWatch.fromAgent({...write, projectId, threadId}),
                 strength: () => this.memoryWatch.strengths(),
+                everyday: () => this.memoryWatch.everyday(),
                 // Read with a message too short to say what it is about. "New thread" says nothing either.
                 subject: () => {
                   const title = store.thread(threadId)?.title;
@@ -594,7 +624,7 @@ export class AppContext {
   }
 
   runtime(projectId: string, threadId: string | null) {
-    return resolveRuntime(
+    const runtime = resolveRuntime(
       this.settings,
       this.store,
       this.catalog,
@@ -603,6 +633,12 @@ export class AppContext {
       threadId,
       this.cloud,
     );
+
+    return {
+      ...runtime,
+      memoryModel:
+        runtime.memoryModel && this.memoryCalls.tracking(runtime.memoryModel),
+    };
   }
 
   /** The project's folders, where its skills folders live. */

@@ -1,6 +1,8 @@
 import {
   isOutsideSource,
   MAX_MEMORY_DETAILS,
+  MEMORY_MOMENTS,
+  type MemoryMoment,
   memorySourceKind,
   PROFILE_TOPIC,
   systemName,
@@ -12,30 +14,33 @@ import {
 } from '@n8n-loop/protocol';
 import {generateText} from 'ai';
 
+import {searchWords} from '../../shared/bm25.ts';
 import {ROLE} from '../../shared/constants.ts';
 import {cueWords} from './classify.ts';
-import type {MemoryModel, MemoryUsage} from './types.ts';
+import {type MemoryModel, type MemoryUsage, trackedCall} from './types.ts';
 
 /**
  * Dreaming: a pass over one scope's long-term memory that tidies it the way the Reflector tidies a thread's log.
  * It merges duplicates, flags contradictions and marks what looks out of date, and checks a few entries against the
- * thread they came from: confirming, fixing or dropping them. Changes to a project's memory are made directly and
- * can be undone from the history; changes to the user's own memory wait for approval. Plain function over a store,
- * so a desktop timer or a server cron can run it.
+ * thread they came from: confirming, fixing or dropping them. Filing (topics, cues, checks, the core set) and
+ * rewordings that keep what an entry says are made directly in a project's memory and can be undone from the
+ * history; anything that removes an entry, marks it out of date or changes what it says waits for the user, in every
+ * scope. Plain function over a store, so a desktop timer or a server cron can run it.
  */
 
 export const DREAM_SYSTEM = `You maintain an agent's long-term memory: short facts about a user and their codebases, kept between conversations.
 
-You get the entries of one scope, one per line as "<id> | <topic> | <text>", followed by [from <where it was read>], [read <n>x], [seen in <n> conversations], [cues: <words>] and [gone from the code: <names>] when known, where the text may end in {key: value; ...} with the entry's exact details. Details are kept for you (a merge combines them), so write only the summary text, never the {...} part. Change what an entry says only where it makes memory cleaner or more correct; filing (RETOPIC, CUES) is for every entry that needs it:
-- MERGE entries that say the same thing, or that belong together, into one: "MERGE <id>, <id>, ... | <topic> | <merged text>". The first id is kept and rewritten; the others are removed.
+You get the entries of one scope, one per line as "<id> | <topic> | <text>", followed by [from <where it was read>], [read <n>x], [seen in <n> conversations], [cues: <words>], [when: <moments>] and [gone from the code: <names>] when known, where the text may end in {key: value; ...} with the entry's exact details. Details are kept for you (a merge combines them), so write only the summary text, never the {...} part. Change what an entry says only where it makes memory cleaner or more correct; filing (RETOPIC, CUES) is for every entry that needs it:
+- MERGE entries that say the same thing, or that belong together, into one: "MERGE <id>, <id>, ... | <topic> | <merged text>". The first id is kept and rewritten; the others are removed. Never merge entries about different packages, apps or tools (how one package runs its tests is not how another does), and keep every command and value of each in the merged text.
 - STALE an entry another one contradicts or supersedes, keeping the newer: "STALE <id> | <why>". Also an entry marked [gone from the code: ...] when what it says is about that code, which the codebase no longer has (a function, type or file that was removed or renamed); keep it when the fact holds without the name.
 - When the scope line says "scope: user", also STALE what is not about how the user works or likes to be answered: something they wanted built or changed in one product ("wants the peek box to show a live preview", "wants X reachable from Y"), or a request about one piece of work ("wants the plan rewritten with scope tables"). Those were tasks, not preferences.
 - REWRITE an entry that is unclear, too long or not self-contained: "REWRITE <id> | <topic> | <text>".
-- RETOPIC an entry filed under the wrong topic, and every entry under the catch-all general: "RETOPIC <id> | <topic>". Name what it is about (git-workflow, testing, releases, answers, ui-design), and give entries about the same thing the same topic, reusing one the scope already has where it fits. Aim for a handful of topics with several entries each, not one per entry.
+- RETOPIC an entry filed under the wrong topic, and every entry under the catch-all general: "RETOPIC <id> | <topic>". Use a topic from the topics line; a new one only for at least 3 entries that fit none of them. Aim for a handful of topics with several entries each, not one per entry.
 - CORE the few entries (at most 8) any future conversation most needs up front: "CORE <id>, <id>, ...". Entries not listed lose that place. Prefer user preferences and project-wide conventions over one-off details, and entries that are read often or seen in several conversations.
 - LINK entries that are about the same thing but should stay separate: "LINK <id>, <id>, ...".
 - MOVE an entry that is about an outside system (a data tool, a service, a product used across projects) rather than this scope, to that system's shared memory: "MOVE <id> | system:<name>", the name lowercase words joined by -, e.g. system:hex.
 - CUES for every entry that has none: "CUES <id> | <word>, <word>, ...", 3 to 6 single words a future request or shell command would contain when the entry matters (for "only commit staged changes": commit, git, stage, push), so it can be brought up then. Prefer the words of the task over the words of the entry, and words specific to it over ones every request has (file, code, change, make).
+- WHEN for a rule about what to do at one moment of the agent's work, whatever words are used then, that has no [when: ...]: "WHEN <id> | <moment>, ...", from ${MEMORY_MOMENTS.join(', ')} (ui-edit: changing a UI file; commit; release: cutting or publishing one; pr: opening or describing a pull request). "After a UI change, show a preview" is ui-edit; "commit only staged files" is commit. Not for facts, or for preferences that hold all the time.
 - PROFILE, only when the scope line says "scope: user" and there are at least 5 entries: "PROFILE <text>", two to four plain sentences, under 400 characters, on how this user works and likes to be answered, for an agent meeting them for the first time. Use only what the entries say. The entry under topic profile is the current one: leave it out of every other change, and write PROFILE only when there is none or it no longer fits the entries.
 
 Some conversations come under "## Recent <thread id>" with no entries attached. Look across them and the entries for a pattern no single entry states (the same mistake twice, a preference shown again and again) and add it: "ADD <topic> | <text> | <thread id>, ...", naming the conversations that show it. At most 2 per run, and only what they clearly show.
@@ -90,6 +95,34 @@ export interface DreamResult {
   checked: number;
   usage: Pick<MemoryUsage, 'inputTokens' | 'outputTokens'>;
 }
+
+/** How long one dreaming call may take, and how much it may write. */
+const DREAM_TIMEOUT_MS = 90_000;
+const DREAM_MAX_OUTPUT_TOKENS = 4000;
+/** At most this many changes per scope and run wait for the user; the rest come up again next time. */
+export const MAX_DREAM_PROPOSALS = 10;
+
+/** Topics every scope may use; others only once 3 entries share them. */
+export const MEMORY_TOPICS = [
+  'architecture',
+  'build',
+  'testing',
+  'git-workflow',
+  'releases',
+  'pr-process',
+  'ui-design',
+  'writing',
+  'answers',
+  'workflow',
+  'tools',
+  'performance',
+  'security',
+  'models',
+  'debugging',
+] as const;
+
+/** Entries a topic outside `MEMORY_TOPICS` needs before it's kept. */
+const TOPIC_MIN_ENTRIES = 3;
 
 const TRANSCRIPT_CHARS = 10_000;
 const RECENT_CHARS = 4000;
@@ -281,46 +314,61 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
 
   if (entries.length < 2 && !checking.size && !recent.size) return empty;
 
-  const result = await generateText({
-    model: input.model.model,
-    providerOptions: input.model.providerOptions,
-    system: DREAM_SYSTEM,
-    messages: [
-      {
-        role: ROLE.user,
-        content: [
-          `scope: ${scope.kind}`,
-          entries
-            .map(e => {
-              const details = e.details?.length
-                ? ` {${e.details.map(d => `${d.key}: ${d.value}`).join('; ')}}`
-                : '';
+  const topics = allowedTopics(entries);
 
-              const from = e.evidence?.from ? ` [from ${e.evidence.from}]` : '';
-              const read = readsOf(e.id) ? ` [read ${readsOf(e.id)}x]` : '';
-              const often =
-                (seen[e.id] ?? 0) > 1
-                  ? ` [seen in ${seen[e.id]} conversations]`
+  const result = await trackedCall(input.model, 'dream', () =>
+    generateText({
+      model: input.model.model,
+      providerOptions: input.model.providerOptions,
+      system: DREAM_SYSTEM,
+      messages: [
+        {
+          role: ROLE.user,
+          content: [
+            `scope: ${scope.kind}`,
+            `topics: ${[...topics].join(', ')}`,
+            entries
+              .map(e => {
+                const details = e.details?.length
+                  ? ` {${e.details.map(d => `${d.key}: ${d.value}`).join('; ')}}`
                   : '';
 
-              const cues = e.cues?.length
-                ? ` [cues: ${e.cues.join(', ')}]`
-                : '';
+                const from = e.evidence?.from
+                  ? ` [from ${e.evidence.from}]`
+                  : '';
 
-              const missing = gone[e.id]?.length
-                ? ` [gone from the code: ${gone[e.id]!.join(', ')}]`
-                : '';
+                const read = readsOf(e.id) ? ` [read ${readsOf(e.id)}x]` : '';
+                const often =
+                  (seen[e.id] ?? 0) > 1
+                    ? ` [seen in ${seen[e.id]} conversations]`
+                    : '';
 
-              return `${e.id} | ${e.topic} | ${e.text.replace(/\s+/g, ' ')}${details}${from}${read}${often}${cues}${missing}`;
-            })
-            .join('\n'),
-          ...sections,
-        ].join('\n\n'),
-      },
-    ],
-    temperature: 0.2,
-    abortSignal: input.signal,
-  });
+                const cues = e.cues?.length
+                  ? ` [cues: ${e.cues.join(', ')}]`
+                  : '';
+
+                const when = e.when?.length
+                  ? ` [when: ${e.when.join(', ')}]`
+                  : '';
+
+                const missing = gone[e.id]?.length
+                  ? ` [gone from the code: ${gone[e.id]!.join(', ')}]`
+                  : '';
+
+                return `${e.id} | ${e.topic} | ${unpiped(e.text)}${details}${from}${read}${often}${cues}${when}${missing}`;
+              })
+              .join('\n'),
+            ...sections,
+          ].join('\n\n'),
+        },
+      ],
+      temperature: 0.2,
+      maxOutputTokens: DREAM_MAX_OUTPUT_TOKENS,
+      abortSignal: input.signal
+        ? AbortSignal.any([input.signal, AbortSignal.timeout(DREAM_TIMEOUT_MS)])
+        : AbortSignal.timeout(DREAM_TIMEOUT_MS),
+    }),
+  );
 
   const pending = await store.proposals([scope]);
   const busy = new Set(
@@ -332,7 +380,7 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
     entries,
     scope,
     `dream:${input.runId}`,
-    {checking, now, recent: new Set([...recent, ...shown])},
+    {checking, now, recent: new Set([...recent, ...shown]), topics},
   )
     // One pending change per entry at a time, so approving one never makes another meaningless.
     .filter(p => !('entryId' in p.change) || !busy.has(p.change.entryId));
@@ -342,19 +390,21 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
   let applied = 0;
 
   for (const p of proposals) {
-    // A change touching the user's own memory waits for them, wherever it's going.
+    // A change touching the user's own memory waits for them, wherever it's going; elsewhere only what keeps an
+    // entry's meaning is made directly.
     const direct =
-      (p.scope.kind !== 'user' && scope.kind !== 'user') ||
-      input.applyUserScope === true;
+      input.applyUserScope === true ||
+      (p.scope.kind !== 'user' &&
+        scope.kind !== 'user' &&
+        keepsMeaning(p, entries));
 
     try {
       // Bookkeeping (checked, core, links, cues, the topic an entry is filed under) never needs asking, nor does
-      // the profile, which only sums up what the user's entries already say; the rest does only in the user's own
-      // memory.
+      // the profile, which only sums up what the user's entries already say.
       if (direct || isBookkeeping(p) || p.reason === PROFILE_REASON) {
         await store.apply(p.scope, p.change, actor, p.reason);
         applied++;
-      } else {
+      } else if (proposed < MAX_DREAM_PROPOSALS) {
         await store.propose(p);
         proposed++;
       }
@@ -377,12 +427,65 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
 const tail = (s: string, n: number) =>
   s.length <= n ? s : `…${s.slice(s.length - n)}`;
 
+/** An entry's text on one line, without the `|` that separates the fields of the model's lines. */
+const unpiped = (s: string) => s.replace(/\s+/g, ' ').replace(/\|/g, '/');
+
+/** The topics a scope may file under: the fixed ones, and its own that enough entries share. */
+export function allowedTopics(entries: readonly MemoryEntry[]): Set<string> {
+  const count = new Map<string, number>();
+  for (const e of entries) count.set(e.topic, (count.get(e.topic) ?? 0) + 1);
+
+  return new Set([
+    ...MEMORY_TOPICS,
+    PROFILE_TOPIC,
+    ...[...count].flatMap(([t, n]) => (n >= TOPIC_MIN_ENTRIES ? [t] : [])),
+  ]);
+}
+
+/** A rewording keeps what an entry says when it keeps most of its words and brings few of its own. */
+const KEEP_WORDS_SHARE = 0.6;
+const NEW_WORDS_SHARE = 0.4;
+
+export function sameMeaning(before: string, after: string): boolean {
+  const a = new Set(searchWords(before));
+  const b = new Set(searchWords(after));
+  if (!a.size || !b.size) return false;
+  const kept = [...a].filter(w => b.has(w)).length;
+  const added = [...b].filter(w => !a.has(w)).length;
+
+  return kept / a.size >= KEEP_WORDS_SHARE && added / b.size <= NEW_WORDS_SHARE;
+}
+
+/**
+ * Whether a change leaves what memory says as it was: filing, checks, an entry moved to an outside system's memory,
+ * or a rewording that keeps its words. Removing, marking out of date and changing what an entry says don't.
+ */
+function keepsMeaning(
+  p: MemoryProposalInput,
+  entries: readonly MemoryEntry[],
+): boolean {
+  const c = p.change;
+  if (c.kind === 'add') return true;
+  // A move takes the entry out here and adds it to the system's memory in the same run.
+  if (c.kind === 'remove') return !!p.reason?.startsWith('Moved to ');
+  if (c.status) return false;
+  if (c.fields.text === undefined) return true;
+  const was = entries.find(e => e.id === c.entryId);
+
+  return (
+    !!was &&
+    !p.reason?.startsWith('Merges ') &&
+    sameMeaning(was.text, c.fields.text)
+  );
+}
+
 const BOOKKEEPING = new Set([
   'checkedAt',
   'evidence',
   'core',
   'links',
   'cues',
+  'when',
   'topic',
 ]);
 
@@ -410,6 +513,8 @@ export function parseDream(
     checking?: ReadonlySet<string>;
     now?: number;
     recent?: ReadonlySet<string>;
+    /** Topics it may file under (see `allowedTopics`); others need 3 entries this run. Any when absent. */
+    topics?: ReadonlySet<string>;
   } = {},
 ): MemoryProposalInput[] {
   const recent = opts.recent ?? new Set<string>();
@@ -444,15 +549,22 @@ export function parseDream(
     return true;
   };
 
-  for (const raw of text.split('\n')) {
+  for (const raw of fullIds(text, entries).split('\n')) {
     const line = raw.replace(/^\s*[-*]\s*/, '').trim();
     const m =
-      /^(MERGE|STALE|REWRITE|RETOPIC|CORE|CONFIRM|FIX|WRONG|LINK|MOVE|ADD|CUES|PROFILE)\s+(.+)$/.exec(
+      /^(MERGE|STALE|REWRITE|RETOPIC|CORE|CONFIRM|FIX|WRONG|LINK|MOVE|ADD|CUES|WHEN|PROFILE)\s+(.+)$/.exec(
         line,
       );
 
     if (!m) continue;
-    const parts = m[2]!.split('|').map(s => s.trim());
+    const split = m[2]!.split('|').map(s => s.trim());
+    // Free text is the last field (ADD's the one before the threads); a `|` inside it is part of the text.
+    const parts =
+      split.length <= 3
+        ? split
+        : m[1] === 'ADD'
+          ? [split[0]!, split.slice(1, -1).join(' / '), split.at(-1)!]
+          : [split[0]!, split[1]!, split.slice(2).join(' / ')];
 
     switch (m[1]) {
       case 'MERGE': {
@@ -662,6 +774,30 @@ export function parseDream(
         break;
       }
 
+      case 'WHEN': {
+        const e = byId.get(parts[0]!);
+        const when = [
+          ...new Set(
+            (parts[1] ?? '')
+              .split(',')
+              .map(w => w.trim().toLowerCase())
+              .filter((w): w is MemoryMoment =>
+                (MEMORY_MOMENTS as readonly string[]).includes(w),
+              ),
+          ),
+        ];
+
+        // Only fills it in, like cues: moments an entry has were chosen when it was saved, or by the user.
+        if (!e || e.when?.length || !when.length) break;
+        out.push({
+          ...base,
+          change: {kind: 'update', entryId: e.id, fields: {when}},
+          reason: `Brought up at every ${when.join(' and ')}, whatever words are used.`,
+        });
+
+        break;
+      }
+
       case 'PROFILE': {
         const text = m[2]!.trim().slice(0, 500);
         const others = entries.filter(e => e.id !== profile?.id).length;
@@ -702,11 +838,14 @@ export function parseDream(
       }
 
       case 'CORE': {
-        core = parts[0]!
+        const named = parts[0]!
           .split(',')
           .map(s => s.trim())
           .filter(id => byId.has(id))
           .slice(0, MAX_CORE);
+
+        // A line naming no entry it was shown is garbled, not a request to empty the core set.
+        if (named.length) core = named;
 
         break;
       }
@@ -782,6 +921,8 @@ export function parseDream(
     }
   }
 
+  if (opts.topics) fileUnder(out, entries, opts.topics);
+
   // The core set: only when the model named one, and only what changes.
   if (core) {
     const want = new Set(core);
@@ -809,4 +950,76 @@ export function parseDream(
   }
 
   return out;
+}
+
+/** The shortest start of an id the model may abbreviate an entry to, after `m_`. */
+const MIN_ID_PREFIX = 6;
+
+/**
+ * The model's text with abbreviated ids (`m_f7b230b2` for `m_f7b230b2-67ee-…`) spelled out, when exactly one entry
+ * starts that way. Models shorten long ids; without this, every line naming one is dropped as unknown.
+ */
+export function fullIds(text: string, entries: readonly MemoryEntry[]): string {
+  const ids = entries.map(e => e.id);
+  const known = new Set(ids);
+
+  return text.replace(/\bm_[0-9a-f][0-9a-f-]*\b/gi, token => {
+    if (known.has(token) || token.length < 2 + MIN_ID_PREFIX) return token;
+    const matches = ids.filter(id => id.startsWith(token));
+
+    return matches.length === 1 ? matches[0]! : token;
+  });
+}
+
+/**
+ * Keeps topics to the allowed ones: a new topic stays only when at least 3 entries end up under it after this run;
+ * otherwise a change keeps the entry's topic (and a RETOPIC to it is dropped).
+ */
+function fileUnder(
+  out: MemoryProposalInput[],
+  entries: readonly MemoryEntry[],
+  allowed: ReadonlySet<string>,
+): void {
+  const topicOf = (p: MemoryProposalInput) =>
+    p.change.kind !== 'remove' && typeof p.change.fields.topic === 'string'
+      ? p.change.fields.topic
+      : undefined;
+
+  const moved = new Map<string, string>();
+  for (const p of out)
+    if (p.change.kind === 'update' && topicOf(p))
+      moved.set(p.change.entryId, topicOf(p)!);
+
+  const count = new Map<string, number>();
+
+  for (const e of entries) {
+    const t = moved.get(e.id) ?? e.topic;
+    count.set(t, (count.get(t) ?? 0) + 1);
+  }
+
+  for (const p of out)
+    if (p.change.kind === 'add' && topicOf(p))
+      count.set(topicOf(p)!, (count.get(topicOf(p)!) ?? 0) + 1);
+
+  for (let i = out.length - 1; i >= 0; i--) {
+    const p = out[i]!;
+    const t = topicOf(p);
+    if (!t || allowed.has(t) || (count.get(t) ?? 0) >= TOPIC_MIN_ENTRIES)
+      continue;
+    if (p.change.kind === 'remove') continue;
+    const {topic: _, ...rest} = p.change.fields;
+
+    if (
+      p.change.kind === 'update' &&
+      !Object.keys(rest).length &&
+      !p.change.status
+    )
+      out.splice(i, 1);
+    else if (p.change.kind === 'add')
+      p.change = {
+        ...p.change,
+        fields: {...rest, topic: 'workflow'},
+      } as typeof p.change;
+    else p.change = {...p.change, fields: rest} as typeof p.change;
+  }
 }

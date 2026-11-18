@@ -221,12 +221,177 @@ test('a run is told which entries name code that is gone, and marks them out of 
 
   assert.match(t.asked(), /\[gone from the code: pickLastingFacts\]/);
   assert.doesNotMatch(t.asked(), /pnpm test \[gone/);
-  // A project's memory is changed directly; it can be undone from the entry's history.
-  assert.deepEqual(t.applied, [
+  // Marking an entry out of date waits for the user, in a project's memory too.
+  assert.deepEqual(t.proposed, [
     {kind: 'update', entryId: 'a', fields: {}, status: 'stale'},
   ]);
 
-  assert.equal(result.applied, 1);
+  assert.equal(result.applied, 0);
+  assert.equal(result.proposed, 1);
+});
+
+test('in a project, a rewording is made directly; a merge, or a rewrite that says something else, waits', async () => {
+  const a = entry('a', {
+    text: 'Run host tests with pnpm test in packages/host',
+    topic: 'testing',
+  });
+
+  const b = entry('b', {text: 'Host tests use node --test', topic: 'testing'});
+  const c = entry('c', {text: 'Releases go out from main', topic: 'releases'});
+  const d = entry('d', {text: 'Desktop builds need the sandbox off'});
+  const t = tidy(
+    [a, b, c, d],
+    [
+      'REWRITE a | testing | In packages/host, run host tests with pnpm test',
+      'REWRITE c | releases | Releases go out from main; also the DMG is signed with the team cert',
+      'MERGE b, d | testing | Host tests use node --test and builds need the sandbox off',
+    ],
+  );
+
+  await dream({
+    store: t.store,
+    scope: a.scope,
+    model: {model: t.model},
+    runId: 'x',
+  });
+
+  assert.deepEqual(
+    t.applied.map(ch => ch.kind !== 'add' && ch.entryId),
+    ['a'],
+  );
+
+  assert.deepEqual(
+    t.proposed.map(ch => [ch.kind, ch.kind !== 'add' && ch.entryId]),
+    [
+      ['update', 'c'],
+      ['update', 'b'],
+      ['remove', 'd'],
+    ],
+  );
+});
+
+test('a rule gets the moments it applies at, directly even in the user’s memory, and only when it has none', async () => {
+  const user: MemoryScope = {kind: 'user'};
+  const a = entry('a', {
+    scope: user,
+    text: 'After any UI change, always show a working preview',
+  });
+
+  const b = entry('b', {
+    scope: user,
+    text: 'Commit only staged changes',
+    when: ['commit'],
+  });
+  const t = tidy([a, b], ['WHEN a | ui-edit, deploy', 'WHEN b | pr']);
+
+  await dream({
+    store: t.store,
+    scope: user,
+    model: {model: t.model},
+    runId: 'x',
+  });
+
+  assert.match(t.asked(), /Commit only staged changes \[when: commit\]/);
+  assert.deepEqual(t.applied, [
+    {kind: 'update', entryId: 'a', fields: {when: ['ui-edit']}},
+  ]);
+
+  assert.deepEqual(t.proposed, []);
+});
+
+test('ids the model shortens are read as the entry they start, and a CORE naming none leaves the core set', () => {
+  const es = [
+    entry('m_f7b230b2-67ee-44a9-b071-e3ea9df040f3', {core: true}),
+    entry('m_283c7e7f-ee3a-4bce-ace9-e2d5b48e661c'),
+    entry('m_283c7e00-0000-4bce-ace9-e2d5b48e661c'),
+  ];
+
+  const out = parseDream(
+    [
+      'STALE m_f7b230b2 | superseded',
+      // Two entries start this way, so it names neither.
+      'STALE m_283c7e | ambiguous',
+      'CORE m_nothere, m_00000000',
+    ].join('\n'),
+    es,
+    es[0]!.scope,
+    'dream:x',
+  );
+
+  assert.deepEqual(
+    out.map(p => p.change.kind !== 'add' && p.change.entryId),
+    ['m_f7b230b2-67ee-44a9-b071-e3ea9df040f3'],
+  );
+});
+
+test('topics come from the fixed list or ones 3 entries share', () => {
+  const es = ['a', 'b', 'c', 'd'].map(id => entry(id));
+  const out = parseDream(
+    [
+      'RETOPIC a | preview-system',
+      'RETOPIC b | testing',
+      'RETOPIC c | queue-mode',
+      'RETOPIC d | queue-mode',
+      'REWRITE a | ui-state | Entry a says something else entirely now',
+    ].join('\n'),
+    es,
+    es[0]!.scope,
+    'dream:x',
+    {topics: new Set(['testing', 'queue-mode-old'])},
+  );
+
+  const topics = Object.fromEntries(
+    out.map(p => [
+      p.change.kind !== 'add' && p.change.entryId,
+      p.change.kind !== 'remove' && p.change.fields.topic,
+    ]),
+  );
+
+  // The RETOPIC claimed a first, and one entry is not enough for a new topic.
+  assert.equal(topics.a, undefined);
+  assert.equal(topics.b, 'testing');
+  // Two entries are not enough for a new topic.
+  assert.equal(topics.c, undefined);
+  assert.equal(topics.d, undefined);
+});
+
+test('a | inside a text is part of the text, and the run is timed and recorded', async () => {
+  const a = entry('a', {text: 'Pipe output to grep a|b'});
+  const b = entry('b');
+  const t = tidy(
+    [a, b],
+    ['REWRITE a | tools | Pipe the output to grep | then sort'],
+  );
+
+  const calls: unknown[] = [];
+
+  await dream({
+    store: t.store,
+    scope: a.scope,
+    model: {model: t.model, id: 'm1', onCall: call => calls.push(call)},
+    runId: 'x',
+  });
+
+  assert.match(t.asked(), /grep a\/b/);
+  const change = [...t.applied, ...t.proposed][0]!;
+  assert.equal(
+    change.kind === 'update' && change.fields.text,
+    'Pipe the output to grep / then sort',
+  );
+
+  assert.equal(calls.length, 1);
+  assert.deepEqual(
+    {...(calls[0] as object), at: 0, ms: 0},
+    {
+      kind: 'dream',
+      model: 'm1',
+      ok: true,
+      inputTokens: 10,
+      outputTokens: 5,
+      at: 0,
+      ms: 0,
+    },
+  );
 });
 
 test('in the user’s own memory, filing is done directly and what changes an entry waits for them', async () => {

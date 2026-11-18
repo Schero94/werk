@@ -27,6 +27,24 @@ const LEASE_MS = 30 * 60_000;
 /** Entries checked against their source per scope when the user asks for a tidy-up; a nightly run checks fewer. */
 const TIDY_CHECKS = 20;
 
+/**
+ * Whether the copy of the app that took a lease is still running. A copy that quit or crashed mid-run would otherwise
+ * hold dreaming, and the user's own "clean up", for up to `LEASE_MS`.
+ */
+export function ownerAlive(owner: string): boolean {
+  const pid = Number(owner.split('-')[0]);
+  if (!Number.isInteger(pid) || pid <= 0) return true;
+
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch (error) {
+    // EPERM: it runs, as another user. Only "no such process" frees the lease.
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
 interface DreamState {
   lastRun?: number;
   /** Which copy of the app is dreaming, and until when its claim holds. */
@@ -73,6 +91,7 @@ export interface DreamReport {
  */
 export class Dreamer {
   private readonly file: string;
+  /** `<pid>-<start>`: the pid lets a later copy see that the lease's holder has exited. */
   private readonly owner = `${process.pid}-${Date.now()}`;
   private timer: NodeJS.Timeout | undefined;
   private running = false;
@@ -140,7 +159,8 @@ export class Dreamer {
     if (
       state.lease &&
       state.lease.owner !== this.owner &&
-      state.lease.until > now
+      state.lease.until > now &&
+      ownerAlive(state.lease.owner)
     )
       return none;
     const model = this.deps.model();

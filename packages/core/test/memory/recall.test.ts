@@ -17,12 +17,17 @@ import {MockLanguageModelV4} from 'ai/test';
 
 import {
   callsSubject,
+  commandWords,
   cueWords,
+  messageWords,
+  momentsOf,
+  placesIn,
   memoryTools,
   parseDream,
   recallMemory,
   recallNote,
   Session,
+  STEP_RECALLS_PER_WINDOW,
 } from '../../src/index.ts';
 import {alignLabels} from '../../src/intelligence/memory/classify.ts';
 
@@ -130,10 +135,123 @@ test('a step’s calls say which systems were touched and which commands ran', (
       {tool: 'call_tool', input: {namespace: 'Hex', tool: 'run_cell'}},
       {tool: 'mcp__linear__get_issue', input: {}},
       {tool: 'run_command', input: {command: 'git commit -m "x"'}},
-      {tool: 'read_file', input: {path: 'src/memory.ts'}},
+      {tool: 'read_file', input: {path: 'packages/core/src/memory.ts'}},
     ]),
-    {text: 'git commit', systems: ['hex', 'linear']},
+    {
+      text: 'git commit',
+      systems: ['hex', 'linear'],
+      places: ['core'],
+      moments: ['commit'],
+    },
   );
+});
+
+test('a rule for a moment comes up then, whatever words are used, ahead of the rest', () => {
+  const preview = entry('After any UI change, show a working preview', {
+    scope: user,
+    when: ['ui-edit'],
+  });
+
+  const moments = momentsOf([
+    {tool: 'edit_file', input: {path: 'apps/desktop/src/renderer/Card.tsx'}},
+  ]);
+
+  assert.deepEqual(moments, ['ui-edit']);
+  assert.deepEqual(
+    recallMemory({entries: [...all, preview], text: '', moments}).map(
+      r => r.entry.text,
+    ),
+    [preview.text],
+  );
+
+  // Not at other moments, and not for a file that isn't UI.
+  assert.deepEqual(
+    momentsOf([{tool: 'edit_file', input: {path: 'packages/core/src/a.ts'}}]),
+    [],
+  );
+
+  assert.deepEqual(
+    momentsOf([
+      {tool: 'run_command', input: {command: 'cd x && git commit -m "y"'}},
+    ]),
+    ['commit'],
+  );
+
+  assert.deepEqual(momentsOf([], 'open a PR for this'), ['pr']);
+});
+
+test('an entry about another package does not come up for work in this one', () => {
+  const agents = entry(
+    'Tests in packages/instance-ai need the mock server: pnpm test',
+    {
+      cues: ['test', 'mock'],
+    },
+  );
+
+  const recall = (places: string[]) =>
+    recallMemory({
+      entries: [agents],
+      text: 'pnpm test mock',
+      places,
+    }).map(r => r.entry.id);
+
+  assert.deepEqual(recall(['@n8n/agents', 'agents']), []);
+  assert.deepEqual(recall(['instance-ai']), [agents.id]);
+  assert.deepEqual(recall([]), [agents.id]);
+  assert.deepEqual(placesIn('cd packages/@n8n/agents && pnpm test'), [
+    '@n8n/agents',
+  ]);
+});
+
+test('cues every command has do not bring an entry up on their own', () => {
+  const cloud = entry(
+    'Cloud work comes back as ordinary git branches to merge',
+    {
+      cues: ['cloud', 'git', 'branch', 'merge'],
+    },
+  );
+
+  const words = commandWords();
+  const recall = (text: string) =>
+    recallMemory({
+      entries: [cloud, ...all],
+      text,
+      everyday: words.everyday,
+    }).map(r => r.entry.id);
+
+  assert.deepEqual(recall('git merge\ngit branch'), []);
+  assert.deepEqual(recall('git merge cloud'), [cloud.id]);
+
+  // An everyday word doesn't make a second cue: "run" plus a common "status" isn't two reasons.
+  const monitor = entry(
+    'Prefers monitoring long-running eval workflows with periodic status checks',
+    {cues: ['eval', 'workflow', 'status', 'long', 'running']},
+  );
+
+  const statusBar = entry('The status bar shows the model', {
+    cues: ['status', 'bar', 'model'],
+  });
+
+  const statusPage = entry('The status page lists every provider outage', {
+    cues: ['status', 'page', 'outage'],
+  });
+
+  const asked = messageWords(['run', 'running']);
+  const ask = (text: string) =>
+    recallMemory({
+      entries: [monitor, statusBar, statusPage, ...all],
+      text,
+      everyday: asked.everyday,
+    }).map(r => r.entry.id);
+
+  assert.ok(!ask('Run git status and tell me the state').includes(monitor.id));
+  assert.deepEqual(ask('check the status of the running eval'), [monitor.id]);
+
+  // Words that turn up in most of a thread's messages become everyday too.
+  const said = messageWords();
+  for (let i = 0; i < 6; i++) said.add(`fix the status bar ${i}`);
+  assert.equal(said.everyday('bar'), true);
+  assert.equal(said.everyday('cloud'), false);
 });
 
 const actions = (command: string) =>
@@ -399,6 +517,32 @@ test('the memory provider tells an entry once, when a message or a call touches 
     await source!.check({moment: 'step', calls: [], last: step!.key}),
     undefined,
   );
+});
+
+test('commands bring up at most a few entries an hour, so a long session is not flooded', async () => {
+  const many = Array.from({length: 10}, (_, i) =>
+    entry(`Gotcha ${i} about the frobnicate${i} tool`, {
+      cues: [`frobnicate${i}`],
+    }),
+  );
+
+  const [source] = (await provider(many)).notes!;
+  let last: string | undefined;
+  let told = 0;
+
+  for (let i = 0; i < 10; i++) {
+    const note = await source!.check({
+      moment: 'step',
+      calls: [{tool: 'run_command', input: {command: `frobnicate${i} --go`}}],
+      last,
+    });
+
+    if (!note) continue;
+    told += note.recalled?.length ?? 0;
+    last = note.key;
+  }
+
+  assert.equal(told, STEP_RECALLS_PER_WINDOW);
 });
 
 test('entries the context already shows in full are not told again', async () => {

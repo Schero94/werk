@@ -6,7 +6,7 @@ import {
   durableDetails,
   durableFrom,
 } from './long-term.ts';
-import type {MemoryModel, MemoryUsage} from './types.ts';
+import {type MemoryModel, type MemoryUsage, trackedCall} from './types.ts';
 
 /**
  * A look back over a stretch of a thread for facts worth keeping in long-term memory, for when the agent never saved
@@ -28,6 +28,10 @@ Write the lasting rule, not the request: when the user asks for something about 
 A scope "user" fact is about how the user works or wants to be answered, in any project. What they want a product to do or look like ("wants the panel to show a live preview", "expects approvals to be reachable from the browser view") is the work being done, not a preference: leave it out.
 
 Keep only what is known: never what wasn't found, what is still open, or a guess.
+
+A reply to the agent's own question about this work ("do them all", "yes, one PR", "go ahead") is a choice for this task, not a habit, even when the user said it: leave it out unless they say it's how they always want it.
+
+Lines marked "User (app):" were written by the app for the user (a commit or continue button), not typed by them: never read their wording as something the user said or prefers.
 
 One subject per fact: never combine facts about two different tools, systems or parts of the codebase in one sentence.
 
@@ -77,24 +81,26 @@ const Schema = z.object({
 });
 
 export async function reviewThread(input: ReviewInput): Promise<ReviewResult> {
-  const result = await generateText({
-    model: input.model.model,
-    providerOptions: input.model.providerOptions,
-    system: REVIEW_SYSTEM,
-    prompt: [
-      `<memory>\n${input.memory}\n</memory>`,
-      input.redirections.length
-        ? `<redirections>\n${input.redirections.map(c => `- ${c}`).join('\n')}\n</redirections>`
-        : '',
-      `<transcript>\n${input.transcript}\n</transcript>`,
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
-    output: Output.object({name: 'memory_review', schema: Schema}),
-    temperature: 0.2,
-    maxOutputTokens: 2000,
-    abortSignal: input.signal ?? AbortSignal.timeout(60_000),
-  });
+  const result = await trackedCall(input.model, 'review', () =>
+    generateText({
+      model: input.model.model,
+      providerOptions: input.model.providerOptions,
+      system: REVIEW_SYSTEM,
+      prompt: [
+        `<memory>\n${input.memory}\n</memory>`,
+        input.redirections.length
+          ? `<redirections>\n${input.redirections.map(c => `- ${c}`).join('\n')}\n</redirections>`
+          : '',
+        `<transcript>\n${input.transcript}\n</transcript>`,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      output: Output.object({name: 'memory_review', schema: Schema}),
+      temperature: 0.2,
+      maxOutputTokens: 2000,
+      abortSignal: input.signal ?? AbortSignal.timeout(60_000),
+    }),
+  );
 
   return {
     candidates: result.output.facts

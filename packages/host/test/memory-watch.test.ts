@@ -4,7 +4,12 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {MemoryAbout, MemoryKind, MemoryModel} from '@n8n-loop/core';
+import type {
+  MemoryAbout,
+  MemoryKind,
+  MemoryLabel,
+  MemoryModel,
+} from '@n8n-loop/core';
 import type {CoreEvent, MemoryScope, PermissionRule} from '@n8n-loop/protocol';
 
 import {readMemoryStats} from '../src/memory-stats.ts';
@@ -27,6 +32,7 @@ function classifier(
   kinds: Record<string, MemoryKind> = {},
   sameAs: Record<string, string> = {},
   about: Record<string, MemoryAbout> = {},
+  extra: Record<string, Partial<MemoryLabel>> = {},
 ) {
   const calls: string[][] = [];
 
@@ -39,6 +45,7 @@ function classifier(
         about: about[i.text] ?? i.scope,
         why: 'test',
         ...(sameAs[i.text] && {sameAs: sameAs[i.text]}),
+        ...extra[i.text],
       })),
       usage: {inputTokens: 1, outputTokens: 1},
     };
@@ -463,6 +470,7 @@ test('what the user said saves to their own memory; a guessed preference waits',
     },
     {},
     {'Prefers pnpm over npm in every project': 'user'},
+    {'Prefers pnpm over npm in every project': {lasting: true}},
   );
 
   const {memory, watch} = fresh({
@@ -689,11 +697,182 @@ test('replay feeds saved threads through the watch and reviews each', async () =
   assert.match(reviewed[0]!, /ask 3/);
 });
 
+test('a long fact is saved as the classifier’s shorter version, or dropped without one', async () => {
+  const long =
+    'Releases are cut by running pnpm release from the repository root, which bumps the version, builds the DMG outside the sandbox and uploads it';
+
+  const short =
+    'Cut releases with pnpm release from the repo root; it bumps the version, builds the DMG outside the sandbox and uploads';
+
+  const other = `${long} and then also posts release notes for everyone`;
+  assert.ok(long.length > 140 && other.length > 140 && short.length <= 140);
+
+  const c = classifier({}, {}, {}, {[long]: {short}});
+  const {memory, watch} = fresh({classify: c.fn, agentSavesFreely: true});
+  const out = await watch.submit([cand(long), cand(other, {threadId: 't2'})]);
+
+  assert.equal(out[0]!.action, 'saved');
+  assert.equal(out[0]!.text, short);
+  assert.equal(out[1]!.guard, 'length');
+  assert.deepEqual(
+    (await memory.find({scopes: [repo]})).map(e => e.text),
+    [short],
+  );
+});
+
+test('far too long is dropped before the classifier is paid for', async () => {
+  const c = classifier();
+  const {watch} = fresh({classify: c.fn});
+  const [d] = await watch.submit([cand('word '.repeat(70))]);
+  assert.equal(d!.guard, 'shape');
+  assert.equal(c.calls.length, 0);
+});
+
+test('an entry saved without asking that the user removes counts against its source', async () => {
+  const {memory, watch} = fresh({agentSavesFreely: true});
+
+  for (let i = 0; i < 6; i++) {
+    const [d] = await watch.submit([
+      cand(`Fact ${'abcdef'[i]} about the build system`, {threadId: `t${i}`}),
+    ]);
+
+    assert.equal(d!.action, 'saved');
+    const entry = (await memory.find({scopes: [repo]})).find(
+      e => e.text === d!.text,
+    )!;
+
+    await memory.apply(repo, {kind: 'remove', entryId: entry.id}, 'user');
+    watch.removedByUser(entry);
+  }
+
+  const [d] = await watch.submit([
+    cand('Completely new fact about linting rules', {threadId: 'tx'}),
+  ]);
+
+  assert.equal(d!.guard, 'throttle');
+});
+
+test('the user’s own words are not counted against the day’s budget', async () => {
+  const {watch} = fresh();
+  // Fills the thread's share of guesses.
+  await watch.submit(
+    [
+      'Alpha uses vite bundler',
+      'Beta uses oxlint linter',
+      'Gamma uses zod schemas',
+    ].map(t => cand(t)),
+  );
+
+  const [d] = await watch.submit([
+    cand('Always keep changes uncommitted for review', {
+      scope: 'user',
+      from: 'user',
+    }),
+  ]);
+
+  assert.equal(d!.action, 'inbox');
+  const [guess] = await watch.submit([cand('Delta uses electron shell')]);
+  assert.equal(guess!.guard, 'budget');
+});
+
+test('a look back over a thread whose budget is spent is skipped, not paid for', async () => {
+  let reviews = 0;
+  const {watch} = fresh({
+    review: async () => {
+      reviews++;
+
+      return {candidates: [], usage: {inputTokens: 0, outputTokens: 0}};
+    },
+  });
+
+  await watch.submit(
+    [
+      'Alpha uses vite bundler',
+      'Beta uses oxlint linter',
+      'Gamma uses zod schemas',
+    ].map(t => cand(t, {threadId: 't9'})),
+  );
+
+  const turn = (n: number): CoreEvent[] => [
+    {type: 'turn.started', text: `ask ${n}`} as CoreEvent,
+    {type: 'turn.finished'} as CoreEvent,
+  ];
+
+  await replayThreads(watch, [
+    {id: 't9', events: [...turn(1), ...turn(2), ...turn(3)]},
+  ]);
+
+  assert.equal(reviews, 0);
+  assert.match(watch.decisions().at(-1)!.why, /review skipped/);
+});
+
+test('a fact that says otherwise than an entry waits for the user; one that says more updates it', async () => {
+  const {memory, watch} = fresh({agentSavesFreely: true});
+  const [first] = await watch.submit([
+    cand('Unit tests run with vitest in core'),
+  ]);
+
+  assert.equal(first!.action, 'saved');
+  const [entry] = await memory.find({scopes: [repo]});
+
+  const contra = 'Unit tests run with node test runner in core, not vitest';
+  const more = 'Unit tests run with vitest in core, via pnpm -F core test';
+  const c = classifier(
+    {},
+    {},
+    {},
+    {[contra]: {contradicts: entry!.id}, [more]: {refines: entry!.id}},
+  );
+
+  const w2 = freshOn(memory, c.fn, undefined, true);
+  const [d1] = await w2.submit([cand(contra, {threadId: 't2'})]);
+  assert.equal(d1!.action, 'inbox');
+  assert.match(d1!.why, /says otherwise/i);
+
+  await memory.reject(d1!.proposalId!);
+  const [d2] = await w2.submit([cand(more, {threadId: 't3'})]);
+  assert.equal(d2!.action, 'saved');
+  const after = await memory.find({scopes: [repo]});
+  assert.equal(after.length, 1);
+  assert.equal(after[0]!.text, more);
+});
+
+test('a preference not known to be lasting waits for the user, even in their own words', async () => {
+  const pick = 'Wants all six fixes in one pull request';
+  const habit = 'Prefers British spelling in everything written';
+  const c = classifier(
+    {[pick]: 'preference', [habit]: 'preference'},
+    {},
+    {[pick]: 'user', [habit]: 'user'},
+    {[habit]: {lasting: true}},
+  );
+
+  const {watch} = fresh({classify: c.fn, agentSavesFreely: true});
+  const out = await watch.submit([
+    cand(pick, {scope: 'user', from: 'user'}),
+    cand(habit, {scope: 'user', from: 'user', threadId: 't2'}),
+  ]);
+
+  assert.equal(out[0]!.action, 'inbox');
+  assert.match(out[0]!.why, /lasting/);
+  assert.equal(out[1]!.action, 'saved');
+});
+
+test('the moments a rule applies at are kept on the entry', async () => {
+  const rule = 'After any UI change, show a working preview';
+  const c = classifier({}, {}, {}, {[rule]: {when: ['ui-edit']}});
+  const {memory, watch} = fresh({classify: c.fn, agentSavesFreely: true});
+  await watch.submit([cand(rule)]);
+  const [entry] = await memory.find({scopes: [repo]});
+  assert.deepEqual(entry!.when, ['ui-edit']);
+});
+
 /** A watch on an existing store, optionally on an existing data dir to see its ledger. */
 function freshOn(
   memory: JsonMemoryStore,
   classify: ClassifyFn,
   dir?: string,
+  savesFreely = false,
 ): MemoryWatch {
   return new MemoryWatch({
     dataDir: dir ?? mkdtempSync(path.join(tmpdir(), 'rokura-watch-')),
@@ -704,6 +883,7 @@ function freshOn(
     rules: () => [],
     secrets: () => [],
     projectOf: () => 'p1',
+    agentSavesFreely: () => savesFreely,
     model: () => model,
     classify,
   });

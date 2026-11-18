@@ -62,6 +62,8 @@ export interface MemoryMarks {
   observation?: Observation;
   resume?: Resume;
   steered?: boolean;
+  /** On user messages the app wrote for the user (commit, continue): the intent's kind. Not the user's own words. */
+  app?: string;
 }
 
 /** The memory marks on a message; empty when it has none. */

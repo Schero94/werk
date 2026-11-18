@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {alignLabels} from '../../src/intelligence/memory/classify.ts';
+import {MockLanguageModelV4} from 'ai/test';
+
+import {
+  alignLabels,
+  classifyCandidates,
+} from '../../src/intelligence/memory/classify.ts';
 
 const memory = [{id: 'e1'}, {id: 'e2'}];
 
@@ -77,6 +82,124 @@ test('a label keeps a mixed flag and a usable topic', () => {
   assert.equal(mixed!.topic, 'git-workflow');
   assert.equal(plain!.mixed, undefined);
   assert.equal(plain!.topic, undefined);
+});
+
+test('many statements are labelled in several calls, back in their order', async () => {
+  const model = new MockLanguageModelV4({
+    doGenerate: async ({prompt}) => {
+      const text = JSON.stringify(prompt);
+      const n = [...text.matchAll(/\\n(\d+)\. \[project\] s(\d+)/g)];
+      const labels = n.map(([, i, s]) => ({
+        index: Number(i),
+        kind: 'convention',
+        about: 'project',
+        system: '',
+        sameAs: 0,
+        relation: 'new',
+        lasting: false,
+        when: [],
+        short: '',
+        mixed: false,
+        topic: 'testing',
+        cues: [],
+        why: `s${s}`,
+      }));
+
+      return {
+        content: [{type: 'text', text: JSON.stringify({labels})}],
+        finishReason: {unified: 'stop', raw: 'stop'},
+        usage: {
+          inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+          outputTokens: {total: 5, text: 5, reasoning: 0},
+        },
+        warnings: [],
+      };
+    },
+  });
+
+  const items = Array.from({length: 40}, (_, i) => ({
+    text: `s${i}`,
+    scope: 'project' as const,
+  }));
+
+  const result = await classifyCandidates({
+    model: {model},
+    items,
+    memory: [],
+  });
+
+  assert.equal(model.doGenerateCalls.length, 4);
+  assert.deepEqual(
+    result.labels.map(l => l.why),
+    items.map(i => i.text),
+  );
+
+  assert.equal(result.usage.inputTokens, 40);
+});
+
+test('a batch whose reply cannot be read is asked again in two halves', async () => {
+  let calls = 0;
+  const model = new MockLanguageModelV4({
+    doGenerate: async ({prompt}) => {
+      calls++;
+      const text = JSON.stringify(prompt);
+      const n = [...text.matchAll(/\\n(\d+)\. \[project\] s(\d+)/g)];
+      const labels = n.map(([, i, s]) => ({
+        index: Number(i),
+        kind: 'convention',
+        about: 'project',
+        system: '',
+        sameAs: 0,
+        relation: 'new',
+        lasting: false,
+        when: [],
+        short: '',
+        mixed: false,
+        topic: 'testing',
+        cues: [],
+        why: `s${s}`,
+      }));
+
+      return {
+        // The first, whole-batch reply is cut off mid-object.
+        content: [
+          {
+            type: 'text',
+            text:
+              calls === 1
+                ? JSON.stringify({labels}).slice(0, 40)
+                : JSON.stringify({labels}),
+          },
+        ],
+        finishReason: {unified: 'stop', raw: 'stop'},
+        usage: {
+          inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+          outputTokens: {total: 5, text: 5, reasoning: 0},
+        },
+        warnings: [],
+      };
+    },
+  });
+
+  const items = Array.from({length: 6}, (_, i) => ({
+    text: `s${i}`,
+    scope: 'project' as const,
+  }));
+
+  const failed: string[] = [];
+  const result = await classifyCandidates({
+    model: {model, onCall: c => c.ok || failed.push(c.error ?? '')},
+    items,
+    memory: [],
+  });
+
+  assert.equal(model.doGenerateCalls.length, 3);
+  assert.equal(failed.length, 1);
+  assert.match(failed[0]!, /finish: stop/);
+  assert.deepEqual(
+    result.labels.map(l => l.why),
+    items.map(i => i.text),
+  );
 });
 
 test('a sameAs outside the memory list is ignored', () => {

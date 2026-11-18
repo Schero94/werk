@@ -53,6 +53,9 @@ Last, in <durable>, list facts from the new messages that will still be true and
 - Write the lasting rule, not the request: a request about something in this conversation ("rewrite this plan with X") is only worth keeping as the general way the user wants things ("Plans should include X"), and only if it reads as how they always want it
 - A [user] line is about how the user works or wants to be answered, in any project. What they want a product to do or look like ("wants the panel to show a live preview", "expects approvals to be reachable from the browser view") is the work, not a preference: leave it out
 - Only what is known: never what wasn't found, what is still open, guesses, plans or the state of the current task
+- A reply to the agent's own question about this work ("do them all", "yes, one PR", "go ahead") is a choice for this task, not a habit, even when the user said it: leave it out unless they say it's how they always want it
+- Messages headed "App, for the user" were written by the app (a commit or continue button), not typed by the user: never read their wording as something the user said or prefers
+- Keep each line under 140 characters; move exact values into {…} rather than dropping the fact
 - One subject per line: never combine facts about two different tools, systems or parts of the codebase
 - When the agent read it from a file or a command's output, end with (from: file:<path>) or (from: command:<cmd>), so it can be checked again
 - Put exact values (paths, commands, ids, versions) in {key: value; key: value} at the end, and keep the sentence plain

@@ -34,5 +34,13 @@ export {
 } from './marks.ts';
 export {observe} from './observer.ts';
 export {OBSERVER_SYSTEM, parseOutput, REFLECTOR_SYSTEM} from './prompts.ts';
-export type {MemoryEvent, MemoryModel, Observation, Resume} from './types.ts';
+export {trackedCall} from './types.ts';
+export type {
+  MemoryCall,
+  MemoryCallKind,
+  MemoryEvent,
+  MemoryModel,
+  Observation,
+  Resume,
+} from './types.ts';
 export {modelView, resumeFrom} from './view.ts';

@@ -22,6 +22,7 @@ export {
   type MemoryToolsOptions,
   type MemoryWrite,
   memoryTools,
+  STEP_RECALLS_PER_WINDOW,
 } from './control/capabilities/app/memory-tool.ts';
 export type {
   SettingsAppToolOptions,
@@ -143,6 +144,11 @@ export {
 } from './intelligence/memory/long-term.ts';
 export {
   callsSubject,
+  commandWords,
+  messageWords,
+  MomentWords,
+  momentsOf,
+  placesIn,
   RECALL_PER_STEP,
   RECALL_PER_TURN,
   type Recalled,
@@ -155,9 +161,13 @@ export {
   type DreamInput,
   type DreamResult,
   dream,
+  allowedTopics,
   aroundTurn,
   checkPriority,
   MAX_CORE,
+  MAX_DREAM_PROPOSALS,
+  MEMORY_TOPICS,
+  sameMeaning,
   parseDream,
   recheckAfter,
   sourceThread,
@@ -187,10 +197,13 @@ export {
 export {
   latestObservation,
   type MemoryEvent,
+  type MemoryCall,
+  type MemoryCallKind,
   type MemoryModel,
   modelView,
   type Observation,
   type Resume,
+  trackedCall,
 } from './intelligence/memory/index.ts';
 export {
   applyGates,

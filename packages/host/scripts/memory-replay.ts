@@ -8,6 +8,8 @@
  *   pnpm memory:replay --steps             the agent's commands and tool calls instead of the user's messages
  *   pnpm memory:replay --data <folder>     another data folder (default: the installed app's)
  *   pnpm memory:replay --out <file.jsonl>  every message with its recalls, one per line, for judging by hand
+ *   pnpm memory:replay --plain             without what the app adds to word matching (everyday words, packages,
+ *                                          moments), to see what those change
  *
  * What to read off it without labels: how many messages recall anything, and which entries come up for many
  * unrelated messages (an entry recalled in a third of all threads is matching on common words, not on its subject).
@@ -16,7 +18,17 @@ import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 
-import {callsSubject, RECALL_PER_STEP, recallMemory} from '@n8n-loop/core';
+import {
+  callsSubject,
+  commandWords,
+  messageWords,
+  momentsOf,
+  placesIn,
+  RECALL_PER_STEP,
+  recallMemory,
+  searchWords,
+} from '@n8n-loop/core';
+import type {MemoryCall} from '@n8n-loop/core';
 import type {CoreEvent, MemoryEntry} from '@n8n-loop/protocol';
 
 import {strengthOf} from '../src/memory-watch/evidence';
@@ -37,6 +49,7 @@ const dataDir =
 const sampleSize = Number(option('sample') ?? 25);
 const appText = flag('app-text');
 const steps = flag('steps');
+const plain = flag('plain');
 
 interface Workspace {
   projects: {
@@ -110,6 +123,45 @@ interface Row {
 
 const rows: Row[] = [];
 
+/** As the app counts them: words in at least 15% of threads' messages, or commands, are everyday. */
+const usual = (() => {
+  const counts = {
+    turn: new Map<string, number>(),
+    step: new Map<string, number>(),
+  };
+
+  const threads = {turn: 0, step: 0};
+
+  for (const meta of workspace.threads) {
+    const events =
+      read<{events?: CoreEvent[]}>(join('threads', `${meta.id}.json`), {})
+        .events ?? [];
+
+    const seen = {turn: new Set<string>(), step: new Set<string>()};
+
+    for (const e of events) {
+      if (e.type === 'turn.started' && !e.intent)
+        for (const w of searchWords(e.text)) seen.turn.add(w);
+      if (e.type === 'tool.started' && e.input !== undefined)
+        for (const w of searchWords(
+          callsSubject([{tool: e.tool, input: e.input}]).text,
+        ))
+          seen.step.add(w);
+    }
+
+    for (const k of ['turn', 'step'] as const) {
+      if (!seen[k].size) continue;
+      threads[k]++;
+      for (const w of seen[k]) counts[k].set(w, (counts[k].get(w) ?? 0) + 1);
+    }
+  }
+
+  const of = (k: 'turn' | 'step') =>
+    [...counts[k]].flatMap(([w, n]) => (n / threads[k] >= 0.15 ? [w] : []));
+
+  return {turn: of('turn'), step: of('step')};
+})();
+
 for (const meta of workspace.threads) {
   const file = join('threads', `${meta.id}.json`);
   const events = read<{events?: CoreEvent[]}>(file, {}).events ?? [];
@@ -119,12 +171,20 @@ for (const meta of workspace.threads) {
 
   // As in a thread: an entry is told once, and what the context shows in full is never recalled.
   const told = new Set<string>();
+  const words = steps
+    ? commandWords(plain ? [] : usual.step)
+    : messageWords(plain ? [] : usual.turn);
 
   for (const event of events) {
     if (steps) {
-      if (event.type !== 'tool.started') continue;
-      const subject = callsSubject([{tool: event.tool, input: event.input}]);
-      if (!subject.text && !subject.systems.length) continue;
+      // A call is started once while it's being written, without input, and again when it runs.
+      if (event.type !== 'tool.started' || event.input === undefined) continue;
+      const full = callsSubject([{tool: event.tool, input: event.input}]);
+      const subject = plain
+        ? {text: full.text, systems: full.systems}
+        : {...full, everyday: words.everyday};
+
+      if (!full.text && !full.systems.length && !full.moments.length) continue;
       const recalled = recallMemory({
         entries: pool,
         ...subject,
@@ -134,11 +194,16 @@ for (const meta of workspace.threads) {
         limit: RECALL_PER_STEP,
       });
 
+      if (full.text) words.add(full.text);
       for (const r of recalled) told.add(r.entry.id);
       rows.push({
         thread: meta.id,
         project,
-        message: subject.text || `(a tool of ${subject.systems.join(', ')})`,
+        message:
+          full.text ||
+          (full.systems.length
+            ? `(a tool of ${full.systems.join(', ')})`
+            : `(${full.moments.join(', ')})`),
         app: false,
         recalled: recalled.map(r => ({
           id: r.entry.id,
@@ -162,11 +227,17 @@ for (const meta of workspace.threads) {
       entries: pool,
       text: event.text,
       context: meta.title ?? '',
+      ...(!plain && {
+        everyday: words.everyday,
+        places: placesIn(event.text),
+        moments: momentsOf([], event.text),
+      }),
       strength,
       exclude: e =>
         Boolean(e.pinned || e.core || e.kind === 'goal') || told.has(e.id),
     });
 
+    words.add(event.text);
     for (const r of recalled) told.add(r.entry.id);
     rows.push({
       thread: meta.id,
@@ -246,6 +317,35 @@ if (sampleSize > 0) {
       console.log(
         `    ${e.score.toFixed(2)}  ${short(e.text, 130)}\n          shares ${e.shared.join(', ')} (${Math.round(e.cover * 100)}% of the entry, ${Math.round(e.focus * 100)}% of the message)`,
       );
+  }
+}
+
+// What memory's own model calls cost, from the log the app keeps of them.
+const callsFile = join(dataDir, 'memory', 'calls.jsonl');
+const calls = (existsSync(callsFile) ? readFileSync(callsFile, 'utf8') : '')
+  .split('\n')
+  .filter(Boolean)
+  .flatMap(l => {
+    try {
+      return [JSON.parse(l) as MemoryCall];
+    } catch {
+      return [];
+    }
+  });
+
+if (calls.length) {
+  console.log(`\nMemory's model calls (${calls.length} recorded):`);
+  const kinds = new Map<string, MemoryCall[]>();
+  for (const c of calls) kinds.set(c.kind, [...(kinds.get(c.kind) ?? []), c]);
+
+  for (const [kind, cs] of kinds) {
+    const ms = cs.map(c => c.ms).sort((a, b) => a - b);
+    const sum = (f: (c: MemoryCall) => number) =>
+      cs.reduce((n, c) => n + f(c), 0);
+
+    console.log(
+      `  ${kind.padEnd(10)} ${String(cs.length).padStart(5)} calls, ${cs.filter(c => !c.ok).length} failed, ${Math.round(sum(c => c.inputTokens) / 1000)}k in / ${Math.round(sum(c => c.outputTokens) / 1000)}k out, p50 ${(ms[Math.floor(ms.length / 2)]! / 1000).toFixed(1)}s`,
+    );
   }
 }
 

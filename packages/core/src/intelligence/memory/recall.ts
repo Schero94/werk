@@ -1,5 +1,6 @@
 import {
   type MemoryEntry,
+  type MemoryMoment,
   memoryDetailsText,
   systemName,
 } from '@n8n-loop/protocol';
@@ -81,6 +82,21 @@ export interface RecallInput {
   /** What the moment is about: the user's message, or the command just run. */
   text: string;
   /**
+   * Moments of the work happening now (a UI file edited, a commit about to be made): entries that apply then come up
+   * whatever words are used, ahead of the rest. See `momentsOf`.
+   */
+  moments?: readonly MemoryMoment[];
+  /**
+   * Packages or apps the moment is in (`packages/core`, `@scope/name`): an entry about another one isn't about this.
+   * See `placesIn`.
+   */
+  places?: readonly string[];
+  /**
+   * Words so common in this kind of moment that they say nothing about it ("git", "branch" in shell commands): as
+   * a cue they only count next to another that isn't. See `MomentWords`.
+   */
+  everyday?: (word: string) => boolean;
+  /**
    * What the thread is about, in a few words (its title). Only read when `text` says too little on its own, and
    * counted for less.
    */
@@ -119,11 +135,24 @@ export function recallMemory(input: RecallInput): Recalled[] {
       : new Set<string>();
 
   const touched = new Set(input.systems ?? []);
+  const moments = new Set(input.moments ?? []);
+  const places = new Set(input.places ?? []);
+  const everyday = input.everyday ?? (() => false);
   const pool = input.entries.filter(
-    e => e.status === 'active' && !input.exclude?.(e),
+    e =>
+      e.status === 'active' &&
+      !input.exclude?.(e) &&
+      // Facts about another package than the one being worked in.
+      placeOf(e, places) !== 'elsewhere',
   );
 
-  if (!pool.length || (!query.size && !around.size && !touched.size)) return [];
+  const here = (e: MemoryEntry) => placeOf(e, places) === 'here';
+
+  if (
+    !pool.length ||
+    (!query.size && !around.size && !touched.size && !moments.size)
+  )
+    return [];
 
   const fields = pool.map(e => ({
     cue: words((e.cues ?? []).join(' ')),
@@ -150,10 +179,34 @@ export function recallMemory(input: RecallInput): Recalled[] {
     asked += (seenIn.has(w) ? rarity(w) : unseen) * CONTEXT_WEIGHT;
 
   const out: Recalled[] = [];
+  /** Rules for what's happening now: they come first, and are kept apart from the word matches' limit. */
+  const due: Recalled[] = [];
+  /** Outside systems' entries brought up only because their tool was called. */
+  const onlyTouched: Recalled[] = [];
 
   pool.forEach((entry, i) => {
     const f = fields[i]!;
-    const m: Match = {words: 0, cues: 0, rareCue: false, rare: false};
+
+    if (entry.when?.some(w => moments.has(w))) {
+      due.push({
+        entry,
+        score: MOMENT_SCORE * (input.strength?.(entry.id) ?? 1),
+        shared: entry.when.filter(w => moments.has(w)),
+        cover: 1,
+        focus: 1,
+      });
+
+      return;
+    }
+
+    const m: Match = {
+      words: 0,
+      cues: 0,
+      plainCues: 0,
+      rareCue: false,
+      rare: false,
+    };
+
     const found: string[] = [];
     let score = 0;
     let shared = 0;
@@ -182,7 +235,12 @@ export function recallMemory(input: RecallInput): Recalled[] {
 
         if (cue) {
           m.cues++;
-          m.rareCue ||= rare(w);
+
+          // A word every moment of this kind has ("git" in a git command) doesn't say this one is about the entry.
+          if (!everyday(w)) {
+            m.plainCues++;
+            m.rareCue ||= rare(w);
+          }
         }
 
         if (f.text.has(w)) shared += rarity(w);
@@ -190,44 +248,199 @@ export function recallMemory(input: RecallInput): Recalled[] {
         score += weight * rarity(w) * scale;
       }
 
+    // A matched cue about the package the work is in ("test" for an entry about testing packages/host, while
+    // testing there) counts as a cue of its own: the place says what the everyday word doesn't.
+    if (m.cues && here(entry)) {
+      m.cues++;
+      m.plainCues++;
+    }
+
     let all = 0;
     for (const w of f.text) all += rarity(w);
     const cover = all ? shared / all : 0;
     const focus = asked ? answered / asked : 0;
+
+    const r = {
+      entry,
+      score: score * (input.strength?.(entry.id) ?? 1),
+      shared: found,
+      cover,
+      focus,
+    };
 
     // An outside system's facts only matter while the work touches it: its tool was called, or the message names it.
     if (entry.scope.kind === 'system') {
       const name = entry.scope.name;
       const named = name.split('-').every(part => query.has(part));
       if (!touched.has(name) && !named) return;
-      score += MIN_SCORE;
-    } else if (!qualifies(m, f.cue.size > 0, cover, focus)) return;
 
-    if (score < MIN_SCORE) return;
-    out.push({
-      entry,
-      score: score * (input.strength?.(entry.id) ?? 1),
-      shared: found,
-      cover,
-      focus,
-    });
+      // Touched but sharing nothing with the moment: only the strongest of these, so one call doesn't bring up all.
+      if (!named && !qualifies(m, f.cue.size > 0, cover, focus)) {
+        onlyTouched.push({...r, score: r.score + MIN_SCORE});
+
+        return;
+      }
+
+      r.score += MIN_SCORE * (input.strength?.(entry.id) ?? 1);
+    } else if (!qualifies(m, f.cue.size > 0, cover, focus) || score < MIN_SCORE)
+      return;
+
+    out.push(r);
   });
 
-  return (
-    out
-      .sort(
-        (a, b) => b.score - a.score || b.entry.updatedAt - a.entry.updatedAt,
-      )
-      // The thread's subject alone is a weaker reason than the message: fewer entries on its say-so.
-      .slice(
-        0,
-        Math.min(
-          input.limit ?? RECALL_PER_TURN,
-          query.size || touched.size ? Infinity : RECALL_PER_STEP,
-        ),
-      )
+  const best = (a: Recalled, b: Recalled) =>
+    b.score - a.score || b.entry.updatedAt - a.entry.updatedAt;
+
+  const limit = Math.min(
+    input.limit ?? RECALL_PER_TURN,
+    // The thread's subject alone is a weaker reason than the message: fewer entries on its say-so.
+    query.size || touched.size ? Infinity : RECALL_PER_STEP,
   );
+
+  return [
+    ...due.sort(best).slice(0, MOMENT_LIMIT),
+    ...[...out, ...onlyTouched.sort(best).slice(0, 1)]
+      .sort(best)
+      .slice(0, limit),
+  ];
 }
+
+/** Rules due at a moment rank above any word match, and at most this many come up at once. */
+const MOMENT_SCORE = 100;
+const MOMENT_LIMIT = 3;
+
+/** Where in a repository a text points: `packages/<name>` and `apps/<name>` folders, and `@scope/name` packages. */
+export function placesIn(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of text.matchAll(
+    /(?:^|[\s"'`(/])((?:packages|apps)\/(?:@[\w.-]+\/)?[\w.-]+)/g,
+  ))
+    out.add(m[1]!.replace(/^(?:packages|apps)\//, '').toLowerCase());
+  for (const m of text.matchAll(/(?:^|[\s"'`(])(@[\w.-]+\/[\w.-]+)/g))
+    out.add(m[1]!.toLowerCase());
+
+  return [...out];
+}
+
+/** A package's names as places: its folder (`core`) and, scoped, its last part (`@acme/core` → `core`). */
+const placeKeys = (p: string) => [p, p.split('/').at(-1)!];
+
+/**
+ * Whether an entry is about the packages the moment is in (`here`), about others only (`elsewhere`), or can't be told
+ * (it names none, or the moment is in none).
+ */
+function placeOf(
+  e: MemoryEntry,
+  places: ReadonlySet<string>,
+): 'here' | 'elsewhere' | undefined {
+  if (!places.size) return undefined;
+  const own = placesIn(`${e.text}\n${memoryDetailsText(e.details)}`);
+  if (!own.length) return undefined;
+  const here = new Set([...places].flatMap(placeKeys));
+
+  return own.flatMap(placeKeys).some(p => here.has(p)) ? 'here' : 'elsewhere';
+}
+
+/** Files whose change is a change to what the user sees. */
+const UI_FILE =
+  /\.(?:tsx|jsx|vue|svelte|astro|css|scss|less|html)$|(?:^|\/)(?:components|renderer|ui|views|pages|styles)\//i;
+
+/**
+ * The moments of the work a step's calls are, whatever words they use: a UI file edited, a commit, a release, a pull
+ * request. With `text` (the user's message), what it asks for counts too.
+ */
+export function momentsOf(
+  calls: readonly NoteCall[],
+  text = '',
+): MemoryMoment[] {
+  const out = new Set<MemoryMoment>();
+
+  for (const {tool, input} of calls) {
+    const i = (input && typeof input === 'object' ? input : {}) as Record<
+      string,
+      unknown
+    >;
+
+    const path = typeof i.path === 'string' ? i.path : '';
+    if (
+      /^(?:edit_file|multi_edit|write_file)$/.test(tool) &&
+      UI_FILE.test(path)
+    )
+      out.add('ui-edit');
+
+    if (tool === 'run_command' && typeof i.command === 'string') {
+      const actions = commandActions(i.command.slice(0, 600));
+      if (/^git commit\b/m.test(actions)) out.add('commit');
+      if (/^gh pr (?:create|edit)\b/m.test(actions)) out.add('pr');
+      if (
+        /^(?:\S+ )?(?:release|publish)\b|^gh release\b|^npm publish\b|^changeset\b/m.test(
+          actions,
+        )
+      )
+        out.add('release');
+    }
+
+    if (/pull_request|create_pr\b/i.test(tool)) out.add('pr');
+  }
+
+  const said = text.toLowerCase();
+  if (/\bcommit\b/.test(said)) out.add('commit');
+  if (
+    /\b(?:pull request|open a pr|the pr|pr description|pr title)\b/.test(said)
+  )
+    out.add('pr');
+  if (/\b(?:release|publish|ship a version|cut a version)\b/.test(said))
+    out.add('release');
+
+  return [...out];
+}
+
+/** A word is everyday once it's in this share of the moments seen, after `EVERYDAY_AFTER` of them. */
+const EVERYDAY_SHARE = 0.3;
+const EVERYDAY_AFTER = 6;
+
+/**
+ * Words every command has, before anything is counted: the programs and subcommands of everyday version control and
+ * package scripts. A gotcha about one names more than these.
+ */
+const EVERYDAY_COMMANDS = new Set(
+  searchWords(
+    'git status diff log show add commit push pull fetch branch checkout switch merge rebase stash reset restore pnpm npm npx yarn bun node run test build install exec dev start lint typecheck tsc',
+  ),
+);
+
+/**
+ * How common each word is across the moments of one kind seen so far (messages, or commands), so a cue is weighed by
+ * how often it comes up in the work rather than in memory. A cue every git command has says nothing about any one.
+ */
+export class MomentWords {
+  private seen = 0;
+  private readonly counts = new Map<string, number>();
+
+  constructor(private readonly start: ReadonlySet<string> = new Set()) {}
+
+  /** Counts a moment's words once each. */
+  add(text: string): void {
+    this.seen++;
+    for (const w of new Set(searchWords(text)))
+      this.counts.set(w, (this.counts.get(w) ?? 0) + 1);
+  }
+
+  everyday = (w: string): boolean =>
+    this.start.has(w) ||
+    (this.seen >= EVERYDAY_AFTER &&
+      (this.counts.get(w) ?? 0) / this.seen >= EVERYDAY_SHARE);
+}
+
+/**
+ * Counts for commands, starting with the words every command has; and for the user's messages, starting with none.
+ * `known` adds words found everyday across earlier threads (see the host's moment words).
+ */
+export const commandWords = (known: Iterable<string> = []) =>
+  new MomentWords(new Set([...EVERYDAY_COMMANDS, ...known]));
+
+export const messageWords = (known: Iterable<string> = []) =>
+  new MomentWords(new Set(known));
 
 /** What an entry shares with the moment. */
 interface Match {
@@ -235,7 +448,9 @@ interface Match {
   words: number;
   /** Those that are among its cues. */
   cues: number;
-  /** One of the matched cues is a word few entries have. */
+  /** Those cues that aren't everyday words for this kind of moment. */
+  plainCues: number;
+  /** One of the matched cues is a word few entries have, and not an everyday one. */
   rareCue: boolean;
   /** One of the matched words is. */
   rare: boolean;
@@ -244,7 +459,8 @@ interface Match {
 /**
  * Whether what an entry shares with the moment is reason enough to bring it up.
  *   - Cues say when an entry applies: two of them, one that few entries have, or one common cue ("ui", "test")
- *     backed by another shared word that few entries have.
+ *     backed by another shared word that few entries have. Everyday words for the moment ("git" and "branch" in a
+ *     git command) don't count as cues on their own: at least one matched cue has to be something else.
  *   - Without a cue its own words have to carry it: at least two (three when it has cues and none matched), one of
  *     them rare, and together a real share of what the entry says (`cover`) and of what the moment says (`focus`).
  */
@@ -254,7 +470,12 @@ function qualifies(
   cover: number,
   focus: number,
 ): boolean {
-  if (m.cues >= 2 || m.rareCue || (m.cues === 1 && m.words >= 2 && m.rare))
+  // Two cues only count as two when neither is everyday: "run git status" matching an entry's "running" and
+  // "status" is one word that says something, not two.
+  if (
+    m.plainCues >= 2 ||
+    (m.plainCues && (m.rareCue || (m.cues === 1 && m.words >= 2 && m.rare)))
+  )
     return true;
   if (m.cues) return false;
 
@@ -314,15 +535,19 @@ function commandActions(command: string): string {
 
 /**
  * What a step's calls say about the moment: the outside systems whose tools were called, and what the commands run
- * did (where a project's gotchas and conventions apply). Files read or edited are left out, and so are the paths in
- * a command: they match too much.
+ * did (where a project's gotchas and conventions apply). Files read or edited are left out of the words, and so are
+ * the paths in a command: they match too much. They only say which packages the work is in (`places`), and with the
+ * calls themselves which moments it is at (`moments`).
  */
 export function callsSubject(calls: readonly NoteCall[]): {
   text: string;
   systems: string[];
+  places: string[];
+  moments: MemoryMoment[];
 } {
   const systems = new Set<string>();
   const commands: string[] = [];
+  const places = new Set<string>();
 
   for (const {tool, input} of calls) {
     const i = (input && typeof input === 'object' ? input : {}) as Record<
@@ -340,9 +565,20 @@ export function callsSubject(calls: readonly NoteCall[]): {
     if (name) systems.add(name);
     if (tool === 'run_command' && typeof i.command === 'string')
       commands.push(commandActions(i.command.slice(0, 600)));
+
+    for (const key of ['path', 'cwd', 'command'] as const) {
+      const v = i[key];
+      if (typeof v === 'string')
+        for (const p of placesIn(` ${v.slice(0, 600)}`)) places.add(p);
+    }
   }
 
-  return {text: commands.filter(Boolean).join('\n'), systems: [...systems]};
+  return {
+    text: commands.filter(Boolean).join('\n'),
+    systems: [...systems],
+    places: [...places],
+    moments: momentsOf(calls),
+  };
 }
 
 /** Whose memory an entry is from, in a word: the user's own, the project's, or an outside system's by name. */

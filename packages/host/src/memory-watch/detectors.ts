@@ -144,6 +144,8 @@ export const redirection: Detector<RedirectionState> = {
       case 'turn.started':
         if (!s.stopped) return;
         s.stopped = false;
+        // Continuing a stopped turn from the app's button is not the user saying something else.
+        if (event.intent) return;
 
         return review(
           `The user stopped the agent, then said: "${event.text.slice(0, 300)}"`,

@@ -51,7 +51,12 @@ export function eventsTranscript(events: readonly CoreEvent[]): string {
     switch (event.type) {
       case 'turn.started':
         turn++;
-        lines.push(`[turn ${turn}] User: ${event.text.trim()}`);
+        lines.push(
+          event.intent
+            ? `[turn ${turn}] User (app): asked to ${event.intent.kind}.`
+            : `[turn ${turn}] User: ${event.text.trim()}`,
+        );
+
         break;
       case 'turn.steered':
         lines.push(`[turn ${turn}] User (redirected): ${event.text.trim()}`);

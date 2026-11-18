@@ -651,7 +651,11 @@ export class Session {
         : text;
 
       // Dated, so observations can say when things happened.
-      this.messages.push(withTime({role: ROLE.user, content}, startedAt));
+      // A message the app wrote (commit, continue) is marked, so memory never reads its wording as the user's.
+      this.messages.push(
+        withTime({role: ROLE.user, content}, startedAt, intent?.kind),
+      );
+
       this.checkpoint();
 
       if (!this.systemPrompt || this.toolsStale) {

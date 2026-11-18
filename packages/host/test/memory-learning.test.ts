@@ -321,7 +321,7 @@ test('the budget takes the best known first, and never holds back what the user 
   assert.equal(out[4]!.action, 'inbox');
   assert.deepEqual(
     out.slice(0, 4).map(d => d.guard),
-    ['policy', 'policy', 'budget', 'budget'],
+    ['policy', 'policy', 'policy', 'budget'],
   );
 });
 
@@ -389,7 +389,13 @@ test('strength grows with the conversations that showed an entry and the turns i
 function turn(
   watch: MemoryWatch,
   ids: string[],
-  end: {status: 'completed' | 'cancelled' | 'failed'; steer?: boolean},
+  end: {
+    status: 'completed' | 'cancelled' | 'failed';
+    steer?: boolean;
+    /** What the agent ran after the recall; by default, what the entry says. */
+    ran?: string;
+  },
+  text = 'Tests run with pnpm -F core test',
 ) {
   const base = {sessionId: 't1', seq: 0};
   watch.onEvent('t1', {...base, type: 'turn.started', text: 'Run the tests'});
@@ -397,8 +403,16 @@ function turn(
     ...base,
     type: 'memory.recalled',
     moment: 'turn',
-    entries: ids.map(id => ({id, text: 'x', where: 'project'})),
+    entries: ids.map(id => ({id, text, where: 'project'})),
   });
+
+  watch.onEvent('t1', {
+    ...base,
+    type: 'tool.started',
+    callId: 'c1',
+    tool: 'run_command',
+    input: {command: end.ran ?? 'pnpm -F core test'},
+  } as never);
 
   if (end.steer)
     watch.onEvent('t1', {
@@ -424,12 +438,17 @@ test('what becomes of the turn an entry was recalled in counts for or against it
   const id = entry!.id;
   const start = watch.strengths()[id]!;
 
-  // Ran to its end: it was used.
+  // Ran to its end and the agent did what it says: it was used.
   turn(watch, [id], {status: 'completed'});
   assert.deepEqual([watch.tally(id)!.recalled, watch.tally(id)!.used], [1, 1]);
 
   const helped = watch.strengths()[id]!;
   assert.ok(helped > start);
+
+  // Ran to its end with nothing of it in what the agent did: ignored, a small mark against it.
+  turn(watch, [id], {status: 'completed', ran: 'git status'});
+  assert.deepEqual([watch.tally(id)!.used, watch.tally(id)!.ignored], [1, 1]);
+  assert.ok(watch.strengths()[id]! < helped);
 
   // The user interrupted, or stopped the agent after it started: a hint it didn't help.
   turn(watch, [id], {status: 'completed', steer: true});

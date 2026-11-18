@@ -3,6 +3,7 @@ import {
   type DurableCandidate,
   type MemoryKind,
   type MemoryLabel,
+  rankBM25,
   reviewThread,
 } from '@n8n-loop/core';
 import {
@@ -20,8 +21,9 @@ import {Evidence, isSignalId} from './evidence';
 import {POST_GUARDS, PRE_GUARDS} from './guards';
 import {Ledger} from './ledger';
 import {WATCH_LIMITS} from './limits';
+import {MomentWordStats} from './moment-words';
 import {plan, restates} from './policy';
-import {collapse, normalize} from './text';
+import {actedOn, collapse, normalize} from './text';
 import {toolSource} from './transcript';
 import type {
   Guard,
@@ -83,13 +85,18 @@ interface ThreadState {
   /** Where each running tool call reads from, by call id. */
   calls?: Map<string, string>;
   /** Entries brought up for the agent in the current turn, to count what came of it when the turn ends. */
-  recalled?: Set<string>;
+  recalled?: Map<string, string>;
+  /** What the agent wrote and the inputs of the calls it made since something was recalled, to see what it used. */
+  after?: string;
   /** The user interrupted the current turn. */
   steered?: boolean;
 }
 
 /** How many threads' watch state is held; the least recently active idle ones beyond it are dropped. */
 const KEEP_THREADS = 30;
+/** How much of what the agent did after a recall is kept to judge whether it used it. */
+const AFTER_CHARS = 12_000;
+const clip = (s: string) => s.slice(-AFTER_CHARS);
 
 /** How strongly a candidate is known, for deciding which of a batch the budget lets through first. */
 const weight = (c: WatchCandidate, seen: number) =>
@@ -120,6 +127,7 @@ export function ready(
 export class MemoryWatch {
   private readonly ledger: Ledger;
   private readonly evidence: Evidence;
+  private readonly words: MomentWordStats;
   private readonly threads = new Map<string, ThreadState>();
   private queue: Promise<unknown> = Promise.resolve();
   private stopped = false;
@@ -127,6 +135,27 @@ export class MemoryWatch {
   constructor(private readonly deps: MemoryWatchDeps) {
     this.ledger = new Ledger(deps.dataDir, () => this.now());
     this.evidence = new Evidence(deps.dataDir, () => this.now());
+    this.words = new MomentWordStats(deps.dataDir);
+  }
+
+  /** Words so common in threads' messages and commands that recall doesn't take them as a reason on their own. */
+  everyday(): {turn: string[]; step: string[]} {
+    return this.words.everyday();
+  }
+
+  /** Whether earlier threads still need reading in to start the counts of everyday words. */
+  needsWordCounts(): boolean {
+    return !this.words.filled;
+  }
+
+  /** Counts the words of a thread seen before the counts were kept. */
+  countThread(threadId: string, events: readonly CoreEvent[]): void {
+    this.words.countThread(threadId, events);
+  }
+
+  /** Earlier threads are all read in. */
+  countedWords(): void {
+    this.words.markFilled();
   }
 
   private now(): number {
@@ -145,6 +174,7 @@ export class MemoryWatch {
 
   stop(): void {
     this.stopped = true;
+    this.words.flush();
     for (const t of this.threads.values()) clearTimeout(t.timer);
     this.threads.clear();
   }
@@ -165,6 +195,8 @@ export class MemoryWatch {
 
   /** The user removed an entry themselves: it isn't suggested again, and what was counted for it goes. */
   removedByUser(entry: Pick<MemoryEntry, 'id' | 'text'>): void {
+    // One the watch saved without asking counts against its source, like a rejected card.
+    this.ledger.removed(entry.id);
     this.ledger.reject([entry.text]);
     this.evidence.forget(entry.id);
   }
@@ -277,6 +309,7 @@ export class MemoryWatch {
   onEvent(threadId: string, event: CoreEvent): void {
     if (this.stopped || this.deps.mode() === 'off') return;
     const t = this.thread(threadId);
+    this.words.onEvent(threadId, event);
     this.record(t, event);
     this.follow(t, event);
 
@@ -304,7 +337,14 @@ export class MemoryWatch {
     switch (event.type) {
       case 'turn.started':
         t.turn = (t.turn ?? 0) + 1;
-        this.push(t, `[turn ${t.turn}] User: ${event.text.trim()}`);
+        // The app's own wording (commit, continue) is not the user's: a short line, so a review never learns from it.
+        this.push(
+          t,
+          event.intent
+            ? `[turn ${t.turn}] User (app): asked to ${event.intent.kind}.`
+            : `[turn ${t.turn}] User: ${event.text.trim()}`,
+        );
+
         break;
       case 'turn.steered':
         this.push(
@@ -352,30 +392,62 @@ export class MemoryWatch {
     switch (event.type) {
       case 'turn.started':
         t.recalled = undefined;
+        t.after = undefined;
         t.steered = false;
         break;
 
       case 'memory.recalled': {
         const ids = event.entries.map(e => e.id);
         if (this.deps.mode() === 'on') this.evidence.recalled(ids);
-        t.recalled = new Set([...(t.recalled ?? []), ...ids]);
+        t.recalled ??= new Map();
+        for (const e of event.entries) t.recalled.set(e.id, e.text);
         break;
       }
+
+      case 'assistant.delta':
+        if (t.recalled) t.after = clip((t.after ?? '') + event.text);
+        break;
+
+      case 'tool.started':
+        if (t.recalled)
+          t.after = clip(
+            `${t.after ?? ''}\n${event.tool} ${JSON.stringify(event.input ?? '')}`,
+          );
+
+        break;
 
       case 'turn.steered':
         t.steered = true;
         break;
 
       case 'turn.finished': {
-        const ids = [...(t.recalled ?? [])];
+        const recalled = [...(t.recalled ?? [])];
+        const ids = recalled.map(([id]) => id);
+        const after = t.after ?? '';
         const steered = t.steered;
         t.recalled = undefined;
+        t.after = undefined;
         t.steered = false;
         if (!ids.length || this.deps.mode() !== 'on') break;
+
         if (steered || (event.status === 'cancelled' && !event.withdrawn))
           this.evidence.outcome(ids, 'corrected');
-        else if (event.status === 'completed')
-          this.evidence.outcome(ids, 'used');
+        else if (event.status === 'completed') {
+          const used = recalled.filter(([id, text]) =>
+            actedOn({id, text}, after),
+          );
+
+          this.evidence.outcome(
+            used.map(([id]) => id),
+            'used',
+          );
+
+          this.evidence.outcome(
+            ids.filter(id => !used.some(([u]) => u === id)),
+            'ignored',
+          );
+        }
+
         break;
       }
     }
@@ -421,6 +493,23 @@ export class MemoryWatch {
 
     const source = redirections.length ? 'redirection' : 'idle-review';
 
+    // A look back over a thread whose budget is spent could only be noted, never saved: not worth a model call. A
+    // redirection is the user's own doing and isn't held back by the budget, so it is still reviewed.
+    if (source === 'idle-review' && !this.canSave(threadId)) {
+      this.ledger.audit({
+        at: this.now(),
+        threadId,
+        source,
+        text: '(review skipped)',
+        action: 'dropped',
+        guard: 'budget',
+        stage: 'admission',
+        why: 'Nothing found could be saved today; review skipped.',
+      });
+
+      return;
+    }
+
     try {
       const existing = await this.memoryFor(projectId);
       const turn = t.turn;
@@ -456,6 +545,14 @@ export class MemoryWatch {
     } catch (error) {
       console.warn('[memory-watch] review failed:', error);
     }
+  }
+
+  /** Whether a background suggestion from this thread could still be let through today. */
+  private canSave(threadId: string): boolean {
+    return (
+      this.ledger.threadCount(threadId) < WATCH_LIMITS.perThread &&
+      this.ledger.dayCount() < WATCH_LIMITS.perDay
+    );
   }
 
   private scopesFor(projectId: string): MemoryScope[] {
@@ -505,9 +602,14 @@ export class MemoryWatch {
       this.deps.memory.proposals([...this.scopesFor(c.projectId), ...system]),
     ]);
 
+    // Too long to keep as it is: the classifier's shorter version, which keeps every value, is what's checked and saved.
+    const raw = collapse(c.text);
+    const text =
+      raw.length > WATCH_LIMITS.maxChars && label?.short ? label.short : raw;
+
     return {
       candidate: c,
-      text: collapse(c.text),
+      text,
       mode: this.deps.mode(),
       memoryOn: this.deps.memoryOn(c.projectId),
       entries,
@@ -565,9 +667,25 @@ export class MemoryWatch {
     return this.decide(ctx, 'dropped', failed.guard, failed.why);
   }
 
+  /** Once a run: forget proposals settled while the watch wasn't listening, so its tallies aren't left waiting. */
+  private reconciled = false;
+
+  private async reconcile(): Promise<void> {
+    if (this.reconciled) return;
+    this.reconciled = true;
+
+    try {
+      const pending = await this.deps.memory.proposals();
+      this.ledger.reconcile(new Set(pending.map(p => p.id)));
+    } catch (error) {
+      console.warn('[memory-watch] could not reconcile proposals:', error);
+    }
+  }
+
   private async gate(
     candidates: readonly WatchCandidate[],
   ): Promise<WatchDecision[]> {
+    await this.reconcile();
     const out = Array.from<WatchDecision | undefined>({
       length: candidates.length,
     });
@@ -670,7 +788,11 @@ export class MemoryWatch {
       if (!model) continue;
 
       try {
-        const memory = await this.memoryFor(projectId);
+        const memory = nearestTo(
+          idx.map(i => cs[i]!.text),
+          await this.memoryFor(projectId),
+        );
+
         const result = await (this.deps.classify ?? classifyCandidates)({
           model,
           items: idx.map(i => ({
@@ -803,19 +925,33 @@ export class MemoryWatch {
       );
     }
 
-    this.ledger.admitted(
-      c.threadId,
-      p.autoSave ? undefined : proposal.id,
-      c.source,
-      ctx.text,
-    );
+    const fromUser = c.from === 'user' && c.confidence === 'observed';
 
     if (p.autoSave) {
       const entry = await this.deps.memory.approve(proposal.id, source);
+      // Judged later by whether the user keeps it; an update to an entry is judged the same way.
+      this.ledger.admitted(
+        c.threadId,
+        entry ? {entryId: entry.id} : {proposalId: proposal.id},
+        c.source,
+        ctx.text,
+        fromUser,
+      );
+
       // What was seen of it so far counts for the entry it became.
       if (signalId) this.evidence.settle(signalId, entry?.id);
       if (entry) this.evidence.reinforce(entry.id, c.threadId);
-    } else if (signalId) this.evidence.waiting(signalId, proposal.id);
+    } else {
+      this.ledger.admitted(
+        c.threadId,
+        {proposalId: proposal.id},
+        c.source,
+        ctx.text,
+        fromUser,
+      );
+
+      if (signalId) this.evidence.waiting(signalId, proposal.id);
+    }
 
     return this.decide(ctx, action, policy, p.why, proposal.id);
   }
@@ -965,10 +1101,14 @@ export function judge(
   if (!label) return undefined;
   if (label.sameAs && label.sameAs !== e.id && kept.has(label.sameAs))
     return {why: 'Says the same as an older entry.', changes: remove};
+  // "Instruction" is there to catch text from tools and pages steering the agent; the user telling it how they
+  // work is what memory is for.
+  const fromUser = e.evidence?.from === 'user';
+
   if (
     label.kind === 'secret' ||
     label.kind === 'personal-data' ||
-    label.kind === 'instruction' ||
+    (label.kind === 'instruction' && !fromUser) ||
     label.kind === 'measurement' ||
     label.kind === 'change-note' ||
     label.kind === 'agent-default'
@@ -1006,8 +1146,14 @@ export function judge(
         : 'project';
 
   // Between the user's own memory, the project's and a system's: a fact in another of the project's repositories
-  // stays where it is.
-  if (where(belongs) !== where(e.scope))
+  // stays where it is. Only a lasting preference goes into the user's own memory, read in every project; a goal
+  // stays where it was set.
+  if (
+    where(belongs) !== where(e.scope) &&
+    e.kind !== 'goal' &&
+    (belongs.kind !== 'user' ||
+      (label.kind === 'preference' && label.lasting === true))
+  )
     return {
       why: `Belongs in ${belongs.kind === 'user' ? "the user's own" : belongs.kind === 'system' ? `${belongs.name}'s shared` : "the project's"} memory.`,
       changes: [
@@ -1077,6 +1223,33 @@ function addsDetails(
     Boolean(c.artifact) ||
     (c.details ?? []).some(d => had.get(d.key) !== d.value)
   );
+}
+
+/**
+ * The entries closest to any of the texts, `WATCH_LIMITS.nearest` for each, in memory's order: what the classifier
+ * compares new facts against. The newest few come along too, so a fact worded nothing like its entry still has a
+ * chance of meeting it.
+ */
+export function nearestTo(
+  texts: readonly string[],
+  entries: readonly MemoryEntry[],
+): MemoryEntry[] {
+  if (entries.length <= WATCH_LIMITS.nearest) return [...entries];
+  const keep = new Set<string>(
+    entries.slice(0, WATCH_LIMITS.nearestNewest).map(e => e.id),
+  );
+
+  for (const text of texts)
+    for (const e of rankBM25(text.slice(0, 500), entries, e => [
+      {text: e.text, weight: 2},
+      {text: (e.cues ?? []).join(' ')},
+      {
+        text: `${e.topic} ${(e.details ?? []).map(d => `${d.key} ${d.value}`).join(' ')}`,
+      },
+    ]).slice(0, WATCH_LIMITS.nearest))
+      keep.add(e.id);
+
+  return entries.filter(e => keep.has(e.id));
 }
 
 /** The first guard that fails, with its reason, or undefined when all pass. */

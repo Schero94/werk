@@ -24,7 +24,7 @@ export function formatTranscript(messages: readonly ModelMessage[]): string {
   let lastDate: string | undefined;
 
   for (const message of messages) {
-    const at = marksOf(message).at;
+    const {at, app} = marksOf(message);
     let time = '';
 
     if (at !== undefined) {
@@ -34,8 +34,14 @@ export function formatTranscript(messages: readonly ModelMessage[]): string {
       time = ` (${clock})`;
     }
 
+    // The app's own wording (a commit or continue prompt) is not something the user said.
+    const who =
+      app && message.role === ROLE.user
+        ? `App, for the user (${app})`
+        : ROLE_LABEL[message.role];
+
     blocks.push(
-      `**${ROLE_LABEL[message.role]}${time}:**\n${renderMessage(message, {maxPart: MAX_PART, reasoning: false})}`,
+      `**${who}${time}:**\n${renderMessage(message, {maxPart: MAX_PART, reasoning: false})}`,
     );
   }
 

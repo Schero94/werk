@@ -12,7 +12,12 @@ import {
   reflectorPrompt,
 } from './prompts.ts';
 import {formatTranscript} from './transcript.ts';
-import type {Memory, MemoryModel, MemoryUsage} from './types.ts';
+import {
+  type Memory,
+  type MemoryModel,
+  type MemoryUsage,
+  trackedCall,
+} from './types.ts';
 
 /** Share of the memory model's window one request may fill, leaving room for the instructions and the reply. */
 const REQUEST_SHARE = 0.6;
@@ -100,18 +105,21 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     system: string,
     prompt: string,
   ): Promise<Memory & {durable: DurableCandidate[]}> => {
-    const result = await generateText({
-      model: input.memory.model,
-      providerOptions: input.memory.providerOptions,
-      system,
-      // The transcript quotes tool output, which may hold a string cut mid-character; one would fail the request.
-      messages: [{role: ROLE.user, content: wellFormed(prompt)}],
-      temperature: 0.3,
-      // Each call has its own limit, so a stuck one fails fast instead of using up the whole observation's time.
-      abortSignal: input.signal
-        ? AbortSignal.any([input.signal, AbortSignal.timeout(callTimeout)])
-        : AbortSignal.timeout(callTimeout),
-    });
+    const kind = system === REFLECTOR_SYSTEM ? 'reflector' : 'observer';
+    const result = await trackedCall(input.memory, kind, () =>
+      generateText({
+        model: input.memory.model,
+        providerOptions: input.memory.providerOptions,
+        system,
+        // The transcript quotes tool output, which may hold a string cut mid-character; one would fail the request.
+        messages: [{role: ROLE.user, content: wellFormed(prompt)}],
+        temperature: 0.3,
+        // Each call has its own limit, so a stuck one fails fast instead of using up the whole observation's time.
+        abortSignal: input.signal
+          ? AbortSignal.any([input.signal, AbortSignal.timeout(callTimeout)])
+          : AbortSignal.timeout(callTimeout),
+      }),
+    );
 
     const {
       inputTokens = 0,

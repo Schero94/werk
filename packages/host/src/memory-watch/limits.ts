@@ -2,7 +2,11 @@
 export const WATCH_LIMITS = {
   /** Background suggestions that may reach the store per thread, and per day overall. */
   perThread: 3,
-  perDay: 20,
+  /**
+   * A backstop rather than the filter: which candidates are worth it is the guards' and the classifier's call. What
+   * the user said in their own words isn't counted against it.
+   */
+  perDay: 40,
   /**
    * The agent's own writes per day, across threads. They have no per-thread cap: each is a deliberate call the user
    * can see and undo. Past this, they still reach the user, as cards, so a runaway loop can't fill memory unseen.
@@ -11,6 +15,15 @@ export const WATCH_LIMITS = {
   /** Past this many pending proposals, background sources wait for the user to catch up. The agent's don't. */
   inboxCap: 15,
   maxChars: 140,
+  /**
+   * What a candidate may be before the classifier: up to this, it is asked for a version within `maxChars` that
+   * keeps every value, rather than lost for a few words.
+   */
+  maxRawChars: 280,
+  /** Entries nearest each candidate shown to the classifier, to compare against. */
+  nearest: 12,
+  /** The newest entries shown to the classifier along with the nearest ones. */
+  nearestNewest: 10,
   /** All of a candidate's details together, as `key: value` lines. */
   maxDetailChars: 400,
   minWords: 3,
@@ -19,6 +32,13 @@ export const WATCH_LIMITS = {
   /** A source whose suggestions are rejected more often than this, over at least `throttleAfter` answers, is paused. */
   throttleRate: 0.5,
   throttleAfter: 6,
+  /** Answers count half as much after each this long, so a source that improved can be heard again. */
+  feedbackHalfLifeMs: 14 * 24 * 60 * 60_000,
+  /**
+   * An entry the watch saved without the user and the user removed within this long counts as a rejection for its
+   * source; one still there after it, as an approval.
+   */
+  judgeSavedMs: 14 * 24 * 60 * 60_000,
   /** A thread is reviewed once idle this long, and only with at least `reviewTurns` new turns. */
   idleMs: 10 * 60_000,
   reviewTurns: 2,

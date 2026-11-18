@@ -51,10 +51,9 @@ const budget: Guard = {
   // What the user said in their own words is never held back by how much else its thread suggested. A candidate the
   // budget stops isn't lost: the watch keeps it as evidence (see ./evidence).
   check: ({candidate, ledger}) =>
-    candidate.source === 'agent'
+    candidate.source === 'agent' || candidate.from === 'user'
       ? PASS
-      : candidate.from !== 'user' &&
-          ledger.threadCount(candidate.threadId) >= WATCH_LIMITS.perThread
+      : ledger.threadCount(candidate.threadId) >= WATCH_LIMITS.perThread
         ? drop('This thread used its budget.')
         : ledger.dayCount() >= WATCH_LIMITS.perDay
           ? drop("Today's budget is used.")
@@ -136,9 +135,10 @@ const shape: Guard = {
   name: 'shape',
   stage: 'quality',
   phase: 'pre',
+  // Up to `maxRawChars` the classifier is asked for a shorter version; `length` checks what comes of it.
   check: ({text, candidate}) =>
-    text.length > WATCH_LIMITS.maxChars
-      ? drop(`Longer than ${WATCH_LIMITS.maxChars} characters.`)
+    text.length > WATCH_LIMITS.maxRawChars
+      ? drop(`Longer than ${WATCH_LIMITS.maxRawChars} characters.`)
       : wordCount(text) < WATCH_LIMITS.minWords
         ? drop('Too short to stand on its own.')
         : memoryDetailsText(candidate.details).length >
@@ -147,6 +147,19 @@ const shape: Guard = {
               `Details longer than ${WATCH_LIMITS.maxDetailChars} characters; that's notes, not a fact.`,
             )
           : PASS,
+};
+
+/** What reaches memory fits at a glance: a long candidate only gets in as the classifier's shorter version of it. */
+const length: Guard = {
+  name: 'length',
+  stage: 'quality',
+  phase: 'post',
+  check: ({text}) =>
+    text.length > WATCH_LIMITS.maxChars
+      ? drop(
+          `Longer than ${WATCH_LIMITS.maxChars} characters, with no shorter version that keeps it whole.`,
+        )
+      : PASS,
 };
 
 const durable: Guard = {
@@ -251,6 +264,7 @@ export const GUARDS: readonly Guard[] = [
   personalData,
   unsafeLabel,
   shape,
+  length,
   durable,
   single,
   relevant,

@@ -50,8 +50,10 @@ const Tally = z.object({
   threads: z.array(z.string()),
   /** Times it was brought up in a thread because the work touched it. */
   recalled: z.number().int().min(0),
-  /** Of those, the turns that then ran to their end without the user stepping in. */
+  /** Of those, the turns that then ran to their end without the user stepping in, and where the agent acted on it. */
   used: z.number().int().min(0).default(0),
+  /** The turns that ran to their end with nothing in what the agent did or said that came from it. */
+  ignored: z.number().int().min(0).default(0),
   /** And the turns the user interrupted or stopped: a hint, not proof, that it didn't help. */
   corrected: z.number().int().min(0).default(0),
   /** Times the user said it had nothing to do with the thread it was brought up in. */
@@ -78,6 +80,8 @@ export const isSignalId = (id: string | undefined): id is string =>
 
 /** What a turn the user stepped into, and their saying an entry didn't belong, weigh against a turn that went well. */
 const CORRECTED = 0.5;
+/** Brought up and not acted on: a weak sign it came up for the wrong reason, but one that adds up. */
+const IGNORED = 0.2;
 const DISMISSED = 3;
 
 /**
@@ -104,6 +108,7 @@ export function strengthOf(
     (1 +
       used +
       CORRECTED * (t.corrected ?? 0) +
+      IGNORED * (t.ignored ?? 0) +
       DISMISSED * (t.dismissed ?? 0));
 
   return earned * fresh * Math.max(0.2, trust);
@@ -323,6 +328,7 @@ export class Evidence {
       threads: [],
       recalled: 0,
       used: 0,
+      ignored: 0,
       corrected: 0,
       dismissed: 0,
       lastAt: this.now(),
@@ -349,14 +355,17 @@ export class Evidence {
 
   /**
    * The turn entries were recalled in ended: it ran to its end (`used`, which also keeps them fresh), or the user
-   * interrupted or stopped it (`corrected`).
+   * interrupted or stopped it (`corrected`); or it ran to its end without the agent acting on them (`ignored`).
    */
-  outcome(entryIds: readonly string[], what: 'used' | 'corrected'): void {
+  outcome(
+    entryIds: readonly string[],
+    what: 'used' | 'corrected' | 'ignored',
+  ): void {
     if (!entryIds.length) return;
 
     for (const id of entryIds) {
       const t = this.tally(id);
-      t[what]++;
+      t[what] = (t[what] ?? 0) + 1;
       if (what === 'used') t.lastAt = this.now();
     }
 

@@ -163,6 +163,11 @@ export const isOutsideSource = (from: string | undefined) => {
   return k === 'mcp' || k === 'web';
 };
 
+/** Moments of the agent's work an entry can be tied to; see `MemoryFields.when`. */
+export const MEMORY_MOMENTS = ['ui-edit', 'commit', 'release', 'pr'] as const;
+export const MemoryMoment = z.enum(MEMORY_MOMENTS);
+export type MemoryMoment = z.infer<typeof MemoryMoment>;
+
 /** How long a goal lasts unless it says otherwise. */
 export const GOAL_DAYS = 7;
 
@@ -204,6 +209,11 @@ export const MemoryFields = z.object({
     .array(z.string().trim().toLowerCase().min(2).max(40))
     .max(MAX_MEMORY_CUES)
     .optional(),
+  /**
+   * Moments it applies at, whatever the words: brought up when the agent edits UI files, commits, releases or opens a
+   * pull request, e.g. "after a UI change, show a preview".
+   */
+  when: z.array(MemoryMoment).max(MEMORY_MOMENTS.length).optional(),
 });
 export type MemoryFields = z.infer<typeof MemoryFields>;
 

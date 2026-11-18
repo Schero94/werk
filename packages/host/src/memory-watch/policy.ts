@@ -65,8 +65,12 @@ export function restates(ctx: GuardContext): MemoryEntry | undefined {
   if (ctx.candidate.entryId)
     return active.find(e => e.id === ctx.candidate.entryId);
 
-  if (ctx.label?.sameAs) {
-    const picked = active.find(e => e.id === ctx.label!.sameAs);
+  // The classifier's pick: the entry it restates, says more about, or disagrees with.
+  const named =
+    ctx.label?.sameAs ?? ctx.label?.refines ?? ctx.label?.contradicts;
+
+  if (named) {
+    const picked = active.find(e => e.id === named);
     if (picked) return picked;
   }
 
@@ -111,17 +115,29 @@ export function plan({
     ctx.pending.flatMap(p => ('entryId' in p.change ? [p.change.entryId] : [])),
   );
 
-  // The classifier's view of who it's about wins over the source's guess.
+  // The classifier's view of who it's about wins over the source's guess, but not over the user's own word: the
+  // agent saving what the user just said ("in every project from now on") heard where it belongs, and the
+  // classifier only sees one line of it.
+  const userChose = candidate.source === 'agent' && candidate.from === 'user';
   const labelled =
-    label?.about === 'user' ||
-    label?.about === 'project' ||
-    (label?.about === 'system' && label.system)
-      ? label.about
+    !userChose &&
+    (label?.about === 'user' ||
+      label?.about === 'project' ||
+      (label?.about === 'system' && label.system))
+      ? label!.about
       : undefined;
 
   // A task detail is worth keeping while the work lasts: as a goal, which expires on its own.
   const goal = label?.kind === 'task-detail';
   const meant = labelled ?? candidate.scope;
+  // A preference the classifier couldn't call lasting may be a choice about this task: the user says which. The
+  // agent's own writes are deliberate and made where the user watches, so they're left to the agent.
+  const unsure =
+    candidate.source !== 'agent' &&
+    label?.kind === 'preference' &&
+    meant === 'user' &&
+    !label.lasting;
+
   // Work in progress belongs to the project it is in, even worded as what the user wants ("wants the panel to show
   // a preview"): in the user's own memory it would follow them into every other project.
   const about = goal && meant === 'user' ? 'project' : meant;
@@ -156,11 +172,14 @@ export function plan({
   const topic = candidate.topic ?? (near ? undefined : label?.topic);
   // When it applies, for recall: the classifier's words, kept unless the entry already has its own.
   const cues = near?.cues?.length ? undefined : label?.cues;
+  // The moments it applies at, so it's brought up then whatever the words; kept unless the entry has its own.
+  const when = near?.when?.length ? undefined : label?.when;
   // Seen in enough conversations to be more than one thread's guess.
   const repeated = (ctx.threads ?? 0) >= WATCH_LIMITS.repeatThreads;
   const extra = {
     ...(topic && {topic}),
     ...(cues?.length && {cues}),
+    ...(when?.length && {when}),
     ...(candidate.artifact && {artifact: candidate.artifact}),
     ...(goal && {
       kind: 'goal' as const,
@@ -256,9 +275,14 @@ export function plan({
     candidate.confidence === 'observed' &&
     agentSavesFreely === true;
 
+  // Replacing an entry with one that says otherwise changes what the agent does: the user decides which holds.
+  const contradicts = !!near && label?.contradicts === near.id;
+
   const autoSave =
     label !== undefined &&
     !guessedPreference &&
+    !contradicts &&
+    !(unsure && !shownAgain) &&
     !agentOverBudget &&
     (projectSaves ||
       userSaid ||
@@ -281,15 +305,19 @@ export function plan({
       ? `Past today's ${WATCH_LIMITS.agentPerDay} agent saves; needs the user.`
       : !label
         ? 'Not labelled by the classifier; needs the user.'
-        : guessedPreference
-          ? 'A preference inferred from one thread; needs the user.'
-          : moved
-            ? `Belongs in ${about === 'user' ? "the user's own" : about === 'system' ? `${system}'s shared` : "the project's"} memory; needs the user.`
-            : scope.kind === 'user'
-              ? "The user's own memory always needs the user."
-              : near
-                ? 'Updates a similar entry; needs the user.'
-                : 'Needs the user.';
+        : contradicts
+          ? 'Says otherwise than an entry memory has; needs the user.'
+          : guessedPreference
+            ? 'A preference inferred from one thread; needs the user.'
+            : unsure && !shownAgain
+              ? 'May be a choice about this task rather than a lasting preference; needs the user.'
+              : moved
+                ? `Belongs in ${about === 'user' ? "the user's own" : about === 'system' ? `${system}'s shared` : "the project's"} memory; needs the user.`
+                : scope.kind === 'user'
+                  ? "The user's own memory always needs the user."
+                  : near
+                    ? 'Updates a similar entry; needs the user.'
+                    : 'Needs the user.';
 
   return {kind: 'propose', scope, change, autoSave, why};
 }

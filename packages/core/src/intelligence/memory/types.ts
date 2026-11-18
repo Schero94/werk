@@ -25,6 +25,85 @@ export interface MemoryModel {
   providerOptions?: ProviderOptions;
   /** Its context window in tokens, so what it's sent fits; when absent, it's taken to fit whatever the thread's does. */
   contextWindow?: number;
+  /** Told of every call made on it, finished or failed, so what memory costs and how it fails can be looked at. */
+  onCall?(call: MemoryCall): void;
+}
+
+/** What memory used a model for. */
+export type MemoryCallKind =
+  | 'observer'
+  | 'reflector'
+  | 'review'
+  | 'classify'
+  | 'dream';
+
+/** One model call memory made: what for, on which model, what it cost and how long it took. */
+export interface MemoryCall {
+  kind: MemoryCallKind;
+  model?: string;
+  at: number;
+  ms: number;
+  ok: boolean;
+  inputTokens: number;
+  outputTokens: number;
+  /** Why it failed, briefly. */
+  error?: string;
+}
+
+/**
+ * Runs one of memory's model calls and tells the model's `onCall` how it went. A failure is reported and thrown on, so
+ * callers handle it as before.
+ */
+export async function trackedCall<
+  R extends {totalUsage: {inputTokens?: number; outputTokens?: number}},
+>(model: MemoryModel, kind: MemoryCallKind, run: () => Promise<R>): Promise<R> {
+  const at = Date.now();
+
+  const report = (r: Omit<MemoryCall, 'kind' | 'at' | 'ms' | 'model'>) => {
+    try {
+      model.onCall?.({
+        kind,
+        at,
+        ms: Date.now() - at,
+        ...(model.id && {model: model.id}),
+        ...r,
+      });
+    } catch {
+      // Recording a call never breaks the call.
+    }
+  };
+
+  try {
+    const result = await run();
+    report({
+      ok: true,
+      inputTokens: result.totalUsage.inputTokens ?? 0,
+      outputTokens: result.totalUsage.outputTokens ?? 0,
+    });
+
+    return result;
+  } catch (error) {
+    // A reply that came back but couldn't be read still cost tokens, and why it stopped tells a cut-off reply from
+    // a malformed one.
+    const failed = error as {
+      usage?: {inputTokens?: number; outputTokens?: number};
+      finishReason?: string;
+    };
+
+    const message = error instanceof Error ? error.message : String(error);
+
+    report({
+      ok: false,
+      inputTokens: failed.usage?.inputTokens ?? 0,
+      outputTokens: failed.usage?.outputTokens ?? 0,
+      error: (failed.finishReason
+        ? `${message} (finish: ${failed.finishReason})`
+        : message
+      ).slice(0, 300),
+    });
+
+    throw error;
+  }
 }
 
 /** The Observer's call and the Reflector's, when it ran, summed. */
