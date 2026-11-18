@@ -14,3 +14,7 @@ Skills: verify-loop
 
 Proof: [`proof/repro-red.log`](proof/repro-red.log)
 
+## 3. Build · 2026-11-18 00:30 · Claude Sonnet 5.5
+
+Added quick-open-logic.ts (shortcut matcher, splitPath, row ordering) and quick-open.tsx (QuickOpen dialog reusing Cmd+K's Dialog, command primitives and palette classes; file rows with name + dim folder, 'recently opened' tag from open file tabs, host.searchFiles debounced). Wired Cmd/Ctrl+P in app.tsx next to Cmd+K; it opens only where project files are available (explorerKey, not cloud) and opens files via openProjectFile. Full desktop tests pass (113), typecheck clean, oxlint 0 errors. Not yet driven in the app; whether new-thread has explorerKey is for Prove to check.
+
