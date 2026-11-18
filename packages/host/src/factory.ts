@@ -32,12 +32,14 @@ import {
   FACTORY_STEPS,
   type FactoryAnswer,
   type FactoryAskKind,
+  type FactoryBreakerRun,
   type FactoryCheck,
   type FactoryFile,
   type FactoryFileContent,
   type FactoryFolder,
   type FactoryPlanStep,
   type FactoryQuestion,
+  type FactoryQuestionerRun,
   type FactorySettings,
   type FactorySettingsInput,
   type FactorySource,
@@ -55,6 +57,7 @@ import {
 import type {AppContext} from './app-context';
 import {saveAttachment} from './attachments';
 import {gitRoots, moving} from './branch-sync';
+import {breakerOf, MAX_BREAKS} from './factory-breaker';
 import type {ChangeSize} from './factory-earned';
 import {
   prBodyProblem,
@@ -63,7 +66,12 @@ import {
   reviewProblem,
   verifyProblem,
 } from './factory-gates';
-import {isQuestioned, MAX_EXCHANGES, questionersOf} from './factory-questions';
+import {
+  isQuestioned,
+  MAX_EXCHANGES,
+  type QuestionerProgress,
+  questionersOf,
+} from './factory-questions';
 import {responsibilitiesOf} from './factory-responsibilities';
 import {
   FACTORY_SECTION,
@@ -132,7 +140,22 @@ export interface StoredWork {
   /** The work's fingerprint when the open questions were last put to the agent, and how many times the questioner has read its answers at this step. */
   questionPrint?: string | null;
   exchanges?: number;
+  /** Every time a questioner was sent to read a step, and how it went. */
+  questionerRuns?: FactoryQuestionerRun[];
+  /** Every time the breaker attacked the work, and how it went. */
+  breakerRuns?: FactoryBreakerRun[];
 }
+
+/** Why a questioner left a step alone, told to the agent with the step's acceptance and kept on the work. */
+interface QuestionOutcome {
+  /** What to tell the agent while the step is held, or null to go on. */
+  held: string | null;
+  /** What the questioner did, for the agent to see in its thread when the step goes on. */
+  note: string | null;
+}
+
+const errorText = (err: unknown) =>
+  (err instanceof Error ? err.message : String(err)).slice(0, 600);
 
 /** A learned skill a Factory step created: that step owns it. The skill itself is kept by n8n Loop. */
 interface SkillOwner {
@@ -426,6 +449,8 @@ export class Factory {
     string,
     {at: number; files: FactoryFile[]}
   >();
+  /** Questioners reading now, by work id and start: a stored run still `reading` that isn't here was cut off. */
+  private readonly reading = new Set<string>();
 
   constructor(private readonly ctx: AppContext) {
     this.dataFile = join(ctx.env.dataDir, 'factory.json');
@@ -588,8 +613,33 @@ export class Factory {
       ...rest
     } = w;
 
+    // A run left reading by a quit or a stopped turn never finished: say so rather than show it reading forever.
+    const questionerRuns = w.questionerRuns?.map(r =>
+      r.outcome === 'reading' && !this.reading.has(`${w.id}:${r.at}`)
+        ? {
+            ...r,
+            outcome: 'failed' as const,
+            error:
+              'Stopped before it finished: the app quit or the turn was stopped.',
+          }
+        : r,
+    );
+
+    const breakerRuns = w.breakerRuns?.map(r =>
+      r.outcome === 'attacking' && !this.reading.has(`${w.id}:break:${r.at}`)
+        ? {
+            ...r,
+            outcome: 'failed' as const,
+            error:
+              'Stopped before it finished: the app quit or the turn was stopped.',
+          }
+        : r,
+    );
+
     return {
       ...rest,
+      ...(questionerRuns && {questionerRuns}),
+      ...(breakerRuns && {breakerRuns}),
       updatedAt: Math.max(w.updatedAt, thread?.updatedAt ?? 0),
       state,
       ask: state === 'needs-you' ? ask : null,
@@ -1249,8 +1299,17 @@ export class Factory {
     const model = this.ctx.settings.model(thread?.modelId)?.name ?? null;
 
     // A questioner reads the step before the host accepts it; its questions hold the step until they are answered.
-    const held = await this.question(w, input, dir, tree, model);
+    const {held, note: asked} = await this.question(w, input, dir, tree);
     if (held) return {ok: false, message: held};
+
+    // Proven work faces the breaker before Review: when it breaks it, the work goes back to Build.
+    const attack =
+      input.step === 'prove'
+        ? await this.attack(w, dir, tree)
+        : {sent: null, note: null};
+
+    if (attack.sent) return {ok: true, message: attack.sent};
+    const note = [asked, attack.note].filter(Boolean).join('\n\n') || null;
 
     const proof = [
       ...(input.proof ?? []),
@@ -1381,7 +1440,7 @@ export class Factory {
     if (input.step === 'merge' && updated) this.watch(updated, config);
     this.files.delete(w.id);
 
-    return {ok: true, message};
+    return {ok: true, message: note ? `${note}\n\n${message}` : message};
   }
 
   private proven(
@@ -1651,37 +1710,111 @@ export class Factory {
     );
   }
 
-  /** Logs a mistake in the work's own `mistakes.md`, so it's kept with the branch and never conflicts with others. */
+  /**
+   * Sends a questioner to read a step and keeps a record of it on the work, so the Factory page shows it reading, what
+   * it came back with, and why it failed when it did. A failure is returned, not thrown: it never stops the work.
+   */
+  private async dispatch<T>(
+    w: StoredWork,
+    step: FactoryStep,
+    kind: FactoryQuestionerRun['kind'],
+    run: (progress: QuestionerProgress) => Promise<T>,
+    done: (value: T) => Pick<FactoryQuestionerRun, 'outcome' | 'count'>,
+  ): Promise<
+    {value: T; model: string | null} | {error: string; model: string | null}
+  > {
+    const at = Date.now();
+    const key = `${w.id}:${at}`;
+    const model =
+      questionersOf(this.ctx).modelConfig(w.projectId)?.name ?? null;
+
+    this.reading.add(key);
+    this.update(w.id, x => {
+      x.questionerRuns = [
+        ...(x.questionerRuns ?? []),
+        {step, kind, model, at, endedAt: null, outcome: 'reading'},
+      ];
+    });
+
+    const finish = (patch: Partial<FactoryQuestionerRun>) => {
+      this.reading.delete(key);
+      this.update(w.id, x => {
+        const r = x.questionerRuns?.find(r => r.at === at && r.kind === kind);
+        if (r) Object.assign(r, {endedAt: Date.now(), ...patch});
+      });
+    };
+
+    // What its research looked at, as it goes, so the page shows it working rather than just "reading".
+    const progress: QuestionerProgress = patch =>
+      this.update(w.id, x => {
+        const r = x.questionerRuns?.find(r => r.at === at && r.kind === kind);
+        if (r) Object.assign(r, patch);
+      });
+
+    try {
+      const value = await run(progress);
+      finish(done(value));
+
+      return {value, model};
+    } catch (err) {
+      const error = errorText(err);
+      console.warn(`[factory] the ${step} questioner failed:`, err);
+      finish({outcome: 'failed', error});
+
+      return {error, model};
+    }
+  }
+
   /**
    * The questioner's turn at a step, as an exchange. The first time a step passes its checks the questioner reads it
    * and asks; the step is held (not refused) while questions are open. Each time the agent answers, the host checks
    * whether the work really changed, and the questioner reads the answers and is satisfied or follows up, up to
    * MAX_EXCHANGES times. The agent decides: it can move on at any point with `proceed` and its reason, and what it moved
-   * on over is kept for when the work later goes wrong. Returns what to tell the agent while held, or null to go on.
+   * on over is kept for when the work later goes wrong. Returns what to tell the agent while held, or a note on what
+   * the questioner did when the step goes on. Every time it is sent is recorded on the work (see `dispatch`).
    */
   private async question(
     w: StoredWork,
     input: FactoryStepInput,
     dir: string,
     tree: string,
-    model: string | null,
-  ): Promise<string | null> {
-    if (!isQuestioned(w.step)) return null;
-    if (this.settingsOf(w.projectId).questions === false) return null;
+  ): Promise<QuestionOutcome> {
+    const none = {held: null, note: null};
+    if (!isQuestioned(w.step)) return none;
+    if (this.settingsOf(w.projectId).questions === false) return none;
     const step = w.step;
+    const label = stepLabel(step);
     const questioners = questionersOf(this.ctx);
 
     if (w.questioning !== step) {
-      const asked = await questioners.ask(
+      const sent = await this.dispatch(
         w,
         step,
-        input.summary,
-        tree,
-        dir,
-        model,
+        'ask',
+        progress =>
+          questioners.ask(w, step, input.summary, tree, dir, progress),
+        asked => ({
+          outcome: asked.length ? 'asked' : 'clear',
+          count: asked.length,
+        }),
       );
 
-      if (!asked.length) return null;
+      const by = sent.model ? ` (${sent.model})` : '';
+
+      if ('error' in sent)
+        return {
+          held: null,
+          note: `The questioner${by} couldn't read ${label}, so ${label} goes on without it: ${sent.error}. The user sees this on the Factory page.`,
+        };
+
+      const asked = sent.value;
+
+      if (!asked.length)
+        return {
+          held: null,
+          note: `A questioner${by} read ${label} and had nothing to ask.`,
+        };
+
       const print = await questioners.fingerprint(w, tree, dir);
 
       this.update(w.id, x => {
@@ -1694,7 +1827,10 @@ export class Factory {
         ];
       });
 
-      return `A questioner on another model read ${stepLabel(step)} and asks:\n${asked.map(q => `- ${q.id}${q.must ? ' (must answer)' : ''}: ${q.text}\n  Why it matters: ${q.why}`).join('\n')}\n\nLook into each. Fix what is wrong and update the proof, then call factory_step again with answers: for each its id, your answer, and changed: true when it made you change something (the host checks). The questioner reads your answers and may follow up; you decide when to move on, with proceed and your reason. This is not a refusal.`;
+      return {
+        held: `A questioner${by} read ${label} and asks:\n${asked.map(q => `- ${q.id}${q.must ? ' (must answer)' : ''}: ${q.text}\n  Why it matters: ${q.why}`).join('\n')}\n\nLook into each. Fix what is wrong and update the proof, then call factory_step again with answers: for each its id, your answer, and changed: true when it made you change something (the host checks). The questioner reads your answers and may follow up; you decide when to move on, with proceed and your reason. This is not a refusal.`,
+        note: null,
+      };
     }
 
     const isOpen = (q: FactoryQuestion) =>
@@ -1709,7 +1845,10 @@ export class Factory {
     );
 
     if (missing.length)
-      return `Answer these before ${stepLabel(step)} is accepted, in factory_step's answers (id, answer, changed), even to move on over them:\n${missing.map(q => `- ${q.id}: ${q.text}`).join('\n')}`;
+      return {
+        held: `Answer these before ${label} is accepted, in factory_step's answers (id, answer, changed), even to move on over them:\n${missing.map(q => `- ${q.id}: ${q.text}`).join('\n')}`,
+        note: null,
+      };
 
     // What really changed since the questions were last put, so `changed` is the host's finding, not the agent's word.
     const print = await questioners.fingerprint(w, tree, dir);
@@ -1735,6 +1874,7 @@ export class Factory {
 
     const exchanges = (w.exchanges ?? 0) + (given.size ? 1 : 0);
     let message: string | null = null;
+    let note: string | null = null;
 
     if (input.proceed) {
       // The agent's call: whatever is still open is overruled, with its reason.
@@ -1747,15 +1887,33 @@ export class Factory {
       message = `The questioner has had its say on ${stepLabel(step)}. Still open:\n${open.map(q => `- ${q.id}: ${q.text}${q.turns?.length ? `\n  Last: ${q.turns.at(-1)!.text}` : ''}`).join('\n')}\n\nYou decide: answer them, or call factory_step with proceed and your reason to move on.`;
     } else {
       const answered = questions.filter(q => isOpen(q) && given.has(q.id));
-      const verdicts = await questioners.reply(
+
+      const sent = await this.dispatch(
         w,
         step,
-        answered,
-        input.summary,
-        tree,
-        dir,
-        model,
+        'reply',
+        () => questioners.reply(w, step, answered, input.summary, tree, dir),
+        verdicts => {
+          const followUps = [...verdicts.values()].filter(Boolean).length;
+
+          return followUps
+            ? {outcome: 'followed-up', count: followUps}
+            : {outcome: 'satisfied'};
+        },
       );
+
+      const by = sent.model ? ` (${sent.model})` : '';
+
+      // One that can't read the answers takes them as given: a broken questioner never holds the work.
+      const verdicts =
+        'error' in sent
+          ? new Map<string, string | null>(answered.map(q => [q.id, null]))
+          : sent.value;
+
+      note =
+        'error' in sent
+          ? `The questioner${by} couldn't read your answers, so they stand as given: ${sent.error}. The user sees this on the Factory page.`
+          : `The questioner${by} is satisfied with your answers.`;
 
       questions = questions.map(q => {
         if (!isOpen(q) || !verdicts.has(q.id)) return q;
@@ -1788,7 +1946,7 @@ export class Factory {
       if (released) x.questioning = null;
     });
 
-    if (!released) return message;
+    if (!released) return {held: message, note: null};
 
     const settled = questions.filter(
       q => q.step === step && open.some(o => o.id === q.id),
@@ -1811,7 +1969,141 @@ export class Factory {
         `${stepLabel(step)}: moved on over ${overruled.length} open ${overruled.length === 1 ? 'question' : 'questions'} (${overruled.map(q => q.text).join(' | ')}) because: ${input.proceed}`,
       );
 
-    return null;
+    return {held: null, note};
+  }
+
+  /**
+   * The breaker's turn at proven work, once Prove passed the host's checks and its questioner. It attacks the change in
+   * the worktree; when it breaks it, Prove isn't accepted and the work goes back to Build with what broke, until it has
+   * broken it MAX_BREAKS times, when the work stops for the user. A breaker that can't run never stops the work: it goes
+   * on to Review, and the run shows why on the Factory page. `sent` is what to tell the agent when it went back.
+   */
+  private async attack(
+    w: StoredWork,
+    dir: string,
+    tree: string,
+  ): Promise<{sent: string | null; note: string | null}> {
+    if (this.settingsOf(w.projectId).breaker === false)
+      return {sent: null, note: null};
+
+    const round = (w.breakerRuns?.length ?? 0) + 1;
+    const at = Date.now();
+    const key = `${w.id}:break:${at}`;
+    const model =
+      questionersOf(this.ctx).modelConfig(w.projectId)?.name ?? null;
+
+    const by = model ? ` (${model})` : '';
+
+    const patch = (p: Partial<FactoryBreakerRun>) =>
+      this.update(w.id, x => {
+        const r = x.breakerRuns?.find(r => r.at === at);
+        if (r) Object.assign(r, p);
+      });
+
+    this.reading.add(key);
+    this.update(w.id, x => {
+      x.breakerRuns = [
+        ...(x.breakerRuns ?? []),
+        {round, model, at, endedAt: null, outcome: 'attacking'},
+      ];
+    });
+
+    let result;
+
+    try {
+      result = await breakerOf(this.ctx).attack(
+        w,
+        round,
+        tree,
+        dir,
+        this.folderRel(w),
+        patch,
+      );
+    } catch (err) {
+      const error = errorText(err);
+      console.warn('[factory] the breaker failed:', err);
+      this.reading.delete(key);
+      patch({endedAt: Date.now(), outcome: 'failed', error});
+      this.files.delete(w.id);
+
+      return {
+        sent: null,
+        note: `The breaker${by} couldn't attack the work, so it goes on without it: ${error}. The user sees this on the Factory page.`,
+      };
+    }
+
+    this.reading.delete(key);
+    const {breaks, survived, report, restored} = result;
+
+    patch({
+      endedAt: Date.now(),
+      outcome: breaks.length ? 'broke' : 'held',
+      breaks,
+      survived,
+      report,
+      ...(restored.length && {restored}),
+    });
+
+    this.files.delete(w.id);
+
+    const put = restored.length
+      ? ` It changed ${restored.length} file${restored.length === 1 ? '' : 's'} outside its folder; the host put ${restored.length === 1 ? 'it' : 'them'} back.`
+      : '';
+
+    if (!breaks.length)
+      return {
+        sent: null,
+        note: `The breaker${by} attacked the work and couldn't break it (${survived.length} attack${survived.length === 1 ? '' : 's'} held; ${report}).${put}`,
+      };
+
+    const listed = breaks
+      .map(
+        b =>
+          `- ${b.title}\n  Repro: ${b.repro}\n  Expected: ${b.expected}\n  Actual: ${b.actual}${b.evidence ? `\n  Evidence: ${b.evidence}` : ''}`,
+      )
+      .join('\n');
+
+    const what = `The breaker${by} broke the work in round ${round}:\n${listed}\n\nIts report: ${report}.`;
+    const broken =
+      (w.breakerRuns ?? []).filter(r => r.breaks?.length).length + 1;
+
+    await this.logMistake(
+      w,
+      'prove',
+      `The breaker broke it: ${breaks.map(b => b.title).join(' | ')}`,
+    );
+
+    void questionersOf(this.ctx).learn(
+      w,
+      `Proven work broke under the breaker: ${breaks.map(b => `${b.title} (${b.actual})`).join(' | ')}`,
+    );
+
+    if (broken >= MAX_BREAKS) {
+      this.update(w.id, x => {
+        x.state = 'needs-you';
+        x.askKind = 'stopped';
+        x.ask = `The breaker broke it ${broken} times, the limit. Last: ${breaks.map(b => b.title).join('; ')}`;
+        x.refused = what;
+      });
+
+      return {
+        sent: `${what}${put}\n\nThat was break ${broken}, the limit. The work now waits for the user; end your turn.`,
+        note: null,
+      };
+    }
+
+    this.update(w.id, x => {
+      x.step = 'build';
+      x.next = true;
+      x.refused = `${what}\n\nFix each, add a test or proof that the repro now passes, then go through Prove again: the breaker checks these first next time.`;
+    });
+
+    const blamed = this.blame(w, ['build', 'prove'], what.slice(0, 500));
+
+    return {
+      sent: `${what}${put}\n\nProve isn't accepted: the work goes back to Build in a turn of its own. Log what went wrong in mistakes.md, then end your turn.${blamed}`,
+      note: null,
+    };
   }
 
   /** Appends to the work's lessons.md. */
@@ -2106,7 +2398,11 @@ export class Factory {
       moving.add(w.projectId);
 
       try {
-        await wt.removeWorktrees(tree.repos, {deleteBranch: true, force: true});
+        await wt.removeWorktrees(tree.repos, {
+          deleteBranch: true,
+          force: true,
+        });
+
         ctx.places?.closePlace({projectId: w.projectId, worktreeId: tree.id});
         store.removeWorktree(w.projectId, tree.id);
       } catch (err) {

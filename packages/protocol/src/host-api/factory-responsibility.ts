@@ -208,6 +208,10 @@ export interface FactoryStats {
     overruledWrong: number;
     /** Answers that said they changed the work when the host saw no change. */
     overclaimed: number;
+    /** Times it was sent to read a step, times it couldn't run, and why it last couldn't, while that is its latest run. */
+    runs: number;
+    failed: number;
+    lastError: string | null;
   }[];
   /** How often what Verify said held, by its stated confidence. */
   calibration: {

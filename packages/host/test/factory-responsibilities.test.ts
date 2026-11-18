@@ -423,20 +423,16 @@ test('a mistake is learned as the check that would have caught it, replayed on t
     );
 
     const prompts: string[] = [];
-    mock.method(
-      r,
-      'suggest',
-      async (_p: string, _m: unknown, prompt: string) => {
-        prompts.push(prompt);
+    mock.method(r, 'suggest', async (_p: string, prompt: string) => {
+      prompts.push(prompt);
 
-        return {
-          none: false,
-          name: 'App loads',
-          goal: 'Importing app.mjs does not throw.',
-          probes: [{name: 'loads', command: 'npm run check'}],
-        };
-      },
-    );
+      return {
+        none: false,
+        name: 'App loads',
+        goal: 'Importing app.mjs does not throw.',
+        probes: [{name: 'loads', command: 'npm run check'}],
+      };
+    });
 
     const stored = () => f.stored().find(w => w.id === work.id)!;
     await r.learn(stored(), 'regression', 'It threw on load.');
@@ -988,8 +984,7 @@ async function questioned() {
       },
       dir: string,
       tree: string,
-      model: string | null,
-    ): Promise<string | null>;
+    ): Promise<{held: string | null; note: string | null}>;
   };
 
   const r = responsibilitiesOf(s.host.context);
@@ -1024,19 +1019,21 @@ async function questioned() {
     },
   ]);
 
-  const call = (more: {answers?: unknown[]; proceed?: string} = {}) =>
+  const outcome = (more: {answers?: unknown[]; proceed?: string} = {}) =>
     factory.question(
       factory.stored().find(w => w.id === id)!,
       {step: 'build', summary: 'did it', ...more},
       join(s.repo, '.factory'),
       s.repo,
-      null,
     );
+
+  const call = async (more: {answers?: unknown[]; proceed?: string} = {}) =>
+    (await outcome(more)).held;
 
   const work = () => factory.stored().find(w => w.id === id)!;
   const byId = (qid: string) => work().questions!.find(x => x.id === qid)!;
 
-  return {s, q, call, work, byId};
+  return {s, q, call, outcome, work, byId};
 }
 
 test('a questioner and the agent go back and forth until the questioner is satisfied', async () => {
@@ -1153,6 +1150,65 @@ test('the questioner stops after its last exchange and leaves the call to the ag
     assert.equal(read, 3);
     assert.equal(byId('q1').status, 'open');
     assert.equal(await call({proceed: 'Checked three times.'}), null);
+  } finally {
+    await s.close();
+  }
+});
+
+test('each time a questioner is sent is kept on the work, with what it came back with', async () => {
+  const {s, q, call, work} = await questioned();
+
+  try {
+    await call();
+    mock.method(
+      q,
+      'reply',
+      async () =>
+        new Map([
+          ['q1', null],
+          ['q2', null],
+        ]),
+    );
+
+    await call({
+      answers: [
+        {id: 'q1', answer: 'None.'},
+        {id: 'q2', answer: 'Gone.'},
+      ],
+    });
+
+    const runs = work().questionerRuns!;
+    assert.deepEqual(
+      runs.map(r => [r.step, r.kind, r.outcome, r.count ?? null]),
+      [
+        ['build', 'ask', 'asked', 2],
+        ['build', 'reply', 'satisfied', null],
+      ],
+    );
+
+    assert.ok(runs.every(r => r.endedAt !== null && r.endedAt >= r.at));
+  } finally {
+    await s.close();
+  }
+});
+
+test('a questioner that fails is shown as failed, with why, and never holds the step', async () => {
+  const {s, q, outcome, work} = await questioned();
+
+  try {
+    mock.method(q, 'ask', async () => {
+      throw new Error("Invalid schema for response_format 'questions'");
+    });
+
+    const out = await outcome();
+    assert.equal(out.held, null);
+    assert.match(out.note!, /couldn't read Build/);
+    assert.match(out.note!, /Invalid schema/);
+    assert.equal(work().questioning ?? null, null);
+
+    const [run] = work().questionerRuns!;
+    assert.equal(run!.outcome, 'failed');
+    assert.match(run!.error!, /Invalid schema/);
   } finally {
     await s.close();
   }

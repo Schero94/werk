@@ -1,6 +1,7 @@
 import {
   QUESTIONED_STEPS,
   type FactoryQuestion,
+  type FactoryQuestionerRun,
   type FactorySource,
   type FactoryStepRecord,
 } from '@n8n-loop/protocol/host-api/factory';
@@ -17,6 +18,7 @@ export interface StatWork {
   autoMerged?: boolean;
   audit?: 'pending' | 'ok' | 'bad' | null;
   questions?: FactoryQuestion[];
+  questionerRuns?: FactoryQuestionerRun[];
   regressed?: boolean;
 }
 
@@ -74,8 +76,18 @@ export function computeStats(work: StatWork[]): FactoryStats {
         .map(() => w),
     );
 
+    const runs = work
+      .flatMap(w => w.questionerRuns ?? [])
+      .filter(r => r.step === step);
+
+    const failed = runs.filter(r => r.outcome === 'failed');
+
     return {
       step,
+      runs: runs.length,
+      failed: failed.length,
+      lastError:
+        failed.sort((a, b) => b.at - a.at).find(r => r.error)?.error ?? null,
       followUps: asked.reduce(
         (n, q) =>
           n + (q.turns ?? []).filter(t => t.from === 'questioner').length,

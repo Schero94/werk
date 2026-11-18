@@ -102,7 +102,13 @@ import {
   useBriefing,
   useResponsibilities,
 } from './responsibilities-page';
-import {WorkQuestions} from './work-questions';
+import {breakerNotice, StepBreaker, WorkBreaker} from './work-breaker';
+import {
+  questionerNotice,
+  StepQuestioner,
+  WorkQuestioners,
+  WorkQuestions,
+} from './work-questions';
 
 /** Factory's pages for one project; they talk to the host themselves. */
 export function FactoryPages({
@@ -651,6 +657,8 @@ function WorkRow({
   onOpen: () => void;
 }) {
   const proven = w.checks.filter(c => c.proof).length;
+  const questioner =
+    breakerNotice(w.breakerRuns) ?? questionerNotice(w.questionerRuns);
 
   return (
     <ItemRow
@@ -674,6 +682,17 @@ function WorkRow({
             {note ? `${note} ` : ''}
             {w.ask ?? w.error ?? `${stepLabel(w)} · ${w.branch}`}
           </ItemDetail>
+          {questioner && (
+            <ItemDetail
+              className={
+                questioner.tone === 'bad'
+                  ? 'text-red-700 dark:text-red-400'
+                  : undefined
+              }
+            >
+              {questioner.text}
+            </ItemDetail>
+          )}
         </ItemText>
         {action}
         {!action && w.state === 'needs-you' && (
@@ -916,6 +935,12 @@ function WorkPage({
                     <CircleDashedIcon size={12} />
                   )}
                   {s.label}
+                  <StepQuestioner
+                    step={s.key}
+                    runs={w.questionerRuns}
+                    questions={w.questions}
+                  />
+                  {s.key === 'prove' && <StepBreaker runs={w.breakerRuns} />}
                 </span>
                 {i < FACTORY_STEPS.length - 1 && (
                   <ChevronRightIcon size={10} className="text-muted-soft" />
@@ -1093,6 +1118,9 @@ function WorkPage({
           )}
         </SettingsCard>
       </SettingsGroup>
+
+      <WorkBreaker runs={w.breakerRuns ?? []} />
+      <WorkQuestioners runs={w.questionerRuns ?? []} />
 
       <WorkQuestions questions={w.questions ?? []} />
 
@@ -1737,6 +1765,16 @@ function SettingsPageView({
                     fallback ? `Default (${fallback.name})` : 'Default model'
                   }
                   onChange={next => onSave(next)}
+                />
+              </SettingsRow>
+              <SettingsRow
+                title="Breaker"
+                description="After Prove, an agent on the questioners' model tries to break the change, and sends it back to Build with a repro when it does."
+              >
+                <Switch
+                  checked={settings.breaker !== false}
+                  onCheckedChange={breaker => onSave({breaker})}
+                  aria-label="Breaker"
                 />
               </SettingsRow>
               <SettingsRow

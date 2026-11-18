@@ -182,7 +182,7 @@ const Learned = z.object({
     ),
   existingId: z
     .string()
-    .optional()
+    .nullable()
     .describe(
       'The id of a responsibility below that this mistake belongs to, when one does.',
     ),
@@ -194,8 +194,10 @@ const Learned = z.object({
   setup: z
     .string()
     .max(300)
-    .optional()
-    .describe('Run once on a fresh checkout first, e.g. an install.'),
+    .nullable()
+    .describe(
+      'Run once on a fresh checkout first, e.g. an install; null when nothing needs it.',
+    ),
   probes: z
     .array(
       z.object({
@@ -524,7 +526,6 @@ export class Responsibilities {
 
       const out = await this.suggest(
         w.projectId,
-        w.history.at(-1)?.model ?? null,
         `<mistake>\n${clip(mistake, 2000)}\n</mistake>\n<goal>\n${clip(w.goal, 1500)}\n</goal>\n<changed>\n${clip(stat, 3000)}\n</changed>\n<steps>\n${w.history.map(h => `${h.step}: ${clip(h.summary, 300)}`).join('\n')}\n</steps>\n<scripts>\n${clip(known.text, 4000)}\n</scripts>\n<responsibilities>\n${
           all
             .map(
@@ -607,10 +608,9 @@ export class Responsibilities {
   /** Asks a model for the check that would have caught a mistake. Its own method so tests can stand in for the model. */
   async suggest(
     projectId: string,
-    model: string | null,
     prompt: string,
   ): Promise<z.infer<typeof Learned> | null> {
-    const resolved = questionersOf(this.ctx).modelFor(projectId, model);
+    const resolved = questionersOf(this.ctx).modelFor(projectId);
     if (!resolved) return null;
 
     return askModel({
@@ -620,6 +620,8 @@ export class Responsibilities {
       prompt,
       name: 'responsibility',
       schema: Learned,
+      maxOutputTokens: null,
+      timeoutMs: null,
     });
   }
 
@@ -889,7 +891,11 @@ export class Responsibilities {
         );
       }
 
-      return this.signal({...base, action: 'started-work', workId: started.id});
+      return this.signal({
+        ...base,
+        action: 'started-work',
+        workId: started.id,
+      });
     } catch (err) {
       return this.signal({
         ...base,
@@ -987,7 +993,11 @@ export class Responsibilities {
   async decide(
     w: StoredWork,
     tree: string,
-  ): Promise<{auto: boolean; hold: string | null; changed: ChangeSize | null}> {
+  ): Promise<{
+    auto: boolean;
+    hold: string | null;
+    changed: ChangeSize | null;
+  }> {
     let changed: ChangeSize | null = null;
 
     try {

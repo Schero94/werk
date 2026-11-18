@@ -358,7 +358,15 @@ const plural = (n: number, one: string, many = `${one}s`) =>
 
 /** How a step's questioner has done on real work, in words. */
 function track(s: FactoryStats['questioners'][number] | undefined): string {
-  if (!s?.asked) return 'No questions asked yet.';
+  const failures =
+    s && s.failed > 0
+      ? `Failed ${plural(s.failed, 'time')} of ${s.runs}${s.lastError ? `, last: ${s.lastError}` : ''}.`
+      : '';
+
+  if (!s?.asked)
+    return failures
+      ? `No questions asked yet. ${failures}`
+      : 'No questions asked yet.';
 
   const bits = [
     `Asked ${plural(s.asked, 'question')}, ${s.changed} changed the work`,
@@ -370,7 +378,7 @@ function track(s: FactoryStats['questioners'][number] | undefined): string {
       `let through ${plural(s.missed, 'piece')} later sent back or broken`,
   ].filter(Boolean);
 
-  return `${bits.join(' · ')}.`;
+  return `${bits.join(' · ')}.${failures ? ` ${failures}` : ''}`;
 }
 
 /** The last test on past mistakes, or why there is nothing to test on yet. */
@@ -421,9 +429,9 @@ function Questioners({
           <SettingsGroupTitle>Questioners</SettingsGroupTitle>
         </SettingsGroupHead>
         <SettingsGroupHint>
-          Before Factory accepts a step, a model from another family reads the
-          work and asks what the agent may have missed. The agent answers before
-          it moves on.
+          Before Factory accepts a step, a questioner on your default model
+          reads the work and asks what the agent may have missed. The agent
+          answers, then decides when to move on.
         </SettingsGroupHint>
         <SettingsCard>
           {QUESTIONED.map(step => {

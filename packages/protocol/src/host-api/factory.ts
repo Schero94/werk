@@ -98,8 +98,10 @@ export const FactorySettingsInput = z.object({
   steps: z.array(FactoryStepSettings).max(FACTORY_STEPS.length).optional(),
   /** Whether questioners read Spec, Build and Prove and ask what they missed; on unless false. */
   questions: z.boolean().optional(),
-  /** The model questioners run on; null (or absent) for one from another family than the step's. */
+  /** The model questioners run on; null (or absent) for the app's default model. */
   questionerModelId: z.string().max(200).nullable().optional(),
+  /** Whether the breaker attacks proven work before Review and sends it back to Build when it breaks; on unless false. Runs on the questioners' model. */
+  breaker: z.boolean().optional(),
 });
 export type FactorySettingsInput = z.infer<typeof FactorySettingsInput>;
 
@@ -145,7 +147,91 @@ export type FactoryAskKind = 'spec' | 'merge' | 'question' | 'stopped';
 /** The steps a questioner reads before the host accepts them: where a wrong turn is cheapest to catch. */
 export const QUESTIONED_STEPS = ['spec', 'build', 'prove'] as const;
 
-/** A question a questioner asked about a step, and what the step's agent answered. */
+/**
+ * One time the host sent a questioner to read a step: to read it first (`ask`) or to read the agent's answers
+ * (`reply`), and how it went. A questioner that fails doesn't stop the work, so this is where a failure shows.
+ */
+export interface FactoryQuestionerRun {
+  step: FactoryStep;
+  kind: 'ask' | 'reply';
+  /** The model it ran on, by name. */
+  model: string | null;
+  at: number;
+  /** Null while it reads. */
+  endedAt: number | null;
+  /**
+   * reading: still at it. asked: put questions (ask). clear: had nothing to ask (ask). followed-up: asked again about
+   * some answers (reply). satisfied: took every answer (reply). failed: couldn't run; the step went on without it.
+   */
+  outcome:
+    | 'reading'
+    | 'asked'
+    | 'clear'
+    | 'followed-up'
+    | 'satisfied'
+    | 'failed';
+  /** Questions asked, or follow-ups. */
+  count?: number;
+  /** Why it failed. */
+  error?: string;
+  /**
+   * Before it asks, the questioner researches: the ticket, docs and discussions behind the work in the connected
+   * services, and the code around it. What it looked at, as it goes; `service` is the MCP server, or `workspace`.
+   */
+  lookups?: FactoryLookup[];
+  /** What the research found, as the questioner was given it. Answers are read against the same findings. */
+  research?: string;
+  /** Why the research stopped short; the questioner then asked from the work alone. */
+  researchError?: string;
+}
+
+/** One thing a questioner's research looked at. */
+export interface FactoryLookup {
+  service: string;
+  /** The tool, with what it looked for when there's a short way to say it. */
+  what: string;
+}
+
+/** One way the breaker broke the work: what it did, what should have happened and what did. */
+export interface FactoryBreak {
+  title: string;
+  /** How to make it happen again: the command, or the steps. */
+  repro: string;
+  expected: string;
+  actual: string;
+  /** The file that shows it, relative to the work's folder. */
+  evidence: string | null;
+}
+
+/**
+ * One time the host sent the breaker at proven work: a fresh agent on the questioners' model that runs commands in the
+ * work's worktree and tries to make the change fail. When it does, Prove isn't accepted and the work goes back to Build
+ * with what broke. A breaker that fails doesn't stop the work, so this is where a failure shows.
+ */
+export interface FactoryBreakerRun {
+  /** The breaker's round on this work; the first is 1. */
+  round: number;
+  model: string | null;
+  at: number;
+  /** Null while it attacks. */
+  endedAt: number | null;
+  /**
+   * attacking: still at it. broke: made it fail at least once; the work went back to Build. held: tried and couldn't
+   * break it. failed: couldn't run; the work went on without it.
+   */
+  outcome: 'attacking' | 'broke' | 'held' | 'failed';
+  /** What it ran and read, as it goes. */
+  lookups?: FactoryLookup[];
+  breaks?: FactoryBreak[];
+  /** What it tried that held, a line each. */
+  survived?: string[];
+  /** Its report, relative to the work's folder. */
+  report?: string;
+  /** Files outside its own folder it changed, which the host put back as they were. */
+  restored?: string[];
+  error?: string;
+}
+
 /** One message in a question's exchange: the questioner's follow-up, or the agent's answer. */
 export interface FactoryQuestionTurn {
   from: 'questioner' | 'agent';
@@ -283,6 +369,10 @@ export interface FactoryWork {
   questions?: FactoryQuestion[];
   /** The step a questioner is reading now; the step is held until it has asked or passed it. */
   questioning?: FactoryStep | null;
+  /** Every time a questioner was sent to read a step, oldest first. */
+  questionerRuns?: FactoryQuestionerRun[];
+  /** Every time the breaker attacked the work, oldest first. */
+  breakerRuns?: FactoryBreakerRun[];
 }
 
 export interface FactoryView {

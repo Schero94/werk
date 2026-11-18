@@ -166,27 +166,26 @@ test('a removed question is kept as dropped so it is not learned again', async (
   }
 });
 
-test('with no model to reach, a questioner asks nothing and stops no one', async () => {
+test('with no model to reach, a questioner says so instead of passing the step silently', async () => {
   const s = setUp();
 
   try {
-    const asked = await s.q.ask(
-      {
-        id: 'w',
-        projectId: 'p',
-        goal: 'g',
-        checks: [],
-        history: [],
-        base: null,
-      } as never,
-      'spec',
-      'summary',
-      '/nowhere',
-      '/nowhere',
-      null,
+    await assert.rejects(
+      s.q.ask(
+        {
+          id: 'w',
+          projectId: 'p',
+          goal: 'g',
+          checks: [],
+          history: [],
+          base: null,
+        } as never,
+        'spec',
+        'summary',
+        '/nowhere',
+        '/nowhere',
+      ),
     );
-
-    assert.deepEqual(asked, []);
   } finally {
     await s.close();
   }
