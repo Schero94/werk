@@ -29,6 +29,37 @@ const ELECTRON_ARGS = (
 const LAUNCH_TIMEOUT = Number(process.env.LOOPCTL_LAUNCH_TIMEOUT ?? 120_000);
 
 /** The user's real data folder: doctor checks our fake endpoint never shows up there. */
+/** Variables that carry a connected service's credentials (GitHub, Slack, Linear, Sentry, Notion, PostHog, Hex, n8n…). */
+export const SERVICE_ENV =
+  /^(GH|GITHUB|GITLAB|SLACK|LINEAR|SENTRY|NOTION|POSTHOG|HEX|N8N|LANGSMITH|LANG_TRACER|MORPH|JIRA|ATLASSIAN|STRIPE|AWS|GOOGLE_APPLICATION)_|(_TOKEN|_SECRET|_PASSWORD)$/i;
+export const MODEL_ENV =
+  /^(ANTHROPIC|OPENAI|GOOGLE_GENERATIVE_AI|GEMINI|OPENROUTER|MISTRAL|GROQ|XAI|DEEPSEEK|AZURE_OPENAI)_/i;
+
+/** Why an MCP server in the app under test could reach something live, or null when it is local. */
+export function liveServer(name, config) {
+  if (config?.disabled) return null;
+
+  if (config?.url) {
+    let host = '';
+
+    try {
+      host = new URL(config.url).hostname;
+    } catch {}
+
+    return ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host)
+      ? null
+      : `${name} points at ${config.url}`;
+  }
+
+  // The scale seeder's idle placeholder, or a script inside the throwaway folders.
+  const local =
+    config?.command === 'node' &&
+    (config.args?.[0] === '-e' ||
+      (config.args?.[0] ?? '').startsWith(STATE_DIR));
+
+  return local ? null : `${name} runs ${config?.command ?? '?'}`;
+}
+
 const REAL_DATA = join(homedir(), 'Library', 'Application Support', 'n8n Loop');
 
 // oxlint-disable-next-line no-control-regex
@@ -242,6 +273,10 @@ export async function launch({fresh = false} = {}) {
     'ROKURA_SEPARATE_DATA',
   ])
     delete env[key];
+  // Live tests never reach live services: drop the tokens a configured MCP server or tool would pick up from the
+  // shell. Model keys stay, since real models are fine.
+  for (const key of Object.keys(env))
+    if (SERVICE_ENV.test(key) && !MODEL_ENV.test(key)) delete env[key];
   env.PATH = [
     join(desktop, 'node_modules', '.bin'),
     join(CHECKOUT, 'node_modules', '.bin'),
@@ -364,6 +399,31 @@ export async function doctor() {
     realTouched
       ? `${REAL_DATA}/settings.json mentions the fake model`
       : `no fake model in ${REAL_DATA}/settings.json`,
+  );
+
+  const live = [];
+
+  try {
+    const file = join(paths.home, 'mcp.json');
+    const servers = existsSync(file)
+      ? (JSON.parse(readFileSync(file, 'utf8')).mcpServers ?? {})
+      : {};
+
+    for (const [name, config] of Object.entries(servers)) {
+      const why = liveServer(name, config);
+
+      if (why) live.push(why);
+    }
+  } catch (err) {
+    live.push(`mcp.json unreadable: ${err.message}`);
+  }
+
+  add(
+    'no live services',
+    live.length === 0,
+    live.length
+      ? `a live test must not reach: ${live.join('; ')}`
+      : 'no MCP server in the app under test reaches outside this machine',
   );
 
   add('home folder', true, `N8N_LOOP_HOME=${paths.home}`, false);

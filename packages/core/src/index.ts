@@ -6,6 +6,7 @@ export {
   type AgentType,
   agentTools,
   MemoryAgentStore,
+  RUNNER_AGENT,
 } from './control/capabilities/agents/agents.ts';
 export {
   type Approved,

@@ -1,7 +1,14 @@
 // Seeding through the app's own API (window.n8nLoop), the same calls the Settings page makes.
 // Never writes settings.json or auth.json by hand.
 import {execFileSync} from 'node:child_process';
-import {cpSync, existsSync, mkdirSync, readFileSync} from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {join} from 'node:path';
 
 import {LoopctlError} from './instance.mjs';
@@ -257,4 +264,124 @@ export async function seedSettings(cdp, json) {
   const s = await call(cdp, 'updateSettings', [update]);
 
   return Object.fromEntries(Object.keys(update).map(k => [k, s[k]]));
+}
+
+/** The sizes `seed scale` uses when a flag is left out: a heavy user, not a demo. */
+export const SCALE_DEFAULTS = {
+  projects: 25,
+  files: 2000,
+  threads: 300,
+  mcp: 40,
+};
+
+/** A project with `files` source files in nested folders, each a few lines long, in one commit. */
+function fillRepo(dir, files) {
+  for (let i = 0; i < files; i++) {
+    const folder = join(dir, `src/pkg${i % 40}/mod${i % 7}`);
+
+    mkdirSync(folder, {recursive: true});
+    writeFileSync(
+      join(folder, `file${i}.ts`),
+      Array.from(
+        {length: 30},
+        (_, l) => `export const v${i}_${l} = ${i * 31 + l};\n`,
+      ).join(''),
+    );
+  }
+}
+
+/**
+ * Fills the app with a heavy user's data through its own API, so a feature can be timed at real size:
+ * `projects` repos of `files` files each, `threads` forks of the open thread, and `mcp` configured servers.
+ * Safe to run again: names that exist are skipped.
+ */
+export async function seedScale(cdp, sizes = {}) {
+  const n = {...SCALE_DEFAULTS, ...sizes};
+  const started = Date.now();
+  const made = {projects: 0, files: 0, threads: 0, mcp: 0};
+  const workspace = await call(cdp, 'getWorkspace');
+
+  for (let p = 0; p < n.projects; p++) {
+    const name = `scale-${p}`;
+
+    if (workspace.projects.some(x => x.name === name)) continue;
+    // seedProject copies a folder into repos/<name>, so build the files beside it first.
+    const source = join(paths.repos, '.scale-source', name);
+
+    mkdirSync(source, {recursive: true});
+    fillRepo(source, n.files);
+    await seedProject(cdp, name, {files: source});
+    rmSync(source, {recursive: true, force: true});
+
+    made.projects++;
+    made.files += n.files;
+  }
+
+  if (n.threads > 0) {
+    const source = (await call(cdp, 'getWorkspace')).threads.at(0);
+
+    if (!source)
+      throw new LoopctlError(
+        'seed scale threads forks an existing thread: `loopctl send "hello"` once first',
+      );
+
+    for (let t = 0; t < n.threads; t++) {
+      await call(cdp, 'forkThread', [source.id, 1]);
+      made.threads++;
+    }
+  }
+
+  const have = new Set(
+    (await call(cdp, 'mcp', [{type: 'mcp.list'}])).servers.map(s => s.name),
+  );
+
+  for (let m = 0; m < n.mcp; m++) {
+    const name = `scale-server-${m}`;
+
+    if (have.has(name)) continue;
+    await call(cdp, 'mcp', [
+      {
+        type: 'mcp.save',
+        name,
+        config: {
+          command: 'node',
+          args: ['-e', 'setTimeout(()=>{},1e9)'],
+          disabled: m % 2 === 0,
+        },
+      },
+    ]);
+
+    made.mcp++;
+  }
+
+  return {made, sizes: n, seconds: (Date.now() - started) / 1000};
+}
+
+/** Times a window.n8nLoop call `runs` times in the app and reports the spread in milliseconds. */
+export async function measureCall(cdp, method, args = [], runs = 20) {
+  const ms = await cdp.evaluate(
+    `(async () => {
+      const out = [];
+      for (let i = 0; i < ${Number(runs)}; i++) {
+        const t = performance.now();
+        await window.n8nLoop[${JSON.stringify(method)}](...${JSON.stringify(args)});
+        out.push(performance.now() - t);
+      }
+      return out;
+    })()`,
+  );
+
+  const sorted = [...ms].sort((a, b) => a - b);
+  const at = q =>
+    sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+
+  const round = v => Math.round(v * 10) / 10;
+
+  return {
+    method,
+    runs,
+    p50: round(at(0.5)),
+    p95: round(at(0.95)),
+    max: round(sorted.at(-1)),
+  };
 }

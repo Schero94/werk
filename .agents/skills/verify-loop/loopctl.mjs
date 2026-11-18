@@ -29,9 +29,11 @@ import {
 } from './lib/instance.mjs';
 import {
   call,
+  measureCall,
   seedFake,
   seedProfile,
   seedProject,
+  seedScale,
   seedSettings,
 } from './lib/seed.mjs';
 import {paths, readState, SKILL_DIR} from './lib/state.mjs';
@@ -68,7 +70,9 @@ const HELP = {
   requests: '[--last n]  what the app sent the fake model',
   profile:
     '<name>  seed a models.json profile (fake, anthropic, …) and select it',
-  seed: 'project <name> [--files dir] | settings <json>',
+  seed: 'project <name> [--files dir] | settings <json> | scale [--projects n --files n --threads n --mcp n]',
+  measure:
+    '<method> [json-args] [--runs n]  time a window.n8nLoop call in the app: p50, p95, max in ms',
   evidence: '[--verdict v] [--note text]  write index.md for --task',
 };
 
@@ -542,7 +546,32 @@ const commands = {
       if (what === 'settings')
         return ok({settings: await seedSettings(cdp, need(arg, '<json>'))});
 
-      throw new LoopctlError('seed takes project <name> or settings <json>');
+      if (what === 'scale') {
+        const sizes = {};
+
+        for (const key of ['projects', 'files', 'threads', 'mcp'])
+          if (flags[key] !== undefined) sizes[key] = numberFlag(flags, key);
+
+        return ok(await seedScale(cdp, sizes));
+      }
+
+      throw new LoopctlError(
+        'seed takes project <name>, settings <json> or scale',
+      );
+    }),
+
+  measure: ({positionals, flags}) =>
+    withPage(async cdp => {
+      const [method, args] = positionals;
+
+      return ok(
+        await measureCall(
+          cdp,
+          need(method, '<method>'),
+          args ? JSON.parse(args) : [],
+          flags.runs ? numberFlag(flags, 'runs') : 20,
+        ),
+      );
     }),
 
   evidence({flags, task}) {

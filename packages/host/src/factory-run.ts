@@ -16,6 +16,8 @@ export const FACTORY_SECTION = `Factory works one goal end to end in its own wor
 - Keep what you make in the work's folder, which the context names: spec.md, proof/ (logs, screenshots, reports), mistakes.md (every mistake you made or caught: what happened, what it cost, the fix) and lessons.md (what should change how Factory works in this project). Commit them with the work. Never edit .factory/memory.md or another piece's folder; the host writes log.md.
 - Finish a step only by calling factory_step. The host checks the proof before it accepts; when it refuses, fix what it says and call it again. When it accepts, end your turn: the next step starts in a turn of its own, maybe on another model.
 - Prove as close to a customer as you can: the running app, a packaged build, a real customer's state. When no skill can reproduce a situation, create one with the skill tool before going on.
+- Prove speed of everything you build or fix at the size a heavy user has, never on a demo seed: hundreds of threads, thousands of files, dozens of projects and MCP servers (pnpm loopctl seed scale). Time it there and against main; the host refuses Prove without a "## Performance" section in proof/summary.md that names the dataset, the timings and the comparison.
+- Live tests run the app under test on a throwaway home with no live MCP servers or outside services in it; only models may be real. Do not point a test at your own connected services.
 - Factory has its own memory, in the context. n8n Loop's long-term memory isn't used here: a fact goes in lessons.md, a procedure in a skill.
 - The user approves the spec and the merge on the Factory page, not in the thread. Use ask_user only for a trade-off the spec doesn't settle.`;
 

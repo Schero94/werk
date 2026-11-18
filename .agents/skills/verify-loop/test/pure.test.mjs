@@ -144,3 +144,34 @@ test('chunks and valueFor', () => {
   assert.equal(typeof v.title, 'string');
   assert.equal(typeof v.n, 'number');
 });
+
+test('liveServer: only local MCP servers are allowed in the app under test', async () => {
+  const {liveServer, SERVICE_ENV, MODEL_ENV} =
+    await import('../lib/instance.mjs');
+
+  assert.equal(liveServer('a', {command: 'node', args: ['-e', 'x']}), null);
+  assert.equal(liveServer('a', {url: 'http://127.0.0.1:9/mcp'}), null);
+  assert.equal(
+    liveServer('a', {url: 'https://mcp.linear.app/mcp', disabled: true}),
+    null,
+  );
+
+  assert.match(
+    liveServer('linear', {url: 'https://mcp.linear.app/mcp'}),
+    /linear/,
+  );
+
+  assert.match(
+    liveServer('gh', {command: 'npx', args: ['server-github']}),
+    /npx/,
+  );
+
+  assert.ok(
+    SERVICE_ENV.test('SLACK_BOT_TOKEN') && SERVICE_ENV.test('GITHUB_TOKEN'),
+  );
+
+  assert.ok(
+    !SERVICE_ENV.test('ANTHROPIC_API_KEY') &&
+      MODEL_ENV.test('ANTHROPIC_API_KEY'),
+  );
+});

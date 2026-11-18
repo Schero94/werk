@@ -381,7 +381,7 @@ test('each step is refused until its proof holds, and the spec and merge wait fo
 
   write(
     'proof/summary.md',
-    '# Summary\n- Typecheck: passes\n- Lint: passes\n- Tests: 1 passed (proof/green.log)\n',
+    '# Summary\n- Typecheck: passes\n- Lint: passes\n- Tests: 1 passed (proof/green.log)\n## Performance\n- 300 threads, 2000 files: 40 ms p50, main was 45 ms\n',
   );
 
   assert.equal(
