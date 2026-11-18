@@ -67,6 +67,13 @@ export function SkillsPanel({projectId}: {projectId: string | null}) {
   const shown = view.skills.filter(s => matches(s, q));
   const globalSkills = shown.filter(s => s.scope === 'global');
   const projectSkills = shown.filter(s => s.scope === 'project');
+  // Written by the agent for this project, kept by the app; one in the project's folders of the same name hides one.
+  const learned = shown.filter(
+    s =>
+      s.scope === 'learned' &&
+      !view.skills.some(o => o.scope === 'project' && o.name === s.name),
+  );
+
   // Shipped with the app; one of the same name in the home or project folder replaces it.
   const builtIn = shown.filter(
     s =>
@@ -134,6 +141,26 @@ export function SkillsPanel({projectId}: {projectId: string | null}) {
           )}
         </SettingsCard>
       </SettingsGroup>
+
+      {projectId && learned.length > 0 && (
+        <SettingsGroup>
+          <SettingsGroupHead>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <SettingsGroupTitle>
+                Learned by n8n Loop{' '}
+                <SettingsCount>{learned.length}</SettingsCount>
+              </SettingsGroupTitle>
+              <SettingsGroupHint>
+                Written and improved by the agent as it works in this project,
+                kept by n8n Loop rather than in the repository.
+              </SettingsGroupHint>
+            </div>
+          </SettingsGroupHead>
+          <SettingsCard>
+            <SkillList skills={learned} />
+          </SettingsCard>
+        </SettingsGroup>
+      )}
 
       {projectId && globalSkills.length > 0 && (
         <SettingsGroup>
@@ -230,7 +257,7 @@ function SkillRow({
   const [open, setOpen] = useState(false);
 
   return (
-    <ItemRow className="gap-0 border-hairline-soft p-0 [&+&]:border-t">
+    <ItemRow className="gap-0 border-hairline-soft p-0 hover:bg-transparent [&+&]:border-t">
       <button
         type="button"
         className="flex w-full min-w-0 items-center gap-2.5 py-3.5 text-left"

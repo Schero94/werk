@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 
 import {
   type AgentEventInput,
+  type ApprovalPolicy,
   type CoreEvent,
   SPAWN_AGENT,
   type TurnStatus,
@@ -39,6 +40,8 @@ export interface AgentType {
   /** It also gets the connected services' tools that only read, in a tool catalog of its own. */
   services?: boolean;
   maxSteps: number;
+  /** What it may do without asking; it can't ask anyone. Read-only by default. */
+  policy?: ApprovalPolicy;
 }
 
 const pick = (...names: string[]): Tools =>
@@ -62,6 +65,35 @@ export const AGENT_TYPES: Record<string, AgentType> = {
     services: true,
     maxSteps: 200,
   },
+};
+
+/**
+ * A subagent that may run commands and write files, so it can rerun a piece of work's proof from a clean start. It is
+ * not in `AGENT_TYPES`: only threads that opt in through `AgentToolsOptions.extraTypes` (Factory work) can start it.
+ * Under `auto`, what could do harm outside the workspace (a push, `rm -rf`) is refused, since it can't ask anyone.
+ */
+export const RUNNER_AGENT: AgentType = {
+  description:
+    'Runs things and checks them: reruns commands, tests and the app from a clean start, and writes its evidence to the files the task names. Unlike explore it can run any command and write files, so use it only to re-execute proof, never to make the change. Returns a report of what it ran and what happened.',
+  role: {
+    intro: SUBAGENT_INTRO,
+    howToWork: `- You rerun and check: run the commands and drive the app the task names, from a clean start, and compare what happens with what was claimed. Don't fix the change itself; report what is wrong.
+- Write evidence (logs, screenshots, notes) only to the folder the task names. Don't push, and don't delete anything you didn't create.
+- Your final message is all the main agent gets: lead with agree or disagree, then for each claim say what you ran, what happened, and the file that shows it. Say what you couldn't run and why. Keep it under about 400 words.`,
+  },
+  tools: pick(
+    'read_file',
+    'list_files',
+    'search',
+    'run_command',
+    'command_output',
+    'command_stop',
+    'write_file',
+    'edit_file',
+  ),
+  services: true,
+  maxSteps: 200,
+  policy: 'auto',
 };
 
 /** A subagent's run, saved as it goes so it survives the app quitting or crashing and can be resumed. */
@@ -122,6 +154,8 @@ export interface AgentToolsOptions {
    * read-only tools, allowed without asking; without this they work in the workspace only.
    */
   services?: readonly ToolNamespace[];
+  /** Kinds of subagent only this session gets, on top of `AGENT_TYPES`. */
+  extraTypes?: Record<string, AgentType>;
   store: AgentStore;
   /** The parent session's id; subagents of the same kind share a prompt cache key under it. */
   parentId: string;
@@ -151,11 +185,12 @@ const HOW_TO_WORK = `Hand exploration that would mean reading across many files,
 export function agentTools(opts: AgentToolsOptions): ToolProvider {
   const limit = semaphore(opts.maxConcurrent ?? 4);
   const active = new Set<string>();
-  const names = Object.keys(AGENT_TYPES) as [string, ...string[]];
+  const types = {...AGENT_TYPES, ...opts.extraTypes};
+  const names = Object.keys(types) as [string, ...string[]];
 
   const spawnAgent = defineTool({
     description: `Run a subagent on a task. It works on its own and returns a report. Agent types:\n${Object.entries(
-      AGENT_TYPES,
+      types,
     )
       .map(([name, t]) => `- ${name}: ${t.description}`)
       .join('\n')}`,
@@ -181,7 +216,7 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
         ),
     }),
     async run(input, ctx) {
-      const type = AGENT_TYPES[input.agent];
+      const type = types[input.agent];
       if (!type)
         return fail(
           `No agent type "${input.agent}". Types: ${names.join(', ')}`,
@@ -309,7 +344,7 @@ async function runAgent(
     ...(opts.providerOptions ? {providerOptions: opts.providerOptions} : {}),
     ...(opts.modelHarness ? {modelHarness: opts.modelHarness} : {}),
     ...(opts.sandbox ? {sandbox: opts.sandbox} : {}),
-    policy: 'read-only',
+    policy: type.policy ?? 'read-only',
     maxSteps: type.maxSteps,
     tools: type.tools,
     ...servicesFor(type, opts),

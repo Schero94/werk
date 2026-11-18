@@ -1,0 +1,3 @@
+{
+  "turns": [{"expect": "hi", "say": "Hello from the fake model."}]
+}

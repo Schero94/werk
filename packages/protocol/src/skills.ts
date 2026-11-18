@@ -3,11 +3,15 @@ import {z} from 'zod';
 /** The tool the agent loads a skill with, by the name the model sees. */
 export const LOAD_SKILL = 'load_skill';
 
+/** The tool the agent creates, updates and notes on its own learned skills with. */
+export const WRITE_SKILL = 'skill';
+
 /**
- * Where a skill was found: shipped with the app, in the user's home (for every project), or in one of a project's
- * folders. A skill of the same name found later in that order replaces it.
+ * Where a skill was found: shipped with the app, in the user's home (for every project), learned by the agent for this
+ * project (kept by n8n Loop, not in the repository), or in one of a project's folders. A skill of the same name found
+ * later in that order replaces it.
  */
-export const SkillScope = z.enum(['app', 'global', 'project']);
+export const SkillScope = z.enum(['app', 'global', 'learned', 'project']);
 export type SkillScope = z.infer<typeof SkillScope>;
 
 /** A folder holding a `SKILL.md`, whose frontmatter names the skill and says when to use it. */

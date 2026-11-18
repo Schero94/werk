@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 
 import type {HubView} from '@/features/automations';
+import type {FactoryLocation} from '@/features/factory';
 import {host} from '@/lib/host';
 
 import type {ProjectEditor} from './use-project-editor';
@@ -16,10 +17,12 @@ export interface NavLocation {
   thread: string | null;
   tab: string | null;
   settings: boolean;
-  railPage: 'settings' | 'memory';
+  railPage: 'settings' | 'memory' | 'factory';
   settingsTab: string;
   settingsProvider: string | null;
   memoryView: string;
+  /** Factory's project and page. */
+  factory: FactoryLocation;
   usage: boolean;
   /** The Inbox or an Automations page, or null. */
   hub: HubView | null;
@@ -41,7 +44,9 @@ function visible(l: NavLocation): string {
     : l.settings
       ? l.railPage === 'memory'
         ? {memory: l.memoryView}
-        : {settings: l.settingsTab, provider: l.settingsProvider}
+        : l.railPage === 'factory'
+          ? {factory: l.factory}
+          : {settings: l.settingsTab, provider: l.settingsProvider}
       : l.usage
         ? {usage: true}
         : l.hub

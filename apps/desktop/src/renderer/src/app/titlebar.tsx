@@ -1,5 +1,10 @@
 import type {Project} from '@n8n-loop/protocol/host-api/types';
-import {CalendarClockIcon, ChartColumnIcon, InboxIcon} from 'lucide-react';
+import {
+  CalendarClockIcon,
+  ChartColumnIcon,
+  FactoryIcon,
+  InboxIcon,
+} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
 import {CostTag} from '@/components/cost-tag';
@@ -26,6 +31,7 @@ export function Titlebar({
   tabs,
   showingUsage = false,
   memory,
+  factory,
   hub,
   automation,
   cost,
@@ -60,6 +66,8 @@ export function Titlebar({
   showingUsage?: boolean;
   /** The Memory page is open, at this section; the breadcrumb names it. */
   memory?: string | null;
+  /** The Factory page is open, for this project; the breadcrumb names both. */
+  factory?: Project | null;
   /** What the thread has cost so far in USD; hidden when absent. */
   cost?: number;
   /** Opens the cost breakdown, from the thread cost. */
@@ -69,7 +77,16 @@ export function Titlebar({
 }) {
   return (
     <div className="flex min-w-0 flex-1 items-center gap-0.5">
-      {memory ? (
+      {factory !== undefined && factory !== null ? (
+        <Breadcrumb>
+          <span className={BREADCRUMB_ITEM}>
+            <FactoryIcon size={14} />
+            <BreadcrumbText>Factory</BreadcrumbText>
+          </span>
+          <BreadcrumbSeparator />
+          <BreadcrumbCurrent>{factory.name}</BreadcrumbCurrent>
+        </Breadcrumb>
+      ) : memory ? (
         <Breadcrumb>
           <span className={BREADCRUMB_ITEM}>
             <BrainIcon size={14} />

@@ -3,11 +3,13 @@ import {join} from 'node:path';
 
 import {
   agentTools,
+  RUNNER_AGENT,
   appTools,
   askUserTools,
   type Catalog,
   memoryTools,
   mergeProviders,
+  scanSkills,
   type SettingsHost,
   skillsForSession,
   snapshotCatalog,
@@ -36,6 +38,7 @@ import {codeGuideTools} from './code-guide';
 import {Dreamer} from './dreaming';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
+import {factoryOf} from './factory';
 import {GitQueue, type GitPlace} from './git-queue';
 import {invalidateSessions} from './handlers/mcp-handlers';
 import {applySettings} from './handlers/settings-handlers';
@@ -58,9 +61,11 @@ import {
   resolveRuntime,
   resolveSubagentModel,
 } from './runtime';
+import {SkillWatch} from './skill-watch';
 import {sandboxMounts} from './sources';
 import {JsonMemoryStore} from './stores/memory-store';
 import type {SettingsStore} from './stores/settings-store';
+import {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
 import {ThreadRegistry} from './thread-registry';
 import {localThreadRepos} from './thread-repos';
@@ -106,6 +111,10 @@ export class AppContext {
   readonly memory: MemoryStore;
   /** Tidies long-term memory once a day, as proposals the user approves. */
   readonly dreamer: Dreamer;
+  /** Skills the agent learned for each project, kept in the data folder rather than the repository. */
+  readonly learnedSkills: SkillStores;
+  /** Records how each use of a skill went, for the daily pass. */
+  readonly skillWatch: SkillWatch;
   /** The single gate for background memory writes, and the triggers that feed it. */
   readonly memoryWatch: MemoryWatch;
   /** Every model call memory makes, for what it costs and how it fails. */
@@ -160,6 +169,20 @@ export class AppContext {
     this.memoryCalls = new MemoryCallLog(env.dataDir);
     const memory = new JsonMemoryStore(env, () => settings.secretValues());
     this.memory = memory;
+    this.learnedSkills = new SkillStores(env.dataDir, () =>
+      settings.secretValues(),
+    );
+
+    this.skillWatch = new SkillWatch({
+      storeFor: threadId => {
+        const projectId = store.thread(threadId)?.projectId;
+
+        return projectId ? this.learnedFor(projectId) : undefined;
+      },
+      // A Factory turn ending says nothing; whether the host accepted the step does, and Factory records that.
+      skip: threadId => !!store.thread(threadId)?.factoryWorkId,
+    });
+
     this.memory.watch(() => push('memoryChanged', null));
     this.dreamer = new Dreamer({
       env,
@@ -177,6 +200,24 @@ export class AppContext {
           .filter(s => s.kind === 'system'),
       ],
       readSource: async (scope, from) => readMemorySource(store, scope, from),
+      skills: async scope => {
+        const project = store.projects.find(
+          p =>
+            memoryOn(store, p.id) &&
+            memoryScopeKey(projectMemoryScopes(store, p.id).project) ===
+              memoryScopeKey(scope),
+        );
+
+        if (!project) return undefined;
+        const dirs = this.mcpProject(project.id)?.dirs ?? [];
+        const others = [
+          ...(
+            await scanSkills(dirs, undefined, this.env.appSkillsDir)
+          ).values(),
+        ].map(s => ({name: s.name, description: s.description}));
+
+        return {store: this.learnedSkills.for(scope), others};
+      },
       gone: (scope, entries) => goneFromCode(store, scope, entries),
       // Asked when a run starts, by which time the watch exists.
       seen: () => this.memoryWatch.seen(),
@@ -293,25 +334,37 @@ export class AppContext {
       runtime: (projectId, threadId) => this.runtime(projectId, threadId),
       images: this.env.images,
       longTerm: {
-        render: async projectId =>
-          !memoryOn(store, projectId)
+        // Factory work keeps Factory's own memory, in its context, and adds nothing to n8n Loop's.
+        render: async (projectId, threadId) =>
+          !memoryOn(store, projectId) ||
+          factoryOf(this).isFactoryThread(threadId)
             ? ''
             : longTermForObserver(
                 this.memory,
                 projectMemoryScopes(store, projectId),
               ),
-        durable: (projectId, threadId, candidates) =>
-          this.memoryWatch.observed(projectId, threadId, candidates),
+        durable: (projectId, threadId, candidates) => {
+          if (!factoryOf(this).isFactoryThread(threadId))
+            this.memoryWatch.observed(projectId, threadId, candidates);
+        },
       },
       extraTools: async (projectId, threadId, sessionSandbox) => {
         const project = this.mcpProject(projectId) ?? {id: projectId, dirs: []};
         const onChanged = () => invalidateSessions(this);
+        const factory = factoryOf(this);
+        const factoryWork = factory.isFactoryThread(threadId);
 
         const [skills, mcp, memory] = await Promise.all([
-          skillsForSession(project.dirs, undefined, this.env.appSkillsDir),
+          skillsForSession(
+            project.dirs,
+            undefined,
+            this.env.appSkillsDir,
+            ((store = this.learnedFor(projectId)) =>
+              store && {store, threadId})(),
+          ),
           // An automation's run gets only the servers it was given.
           this.mcp.forSession(store.thread(threadId)?.mcpServers),
-          memoryOn(store, projectId)
+          memoryOn(store, projectId) && !factoryWork
             ? memoryTools({
                 store: this.memory,
                 threadId,
@@ -350,6 +403,10 @@ export class AppContext {
             sandbox,
             // The MCP servers this thread has; subagents get their read-only tools.
             services: mcp.deferred ?? [],
+            // Factory work may start a subagent that runs things, to rerun its proof.
+            ...(store.thread(threadId)?.factoryWorkId && {
+              extraTypes: {runner: RUNNER_AGENT},
+            }),
             store: store.agentStore(threadId),
             parentId: threadId,
           }),
@@ -357,6 +414,7 @@ export class AppContext {
           mcp,
           askUserTools(),
           automationRunGuidance(() => this.automations.view(), threadId),
+          ...[factory.tools(threadId)].filter(x => x !== undefined),
           codeGuideTools({threadDir: store.attachmentsDir(threadId)}),
           pageTools({
             threadId,
@@ -391,10 +449,13 @@ export class AppContext {
       },
       onThreadEvent: (threadId, event) => {
         this.memoryWatch.onEvent(threadId, event);
+        this.skillWatch.onEvent(threadId, event);
         this.automations.onThreadEvent(threadId, event);
+        factoryOf(this).onThreadEvent(threadId, event);
       },
       onTurnFinished: threadId => {
         void this.snapshots.request(threadId);
+        factoryOf(this).onTurnFinished(threadId);
         // The setup thread's first turn getting to the end means the machine is ready for every later cloud thread.
         const meta = store.thread(threadId);
         const cloud = meta && store.project(meta.projectId)?.cloud;
@@ -405,7 +466,11 @@ export class AppContext {
         )
           store.updateCloud(meta.projectId, {state: 'ready'});
         // Unread unless the user is looking at it right now; the renderer chimes when a thread turns unread.
-        if (!this.isWatching(threadId))
+        // Factory work finishing a step is routine: only a wait on the user or a failure is news.
+        const quiet =
+          !!meta?.factoryWorkId && !factoryOf(this).needsUser(threadId);
+
+        if (!quiet && !this.isWatching(threadId))
           store.updateThread(threadId, {unread: true});
       },
       onAttention: threadId => {
@@ -513,6 +578,7 @@ export class AppContext {
     });
 
     this.automations.start();
+    factoryOf(this).startWatching();
   }
 
   /**
@@ -624,6 +690,18 @@ export class AppContext {
   }
 
   runtime(projectId: string, threadId: string | null) {
+    const learned = this.learnedFor(projectId);
+    let writable: string[] = [];
+
+    // Opened when the sandbox is made, not when a skill is loaded: a sandbox made again later must still reach it.
+    if (learned)
+      try {
+        mkdirSync(learned.stateRoot, {recursive: true});
+        writable = [learned.stateRoot];
+      } catch {
+        // Scripts can't keep state; skills still load.
+      }
+
     const runtime = resolveRuntime(
       this.settings,
       this.store,
@@ -632,6 +710,7 @@ export class AppContext {
       projectId,
       threadId,
       this.cloud,
+      writable,
     );
 
     return {
@@ -639,6 +718,16 @@ export class AppContext {
       memoryModel:
         runtime.memoryModel && this.memoryCalls.tracking(runtime.memoryModel),
     };
+  }
+
+  /** The project's learned skills; none while its memory is off. */
+  learnedFor(projectId: string) {
+    if (!this.store.project(projectId) || !memoryOn(this.store, projectId))
+      return undefined;
+
+    return this.learnedSkills.for(
+      projectMemoryScopes(this.store, projectId).project,
+    );
   }
 
   /** The project's folders, where its skills folders live. */

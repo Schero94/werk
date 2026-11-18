@@ -72,6 +72,8 @@ import {
 } from '@/features/changes';
 import {appCommands} from '@/features/command-palette/app-commands';
 import {CommandPalette} from '@/features/command-palette/command-palette';
+import {QuickOpen} from '@/features/command-palette/quick-open';
+import {isQuickOpenShortcut} from '@/features/command-palette/quick-open-logic';
 import {
   Composer,
   ComposerControls,
@@ -92,6 +94,15 @@ import {
   observationsAt,
   windowAt,
 } from '@/features/context-meter';
+import {
+  factoryCommands,
+  type FactoryLocation,
+  FactoryNav,
+  FactoryPages,
+  isFactoryLocation,
+  useFactory,
+  useFactoryFolder,
+} from '@/features/factory';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {
   BackdropHostContext,
@@ -249,11 +260,20 @@ export function App() {
     isNullableString,
   );
 
-  // Memory is a rail page like settings: `showSettings` says one is open, this says which.
-  const [railPage, setRailPage] = useStoredState<'settings' | 'memory'>(
+  // Memory and Factory are rail pages like settings: `showSettings` says one is open, this says which.
+  const [railPage, setRailPage] = useStoredState<
+    'settings' | 'memory' | 'factory'
+  >(
     'rokura.railPage',
     'settings',
-    oneOf(['settings', 'memory'] as const),
+    oneOf(['settings', 'memory', 'factory'] as const),
+  );
+
+  // Factory's project and page; its project follows the open thread's until the user picks another there.
+  const [factoryAt, setFactoryAt] = useStoredState<FactoryLocation | null>(
+    'rokura.factory',
+    null,
+    isFactoryLocation,
   );
 
   const [memoryView, setMemoryView] = useStoredState<MemoryView>(
@@ -697,6 +717,20 @@ export function App() {
     commandTabs.tabs.some(t => t.id === tab) ||
     toolTabs.some(t => t.id === tab);
 
+  const factory = useFactory();
+  const factoryLoc: FactoryLocation = factoryAt ?? {
+    projectId: session?.projectId ?? workspace?.projects[0]?.id ?? null,
+    at: {page: 'inbox'},
+  };
+
+  const factoryFolder = useFactoryFolder(
+    showSettings && railPage === 'factory' ? factoryLoc.projectId : null,
+    factoryLoc.at.page,
+  );
+
+  const factoryWaiting =
+    factory?.work.filter(w => w.state === 'needs-you').length ?? 0;
+
   const history = useNavHistory(
     {
       thread: session?.threadId ?? null,
@@ -706,6 +740,7 @@ export function App() {
       settingsTab,
       settingsProvider,
       memoryView,
+      factory: factoryLoc,
       usage: showUsage,
       hub,
       editor,
@@ -732,6 +767,7 @@ export function App() {
       setSettingsTab(l.settingsTab as SettingsTabId);
       setSettingsProvider(l.settingsProvider);
       setMemoryView(l.memoryView as MemoryView);
+      setFactoryAt(l.factory);
       setShowUsage(l.usage);
       setHub(l.hub);
       setEditor(l.editor);
@@ -791,6 +827,33 @@ export function App() {
 
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
+
+  // Cmd+P (Ctrl+P elsewhere) opens a file by name. Shown only where the project's files are (see QuickOpen below).
+  const [quickOpen, setQuickOpen] = useState(false);
+  const canQuickOpen =
+    Boolean(explorerKey) && !cloudThread && placement !== 'cloud';
+
+  useEffect(() => {
+    if (!canQuickOpen) {
+      setQuickOpen(false);
+
+      return;
+    }
+
+    const onKey = (e: KeyboardEvent) => {
+      if (!isQuickOpenShortcut(e, navigator.platform.startsWith('Mac'))) return;
+      // A terminal's Ctrl+P is the shell's.
+      if ((e.target as Element | null)?.closest?.('.xterm')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPaletteOpen(false);
+      setQuickOpen(open => !open);
+    };
+
+    window.addEventListener('keydown', onKey, true);
+
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [canQuickOpen]);
 
   // Cmd+F finds in the window, as in Chrome; an open search follows the window to whatever it shows next.
   useFindShortcut(
@@ -1026,6 +1089,27 @@ export function App() {
   };
 
   const showingMemory = showSettings && railPage === 'memory';
+  const showingFactory = showSettings && railPage === 'factory';
+
+  // Factory opens on the project in front: the open thread's, unless the user picked another in Factory.
+  const openFactory = (next?: FactoryLocation) => {
+    setShowUsage(false);
+    setHub(null);
+    setEditor(undefined);
+    setFactoryAt(
+      next ??
+        (factoryAt && showingFactory
+          ? factoryAt
+          : {
+              projectId: session?.projectId ?? factoryLoc.projectId,
+              at: {page: 'inbox'},
+            }),
+    );
+
+    setRailPage('factory');
+    setShowSettings(true);
+  };
+
   const memoryLabel =
     memoryView === 'pending'
       ? 'Overview'
@@ -1393,6 +1477,22 @@ export function App() {
       reportProblem:
         thread && canExport() ? () => openExport(thread.id) : undefined,
       importThread: canExport() ? () => void openImport() : undefined,
+      factory: factoryCommands({
+        view: factory,
+        at: showingFactory
+          ? factoryLoc
+          : {
+              projectId: project?.id ?? factoryLoc.projectId,
+              at: {page: 'inbox'},
+            },
+        open: showingFactory,
+        projectName: id => workspace?.projects.find(p => p.id === id)?.name,
+        go: openFactory,
+        openThread: id => {
+          toThread();
+          void host.openThread(id);
+        },
+      }),
     });
 
   return (
@@ -1426,7 +1526,11 @@ export function App() {
           panelTabs={<PanelTabs tab={panelTab} onTab={setPanelTab} />}
         >
           <Titlebar
-            settingsTab={showSettings && !showingMemory ? settingsTab : null}
+            settingsTab={
+              showSettings && !showingMemory && !showingFactory
+                ? settingsTab
+                : null
+            }
             settingsPage={
               settingsTab === 'models'
                 ? settings?.credentials.find(c => c.id === settingsProvider)
@@ -1438,6 +1542,13 @@ export function App() {
               setSettingsTab(tab);
             }}
             memory={showingMemory ? memoryLabel : null}
+            factory={
+              showingFactory
+                ? (workspace?.projects.find(
+                    p => p.id === factoryLoc.projectId,
+                  ) ?? null)
+                : undefined
+            }
             hub={
               hubPage && {
                 section: hubPage.page === 'inbox' ? 'inbox' : 'automations',
@@ -1598,6 +1709,8 @@ export function App() {
               setHub(null);
               setEditor(undefined);
             }}
+            onFactory={() => openFactory()}
+            factoryBadge={factoryWaiting}
             onMemory={openMemory}
             onSettings={() => openSettings()}
           />
@@ -1621,17 +1734,29 @@ export function App() {
               onNewProject={() => openProject(null)}
               onEditProject={openProject}
               onOpenCloudSettings={() => openSettings('cloud')}
-              settingsTab={showSettings && !showingMemory ? settingsTab : null}
+              settingsTab={
+                showSettings && !showingMemory && !showingFactory
+                  ? settingsTab
+                  : null
+              }
               onSettingsTab={tab => {
                 setSettingsProvider(null);
                 setSettingsTab(tab);
               }}
-              memoryNav={
+              pageNav={
                 showingMemory ? (
                   <MemoryNav
                     data={memory}
                     view={memoryView}
                     onView={setMemoryView}
+                  />
+                ) : showingFactory ? (
+                  <FactoryNav
+                    projects={workspace?.projects ?? []}
+                    view={factory}
+                    folder={factoryFolder}
+                    at={factoryLoc}
+                    onGo={setFactoryAt}
                   />
                 ) : null
               }
@@ -1792,7 +1917,21 @@ export function App() {
                       style={pageFade}
                       className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
                     >
-                      {showingMemory ? (
+                      {showingFactory ? (
+                        <FactoryPages
+                          at={factoryLoc}
+                          onGo={setFactoryAt}
+                          view={factory}
+                          folder={factoryFolder}
+                          projects={workspace?.projects ?? []}
+                          models={settings?.models ?? []}
+                          defaultModelId={settings?.defaultModelId ?? null}
+                          onOpenThread={id => {
+                            setShowSettings(false);
+                            void host.openThread(id);
+                          }}
+                        />
+                      ) : showingMemory ? (
                         <MemoryPage
                           data={memory}
                           view={memoryView}
@@ -2378,6 +2517,21 @@ export function App() {
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         commands={paletteCommands}
+      />
+      <QuickOpen
+        open={quickOpen && canQuickOpen}
+        onOpenChange={setQuickOpen}
+        recent={fileTabs.tabs.map(t => t.path)}
+        projects={workspace.projects}
+        currentProjectId={project?.id ?? null}
+        onSwitchProject={id => {
+          toThread();
+          void host.newThread(id);
+        }}
+        onOpen={path => {
+          toThread();
+          setActiveTabId(openProjectFile(path));
+        }}
       />
       <ExportDialog />
       <ImportDialog
