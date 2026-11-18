@@ -28,6 +28,13 @@ const SUMMARY_TOPICS = [
   ['tests', /\btests?\b/i],
 ] as const;
 
+/** The things a heavy user has plenty of; a dataset line names how many. */
+const SCALE_LINE =
+  /\b(\d[\d,_]{2,})\s*(files?|threads?|projects?|mcp|servers?|messages?|turns?|items?|rows?|entries|memories|skills|automations?|worktrees?)\b/i;
+
+const TIMING = /\b\d+(\.\d+)?\s?(ms|s|sec|seconds|fps)\b/i;
+const BASELINE = /\b(before|baseline|budget|main|previous|was)\b/i;
+
 const UI_FILE = /\.(tsx|jsx|css|html|svelte|vue)$/i;
 const EMBEDDED_IMAGE = /!\[[^\]]*\]\([^)]+\)/;
 
@@ -75,6 +82,9 @@ export function proveProblem(input: {
   if (missing.length)
     return `proof/summary.md says nothing about ${missing.map(([n]) => n).join(', ')}. Run them and link the output, or write "n/a: why".`;
 
+  const slow = perfProblem(summary);
+  if (slow) return slow;
+
   const undone = [
     ...notDone(summary),
     ...input.checkProof.flatMap(p => (isImage(p.path) ? [] : notDone(p.text))),
@@ -91,6 +101,26 @@ export function proveProblem(input: {
   }
 
   return null;
+}
+
+/**
+ * Speed is proven at the size a heavy user has, not on a demo: summary.md needs a "## Performance" section that names
+ * the dataset (hundreds or thousands of files, threads, projects, MCP servers…), the timings measured on it, and what
+ * they are compared with (main before the change, or a budget). Only the user can waive it.
+ */
+export function perfProblem(summary: string): string | null {
+  const text = section(summary, 'performance');
+  if (text === null)
+    return 'proof/summary.md needs a "## Performance" section: the feature timed on a large dataset (e.g. `loopctl seed scale`: 25 projects, 2000 files each, 300 threads, 40 MCP servers), with the timings and what they are compared with.';
+  if (WAIVED.test(text)) return null;
+  if (!SCALE_LINE.test(text))
+    return 'Performance must name the dataset it ran on, with counts in the hundreds or more, e.g. "300 threads, 2000 files, 40 MCP servers". A demo-sized seed proves nothing about speed.';
+  if (!TIMING.test(text))
+    return 'Performance has no timings. Measure the feature on that dataset (p50 and p95 in ms) and write the numbers.';
+
+  return BASELINE.test(text)
+    ? null
+    : 'Performance has nothing to compare with. Time main before the change, or state the budget, so a reader can see whether it got slower.';
 }
 
 /** Review: a design review and a code review in one report; every finding is a checkbox, ticked once fixed or answered. */

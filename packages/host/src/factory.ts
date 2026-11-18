@@ -156,6 +156,8 @@ const STARTER_RULES: Record<FactoryStep, string[]> = {
     'Prove each check as close to a customer as possible: unit, then the running app, then a packaged build.',
     'When no skill can reproduce a customer situation, create one with the skill tool before going on.',
     'Run typecheck, lint and tests, and write proof/summary.md: what changed, each check with its proof, and for a change that can be seen the before and after screenshots embedded, next to the reference they should match. A person approves from it.',
+    'Prove speed at a heavy user\'s size, not a demo seed: seed hundreds of threads, thousands of files, dozens of projects and MCP servers (loopctl seed scale), time the feature there and against main, and write a "## Performance" section in proof/summary.md with the dataset, p50 and p95, and the comparison.',
+    'Live tests run the app under test on a throwaway home, never your own: no live MCP servers or outside services in it (only models may be real). loopctl checks this in doctor.',
     'Never leave a check skipped or code-level only: do it, or ask the user to waive it.',
   ],
   review: [
@@ -823,6 +825,7 @@ export class Factory {
       if (!config) throw new Error('Factory is off for this project.');
       const model = this.modelFor(config, w.step);
       const servers = config.steps.find(s => s.step === w.step)?.mcpServers;
+
       this.ctx.store.updateThread(threadId, {
         modelId: model.id,
         mcpServers: servers ?? undefined,
