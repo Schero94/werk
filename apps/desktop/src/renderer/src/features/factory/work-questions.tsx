@@ -4,7 +4,7 @@ import {
   type FactoryQuestionerRun,
   type FactoryStep,
 } from '@n8n-loop/protocol/host-api/factory';
-import {MessageCircleQuestionMarkIcon} from 'lucide-react';
+import {ChevronRightIcon, MessageCircleQuestionMarkIcon} from 'lucide-react';
 
 import {
   ItemDetail,
@@ -48,7 +48,13 @@ const OUTCOME: Record<
   FactoryQuestionerRun['outcome'],
   {tone: StatusTone; text: (r: FactoryQuestionerRun) => string}
 > = {
-  reading: {tone: 'idle', text: () => 'Reading…'},
+  reading: {
+    tone: 'idle',
+    text: r =>
+      researching(r)
+        ? `Researching… ${plural(r.lookups?.length ?? 0, 'lookup')}`
+        : 'Reading…',
+  },
   asked: {
     tone: 'warn',
     text: r => `Asked ${plural(r.count ?? 0, 'question')}`,
@@ -63,6 +69,24 @@ const OUTCOME: Record<
     tone: 'bad',
     text: () => "Couldn't run; the step went on without it",
   },
+};
+
+/** Still looking things up, before it reads the step itself. Only a first read researches. */
+const researching = (r: FactoryQuestionerRun) =>
+  r.outcome === 'reading' &&
+  r.kind === 'ask' &&
+  r.research === undefined &&
+  r.researchError === undefined;
+
+/** Where its research looked, services first, e.g. "linear, notion, workspace". */
+const lookedIn = (r: FactoryQuestionerRun) => {
+  const where = [...new Set((r.lookups ?? []).map(l => l.service))];
+
+  return where.sort(
+    (a, b) =>
+      Number(a === 'workspace') - Number(b === 'workspace') ||
+      a.localeCompare(b),
+  );
 };
 
 const took = (r: FactoryQuestionerRun) => {
@@ -82,8 +106,16 @@ export function questionerNotice(
   const last = runs?.at(-1);
   if (!last) return null;
 
-  if (last.outcome === 'reading')
-    return {tone: 'idle', text: `Questioner reading ${stepName(last.step)}`};
+  if (last.outcome === 'reading') {
+    const where = lookedIn(last);
+
+    return {
+      tone: 'idle',
+      text: researching(last)
+        ? `Questioner researching ${stepName(last.step)}${where.length ? ` in ${where.join(', ')}` : ''}`
+        : `Questioner reading ${stepName(last.step)}`,
+    };
+  }
 
   if (last.outcome === 'failed')
     return {
@@ -124,7 +156,10 @@ export function StepQuestioner({
 
   const {tone, label} =
     last.outcome === 'reading'
-      ? {tone: 'idle' as const, label: 'reading'}
+      ? {
+          tone: 'idle' as const,
+          label: researching(last) ? 'researching' : 'reading',
+        }
       : last.outcome === 'failed'
         ? {tone: 'bad' as const, label: 'failed'}
         : open > 0
@@ -168,6 +203,8 @@ export function StepQuestioner({
               {r.kind === 'ask' ? 'Read the step' : 'Read the answers'}:{' '}
               {OUTCOME[r.outcome].text(r).toLowerCase()}
               {r.outcome === 'failed' && r.error ? ` (${r.error})` : ''}
+              {lookedIn(r).length > 0 &&
+                ` · looked in ${lookedIn(r).join(', ')}`}
             </span>
           ))}
         </div>
@@ -218,6 +255,7 @@ export function WorkQuestioners({
                       {r.error}
                     </p>
                   )}
+                  <QuestionerResearch run={r} />
                 </ItemText>
               </ItemMain>
             </ItemRow>
@@ -225,6 +263,53 @@ export function WorkQuestioners({
         })}
       </SettingsCard>
     </SettingsGroup>
+  );
+}
+
+/**
+ * What a questioner's research looked at and found, folded: where it looked on one line, and the report and every
+ * lookup when opened. A research that stopped short says so; the questioner then asked from the work alone.
+ */
+function QuestionerResearch({run}: {run: FactoryQuestionerRun}) {
+  const lookups = run.lookups ?? [];
+  const where = lookedIn(run);
+  if (!lookups.length && !run.research && !run.researchError) return null;
+
+  return (
+    <div className="mt-1 flex flex-col gap-1 type-small">
+      {run.researchError && (
+        <p className="text-pretty break-words text-amber-700 dark:text-amber-400">
+          {run.researchError}. It asked from the work alone.
+        </p>
+      )}
+      <details className="group/research">
+        <summary className="flex cursor-pointer list-none items-center gap-1 text-muted-ink hover:text-ink [&::-webkit-details-marker]:hidden">
+          <ChevronRightIcon
+            size={12}
+            className="shrink-0 transition-[rotate] duration-(--duration-fast) ease-(--ease-out) group-open/research:rotate-90"
+          />
+          {researching(run) ? 'Researching' : 'Researched'}
+          {where.length > 0 && ` in ${where.join(', ')}`} ·{' '}
+          {plural(lookups.length, 'lookup')}
+        </summary>
+        <div className="mt-1.5 ml-1.5 flex flex-col gap-2 border-hairline border-l pl-3">
+          {run.research && (
+            <p className="text-pretty break-words whitespace-pre-wrap text-body-strong">
+              {run.research}
+            </p>
+          )}
+          {lookups.length > 0 && (
+            <ul className="flex flex-col gap-0.5 font-mono text-[11.5px] text-muted-ink">
+              {lookups.map((l, i) => (
+                <li key={i} className="truncate">
+                  <span className="text-muted-soft">{l.service}</span> {l.what}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </details>
+    </div>
   );
 }
 

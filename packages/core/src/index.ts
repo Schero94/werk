@@ -290,6 +290,7 @@ export {
 } from './control/capabilities/tools/registry.ts';
 export {
   catalogTools,
+  readOnlyNamespaces,
   type ToolNamespace,
 } from './control/capabilities/tools/tool-catalog.ts';
 export {spillLargeOutput} from './execution/tool-output.ts';

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync} from 'node:fs';
+import {mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {mock, test} from 'node:test';
 
 import type {FactoryQuestion} from '@n8n-loop/protocol/host-api/factory';
+import {LocalSandbox} from '@n8n-loop/sandbox';
 
 import {questionersOf} from '../src/factory-questions.ts';
 import {computeStats} from '../src/factory-stats.ts';
@@ -186,6 +187,115 @@ test('with no model to reach, a questioner says so instead of passing the step s
         '/nowhere',
       ),
     );
+  } finally {
+    await s.close();
+  }
+});
+
+const usage = {
+  inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+  outputTokens: {total: 5, text: 5, reasoning: 0},
+};
+
+/** A language model that streams the given replies in order. */
+function fakeModel(replies: unknown[][]) {
+  let next = 0;
+
+  return {
+    specificationVersion: 'v4',
+    provider: 'fake',
+    modelId: 'fake',
+    supportedUrls: {},
+    async doGenerate() {
+      throw new Error('unused');
+    },
+    async doStream() {
+      const chunks = replies[next++] ?? [];
+
+      return {
+        stream: new ReadableStream({
+          start(c) {
+            for (const chunk of chunks) c.enqueue(chunk);
+            c.close();
+          },
+        }),
+      };
+    },
+  };
+}
+
+test('before it asks, a questioner researches read-only and the page sees what it looked at', async () => {
+  const s = setUp();
+  const work = mkdtempSync(join(tmpdir(), 'rokura-q-work-'));
+  writeFileSync(join(work, 'queue.ts'), 'export const retries = 3;\n');
+
+  try {
+    mock.method(s.q, 'modelFor', () => ({
+      model: fakeModel([
+        [
+          {
+            type: 'tool-call',
+            toolCallId: 'c1',
+            toolName: 'read_file',
+            input: JSON.stringify({path: 'queue.ts'}),
+          },
+          {
+            type: 'finish',
+            usage,
+            finishReason: {unified: 'tool-calls', raw: 'tool-calls'},
+          },
+        ],
+        [
+          {type: 'text-start', id: 't'},
+          {type: 'text-delta', id: 't', delta: 'queue.ts:1 retries 3 times.'},
+          {type: 'text-end', id: 't'},
+          {type: 'finish', usage, finishReason: {unified: 'stop', raw: 'stop'}},
+        ],
+      ]),
+      contextWindow: 100_000,
+    }));
+
+    mock.method(s.host.context, 'runtime', () => ({
+      sandbox: new LocalSandbox({root: work, isolation: 'none'}),
+    }));
+
+    const seen: unknown[] = [];
+
+    const found = await s.q.research(
+      {id: 'w', projectId: 'p', threadId: null} as never,
+      'spec',
+      '<goal>retry</goal>',
+      patch => seen.push(patch),
+    );
+
+    assert.equal(found.error, null);
+    assert.equal(found.report, 'queue.ts:1 retries 3 times.');
+    assert.deepEqual(found.lookups, [
+      {service: 'workspace', what: 'read_file: queue.ts'},
+    ]);
+
+    // The page heard of the lookup while it ran, then of the report.
+    assert.deepEqual(seen.at(-1), {
+      lookups: [{service: 'workspace', what: 'read_file: queue.ts'}],
+      research: 'queue.ts:1 retries 3 times.',
+    });
+  } finally {
+    await s.close();
+  }
+});
+
+test('research that cannot run leaves the questioner to ask from the work alone', async () => {
+  const s = setUp();
+
+  try {
+    const found = await s.q.research(
+      {id: 'w', projectId: 'p', threadId: null} as never,
+      'build',
+      'm',
+    );
+
+    assert.equal(found.report, null);
+    assert.match(found.error!, /Research couldn't run/);
   } finally {
     await s.close();
   }
