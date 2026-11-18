@@ -132,7 +132,8 @@ function subagents(s: Awaited<ReturnType<typeof setUp>>, threadId: string) {
     id === threadId ? [...real(id), ...extra] : real(id),
   );
 
-  return () => extra.push({type: 'agent.started'} as never);
+  return (agent = 'explore') =>
+    extra.push({type: 'agent.started', agent} as never);
 }
 
 test('Factory is off until turned on, and turning it on writes .factory/ with rules for every step', async () => {
@@ -311,7 +312,7 @@ test('each step is refused until its proof holds, and the spec and merge wait fo
   assert.match(
     (await finish({step: 'repro', summary: 'r', proof: ['proof/red.log']}))
       .message,
-    /None of the proof shows a failure/,
+    /None of the proof shows the problem/,
   );
 
   assert.match(
@@ -367,6 +368,22 @@ test('each step is refused until its proof holds, and the spec and merge wait fo
   );
 
   write('proof/green.log', '1 passed\n');
+  assert.match(
+    (
+      await finish({
+        step: 'prove',
+        summary: 'Green',
+        checks: [{text: check, proof: 'proof/green.log'}],
+      })
+    ).message,
+    /proof\/summary\.md/,
+  );
+
+  write(
+    'proof/summary.md',
+    '# Summary\n- Typecheck: passes\n- Lint: passes\n- Tests: 1 passed (proof/green.log)\n',
+  );
+
   assert.equal(
     (
       await finish({
@@ -387,6 +404,9 @@ test('each step is refused until its proof holds, and the spec and merge wait fo
 
   // Review and Verify: only after a fresh subagent ran in the step.
   write('proof/review.md', 'Looks right.\n');
+  const reviewed =
+    '## Design\nReference: app.ts\n- [x] Matches\n## Code\n- [x] Small\n';
+
   assert.match(
     (await finish({step: 'review', summary: 'r', proof: ['proof/review.md']}))
       .message,
@@ -394,6 +414,20 @@ test('each step is refused until its proof holds, and the spec and merge wait fo
   );
 
   subagent();
+  assert.match(
+    (await finish({step: 'review', summary: 'OK', proof: ['proof/review.md']}))
+      .message,
+    /## Design/,
+  );
+
+  write('proof/review.md', `${reviewed}- [ ] Rename it\n`);
+  assert.match(
+    (await finish({step: 'review', summary: 'OK', proof: ['proof/review.md']}))
+      .message,
+    /still open/,
+  );
+
+  write('proof/review.md', reviewed);
   assert.equal(
     (await finish({step: 'review', summary: 'OK', proof: ['proof/review.md']}))
       .ok,
@@ -404,14 +438,21 @@ test('each step is refused until its proof holds, and the spec and merge wait fo
   await new Promise(r => setTimeout(r, 20));
 
   write('proof/verify.md', 'Agreed.\n');
-  // Review's subagent doesn't count for Verify.
+  // Review's subagent doesn't count for Verify, and neither does one that can only read.
   assert.match(
     (await finish({step: 'verify', summary: 'v', proof: ['proof/verify.md']}))
       .message,
-    /fresh subagent/,
+    /fresh runner subagent/,
   );
 
   subagent();
+  assert.match(
+    (await finish({step: 'verify', summary: 'v', proof: ['proof/verify.md']}))
+      .message,
+    /runner subagent/,
+  );
+
+  subagent('runner');
   assert.match(
     (await finish({step: 'verify', summary: 'v', proof: ['proof/verify.md']}))
       .message,

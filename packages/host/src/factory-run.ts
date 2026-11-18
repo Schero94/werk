@@ -23,15 +23,15 @@ export const FACTORY_SECTION = `Factory works one goal end to end in its own wor
 export const STEP_NEEDS: Record<FactoryStep, string> = {
   spec: 'spec.md in the work folder; checks: the "Done when" list, each something a command, a screenshot or a file can prove; plan: for each later step, the skills it will load and the ones missing that it must write, picked by how each has gone.',
   repro:
-    'proof: files in proof/ that show the problem before any fix, e.g. a failing test run. At least one must show a failure.',
+    'proof: files in proof/ that show the problem before any fix: a log with the failure in it, or a screenshot named repro-… or before-…. Install dependencies first when the worktree has no node_modules.',
   build: 'the change itself: files changed on the branch outside .factory/.',
   prove:
-    'checks: every check from the spec, each with the proof file that shows it holds.',
+    'checks: every check from the spec, each with the proof file that shows it holds. Also proof/summary.md, the page the user approves from: what changed; a line per check with its proof; typecheck, lint and tests (or "n/a: why"); for a change that can be seen, the before and after screenshots embedded with ![…](path) next to the reference they should match. Nothing may say skipped or not run, unless the user waived it ("Waived by user: …" on that line, after you asked).',
   review:
-    'proof: the review (e.g. proof/review.md) by a fresh subagent you started with spawn_agent in this step, given only the spec, the diff and the proof. Fix or answer every finding first.',
+    'proof: the review (e.g. proof/review.md) by a fresh subagent you started with spawn_agent in this step, given only the spec, the diff and the proof. Two sections: "## Design" (starts with "Reference: <the component it should match>"; compares layout, spacing, colours and behaviour with it, flags custom styles) and "## Code" (is it small, modular, readable; no side effects in render; logic in hooks or modules instead of piled into big components). Every finding is a checkbox; fix or answer it, then tick it. Open ones are refused.',
   verify:
-    'verdict: agree or disagree, from a fresh subagent you started with spawn_agent in this step that reran every proof from a clean start; proof: its report. Disagree sends the work back to Build.',
-  pr: 'pr: the pull request link. Everything committed and pushed first; the PR description has the spec, the checks and links to their proof.',
+    'verdict: agree or disagree, from a fresh subagent you started with spawn_agent (agent: "runner", which can run commands and the app; explore only reads) in this step that reran every proof from a clean start; proof: its report. A report that says something could not be run is refused. Disagree sends the work back to Build.',
+  pr: 'pr: the pull request link. Everything committed and pushed first, proof files included (git ignores *.log: save as .txt or git add -f). The description has the spec, the checks and proof/summary.md with its screenshots embedded (link the committed files, e.g. https://github.com/<owner>/<repo>/blob/<branch>/<path>?raw=true). The PR holds only this work: the branch must not carry other commits.',
   merge:
     'merged: true, once the pull request is merged. Push the branch before merging so the last log entry goes with it.',
 };
