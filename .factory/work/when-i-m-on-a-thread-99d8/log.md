@@ -26,3 +26,9 @@ Accepted after 2 refusals.
 
 Proof: [`proof/summary.md`](proof/summary.md), [`proof/test.log`](proof/test.log), [`proof/check.log`](proof/check.log), [`proof/thread.png`](proof/thread.png), [`proof/subpage.png`](proof/subpage.png), [`proof/query.png`](proof/query.png), [`proof/open.png`](proof/open.png), [`proof/esc.png`](proof/esc.png), [`proof/esc-cmdk.png`](proof/esc-cmdk.png), [`proof/repro-red.log`](proof/repro-red.log)
 
+## 5. Review · 2026-11-18 00:37 · Claude Sonnet 5.5
+
+Fresh subagent reviewed diff/spec/proof. Fixed: Ctrl+P alias conflict, xterm skip, canQuickOpen gating/reset, stale/empty/error search states, active clamp, dedupe+cap with test. Answered the rest. Typecheck clean, 114 tests pass.
+
+Proof: [`proof/review.md`](proof/review.md)
+
