@@ -479,6 +479,7 @@ test('a history past 60% of the window starts the next turn from observations, e
       resumed,
       `${measured}`,
     );
+
     assert.equal(/xxxx/.test(sent), !resumed, `${measured}`);
     assert.equal(
       events.some(
