@@ -72,6 +72,8 @@ import {
 } from '@/features/changes';
 import {appCommands} from '@/features/command-palette/app-commands';
 import {CommandPalette} from '@/features/command-palette/command-palette';
+import {QuickOpen} from '@/features/command-palette/quick-open';
+import {isQuickOpenShortcut} from '@/features/command-palette/quick-open-logic';
 import {
   Composer,
   ComposerControls,
@@ -791,6 +793,32 @@ export function App() {
 
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
+
+  // Cmd+P (Ctrl+P elsewhere) opens a file by name. Shown only where the project's files are (see QuickOpen below).
+  const [quickOpen, setQuickOpen] = useState(false);
+  const canQuickOpen =
+    Boolean(explorerKey) && !cloudThread && placement !== 'cloud';
+  useEffect(() => {
+    if (!canQuickOpen) {
+      setQuickOpen(false);
+
+      return;
+    }
+
+    const onKey = (e: KeyboardEvent) => {
+      if (!isQuickOpenShortcut(e, navigator.platform.startsWith('Mac'))) return;
+      // A terminal's Ctrl+P is the shell's.
+      if ((e.target as Element | null)?.closest?.('.xterm')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPaletteOpen(false);
+      setQuickOpen(open => !open);
+    };
+
+    window.addEventListener('keydown', onKey, true);
+
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [canQuickOpen]);
 
   // Cmd+F finds in the window, as in Chrome; an open search follows the window to whatever it shows next.
   useFindShortcut(
@@ -2378,6 +2406,15 @@ export function App() {
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         commands={paletteCommands}
+      />
+      <QuickOpen
+        open={quickOpen && canQuickOpen}
+        onOpenChange={setQuickOpen}
+        recent={fileTabs.tabs.map(t => t.path)}
+        onOpen={path => {
+          toThread();
+          setActiveTabId(openProjectFile(path));
+        }}
       />
       <ExportDialog />
       <ImportDialog
