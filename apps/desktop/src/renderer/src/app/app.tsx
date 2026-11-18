@@ -1980,6 +1980,8 @@ export function App() {
                           projects={workspace?.projects ?? []}
                           models={settings?.models ?? []}
                           defaultModelId={settings?.defaultModelId ?? null}
+                          appPolicy={settings?.policy ?? 'ask'}
+                          appNetwork={settings?.network ?? 'off'}
                           onOpenThread={id => {
                             setShowSettings(false);
                             void host.openThread(id);

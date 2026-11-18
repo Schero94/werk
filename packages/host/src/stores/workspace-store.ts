@@ -618,6 +618,7 @@ export class WorkspaceStore {
         | 'policy'
         | 'network'
         | 'mcpServers'
+        | 'effort'
       >
     >,
   ): void {

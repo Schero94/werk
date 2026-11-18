@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
 import {MAX_ATTACHMENTS} from '../index.ts';
+import {ApprovalPolicy, NetworkAccess} from '../settings.ts';
 import {AttachmentInput} from './inputs.ts';
 
 /**
@@ -66,11 +67,17 @@ const StepKey = z.enum(
   FACTORY_STEPS.map(s => s.key) as [FactoryStep, ...FactoryStep[]],
 );
 
-/** What one step runs with, in place of Factory's: its model and the MCP servers it may use. */
+/** What one step runs with, in place of Factory's: its model and effort, what it may do, network and MCP servers. */
 export const FactoryStepSettings = z.object({
   step: StepKey,
   /** Null for Factory's model. */
   modelId: z.string().max(200).nullable(),
+  /** The model's reasoning effort for the step; null (or absent, on older settings) for the model's own. */
+  effort: z.string().min(1).max(50).nullable().optional(),
+  /** What it may do without asking; null (or absent) for the app's policy. */
+  policy: ApprovalPolicy.nullable().optional(),
+  /** Internet access for its commands; null (or absent) for the app's. */
+  network: NetworkAccess.nullable().optional(),
   /** The MCP servers it gets, by name; null for every enabled one. */
   mcpServers: z.array(z.string().min(1).max(200)).max(100).nullable(),
 });
@@ -83,10 +90,16 @@ export const FactorySettingsInput = z.object({
   merge: FactoryMergeRule,
   /** The model Factory's threads run on; null for the app's default. */
   modelId: z.string().max(200).nullable(),
+  /** The model's reasoning effort for Factory's threads; null (or absent, on older settings) for the model's own. */
+  effort: z.string().min(1).max(50).nullable().optional(),
   /** How long an automation watches merged work for regressions, in hours; 0 to not watch. */
   watchHours: z.number().int().min(0).max(168).optional(),
   /** Steps that run on another model or with fewer MCP servers. */
   steps: z.array(FactoryStepSettings).max(FACTORY_STEPS.length).optional(),
+  /** Whether questioners read Spec, Build and Prove and ask what they missed; on unless false. */
+  questions: z.boolean().optional(),
+  /** The model questioners run on; null (or absent) for one from another family than the step's. */
+  questionerModelId: z.string().max(200).nullable().optional(),
 });
 export type FactorySettingsInput = z.infer<typeof FactorySettingsInput>;
 
@@ -129,6 +142,45 @@ export type FactoryWorkState =
  */
 export type FactoryAskKind = 'spec' | 'merge' | 'question' | 'stopped';
 
+/** The steps a questioner reads before the host accepts them: where a wrong turn is cheapest to catch. */
+export const QUESTIONED_STEPS = ['spec', 'build', 'prove'] as const;
+
+/** A question a questioner asked about a step, and what the step's agent answered. */
+/** One message in a question's exchange: the questioner's follow-up, or the agent's answer. */
+export interface FactoryQuestionTurn {
+  from: 'questioner' | 'agent';
+  text: string;
+  at: number;
+}
+
+/**
+ * A question a questioner asked about a step, and the exchange that followed. The questioner advises; the step's agent
+ * decides whether to move on. What it decided is kept and compared with what happens to the work later.
+ */
+export interface FactoryQuestion {
+  id: string;
+  step: FactoryStep;
+  /** The round of questions within the step; the first is 1. */
+  round: number;
+  text: string;
+  /** What goes wrong if it isn't answered. */
+  why: string;
+  /** Must be answered with a real reason, not dismissed. */
+  must: boolean;
+  /** The agent's latest answer. */
+  answer?: string;
+  /** The work really changed while the question was open and the agent says this question is why. Checked by the host. */
+  changed?: boolean;
+  /** The agent said the question changed the work, whether or not the host saw a change. */
+  claimedChanged?: boolean;
+  /** Answers and follow-ups after the question, oldest first. */
+  turns?: FactoryQuestionTurn[];
+  /** Open while the exchange goes on; closed when the questioner is satisfied; overruled when the agent moved on over it. */
+  status?: 'open' | 'closed' | 'overruled';
+  /** Why the agent moved on with the question open. */
+  overruledWhy?: string;
+}
+
 /** One finished step, as the host recorded it after checking its proof. Also appended to the work's `log.md`. */
 export interface FactoryStepRecord {
   step: FactoryStep;
@@ -142,6 +194,8 @@ export interface FactoryStepRecord {
   skills?: FactorySkillUse[];
   /** Times the host refused it, or it was sent back, before it was accepted. */
   tries?: number;
+  /** Verify only: how sure the verifier is that the change holds. Compared with what happened after the merge. */
+  confidence?: 'low' | 'medium' | 'high';
 }
 
 export interface FactorySkillUse {
@@ -166,6 +220,12 @@ export interface FactorySource {
   automationId: string | null;
   /** The work it follows up on, e.g. a regression a watch found. */
   workId: string | null;
+  /** The responsibility whose monitor started it. */
+  responsibilityId?: string | null;
+  /** The problem it answers; one open piece of work per responsibility and fingerprint. */
+  fingerprint?: string | null;
+  /** Undo the change in `workId` first; the fix is another piece of work. */
+  revert?: boolean;
 }
 
 /** One check from the spec, and the proof file that shows it holds, once there is one. */
@@ -213,6 +273,16 @@ export interface FactoryWork {
   watchUntil: number | null;
   watchAutomationId: string | null;
   source: FactorySource | null;
+  /** Merged by the host's own rule, with no ask. */
+  autoMerged?: boolean;
+  /** Why the host asks for the merge though the responsibility could have merged alone. */
+  holdReason?: string | null;
+  /** Pulled out of the auto-merged for the user to look at afterwards. */
+  audit?: 'pending' | 'ok' | 'bad' | null;
+  /** What questioners asked and the agent answered, oldest first. */
+  questions?: FactoryQuestion[];
+  /** The step a questioner is reading now; the step is held until it has asked or passed it. */
+  questioning?: FactoryStep | null;
 }
 
 export interface FactoryView {

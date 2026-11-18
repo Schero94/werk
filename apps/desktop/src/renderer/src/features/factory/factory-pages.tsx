@@ -102,6 +102,7 @@ import {
   useBriefing,
   useResponsibilities,
 } from './responsibilities-page';
+import {WorkQuestions} from './work-questions';
 
 /** Factory's pages for one project; they talk to the host themselves. */
 export function FactoryPages({
@@ -1092,6 +1093,8 @@ function WorkPage({
           )}
         </SettingsCard>
       </SettingsGroup>
+
+      <WorkQuestions questions={w.questions ?? []} />
 
       <SettingsGroup>
         <SettingsGroupHead>

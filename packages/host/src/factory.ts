@@ -37,6 +37,7 @@ import {
   type FactoryFileContent,
   type FactoryFolder,
   type FactoryPlanStep,
+  type FactoryQuestion,
   type FactorySettings,
   type FactorySettingsInput,
   type FactorySource,
@@ -61,6 +62,8 @@ import {
   reviewProblem,
   verifyProblem,
 } from './factory-gates';
+import {isQuestioned, MAX_EXCHANGES, questionersOf} from './factory-questions';
+import {responsibilitiesOf} from './factory-responsibilities';
 import {
   FACTORY_SECTION,
   FactoryHandOffInput,
@@ -112,6 +115,20 @@ export interface StoredWork {
   watchUntil: number | null;
   watchAutomationId: string | null;
   source: FactorySource | null;
+  /** What the user did to it: times it was sent back, times it asked for them, and whether a watch found a regression. */
+  sentBack: number;
+  touches: number;
+  regressed: boolean;
+  /** Merged by the host's own rule; why it asked though a responsibility could have merged it; the audit it was picked for. */
+  autoMerged?: boolean;
+  holdReason?: string | null;
+  audit?: 'pending' | 'ok' | 'bad' | null;
+  /** What questioners asked and the agent answered; the step a questioner holds until its questions are answered. */
+  questions?: FactoryQuestion[];
+  questioning?: FactoryStep | null;
+  /** The work's fingerprint when the open questions were last put to the agent, and how many times the questioner has read its answers at this step. */
+  questionPrint?: string | null;
+  exchanges?: number;
 }
 
 /** A learned skill a Factory step created: that step owns it. The skill itself is kept by n8n Loop. */
@@ -379,6 +396,9 @@ function normalize(w: Partial<StoredWork> & {id: string}): StoredWork {
     watchUntil: null,
     watchAutomationId: null,
     source: null,
+    sentBack: 0,
+    touches: 0,
+    regressed: false,
     ...w,
   };
 }
@@ -408,7 +428,7 @@ export class Factory {
     this.dataFile = join(ctx.env.dataDir, 'factory.json');
   }
 
-  /** Ends watches whose window is over, every minute. */
+  /** Ends watches whose window is over and checks the responsibilities that are due, every minute. */
   startWatching(): void {
     this.timer = setInterval(() => this.tick(), WATCH_TICK_MS);
     this.timer.unref();
@@ -418,6 +438,18 @@ export class Factory {
   stopWatching(): void {
     clearInterval(this.timer);
     clearTimeout(this.changed);
+  }
+
+  /** Every piece of work as the host keeps it, for the numbers and the monitor. */
+  stored(): StoredWork[] {
+    return this.read().work;
+  }
+
+  /** A watch found a regression after this merged: it doesn't count as clean. */
+  regressed(id: string): void {
+    this.update(id, w => {
+      w.regressed = true;
+    });
   }
 
   private read(): FactoryData {
@@ -454,6 +486,11 @@ export class Factory {
     this.write(data);
 
     return w;
+  }
+
+  /** A project's settings, with Factory's defaults for what it hasn't set. */
+  settingsOf(projectId: string): FactorySettings {
+    return this.config(projectId) ?? settingsOf({projectId});
   }
 
   private config(projectId: string): FactorySettings | undefined {
@@ -542,6 +579,9 @@ export class Factory {
       mergedAt: _merged,
       tries: _tries,
       lastCorrection: _last,
+      sentBack: _sent,
+      touches: _touches,
+      regressed: _regressed,
       ...rest
     } = w;
 
@@ -824,11 +864,19 @@ export class Factory {
       const config = this.config(w.projectId);
       if (!config) throw new Error('Factory is off for this project.');
       const model = this.modelFor(config, w.step);
-      const servers = config.steps.find(s => s.step === w.step)?.mcpServers;
+      const own = config.steps.find(s => s.step === w.step);
 
+      // Each step starts clean: what the last step set is cleared when this one sets nothing.
       this.ctx.store.updateThread(threadId, {
         modelId: model.id,
-        mcpServers: servers ?? undefined,
+        mcpServers: own?.mcpServers ?? undefined,
+        // Factory's effort is for Factory's model: a step on a model of its own runs at that model's unless it picks one.
+        effort:
+          own?.effort ??
+          (own?.modelId ? undefined : config.effort) ??
+          undefined,
+        policy: own?.policy ?? undefined,
+        network: own?.network ?? undefined,
       });
 
       this.ctx.threads.invalidate(threadId);
@@ -884,6 +932,12 @@ export class Factory {
     const note = input.note ? `\n\nThe user's note: ${input.note}` : '';
     let text: string;
 
+    if (shown.askKind !== 'question')
+      this.update(id, w => {
+        w.touches += 1;
+        if (!input.approve) w.sentBack += 1;
+      });
+
     switch (shown.askKind) {
       case 'question':
         throw new Error('It asked in its thread. Answer it there.');
@@ -896,6 +950,12 @@ export class Factory {
           if (input.approve) w.step = 'repro';
         });
 
+        if (!input.approve)
+          void questionersOf(this.ctx).learn(
+            stored,
+            `The user sent the spec back.${note}`,
+          );
+
         break;
       case 'merge':
         text = input.approve
@@ -906,21 +966,63 @@ export class Factory {
           w.step = input.approve ? 'merge' : 'build';
         });
 
-        if (!input.approve)
+        if (!input.approve) {
+          responsibilitiesOf(this.ctx).outcome(id, 'sent-back');
+          void questionersOf(this.ctx).learn(
+            stored,
+            `The user sent the merge back.${note}`,
+          );
+
           void this.logMistake(
             stored,
             'merge',
             `The user sent the merge back.${note}`,
           );
+        }
+
         break;
       case 'stopped':
         text = `Go on with ${stepLabel(stored.step)}.${note}`;
+
+        // Their go-ahead is a fresh budget for the step.
+        this.update(id, w => {
+          w.tries = 0;
+        });
+
         break;
     }
 
     this.begin(id, text);
 
     return this.present(this.read().work.find(w => w.id === id) ?? stored);
+  }
+
+  /** The user's verdict on a merge the host made on its own, picked out for an audit. A bad one drops the ladder. */
+  audit(id: string, good: boolean, note?: string): FactoryWork {
+    const w = this.read().work.find(x => x.id === id);
+    if (!w) throw new Error('That work is gone.');
+    if (w.audit !== 'pending')
+      throw new Error("It isn't waiting for an audit.");
+
+    this.update(id, x => {
+      x.audit = good ? 'ok' : 'bad';
+    });
+
+    if (!good) {
+      responsibilitiesOf(this.ctx).outcome(id, 'audit-bad');
+      void questionersOf(this.ctx).learn(
+        w,
+        `An audit of a merge made without asking found a problem.${note ? ` ${note}` : ''}`,
+      );
+
+      void this.logMistake(
+        w,
+        'merge',
+        `An audit of a merge made without asking found a problem.${note ? ` ${note}` : ''}`,
+      );
+    }
+
+    return this.present(this.read().work.find(x => x.id === id) ?? w);
   }
 
   /** Every skill a Factory thread in the project sees, with the step that owns it and how its uses went. */
@@ -1111,11 +1213,32 @@ export class Factory {
         `The host refused ${stepLabel(w.step)}: ${problem}`,
       );
 
+      // A responsibility's budget: too many refusals and the work stops for the user instead of trying on.
+      const cap = responsibilitiesOf(this.ctx).maxTries(w);
+
+      if (cap && w.tries + 1 >= cap) {
+        this.update(w.id, x => {
+          x.state = 'needs-you';
+          x.askKind = 'stopped';
+          x.ask = `${stepLabel(w.step)} was refused ${w.tries + 1} times, the limit for this responsibility. Last: ${problem}`;
+        });
+
+        return {
+          ok: false,
+          message: `${problem}\n\nThat was refusal ${w.tries + 1}, the limit. The work now waits for the user; end your turn.`,
+        };
+      }
+
       return {ok: false, message: problem};
     }
 
     const thread = this.ctx.store.thread(threadId);
     const model = this.ctx.settings.model(thread?.modelId)?.name ?? null;
+
+    // A questioner reads the step before the host accepts it; its questions hold the step until they are answered.
+    const held = await this.question(w, input, dir, tree, model);
+    if (held) return {ok: false, message: held};
+
     const proof = [
       ...(input.proof ?? []),
       ...(input.step === 'prove'
@@ -1125,12 +1248,21 @@ export class Factory {
 
     const uses = await this.uses(w, activity, this.ctx.learnedFor(w.projectId));
 
+    // Whether the host may merge on its own is decided here, from what the change is, not by the agent.
+    const responsibilities = responsibilitiesOf(this.ctx);
+    const decision =
+      input.step === 'pr'
+        ? await responsibilities.decide(w, tree)
+        : {auto: false, hold: null};
+
     const record: FactoryStepRecord = {
       step: w.step,
       at: Date.now(),
       model,
       summary: input.summary,
       proof: [...new Set(proof)],
+      ...(input.step === 'verify' &&
+        input.confidence && {confidence: input.confidence}),
       ...(uses.length && {skills: uses}),
       ...(w.tries && {tries: w.tries}),
     };
@@ -1192,8 +1324,14 @@ export class Factory {
         case 'pr':
           x.step = 'merge';
 
-          if (config.merge === 'auto') x.next = true;
-          else {
+          x.holdReason = decision.hold;
+
+          if (config.merge === 'auto' || decision.auto) {
+            x.next = true;
+            x.autoMerged = true;
+            if (decision.auto && responsibilities.sampled(x))
+              x.audit = 'pending';
+          } else {
             x.state = 'needs-you';
             x.askKind = 'merge';
             x.ask = 'Merge it?';
@@ -1500,6 +1638,183 @@ export class Factory {
   }
 
   /** Logs a mistake in the work's own `mistakes.md`, so it's kept with the branch and never conflicts with others. */
+  /**
+   * The questioner's turn at a step, as an exchange. The first time a step passes its checks the questioner reads it
+   * and asks; the step is held (not refused) while questions are open. Each time the agent answers, the host checks
+   * whether the work really changed, and the questioner reads the answers and is satisfied or follows up, up to
+   * MAX_EXCHANGES times. The agent decides: it can move on at any point with `proceed` and its reason, and what it moved
+   * on over is kept for when the work later goes wrong. Returns what to tell the agent while held, or null to go on.
+   */
+  private async question(
+    w: StoredWork,
+    input: FactoryStepInput,
+    dir: string,
+    tree: string,
+    model: string | null,
+  ): Promise<string | null> {
+    if (!isQuestioned(w.step)) return null;
+    if (this.settingsOf(w.projectId).questions === false) return null;
+    const step = w.step;
+    const questioners = questionersOf(this.ctx);
+
+    if (w.questioning !== step) {
+      const asked = await questioners.ask(
+        w,
+        step,
+        input.summary,
+        tree,
+        dir,
+        model,
+      );
+
+      if (!asked.length) return null;
+      const print = await questioners.fingerprint(w, tree, dir);
+
+      this.update(w.id, x => {
+        x.questioning = step;
+        x.questionPrint = print;
+        x.exchanges = 0;
+        x.questions = [
+          ...(x.questions ?? []),
+          ...asked.map(q => ({...q, status: 'open' as const, turns: []})),
+        ];
+      });
+
+      return `A questioner on another model read ${stepLabel(step)} and asks:\n${asked.map(q => `- ${q.id}${q.must ? ' (must answer)' : ''}: ${q.text}\n  Why it matters: ${q.why}`).join('\n')}\n\nLook into each. Fix what is wrong and update the proof, then call factory_step again with answers: for each its id, your answer, and changed: true when it made you change something (the host checks). The questioner reads your answers and may follow up; you decide when to move on, with proceed and your reason. This is not a refusal.`;
+    }
+
+    const isOpen = (q: FactoryQuestion) =>
+      q.step === step && (q.status ?? 'open') === 'open';
+
+    const open = (w.questions ?? []).filter(isOpen);
+    const given = new Map((input.answers ?? []).map(a => [a.id, a]));
+
+    // A must-answer question needs an answer at least once, even to move on over it.
+    const missing = open.filter(
+      q => q.must && !q.answer?.trim() && !given.get(q.id)?.answer.trim(),
+    );
+
+    if (missing.length)
+      return `Answer these before ${stepLabel(step)} is accepted, in factory_step's answers (id, answer, changed), even to move on over them:\n${missing.map(q => `- ${q.id}: ${q.text}`).join('\n')}`;
+
+    // What really changed since the questions were last put, so `changed` is the host's finding, not the agent's word.
+    const print = await questioners.fingerprint(w, tree, dir);
+    const moved = print !== w.questionPrint;
+    const now = Date.now();
+
+    let questions = (w.questions ?? []).map(q => {
+      const a = isOpen(q) ? given.get(q.id) : undefined;
+      if (!a) return q;
+      const claimed = !!a.changed;
+
+      return {
+        ...q,
+        answer: a.answer.trim() || 'not answered',
+        claimedChanged: q.claimedChanged || claimed,
+        changed: q.changed || (claimed && moved),
+        turns: [
+          ...(q.turns ?? []),
+          {from: 'agent' as const, text: a.answer.trim(), at: now},
+        ],
+      };
+    });
+
+    const exchanges = (w.exchanges ?? 0) + (given.size ? 1 : 0);
+    let message: string | null = null;
+
+    if (input.proceed) {
+      // The agent's call: whatever is still open is overruled, with its reason.
+      questions = questions.map(q =>
+        isOpen(q)
+          ? {...q, status: 'overruled' as const, overruledWhy: input.proceed}
+          : q,
+      );
+    } else if (!given.size || exchanges > MAX_EXCHANGES) {
+      message = `The questioner has had its say on ${stepLabel(step)}. Still open:\n${open.map(q => `- ${q.id}: ${q.text}${q.turns?.length ? `\n  Last: ${q.turns.at(-1)!.text}` : ''}`).join('\n')}\n\nYou decide: answer them, or call factory_step with proceed and your reason to move on.`;
+    } else {
+      const answered = questions.filter(q => isOpen(q) && given.has(q.id));
+      const verdicts = await questioners.reply(
+        w,
+        step,
+        answered,
+        input.summary,
+        tree,
+        dir,
+        model,
+      );
+
+      questions = questions.map(q => {
+        if (!isOpen(q) || !verdicts.has(q.id)) return q;
+        const followUp = verdicts.get(q.id);
+        if (!followUp) return {...q, status: 'closed' as const};
+
+        return {
+          ...q,
+          turns: [
+            ...(q.turns ?? []),
+            {from: 'questioner' as const, text: followUp, at: Date.now()},
+          ],
+        };
+      });
+
+      const still = questions.filter(isOpen);
+
+      if (still.length) {
+        const last = exchanges >= MAX_EXCHANGES;
+        message = `The questioner read your answers${still.length < open.length ? ` and is satisfied with ${open.length - still.length}` : ''}. ${last ? 'That was its last word; it asks no more. ' : ''}Still open:\n${still.map(q => `- ${q.id}: ${q.turns?.at(-1)?.from === 'questioner' ? q.turns.at(-1)!.text : q.text}`).join('\n')}\n\nYou decide: answer again (fix first if it's right), or call factory_step with proceed and your reason to move on.`;
+      }
+    }
+
+    const released = message === null;
+
+    this.update(w.id, x => {
+      x.questions = questions;
+      x.exchanges = exchanges;
+      x.questionPrint = print;
+      if (released) x.questioning = null;
+    });
+
+    if (!released) return message;
+
+    const settled = questions.filter(
+      q => q.step === step && open.some(o => o.id === q.id),
+    );
+
+    questioners.answered(settled);
+
+    const changed = settled.filter(q => q.changed);
+    const overruled = settled.filter(q => q.status === 'overruled');
+
+    if (changed.length)
+      await this.logLesson(
+        w,
+        `${stepLabel(step)}: questions changed the work: ${changed.map(q => q.text).join(' | ')}`,
+      );
+
+    if (overruled.length)
+      await this.logLesson(
+        w,
+        `${stepLabel(step)}: moved on over ${overruled.length} open ${overruled.length === 1 ? 'question' : 'questions'} (${overruled.map(q => q.text).join(' | ')}) because: ${input.proceed}`,
+      );
+
+    return null;
+  }
+
+  /** Appends to the work's lessons.md. */
+  private logLesson(w: StoredWork, what: string): Promise<void> {
+    const tree = this.treeDir(w);
+    if (!tree) return Promise.resolve();
+
+    return this.appendAndCommit(
+      w,
+      tree,
+      'lessons.md',
+      '# Lessons\n\n',
+      `- ${new Date().toISOString().slice(0, 16).replace('T', ' ')} · ${what}\n`,
+      `factory(${w.slug}): lesson from a question`,
+    );
+  }
+
   private async logMistake(
     w: StoredWork,
     step: FactoryStep,
@@ -1555,7 +1870,13 @@ export class Factory {
 
   /** After a merge: an automation looks for regressions every hour until the window ends; without one, it's done. */
   private watch(w: StoredWork, config: FactorySettings): void {
-    if (!config.watchHours) return;
+    if (!config.watchHours) {
+      // No window to wait out: it is as clean as it will be shown to be.
+      responsibilitiesOf(this.ctx).outcome(w.id, 'clean');
+
+      return;
+    }
+
     const mergedAt = w.mergedAt ?? Date.now();
     const until = mergedAt + config.watchHours * 3_600_000;
 
@@ -1592,25 +1913,56 @@ export class Factory {
         x.state = 'done';
         x.watchAutomationId = null;
       });
+
+      // The window passed with no regression and no send-back: a clean merge, a step up the ladder.
+      if (!w.regressed && !w.sentBack)
+        responsibilitiesOf(this.ctx).outcome(w.id, 'clean');
     }
+
+    responsibilitiesOf(this.ctx).tick(now);
   }
 
   /** `factory_hand_off`: an automation's run hands Factory a goal. A watch's run links it to the work it watches. */
-  async handOff(threadId: string, goal: string): Promise<FactoryWork> {
+  async handOff(
+    threadId: string,
+    goal: string,
+    revert = false,
+  ): Promise<FactoryWork> {
     const meta = this.ctx.store.thread(threadId);
     if (!meta) throw new Error('Thread not found.');
     const watched = meta.automationId
       ? this.read().work.find(w => w.watchAutomationId === meta.automationId)
       : undefined;
 
-    return this.start(
-      {projectId: meta.projectId, goal},
+    const started = await this.start(
+      {
+        projectId: meta.projectId,
+        goal:
+          revert && watched
+            ? `Revert "${watched.title}"${watched.pr ? ` (${watched.pr})` : ''} first; the fix is separate work.\n\n${goal}`
+            : goal,
+      },
       {
         threadId,
         automationId: meta.automationId ?? null,
         workId: watched?.id ?? null,
+        // It carries on the responsibility of the work it follows up on, so its budget and ladder still apply.
+        responsibilityId: watched?.source?.responsibilityId ?? null,
+        ...(revert && watched && {revert: true}),
       },
     );
+
+    // Whatever the watch found, the change it watched did not pass clean.
+    if (watched) {
+      this.regressed(watched.id);
+      responsibilitiesOf(this.ctx).outcome(watched.id, 'regression');
+      void questionersOf(this.ctx).learn(
+        watched,
+        `A regression after the merge: ${goal}`,
+      );
+    }
+
+    return started;
   }
 
   /** What a thread gets from Factory: its step's context and `factory_step` for Factory work, hand-off for runs. */
@@ -1655,7 +2007,7 @@ export class Factory {
           schema: FactoryHandOffInput,
           run: async input => {
             try {
-              const w = await this.handOff(threadId, input.goal);
+              const w = await this.handOff(threadId, input.goal, input.revert);
 
               return ok(
                 `Factory took it as "${w.title}" on branch ${w.branch}.`,
