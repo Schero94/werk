@@ -23,10 +23,12 @@ export type FactoryList = (typeof FACTORY_LISTS)[number]['page'];
 
 /** Which Factory page is open, for which project. */
 export type FactoryPage =
+  | {page: 'overview'}
   | {page: FactoryList}
   | {page: 'new'}
   | {page: 'work'; id: string; file?: string}
-  | {page: 'step'; step: FactoryStep}
+  | {page: 'playbook'; step?: FactoryStep}
+  | {page: 'responsibilities'}
   | {page: 'memory'}
   | {page: 'mistakes'}
   | {page: 'settings'};
@@ -48,7 +50,9 @@ export function isFactoryLocation(v: unknown): v is FactoryLocation | null {
   if (typeof at.page === 'string' && LISTS.includes(at.page)) return true;
 
   switch (at.page) {
+    case 'overview':
     case 'new':
+    case 'responsibilities':
     case 'memory':
     case 'mistakes':
     case 'settings':
@@ -58,8 +62,11 @@ export function isFactoryLocation(v: unknown): v is FactoryLocation | null {
         typeof at.id === 'string' &&
         (at.file === undefined || typeof at.file === 'string')
       );
-    case 'step':
-      return FACTORY_STEP_KEYS.includes(at.step as FactoryStep);
+    case 'playbook':
+      return (
+        at.step === undefined ||
+        FACTORY_STEP_KEYS.includes(at.step as FactoryStep)
+      );
     default:
       return false;
   }

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import {type ReactNode, useRef, useState} from 'react';
 
+import {ApprovalsPicker, NetworkPicker} from '@/components/access-pickers';
 import {ChipSelect} from '@/components/chip-select';
 import {CopyButton} from '@/components/copy-button';
 import {EmptyState, EmptyStateButton} from '@/components/empty-state';
@@ -79,7 +80,6 @@ import {
 } from '@/features/composer/use-attachments';
 import {useMcpView} from '@/features/mcp';
 import {ProjectGlyph} from '@/features/projects';
-import {NETWORK_OPTIONS, POLICIES} from '@/features/settings';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -112,6 +112,8 @@ export function FactoryPages({
   projects,
   models,
   defaultModelId,
+  appPolicy,
+  appNetwork,
   onOpenThread,
 }: {
   at: FactoryLocation;
@@ -121,6 +123,9 @@ export function FactoryPages({
   projects: readonly Project[];
   models: readonly ModelSummary[];
   defaultModelId: string | null;
+  /** The app's approvals and network, which a step follows unless it sets its own. */
+  appPolicy: ApprovalPolicy;
+  appNetwork: NetworkAccess;
   onOpenThread: (threadId: string) => void;
 }) {
   const projectId = at.projectId;
@@ -149,13 +154,20 @@ export function FactoryPages({
 
   const save = (patch: Partial<FactorySettings>) => {
     if (!projectId) return;
-    const {enabled, merge, modelId, watchHours, steps} = {
+    const {enabled, merge, modelId, effort, watchHours, steps} = {
       ...settings,
       ...patch,
     };
 
     void host
-      .saveFactory(projectId, {enabled, merge, modelId, watchHours, steps})
+      .saveFactory(projectId, {
+        enabled,
+        merge,
+        modelId,
+        effort,
+        watchHours,
+        steps,
+      })
       .then(() => {
         if (patch.enabled === true) {
           notify(`Factory is on for ${project?.name ?? 'this project'}`);
@@ -308,6 +320,9 @@ export function FactoryPages({
               ?.name ?? null
           }
           factoryModelId={settings.modelId ?? defaultModelId}
+          factoryEffort={settings.effort ?? null}
+          appPolicy={appPolicy}
+          appNetwork={appNetwork}
           onSave={next =>
             save({
               steps: [
@@ -1285,6 +1300,9 @@ function PlaybookPage({
   models,
   factoryModel,
   factoryModelId,
+  factoryEffort,
+  appPolicy,
+  appNetwork,
   onSave,
 }: {
   scope: ReactNode;
@@ -1295,6 +1313,10 @@ function PlaybookPage({
   models: readonly ModelSummary[];
   factoryModel: string | null;
   factoryModelId: string | null;
+  /** The effort Factory's threads run at, which a step on Factory's model follows. */
+  factoryEffort: string | null;
+  appPolicy: ApprovalPolicy;
+  appNetwork: NetworkAccess;
   onSave: (next: FactoryStepSettings) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -1415,10 +1437,14 @@ function PlaybookPage({
                         description="Each step runs in a turn of its own, so it can run on another model."
                       >
                         <ModelEffortPicker
+                          align="end"
                           models={models}
                           defaultModelId={factoryModelId}
                           modelId={own.modelId}
-                          effort={own.effort ?? null}
+                          effort={
+                            own.effort ??
+                            (own.modelId === null ? factoryEffort : null)
+                          }
                           defaultLabel={`Factory's${factoryModel ? ` (${factoryModel})` : ''}`}
                           onChange={next => onSave({...own, ...next})}
                         />
@@ -1427,60 +1453,24 @@ function PlaybookPage({
                         title="Approvals"
                         description="What this step may do without asking."
                       >
-                        <ChipSelect
+                        <ApprovalsPicker
                           align="end"
-                          label={
-                            POLICIES.find(p => p.value === own.policy)?.label ??
-                            "App's setting"
-                          }
-                          value={own.policy ?? ''}
-                          aria-label="Approval policy"
-                          onValueChange={v =>
-                            onSave({
-                              ...own,
-                              policy: v ? (v as ApprovalPolicy) : null,
-                            })
-                          }
-                          options={[
-                            {value: '', label: "App's setting"},
-                            ...POLICIES.map(p => ({
-                              value: p.value,
-                              label: p.label,
-                              description: p.detail,
-                              danger: p.value === 'yolo',
-                              icon: <p.icon size={12} />,
-                            })),
-                          ]}
+                          value={own.policy ?? null}
+                          inherit={{label: "App's", value: appPolicy}}
+                          heading="What may this step do on its own?"
+                          onChange={policy => onSave({...own, policy})}
                         />
                       </SettingsRow>
                       <SettingsRow
                         title="Network"
                         description="Internet access for this step's commands."
                       >
-                        <ChipSelect
+                        <NetworkPicker
                           align="end"
-                          label={
-                            NETWORK_OPTIONS.find(n => n.value === own.network)
-                              ?.label ?? "App's setting"
-                          }
-                          value={own.network ?? ''}
-                          aria-label="Network for commands"
-                          onValueChange={v =>
-                            onSave({
-                              ...own,
-                              network: v ? (v as NetworkAccess) : null,
-                            })
-                          }
-                          options={[
-                            {value: '', label: "App's setting"},
-                            ...NETWORK_OPTIONS.map(n => ({
-                              value: n.value,
-                              label: n.label,
-                              description: n.detail,
-                              singleLineDescription: true,
-                              icon: <n.icon size={12} />,
-                            })),
-                          ]}
+                          value={own.network ?? null}
+                          inherit={{label: "App's", value: appNetwork}}
+                          heading="Internet access for this step's commands"
+                          onChange={network => onSave({...own, network})}
                         />
                       </SettingsRow>
                       <SettingsRow
@@ -1735,6 +1725,7 @@ function SettingsPageView({
                 description="What Factory's threads run on."
               >
                 <ModelEffortPicker
+                  align="end"
                   models={models}
                   defaultModelId={defaultModelId}
                   modelId={settings.modelId}
