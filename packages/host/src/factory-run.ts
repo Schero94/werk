@@ -15,6 +15,7 @@ export const FACTORY_SECTION = `Factory works one goal end to end in its own wor
 - Skills are how Factory gets better. n8n Loop keeps them, and every piece of work in this project sees a change at once. When a skill's steps were wrong or missing something, fix it with the skill tool in the same step (note, or update with a reason). When you worked out a procedure no skill had (reproducing a customer's state, driving the packaged app, replaying an event), create one, even if it takes long; the step you are on owns it.
 - Keep what you make in the work's folder, which the context names: spec.md, proof/ (logs, screenshots, reports), mistakes.md (every mistake you made or caught: what happened, what it cost, the fix) and lessons.md (what should change how Factory works in this project). Commit them with the work. Never edit .factory/memory.md or another piece's folder; the host writes log.md.
 - Finish a step only by calling factory_step. The host checks the proof before it accepts; when it refuses, fix what it says and call it again. When it accepts, end your turn: the next step starts in a turn of its own, maybe on another model.
+- A questioner on another model may read Spec, Build and Prove before the host accepts them and ask what you missed. Treat each question as a real lead: look, fix, update the proof, then answer in factory_step's answers, saying honestly whether it made you change anything (the host checks). It reads your answers and may follow up. You make the final call: when you have answered and are sure, move on with proceed and your reason, even if it isn't satisfied. Every question you move on over is kept and checked against what happens to the work later, so don't overrule lightly and don't keep going round to please it.
 - Prove as close to a customer as you can: the running app, a packaged build, a real customer's state. When no skill can reproduce a situation, create one with the skill tool before going on.
 - Prove speed of everything you build or fix at the size a heavy user has, never on a demo seed: hundreds of threads, thousands of files, dozens of projects and MCP servers (pnpm loopctl seed scale). Time it there and against main; the host refuses Prove without a "## Performance" section in proof/summary.md that names the dataset, the timings and the comparison.
 - Live tests run the app under test on a throwaway home with no live MCP servers or outside services in it; only models may be real. Do not point a test at your own connected services.
@@ -32,7 +33,7 @@ export const STEP_NEEDS: Record<FactoryStep, string> = {
   review:
     'proof: the review (e.g. proof/review.md) by a fresh subagent you started with spawn_agent in this step, given only the spec, the diff and the proof. Two sections: "## Design" (starts with "Reference: <the component it should match>"; compares layout, spacing, colours and behaviour with it, flags custom styles) and "## Code" (is it small, modular, readable; no side effects in render; logic in hooks or modules instead of piled into big components). Every finding is a checkbox; fix or answer it, then tick it. Open ones are refused.',
   verify:
-    'verdict: agree or disagree, from a fresh subagent you started with spawn_agent (agent: "runner", which can run commands and the app; explore only reads) in this step that reran every proof from a clean start; proof: its report. A report that says something could not be run is refused. Disagree sends the work back to Build.',
+    'verdict: agree or disagree, and confidence (low, medium or high: how sure you are, kept and compared with what happens after the merge), from a fresh subagent you started with spawn_agent (agent: "runner", which can run commands and the app; explore only reads) in this step that reran every proof from a clean start; proof: its report. A report that says something could not be run is refused. Disagree sends the work back to Build.',
   pr: 'pr: the pull request link. Everything committed and pushed first, proof files included (git ignores *.log: save as .txt or git add -f). The description has the spec, the checks and proof/summary.md with its screenshots embedded (link the committed files, e.g. https://github.com/<owner>/<repo>/blob/<branch>/<path>?raw=true). The PR holds only this work: the branch must not carry other commits.',
   merge:
     'merged: true, once the pull request is merged. Push the branch before merging so the last log entry goes with it.',
@@ -88,6 +89,39 @@ export const FactoryStepInput = z.object({
     .optional()
     .describe('Spec only: which skills each later step will use.'),
   verdict: z.enum(['agree', 'disagree']).optional().describe('Verify only.'),
+  confidence: z
+    .enum(['low', 'medium', 'high'])
+    .optional()
+    .describe(
+      'Verify only: how sure you are the change holds. It is compared with what happens after the merge, so be honest: low when you could not run something or the change is wide.',
+    ),
+  answers: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(100),
+        answer: z.string().max(4000),
+        changed: z
+          .boolean()
+          .optional()
+          .describe(
+            'True when this question made you change the work or its proof. The host checks that something changed.',
+          ),
+      }),
+    )
+    .max(20)
+    .optional()
+    .describe(
+      "Answers to the questioner's open questions and follow-ups, when the host held the step to ask them.",
+    ),
+  proceed: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2000)
+    .optional()
+    .describe(
+      'Move on with questions still open, and why. You decide; the questioner only advises. Kept and compared with what happens to the work after.',
+    ),
   pr: z.string().url().optional().describe('PR only: the pull request link.'),
   merged: z.boolean().optional().describe('Merge only.'),
 });
@@ -101,6 +135,12 @@ export const FactoryHandOffInput = z.object({
     .max(20_000)
     .describe(
       'What Factory should do, with what you found: links, errors, how to reproduce.',
+    ),
+  revert: z
+    .boolean()
+    .optional()
+    .describe(
+      'True when the regression came from the change you are watching: Factory undoes that change first, and the fix is separate work.',
     ),
 });
 
@@ -197,7 +237,7 @@ export function watchPrompt(w: {
 }): string {
   const when = (t: number) => new Date(t).toISOString();
 
-  return `Factory merged "${w.title}"${w.pr ? ` (${w.pr})` : ''} at ${when(w.mergedAt)}. Until ${when(w.until)}, check whether it caused a regression: new errors in Sentry, drops in PostHog, reports in Slack, failing checks on the default branch, using the services this project has connected.
+  return `Factory merged "${w.title}"${w.pr ? ` (${w.pr})` : ''} at ${when(w.mergedAt)}. Until ${when(w.until)}, check whether it caused a regression: failing checks on the default branch (run the project's typecheck and tests on a clean checkout), and new errors or reports in whatever services this project has connected.
 
-If you find one this change could have caused, call factory_hand_off with what you found (links, errors, how to reproduce) so Factory fixes it. If not, say what you checked in one line.`;
+If you find one this change could have caused, call factory_hand_off with revert: true and what you found (links, errors, how to reproduce): Factory undoes the change first, then fixes it as separate work. For one it didn't cause, call it without revert. If not, say what you checked in one line.`;
 }

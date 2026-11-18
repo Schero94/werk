@@ -38,6 +38,17 @@ import type {
 } from './capabilities.ts';
 import type {CodeGuideSnapshot} from './code-guide.ts';
 import {
+  type FactoryBriefing,
+  type QuestionerDrill,
+  type QuestionersView,
+  type FactorySignal,
+  type ResponsibilitiesView,
+  type Responsibility,
+  ResponsibilityInput,
+  SimulateInput,
+  type SimulationReport,
+} from './factory-responsibility.ts';
+import {
   FactoryAnswer,
   type FactoryFileContent,
   type FactoryFolder,
@@ -263,6 +274,37 @@ export const invokes = {
   /** A file from a piece of work's folder, by its path in there. */
   factoryFile: returns<FactoryFileContent>()(
     z.tuple([Id, z.string().min(1).max(1000)]),
+  ),
+  /** The user's verdict on a merge the host made on its own that was picked for an audit. */
+  auditFactoryWork: returns<FactoryWork>()(
+    z.tuple([Id, z.boolean(), z.string().trim().max(5000).optional()]),
+  ),
+  /** Every responsibility with its signals, the simulator's record and Factory's track record. */
+  listResponsibilities: returns<ResponsibilitiesView>()(none),
+  /** Creates a responsibility (null id) or changes its goal, probes, budget or limits. Its merge level is the ladder's. */
+  saveResponsibility: returns<Responsibility>()(
+    z.tuple([Id.nullable(), ResponsibilityInput]),
+  ),
+  deleteResponsibility: returns()(z.tuple([Id])),
+  /** Runs a responsibility's probes now, on a clean checkout of main; resolves to the signals it made. */
+  checkResponsibility: returns<FactorySignal[]>()(z.tuple([Id])),
+  /** Plays simulator rounds against a responsibility's probes in scratch worktrees; resolves to its record. */
+  simulateResponsibility: returns<SimulationReport>()(
+    z.tuple([Id, SimulateInput]),
+  ),
+  /** The user's answer to a proposal to let a responsibility merge on its own. */
+  answerProposal: returns<Responsibility>()(z.tuple([Id, z.boolean()])),
+  /** What happened in a project since a time, for the user to read instead of the queue. */
+  factoryBriefing: returns<FactoryBriefing>()(
+    z.tuple([Id, z.number().int().min(0)]),
+  ),
+  /** The questioners' standing questions with how each has done, and how they scored on past mistakes. */
+  listQuestioners: returns<QuestionersView>()(none),
+  /** Drops a standing question the user doesn't want asked. */
+  removeStandingQuestion: returns()(z.tuple([Id])),
+  /** Replays a step's questioner on a project's past work that was sent back or regressed; resolves to its score. */
+  drillQuestioner: returns<QuestionerDrill>()(
+    z.tuple([Id, z.enum(['spec', 'build', 'prove'])]),
   ),
   /** A small data URL of an attached image in a thread, or null when it can't be shown. */
   attachmentPreview: returns<string | null>()(
