@@ -94,17 +94,6 @@ import {
   observationsAt,
   windowAt,
 } from '@/features/context-meter';
-import {
-  factoryCommands,
-  type FactoryLocation,
-  FactoryNav,
-  FactoryPages,
-  isFactoryLocation,
-  useFactory,
-  useFactoryFolder,
-  useWorkFiles,
-} from '@/features/factory';
-import {useFeatureFlag} from '@/features/feature-flags';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {
   BackdropHostContext,
@@ -262,20 +251,11 @@ export function App() {
     isNullableString,
   );
 
-  // Memory and Factory are rail pages like settings: `showSettings` says one is open, this says which.
-  const [railPage, setRailPage] = useStoredState<
-    'settings' | 'memory' | 'factory'
-  >(
+  // Memory is a rail page like settings: `showSettings` says one is open, this says which.
+  const [railPage, setRailPage] = useStoredState<'settings' | 'memory'>(
     'rokura.railPage',
     'settings',
-    oneOf(['settings', 'memory', 'factory'] as const),
-  );
-
-  // Factory's project and page; its project follows the open thread's until the user picks another there.
-  const [factoryAt, setFactoryAt] = useStoredState<FactoryLocation | null>(
-    'rokura.factory',
-    null,
-    isFactoryLocation,
+    oneOf(['settings', 'memory'] as const),
   );
 
   const [memoryView, setMemoryView] = useStoredState<MemoryView>(
@@ -719,47 +699,6 @@ export function App() {
     commandTabs.tabs.some(t => t.id === tab) ||
     toolTabs.some(t => t.id === tab);
 
-  const factoryOn = useFeatureFlag('factory');
-  const factory = useFactory();
-  const factoryLoc: FactoryLocation = factoryAt ?? {
-    projectId: session?.projectId ?? workspace?.projects[0]?.id ?? null,
-    at: {page: 'overview'},
-  };
-
-  const factoryFolder = useFactoryFolder(
-    showSettings && railPage === 'factory' && factoryOn
-      ? factoryLoc.projectId
-      : null,
-    factoryLoc.at.page,
-  );
-
-  const factoryWaiting =
-    factory?.work.filter(w => w.state === 'needs-you').length ?? 0;
-
-  // A piece of work's page has its folder's files in the right panel, and one opens as an artifact over the page.
-  const factoryWork =
-    showSettings &&
-    railPage === 'factory' &&
-    factoryOn &&
-    factoryLoc.at.page === 'work'
-      ? factory?.work.find(
-          w => factoryLoc.at.page === 'work' && w.id === factoryLoc.at.id,
-        )
-      : undefined;
-
-  const workFiles = useWorkFiles(factoryWork);
-  const workFile =
-    factoryWork && factoryLoc.at.page === 'work'
-      ? (factoryLoc.at.file ?? null)
-      : null;
-
-  const openWorkFile = (file: string | null) =>
-    factoryWork &&
-    setFactoryAt({
-      projectId: factoryLoc.projectId,
-      at: {page: 'work', id: factoryWork.id, ...(file && {file})},
-    });
-
   const history = useNavHistory(
     {
       thread: session?.threadId ?? null,
@@ -769,7 +708,6 @@ export function App() {
       settingsTab,
       settingsProvider,
       memoryView,
-      factory: factoryLoc,
       usage: showUsage,
       hub,
       editor,
@@ -796,7 +734,6 @@ export function App() {
       setSettingsTab(l.settingsTab as SettingsTabId);
       setSettingsProvider(l.settingsProvider);
       setMemoryView(l.memoryView as MemoryView);
-      setFactoryAt(l.factory);
       setShowUsage(l.usage);
       setHub(l.hub);
       setEditor(l.editor);
@@ -1118,27 +1055,6 @@ export function App() {
   };
 
   const showingMemory = showSettings && railPage === 'memory';
-  const showingFactory = showSettings && railPage === 'factory' && factoryOn;
-
-  // Factory opens on the project in front: the open thread's, unless the user picked another in Factory.
-  const openFactory = (next?: FactoryLocation) => {
-    setShowUsage(false);
-    setHub(null);
-    setEditor(undefined);
-    setFactoryAt(
-      next ??
-        (factoryAt && showingFactory
-          ? factoryAt
-          : {
-              projectId: session?.projectId ?? factoryLoc.projectId,
-              at: {page: 'overview'},
-            }),
-    );
-
-    setRailPage('factory');
-    setShowSettings(true);
-  };
-
   const memoryLabel =
     memoryView === 'pending'
       ? 'Overview'
@@ -1506,24 +1422,6 @@ export function App() {
       reportProblem:
         thread && canExport() ? () => openExport(thread.id) : undefined,
       importThread: canExport() ? () => void openImport() : undefined,
-      factory: factoryOn
-        ? factoryCommands({
-            view: factory,
-            at: showingFactory
-              ? factoryLoc
-              : {
-                  projectId: project?.id ?? factoryLoc.projectId,
-                  at: {page: 'overview'},
-                },
-            open: showingFactory,
-            projectName: id => workspace?.projects.find(p => p.id === id)?.name,
-            go: openFactory,
-            openThread: id => {
-              toThread();
-              void host.openThread(id);
-            },
-          })
-        : undefined,
     });
 
   return (
@@ -1550,22 +1448,14 @@ export function App() {
           onBack={history.back}
           onForward={history.forward}
           onNewThread={project ? newThread : undefined}
-          panelOpen={panelOpen && (showingThreadArea || !!workFiles)}
+          panelOpen={panelOpen && showingThreadArea}
           onTogglePanel={
-            showingThreadArea || workFiles
-              ? () => setPanelOpen(open => !open)
-              : undefined
+            showingThreadArea ? () => setPanelOpen(open => !open) : undefined
           }
-          panelTabs={
-            workFiles ? null : <PanelTabs tab={panelTab} onTab={setPanelTab} />
-          }
+          panelTabs={<PanelTabs tab={panelTab} onTab={setPanelTab} />}
         >
           <Titlebar
-            settingsTab={
-              showSettings && !showingMemory && !showingFactory
-                ? settingsTab
-                : null
-            }
+            settingsTab={showSettings && !showingMemory ? settingsTab : null}
             settingsPage={
               settingsTab === 'models'
                 ? settings?.credentials.find(c => c.id === settingsProvider)
@@ -1577,13 +1467,6 @@ export function App() {
               setSettingsTab(tab);
             }}
             memory={showingMemory ? memoryLabel : null}
-            factory={
-              showingFactory
-                ? (workspace?.projects.find(
-                    p => p.id === factoryLoc.projectId,
-                  ) ?? null)
-                : undefined
-            }
             hub={
               hubPage && {
                 section: hubPage.page === 'inbox' ? 'inbox' : 'automations',
@@ -1736,13 +1619,7 @@ export function App() {
         half has the card's edge shadow, clipped off on the side where they meet so the seam doesn't stack three lines. */}
         <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
           <AppRail
-            view={
-              showSettings
-                ? railPage === 'factory' && !factoryOn
-                  ? 'settings'
-                  : railPage
-                : 'chat'
-            }
+            view={showSettings ? railPage : 'chat'}
             onChat={() => {
               // Back to the conversation from any page shown over it.
               setShowSettings(false);
@@ -1750,8 +1627,6 @@ export function App() {
               setHub(null);
               setEditor(undefined);
             }}
-            onFactory={factoryOn ? () => openFactory() : undefined}
-            factoryBadge={factoryWaiting}
             onMemory={openMemory}
             onSettings={() => openSettings()}
           />
@@ -1775,27 +1650,17 @@ export function App() {
               onNewProject={() => openProject(null)}
               onEditProject={openProject}
               onOpenCloudSettings={() => openSettings('cloud')}
-              settingsTab={
-                showSettings && !showingMemory && !showingFactory
-                  ? settingsTab
-                  : null
-              }
+              settingsTab={showSettings && !showingMemory ? settingsTab : null}
               onSettingsTab={tab => {
                 setSettingsProvider(null);
                 setSettingsTab(tab);
               }}
-              pageNav={
+              memoryNav={
                 showingMemory ? (
                   <MemoryNav
                     data={memory}
                     view={memoryView}
                     onView={setMemoryView}
-                  />
-                ) : showingFactory ? (
-                  <FactoryNav
-                    view={factory}
-                    at={factoryLoc}
-                    onGo={setFactoryAt}
                   />
                 ) : null
               }
@@ -1956,38 +1821,7 @@ export function App() {
                       style={pageFade}
                       className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
                     >
-                      {showingFactory && workFiles && workFile ? (
-                        <div className="relative h-full">
-                          <FileView
-                            tab={{
-                              kind: 'file',
-                              id: `factory-file:${workFile}`,
-                              path: workFile,
-                              title: workFile.split('/').at(-1) ?? workFile,
-                            }}
-                            active
-                            read={workFiles.read}
-                            onBack={() => openWorkFile(null)}
-                            onClose={() => openWorkFile(null)}
-                          />
-                        </div>
-                      ) : showingFactory ? (
-                        <FactoryPages
-                          at={factoryLoc}
-                          onGo={setFactoryAt}
-                          view={factory}
-                          folder={factoryFolder}
-                          projects={workspace?.projects ?? []}
-                          models={settings?.models ?? []}
-                          defaultModelId={settings?.defaultModelId ?? null}
-                          appPolicy={settings?.policy ?? 'ask'}
-                          appNetwork={settings?.network ?? 'off'}
-                          onOpenThread={id => {
-                            setShowSettings(false);
-                            void host.openThread(id);
-                          }}
-                        />
-                      ) : showingMemory ? (
+                      {showingMemory ? (
                         <MemoryPage
                           data={memory}
                           view={memoryView}
@@ -2519,22 +2353,6 @@ export function App() {
                 </div>
               )}
             </div>
-            {panelOpen && workFiles && (
-              <RightPanel
-                tab="files"
-                size={panelWidth}
-                files={
-                  <ProjectTree
-                    key={factoryWork?.id}
-                    active
-                    source={workFiles.source}
-                    selected={workFile}
-                    onSelect={openWorkFile}
-                  />
-                }
-                changes={null}
-              />
-            )}
             {panelOpen && showingThreadArea && (
               <RightPanel
                 tab={panelTab}

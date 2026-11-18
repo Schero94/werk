@@ -96,8 +96,6 @@ export interface ThreadMeta {
   owner?: {hostId: string; since: number};
   /** The automation that started it, when it's an automation's run. */
   automationId?: string;
-  /** The Factory work it does, when it's a Factory thread: it gets Factory's memory and steps, not n8n Loop's memory. */
-  factoryWorkId?: string;
   /** What it may do without asking, in place of the app's policy; set on automations' runs. */
   policy?: ApprovalPolicy;
   /** The MCP servers it gets, by name, in place of every enabled one; set on automations' runs. */
@@ -111,12 +109,7 @@ export interface ThreadMeta {
 /** What an automation's run sets on its thread when it's made. */
 export type ThreadRunOptions = Pick<
   ThreadMeta,
-  | 'automationId'
-  | 'factoryWorkId'
-  | 'policy'
-  | 'mcpServers'
-  | 'effort'
-  | 'network'
+  'automationId' | 'policy' | 'mcpServers' | 'effort' | 'network'
 >;
 
 export interface ThreadData {
@@ -589,7 +582,6 @@ export class WorkspaceStore {
       ...(worktreeId && {worktreeId}),
       owner: {hostId: hostId(this.dataDir), since: now},
       ...(run?.automationId && {automationId: run.automationId}),
-      ...(run?.factoryWorkId && {factoryWorkId: run.factoryWorkId}),
       ...(run?.policy && {policy: run.policy}),
       ...(run?.mcpServers && {mcpServers: run.mcpServers}),
       ...(run?.effort && {effort: run.effort}),

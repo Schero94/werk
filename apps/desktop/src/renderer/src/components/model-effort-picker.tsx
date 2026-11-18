@@ -38,7 +38,7 @@ const effortLabel = (model: ModelSummary, level: string) =>
   model.reasoning?.via === 'toggle' ? `Reasoning ${level}` : capitalize(level);
 
 /**
- * The app's one model menu, used by the composer, automations and Factory: an optional "follow the default" entry,
+ * The app's one model menu, used by the composer and automations: an optional "follow the default" entry,
  * then every model by provider, each with a submenu of its effort levels. A level equal to the model's own is saved
  * as null, "follow the model".
  */

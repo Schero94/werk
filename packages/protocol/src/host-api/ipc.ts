@@ -38,26 +38,6 @@ import type {
 } from './capabilities.ts';
 import type {CodeGuideSnapshot} from './code-guide.ts';
 import {
-  type FactoryBriefing,
-  type QuestionerDrill,
-  type QuestionersView,
-  type FactorySignal,
-  type ResponsibilitiesView,
-  type Responsibility,
-  ResponsibilityAnswer,
-  SimulateInput,
-  type SimulationReport,
-} from './factory-responsibility.ts';
-import {
-  FactoryAnswer,
-  type FactoryFileContent,
-  type FactoryFolder,
-  FactorySettingsInput,
-  type FactoryView,
-  type FactoryWork,
-  FactoryWorkInput,
-} from './factory.ts';
-import {
   type ImportResult,
   type ImportScan,
   ImportSelection,
@@ -258,53 +238,6 @@ export const invokes = {
    */
   runAutomation: returns<string | null>()(
     z.tuple([Id, z.boolean().optional()]),
-  ),
-  /** Every project's Factory settings and work. */
-  listFactory: returns<FactoryView>()(none),
-  /** Turns Factory on or off for a project, or changes its rules. Turning it on writes `.factory/` into the project. */
-  saveFactory: returns<FactoryView>()(z.tuple([Id, FactorySettingsInput])),
-  /** A project's `.factory/` folder: step rules and skills, memory, mistakes. */
-  factoryFolder: returns<FactoryFolder>()(z.tuple([Id])),
-  /** Hands Factory a goal: a new worktree and a thread working it there. */
-  startFactoryWork: returns<FactoryWork>()(z.tuple([FactoryWorkInput])),
-  /** Approves what a piece of work waits on (its spec, its merge), or sends it back with a note; it goes on. */
-  answerFactoryWork: returns<FactoryWork>()(z.tuple([Id, FactoryAnswer])),
-  /** Stops a piece of work and removes it with its thread, worktree, branch and watch. */
-  removeFactoryWork: returns()(z.tuple([Id])),
-  /** A file from a piece of work's folder, by its path in there. */
-  factoryFile: returns<FactoryFileContent>()(
-    z.tuple([Id, z.string().min(1).max(1000)]),
-  ),
-  /** The user's verdict on a merge the host made on its own that was picked for an audit. */
-  auditFactoryWork: returns<FactoryWork>()(
-    z.tuple([Id, z.boolean(), z.string().trim().max(5000).optional()]),
-  ),
-  /** Every responsibility with its signals, the simulator's record and Factory's track record. */
-  listResponsibilities: returns<ResponsibilitiesView>()(none),
-  /** The user's say on a learned responsibility: keep it checked, pause it, or not this. Its checks and limits are learned, not set. */
-  answerResponsibility: returns<Responsibility>()(
-    z.tuple([Id, ResponsibilityAnswer]),
-  ),
-  deleteResponsibility: returns()(z.tuple([Id])),
-  /** Runs a responsibility's probes now, on a clean checkout of main; resolves to the signals it made. */
-  checkResponsibility: returns<FactorySignal[]>()(z.tuple([Id])),
-  /** Plays simulator rounds against a responsibility's probes in scratch worktrees; resolves to its record. */
-  simulateResponsibility: returns<SimulationReport>()(
-    z.tuple([Id, SimulateInput]),
-  ),
-  /** The user's answer to a proposal to let a responsibility merge on its own. */
-  answerProposal: returns<Responsibility>()(z.tuple([Id, z.boolean()])),
-  /** What happened in a project since a time, for the user to read instead of the queue. */
-  factoryBriefing: returns<FactoryBriefing>()(
-    z.tuple([Id, z.number().int().min(0)]),
-  ),
-  /** The questioners' standing questions with how each has done, and how they scored on past mistakes. */
-  listQuestioners: returns<QuestionersView>()(none),
-  /** Drops a standing question the user doesn't want asked. */
-  removeStandingQuestion: returns()(z.tuple([Id])),
-  /** Replays a step's questioner on a project's past work that was sent back or regressed; resolves to its score. */
-  drillQuestioner: returns<QuestionerDrill>()(
-    z.tuple([Id, z.enum(['spec', 'build', 'prove'])]),
   ),
   /** A small data URL of an attached image in a thread, or null when it can't be shown. */
   attachmentPreview: returns<string | null>()(
@@ -729,8 +662,6 @@ export interface Pushes {
   memoryChanged: null;
   /** An automation or a run changed; automation views should fetch again. */
   automationsChanged: null;
-  /** Factory's settings or work changed. */
-  factoryChanged: null;
   /** A shell printed something; `end` counts its characters so far, to line up with a snapshot. */
   terminalData: {id: string; data: string; end: number};
   /** A shell exited by itself. */

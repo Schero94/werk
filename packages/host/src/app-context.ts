@@ -3,7 +3,6 @@ import {join} from 'node:path';
 
 import {
   agentTools,
-  RUNNER_AGENT,
   appTools,
   askUserTools,
   type Catalog,
@@ -38,7 +37,6 @@ import {codeGuideTools} from './code-guide';
 import {Dreamer} from './dreaming';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
-import {factoryOf} from './factory';
 import {GitQueue, type GitPlace} from './git-queue';
 import {invalidateSessions} from './handlers/mcp-handlers';
 import {applySettings} from './handlers/settings-handlers';
@@ -179,8 +177,6 @@ export class AppContext {
 
         return projectId ? this.learnedFor(projectId) : undefined;
       },
-      // A Factory turn ending says nothing; whether the host accepted the step does, and Factory records that.
-      skip: threadId => !!store.thread(threadId)?.factoryWorkId,
     });
 
     this.memory.watch(() => push('memoryChanged', null));
@@ -334,25 +330,19 @@ export class AppContext {
       runtime: (projectId, threadId) => this.runtime(projectId, threadId),
       images: this.env.images,
       longTerm: {
-        // Factory work keeps Factory's own memory, in its context, and adds nothing to n8n Loop's.
-        render: async (projectId, threadId) =>
-          !memoryOn(store, projectId) ||
-          factoryOf(this).isFactoryThread(threadId)
+        render: async projectId =>
+          !memoryOn(store, projectId)
             ? ''
             : longTermForObserver(
                 this.memory,
                 projectMemoryScopes(store, projectId),
               ),
-        durable: (projectId, threadId, candidates) => {
-          if (!factoryOf(this).isFactoryThread(threadId))
-            this.memoryWatch.observed(projectId, threadId, candidates);
-        },
+        durable: (projectId, threadId, candidates) =>
+          this.memoryWatch.observed(projectId, threadId, candidates),
       },
       extraTools: async (projectId, threadId, sessionSandbox) => {
         const project = this.mcpProject(projectId) ?? {id: projectId, dirs: []};
         const onChanged = () => invalidateSessions(this);
-        const factory = factoryOf(this);
-        const factoryWork = factory.isFactoryThread(threadId);
 
         const [skills, mcp, memory] = await Promise.all([
           skillsForSession(
@@ -364,7 +354,7 @@ export class AppContext {
           ),
           // An automation's run gets only the servers it was given.
           this.mcp.forSession(store.thread(threadId)?.mcpServers),
-          memoryOn(store, projectId) && !factoryWork
+          memoryOn(store, projectId)
             ? memoryTools({
                 store: this.memory,
                 threadId,
@@ -403,10 +393,6 @@ export class AppContext {
             sandbox,
             // The MCP servers this thread has; subagents get their read-only tools.
             services: mcp.deferred ?? [],
-            // Factory work may start a subagent that runs things, to rerun its proof.
-            ...(store.thread(threadId)?.factoryWorkId && {
-              extraTypes: {runner: RUNNER_AGENT},
-            }),
             store: store.agentStore(threadId),
             parentId: threadId,
           }),
@@ -414,7 +400,6 @@ export class AppContext {
           mcp,
           askUserTools(),
           automationRunGuidance(() => this.automations.view(), threadId),
-          ...[factory.tools(threadId)].filter(x => x !== undefined),
           codeGuideTools({threadDir: store.attachmentsDir(threadId)}),
           pageTools({
             threadId,
@@ -451,11 +436,9 @@ export class AppContext {
         this.memoryWatch.onEvent(threadId, event);
         this.skillWatch.onEvent(threadId, event);
         this.automations.onThreadEvent(threadId, event);
-        factoryOf(this).onThreadEvent(threadId, event);
       },
       onTurnFinished: threadId => {
         void this.snapshots.request(threadId);
-        factoryOf(this).onTurnFinished(threadId);
         // The setup thread's first turn getting to the end means the machine is ready for every later cloud thread.
         const meta = store.thread(threadId);
         const cloud = meta && store.project(meta.projectId)?.cloud;
@@ -466,11 +449,7 @@ export class AppContext {
         )
           store.updateCloud(meta.projectId, {state: 'ready'});
         // Unread unless the user is looking at it right now; the renderer chimes when a thread turns unread.
-        // Factory work finishing a step is routine: only a wait on the user or a failure is news.
-        const quiet =
-          !!meta?.factoryWorkId && !factoryOf(this).needsUser(threadId);
-
-        if (!quiet && !this.isWatching(threadId))
+        if (!this.isWatching(threadId))
           store.updateThread(threadId, {unread: true});
       },
       onAttention: threadId => {
@@ -578,7 +557,6 @@ export class AppContext {
     });
 
     this.automations.start();
-    factoryOf(this).startWatching();
   }
 
   /**

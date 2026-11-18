@@ -6,7 +6,6 @@ export {
   type AgentType,
   agentTools,
   MemoryAgentStore,
-  RUNNER_AGENT,
 } from './control/capabilities/agents/agents.ts';
 export {
   type Approved,
@@ -93,7 +92,6 @@ export {
   type ProviderOptions,
   type ResolvedModel,
 } from './intelligence/models/model-config.ts';
-export {askModel} from './intelligence/models/one-shot.ts';
 export {resolveModel} from './intelligence/models/resolve-model.ts';
 export {
   answerReviewQuestion,

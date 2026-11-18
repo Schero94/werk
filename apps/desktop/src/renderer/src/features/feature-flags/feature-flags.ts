@@ -4,14 +4,11 @@ import {useCallback, useSyncExternalStore} from 'react';
  * Every feature behind a flag. In dev builds all are always on. In production all are off until the user turns them on in Settings → Feature flags, so
  * adding an entry here is all it takes to ship something unfinished without showing it.
  */
-export const FEATURE_FLAGS = [
-  {
-    id: 'factory',
-    label: 'Factory',
-    description:
-      'Give a project a goal and Factory takes it from spec to merge, each piece in its own worktree. Adds Factory to the rail and the command palette.',
-  },
-] as const;
+export const FEATURE_FLAGS: readonly {
+  id: string;
+  label: string;
+  description: string;
+}[] = [];
 
 export type FeatureFlagId = (typeof FEATURE_FLAGS)[number]['id'];
 

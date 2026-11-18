@@ -35,10 +35,7 @@ export function ProjectTree({
   reveal,
   selected,
   onSelect,
-  source,
 }: {
-  /** Lists some other folder than the open project's, with the heading to show over it. */
-  source?: {title: string; list: (dir: string) => Promise<DirEntry[]>};
   /** Whether the tree is on screen, so a revealed file can be scrolled to. */
   active: boolean;
   /** n changes on each request, so the same path can be revealed again. */
@@ -53,17 +50,13 @@ export function ProjectTree({
 
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 
-  const list = source?.list;
-  const load = useCallback(
-    (dir: string) => {
-      (list ? list(dir) : host.listDir(dir)).then(
-        entries => setListings(prev => new Map(prev).set(dir, entries)),
-        (err: Error) =>
-          setListings(prev => new Map(prev).set(dir, {error: err.message})),
-      );
-    },
-    [list],
-  );
+  const load = useCallback((dir: string) => {
+    host.listDir(dir).then(
+      list => setListings(prev => new Map(prev).set(dir, list)),
+      (err: Error) =>
+        setListings(prev => new Map(prev).set(dir, {error: err.message})),
+    );
+  }, []);
 
   useEffect(() => load(''), [load]);
 
@@ -196,7 +189,7 @@ export function ProjectTree({
     <>
       <div className="flex shrink-0 items-center pr-3">
         <SidebarSection className="mx-2 flex-1">
-          {source?.title ?? single ?? 'Files'}
+          {single ?? 'Files'}
         </SidebarSection>
         <SidebarAction
           aria-label="Reload files"

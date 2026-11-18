@@ -21,8 +21,6 @@ interface Turn {
 export interface SkillWatchDeps {
   /** The learned skills of the thread's project, or none (memory off, or the thread is gone). */
   storeFor(threadId: string): LearnedSkills | undefined;
-  /** Threads whose uses something else records, e.g. Factory's, judged by whether the host accepted the step. */
-  skip?(threadId: string): boolean;
 }
 
 /**
@@ -37,8 +35,6 @@ export class SkillWatch {
   constructor(private readonly deps: SkillWatchDeps) {}
 
   onEvent(threadId: string, event: CoreEvent): void {
-    if (this.deps.skip?.(threadId)) return;
-
     switch (event.type) {
       case 'turn.started':
         this.turns.delete(threadId);
