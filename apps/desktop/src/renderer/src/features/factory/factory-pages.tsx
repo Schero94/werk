@@ -1,8 +1,11 @@
-import type {ModelSummary} from '@n8n-loop/protocol';
+import type {
+  ApprovalPolicy,
+  ModelSummary,
+  NetworkAccess,
+} from '@n8n-loop/protocol';
 import {
   DEFAULT_WATCH_HOURS,
   FACTORY_STEPS,
-  type FactoryFileContent,
   type FactoryStep,
   type FactoryStepSettings,
   type FactoryStepSkill,
@@ -11,18 +14,17 @@ import {
   type FactoryView,
   type FactoryWork,
 } from '@n8n-loop/protocol/host-api/factory';
+import type {FactoryBriefing} from '@n8n-loop/protocol/host-api/factory-responsibility';
 import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {
   CheckIcon,
   CircleDashedIcon,
-  FileTextIcon,
   GitBranchIcon,
-  ImageIcon,
   MessageSquareIcon,
   PaperclipIcon,
   SparklesIcon,
 } from 'lucide-react';
-import {type ReactNode, useEffect, useRef, useState} from 'react';
+import {type ReactNode, useRef, useState} from 'react';
 
 import {ChipSelect} from '@/components/chip-select';
 import {CopyButton} from '@/components/copy-button';
@@ -42,6 +44,7 @@ import {
   ItemText,
 } from '@/components/item-row';
 import {Markdown} from '@/components/markdown';
+import {ModelEffortPicker} from '@/components/model-effort-picker';
 import {Page, PageBody} from '@/components/page';
 import {
   SettingsCard,
@@ -75,6 +78,8 @@ import {
   useFileDrop,
 } from '@/features/composer/use-attachments';
 import {useMcpView} from '@/features/mcp';
+import {ProjectGlyph} from '@/features/projects';
+import {NETWORK_OPTIONS, POLICIES} from '@/features/settings';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -88,6 +93,15 @@ import {
   listOf,
   WORK_STATE,
 } from './factory-view';
+import {
+  askOrder,
+  Audits,
+  Briefing,
+  Proposals,
+  ResponsibilitiesPage,
+  useBriefing,
+  useResponsibilities,
+} from './responsibilities-page';
 
 /** Factory's pages for one project; they talk to the host themselves. */
 export function FactoryPages({
@@ -122,6 +136,14 @@ export function FactoryPages({
     steps: [],
   };
 
+  const responsibilities = useResponsibilities();
+  const [since] = useState(() => Date.now() - 24 * 3600_000);
+  const enabled = (view?.settings ?? [])
+    .filter(s => s.enabled)
+    .map(s => s.projectId);
+
+  const briefs = useBriefing(enabled, since);
+
   const work = (view?.work ?? []).filter(w => w.projectId === projectId);
   const go = (page: FactoryLocation['at']) => onGo({projectId, at: page});
 
@@ -143,17 +165,60 @@ export function FactoryPages({
       .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
   };
 
+  if (!view) return null;
+
+  const enabledIds = new Set(
+    view.settings.filter(s => s.enabled).map(s => s.projectId),
+  );
+
+  if (at.at.page === 'overview')
+    return (
+      <OverviewPage
+        work={view.work.filter(w => enabledIds.has(w.projectId))}
+        projects={projects}
+        enabledIds={enabledIds}
+        onOpen={w =>
+          onGo({projectId: w.projectId, at: {page: 'work', id: w.id}})
+        }
+        onOpenThread={onOpenThread}
+        onNew={() => go({page: 'new'})}
+        onSetUp={id => onGo({projectId: id, at: {page: 'settings'}})}
+        onAnswer={(w, approve) =>
+          void host
+            .answerFactoryWork(w.id, {approve})
+            .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'))
+        }
+        onAll={list => go({page: list})}
+        briefs={briefs}
+      />
+    );
+
+  // Pages about one project say which, and let you change it, in their own header.
+  const scope = (
+    <ChipSelect
+      align="end"
+      variant="filled"
+      small={false}
+      label={project?.name ?? 'Pick a project'}
+      icon={project && <ProjectGlyph icon={project.icon} size={15} />}
+      value={projectId ?? ''}
+      onValueChange={id => onGo({projectId: id, at: at.at})}
+      options={projects.map(p => ({
+        value: p.id,
+        label: p.name,
+        icon: <ProjectGlyph icon={p.icon} size={13} />,
+      }))}
+    />
+  );
+
   if (!project)
     return (
       <FactoryPage>
-        <SettingsHeader
-          title="Factory"
-          description="Pick a project in the sidebar."
-        />
+        <SettingsHeader title="Factory" description="Pick a project to set up.">
+          {scope}
+        </SettingsHeader>
       </FactoryPage>
     );
-
-  if (!view) return null;
 
   if (!settings.enabled || at.at.page === 'settings')
     return (
@@ -163,6 +228,7 @@ export function FactoryPages({
         models={models}
         defaultModelId={defaultModelId}
         onSave={save}
+        scope={scope}
       />
     );
 
@@ -174,6 +240,7 @@ export function FactoryPages({
       return (
         <ListPage
           list={at.at.page}
+          onBack={() => go({page: 'overview'})}
           work={work.filter(w => listOf(w) === at.at.page)}
           onOpen={id => go({page: 'work', id})}
           onNew={() => go({page: 'new'})}
@@ -183,6 +250,7 @@ export function FactoryPages({
       return (
         <NewWorkPage
           project={project}
+          scope={scope}
           onStarted={w => go({page: 'work', id: w.id})}
         />
       );
@@ -195,8 +263,7 @@ export function FactoryPages({
       return (
         <WorkPage
           work={w}
-          file={at.at.file ?? null}
-          onFile={file => go({page: 'work', id: w.id, file: file ?? undefined})}
+          onFile={file => go({page: 'work', id: w.id, file})}
           onBack={() => go({page: listOf(w)})}
           onOpenThread={onOpenThread}
           onAnswer={(approve, note) =>
@@ -220,8 +287,8 @@ export function FactoryPages({
       );
     }
 
-    case 'step': {
-      const step = at.at.step;
+    case 'playbook': {
+      const step = at.at.step ?? FACTORY_STEPS[0].key;
       const own = settings.steps.find(s => s.step === step) ?? {
         step,
         modelId: null,
@@ -229,8 +296,10 @@ export function FactoryPages({
       };
 
       return (
-        <StepPage
+        <PlaybookPage
+          scope={scope}
           step={step}
+          onStep={s => go({page: 'playbook', step: s})}
           folder={folder}
           own={own}
           models={models}
@@ -238,11 +307,16 @@ export function FactoryPages({
             models.find(m => m.id === (settings.modelId ?? defaultModelId))
               ?.name ?? null
           }
+          factoryModelId={settings.modelId ?? defaultModelId}
           onSave={next =>
             save({
               steps: [
                 ...settings.steps.filter(s => s.step !== step),
-                ...(next.modelId !== null || next.mcpServers !== null
+                ...(next.modelId !== null ||
+                next.mcpServers !== null ||
+                next.effort ||
+                next.policy ||
+                next.network
                   ? [next]
                   : []),
               ],
@@ -252,9 +326,21 @@ export function FactoryPages({
       );
     }
 
+    case 'responsibilities':
+      return (
+        <FactoryPage>
+          <ResponsibilitiesPage
+            projectId={project.id}
+            scope={scope}
+            view={responsibilities}
+          />
+        </FactoryPage>
+      );
+
     case 'memory':
       return (
         <FilePage
+          scope={scope}
           title="Memory"
           description="Factory's own memory for this project: .factory/memory.md, which you edit, then the lessons of every merged piece of work. Factory threads read this instead of n8n Loop's memory."
           text={folder?.memory ?? ''}
@@ -263,6 +349,7 @@ export function FactoryPages({
     case 'mistakes':
       return (
         <FilePage
+          scope={scope}
           title="Mistakes"
           description="Every mistake Factory made or caught, including proof the host refused. Each piece keeps its own mistakes.md in its folder; these are the merged ones."
           text={folder?.mistakes ?? ''}
@@ -303,10 +390,12 @@ const LIST_COPY: Record<FactoryList, {description: string; empty: string}> = {
 function ListPage({
   list,
   work,
+  onBack,
   onOpen,
   onNew,
 }: {
   list: FactoryList;
+  onBack: () => void;
   work: FactoryWork[];
   onOpen: (id: string) => void;
   onNew: () => void;
@@ -315,7 +404,11 @@ function ListPage({
 
   return (
     <FactoryPage>
-      <SettingsHeader title={label} description={LIST_COPY[list].description}>
+      <SettingsHeader
+        onBack={onBack}
+        title={label}
+        description={LIST_COPY[list].description}
+      >
         <Button size="sm" onClick={onNew}>
           <PlusIcon size={13} /> New work
         </Button>
@@ -345,11 +438,202 @@ function ListPage({
   );
 }
 
+/** Across every project: what needs you first, with the answer one click away, then what's running and watched. */
+function OverviewPage({
+  work,
+  projects,
+  enabledIds,
+  onOpen,
+  onOpenThread,
+  onNew,
+  onSetUp,
+  onAnswer,
+  onAll,
+  briefs,
+}: {
+  briefs: readonly FactoryBriefing[];
+  work: FactoryWork[];
+  projects: readonly Project[];
+  enabledIds: ReadonlySet<string>;
+  onOpen: (w: FactoryWork) => void;
+  onOpenThread: (threadId: string) => void;
+  onNew: () => void;
+  onSetUp: (projectId: string) => void;
+  onAnswer: (w: FactoryWork, approve: boolean) => void;
+  onAll: (list: FactoryList) => void;
+}) {
+  const name = (id: string) => projects.find(p => p.id === id)?.name ?? '';
+  const recent = (list: FactoryList) =>
+    work
+      .filter(w => listOf(w) === list)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+
+  const needs = askOrder(recent('inbox')).map(x => x.w);
+  const why = new Map(askOrder(needs).map(x => [x.w.id, x.reason]));
+  const running = recent('running');
+  const watching = recent('watching');
+  const done = recent('done');
+  const off = projects.filter(p => !enabledIds.has(p.id));
+
+  const section = (
+    title: string,
+    rows: FactoryWork[],
+    action?: (w: FactoryWork) => ReactNode,
+    more?: ReactNode,
+  ) =>
+    rows.length > 0 && (
+      <SettingsGroup>
+        <SettingsGroupHead>
+          <SettingsGroupTitle>{title}</SettingsGroupTitle>
+          <span className="flex-1" />
+          {more}
+        </SettingsGroupHead>
+        <SettingsCard>
+          {rows.map(w => (
+            <WorkRow
+              key={w.id}
+              work={w}
+              project={enabledIds.size > 1 ? name(w.projectId) : undefined}
+              action={action?.(w)}
+              note={why.get(w.id)}
+              onOpen={() => onOpen(w)}
+            />
+          ))}
+        </SettingsCard>
+      </SettingsGroup>
+    );
+
+  return (
+    <FactoryPage>
+      <SettingsHeader
+        title="Overview"
+        description={
+          needs.length
+            ? `${needs.length} waiting on you.`
+            : running.length
+              ? 'Nothing needs you. Factory is working.'
+              : 'Nothing needs you.'
+        }
+      >
+        <Button size="sm" onClick={onNew}>
+          <PlusIcon size={13} /> New work
+        </Button>
+      </SettingsHeader>
+
+      <Briefing
+        briefs={briefs}
+        names={name}
+        onOpen={id => {
+          const w = work.find(x => x.id === id);
+          if (w) onOpen(w);
+        }}
+      />
+      <Proposals briefs={briefs} />
+      <Audits work={work} onOpen={onOpen} />
+      {section('Needs you', needs, w => {
+        const yes =
+          w.askKind === 'spec'
+            ? 'Approve spec'
+            : w.askKind === 'merge'
+              ? 'Merge'
+              : w.askKind === 'stopped'
+                ? 'Go on'
+                : null;
+
+        return yes ? (
+          <Button
+            size="sm"
+            onClick={e => {
+              e.stopPropagation();
+              onAnswer(w, true);
+            }}
+          >
+            {yes}
+          </Button>
+        ) : w.threadId ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={e => {
+              e.stopPropagation();
+              onOpenThread(w.threadId!);
+            }}
+          >
+            Open thread
+          </Button>
+        ) : null;
+      })}
+      {section('Running', running)}
+      {section('Watching', watching)}
+      {section(
+        'Done',
+        done.slice(0, 5),
+        undefined,
+        done.length > 5 && (
+          <Button variant="ghost" size="xs" onClick={() => onAll('done')}>
+            All {done.length}
+          </Button>
+        ),
+      )}
+
+      {work.length === 0 && (
+        <SettingsGroup>
+          <SettingsCard>
+            <EmptyStateButton
+              icon={<PlusIcon size={15} />}
+              title="Nothing yet"
+              detail="Give Factory a goal and it takes it from spec to merge."
+              onClick={onNew}
+            />
+          </SettingsCard>
+        </SettingsGroup>
+      )}
+
+      {off.length > 0 && (
+        <SettingsGroup>
+          <SettingsGroupHead>
+            <SettingsGroupTitle>Not on yet</SettingsGroupTitle>
+          </SettingsGroupHead>
+          <SettingsCard>
+            {off.map(p => (
+              <SettingsRow
+                key={p.id}
+                icon={<ProjectGlyph icon={p.icon} size={15} />}
+                title={p.name}
+              >
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onSetUp(p.id)}
+                >
+                  Set up
+                </Button>
+              </SettingsRow>
+            ))}
+          </SettingsCard>
+        </SettingsGroup>
+      )}
+    </FactoryPage>
+  );
+}
+
 function stepLabel(w: FactoryWork): string {
   return FACTORY_STEPS.find(s => s.key === w.step)?.label ?? w.step;
 }
 
-function WorkRow({work: w, onOpen}: {work: FactoryWork; onOpen: () => void}) {
+function WorkRow({
+  work: w,
+  project,
+  action,
+  note,
+  onOpen,
+}: {
+  work: FactoryWork;
+  note?: string;
+  project?: string;
+  action?: ReactNode;
+  onOpen: () => void;
+}) {
   const proven = w.checks.filter(c => c.proof).length;
 
   return (
@@ -370,10 +654,15 @@ function WorkRow({work: w, onOpen}: {work: FactoryWork; onOpen: () => void}) {
         <ItemText>
           <ItemName>{w.title}</ItemName>
           <ItemDetail>
+            {project ? `${project} · ` : ''}
+            {note ? `${note} ` : ''}
             {w.ask ?? w.error ?? `${stepLabel(w)} · ${w.branch}`}
           </ItemDetail>
         </ItemText>
-        {w.state === 'needs-you' && <Badge variant="warning">Needs you</Badge>}
+        {action}
+        {!action && w.state === 'needs-you' && (
+          <Badge variant="warning">Needs you</Badge>
+        )}
         {w.state === 'failed' && <Badge variant="destructive">Failed</Badge>}
         {w.checks.length > 0 && (
           <span className="shrink-0 type-caption text-muted-soft tabular-nums">
@@ -391,9 +680,11 @@ function WorkRow({work: w, onOpen}: {work: FactoryWork; onOpen: () => void}) {
 
 function NewWorkPage({
   project,
+  scope,
   onStarted,
 }: {
   project: Project;
+  scope: ReactNode;
   onStarted: (w: FactoryWork) => void;
 }) {
   const [segments, setSegments] = useState<Segment[]>([]);
@@ -440,7 +731,9 @@ function NewWorkPage({
         <SettingsHeader
           title="New work"
           description={`Say what you want done in ${project.name}. Factory writes a spec for you to approve, then works it in its own worktree until it's proven, reviewed and ready to merge.`}
-        />
+        >
+          {scope}
+        </SettingsHeader>
         <div className="relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) has-[[data-composer-input]:focus]:border-hairline-strong/30">
           {attachments.items.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-1">
@@ -500,7 +793,6 @@ function NewWorkPage({
 
 function WorkPage({
   work: w,
-  file,
   onFile,
   onBack,
   onOpenThread,
@@ -508,8 +800,8 @@ function WorkPage({
   onForget,
 }: {
   work: FactoryWork;
-  file: string | null;
-  onFile: (path: string | null) => void;
+  /** Opens one of the work's files in the viewer. */
+  onFile: (path: string) => void;
   onBack: () => void;
   onOpenThread: (threadId: string) => void;
   onAnswer: (approve: boolean, note: string) => void;
@@ -703,8 +995,6 @@ function WorkPage({
         </SettingsGroup>
       )}
 
-      {file && <FileViewer work={w} path={file} onClose={() => onFile(null)} />}
-
       <SettingsGroup>
         <SettingsGroupHead>
           <SettingsGroupTitle>Log</SettingsGroupTitle>
@@ -783,55 +1073,6 @@ function WorkPage({
             <EmptyState
               title="No steps finished yet"
               detail="Each step lands here, and in log.md, once the host has checked its proof."
-            />
-          )}
-        </SettingsCard>
-      </SettingsGroup>
-
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <SettingsGroupTitle>.factory/work/{w.slug}/</SettingsGroupTitle>
-        </SettingsGroupHead>
-        <SettingsCard>
-          {w.files.map(f => (
-            <ItemRow
-              key={f.path}
-              role="button"
-              tabIndex={0}
-              onClick={() => onFile(f.path)}
-              onKeyDown={e => {
-                if (e.key === 'Enter') onFile(f.path);
-              }}
-              className={cn(
-                'group cursor-pointer',
-                file === f.path && 'bg-surface-soft',
-              )}
-            >
-              <ItemMain>
-                <ItemIcon>
-                  {/\.(png|jpe?g|gif|webp)$/i.test(f.path) ? (
-                    <ImageIcon size={15} />
-                  ) : (
-                    <FileTextIcon size={15} />
-                  )}
-                </ItemIcon>
-                <ItemText>
-                  <ItemName className="font-mono font-normal">
-                    {f.path}
-                  </ItemName>
-                </ItemText>
-                <span className="shrink-0 type-caption text-muted-soft tabular-nums">
-                  {f.size < 1024
-                    ? `${f.size} B`
-                    : `${Math.round(f.size / 1024)} KB`}
-                </span>
-              </ItemMain>
-            </ItemRow>
-          ))}
-          {w.files.length === 0 && (
-            <EmptyState
-              title="No files yet"
-              detail="The spec, log, mistakes and proof land here as each step runs."
             />
           )}
         </SettingsCard>
@@ -1031,83 +1272,32 @@ function AskCard({
   );
 }
 
-function FileViewer({
-  work,
-  path,
-  onClose,
-}: {
-  work: FactoryWork;
-  path: string;
-  onClose: () => void;
-}) {
-  const [content, setContent] = useState<FactoryFileContent | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const size = work.files.find(f => f.path === path)?.size;
-
-  useEffect(() => {
-    let live = true;
-    setError(null);
-    void host
-      .factoryFile(work.id, path)
-      .then(c => live && setContent(c))
-      .catch((err: unknown) => live && setError(ipcErrorMessage(err)));
-
-    return () => {
-      live = false;
-    };
-  }, [work.id, path, size]);
-
-  return (
-    <SettingsGroup>
-      <SettingsGroupHead>
-        <SettingsGroupTitle className="font-mono">{path}</SettingsGroupTitle>
-        <span className="flex-1" />
-        <Button variant="ghost" size="xs" onClick={onClose}>
-          Close
-        </Button>
-      </SettingsGroupHead>
-      <SettingsCard>
-        <div className="py-3">
-          {error ? (
-            <p className="type-small text-muted-ink">{error}</p>
-          ) : !content || content.path !== path ? (
-            <p className="type-small text-muted-soft">Loading…</p>
-          ) : content.image ? (
-            <img
-              src={content.image}
-              alt={path}
-              className="max-w-full rounded"
-            />
-          ) : path.endsWith('.md') ? (
-            <div className="type-body">
-              <Markdown text={content.text ?? ''} />
-            </div>
-          ) : (
-            <pre className="max-h-[480px] overflow-auto font-mono text-[12px]/5 whitespace-pre-wrap text-body-strong">
-              {content.text}
-            </pre>
-          )}
-        </div>
-      </SettingsCard>
-    </SettingsGroup>
-  );
-}
-
-function StepPage({
+/**
+ * How Factory works in a project, and how it gets better at it: the steps in order, each with its model, tools, rules
+ * and the skills it has learned from runs. Skills that were corrected more often than they went well are raised first.
+ */
+function PlaybookPage({
+  scope,
   step,
+  onStep,
   folder,
   own,
   models,
   factoryModel,
+  factoryModelId,
   onSave,
 }: {
+  scope: ReactNode;
+  onStep: (step: FactoryStep) => void;
   step: FactoryStep;
   folder: FactoryFolder | null;
   own: FactoryStepSettings;
   models: readonly ModelSummary[];
   factoryModel: string | null;
+  factoryModelId: string | null;
   onSave: (next: FactoryStepSettings) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const s = FACTORY_STEPS.find(x => x.key === step) ?? FACTORY_STEPS[0];
   const kit = folder?.steps.find(k => k.step === step);
   const others = (folder?.steps ?? []).filter(
@@ -1117,129 +1307,293 @@ function StepPage({
   const {view: mcp} = useMcpView();
   const servers = (mcp?.servers ?? []).filter(x => x.state !== 'disabled');
 
+  const all = (folder?.steps ?? []).flatMap(k =>
+    k.skills.map(sk => ({step: k.step, skill: sk})),
+  );
+
+  const shaky = all.filter(x => x.skill.corrected > x.skill.used);
+
   return (
     <FactoryPage>
-      <SettingsHeader title={s.label} description={s.does} />
+      <SettingsHeader
+        title="Playbook"
+        description={`The steps Factory takes in a project, and what it has learned to do them better. ${all.length} ${all.length === 1 ? 'skill' : 'skills'} learned so far.`}
+      >
+        {scope}
+      </SettingsHeader>
 
-      <SettingsGroup>
-        <SettingsCard>
-          <SettingsRow
-            title="Model"
-            description="Each step runs in a turn of its own, so it can run on another model."
-          >
-            <ChipSelect
-              align="end"
-              label={
-                own.modelId
-                  ? (models.find(m => m.id === own.modelId)?.name ??
-                    'A removed model')
-                  : `Factory's${factoryModel ? ` (${factoryModel})` : ''}`
-              }
-              value={own.modelId ?? ''}
-              onValueChange={v => onSave({...own, modelId: v || null})}
-              options={[
-                {value: '', label: "Factory's"},
-                ...models.map(m => ({value: m.id, label: m.name})),
-              ]}
-            />
-          </SettingsRow>
-          <SettingsRow
-            title="Every enabled MCP server"
-            description="Off to give this step only the servers it needs."
-          >
-            <Switch
-              checked={own.mcpServers === null}
-              onCheckedChange={all =>
-                onSave({
-                  ...own,
-                  mcpServers: all ? null : servers.map(x => x.name),
-                })
-              }
-              aria-label="Every enabled MCP server"
-            />
-          </SettingsRow>
-          {own.mcpServers !== null &&
-            servers.map(x => (
-              <SettingsRow key={x.name} title={x.name}>
-                <Switch
-                  aria-label={`Use ${x.name}`}
-                  checked={own.mcpServers?.includes(x.name) ?? false}
-                  onCheckedChange={v =>
-                    onSave({
-                      ...own,
-                      mcpServers: v
-                        ? [...(own.mcpServers ?? []), x.name]
-                        : (own.mcpServers ?? []).filter(n => n !== x.name),
-                    })
-                  }
-                />
-              </SettingsRow>
-            ))}
-        </SettingsCard>
-      </SettingsGroup>
-
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <SettingsGroupTitle>
-            Rules · .factory/steps/{step}/RULES.md
-          </SettingsGroupTitle>
-        </SettingsGroupHead>
-        <SettingsCard>
-          {kit?.rules.map(r => (
-            <ItemRow key={r}>
-              <p className="type-body text-pretty text-body-strong">{r}</p>
-            </ItemRow>
-          ))}
-          {!kit?.rules.length && (
-            <EmptyState
-              title="No rules"
-              detail={`Add "- " lines to .factory/steps/${step}/RULES.md.`}
-            />
-          )}
-        </SettingsCard>
-      </SettingsGroup>
-
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <SettingsGroupTitle>Skills it owns</SettingsGroupTitle>
-        </SettingsGroupHead>
-        {folder && !folder.learning && (
-          <SettingsGroupHint>
-            Turn on memory for this project to let steps learn skills: n8n Loop
-            keeps them with it.
-          </SettingsGroupHint>
-        )}
-        <SettingsCard>
-          {kit?.skills.map(k => (
-            <SkillRow key={k.name} skill={k} />
-          ))}
-          {!kit?.skills.length && (
-            <EmptyState
-              title="None yet"
-              detail="When this step works out something no skill covers, it writes one, and fixes it when a later step or you find it wrong."
-            />
-          )}
-        </SettingsCard>
-      </SettingsGroup>
-
-      {others.length > 0 && (
+      {shaky.length > 0 && (
         <SettingsGroup>
           <SettingsGroupHead>
-            <SettingsGroupTitle>It can borrow</SettingsGroupTitle>
+            <SettingsGroupTitle>Worth a look</SettingsGroupTitle>
           </SettingsGroupHead>
+          <SettingsGroupHint>
+            Skills that were corrected more often than they went well. The step
+            that owns one fixes it the next time it runs.
+          </SettingsGroupHint>
           <SettingsCard>
-            {others.flatMap(k =>
-              k.skills.map(sk => (
-                <SkillRow
-                  key={`${k.step}/${sk.name}`}
-                  skill={sk}
-                  from={FACTORY_STEPS.find(x => x.key === k.step)?.label}
-                />
-              )),
-            )}
+            {shaky.map(x => (
+              <SkillRow
+                key={`${x.step}/${x.skill.name}`}
+                skill={x.skill}
+                from={FACTORY_STEPS.find(k => k.key === x.step)?.label}
+              />
+            ))}
           </SettingsCard>
         </SettingsGroup>
       )}
+
+      <ol className="ml-1.5 flex flex-col border-l border-hairline-soft pl-5">
+        {FACTORY_STEPS.map((k, i) => {
+          const sk = folder?.steps.find(x => x.step === k.key)?.skills ?? [];
+          const warn = sk.some(x => x.corrected > x.used);
+
+          const active = open && k.key === step;
+
+          return (
+            <li
+              key={k.key}
+              className={cn(
+                'relative my-0.5 rounded-xl transition-colors',
+                active && 'bg-surface-soft ring-1 ring-hairline-soft',
+              )}
+            >
+              {active && (
+                <>
+                  <span className="absolute inset-y-0 -left-[21px] w-0.5 rounded-full bg-primary" />
+                  <span className="absolute top-4 -left-[25px] size-2.5 rounded-full bg-primary ring-4 ring-canvas" />
+                </>
+              )}
+              <button
+                type="button"
+                aria-expanded={active}
+                aria-current={active ? 'step' : undefined}
+                onClick={() => {
+                  if (active) {
+                    setOpen(false);
+                  } else {
+                    onStep(k.key);
+                    setOpen(true);
+                  }
+                }}
+                className={cn(
+                  'flex w-full items-center gap-3 rounded-xl px-3 text-left transition-colors',
+                  active
+                    ? 'py-3 type-body font-semibold text-ink'
+                    : 'py-2 type-small text-muted-ink hover:bg-surface-soft',
+                )}
+              >
+                <span
+                  className={cn(
+                    'tabular-nums',
+                    active ? 'w-3 text-primary' : 'w-3 text-muted-soft',
+                  )}
+                >
+                  {i + 1}
+                </span>
+                <span className="flex-1">{k.label}</span>
+                {warn && (
+                  <span
+                    title="A skill here needs a look"
+                    className="size-1.5 rounded-full bg-amber-500"
+                  />
+                )}
+                {sk.length > 0 && (
+                  <span className="type-caption text-muted-soft tabular-nums">
+                    {sk.length}
+                  </span>
+                )}
+              </button>
+              {active && (
+                <div className="flex min-w-0 flex-col gap-6 px-3 pt-1 pb-5">
+                  <p className="type-small text-muted-ink">{s.does}</p>
+
+                  <SettingsGroup>
+                    <SettingsCard>
+                      <SettingsRow
+                        title="Model"
+                        description="Each step runs in a turn of its own, so it can run on another model."
+                      >
+                        <ModelEffortPicker
+                          models={models}
+                          defaultModelId={factoryModelId}
+                          modelId={own.modelId}
+                          effort={own.effort ?? null}
+                          defaultLabel={`Factory's${factoryModel ? ` (${factoryModel})` : ''}`}
+                          onChange={next => onSave({...own, ...next})}
+                        />
+                      </SettingsRow>
+                      <SettingsRow
+                        title="Approvals"
+                        description="What this step may do without asking."
+                      >
+                        <ChipSelect
+                          align="end"
+                          label={
+                            POLICIES.find(p => p.value === own.policy)?.label ??
+                            "App's setting"
+                          }
+                          value={own.policy ?? ''}
+                          aria-label="Approval policy"
+                          onValueChange={v =>
+                            onSave({
+                              ...own,
+                              policy: v ? (v as ApprovalPolicy) : null,
+                            })
+                          }
+                          options={[
+                            {value: '', label: "App's setting"},
+                            ...POLICIES.map(p => ({
+                              value: p.value,
+                              label: p.label,
+                              description: p.detail,
+                              danger: p.value === 'yolo',
+                              icon: <p.icon size={12} />,
+                            })),
+                          ]}
+                        />
+                      </SettingsRow>
+                      <SettingsRow
+                        title="Network"
+                        description="Internet access for this step's commands."
+                      >
+                        <ChipSelect
+                          align="end"
+                          label={
+                            NETWORK_OPTIONS.find(n => n.value === own.network)
+                              ?.label ?? "App's setting"
+                          }
+                          value={own.network ?? ''}
+                          aria-label="Network for commands"
+                          onValueChange={v =>
+                            onSave({
+                              ...own,
+                              network: v ? (v as NetworkAccess) : null,
+                            })
+                          }
+                          options={[
+                            {value: '', label: "App's setting"},
+                            ...NETWORK_OPTIONS.map(n => ({
+                              value: n.value,
+                              label: n.label,
+                              description: n.detail,
+                              singleLineDescription: true,
+                              icon: <n.icon size={12} />,
+                            })),
+                          ]}
+                        />
+                      </SettingsRow>
+                      <SettingsRow
+                        title="Every enabled MCP server"
+                        description="Off to give this step only the servers it needs."
+                      >
+                        <Switch
+                          checked={own.mcpServers === null}
+                          onCheckedChange={all =>
+                            onSave({
+                              ...own,
+                              mcpServers: all ? null : servers.map(x => x.name),
+                            })
+                          }
+                          aria-label="Every enabled MCP server"
+                        />
+                      </SettingsRow>
+                      {own.mcpServers !== null &&
+                        servers.map(x => (
+                          <SettingsRow key={x.name} title={x.name}>
+                            <Switch
+                              aria-label={`Use ${x.name}`}
+                              checked={
+                                own.mcpServers?.includes(x.name) ?? false
+                              }
+                              onCheckedChange={v =>
+                                onSave({
+                                  ...own,
+                                  mcpServers: v
+                                    ? [...(own.mcpServers ?? []), x.name]
+                                    : (own.mcpServers ?? []).filter(
+                                        n => n !== x.name,
+                                      ),
+                                })
+                              }
+                            />
+                          </SettingsRow>
+                        ))}
+                    </SettingsCard>
+                  </SettingsGroup>
+
+                  <SettingsGroup>
+                    <SettingsGroupHead>
+                      <SettingsGroupTitle>
+                        Rules · .factory/steps/{step}/RULES.md
+                      </SettingsGroupTitle>
+                    </SettingsGroupHead>
+                    <SettingsCard>
+                      {kit?.rules.map(r => (
+                        <ItemRow key={r}>
+                          <p className="type-body text-pretty text-body-strong">
+                            {r}
+                          </p>
+                        </ItemRow>
+                      ))}
+                      {!kit?.rules.length && (
+                        <EmptyState
+                          title="No rules"
+                          detail={`Add "- " lines to .factory/steps/${step}/RULES.md.`}
+                        />
+                      )}
+                    </SettingsCard>
+                  </SettingsGroup>
+
+                  <SettingsGroup>
+                    <SettingsGroupHead>
+                      <SettingsGroupTitle>Skills it owns</SettingsGroupTitle>
+                    </SettingsGroupHead>
+                    {folder && !folder.learning && (
+                      <SettingsGroupHint>
+                        Turn on memory for this project to let steps learn
+                        skills: n8n Loop keeps them with it.
+                      </SettingsGroupHint>
+                    )}
+                    <SettingsCard>
+                      {kit?.skills.map(k => (
+                        <SkillRow key={k.name} skill={k} />
+                      ))}
+                      {!kit?.skills.length && (
+                        <EmptyState
+                          title="None yet"
+                          detail="When this step works out something no skill covers, it writes one, and fixes it when a later step or you find it wrong."
+                        />
+                      )}
+                    </SettingsCard>
+                  </SettingsGroup>
+
+                  {others.length > 0 && (
+                    <SettingsGroup>
+                      <SettingsGroupHead>
+                        <SettingsGroupTitle>It can borrow</SettingsGroupTitle>
+                      </SettingsGroupHead>
+                      <SettingsCard>
+                        {others.flatMap(k =>
+                          k.skills.map(sk => (
+                            <SkillRow
+                              key={`${k.step}/${sk.name}`}
+                              skill={sk}
+                              from={
+                                FACTORY_STEPS.find(x => x.key === k.step)?.label
+                              }
+                            />
+                          )),
+                        )}
+                      </SettingsCard>
+                    </SettingsGroup>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
     </FactoryPage>
   );
 }
@@ -1286,17 +1640,21 @@ function SkillRow({skill, from}: {skill: FactoryStepSkill; from?: string}) {
 }
 
 function FilePage({
+  scope,
   title,
   description,
   text,
 }: {
+  scope: ReactNode;
   title: string;
   description: string;
   text: string;
 }) {
   return (
     <FactoryPage>
-      <SettingsHeader title={title} description={description} />
+      <SettingsHeader title={title} description={description}>
+        {scope}
+      </SettingsHeader>
       <SettingsGroup>
         <SettingsCard>
           <div className="py-3 type-body">
@@ -1318,12 +1676,14 @@ function SettingsPageView({
   models,
   defaultModelId,
   onSave,
+  scope,
 }: {
   project: Project;
   settings: FactorySettings;
   models: readonly ModelSummary[];
   defaultModelId: string | null;
   onSave: (patch: Partial<FactorySettings>) => void;
+  scope: ReactNode;
 }) {
   const fallback = models.find(m => m.id === defaultModelId);
 
@@ -1332,7 +1692,9 @@ function SettingsPageView({
       <SettingsHeader
         title="Factory"
         description={`Give ${project.name} a goal and Factory does the whole job: spec, repro, build, prove, review, verify, PR and merge, each in its own worktree. Everything it does is committed under .factory/.`}
-      />
+      >
+        {scope}
+      </SettingsHeader>
       <SettingsGroup>
         <SettingsCard>
           <SettingsRow
@@ -1372,22 +1734,15 @@ function SettingsPageView({
                 title="Model"
                 description="What Factory's threads run on."
               >
-                <ChipSelect
-                  align="end"
-                  label={
-                    settings.modelId
-                      ? (models.find(m => m.id === settings.modelId)?.name ??
-                        'A removed model')
-                      : fallback
-                        ? `Default (${fallback.name})`
-                        : 'Default model'
+                <ModelEffortPicker
+                  models={models}
+                  defaultModelId={defaultModelId}
+                  modelId={settings.modelId}
+                  effort={settings.effort ?? null}
+                  defaultLabel={
+                    fallback ? `Default (${fallback.name})` : 'Default model'
                   }
-                  value={settings.modelId ?? ''}
-                  onValueChange={v => onSave({modelId: v || null})}
-                  options={[
-                    {value: '', label: 'Default'},
-                    ...models.map(m => ({value: m.id, label: m.name})),
-                  ]}
+                  onChange={next => onSave(next)}
                 />
               </SettingsRow>
               <SettingsRow

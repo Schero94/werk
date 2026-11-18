@@ -23,7 +23,10 @@ export function FileView({
   active,
   onBack,
   onClose,
+  read,
 }: {
+  /** Reads a file that isn't in the open project, such as a Factory run's. Its file then has no default app to open in. */
+  read?: (path: string) => Promise<FileArtifact>;
   tab: FileTab;
   active: boolean;
   /** Brings the conversation to the front, leaving the tab open. */
@@ -36,10 +39,10 @@ export function FileView({
   const [view, setView] = useState<Rendered>('rendered');
   const root = useRef<HTMLDivElement>(null);
 
-  const local = localApi();
+  const local = read ? null : localApi();
   const load = useCallback(() => {
     let live = true;
-    host.readFile(tab.path).then(
+    (read ? read(tab.path) : host.readFile(tab.path)).then(
       f => {
         if (!live) return;
         setFile(f);
@@ -51,7 +54,7 @@ export function FileView({
     return () => {
       live = false;
     };
-  }, [tab.path]);
+  }, [tab.path, read]);
 
   useEffect(load, [load]);
   useEffect(() => {
