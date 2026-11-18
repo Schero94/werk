@@ -93,6 +93,7 @@ export {
   type ProviderOptions,
   type ResolvedModel,
 } from './intelligence/models/model-config.ts';
+export {askModel} from './intelligence/models/one-shot.ts';
 export {resolveModel} from './intelligence/models/resolve-model.ts';
 export {
   answerReviewQuestion,

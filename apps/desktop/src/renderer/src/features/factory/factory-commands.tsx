@@ -53,7 +53,7 @@ export function factoryCommands(a: {
       label: on ? 'Open Factory' : 'Set up Factory for this project',
       icon: <FactoryIcon />,
       keywords: 'factory inbox',
-      run: () => a.go({projectId, at: {page: on ? 'inbox' : 'settings'}}),
+      run: () => a.go({projectId, at: {page: on ? 'overview' : 'settings'}}),
     });
 
   if (work.length)
