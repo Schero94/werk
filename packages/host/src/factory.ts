@@ -55,6 +55,7 @@ import {
 import type {AppContext} from './app-context';
 import {saveAttachment} from './attachments';
 import {gitRoots, moving} from './branch-sync';
+import type {ChangeSize} from './factory-earned';
 import {
   prBodyProblem,
   proveProblem,
@@ -123,6 +124,8 @@ export interface StoredWork {
   autoMerged?: boolean;
   holdReason?: string | null;
   audit?: 'pending' | 'ok' | 'bad' | null;
+  /** What the change touched when it reached its PR: what a responsibility's limits are learned from. */
+  changed?: ChangeSize | null;
   /** What questioners asked and the agent answered; the step a questioner holds until its questions are answered. */
   questions?: FactoryQuestion[];
   questioning?: FactoryStep | null;
@@ -967,7 +970,12 @@ export class Factory {
         });
 
         if (!input.approve) {
-          responsibilitiesOf(this.ctx).outcome(id, 'sent-back');
+          responsibilitiesOf(this.ctx).outcome(
+            id,
+            'sent-back',
+            `The user sent the merge back.${note}`,
+          );
+
           void questionersOf(this.ctx).learn(
             stored,
             `The user sent the merge back.${note}`,
@@ -1009,7 +1017,12 @@ export class Factory {
     });
 
     if (!good) {
-      responsibilitiesOf(this.ctx).outcome(id, 'audit-bad');
+      responsibilitiesOf(this.ctx).outcome(
+        id,
+        'audit-bad',
+        `An audit of a merge made without asking found a problem.${note ? ` ${note}` : ''}`,
+      );
+
       void questionersOf(this.ctx).learn(
         w,
         `An audit of a merge made without asking found a problem.${note ? ` ${note}` : ''}`,
@@ -1253,7 +1266,7 @@ export class Factory {
     const decision =
       input.step === 'pr'
         ? await responsibilities.decide(w, tree)
-        : {auto: false, hold: null};
+        : {auto: false, hold: null, changed: null};
 
     const record: FactoryStepRecord = {
       step: w.step,
@@ -1325,6 +1338,7 @@ export class Factory {
           x.step = 'merge';
 
           x.holdReason = decision.hold;
+          x.changed = decision.changed;
 
           if (config.merge === 'auto' || decision.auto) {
             x.next = true;
@@ -1955,7 +1969,12 @@ export class Factory {
     // Whatever the watch found, the change it watched did not pass clean.
     if (watched) {
       this.regressed(watched.id);
-      responsibilitiesOf(this.ctx).outcome(watched.id, 'regression');
+      responsibilitiesOf(this.ctx).outcome(
+        watched.id,
+        'regression',
+        `A regression after the merge: ${goal}`,
+      );
+
       void questionersOf(this.ctx).learn(
         watched,
         `A regression after the merge: ${goal}`,

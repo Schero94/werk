@@ -15,7 +15,7 @@ type FactoryHandlers = Pick<
   | 'factoryFile'
   | 'auditFactoryWork'
   | 'listResponsibilities'
-  | 'saveResponsibility'
+  | 'answerResponsibility'
   | 'deleteResponsibility'
   | 'checkResponsibility'
   | 'simulateResponsibility'
@@ -41,7 +41,7 @@ export function factoryHandlers(ctx: AppContext): FactoryHandlers {
     factoryFile: (id, path) => factory.file(id, path),
     auditFactoryWork: (id, good, note) => factory.audit(id, good, note),
     listResponsibilities: () => responsibilities.view(),
-    saveResponsibility: (id, input) => responsibilities.save(id, input),
+    answerResponsibility: (id, answer) => responsibilities.answer(id, answer),
     deleteResponsibility: id => responsibilities.remove(id),
     checkResponsibility: id => responsibilities.check(id),
     simulateResponsibility: (id, input) => responsibilities.simulate(id, input),

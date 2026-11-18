@@ -1,19 +1,18 @@
 import type {FactoryWork} from '@n8n-loop/protocol/host-api/factory';
 import {
-  DEFAULT_AUTHORITY,
-  DEFAULT_BUDGET,
   type FactoryBriefing,
   type FactoryStats,
+  type LearnedFrom,
   type QuestionersView,
   type FactorySignal,
   type ResponsibilitiesView,
-  type ResponsibilityInput,
+  type ResponsibilityAnswer,
   type ResponsibilityShown,
   rankAsk,
 } from '@n8n-loop/protocol/host-api/factory-responsibility';
 import {type ReactNode, useEffect, useState} from 'react';
 
-import {PlusIcon, TrashIcon} from '@/components/icons';
+import {TrashIcon} from '@/components/icons';
 import {
   ItemDetail,
   ItemMain,
@@ -33,9 +32,6 @@ import {
 import {StatusDot} from '@/components/status-dot';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
-import {Input} from '@/components/ui/input';
-import {Switch} from '@/components/ui/switch';
-import {Textarea} from '@/components/ui/textarea';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -516,182 +512,130 @@ function Questioners({
   );
 }
 
-const lines = (text: string) =>
-  text
-    .split('\n')
-    .map(l => l.trim())
-    .filter(Boolean);
+const answer = (id: string, a: ResponsibilityAnswer) =>
+  void host.answerResponsibility(id, a).catch(fail);
 
-/** The form for a responsibility: goal, probes, budget and what it may do alone. The ladder's rung isn't here. */
-function ResponsibilityForm({
-  projectId,
-  initial,
-  onDone,
-}: {
-  projectId: string;
-  initial: ResponsibilityShown | null;
-  onDone: () => void;
-}) {
-  const [name, setName] = useState(initial?.name ?? '');
-  const [goal, setGoal] = useState(initial?.goal ?? '');
-  const [setup, setSetup] = useState(initial?.setup ?? '');
-  const [probes, setProbes] = useState(
-    (initial?.probes ?? []).map(p => `${p.name}: ${p.command}`).join('\n'),
+const FOUND: Record<LearnedFrom['kind'], string> = {
+  regression: 'broke main after it merged',
+  'sent-back': 'you sent it back',
+  'audit-bad': 'an audit found it wrong',
+};
+
+const list = (xs: readonly string[]) =>
+  xs.length <= 1
+    ? (xs[0] ?? '')
+    : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`;
+
+/** The mistakes it came from: why it exists at all. */
+function LearnedFromRows({r}: {r: ResponsibilityShown}) {
+  return (
+    <>
+      {r.learnedFrom.slice(0, 3).map(m => (
+        <ItemRow key={m.workId}>
+          <ItemMain>
+            <StatusDot tone="bad" />
+            <ItemText>
+              <ItemName className="font-normal">
+                <span className="font-medium">{m.title}</span> · {FOUND[m.kind]}
+              </ItemName>
+              <ItemDetail>
+                {m.mistake.split('\n')[0]} · {ago(m.at)}
+              </ItemDetail>
+            </ItemText>
+          </ItemMain>
+        </ItemRow>
+      ))}
+      {r.learnedFrom.length > 3 && (
+        <div className="px-4 py-2 type-caption text-muted-soft">
+          and {plural(r.learnedFrom.length - 3, 'more mistake')} like these
+        </div>
+      )}
+    </>
   );
+}
 
-  const [every, setEvery] = useState(String(initial?.everyMinutes ?? 60));
-  const a = initial?.authority ?? DEFAULT_AUTHORITY;
-  const b = initial?.budget ?? DEFAULT_BUDGET;
-  const [maxLines, setMaxLines] = useState(String(a.maxLines));
-  const [deny, setDeny] = useState(a.deny.join('\n'));
-  const [allow, setAllow] = useState(a.allow.join('\n'));
-  const [raiseAfter, setRaiseAfter] = useState(String(a.raiseAfter));
-  const [audit, setAudit] = useState(String(a.auditPercent));
-  const [tries, setTries] = useState(String(b.maxTries));
-  const [week, setWeek] = useState(String(b.maxWorkPerWeek));
+/** What its checks are and whether they have been shown to catch the mistake. */
+function checksText(r: ResponsibilityShown): string {
+  const checks = list(r.probes.map(p => p.command));
+  const rp = r.replay;
 
-  const submit = () => {
-    const parsed = lines(probes).map(l => {
-      const at = l.indexOf(':');
+  if (!rp)
+    return r.status === 'kept'
+      ? `Runs ${checks}.`
+      : `Would run ${checks}. Not tried on the mistake yet: a check that isn't one of the project's own scripts runs only once you keep it.`;
 
-      return at > 0
-        ? {name: l.slice(0, at).trim(), command: l.slice(at + 1).trim()}
-        : {name: l.split(/\s+/)[0] ?? l, command: l};
-    });
+  if (rp.failedOnBad && rp.passedOnGood)
+    return `Runs ${checks}. Tried on the mistake: it fails on the broken change (${rp.bad}) and passes on the one before (${rp.good}), so it would have caught it.`;
 
-    const input: ResponsibilityInput = {
-      projectId,
-      name,
-      goal,
-      ...(setup.trim() && {setup}),
-      probes: parsed,
-      everyMinutes: Number(every) || 60,
-      authority: {
-        ...a,
-        maxLines: Number(maxLines) || a.maxLines,
-        deny: lines(deny),
-        allow: lines(allow),
-        raiseAfter: Number(raiseAfter) || a.raiseAfter,
-        auditPercent: Math.min(100, Math.max(0, Number(audit) || 0)),
-      },
-      budget: {
-        maxTries: Number(tries) || b.maxTries,
-        maxWorkPerWeek: Number(week) || b.maxWorkPerWeek,
-      },
-      enabled: initial?.enabled ?? true,
-    };
+  return `Runs ${checks}. Tried on the mistake, it ${
+    rp.failedOnBad
+      ? 'also fails on the change before'
+      : "doesn't fail on the broken change"
+  }, so it isn't shown to catch it yet.`;
+}
 
-    void host
-      .saveResponsibility(initial?.id ?? null, input)
-      .then(onDone)
-      .catch(fail);
-  };
-
-  const field = (label: string, node: ReactNode, hint?: string) => (
-    <label className="flex flex-col gap-1">
-      <span className="type-caption font-medium">{label}</span>
-      {node}
-      {hint && <span className="type-caption text-muted-soft">{hint}</span>}
-    </label>
-  );
+/** A responsibility Factory learned and hasn't been answered: the evidence, then keep or not. */
+function ProposedCard({r}: {r: ResponsibilityShown}) {
+  const shown = r.status === 'proposed';
 
   return (
-    <SettingsCard>
-      <div className="flex flex-col gap-3 p-4">
-        {field(
-          'Name',
-          <Input value={name} onChange={e => setName(e.target.value)} />,
-        )}
-        {field(
-          'What should stay true',
-          <Textarea
-            rows={2}
-            value={goal}
-            onChange={e => setGoal(e.target.value)}
-            placeholder="Main stays green: it builds and its tests pass."
-          />,
-        )}
-        {field(
-          'Checks',
-          <Textarea
-            rows={3}
-            value={probes}
-            onChange={e => setProbes(e.target.value)}
-            placeholder={'typecheck: pnpm typecheck\ntests: pnpm test'}
-          />,
-          'One per line as "name: command". Each runs on a clean copy of main and passes when it exits 0.',
-        )}
-        {field(
-          'Setup before the checks',
-          <Input
-            value={setup}
-            onChange={e => setSetup(e.target.value)}
-            placeholder="pnpm install --offline"
-          />,
-        )}
-        <div className="grid grid-cols-2 gap-3">
-          {field(
-            'Check every (minutes)',
-            <Input value={every} onChange={e => setEvery(e.target.value)} />,
-          )}
-          {field(
-            'Start at most (work per week)',
-            <Input value={week} onChange={e => setWeek(e.target.value)} />,
-          )}
-          {field(
-            'Stop after refused steps',
-            <Input value={tries} onChange={e => setTries(e.target.value)} />,
-          )}
-          {field(
-            'Merge alone up to (lines)',
-            <Input
-              value={maxLines}
-              onChange={e => setMaxLines(e.target.value)}
-            />,
-          )}
-          {field(
-            'Propose merging alone after (clean merges)',
-            <Input
-              value={raiseAfter}
-              onChange={e => setRaiseAfter(e.target.value)}
-            />,
-          )}
-          {field(
-            'Audit (% of merges done alone)',
-            <Input value={audit} onChange={e => setAudit(e.target.value)} />,
-          )}
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          {field(
-            'Never merge alone if it touches',
-            <Textarea
-              rows={3}
-              value={deny}
-              onChange={e => setDeny(e.target.value)}
-            />,
-            'Path prefixes, one per line.',
-          )}
-          {field(
-            'Only merge alone inside',
-            <Textarea
-              rows={3}
-              value={allow}
-              onChange={e => setAllow(e.target.value)}
-            />,
-            'Empty for anywhere.',
-          )}
-        </div>
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" size="sm" onClick={onDone}>
-            Cancel
+    <SettingsGroup>
+      <SettingsGroupHead>
+        <SettingsGroupTitle>{r.name}</SettingsGroupTitle>
+        <span className="flex-1" />
+        <Badge variant="outline">
+          {shown ? 'Would have caught it' : 'Still learning'}
+        </Badge>
+      </SettingsGroupHead>
+      <SettingsCard>
+        <SettingsRow title={r.goal} description={checksText(r)}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => answer(r.id, 'decline')}
+          >
+            Not this
           </Button>
-          <Button size="sm" onClick={submit}>
-            {initial ? 'Save' : 'Create'}
+          <Button size="sm" onClick={() => answer(r.id, 'keep')}>
+            Keep it
           </Button>
-        </div>
-      </div>
-    </SettingsCard>
+        </SettingsRow>
+        <LearnedFromRows r={r} />
+      </SettingsCard>
+    </SettingsGroup>
   );
+}
+
+/** What it may do alone, as its record has earned it. */
+function earnedText(r: ResponsibilityShown): {title: string; detail: string} {
+  const l = r.limits;
+
+  const record =
+    l.merged === 0
+      ? 'No merges of its own since it was kept, or since the last that went wrong.'
+      : `${l.held} of its ${plural(l.merged, 'merge')} held since the last that went wrong, so it holds at least ${pct(l.holds)} of the time.`;
+
+  const where = [
+    l.proven.length > 0 && `Proven in ${list(l.proven)}.`,
+    l.burned.length > 0 &&
+      `Always asks in ${list(l.burned)}, where a change of its went wrong.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const pace = `${r.weekWork} of ${l.weekCap} pieces of work this week · ${r.open} open · a step may be refused ${l.maxTries} times`;
+
+  return r.merge === 'auto-if'
+    ? {
+        title: `Merges alone: up to ${l.maxLines ?? 0} lines, in ${list(l.proven) || 'no folder yet'}`,
+        detail: `${record} ${where} ${l.auditPercent}% of what it merges alone comes to you to audit. ${pace}.`,
+      }
+    : {
+        title: r.proposal ? 'Could merge alone' : 'Asks before merging',
+        detail: `${record} ${where} ${
+          r.proposal ? '' : 'Merging alone is proposed once that reaches 80%. '
+        }${pace}.`,
+      };
 }
 
 function SignalRow({s}: {s: FactorySignal}) {
@@ -711,7 +655,7 @@ function SignalRow({s}: {s: FactorySignal}) {
               : s.action === 'already-open'
                 ? ' · work already open'
                 : s.action === 'held-budget'
-                  ? ' · held: weekly budget used'
+                  ? ' · held: it has started as much this week as its record allows'
                   : ''}
           </ItemDetail>
         </ItemText>
@@ -723,11 +667,9 @@ function SignalRow({s}: {s: FactorySignal}) {
 function ResponsibilityCard({
   r,
   signals,
-  onEdit,
 }: {
   r: ResponsibilityShown;
   signals: readonly FactorySignal[];
-  onEdit: () => void;
 }) {
   const [busy, setBusy] = useState<'check' | 'sim' | null>(null);
 
@@ -747,21 +689,28 @@ function ResponsibilityCard({
   };
 
   const own = signals.filter(s => s.responsibilityId === r.id).slice(0, 4);
+  const paused = r.status === 'paused';
+  const earned = earnedText(r);
 
   return (
     <SettingsGroup>
       <SettingsGroupHead>
         <SettingsGroupTitle>{r.name}</SettingsGroupTitle>
         <span className="flex-1" />
-        <Button variant="ghost" size="xs" onClick={onEdit}>
-          Edit
+        <Button
+          variant="ghost"
+          size="xs"
+          onClick={() => answer(r.id, paused ? 'keep' : 'pause')}
+        >
+          {paused ? 'Resume' : 'Pause'}
         </Button>
         <Button
           variant="ghost"
           size="xs"
-          aria-label="Delete"
+          aria-label="Forget"
+          title="Forget it. Factory may learn it again from a later mistake."
           onClick={() => {
-            if (confirm(`Delete "${r.name}"? Work it started stays.`))
+            if (confirm(`Forget "${r.name}"? Work it started stays.`))
               void host.deleteResponsibility(r.id).catch(fail);
           }}
         >
@@ -772,55 +721,40 @@ function ResponsibilityCard({
         <SettingsRow
           title={r.goal}
           description={
-            r.ok === null
-              ? 'Not checked yet.'
-              : r.ok
-                ? `Holding. Checked ${ago(r.lastCheckedAt ?? 0)}.`
-                : `Failing: ${r.failing.join(', ')}. Checked ${ago(r.lastCheckedAt ?? 0)}.`
+            paused
+              ? `Paused: not checked. ${checksText(r)}`
+              : r.ok === null
+                ? `Not checked yet. ${checksText(r)}`
+                : r.ok
+                  ? `Holding, checked ${ago(r.lastCheckedAt ?? 0)}. ${checksText(r)}`
+                  : `Failing: ${r.failing.join(', ')}, checked ${ago(r.lastCheckedAt ?? 0)}. ${checksText(r)}`
           }
           icon={
-            <StatusDot tone={r.ok === null ? 'idle' : r.ok ? 'good' : 'bad'} />
+            <StatusDot
+              tone={paused || r.ok === null ? 'idle' : r.ok ? 'good' : 'bad'}
+            />
           }
-        >
-          <Switch
-            checked={r.enabled}
-            aria-label="Keep this true"
-            onCheckedChange={enabled =>
-              void host
-                .saveResponsibility(r.id, {
-                  ...r,
-                  enabled,
-                })
-                .catch(fail)
-            }
-          />
-        </SettingsRow>
-        <SettingsRow
-          title={
-            r.authority.merge === 'ask'
-              ? 'Asks before merging'
-              : `Merges alone up to ${r.authority.maxLines} lines`
-          }
-          description={`${r.clean} clean in a row of ${r.authority.raiseAfter} · ${r.open} open · ${r.weekWork}/${r.budget.maxWorkPerWeek} this week`}
-        >
-          {r.authority.merge === 'auto-if' && <Badge>Earned</Badge>}
+        />
+        <SettingsRow title={earned.title} description={earned.detail}>
+          {r.merge === 'auto-if' && <Badge>Earned</Badge>}
         </SettingsRow>
         <div className="px-4 py-3">
           <TrackRecord stats={r.stats} />
           {r.ladder.slice(0, 3).map(e => (
             <p key={e.at} className="type-caption text-muted-soft">
-              {ago(e.at)} · {e.kind}: {e.reason}
+              {ago(e.at)} · {LADDER[e.kind]}: {e.reason}
             </p>
           ))}
         </div>
+        <LearnedFromRows r={r} />
         <SettingsRow
           title="Run the checks now"
-          description="On a clean copy of main. A failure starts work, once."
+          description="They run by themselves whenever main moves. On a clean copy of main; a failure starts work, once. Simulate breaks things on purpose to see whether the checks notice."
         >
           <Button
             variant="outline"
             size="sm"
-            disabled={busy !== null}
+            disabled={busy !== null || paused}
             onClick={() => run('check')}
           >
             {busy === 'check' ? 'Checking…' : 'Check'}
@@ -842,7 +776,17 @@ function ResponsibilityCard({
   );
 }
 
-/** The page: what Factory keeps true, how far it trusts itself, and a way to test the checks before relying on them. */
+const LADDER: Record<ResponsibilityShown['ladder'][number]['kind'], string> = {
+  proposed: 'Proposed merging alone',
+  raised: 'You let it merge alone',
+  declined: 'You said not yet',
+  demoted: 'Back to asking',
+};
+
+/**
+ * The page: what Factory has learned to keep true from its own mistakes. Nothing here is typed in. The user answers
+ * what was learned (keep it or not) and sees what each one has earned; the host works the limits out from the record.
+ */
 export function ResponsibilitiesPage({
   projectId,
   scope,
@@ -852,53 +796,61 @@ export function ResponsibilitiesPage({
   scope: ReactNode;
   view: ResponsibilitiesView | null;
 }) {
-  const [editing, setEditing] = useState<ResponsibilityShown | 'new' | null>(
-    null,
-  );
-
   const mine = (view?.responsibilities ?? []).filter(
     r => r.projectId === projectId,
   );
 
+  const order = {proposed: 0, learning: 1} as Record<string, number>;
+  const asking = mine
+    .filter(r => r.status === 'proposed' || r.status === 'learning')
+    .sort((a, b) => (order[a.status] ?? 0) - (order[b.status] ?? 0));
+
+  const kept = mine.filter(r => r.status === 'kept' || r.status === 'paused');
+  const declined = mine.filter(r => r.status === 'declined');
   const sim = view?.simulation;
 
   return (
     <>
       <SettingsHeader
         title="Responsibilities"
-        description="What Factory keeps true on its own. It checks, starts work when a check fails, reverts first when a merge caused it, and earns the right to merge alone."
+        description="What Factory has learned to keep true, from its own mistakes. Each time a merge breaks main, is sent back or fails an audit, it works out the check that would have caught it and tries it on that mistake. You say whether to keep it; what it may do alone is earned from its record."
       >
         {scope}
-        <Button size="sm" onClick={() => setEditing('new')}>
-          <PlusIcon size={13} /> New
-        </Button>
       </SettingsHeader>
 
-      {editing && (
-        <ResponsibilityForm
-          key={editing === 'new' ? 'new' : editing.id}
-          projectId={projectId}
-          initial={editing === 'new' ? null : editing}
-          onDone={() => setEditing(null)}
-        />
-      )}
-
-      {mine.map(r => (
-        <ResponsibilityCard
-          key={r.id}
-          r={r}
-          signals={view?.signals ?? []}
-          onEdit={() => setEditing(r)}
-        />
+      {asking.map(r => (
+        <ProposedCard key={r.id} r={r} />
       ))}
 
-      {mine.length === 0 && !editing && (
+      {kept.map(r => (
+        <ResponsibilityCard key={r.id} r={r} signals={view?.signals ?? []} />
+      ))}
+
+      {mine.length === declined.length && (
         <SettingsCard>
           <div className="p-4 type-caption text-muted-soft">
-            Nothing is kept true yet. Create one, for example “main stays green”
-            with your typecheck and test commands as checks.
+            Nothing learned yet. The first time something Factory merged breaks
+            main, is sent back or fails an audit, the check that would have
+            caught it shows up here for you to keep or not.
           </div>
         </SettingsCard>
+      )}
+
+      {declined.length > 0 && (
+        <p className="type-caption text-muted-soft">
+          Not kept: {list(declined.map(r => r.name))}. Factory won’t propose
+          these again.{' '}
+          {declined.map(r => (
+            <button
+              key={r.id}
+              type="button"
+              className="underline"
+              onClick={() => answer(r.id, 'keep')}
+            >
+              Keep “{r.name}” after all
+            </button>
+          ))}
+        </p>
       )}
 
       {view && (
@@ -912,7 +864,8 @@ export function ResponsibilitiesPage({
         <p className="type-caption text-muted-soft">
           Simulator: broke {sim.injected} things, the checks caught {sim.caught}{' '}
           (recall {pct(sim.recall)}); {sim.falseAlarms} false alarms in{' '}
-          {sim.clean} clean rounds. A raise is not proposed while recall is low.
+          {sim.clean} clean rounds. Merging alone is not proposed while the
+          checks miss what was broken.
         </p>
       )}
     </>

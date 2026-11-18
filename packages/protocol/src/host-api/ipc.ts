@@ -44,7 +44,7 @@ import {
   type FactorySignal,
   type ResponsibilitiesView,
   type Responsibility,
-  ResponsibilityInput,
+  ResponsibilityAnswer,
   SimulateInput,
   type SimulationReport,
 } from './factory-responsibility.ts';
@@ -281,9 +281,9 @@ export const invokes = {
   ),
   /** Every responsibility with its signals, the simulator's record and Factory's track record. */
   listResponsibilities: returns<ResponsibilitiesView>()(none),
-  /** Creates a responsibility (null id) or changes its goal, probes, budget or limits. Its merge level is the ladder's. */
-  saveResponsibility: returns<Responsibility>()(
-    z.tuple([Id.nullable(), ResponsibilityInput]),
+  /** The user's say on a learned responsibility: keep it checked, pause it, or not this. Its checks and limits are learned, not set. */
+  answerResponsibility: returns<Responsibility>()(
+    z.tuple([Id, ResponsibilityAnswer]),
   ),
   deleteResponsibility: returns()(z.tuple([Id])),
   /** Runs a responsibility's probes now, on a clean checkout of main; resolves to the signals it made. */

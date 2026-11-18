@@ -3,9 +3,11 @@ import {z} from 'zod';
 import type {FactoryWork} from './factory.ts';
 
 /**
- * Responsibilities: a goal Factory keeps true on its own ("main stays green"), with the checks that say whether it is,
- * what it may do without asking, and what it may spend. Work is what a responsibility produces, not only what you type.
- * Everything here runs on the user's machine: probes are commands, signals are files, and the simulator plays production.
+ * Responsibilities: what Factory has learned to keep true in a project. Nobody types one in. Each comes from a mistake
+ * that reached main or the user (a regression, a merge sent back, a bad audit), as the check that would have caught it,
+ * replayed on that mistake. The user only says keep it or not. What it may do alone is earned from its own record and
+ * worked out by the host every time, never set. Everything runs on the user's machine: checks are commands, signals are
+ * files, and the simulator plays production.
  */
 
 /** A check the monitor runs on a clean checkout of the project's main branch. It passes when the command exits 0. */
@@ -16,64 +18,73 @@ export const ResponsibilityProbe = z.object({
 });
 export type ResponsibilityProbe = z.infer<typeof ResponsibilityProbe>;
 
-/** What a responsibility's work may do without asking. The host enforces it; the agent can't change it. */
-export const ResponsibilityAuthority = z.object({
-  /** `ask` always asks before merging; `auto-if` merges alone when every condition below holds. */
-  merge: z.enum(['ask', 'auto-if']),
-  /** Most lines a change may touch (outside `.factory/`) to merge alone. */
-  maxLines: z.number().int().min(1).max(5000),
-  /** Path prefixes a change may touch; empty for anywhere. */
-  allow: z.array(z.string().trim().min(1).max(200)).max(50),
-  /** Path prefixes a change may never touch to merge alone. */
-  deny: z.array(z.string().trim().min(1).max(200)).max(50),
-  /** Clean merges in a row before the host proposes raising `ask` to `auto-if`. */
-  raiseAfter: z.number().int().min(1).max(100),
-  /** Share of merges done alone (0–100) pulled out for the user to audit afterwards. */
-  auditPercent: z.number().int().min(0).max(100),
-});
-export type ResponsibilityAuthority = z.infer<typeof ResponsibilityAuthority>;
+/**
+ * Where a responsibility is in its life. `learning`: seen once and its check not yet shown to catch the mistake, so it
+ * waits for more evidence. `proposed`: shown to catch it, or seen again; the user decides. `kept`: checked whenever main
+ * moves. `paused`: kept but not checked. `declined`: the user said no; kept so the same thing isn't proposed again.
+ */
+export const ResponsibilityStatus = z.enum([
+  'learning',
+  'proposed',
+  'kept',
+  'paused',
+  'declined',
+]);
+export type ResponsibilityStatus = z.infer<typeof ResponsibilityStatus>;
 
-export const ResponsibilityBudget = z.object({
-  /** Times the host may refuse one step before the work stops and asks. */
-  maxTries: z.number().int().min(1).max(20),
-  /** New work a responsibility may start per rolling week. */
-  maxWorkPerWeek: z.number().int().min(1).max(100),
-});
-export type ResponsibilityBudget = z.infer<typeof ResponsibilityBudget>;
+/** How a mistake was found: a watch or a check found main broken, the user sent a merge back, or an audit found it wrong. */
+export type MistakeKind = 'regression' | 'sent-back' | 'audit-bad';
 
-export const DEFAULT_AUTHORITY: ResponsibilityAuthority = {
-  merge: 'ask',
-  maxLines: 200,
-  allow: [],
-  deny: ['.github/', 'package.json', 'pnpm-lock.yaml'],
-  raiseAfter: 10,
-  auditPercent: 20,
-};
+/** A mistake a responsibility was learned from. */
+export interface LearnedFrom {
+  at: number;
+  workId: string;
+  title: string;
+  /** What went wrong, in the words of whoever found it. */
+  mistake: string;
+  kind: MistakeKind;
+}
 
-export const DEFAULT_BUDGET: ResponsibilityBudget = {
-  maxTries: 5,
-  maxWorkPerWeek: 10,
-};
+/**
+ * The learned check replayed on the mistake it came from: it earns its place by failing on the change that broke things
+ * and passing on the commit before it. A check that fails on both, or passes on both, can't tell them apart.
+ */
+export interface CheckReplay {
+  at: number;
+  /** Short commits: the broken change and the one before it. */
+  bad: string;
+  good: string;
+  failedOnBad: boolean;
+  passedOnGood: boolean;
+}
 
-export const ResponsibilityInput = z.object({
-  projectId: z.string().min(1).max(200),
-  name: z.string().trim().min(1).max(120),
-  /** What should stay true, in the user's words. */
-  goal: z.string().trim().min(1).max(5000),
-  /** Run once on a fresh checkout before the probes, e.g. `pnpm install --offline`. */
-  setup: z.string().trim().max(1000).optional(),
-  probes: z.array(ResponsibilityProbe).min(1).max(8),
-  /** How often the monitor runs the probes, in minutes. */
-  everyMinutes: z
-    .number()
-    .int()
-    .min(1)
-    .max(7 * 24 * 60),
-  authority: ResponsibilityAuthority,
-  budget: ResponsibilityBudget,
-  enabled: z.boolean(),
-});
-export type ResponsibilityInput = z.infer<typeof ResponsibilityInput>;
+/**
+ * What a responsibility may do alone, worked out by the host from its own merges every time it is read. Nothing here is
+ * stored or typed in; it rises with merges that held and falls at once with one that didn't.
+ */
+export interface EarnedLimits {
+  /** Its merges, and of those the ones that held: no regression, no send-back, no bad audit. Since it last lost the right to merge alone. */
+  merged: number;
+  held: number;
+  /** A cautious estimate of how often its merges hold (lower bound, 0–1); null before any merge. */
+  holds: number | null;
+  /** The largest change it merged that held, in lines; a bigger one asks. Null before its first. */
+  maxLines: number | null;
+  /** Folders where its merges have held; it merges alone only inside them. */
+  proven: string[];
+  /** Folders where a change of its went wrong and none has held since; it always asks there. */
+  burned: string[];
+  /** Share of its merges done alone that are pulled out for an audit; falls as `holds` rises. */
+  auditPercent: number;
+  /** New work it may start in a week: grows with merges that held. */
+  weekCap: number;
+  /** Refusals one step may take before the work stops and asks: from how many tries steps in this project usually need. */
+  maxTries: number;
+}
+
+/** What the user says of a learned responsibility: keep it, pause it, or not this. */
+export const ResponsibilityAnswer = z.enum(['keep', 'pause', 'decline']);
+export type ResponsibilityAnswer = z.infer<typeof ResponsibilityAnswer>;
 
 /** One thing the authority ladder did: proposed a raise, raised it, or dropped it. */
 export interface LadderEvent {
@@ -84,18 +95,31 @@ export interface LadderEvent {
   workId?: string;
 }
 
-export interface Responsibility extends ResponsibilityInput {
+export interface Responsibility {
   id: string;
+  projectId: string;
   slug: string;
   createdAt: number;
+  /** A few words, and what should stay true, as the learner put it. */
+  name: string;
+  goal: string;
+  /** Run once on a fresh checkout before the checks, e.g. `pnpm install --frozen-lockfile`. */
+  setup?: string;
+  probes: ResponsibilityProbe[];
+  status: ResponsibilityStatus;
+  /** Newest first. */
+  learnedFrom: LearnedFrom[];
+  replay: CheckReplay | null;
+  /** `auto-if` once the user agreed to a raise; the host drops it back to `ask` at the first mistake. */
+  merge: 'ask' | 'auto-if';
   /** After the last check: whether every probe passed; null before the first. */
   ok: boolean | null;
   lastCheckedAt: number | null;
+  /** The commit of main the last check ran on: the next runs when main moves (or a day passes). */
+  lastRef: string | null;
   /** The probes failing now, by name. */
   failing: string[];
-  /** Merges in a row with no regression in the watch window and no send-back. */
-  clean: number;
-  /** Set when `clean` reaches `authority.raiseAfter` and the user hasn't answered. */
+  /** Set when its record is good enough to merge alone and the user hasn't answered. */
   proposal: {at: number; reason: string} | null;
   ladder: LadderEvent[];
 }
@@ -198,6 +222,7 @@ export interface ResponsibilityShown extends Responsibility {
   open: number;
   weekWork: number;
   stats: FactoryStats;
+  limits: EarnedLimits;
 }
 
 export interface ResponsibilitiesView {
@@ -227,6 +252,13 @@ export interface FactoryBriefing {
   /** Low confidence, or waiting for an audit. */
   unsure: BriefingItem[];
   proposals: {responsibilityId: string; name: string; reason: string}[];
+  /** Responsibilities it learned that wait for the user's keep or not. */
+  learned: {
+    responsibilityId: string;
+    name: string;
+    goal: string;
+    from: string;
+  }[];
   /** Pieces that ask for the user, most pressing first. */
   needsYou: number;
 }

@@ -58,7 +58,7 @@ export const invokeChannels = {
   factoryFile: 'factory:file',
   auditFactoryWork: 'factory:audit',
   listResponsibilities: 'responsibility:list',
-  saveResponsibility: 'responsibility:save',
+  answerResponsibility: 'responsibility:answer',
   deleteResponsibility: 'responsibility:delete',
   checkResponsibility: 'responsibility:check',
   simulateResponsibility: 'responsibility:simulate',

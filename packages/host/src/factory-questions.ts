@@ -180,7 +180,7 @@ export class Questioners {
    * A model for a questioner: the one the project picked, else an enabled one from another family than the step's, so a
    * blind spot the step's model has is not shared. Undefined when no model can be reached.
    */
-  private modelFor(projectId: string, stepModel: string | null) {
+  modelFor(projectId: string, stepModel: string | null) {
     const {settings} = this.ctx;
 
     const picked = factoryOf(this.ctx).settingsOf(projectId).questionerModelId;
