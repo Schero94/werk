@@ -32,3 +32,9 @@ Fresh subagent reviewed diff/spec/proof. Fixed: Ctrl+P alias conflict, xterm ski
 
 Proof: [`proof/review.md`](proof/review.md)
 
+## 6. Verify · 2026-11-18 01:01 · Claude Sonnet 5.5
+
+First runner disagreed (couldn't view images, seed scale errored, count 113 vs 114). I viewed its screenshots myself (switch and no-match look right), fixed the summary count to 114, and reran with a second runner: install, typecheck, 114 tests, lint, real thread page Cmd+P, query+Enter opens tab, Cmd+K works, seed scale succeeded (25 projects/300 threads/40 MCP), search p50 14.8ms/p95 21.6ms. Verdict agree. The runner left .agents/skills/verify-loop in place; I removed it.
+
+Proof: [`proof/verify2.md`](proof/verify2.md), [`proof/verify.md`](proof/verify.md)
+
