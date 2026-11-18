@@ -3,6 +3,7 @@ import {join} from 'node:path';
 
 import {
   agentTools,
+  RUNNER_AGENT,
   appTools,
   askUserTools,
   type Catalog,
@@ -372,6 +373,10 @@ export class AppContext {
             sandbox,
             // The MCP servers this thread has; subagents get their read-only tools.
             services: mcp.deferred ?? [],
+            // Factory work may start a subagent that runs things, to rerun its proof.
+            ...(store.thread(threadId)?.factoryWorkId && {
+              extraTypes: {runner: RUNNER_AGENT},
+            }),
             store: store.agentStore(threadId),
             parentId: threadId,
           }),
@@ -431,7 +436,11 @@ export class AppContext {
         )
           store.updateCloud(meta.projectId, {state: 'ready'});
         // Unread unless the user is looking at it right now; the renderer chimes when a thread turns unread.
-        if (!this.isWatching(threadId))
+        // Factory work finishing a step is routine: only a wait on the user or a failure is news.
+        const quiet =
+          !!meta?.factoryWorkId && !factoryOf(this).needsUser(threadId);
+
+        if (!quiet && !this.isWatching(threadId))
           store.updateThread(threadId, {unread: true});
       },
       onAttention: threadId => {

@@ -134,6 +134,15 @@ export function factoryCommands(a: {
       run: () => void navigator.clipboard.writeText(current.branch),
     });
 
+    out.push({
+      id: 'factory:id',
+      group: 'This work',
+      label: 'Copy run id',
+      icon: <FactoryIcon />,
+      meta: current.id,
+      run: () => void navigator.clipboard.writeText(current.id),
+    });
+
     if (current.files.length)
       out.push({
         id: 'factory:file',

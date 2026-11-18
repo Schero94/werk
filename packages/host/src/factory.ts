@@ -1,3 +1,4 @@
+import {execFile} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {
   appendFileSync,
@@ -53,6 +54,13 @@ import {
 import type {AppContext} from './app-context';
 import {saveAttachment} from './attachments';
 import {gitRoots, moving} from './branch-sync';
+import {
+  prBodyProblem,
+  proveProblem,
+  reproProblem,
+  reviewProblem,
+  verifyProblem,
+} from './factory-gates';
 import {
   FACTORY_SECTION,
   FactoryHandOffInput,
@@ -135,26 +143,33 @@ const STARTER_RULES: Record<FactoryStep, string[]> = {
     'Split work that would take more than a day into pieces, each with its own spec.',
   ],
   repro: [
-    'Show the problem failing before anything changes: a red test, a log or a screenshot in proof/.',
+    'Show the problem failing before anything changes: a red test or a log with the failure in it, or a screenshot named repro-… or before-…, in proof/.',
+    'Install dependencies first when the worktree has no node_modules.',
     'Reproduce in the state the customer had (their settings, their version) when the goal comes from a report.',
   ],
   build: [
     'Make the smallest change that turns the red checks green.',
+    'Write small, readable, modular code in the style around it: reuse existing components and patterns, put logic in hooks or modules rather than into big components, and no side effects while rendering.',
     'Ask before a trade-off the spec does not settle.',
   ],
   prove: [
     'Prove each check as close to a customer as possible: unit, then the running app, then a packaged build.',
     'When no skill can reproduce a customer situation, create one with the skill tool before going on.',
+    'Run typecheck, lint and tests, and write proof/summary.md: what changed, each check with its proof, and for a change that can be seen the before and after screenshots embedded, next to the reference they should match. A person approves from it.',
+    'Never leave a check skipped or code-level only: do it, or ask the user to waive it.',
   ],
   review: [
     'Review with a fresh subagent that sees only the spec, the diff and the proof.',
-    'Try to break the change; log every finding, and fix or answer each one.',
+    'Two sections: Design (name the reference component; compare with it; flag custom styles) and Code (small, modular, readable; no side effects in render).',
+    'Try to break the change; every finding is a checkbox, fixed or answered and ticked before the step ends.',
   ],
   verify: [
-    'A fresh subagent reruns every proof from a clean start and must agree before the PR.',
+    'A fresh runner subagent (it can run commands and the app) reruns every proof from a clean start and must agree before the PR.',
+    'Anything it could not run stops the step, unless the user waived it.',
   ],
   pr: [
-    'Put the spec, the checks and links to their proof in the PR description.',
+    'Put the spec, the checks and proof/summary.md in the PR description, with the screenshots embedded so it can be approved from the page.',
+    'Commit the proof (git ignores *.log), and make sure the branch holds only this work.',
   ],
   merge: [
     'Push the branch before merging, so its last log entry goes with it.',
@@ -179,10 +194,6 @@ Each piece writes only its own folder, so pieces on different branches never con
 `;
 
 const IMAGE = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
-
-/** Words a log that shows something failing has. */
-const FAILURE =
-  /\b(fail(s|ed|ing|ure)?|error|exception|expected|assert(ion)?|not ok)\b|✗|✕|×/i;
 
 const MEMORY_LIMIT = 12_000;
 const WATCH_TICK_MS = 60_000;
@@ -212,6 +223,28 @@ function titleOf(goal: string): string {
   const line = (goal.trim().split('\n')[0] ?? '').trim();
 
   return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
+}
+
+/** The remote's default branch, as `origin/main`, brought up to date when it can be; undefined when there is none. */
+async function remoteDefault(root: string): Promise<string | undefined> {
+  const def = await localRepos.defaultBranch(root);
+  if (!def) return undefined;
+  await localRepos.git(root, ['fetch', 'origin', def]).catch(() => undefined);
+  const ref = `origin/${def}`;
+
+  return (await localRepos.remoteBranchExists(root, ref)) ? ref : undefined;
+}
+
+/** The description of a pull request, from the GitHub CLI; null when it can't be read (no `gh`, no sign-in, not GitHub). */
+function prBody(url: string, cwd: string): Promise<string | null> {
+  return new Promise(resolvePromise =>
+    execFile(
+      'gh',
+      ['pr', 'view', url, '--json', 'body', '--jq', '.body'],
+      {cwd, timeout: 20_000},
+      (err, out) => resolvePromise(err ? null : out),
+    ),
+  );
 }
 
 function readText(file: string): string {
@@ -674,6 +707,8 @@ export class Factory {
         roots,
         join(ctx.env.dataDir, 'worktrees', input.projectId, worktreeId),
         branch,
+        // From what is on the remote, not the checkout's own commits: those aren't this work, and the PR would carry them.
+        await remoteDefault(root),
       );
 
       store.addWorktree(input.projectId, {
@@ -1230,6 +1265,8 @@ export class Factory {
     };
 
     const proof = input.proof ?? [];
+    const files = (paths: string[]) =>
+      paths.map(path => ({path, text: readText(join(dir, path))}));
 
     switch (input.step) {
       case 'spec':
@@ -1245,16 +1282,8 @@ export class Factory {
           return 'Give the proof files that show the problem, e.g. proof/red.log.';
         const gone = missing(proof);
         if (gone) return gone;
-        const shows = proof.some(p => {
-          const full = join(dir, p);
-          if (IMAGE.has(extname(full).toLowerCase())) return true;
 
-          return FAILURE.test(readText(full));
-        });
-
-        return shows
-          ? null
-          : 'None of the proof shows a failure. Repro must show the problem failing before the fix: a red test run, an error, a screenshot.';
+        return reproProblem(files(proof));
       }
 
       case 'build': {
@@ -1272,25 +1301,102 @@ export class Factory {
         if (unproven.length)
           return `These checks have no proof: ${unproven.map(c => `"${c.text}"`).join(', ')}.`;
 
-        return missing(checks.flatMap(c => (c.proof ? [c.proof] : [])));
+        const paths = checks.flatMap(c => (c.proof ? [c.proof] : []));
+
+        return (
+          missing(paths) ??
+          proveProblem({
+            summary: readText(join(dir, 'proof', 'summary.md')) || null,
+            changed: await this.changedOutsideFactory(tree, w.base),
+            checkProof: files(paths),
+          })
+        );
       }
 
       case 'review':
-      case 'verify':
-        return this.checkReport(w, input) ?? missing(proof);
+
+      case 'verify': {
+        const report =
+          this.checkReport(w, input) ??
+          missing(proof) ??
+          files(proof)
+            .map(f =>
+              (input.step === 'review' ? reviewProblem : verifyProblem)(f.text),
+            )
+            .find(Boolean);
+
+        return report ?? null;
+      }
 
       case 'pr': {
         if (!input.pr) return 'Give the pull request link.';
         const dirty = await localRepos.changedFiles(tree).catch(() => []);
+        if (dirty.length)
+          return `Commit everything before the PR; these aren't: ${dirty.slice(0, 10).join(', ')}.`;
 
-        return dirty.length
-          ? `Commit everything before the PR; these aren't: ${dirty.slice(0, 10).join(', ')}.`
-          : null;
+        return this.checkPr(w, input.pr, dir, tree);
       }
 
       case 'merge':
         return input.merged ? null : 'Merge it first, then say merged: true.';
     }
+  }
+
+  /** What the PR has to be before it is opened: proof committed, scoped to this work, screenshots in its description. */
+  private async checkPr(
+    w: StoredWork,
+    pr: string,
+    dir: string,
+    tree: string,
+  ): Promise<string | null> {
+    const folder = this.folderRel(w);
+    const summary = readText(join(dir, 'proof', 'summary.md'));
+    if (!summary.trim()) return `${folder}/proof/summary.md is missing.`;
+
+    const ignored = (
+      await localRepos
+        .git(tree, [
+          'ls-files',
+          '--others',
+          '--ignored',
+          '--exclude-standard',
+          '--',
+          folder,
+        ])
+        .catch(() => '')
+    )
+      .split('\n')
+      .filter(Boolean);
+
+    if (ignored.length)
+      return `Git ignores these proof files, so the PR would link to nothing: ${ignored.slice(0, 5).join(', ')}. Save them as .txt, or add them with git add -f.`;
+
+    const stray = await this.strayFiles(w, tree);
+    if (stray.length)
+      return `The branch carries ${stray.length} files that aren't this work's, e.g. ${stray.slice(0, 5).join(', ')}. It started from commits that aren't on the remote: rebase the work onto origin's default branch.`;
+
+    const body = await prBody(pr, tree);
+
+    return body === null ? null : prBodyProblem(body, summary);
+  }
+
+  /** Files the branch changes against the remote's default branch that Build didn't touch: it started from someone else's work. */
+  private async strayFiles(w: StoredWork, tree: string): Promise<string[]> {
+    const def = await localRepos.defaultBranch(tree);
+    if (!def || !w.base) return [];
+    const names = async (args: string[]) =>
+      (await localRepos.git(tree, args).catch(() => ''))
+        .split('\n')
+        .map(l => l.trim())
+        .filter(l => l && !l.startsWith('.factory/'));
+
+    const remote = `origin/${def}`;
+    if (!(await localRepos.remoteBranchExists(tree, remote))) return [];
+    const own = new Set(await names(['diff', '--name-only', w.base, 'HEAD']));
+
+    return (await names(['diff', '--name-only', `${remote}...HEAD`])).filter(
+      f => !own.has(f),
+    );
   }
 
   /** Spec's plan names only skills that exist; ones that don't yet go under write, for their step to create. */
@@ -1317,10 +1423,16 @@ export class Factory {
       this.ctx.threads
         .peekEvents(w.threadId)
         .slice(w.stepFrom)
-        .some(e => e.type === 'agent.started');
+        .some(
+          e =>
+            e.type === 'agent.started' &&
+            (input.step !== 'verify' || e.agent === 'runner'),
+        );
 
     if (!ran)
-      return `${stepLabel(input.step)} needs a fresh subagent: start one with spawn_agent in this step, given only the spec, the diff and the proof.`;
+      return input.step === 'verify'
+        ? 'Verify needs a fresh runner subagent: start one with spawn_agent (agent: "runner") in this step. It can run commands and the app; explore is read-only and can only inspect.'
+        : `${stepLabel(input.step)} needs a fresh subagent: start one with spawn_agent in this step, given only the spec, the diff and the proof.`;
     if (!input.proof?.length)
       return `Give the subagent's report as proof, e.g. proof/${input.step}.md.`;
     if (input.step === 'verify' && !input.verdict)
@@ -1579,6 +1691,15 @@ export class Factory {
       refused: w.refused,
       memory: root ? this.memoryOf(join(root, '.factory')) : '',
     });
+  }
+
+  /** Whether a Factory thread's work waits on the user or went wrong; between steps it is only working. */
+  needsUser(threadId: string): boolean {
+    const w = this.byThread(threadId);
+    if (!w) return true;
+    const state = this.present(w).state;
+
+    return state === 'needs-you' || state === 'failed';
   }
 
   /** Whether the thread is Factory work: it keeps Factory's memory, not n8n Loop's. */

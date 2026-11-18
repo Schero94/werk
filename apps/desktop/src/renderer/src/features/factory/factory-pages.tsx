@@ -80,6 +80,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
+import {FactoryReview} from './factory-review';
 import {
   FACTORY_LISTS,
   type FactoryList,
@@ -558,6 +559,8 @@ function WorkPage({
         </DropdownMenu>
       </SettingsHeader>
 
+      <FactoryReview work={w} />
+
       {w.ask && (
         <AskCard
           work={w}
@@ -845,6 +848,12 @@ function WorkPage({
             description="Its own worktree and branch; the main checkout is left alone."
           >
             <CopyButton text={w.branch} label="Copy branch" />
+          </SettingsRow>
+          <SettingsRow
+            title={<span className="font-mono">{w.id}</span>}
+            description="This run's id."
+          >
+            <CopyButton text={w.id} label="Copy id" />
           </SettingsRow>
           {w.pr && (
             <SettingsRow title="Pull request" description={w.pr}>
