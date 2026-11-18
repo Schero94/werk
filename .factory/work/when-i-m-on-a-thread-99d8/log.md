@@ -18,3 +18,11 @@ Proof: [`proof/repro-red.log`](proof/repro-red.log)
 
 Added quick-open-logic.ts (shortcut matcher, splitPath, row ordering) and quick-open.tsx (QuickOpen dialog reusing Cmd+K's Dialog, command primitives and palette classes; file rows with name + dim folder, 'recently opened' tag from open file tabs, host.searchFiles debounced). Wired Cmd/Ctrl+P in app.tsx next to Cmd+K; it opens only where project files are available (explorerKey, not cloud) and opens files via openProjectFile. Full desktop tests pass (113), typecheck clean, oxlint 0 errors. Not yet driven in the app; whether new-thread has explorerKey is for Prove to check.
 
+## 4. Prove · 2026-11-18 00:35 · Claude Sonnet 5.5
+
+Proved in the running app (verify-loop; copied the skill into the worktree temporarily since it was missing there, removed after): Cmd+P opens on new thread and on a file-tab sub page, query filters, Enter opens file tab, Esc closes, Cmd+K unchanged and visually matching. Tests 113 pass, typecheck clean, lint 0 errors. Scale-seed search p50 24ms/p95 34ms; no host code changed.
+
+Accepted after 2 refusals.
+
+Proof: [`proof/summary.md`](proof/summary.md), [`proof/test.log`](proof/test.log), [`proof/check.log`](proof/check.log), [`proof/thread.png`](proof/thread.png), [`proof/subpage.png`](proof/subpage.png), [`proof/query.png`](proof/query.png), [`proof/open.png`](proof/open.png), [`proof/esc.png`](proof/esc.png), [`proof/esc-cmdk.png`](proof/esc-cmdk.png), [`proof/repro-red.log`](proof/repro-red.log)
+
