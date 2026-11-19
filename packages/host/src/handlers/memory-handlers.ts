@@ -23,7 +23,12 @@ type MemoryHandlers = Pick<
 >;
 
 /** Long-term memory as the Memory view sees it. Every change made here is the user's own. */
-export function memoryHandlers(ctx: AppContext): MemoryHandlers {
+export function memoryHandlers(
+  ctx: Pick<
+    AppContext,
+    'memory' | 'dreamer' | 'memoryWatch' | 'store' | 'threads'
+  >,
+): MemoryHandlers {
   const {memory} = ctx;
   // Each thread's latest notes by its file's version; the text is all that's kept, not the history.
   const notes = new Map<string, {version: number; text: string | null}>();

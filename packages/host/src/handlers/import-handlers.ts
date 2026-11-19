@@ -16,7 +16,6 @@ import {
   secretName,
 } from '../import-sources';
 import {refreshRepoIdentities} from '../repo-identity';
-import {invalidateSessions} from './mcp-handlers';
 
 /** What the other agents have, with what this host already has marked. */
 function scan(ctx: AppContext): FoundSetup {
@@ -115,7 +114,8 @@ export function importHandlers(
         }
       }
 
-      if (result.connections > 0) invalidateSessions(ctx);
+      // New servers' tools reach every session from its next message.
+      if (result.connections > 0) ctx.threads.invalidateAll();
 
       const folders = wanted(selection.projects);
 

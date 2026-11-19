@@ -1,20 +1,16 @@
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 
-/** Rebuilds every session, so they pick up the changed tools with their next message. MCP servers are shared by every project. */
-export function invalidateSessions(ctx: AppContext): void {
-  ctx.threads.invalidateAll();
-}
-
 export function mcpHandlers(
-  ctx: AppContext,
+  ctx: Pick<AppContext, 'mcp' | 'threads'>,
 ): Pick<Handlers, 'mcp' | 'mcpCatalog'> {
   return {
     async mcpCatalog(query) {
       return ctx.mcp.catalog(query);
     },
     async mcp(req) {
-      const invalidate = () => invalidateSessions(ctx);
+      // Every session is rebuilt, so they pick up the changed tools with their next message. MCP servers are shared by every project.
+      const invalidate = () => ctx.threads.invalidateAll();
 
       if (req.type === 'mcp.signIn') {
         // The user finishes in the browser; the view shows progress meanwhile.

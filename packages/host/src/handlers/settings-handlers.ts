@@ -8,6 +8,11 @@ import type {SettingsRequest} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
+import {
+  applySettings,
+  type SettingsDeps,
+  startCredentialCheck,
+} from '../settings-apply';
 import {PRESET_PROVIDERS} from '../stores/settings-store';
 
 type SettingsHandlers = Pick<
@@ -28,148 +33,9 @@ type SettingsHandlers = Pick<
   | 'settings'
 >;
 
-/**
- * Applies a settings change from any client: the settings page, a proposal card, or the agent's tool.
- * Sessions it affects pick it up from their next message.
- */
-export function applySettings(ctx: AppContext, req: SettingsRequest): void {
-  const {settings, store, threads} = ctx;
-  // A new or replaced key is checked straight away, so its card can say whether it works.
-  let checkSoon: string | undefined;
-
-  switch (req.type) {
-    case 'settings.setPolicy':
-      settings.update({policy: req.policy});
-      // Threads that follow the app's policy switch from their next action, even mid-turn.
-      threads.applyPolicy();
-      break;
-
-    case 'settings.setThreadAccess':
-      setThreadAccess(ctx, req);
-      break;
-
-    case 'settings.addRule':
-      settings.addRules([req.rule]);
-      break;
-    case 'settings.removeRule':
-      settings.removeRule(req.rule);
-      break;
-    case 'settings.selectModel':
-      if (!settings.model(req.modelId)) throw new Error('Model not found.');
-      if (req.threadId && !store.thread(req.threadId))
-        throw new Error('Thread not found.');
-      if (req.effort !== undefined)
-        settings.updateModel(req.modelId, {effort: req.effort});
-      settings.update({defaultModelId: req.modelId});
-      if (req.threadId)
-        store.updateThread(req.threadId, {modelId: req.modelId});
-      break;
-
-    case 'settings.setThreadContext': {
-      const thread = store.thread(req.threadId);
-      if (!thread) throw new Error('Thread not found.');
-      const model = settings.modelFor(thread.modelId);
-      // Kept even at the full window, since it then overrides a lower cap set on the model.
-      const limit =
-        req.contextLimit === null || !model
-          ? undefined
-          : Math.min(req.contextLimit, model.contextWindow);
-
-      store.updateThread(req.threadId, {contextLimit: limit});
-      break;
-    }
-
-    case 'settings.addModels':
-      settings.addModels(req.models, ctx.catalog);
-      break;
-    case 'settings.updateModel':
-      settings.updateModel(req.modelId, req.update);
-      break;
-    case 'settings.removeModel':
-      settings.removeModel(req.modelId);
-      break;
-    case 'settings.addCredential':
-      checkSoon = settings.addCredential(
-        req.credential,
-        listProviders(ctx.catalog),
-      );
-
-      break;
-    case 'settings.updateCredential':
-      settings.updateCredential(req.credentialId, req.update);
-      if (req.update.apiKey?.trim()) checkSoon = req.credentialId;
-      break;
-    case 'settings.removeCredential':
-      settings.removeCredential(req.credentialId);
-      break;
-  }
-
-  // Picking a model only changes the thread's; a new effort applies wherever the model runs.
-  if (req.type === 'settings.selectModel' && req.effort === undefined) {
-    if (req.threadId) threads.invalidate(req.threadId);
-  } else if (
-    req.type === 'settings.setThreadContext' ||
-    req.type === 'settings.setThreadAccess'
-  ) {
-    // A new network needs a new sandbox; the policy has already reached the live session.
-    threads.invalidate(req.threadId);
-  } else {
-    threads.invalidateAll();
-  }
-
-  if (checkSoon) startCredentialCheck(ctx, checkSoon);
-
-  // Settings don't change what the thread did, so its events stay out of the push.
-  ctx.broadcastSession(false);
-  ctx.broadcastSettings();
-}
-
-/** An automation's run keeps its own policy and network; the composer changes them on the thread alone. */
-function setThreadAccess(
-  {store, threads}: AppContext,
-  req: Extract<SettingsRequest, {type: 'settings.setThreadAccess'}>,
-): void {
-  if (!store.thread(req.threadId)) throw new Error('Thread not found.');
-  store.updateThread(req.threadId, {
-    ...(req.policy && {policy: req.policy}),
-    ...(req.network && {network: req.network}),
-  });
-
-  // The policy reaches the live session at once, so a waiting turn's next action follows it.
-  if (req.policy) threads.applyPolicy(req.threadId);
-}
-
-/**
- * Sends a tiny test call through a credential and records the outcome as its status, broadcasting
- * as it starts and ends. Returns at once; a credential with no model to test with stays untested.
- */
-export function startCredentialCheck(ctx: AppContext, id: string): void {
-  const {settings} = ctx;
-  const probe = settings.credentialProbe(id, ctx.catalog);
-  if (!probe) return;
-  settings.setCredentialCheck(id, 'checking');
-
-  void testModelConnection(
-    resolveModel(minimalReasoning(probe.config), {model: probe.apiKey}, {}),
-  )
-    .then(
-      () => ({ok: true}),
-      (err: unknown) => ({
-        ok: false,
-        message: err instanceof Error ? err.message : 'The check failed.',
-      }),
-    )
-    .then(result => {
-      settings.setCredentialCheck(id, {
-        ...result,
-        fingerprint: probe.fingerprint,
-      });
-
-      ctx.broadcastSettings();
-    });
-}
-
-export function settingsHandlers(ctx: AppContext): SettingsHandlers {
+export function settingsHandlers(
+  ctx: SettingsDeps & Pick<AppContext, 'syncFromDisk'>,
+): SettingsHandlers {
   const {settings, store} = ctx;
   const publicSettings = () => settings.toPublic(ctx.catalog);
 

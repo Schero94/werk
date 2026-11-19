@@ -6,7 +6,9 @@ type AutomationHandlers = Pick<
   'listAutomations' | 'saveAutomation' | 'deleteAutomation' | 'runAutomation'
 >;
 
-export function automationHandlers(ctx: AppContext): AutomationHandlers {
+export function automationHandlers(
+  ctx: Pick<AppContext, 'automations'>,
+): AutomationHandlers {
   return {
     listAutomations: () => ctx.automations.view(),
     saveAutomation: (id, input) => ctx.automations.save(id, input),

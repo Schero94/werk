@@ -221,7 +221,7 @@ function pathScore(query: string, path: string): number {
  * folders, and anything outside them is refused: the transcript shows agent output, which can't be trusted.
  */
 export function fileHandlers(
-  ctx: AppContext,
+  ctx: Pick<AppContext, 'store' | 'cloud' | 'env'>,
 ): Pick<
   Handlers,
   | 'findFile'
