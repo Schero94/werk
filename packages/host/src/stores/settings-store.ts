@@ -588,6 +588,53 @@ export class SettingsStore {
     const model = this.data.models.find(m => m.id === id);
     if (!model) throw new Error('Model not found.');
 
+    if (
+      u.name !== undefined ||
+      u.modelId !== undefined ||
+      u.contextWindow !== undefined ||
+      u.reasoning !== undefined
+    ) {
+      if (model.source !== 'custom')
+        throw new Error(
+          `${model.name} comes from the catalog; only custom models can be edited.`,
+        );
+      const name = (u.name ?? model.name).trim();
+      const modelId = (u.modelId ?? model.modelId).trim();
+      if (!name || !modelId)
+        throw new Error('A custom model needs a name and a model ID.');
+      const next = configFromCustom(model.id, {
+        name,
+        modelId,
+        adapter: model.adapter,
+        contextWindow: Math.floor(u.contextWindow ?? model.contextWindow),
+        reasoning:
+          u.reasoning ??
+          (model.reasoning?.via === 'toggle'
+            ? 'toggle'
+            : (model.reasoning?.levels ?? [])),
+      });
+
+      model.name = next.name;
+      model.modelId = next.modelId;
+      model.reasoning = next.reasoning;
+      if (!model.effort || !next.reasoning?.levels.includes(model.effort))
+        model.effort = next.effort;
+
+      if (next.contextWindow !== model.contextWindow) {
+        // Keep the user's cap while it still lowers the window; otherwise start from the default a new model gets.
+        const keep =
+          model.contextLimit !== undefined &&
+          model.contextLimit < next.contextWindow;
+
+        model.contextWindow = next.contextWindow;
+
+        if (!keep) {
+          if (next.contextLimit === undefined) delete model.contextLimit;
+          else model.contextLimit = next.contextLimit;
+        }
+      }
+    }
+
     if (u.effort !== undefined) {
       if (!model.reasoning?.levels.includes(u.effort))
         throw new Error(`${model.name} doesn't support effort "${u.effort}".`);

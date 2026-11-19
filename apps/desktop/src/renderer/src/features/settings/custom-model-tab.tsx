@@ -1,5 +1,8 @@
 import type {AddModelInput} from '@n8n-loop/protocol/host-api/inputs';
-import type {CredentialSummary} from '@n8n-loop/protocol/host-api/types';
+import type {
+  CredentialSummary,
+  ModelSummary,
+} from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useState} from 'react';
 
 import {Field, FieldDescription, FieldLabel} from '@/components/field';
@@ -31,28 +34,49 @@ const CUSTOM_REASONING: {
   },
 ];
 
+/** The reasoning option a saved model was added with; levels that match no option fall back to the closest. */
+function reasoningOption(model: ModelSummary): string {
+  const r = model.reasoning;
+  if (!r) return 'none';
+  if (r.via === 'toggle') return 'toggle';
+
+  return (
+    CUSTOM_REASONING.find(
+      o => Array.isArray(o.value) && o.value.join() === r.levels.join(),
+    )?.id ?? (r.levels.length > 3 ? 'full' : 'basic')
+  );
+}
+
+/** The form for a custom model: blank to add one, or filled from `model` to edit it. */
 export function CustomTab({
   credentials,
   defaultCredentialId,
+  model,
   error,
   onCancel,
   onSubmit,
 }: {
   credentials: CredentialSummary[];
   defaultCredentialId?: string;
+  model?: ModelSummary;
   /** Shown just above the actions. */
   error?: ReactNode;
   onCancel: () => void;
   onSubmit: (inputs: AddModelInput[]) => void;
 }) {
-  const [name, setName] = useState('');
-  const [modelId, setModelId] = useState('');
+  const [name, setName] = useState(model?.name ?? '');
+  const [modelId, setModelId] = useState(model?.modelId ?? '');
   const [credentialId, setCredentialId] = useState(
-    defaultCredentialId ?? credentials[0]?.id ?? '',
+    model?.credentialId ?? defaultCredentialId ?? credentials[0]?.id ?? '',
   );
 
-  const [contextWindow, setContextWindow] = useState('128000');
-  const [reasoning, setReasoning] = useState('none');
+  const [contextWindow, setContextWindow] = useState(
+    String(model?.contextWindow ?? 128000),
+  );
+
+  const [reasoning, setReasoning] = useState(
+    model ? reasoningOption(model) : 'none',
+  );
 
   const credential = credentials.find(c => c.id === credentialId);
   const valid =
@@ -159,7 +183,7 @@ export function CustomTab({
             ))}
           </SelectContent>
         </Select>
-        {reasoning !== 'none' && (
+        {!model && reasoning !== 'none' && (
           <FieldDescription>
             Starts at {capitalize(reasoning === 'toggle' ? 'off' : 'low')}.
           </FieldDescription>
@@ -171,7 +195,7 @@ export function CustomTab({
           Cancel
         </Button>
         <Button type="submit" disabled={!valid}>
-          Add model
+          {model ? 'Save' : 'Add model'}
         </Button>
       </DialogFooter>
     </PageForm>

@@ -429,6 +429,76 @@ test('small and subagent models are picked from enabled ones and reset when remo
   assert.equal(store.toPublic(catalog).observerModelId, null);
 });
 
+test('custom models can be edited in place; catalog ones cannot', async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 3,
+      policy: 'ask',
+      credentials: [],
+      models: [],
+      defaultModelId: null,
+    }),
+  );
+
+  const store = new SettingsStore(env);
+  const credentialId = store.addCredential(
+    {name: '', providerId: 'anthropic', apiKey: 'secret'},
+    providers,
+  );
+
+  const [id] = store.addModels(
+    [
+      {
+        kind: 'custom',
+        name: 'Neon',
+        modelId: 'neon-1',
+        credentialId,
+        contextWindow: 100_000,
+        reasoning: ['low', 'medium', 'high'],
+      },
+    ],
+    catalog,
+  );
+
+  store.updateModel(id!, {effort: 'high', contextLimit: 50_000});
+  store.updateModel(id!, {
+    name: ' Neon 2 ',
+    modelId: 'neon-2',
+    contextWindow: 400_000,
+  });
+
+  let m = store.toPublic(catalog).models.find(x => x.id === id)!;
+  assert.equal(m.name, 'Neon 2');
+  assert.equal(m.modelId, 'neon-2');
+  assert.equal(m.contextWindow, 400_000);
+  // A cap that still lowers the window stays; an effort the model still has stays.
+  assert.equal(m.contextLimit, 50_000);
+  assert.equal(m.effort, 'high');
+
+  // Shrinking the window under the cap drops the cap; new reasoning levels reset the effort.
+  store.updateModel(id!, {contextWindow: 40_000, reasoning: 'toggle'});
+  m = store.toPublic(catalog).models.find(x => x.id === id)!;
+  assert.equal(m.contextLimit, null);
+  assert.equal(m.effort, 'off');
+
+  assert.throws(
+    () => store.updateModel(id!, {name: '  '}),
+    /name and a model ID/,
+  );
+
+  store.addModels(
+    [{kind: 'catalog', providerId: 'openai', modelId: 'gpt-5.5'}],
+    catalog,
+  );
+
+  assert.throws(
+    () => store.updateModel('openai/gpt-5.5', {name: 'Mine'}),
+    /only custom models/,
+  );
+});
+
 test('an unreadable settings or auth file is set aside, not overwritten by the next save', async () => {
   const {SettingsStore} = await load();
   const own = mkdtempSync(path.join(tmpdir(), 'rokura-settings-corrupt-'));

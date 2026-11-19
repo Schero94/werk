@@ -202,6 +202,13 @@ export const ModelUpdate = z.strictObject({
   contextLimit: ContextLimit.nullable().optional(),
   /** The credential to connect with; null disconnects it. */
   credentialId: Id.nullable().optional(),
+  /** Custom models only: what was entered when adding it. */
+  name: text(200).optional(),
+  modelId: text(200).optional(),
+  contextWindow: z.number().int().min(1000).max(100_000_000).optional(),
+  reasoning: z
+    .union([z.literal('toggle'), z.array(text(40)).max(20)])
+    .optional(),
 });
 export type ModelUpdate = z.infer<typeof ModelUpdate>;
 

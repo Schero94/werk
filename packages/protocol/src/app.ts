@@ -169,13 +169,18 @@ function describeSettings(
     case 'settings.addModels':
       return `Add ${subject ?? `${r.models.length} model${r.models.length === 1 ? '' : 's'}`}`;
     case 'settings.updateModel':
-      return r.update.effort
-        ? `Set ${subject ?? r.modelId} to ${r.update.effort} effort`
-        : r.update.contextLimit !== undefined
-          ? r.update.contextLimit === null
-            ? `Let ${subject ?? r.modelId} use its full context window`
-            : `Cap ${subject ?? r.modelId}'s context window at ${r.update.contextLimit} tokens`
-          : `Change how ${subject ?? r.modelId} connects`;
+      return r.update.name !== undefined ||
+        r.update.modelId !== undefined ||
+        r.update.contextWindow !== undefined ||
+        r.update.reasoning !== undefined
+        ? `Edit ${subject ?? r.modelId}`
+        : r.update.effort
+          ? `Set ${subject ?? r.modelId} to ${r.update.effort} effort`
+          : r.update.contextLimit !== undefined
+            ? r.update.contextLimit === null
+              ? `Let ${subject ?? r.modelId} use its full context window`
+              : `Cap ${subject ?? r.modelId}'s context window at ${r.update.contextLimit} tokens`
+            : `Change how ${subject ?? r.modelId} connects`;
     case 'settings.setThreadContext':
       return r.contextLimit === null
         ? "Use the model's context window in this thread"
