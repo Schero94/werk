@@ -1,0 +1,534 @@
+import type {MessageIntent} from '@n8n-loop/protocol';
+import type {
+  AppSettings,
+  Project,
+  SessionInfo,
+  ThreadSummary,
+  Workspace,
+} from '@n8n-loop/protocol/host-api/types';
+import type {ComponentProps, ReactNode} from 'react';
+
+import {type Artifacts, versionAt} from '@/features/artifacts';
+import {
+  HubPages,
+  type HubView,
+  StartedBy,
+  type useAutomations,
+} from '@/features/automations';
+import {browserTitle} from '@/features/browser/browser-view';
+import {ChangesPage, formatReview, type ReviewMode} from '@/features/changes';
+import {ConflictsPage} from '@/features/conflicts';
+import {ContextPage, type useThreadContext} from '@/features/context-meter';
+import {CloudSetup, NewThread, StartError, Welcome} from '@/features/home';
+import {McpIconsContext} from '@/features/mcp';
+import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
+import {ProjectPage, type ProjectTabId} from '@/features/projects';
+import {SettingsPage, type SettingsTabId} from '@/features/settings';
+import {NewArtifactPage} from '@/features/tabs';
+import {ImportedBanner} from '@/features/thread-bundle';
+import {StartedByThread} from '@/features/threads/started-by-thread';
+import type {Answer} from '@/features/transcript';
+import {
+  KeyErrorCard,
+  KeyFixContext,
+  type KeyFix,
+} from '@/features/transcript/key-error-card';
+import {isAuthError} from '@/features/transcript/transcript-reducer';
+import {UsagePage, type useUsage} from '@/features/usage';
+import {host} from '@/lib/host';
+
+import {LiveTranscriptView} from './live-transcript-view';
+import type {TranscriptStore} from './transcript-store';
+import type {usePlace} from './use-place';
+import type {ThreadTabs} from './use-thread-tabs';
+import type {Cover, ThreadPage} from './use-view';
+
+/** What the page under the window bar shows, from the view and what the open thread has. */
+export type MainPageKind =
+  | 'memory'
+  | 'settings'
+  | 'usage'
+  | 'hub'
+  | 'conflicts'
+  | 'new-artifact'
+  | 'changes'
+  | 'context'
+  | 'project'
+  | 'welcome'
+  | 'start-error'
+  | 'cloud-setup'
+  | 'new-thread'
+  | 'transcript';
+
+/** What the model is told when the user continues a turn that filled the context window. */
+const CONDENSE_MESSAGE =
+  'Your previous turn stopped because the conversation outgrew the context window. Continue the task from where you left off, keeping what you read focused (search, read_file with offset and limit, no large outputs).';
+
+/** What the model is told when the user continues an interrupted turn; the transcript shows a marker instead. */
+const RESUME_MESSAGE =
+  'Your previous turn was interrupted because n8n Loop closed while you were working. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
+
+/** What the model is told when the user continues a turn they stopped; the transcript shows a divider instead. */
+const CONTINUE_MESSAGE =
+  'I stopped your previous turn and now want you to carry on with it. Pick up exactly where you stopped, without repeating or summarizing what you already did: if you were mid-sentence, continue from the next word. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
+
+/** What the model is told when the user continues a turn that failed in the model call; the card above shows it continued. */
+const RETRY_MESSAGE =
+  'Your previous turn failed partway because of an error calling the model, not because of anything you did. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
+
+/** What the agent is asked from the conflicts page. */
+export const RESOLVE_MESSAGE =
+  "A merge here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.";
+
+type Send = (
+  text: string,
+  files: [],
+  intent?: MessageIntent,
+) => Promise<unknown>;
+
+interface Props {
+  kind: MainPageKind;
+  workspace: Workspace;
+  settings: AppSettings;
+  setSettings(settings: AppSettings): void;
+  session: SessionInfo;
+  project: Project | undefined;
+  thread: ThreadSummary | undefined;
+  /** The project page's project: null while creating one. */
+  editingProject: Project | null | undefined;
+  projectTab: ProjectTabId;
+  settingsTab: SettingsTabId;
+  settingsProvider: string | null;
+  onSettingsProvider(id: string | null): void;
+  memory: ReturnType<typeof useMemory>;
+  memoryView: MemoryView;
+  onMemoryView(view: MemoryView): void;
+  usage: ReturnType<typeof useUsage>;
+  automations: ReturnType<typeof useAutomations>;
+  hub: HubView | null;
+  mcpIcons: Record<string, string>;
+  place: ReturnType<typeof usePlace>;
+  tabs: ThreadTabs;
+  artifacts: Artifacts;
+  review: {
+    diffs: ComponentProps<typeof ChangesPage>['diffs'];
+    changes: ComponentProps<typeof ChangesPage>['changes'];
+    state: ComponentProps<typeof ChangesPage>['review'];
+    git: ComponentProps<typeof ChangesPage>['git'];
+    mode: ReviewMode;
+    onMode(mode: ReviewMode): void;
+  };
+  threadContext: ReturnType<typeof useThreadContext>;
+  running: boolean;
+  transcriptStore: TranscriptStore;
+  hasItems: boolean;
+  /** The key fix for an error that stopped the session: saving the key only fixes the session. */
+  sessionKeyFix: KeyFix | undefined;
+  keyFix: KeyFix | undefined;
+  composer: ReactNode;
+  local: boolean;
+  send: Send;
+  answer: Answer;
+  fork(turns: number): Promise<unknown>;
+  nav: {
+    openHub(hub: HubView): void;
+    openRunThread(id: string): void;
+    openMemory(): void;
+    openSettings(tab?: SettingsTabId): void;
+    openProject(project: Project | null): void;
+    closeProject(): void;
+    editProject(): void;
+    uncover(kind: Cover['kind']): void;
+    openPage(page: ThreadPage): void;
+    closePage(kind: ThreadPage['kind']): void;
+    showFiles(): void;
+    /** Brings a tab to the front without making it the one Ctrl+` returns to. */
+    showTab(id: string): void;
+    /** An agent commit was asked for from the review page. */
+    onAgentCommitAsked(): void;
+  };
+}
+
+/** The page in the main card: a page over the thread, one of the thread's pages, or the conversation itself. */
+export function MainPage(props: Props): ReactNode {
+  const {kind, workspace, settings, setSettings, session, nav, project} = props;
+  const error = session.error;
+
+  const save = async (update: Parameters<typeof host.updateSettings>[0]) => {
+    setSettings(await host.updateSettings(update));
+  };
+
+  switch (kind) {
+    case 'memory':
+      return (
+        <MemoryPage
+          data={props.memory}
+          view={props.memoryView}
+          onView={props.onMemoryView}
+          threads={workspace.threads}
+          settings={settings}
+          onSave={save}
+          onOpenThread={id => {
+            nav.uncover('rail');
+            void host.openThread(id);
+          }}
+        />
+      );
+
+    case 'settings':
+      return (
+        <SettingsPage
+          settings={settings}
+          tab={props.settingsTab}
+          provider={props.settingsProvider}
+          onProvider={props.onSettingsProvider}
+          onClose={() => nav.uncover('rail')}
+          onSave={save}
+          onCredentials={{
+            add: async input =>
+              void setSettings(await host.addCredential(input)),
+            update: async (id, update) =>
+              void setSettings(await host.updateCredential(id, update)),
+            remove: async id =>
+              void setSettings(await host.removeCredential(id)),
+            test: async id => void setSettings(await host.testCredential(id)),
+          }}
+          onModels={{
+            add: async inputs => void setSettings(await host.addModels(inputs)),
+            update: async (id, update) =>
+              void setSettings(await host.updateModel(id, update)),
+            remove: async id => void setSettings(await host.removeModel(id)),
+          }}
+        />
+      );
+
+    case 'usage':
+      return (
+        <UsagePage
+          entries={props.usage.entries}
+          error={props.usage.error}
+          workspace={workspace}
+          onOpenThread={id => {
+            nav.uncover('usage');
+            void host.openThread(id);
+          }}
+        />
+      );
+
+    case 'hub':
+      return (
+        props.hub && (
+          <McpIconsContext.Provider value={props.mcpIcons}>
+            <HubPages
+              hub={props.hub}
+              onHub={nav.openHub}
+              view={props.automations}
+              workspace={workspace}
+              settings={settings}
+              memory={props.memory}
+              onOpenThread={nav.openRunThread}
+              onOpenMemory={nav.openMemory}
+            />
+          </McpIconsContext.Provider>
+        )
+      );
+
+    case 'conflicts':
+      return (
+        <ConflictsPage
+          conflicts={props.place.conflicts}
+          running={props.running}
+          onAskAgent={() => {
+            void props.send(RESOLVE_MESSAGE, []);
+            nav.closePage('conflicts');
+          }}
+          onClose={() => nav.closePage('conflicts')}
+        />
+      );
+
+    case 'new-artifact':
+      return <NewArtifact {...props} />;
+
+    case 'changes': {
+      const {review} = props;
+
+      return (
+        <ChangesPage
+          diffs={review.diffs}
+          changes={review.changes}
+          review={review.state}
+          mode={review.mode}
+          onMode={review.onMode}
+          running={props.running}
+          git={review.git}
+          onAskAgent={({text, intent}) => {
+            void props.send(text, [], intent);
+            if (intent.kind === 'commit') nav.onAgentCommitAsked();
+            nav.closePage('changes');
+          }}
+          onSend={summary => {
+            void props.send(formatReview(review.state.comments, summary), []);
+            review.state.clearComments();
+            nav.closePage('changes');
+          }}
+        />
+      );
+    }
+
+    case 'context': {
+      const {threadContext} = props;
+
+      return (
+        <ContextPage
+          context={threadContext.context}
+          error={threadContext.error}
+          turn={threadContext.turns[threadContext.selected]}
+          usageIndex={
+            // Usage is recorded per started turn; align from the end in case early turns predate it.
+            threadContext.selected +
+            ((threadContext.context?.usage.length ?? 0) -
+              threadContext.turns.length)
+          }
+        />
+      );
+    }
+
+    case 'project': {
+      const {editingProject} = props;
+
+      return (
+        <ProjectPage
+          key={editingProject?.id ?? 'new'}
+          project={editingProject ?? undefined}
+          threads={
+            editingProject
+              ? // Automation runs aren't project threads until forked; they live in the Inbox.
+                workspace.threads.filter(
+                  t => t.projectId === editingProject.id && !t.automationId,
+                )
+              : []
+          }
+          tab={props.projectTab}
+          onClose={nav.closeProject}
+        />
+      );
+    }
+
+    case 'welcome':
+      return <Welcome onCreateProject={() => nav.openProject(null)} />;
+
+    case 'start-error':
+      return (
+        error && (
+          <StartError
+            error={error}
+            source={session.errorSource}
+            card={
+              session.errorSource === 'settings' && isAuthError(error) ? (
+                <KeyFixContext.Provider value={props.sessionKeyFix}>
+                  <KeyErrorCard text={error} offer resends={false} />
+                </KeyFixContext.Provider>
+              ) : undefined
+            }
+            onOpenSettings={() =>
+              nav.openSettings(
+                session.errorSource === 'cloud' ? 'cloud' : 'models',
+              )
+            }
+            onEditProject={nav.editProject}
+          />
+        )
+      );
+
+    case 'cloud-setup':
+      return (
+        project && (
+          <CloudSetup
+            key={project.id}
+            project={project}
+            connected={workspace.placements.includes('cloud')}
+            onOpenSettings={() => nav.openSettings('cloud')}
+          />
+        )
+      );
+
+    case 'new-thread': {
+      if (!project) return null;
+
+      return (
+        <McpIconsContext.Provider value={props.mcpIcons}>
+          <NewThread
+            project={project}
+            projects={workspace.projects}
+            onProject={id => {
+              if (id !== project.id) void host.newThread(id);
+            }}
+            onNewProject={() => nav.openProject(null)}
+            composer={props.composer}
+            threads={workspace.threads}
+            onOpenThread={id => void host.openThread(id)}
+            onOpenMcpSettings={() => nav.openSettings('mcp')}
+          />
+        </McpIconsContext.Provider>
+      );
+    }
+
+    case 'transcript':
+      return <Transcript {...props} />;
+  }
+}
+
+function NewArtifact({
+  tabs,
+  project,
+  artifacts,
+  session,
+  place,
+  local,
+  nav,
+}: Props) {
+  const threadId = session.threadId ?? null;
+  const {artifactTabs, fileTabs, commandTabs, browserTabs} = tabs;
+  const showTab = nav.showTab;
+
+  // Leaves the page for what it opened.
+  const leaving =
+    <A extends unknown[]>(fn: (...args: A) => void) =>
+    (...args: A) => {
+      nav.closePage('new-artifact');
+      fn(...args);
+    };
+
+  return (
+    <NewArtifactPage
+      openTabs={[
+        ...browserTabs.tabs.map(t => ({
+          id: t.id,
+          title: browserTitle(t),
+          kind: 'browser' as const,
+        })),
+        ...fileTabs.tabs.map(t => ({
+          id: t.id,
+          title: t.title,
+          kind: 'file' as const,
+        })),
+        ...commandTabs.tabs.map(t => ({
+          id: t.id,
+          title: t.title,
+          kind: 'command' as const,
+        })),
+      ]}
+      onOpenTab={leaving((id: string) => showTab(id))}
+      folders={
+        project?.sources.filter(a => a.kind === 'folder').map(a => a.name) ?? []
+      }
+      artifacts={[...artifacts.byGroup.values()].map(a => {
+        const v = versionAt(a, null);
+
+        return {
+          group: a.group,
+          title: v.title,
+          kind: v.kind,
+          versions: a.versions.length,
+        };
+      })}
+      onNewTerminal={
+        local
+          ? leaving((i?: number) => void tabs.openTerminalTab(i))
+          : undefined
+      }
+      onNewBrowser={
+        local && threadId
+          ? leaving(
+              () =>
+                void browserTabs
+                  .open()
+                  .then(id => id && showTab(id))
+                  .catch((err: unknown) => console.error(err)),
+            )
+          : undefined
+      }
+      onOpenExplorer={
+        threadId && place.placement !== 'cloud'
+          ? leaving(() => nav.showFiles())
+          : undefined
+      }
+      onOpenArtifact={leaving((group: string) => {
+        // An open tab comes to the front as it was; otherwise it opens on the newest version.
+        const open = artifactTabs.tabs.find(t => t.group === group);
+        showTab(open?.id ?? artifactTabs.open({group, n: null, page: 0}));
+      })}
+    />
+  );
+}
+
+function Transcript({
+  session,
+  thread,
+  workspace,
+  settings,
+  automations,
+  transcriptStore,
+  threadContext,
+  keyFix,
+  send,
+  answer,
+  fork,
+  mcpIcons,
+  nav,
+}: Props) {
+  return (
+    <McpIconsContext.Provider value={mcpIcons}>
+      <LiveTranscriptView
+        store={transcriptStore}
+        threadId={session.threadId}
+        pricing={session.pricing}
+        onShowCost={turnsAfter => {
+          threadContext.selectFromEnd(turnsAfter);
+          nav.openPage({kind: 'context'});
+        }}
+        onFork={session.threadId ? turns => void fork(turns) : undefined}
+        onResume={() => void send(RESUME_MESSAGE, [], {kind: 'resume'})}
+        onContinue={() =>
+          void send(CONTINUE_MESSAGE, [], {kind: 'resume', after: 'stopped'})
+        }
+        onRetry={() =>
+          void send(RETRY_MESSAGE, [], {kind: 'resume', after: 'failed'})
+        }
+        onCondense={() =>
+          void send(CONDENSE_MESSAGE, [], {
+            kind: 'resume',
+            after: 'context-full',
+          })
+        }
+        keyFix={keyFix}
+        onEditWorkingWords={() => nav.openSettings('editor')}
+        onAnswer={answer}
+        header={
+          session.threadId && thread?.automationId ? (
+            <StartedBy
+              threadId={session.threadId}
+              automationId={thread.automationId}
+              view={automations}
+              onOpen={id => nav.openHub({page: 'automation', id})}
+            />
+          ) : session.threadId && thread?.startedBy ? (
+            <StartedByThread
+              parentId={thread.startedBy}
+              threads={workspace.threads}
+              onOpen={id => void host.openThread(id)}
+            />
+          ) : session.threadId && thread?.imported ? (
+            <ImportedBanner
+              key={session.threadId}
+              threadId={session.threadId}
+              imported={thread.imported}
+              settings={settings}
+              modelId={session.modelId}
+            />
+          ) : undefined
+        }
+      />
+    </McpIconsContext.Provider>
+  );
+}

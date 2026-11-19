@@ -1,0 +1,258 @@
+import {useEffect, useReducer} from 'react';
+
+import {type HubView, isHubView} from '@/features/automations';
+import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
+
+/** Which project page is open. `projectId` is null while creating one. */
+export interface ProjectEditor {
+  projectId: string | null;
+  tab: ProjectTabId;
+}
+
+/** What the thread area shows when nothing covers it: the conversation, or one of its pages. */
+export type ThreadPage =
+  | {kind: 'conversation'}
+  | {kind: 'changes'}
+  | {kind: 'context'}
+  | {kind: 'new-artifact'}
+  /** The conflicts page of one checkout (by `placeKey`); it shows while that checkout is in view. */
+  | {kind: 'conflicts'; place: string};
+
+/** A page shown over the thread. Closing it shows what's under it. */
+export type Cover =
+  | {kind: 'hub'; hub: HubView}
+  | {kind: 'usage'}
+  | {kind: 'project'; editor: ProjectEditor}
+  | {kind: 'rail'; page: 'settings' | 'memory'};
+
+/**
+ * Where the user is: the thread's page, the pages covering it (bottom to top, at most one of each kind, in the order
+ * of `RANK`), and the tab in front of the thread area (null for the page itself).
+ */
+export interface View {
+  page: ThreadPage;
+  covers: Cover[];
+  tab: string | null;
+}
+
+/** Covers stack in this order: settings opens over a project page, a project page over the Inbox. */
+const RANK: Record<Cover['kind'], number> = {
+  hub: 0,
+  usage: 1,
+  project: 2,
+  rail: 3,
+};
+
+const CONVERSATION: ThreadPage = {kind: 'conversation'};
+
+export type ViewAction =
+  /** Opens a cover over what's under it. Covers above it close, and so does usage, which only ever sits on top. */
+  | {type: 'cover'; cover: Cover}
+  | {type: 'uncover'; kind: Cover['kind']}
+  /** Closes every cover, back to the thread. */
+  | {type: 'leave'}
+  /** Closes every cover and the thread's page, back to the conversation (keeping any tab in front). */
+  | {type: 'to-thread'}
+  | {type: 'open-page'; page: ThreadPage}
+  | {type: 'close-page'; kind: ThreadPage['kind']}
+  /** Another thread was shown: its conversation comes to the front; covers stay only when `keepCovers`. */
+  | {type: 'thread-shown'; keepCovers: boolean}
+  | {type: 'tab'; tab: string | null}
+  | {type: 'restore'; view: View};
+
+export function viewReducer(view: View, action: ViewAction): View {
+  switch (action.type) {
+    case 'cover': {
+      const rank = RANK[action.cover.kind];
+      const below = view.covers.filter(
+        c => RANK[c.kind] < rank && c.kind !== 'usage',
+      );
+
+      return {...view, covers: [...below, action.cover]};
+    }
+
+    case 'uncover':
+      return view.covers.some(c => c.kind === action.kind)
+        ? {...view, covers: view.covers.filter(c => c.kind !== action.kind)}
+        : view;
+
+    case 'leave':
+      return view.covers.length ? {...view, covers: []} : view;
+
+    // Back to the thread from the palette or the sidebar's checkout actions. The Inbox and Automations stay, as they
+    // did; opening another thread closes them anyway.
+    case 'to-thread':
+      return {
+        ...view,
+        covers: view.covers.filter(c => c.kind === 'hub'),
+        page:
+          view.page.kind === 'changes' || view.page.kind === 'context'
+            ? CONVERSATION
+            : view.page,
+      };
+
+    case 'open-page':
+      // A page of the conversation brings it to the front, over any tab.
+      return {...view, page: action.page, tab: null};
+
+    case 'close-page':
+      return view.page.kind === action.kind
+        ? {...view, page: CONVERSATION}
+        : view;
+
+    case 'thread-shown':
+      return {
+        page: CONVERSATION,
+        covers: action.keepCovers ? view.covers : [],
+        tab: null,
+      };
+
+    case 'tab':
+      return view.tab === action.tab ? view : {...view, tab: action.tab};
+
+    // Back and Forward. History keeps code review and context; the conflicts page isn't a place to go back to, and
+    // the new-artefact page stays open under whatever comes back, unless one of those takes its place.
+    case 'restore': {
+      const kind = action.view.page.kind;
+      const page: ThreadPage =
+        kind === 'changes' || kind === 'context'
+          ? action.view.page
+          : view.page.kind === 'new-artifact'
+            ? view.page
+            : CONVERSATION;
+
+      return {...action.view, page};
+    }
+  }
+}
+
+/** The cover of a kind, if it's open (in front or under another). */
+export function coverOf<K extends Cover['kind']>(
+  view: View,
+  kind: K,
+): Extract<Cover, {kind: K}> | undefined {
+  return view.covers.find(
+    (c): c is Extract<Cover, {kind: K}> => c.kind === kind,
+  );
+}
+
+/** The cover in front, if any. */
+export const frontCover = (view: View): Cover | undefined => view.covers.at(-1);
+
+// Remembered so a refresh stays where the user was. The conflicts and new-artifact pages belong to the moment and
+// aren't kept, nor is the tab, which the thread's tabs restore on their own.
+const KEY = 'rokura.view';
+
+/** Where each part of the view was kept before it was one value; read once, then dropped. */
+const LEGACY = {
+  settings: 'rokura.showSettings',
+  railPage: 'rokura.railPage',
+  usage: 'rokura.showUsage',
+  hub: 'rokura.hub',
+  editor: 'rokura.projectEditor',
+  changes: 'rokura.changesPage',
+  context: 'rokura.contextPage',
+};
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null;
+
+const isEditor = (v: unknown): v is ProjectEditor =>
+  isRecord(v) &&
+  (v.projectId === null || typeof v.projectId === 'string') &&
+  PROJECT_TABS.some(t => t.id === v.tab);
+
+function isCover(v: unknown): v is Cover {
+  if (!isRecord(v)) return false;
+
+  switch (v.kind) {
+    case 'hub':
+      return isHubView(v.hub);
+    case 'usage':
+      return true;
+    case 'project':
+      return isEditor(v.editor);
+    case 'rail':
+      return v.page === 'settings' || v.page === 'memory';
+    default:
+      return false;
+  }
+}
+
+const isStoredPage = (v: unknown): v is ThreadPage =>
+  isRecord(v) &&
+  (v.kind === 'conversation' || v.kind === 'changes' || v.kind === 'context');
+
+function parse(raw: string | null): unknown {
+  if (raw === null) return undefined;
+
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The view as the separate keys had it, so updating doesn't lose the page the user was on. */
+function readLegacy(): View {
+  const read = (key: string) => parse(localStorage.getItem(key));
+  const covers: Cover[] = [];
+  const hub = read(LEGACY.hub);
+  if (hub && isHubView(hub)) covers.push({kind: 'hub', hub});
+  if (read(LEGACY.usage) === true) covers.push({kind: 'usage'});
+  const editor = read(LEGACY.editor);
+  if (isEditor(editor)) covers.push({kind: 'project', editor});
+
+  if (read(LEGACY.settings) === true)
+    covers.push({
+      kind: 'rail',
+      page: read(LEGACY.railPage) === 'memory' ? 'memory' : 'settings',
+    });
+
+  // Code review and context were each a flag; context drew over code review.
+  const page: ThreadPage =
+    localStorage.getItem(LEGACY.context) === '1'
+      ? {kind: 'context'}
+      : localStorage.getItem(LEGACY.changes) === '1'
+        ? {kind: 'changes'}
+        : CONVERSATION;
+
+  for (const key of Object.values(LEGACY)) localStorage.removeItem(key);
+
+  return {page, covers, tab: null};
+}
+
+function readView(): View {
+  const stored = parse(localStorage.getItem(KEY));
+
+  if (
+    isRecord(stored) &&
+    isStoredPage(stored.page) &&
+    Array.isArray(stored.covers) &&
+    stored.covers.every(isCover)
+  ) {
+    const covers = [...(stored.covers as Cover[])].sort(
+      (a, b) => RANK[a.kind] - RANK[b.kind],
+    );
+
+    return {page: stored.page, covers, tab: null};
+  }
+
+  return readLegacy();
+}
+
+function writeView(view: View) {
+  const page = isStoredPage(view.page) ? view.page : CONVERSATION;
+
+  if (page.kind === 'conversation' && view.covers.length === 0)
+    localStorage.removeItem(KEY);
+  else localStorage.setItem(KEY, JSON.stringify({page, covers: view.covers}));
+}
+
+/** The app's view and how it moves, remembered across a refresh. */
+export function useView(): [View, (action: ViewAction) => void] {
+  const [view, dispatch] = useReducer(viewReducer, undefined, readView);
+  useEffect(() => writeView(view), [view]);
+
+  return [view, dispatch];
+}
