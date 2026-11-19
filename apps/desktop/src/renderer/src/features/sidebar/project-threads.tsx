@@ -21,6 +21,7 @@ import {
   useMachineSide,
 } from './machine-side';
 import {NewWorktreeDialog} from './new-worktree-dialog';
+import {registerNewWorktree} from './new-worktree-request';
 import {
   CloudSetupPlace,
   type PlaceShared,
@@ -110,6 +111,8 @@ export function ProjectThreads({
   const {busy, setBusy, notice, setNotice, run, reload} = git;
   /** The machine a new worktree is being named for, or null. */
   const [naming, setNaming] = useState<Placement | null>(null);
+  /** The dialog was opened from outside the sidebar (the palette): a new thread opens in the worktree it makes. */
+  const [goAfter, setGoAfter] = useState(false);
   const [editingSecrets, setEditingSecrets] = useState(false);
   const [openingPreview, setOpeningPreview] = useState(false);
   /** The worktree whose name is being edited in place. */
@@ -139,6 +142,17 @@ export function ProjectThreads({
     setSwitchable(project.id, switchable);
   }, [project.id, switchable]);
 
+  // The palette's "New worktree…" opens this project's dialog, on this computer. Its status is cached, so a folded
+  // project still knows it's a git repository.
+  useEffect(() => {
+    if (!switchable) return;
+
+    return registerNewWorktree(project.id, () => {
+      setGoAfter(true);
+      setNaming('local');
+    });
+  }, [project.id, switchable]);
+
   const folds = useFolded(project.id);
   const shownSide: Placement =
     switchable && side === 'cloud' ? 'cloud' : 'local';
@@ -159,7 +173,39 @@ export function ProjectThreads({
     setShownPlaces(project.id, placeKeys ? placeKeys.split('\0') : []);
   }, [project.id, placeKeys]);
 
-  if (!open) return null;
+  const newWorktree = naming && (
+    <NewWorktreeDialog
+      projectId={project.id}
+      placement={naming}
+      current={(naming === 'cloud' ? cloudStatus : localStatus)?.branch ?? null}
+      onClose={() => {
+        setNaming(null);
+        setGoAfter(false);
+      }}
+      onCreate={async input => {
+        // Errors stay in the dialog, so the user can fix the name or pick another branch.
+        // The dialog closes once the worktree exists; refreshing every place's git status can take a while
+        // longer (Cloud's especially), so it carries on behind, still holding the git actions that would race it.
+        setBusy(true);
+
+        const refresh = () => void reload().finally(() => setBusy(false));
+
+        try {
+          const result = await host.createWorktree(project.id, input);
+          setNotice({result});
+
+          // From the palette, the user goes on in the new worktree, as the sidebar may be folded or hidden.
+          if (goAfter && result.worktreeId)
+            void host.newThread(project.id, result.worktreeId);
+        } finally {
+          refresh();
+        }
+      }}
+    />
+  );
+
+  // A folded project still opens its dialog when the palette asks for it.
+  if (!open) return newWorktree;
 
   const onMore = () => onEditProject(project, 'threads');
 
@@ -281,32 +327,7 @@ export function ProjectThreads({
         />
       )}
 
-      {naming && (
-        <NewWorktreeDialog
-          projectId={project.id}
-          placement={naming}
-          current={
-            (naming === 'cloud' ? cloudStatus : localStatus)?.branch ?? null
-          }
-          onClose={() => setNaming(null)}
-          onCreate={async input => {
-            // Errors stay in the dialog, so the user can fix the name or pick another branch.
-            // The dialog closes once the worktree exists; refreshing every place's git status can take a while
-            // longer (Cloud's especially), so it carries on behind, still holding the git actions that would race it.
-            setBusy(true);
-
-            const refresh = () => void reload().finally(() => setBusy(false));
-
-            try {
-              setNotice({
-                result: await host.createWorktree(project.id, input),
-              });
-            } finally {
-              refresh();
-            }
-          }}
-        />
-      )}
+      {newWorktree}
 
       {notice && (
         <GitNotice

@@ -1,3 +1,4 @@
+export {canNewWorktree, requestNewWorktree} from './new-worktree-request';
 export {Sidebar} from './sidebar';
 export {
   SidebarAction,

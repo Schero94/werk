@@ -77,6 +77,8 @@ import {Onboarding} from '@/features/onboarding';
 import type {ProjectTabId} from '@/features/projects';
 import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {
+  canNewWorktree,
+  requestNewWorktree,
   Sidebar,
   SidebarResizeHandle,
   useSidebarOpen,
@@ -937,6 +939,13 @@ export function App() {
             newThread();
           }
         : undefined,
+      newWorktree:
+        project && canNewWorktree(project.id)
+          ? () => {
+              toThread();
+              requestNewWorktree(project.id);
+            }
+          : undefined,
       openThread: id => {
         toThread();
         void host.openThread(id);
