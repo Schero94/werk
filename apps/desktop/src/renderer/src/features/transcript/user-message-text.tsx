@@ -65,9 +65,10 @@ export function UserMessageText({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    // Measure the full text height, so the bubble's width changes (window resize) re-decide it.
+    // Measure the full text height, so the bubble's width changes (window resize) re-decide it. The observer's first
+    // report comes after layout and before paint, so the bubble never shows uncollapsed, and opening a thread doesn't
+    // force a layout per message.
     const measure = () => setOverflows(el.scrollHeight > COLLAPSED_PX + 24);
-    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
 

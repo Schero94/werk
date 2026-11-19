@@ -457,10 +457,17 @@ export function worktreeService(ctx: AppContext) {
     // A few at a time rather than one after another: each runs git status, which takes about half a second in a
     // large repository, and a project can have dozens of worktrees.
     const own = (p.worktrees ?? []).filter(w => placementOf(w) === placement);
-    const [current, statuses] = await Promise.all([
-      wt.branchStatus(repos, m.g),
-      mapLimit(own, STATUS_CONCURRENCY, w => wt.branchStatus(w.repos, m.g)),
-    ]);
+    const first = repos.find(r => r.repoRoot === roots[0]);
+    const [current, statuses, conflicts, branch, defaultBranch, detachedDirty] =
+      await Promise.all([
+        wt.branchStatus(repos, m.g),
+        mapLimit(own, STATUS_CONCURRENCY, w => wt.branchStatus(w.repos, m.g)),
+        wt.conflictSummary(roots, m.g),
+        // currentRepos read these for a root on a branch already.
+        first ? first.branch : roots[0] ? m.g.currentBranch(roots[0]) : null,
+        roots[0] ? m.g.defaultBranch(roots[0]) : null,
+        repos.length ? 0 : uncommitted(roots, m.g),
+      ]);
 
     const worktrees: WorktreeStatus['worktrees'] = Object.fromEntries(
       own.map((w, i) => [w.id, statuses[i] ?? EMPTY]),
@@ -485,14 +492,14 @@ export function worktreeService(ctx: AppContext) {
 
     return {
       git: roots.length > 0,
-      branch: roots[0] ? await m.g.currentBranch(roots[0]) : null,
-      defaultBranch: roots[0] ? await m.g.defaultBranch(roots[0]) : null,
+      branch,
+      defaultBranch,
       // Mid-rebase a checkout is on no branch, so it isn't in `repos`; its conflicts are counted all the same.
       // Uncommitted changes count while detached too.
       current: {
         ...current,
-        dirty: repos.length ? current.dirty : await uncommitted(roots, m.g),
-        ...(await wt.conflictSummary(roots, m.g)),
+        dirty: repos.length ? current.dirty : detachedDirty,
+        ...conflicts,
         repos: each,
       },
       worktrees,
@@ -511,18 +518,20 @@ export function worktreeService(ctx: AppContext) {
     if (!root) return [];
     // git lists the main checkout first; a branch another checkout has can't be checked out in the main one too.
     const held = new Map<string, string>();
+    const [checkouts, fallback, branchNames] = await Promise.all([
+      m.g.listWorktrees(root),
+      m.g.defaultBranch(root),
+      m.g.localBranches(root, 500),
+    ]);
 
-    for (const c of (await m.g.listWorktrees(root)).slice(1)) {
+    for (const c of checkouts.slice(1)) {
       if (!c.branch) continue;
       const ours = p.worktrees?.find(w => w.repos.some(r => r.path === c.path));
 
       held.set(c.branch, ours ? nameOf(ours) : basename(c.path));
     }
 
-    const fallback = await m.g.defaultBranch(root);
-    const names = (await m.g.localBranches(root, 500)).filter(
-      b => b !== fallback,
-    );
+    const names = branchNames.filter(b => b !== fallback);
 
     const all = fallback ? [fallback, ...names] : names;
 
@@ -722,7 +731,14 @@ export function worktreeService(ctx: AppContext) {
     const m = machineFor(projectId, placement);
     const root = (await m.roots())[0];
     if (!root) return [];
-    const checkouts = await m.g.listWorktrees(root);
+    // Side by side: each is its own git process.
+    const [checkouts, main, all, remotes] = await Promise.all([
+      m.g.listWorktrees(root),
+      m.g.defaultBranch(root),
+      m.g.allBranches(root),
+      m.g.remoteNames(root),
+    ]);
+
     // git lists the main checkout first: its branch is the main checkout's, the others are in worktrees.
     const where = new Map(
       checkouts.map((w, i) => [
@@ -731,13 +747,10 @@ export function worktreeService(ctx: AppContext) {
       ]),
     );
 
-    const main = await m.g.defaultBranch(root);
-    const all = await m.g.allBranches(root);
     const locals = new Set(
       all.filter(b => b.kind === 'local').map(b => b.name),
     );
 
-    const remotes = await m.g.remoteNames(root);
     const q = query.trim().toLowerCase();
     const out: BranchChoice[] = [];
 

@@ -18,7 +18,7 @@ import type {SettingsStore} from '../stores/settings-store';
 import type {WorkspaceStore} from '../stores/workspace-store';
 import {bundleRuntime} from './runtime';
 import {Scrubber} from './scrub';
-import {type BundleFiles, writeZip} from './zip';
+import {type BundleFiles, writeZipAsync} from './zip';
 
 export interface ExportDeps {
   store: WorkspaceStore;
@@ -72,6 +72,25 @@ export async function buildThreadExport(
   const scrub = new Scrubber(
     {home: deps.homeDir, projects, thread: src.attachments},
     [...deps.settings.secretValues()],
+  );
+
+  // The slow lookups start now and run while the files are read.
+  const contextP = deps.context().then(
+    value => ({ok: true as const, value}),
+    (err: Error) => ({ok: false as const, err}),
+  );
+
+  const reposP = Promise.all(
+    projects.map((dir, i) =>
+      deps
+        .repo(dir)
+        .catch(() => null)
+        .then((state): BundleRepo => ({
+          folder: i === 0 ? '$project' : `$project${i + 1}`,
+          branch: state?.branch ?? null,
+          commit: state?.commit ?? null,
+        })),
+    ),
   );
 
   const files: BundleFiles = new Map();
@@ -131,14 +150,10 @@ export async function buildThreadExport(
   if (meta.imported) addFolder(src.imported, 'origin', 'Context');
 
   // The Context page as the user sees it now.
-  let context: ThreadContext | undefined;
-
-  try {
-    context = await deps.context();
-    addJson('context/thread-context.json', context, 'Context');
-  } catch (err) {
-    missing.push(`Context page (${(err as Error).message})`);
-  }
+  const context = await contextP;
+  if (context.ok)
+    addJson('context/thread-context.json', context.value, 'Context');
+  else missing.push(`Context page (${context.err.message})`);
 
   try {
     addJson(
@@ -152,34 +167,24 @@ export async function buildThreadExport(
 
   // The long-term memory entries the thread read, by the ids that appear in it.
   const ids = new Set<string>();
+  const decoder = new TextDecoder();
 
   for (const [path, bytes] of files) {
     if (!path.endsWith('.json') && !path.endsWith('.jsonl')) continue;
-    for (const m of new TextDecoder().decode(bytes).matchAll(MEMORY_ID))
-      ids.add(m[0]);
+    for (const m of decoder.decode(bytes).matchAll(MEMORY_ID)) ids.add(m[0]);
   }
 
-  const entries: MemoryEntry[] = [];
-
-  for (const id of ids) {
-    const entry = await deps.memory.get(id).catch(() => undefined);
-    if (entry) entries.push(entry);
-  }
+  const entries = (
+    await Promise.all(
+      [...ids].map(id => deps.memory.get(id).catch(() => undefined)),
+    )
+  ).filter((e): e is MemoryEntry => Boolean(e));
 
   if (entries.length) addJson('context/memory.json', entries, 'Context');
   const log = join(deps.dataDir, 'startup.log');
   if (existsSync(log)) addText('logs/startup.log', tail(log), 'Logs');
 
-  const repos: BundleRepo[] = [];
-
-  for (const [i, dir] of projects.entries()) {
-    const state = await deps.repo(dir).catch(() => null);
-    repos.push({
-      folder: i === 0 ? '$project' : `$project${i + 1}`,
-      branch: state?.branch ?? null,
-      commit: state?.commit ?? null,
-    });
-  }
+  const repos = await reposP;
 
   const turns = src.saved.events.filter(e => e.type === 'turn.started').length;
   // Where it came from first: the bundle it was imported from, or that bundle's own origin.
@@ -205,7 +210,7 @@ export async function buildThreadExport(
     ...(origin && {importedFrom: origin}),
   };
 
-  const size = writeZip(files).byteLength;
+  const size = (await writeZipAsync(files)).byteLength;
 
   return {
     files,
@@ -255,7 +260,7 @@ export async function buildThreadExport(
 export function finishExport(
   prepared: PreparedExport,
   note: string | undefined,
-): Uint8Array {
+): Promise<Uint8Array> {
   const trimmed = note?.trim().slice(0, 10_000);
   const manifest: BundleManifest = {
     ...prepared.manifest,
@@ -268,7 +273,7 @@ export function finishExport(
     new TextEncoder().encode(JSON.stringify(manifest, null, 1)),
   );
 
-  return writeZip(files);
+  return writeZipAsync(files);
 }
 
 function walk(dir: string): string[] {

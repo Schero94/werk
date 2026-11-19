@@ -89,7 +89,7 @@ async function exportIt(sam: Awaited<ReturnType<typeof samsThread>>) {
   );
 
   return {
-    bytes: finishExport(prepared, ' tests fail after the fix\n'),
+    bytes: await finishExport(prepared, ' tests fail after the fix\n'),
     summary: prepared.summary,
   };
 }

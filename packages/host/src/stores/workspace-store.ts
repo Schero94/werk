@@ -249,6 +249,11 @@ export class WorkspaceStore {
     this.threadIndex.update(id, patch);
   }
 
+  /** Applies `patch` to each of the threads, saving once. Returns whether any changed. */
+  updateThreads(ids: readonly string[], patch: ThreadPatch): boolean {
+    return this.threadIndex.updateMany(ids, patch);
+  }
+
   /**
    * A new thread in the source's project with its first `turns` turns, as `cut` makes them for the new id.
    * Attachments are copied so either thread can be deleted on its own. `title` names it, else it keeps the source's.
@@ -366,6 +371,10 @@ export class WorkspaceStore {
 
   threadVersion(id: string): number {
     return this.files.version(id);
+  }
+
+  threadSize(id: string): number {
+    return this.files.size(id);
   }
 
   eventsVersion(id: string): string {

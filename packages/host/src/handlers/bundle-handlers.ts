@@ -84,7 +84,7 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
       );
 
       if (!path) return null;
-      await writeFile(path, finishExport(prepared, note));
+      await writeFile(path, await finishExport(prepared, note));
       exports.drop(token);
       desktop.showItemInFolder(path);
 

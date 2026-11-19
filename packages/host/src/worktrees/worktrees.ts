@@ -629,40 +629,47 @@ export async function branchStatus(
     unfinished: false,
   };
 
+  // Each repository's git calls side by side, and the repositories too: one after another they add up to seconds in
+  // large repositories.
+  const read = await Promise.all(
+    repos.map(async r => {
+      if (!(await g.exists(r.path))) return null;
+      const [dirty, conflicts, counts] = await Promise.all([
+        g.changedFiles(r.path).then(
+          files => files.length,
+          () => 0,
+        ),
+        conflictSummary([r.path], g),
+        r.baseBranch
+          ? g.aheadBehind(r.path, r.baseBranch, r.branch)
+          : {ahead: 0, behind: 0},
+      ]);
+
+      return {r, dirty, conflicts, counts};
+    }),
+  );
+
   const each: RepoBranchStatus[] = [];
 
-  for (const r of repos) {
-    if (!(await g.exists(r.path))) {
+  for (const one of read) {
+    if (!one) {
       status.missing = true;
       continue;
     }
 
-    const dirty = (await g.changedFiles(r.path).catch(() => [])).length;
+    const {r, dirty, conflicts, counts} = one;
     status.dirty += dirty;
-    const own: RepoBranchStatus = {
+    status.conflicts += conflicts.conflicts;
+    status.unfinished ||= conflicts.unfinished;
+    status.ahead += counts.ahead;
+    status.behind += counts.behind;
+    each.push({
       name: name(r.repoRoot),
       branch: r.branch,
       baseBranch: r.baseBranch,
       dirty,
-      ahead: 0,
-    };
-
-    each.push(own);
-    const conflicts = await conflictSummary([r.path], g);
-    status.conflicts += conflicts.conflicts;
-    status.unfinished ||= conflicts.unfinished;
-
-    if (r.baseBranch) {
-      const {ahead, behind} = await g.aheadBehind(
-        r.path,
-        r.baseBranch,
-        r.branch,
-      );
-
-      status.ahead += ahead;
-      status.behind += behind;
-      own.ahead = ahead;
-    }
+      ahead: counts.ahead,
+    });
   }
 
   return repos.length > 1 ? {...status, repos: each} : status;
@@ -674,11 +681,21 @@ export async function conflictSummary(
   g: Git = localRepos,
 ): Promise<Pick<BranchStatus, 'conflicts' | 'unfinished'>> {
   const summary = {conflicts: 0, unfinished: false};
+  const each = await Promise.all(
+    paths.map(async path => {
+      if (!(await g.exists(path))) return null;
 
-  for (const path of paths) {
-    if (!(await g.exists(path))) continue;
-    summary.conflicts += (await g.unmergedFiles(path)).length;
-    summary.unfinished ||= (await g.integrationInProgress(path)) !== null;
+      return Promise.all([
+        g.unmergedFiles(path),
+        g.integrationInProgress(path),
+      ]);
+    }),
+  );
+
+  for (const one of each) {
+    if (!one) continue;
+    summary.conflicts += one[0].length;
+    summary.unfinished ||= one[1] !== null;
   }
 
   return summary;

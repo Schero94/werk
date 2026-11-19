@@ -16,6 +16,7 @@ export type ThreadPatch = Partial<
     | 'updatedAt'
     | 'modelId'
     | 'contextLimit'
+    | 'subagentModelId'
     | 'archivedAt'
     | 'unread'
     | 'interrupted'
@@ -159,14 +160,26 @@ export class ThreadIndex {
   }
 
   update(id: string, patch: ThreadPatch): void {
+    this.updateMany([id], patch);
+  }
+
+  /** Applies `patch` to each of the threads, saving the file once. Returns whether any changed. */
+  updateMany(ids: readonly string[], patch: ThreadPatch): boolean {
     this.file.refresh();
-    const thread = this.get(id);
-    if (!thread) return;
-    // Marking a thread read that already is, and the like, happens often and needn't rewrite the file.
     const keys = Object.keys(patch) as (keyof ThreadPatch)[];
-    if (keys.every(k => thread[k] === patch[k])) return;
-    Object.assign(thread, patch);
-    this.file.save();
+    let changed = false;
+
+    for (const id of ids) {
+      const thread = this.get(id);
+      // Marking a thread read that already is, and the like, happens often and needn't rewrite the file.
+      if (!thread || keys.every(k => thread[k] === patch[k])) continue;
+      Object.assign(thread, patch);
+      changed = true;
+    }
+
+    if (changed) this.file.save();
+
+    return changed;
   }
 
   /** Points threads at a worktree, or at Local with null. */

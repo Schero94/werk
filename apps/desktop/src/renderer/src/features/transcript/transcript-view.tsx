@@ -9,6 +9,7 @@ import {GaugeIcon, HistoryIcon, SquareIcon} from 'lucide-react';
 import {
   createContext,
   memo,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -437,6 +438,9 @@ const RetryContext = createContext<(() => void) | undefined>(undefined);
 /** The id of the reply being streamed, if any, so its unfinished code block isn't highlighted on every token. */
 const StreamingContext = createContext<string | undefined>(undefined);
 
+/** The id of the transcript's latest "Worked for…" block, whose work stays rendered while it's folded. */
+const LatestWorkedContext = createContext<string | undefined>(undefined);
+
 /** Condenses a thread whose context window filled up into observations and continues from them; absent where it can't. */
 const CondenseContext = createContext<(() => void) | undefined>(undefined);
 
@@ -495,10 +499,36 @@ export function TranscriptView({
   // Stable callbacks, so memoized rows don't re-render when the parent passes new closures.
   const showCost = useLatest(onShowCost);
   const answer = useLatest(onAnswer) as Answer;
-  const [shown, setShown] = useState(TURNS_SHOWN);
+  const [shown, setShown] = useState(FIRST_TURNS);
+  const [shownFor, setShownFor] = useState(threadId);
   const top = useRef<HTMLDivElement>(null);
-  // Start from the latest turns in each thread
-  useEffect(() => setShown(TURNS_SHOWN), [threadId]);
+
+  // Another thread starts from its latest few turns, set before rendering so the old count is never drawn for it.
+  if (shownFor !== threadId) {
+    setShownFor(threadId);
+    setShown(FIRST_TURNS);
+  }
+
+  // Once those are on screen, the rest of the first page renders in the background a few turns per frame, so no
+  // single commit holds the main thread for long and input stays responsive.
+  useEffect(() => {
+    if (shown >= TURNS_SHOWN) return;
+    let live = true;
+    const frame = requestAnimationFrame(() =>
+      setTimeout(() => {
+        if (live)
+          startTransition(() =>
+            setShown(n => Math.min(TURNS_SHOWN, Math.max(n, n + TURNS_STEP))),
+          );
+      }),
+    );
+
+    return () => {
+      live = false;
+      cancelAnimationFrame(frame);
+    };
+  }, [threadId, shown]);
+
   // Sending a message or opening another thread jumps to the end, even from up the transcript.
   const lastUser = items.findLast(item => item.kind === 'user')?.id;
   const awaiting = awaitingUser(items);
@@ -509,6 +539,13 @@ export function TranscriptView({
   );
 
   const follow = useFollowEnd(end, items, `${threadId}:${lastUser}`, atEnd);
+
+  // Earlier turns rendering in above the latest keep the reader at the end, where they were.
+  useLayoutEffect(() => {
+    const scroller = follow.scroller();
+    if (follow.following() && scroller)
+      scroller.scrollTop = scroller.scrollHeight;
+  }, [follow, shown]);
 
   // What the user opened, kept per thread so it survives the fold and coming back to the thread.
   const expanded = useMemo(
@@ -558,7 +595,8 @@ export function TranscriptView({
     const el = top.current;
     if (!el || hidden === 0) return;
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) setShown(n => n + TURNS_SHOWN);
+      if (entry?.isIntersecting)
+        startTransition(() => setShown(n => n + TURNS_SHOWN));
     });
 
     observer.observe(el);
@@ -581,89 +619,91 @@ export function TranscriptView({
                   <LiveProposals.Provider value={liveProposals}>
                     <JobIndexContext.Provider value={jobs}>
                       <StreamingContext.Provider value={streamingId}>
-                        <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
-                          {hidden > 0 ? (
-                            <div ref={top} className="h-px" />
-                          ) : (
-                            header
-                          )}
-                          {segments.slice(hidden).map(seg => {
-                            // Memory marks sit beside the turn's cost; a plain reply has no work block, so its footer shows them.
-                            const workedId = seg.items.findLast(
-                              i => i.kind === 'worked',
-                            )?.id;
+                        <LatestWorkedContext.Provider value={lastWorked}>
+                          <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
+                            {hidden > 0 ? (
+                              <div ref={top} className="h-px" />
+                            ) : (
+                              header
+                            )}
+                            {segments.slice(hidden).map(seg => {
+                              // Memory marks sit beside the turn's cost; a plain reply has no work block, so its footer shows them.
+                              const workedId = seg.items.findLast(
+                                i => i.kind === 'worked',
+                              )?.id;
 
-                            const marks: Marks = {
-                              threadId,
-                              recalled: seg.recalled,
-                              learned: learnedIn.get(seg.key),
-                            };
+                              const marks: Marks = {
+                                threadId,
+                                recalled: seg.recalled,
+                                learned: learnedIn.get(seg.key),
+                              };
 
-                            const footerMarks =
-                              workedId === undefined &&
-                              (seg.recalled || learnedIn.has(seg.key));
+                              const footerMarks =
+                                workedId === undefined &&
+                                (seg.recalled || learnedIn.has(seg.key));
 
-                            return (
-                              <div
-                                key={seg.key}
-                                className="group/turn flex flex-col gap-3"
-                              >
-                                {seg.items.map(item => (
-                                  <GroupedItem
-                                    key={item.id}
-                                    item={item}
-                                    pricing={pricing}
-                                    onShowCost={showCost}
-                                    onAnswer={answer}
-                                    marks={
-                                      item.id === workedId ? marks : undefined
-                                    }
-                                  />
-                                ))}
-                                {((seg.fork &&
-                                  (onFork || seg.at !== undefined)) ||
-                                  memorySummary(seg.memory) ||
-                                  footerMarks) && (
-                                  <TurnFooter
-                                    at={seg.fork ? seg.at : undefined}
-                                    memory={memorySummary(seg.memory)}
-                                    marks={footerMarks ? marks : undefined}
-                                    onFork={
-                                      onFork && seg.fork
-                                        ? () => onFork(seg.fork as number)
-                                        : undefined
-                                    }
-                                  />
-                                )}
-                              </div>
-                            );
-                          })}
-                          {running && (
-                            <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
-                              {awaiting ? (
-                                <>
-                                  <Mascot size={24} animated={false} />
-                                  <span>
-                                    {awaiting === 'answers'
-                                      ? 'Waiting for your answers'
-                                      : 'Waiting for your approval'}
-                                  </span>
-                                </>
-                              ) : (
-                                <>
-                                  <Mascot size={24} expression="thinking" />
-                                  <WorkingLabel />
-                                  {onEditWorkingWords && (
-                                    <WorkingWordsHint
-                                      onEdit={onEditWorkingWords}
+                              return (
+                                <div
+                                  key={seg.key}
+                                  className="group/turn flex flex-col gap-3"
+                                >
+                                  {seg.items.map(item => (
+                                    <GroupedItem
+                                      key={item.id}
+                                      item={item}
+                                      pricing={pricing}
+                                      onShowCost={showCost}
+                                      onAnswer={answer}
+                                      marks={
+                                        item.id === workedId ? marks : undefined
+                                      }
+                                    />
+                                  ))}
+                                  {((seg.fork &&
+                                    (onFork || seg.at !== undefined)) ||
+                                    memorySummary(seg.memory) ||
+                                    footerMarks) && (
+                                    <TurnFooter
+                                      at={seg.fork ? seg.at : undefined}
+                                      memory={memorySummary(seg.memory)}
+                                      marks={footerMarks ? marks : undefined}
+                                      onFork={
+                                        onFork && seg.fork
+                                          ? () => onFork(seg.fork as number)
+                                          : undefined
+                                      }
                                     />
                                   )}
-                                </>
-                              )}
-                            </div>
-                          )}
-                          <div ref={end} />
-                        </div>
+                                </div>
+                              );
+                            })}
+                            {running && (
+                              <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
+                                {awaiting ? (
+                                  <>
+                                    <Mascot size={24} animated={false} />
+                                    <span>
+                                      {awaiting === 'answers'
+                                        ? 'Waiting for your answers'
+                                        : 'Waiting for your approval'}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Mascot size={24} expression="thinking" />
+                                    <WorkingLabel />
+                                    {onEditWorkingWords && (
+                                      <WorkingWordsHint
+                                        onEdit={onEditWorkingWords}
+                                      />
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            )}
+                            <div ref={end} />
+                          </div>
+                        </LatestWorkedContext.Provider>
                       </StreamingContext.Provider>
                     </JobIndexContext.Provider>
                   </LiveProposals.Provider>
@@ -776,6 +816,12 @@ function segmentsOf(grouped: Grouped[]): Segment[] {
 
 /** How many turns render at first, and how many more each time the reader scrolls to the top. */
 const TURNS_SHOWN = 20;
+
+/** How many turns a thread opens with, painted first; the rest of `TURNS_SHOWN` follow right after. */
+const FIRST_TURNS = 3;
+
+/** How many more turns each background step renders until `TURNS_SHOWN`. */
+const TURNS_STEP = 4;
 
 /** A stable function that calls the latest `fn`, or undefined when there is none. */
 function useLatest<A extends unknown[], R>(
@@ -1243,19 +1289,29 @@ function WorkedGroup({
 
   // Folds closed unless the user opened something inside while the turn ran, or chose to open or close it before.
   const expanded = useContext(ExpandedContext);
+  const open = workedOpen(expanded, item);
+  // A closed fold's work isn't rendered until it's first opened: most never are, and a long thread has hundreds. The
+  // latest turn's always is, as the reader may be partway through it when it folds (see `useKeepReading`).
+  const latest = useContext(LatestWorkedContext) === item.id;
+  const [opened, setOpened] = useState(open);
 
   return (
     <details
       data-worked={item.id}
       className="group/worked border-b border-hairline pb-2"
-      open={workedOpen(expanded, item)}
+      open={open}
       onToggle={e => {
         // React also runs this for every <details> nested inside.
-        if (e.target === e.currentTarget)
-          setWorked(expanded, item.id, e.currentTarget.open);
+        if (e.target !== e.currentTarget) return;
+        setWorked(expanded, item.id, e.currentTarget.open);
+        if (e.currentTarget.open) setOpened(true);
       }}
     >
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-1.5 py-[3px] type-small text-muted-soft transition-[color] duration-(--duration-fast) ease-(--ease-out) hover:text-ink [&::-webkit-details-marker]:hidden">
+      <summary
+        // Rendered before the fold opens, so it never opens empty for a frame.
+        onClick={() => setOpened(true)}
+        className="flex cursor-pointer list-none items-center gap-1.5 px-1.5 py-[3px] type-small text-muted-soft transition-[color] duration-(--duration-fast) ease-(--ease-out) hover:text-ink [&::-webkit-details-marker]:hidden"
+      >
         {item.durationMs === undefined
           ? 'Worked'
           : `Worked for ${formatDuration(item.durationMs)}`}
@@ -1276,17 +1332,19 @@ function WorkedGroup({
           )}
         </span>
       </summary>
-      <div className="mt-2 flex flex-col gap-3">
-        {item.items.map(child => (
-          <GroupedItem
-            key={child.id}
-            item={child}
-            pricing={pricing}
-            onShowCost={onShowCost}
-            onAnswer={onAnswer}
-          />
-        ))}
-      </div>
+      {(opened || open || latest) && (
+        <div className="mt-2 flex flex-col gap-3">
+          {item.items.map(child => (
+            <GroupedItem
+              key={child.id}
+              item={child}
+              pricing={pricing}
+              onShowCost={onShowCost}
+              onAnswer={onAnswer}
+            />
+          ))}
+        </div>
+      )}
     </details>
   );
 }

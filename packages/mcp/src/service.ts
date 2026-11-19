@@ -70,7 +70,14 @@ export interface McpServiceOptions {
   openUrl?: (url: string) => void;
   /** Searched for servers the curated catalog doesn't know; without it the catalog is only the curated list. */
   registry?: McpCatalogOptions['registry'];
+  /**
+   * How long a session waits for servers to connect before it goes on without them. Servers still connecting stay in
+   * the catalog and are waited for when the model first uses one.
+   */
+  connectBudgetMs?: number;
 }
+
+const CONNECT_BUDGET_MS = 1_500;
 
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 const SUMMARY_CHARS = 120;
@@ -131,8 +138,10 @@ export class McpService {
   private readonly catalogSource: McpCatalogSource;
   /** Sign-ins in progress or that failed, by connection key. */
   private readonly signIns = new Map<string, SignIn>();
+  private readonly connectBudgetMs: number;
 
   constructor(opts: McpServiceOptions = {}) {
+    this.connectBudgetMs = opts.connectBudgetMs ?? CONNECT_BUDGET_MS;
     this.globalFile = opts.globalFile ?? globalMcpFile();
     this.secrets = opts.secrets ?? noSecrets;
     this.autoStart = opts.autoStart ?? false;
@@ -268,39 +277,113 @@ export class McpService {
   }
 
   /**
+   * Starts the servers that may run, so they're connected by the time the first message needs them. Failed ones
+   * aren't retried; a session retries them.
+   */
+  async start(): Promise<void> {
+    await this.sync(true);
+  }
+
+  /**
    * Starts the enabled servers and returns the ones that connected, once each has connected or failed.
    * With `only`, just those servers (by name); the others aren't started.
    */
   async connections(only?: readonly string[]): Promise<Connection[]> {
+    const conns = await this.started(only);
+    await Promise.all(conns.map(c => c.ready));
+
+    return conns.filter(c => c.state === 'connected');
+  }
+
+  /** Starts the enabled servers (with `only`, just those), retrying failed ones, and returns their connections. */
+  private async started(only?: readonly string[]): Promise<Connection[]> {
     const plans = await this.sync(true, true, only);
-    const out: Connection[] = [];
 
-    for (const p of plans) {
-      if (only && !only.includes(p.server.name)) continue;
+    return plans.flatMap(p => {
+      if (!p.launch || (only && !only.includes(p.server.name))) return [];
       const conn = this.manager.get(p.key);
-      if (!conn || !p.launch) continue;
-      await conn.ready;
-      if (conn.state === 'connected') out.push(conn);
-    }
 
-    return out;
+      return conn ? [conn] : [];
+    });
   }
 
   /**
    * Each connected server as a namespace of the tool catalog, loaded only when the model looks its tools up, plus a
    * context section naming every server and its state, so the agent can say why one isn't working instead of
    * searching the workspace for config files. With `only`, just those servers (by name), as an automation picks them.
+   *
+   * Waits only briefly for servers to connect: one that's slow or hung mustn't hold up the message. Servers still
+   * connecting are in the catalog anyway; looking up or calling their tools waits for them, and the session is told to
+   * reload its tools once they connect, so the next message lists their tools.
    */
-  async forSession(only?: readonly string[]): Promise<ToolProvider> {
+  async forSession(
+    only?: readonly string[],
+    waitMs = this.connectBudgetMs,
+  ): Promise<ToolProvider> {
     const picked = (name: string) => !only || only.includes(name);
-    const conns = await this.connections(only);
-    const deferred: ToolNamespace[] = conns.map(conn => ({
-      name: conn.server,
-      summary: mcpSummary(conn),
-      instructions: conn.instructions,
-      tools: connectionTools(conn),
-      displayName: tool => mcpToolName(conn.server, tool),
-    }));
+    const all = await this.started(only);
+    let timer: NodeJS.Timeout | undefined;
+
+    if (waitMs > 0) {
+      await Promise.race([
+        Promise.all(all.map(c => c.ready)),
+        new Promise<void>(resolve => {
+          timer = setTimeout(resolve, waitMs);
+        }),
+      ]);
+
+      clearTimeout(timer);
+    }
+
+    const conns = all.filter(
+      c => c.state === 'connected' || c.state === 'starting',
+    );
+
+    const pending = conns.filter(c => c.state === 'starting');
+    const deferred: ToolNamespace[] = conns.map(conn =>
+      conn.state === 'starting'
+        ? {
+            name: conn.server,
+            get summary() {
+              return conn.state === 'starting'
+                ? 'MCP server, still connecting; its tools are listed once it connects'
+                : mcpSummary(conn);
+            },
+            get instructions() {
+              return conn.instructions;
+            },
+            get tools() {
+              return connectionTools(conn);
+            },
+            ready: () => conn.ready,
+            displayName: tool => mcpToolName(conn.server, tool),
+          }
+        : {
+            name: conn.server,
+            summary: mcpSummary(conn),
+            instructions: conn.instructions,
+            tools: connectionTools(conn),
+            displayName: tool => mcpToolName(conn.server, tool),
+          },
+    );
+
+    // A server that connects later: the next message rebuilds the catalog with its tools. One that fails says so
+    // when its tools are used, and is retried with the next session.
+    const onChange: ToolProvider['onChange'] = pending.length
+      ? changed => {
+          let live = true;
+
+          for (const conn of pending) {
+            void conn.ready.then(() => {
+              if (live && conn.state === 'connected') changed();
+            });
+          }
+
+          return () => {
+            live = false;
+          };
+        }
+      : undefined;
 
     const where = "n8n Loop's settings";
     const lines = this.view().servers.flatMap(s => {
@@ -334,11 +417,13 @@ export class McpService {
       }
     });
 
-    if (lines.length === 0) return {tools: {}, deferred};
+    if (lines.length === 0)
+      return {tools: {}, deferred, ...(onChange && {onChange})};
 
     return {
       tools: {},
       deferred,
+      ...(onChange && {onChange}),
       sections: [
         {slot: 'mcp', title: 'MCP servers', context: lines.join('\n')},
       ],

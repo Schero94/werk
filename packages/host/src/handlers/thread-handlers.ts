@@ -296,9 +296,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     markThreadsRead(ids, read) {
-      for (const id of ids)
-        if (store.thread(id)) store.updateThread(id, {unread: !read});
-      ctx.broadcastWorkspace();
+      // One write for the lot, and nothing to tell the windows when none changed.
+      if (store.updateThreads(ids, {unread: !read})) ctx.broadcastWorkspace();
     },
 
     getThreadContext(threadId) {

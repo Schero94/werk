@@ -141,6 +141,11 @@ function boot(): Host {
   built.context.places = tabs;
   host = built;
   terminals = shells;
+  // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
+  setTimeout(() => {
+    if (host === built) void built.context.mcp.start().catch(() => {});
+  }, 1_000);
+
   appHandlers = {
     ...terminalHandlers(built.context, tabs, shells),
     ...browserHandlers(browser),

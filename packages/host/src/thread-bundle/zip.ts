@@ -1,4 +1,4 @@
-import {unzipSync, zipSync} from 'fflate';
+import {unzipSync, zip, zipSync} from 'fflate';
 
 /** A bundle's files by their path inside it, always with forward slashes. */
 export type BundleFiles = Map<string, Uint8Array>;
@@ -7,6 +7,19 @@ export type BundleFiles = Map<string, Uint8Array>;
 const STORED = /\.(png|jpe?g|gif|webp|zip|gz|woff2?|mp4|pdf)$/i;
 
 export function writeZip(files: BundleFiles): Uint8Array {
+  return zipSync(zipTree(files));
+}
+
+/** `writeZip` compressed off the main thread, so a big thread's export doesn't freeze the app. */
+export function writeZipAsync(files: BundleFiles): Promise<Uint8Array> {
+  const tree = zipTree(files);
+
+  return new Promise((resolve, reject) =>
+    zip(tree, (err, data) => (err ? reject(err) : resolve(data))),
+  );
+}
+
+function zipTree(files: BundleFiles) {
   const tree: Record<string, [Uint8Array, {level: 0 | 6}]> = {};
 
   for (const [path, bytes] of files) {
@@ -14,7 +27,7 @@ export function writeZip(files: BundleFiles): Uint8Array {
     tree[path] = [bytes, {level: STORED.test(path) ? 0 : 6}];
   }
 
-  return zipSync(tree);
+  return tree;
 }
 
 /** The zip's files; throws when it isn't a zip, or an entry would land outside the folder it's unpacked into. */

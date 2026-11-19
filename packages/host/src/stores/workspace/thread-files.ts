@@ -5,6 +5,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
 } from 'node:fs';
 import {dirname, join} from 'node:path';
 
@@ -135,6 +136,15 @@ export class ThreadFiles {
   /** The version of the thread's file, to tell whether another copy of the app saved it. */
   version(id: string): number {
     return fileVersion(this.threadFile(id));
+  }
+
+  /** The size of the thread's file in bytes, 0 if it doesn't exist: roughly how much memory it takes loaded. */
+  size(id: string): number {
+    try {
+      return statSync(this.threadFile(id)).size;
+    } catch {
+      return 0;
+    }
   }
 
   /** The version of the thread's file and its journal together: what peekEvents reads. */

@@ -1,4 +1,11 @@
-import {Children, createElement, type JSX, memo, type ReactNode} from 'react';
+import {
+  Children,
+  createElement,
+  type JSX,
+  memo,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import ReactMarkdown, {type Components, type ExtraProps} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -230,22 +237,59 @@ const plainComponents: Components = {
 
 const plugins = [remarkGfm, remarkFileLinks];
 
+/** How many parsed blocks are kept, so going back to a thread doesn't parse its replies again. */
+const CACHED_BLOCKS = 3000;
+const parsed = new Map<string, ReactElement>();
+
+/**
+ * A block's elements, parsed once. react-markdown's `Markdown` is a plain function of its text (no hooks), and the
+ * elements it returns can be rendered again anywhere, so they're kept by text, least recently used dropped first.
+ */
+function parsedBlock(text: string): ReactElement {
+  const hit = parsed.get(text);
+
+  if (hit) {
+    parsed.delete(text);
+    parsed.set(text, hit);
+
+    return hit;
+  }
+
+  const element = ReactMarkdown({
+    children: text,
+    remarkPlugins: plugins,
+    components,
+  });
+
+  parsed.set(text, element);
+  if (parsed.size > CACHED_BLOCKS)
+    parsed.delete(parsed.keys().next().value as string);
+
+  return element;
+}
+
 /** One top-level block; unchanged blocks skip parsing and highlighting while the reply streams. */
 const MarkdownBlock = memo(function MarkdownBlock({
   text,
   plainCode,
+  live,
 }: {
   text: string;
   plainCode?: boolean;
+  /** Still being streamed: it changes every token, so it isn't worth keeping. */
+  live?: boolean;
 }) {
-  return (
-    <ReactMarkdown
-      remarkPlugins={plugins}
-      components={plainCode ? plainComponents : components}
-    >
-      {text}
-    </ReactMarkdown>
-  );
+  if (plainCode || live)
+    return (
+      <ReactMarkdown
+        remarkPlugins={plugins}
+        components={plainCode ? plainComponents : components}
+      >
+        {text}
+      </ReactMarkdown>
+    );
+
+  return parsedBlock(text);
 });
 
 /** `streaming`: the text is still being written, so a code block it ends in is highlighted only once it closes. */
@@ -268,6 +312,7 @@ export const Markdown = memo(function Markdown({
           key={i}
           text={block}
           plainCode={plainLast && i === last}
+          live={streaming && i === last}
         />
       ))}
     </div>

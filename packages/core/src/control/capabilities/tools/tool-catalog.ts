@@ -26,6 +26,11 @@ export interface ToolNamespace extends CatalogEntry {
   tools: Tools;
   /** The name a call shows under in transcripts; the tool's own name by default. */
   displayName?: (tool: string) => string;
+  /**
+   * For a namespace whose tools are still loading, e.g. an MCP server that's connecting: settles once `tools` is
+   * complete. Lookups and calls on it wait for it.
+   */
+  ready?: () => Promise<void>;
 }
 
 /** A lookup listing this many tools or fewer gives their full schemas, saving the model a second lookup. */
@@ -41,6 +46,36 @@ export function catalogTools(namespaces: readonly ToolNamespace[]): Tools {
   const namespaceList = () => [...byName.keys()].join(', ') || '(none)';
   /** Namespaces whose instructions the model already got from this session. */
   const instructed = new Set<string>();
+  /** Namespaces whose tools have finished loading. */
+  const loaded = new Set<ToolNamespace>(namespaces.filter(ns => !ns.ready));
+
+  async function load(scope: readonly ToolNamespace[]): Promise<void> {
+    await Promise.all(
+      scope.map(async ns => {
+        if (loaded.has(ns)) return;
+        await ns.ready?.();
+        loaded.add(ns);
+      }),
+    );
+  }
+
+  const namespaceOf = (input: unknown) => {
+    const name = (input as {namespace?: unknown} | null)?.namespace;
+
+    return typeof name === 'string' ? byName.get(name) : undefined;
+  };
+
+  const stillLoading = (input: unknown) => {
+    const ns = namespaceOf(input);
+
+    return Boolean(ns && !loaded.has(ns));
+  };
+
+  /** Waits for the namespace a `call_tool` input names, if it's still loading. */
+  async function loadFor(input: unknown): Promise<void> {
+    const ns = namespaceOf(input);
+    if (ns) await load([ns]);
+  }
 
   const find = toolFromDef({
     description: `Look up tools from the tool catalog in the context: what they do and their input schemas. Look a tool up before calling it with ${CALL_TOOL}.
@@ -82,6 +117,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
         return fail(
           `No namespace "${namespace}" in the catalog. Namespaces: ${namespaceList()}`,
         );
+      await load(scope);
 
       if (
         !tools?.length &&
@@ -193,7 +229,8 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
 
     if (!target) {
       target = resolveTarget(input as Record<string, unknown>);
-      resolved.set(input, target);
+      // A namespace still loading may yet have the tool.
+      if (target.ok || !stillLoading(input)) resolved.set(input, target);
     }
 
     return target;
@@ -252,6 +289,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
     },
     // The tool's own approval, so the user is asked about it as if the model had called it directly.
     async approval(input, ctx) {
+      await loadFor(input);
       const target = resolve(input);
       if (!target.ok || !target.parsed.ok || !target.tool.policy.approval)
         return null; // run says what's wrong
@@ -266,6 +304,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
       return target.tool.policy.paths(target.parsed.input);
     },
     async run(input, ctx) {
+      await loadFor(input);
       const target = resolve(input);
 
       if (!target.ok) {
@@ -314,6 +353,20 @@ export function readOnlyNamespaces(
   namespaces: readonly ToolNamespace[],
 ): ToolNamespace[] {
   return namespaces.flatMap(ns => {
+    // Still loading: filtered once its tools are in.
+    if (ns.ready) {
+      return [
+        {
+          ...ns,
+          get tools() {
+            return (
+              readOnlyNamespaces([{...ns, ready: undefined}])[0]?.tools ?? {}
+            );
+          },
+        },
+      ];
+    }
+
     const tools: Tools = {};
 
     for (const [name, tool] of Object.entries(ns.tools)) {

@@ -28,7 +28,7 @@ type ExtraTools = ConstructorParameters<typeof ThreadRegistry>[0]['extraTools'];
 export function sessionTools(ctx: AppContext): ExtraTools {
   const {store, settings, env} = ctx;
 
-  return async (projectId, threadId, sessionSandbox) => {
+  return async (projectId, threadId, sessionSandbox, opts) => {
     const project = ctx.mcpProject(projectId) ?? {id: projectId, dirs: []};
     // Every session is rebuilt, so they pick up the changed tools with their next message. MCP servers are shared by
     // every project.
@@ -43,7 +43,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           learned && {store: learned, threadId})(),
       ),
       // An automation's run gets only the servers it was given.
-      ctx.mcp.forSession(store.thread(threadId)?.mcpServers),
+      ctx.mcp.forSession(
+        store.thread(threadId)?.mcpServers,
+        opts?.noWait ? 0 : undefined,
+      ),
       memoryOn(store, projectId)
         ? memoryTools({
             store: ctx.memory,
@@ -68,7 +71,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // so they can be resumed.
     const runtime = ctx.runtime(projectId, threadId);
     const {model, modelName, providerOptions, modelHarness} =
-      resolveSubagentModel(settings) ?? runtime;
+      resolveSubagentModel(settings, store.thread(threadId)?.subagentModelId) ??
+      runtime;
 
     // One sandbox per thread: subagents and pages see the folders the session sees, including after it
     // moves to a worktree mid-turn.

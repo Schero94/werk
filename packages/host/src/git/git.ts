@@ -129,25 +129,28 @@ export class Git {
 
   /** `main` or whatever the remote calls its default, else `main` or `master` if there is one, else null. */
   async defaultBranch(cwd: string): Promise<string | null> {
-    try {
-      const ref = (
-        await this.git(cwd, [
-          'symbolic-ref',
-          '--short',
-          'refs/remotes/origin/HEAD',
-        ])
-      ).trim();
+    // Asked all at once: each is a git process, and this is on the path of every status the UI shows.
+    const [remote, hasMain, hasMaster] = await Promise.all([
+      this.git(cwd, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+        .then(ref => ref.trim().replace(/^origin\//, ''))
+        // No remote default; the usual names then.
+        .catch(() => ''),
+      this.branchExists(cwd, 'main'),
+      this.branchExists(cwd, 'master'),
+    ]);
 
-      const name = ref.replace(/^origin\//, '');
-      if (name && (await this.branchExists(cwd, name))) return name;
-    } catch {
-      // No remote default; look for the usual names.
+    if (remote) {
+      if (
+        remote === 'main'
+          ? hasMain
+          : remote === 'master'
+            ? hasMaster
+            : await this.branchExists(cwd, remote)
+      )
+        return remote;
     }
 
-    for (const name of ['main', 'master'])
-      if (await this.branchExists(cwd, name)) return name;
-
-    return null;
+    return hasMain ? 'main' : hasMaster ? 'master' : null;
   }
 
   /** Files with uncommitted changes, untracked ones included. */
@@ -370,26 +373,34 @@ export class Git {
     ]).catch(() => undefined);
   }
 
-  /** A git-internal path for this checkout (worktrees have their own), made absolute. */
-  private async gitPath(cwd: string, name: string): Promise<string> {
-    const p = (await this.git(cwd, ['rev-parse', '--git-path', name])).trim();
-
-    return isAbsolute(p) ? p : join(cwd, p);
-  }
-
   /** The merge or rebase waiting to be finished in a checkout, if any. */
   async integrationInProgress(cwd: string): Promise<Strategy | null> {
     try {
-      if (
-        (await this.host.exists(await this.gitPath(cwd, 'rebase-merge'))) ||
-        (await this.host.exists(await this.gitPath(cwd, 'rebase-apply')))
-      ) {
-        return 'rebase';
-      }
+      // One git call for the three paths, then the checks side by side.
+      const out = await this.git(cwd, [
+        'rev-parse',
+        '--git-path',
+        'rebase-merge',
+        '--git-path',
+        'rebase-apply',
+        '--git-path',
+        'MERGE_HEAD',
+      ]);
 
-      return (await this.host.exists(await this.gitPath(cwd, 'MERGE_HEAD')))
-        ? 'merge'
-        : null;
+      const paths = out
+        .split('\n')
+        .map(p => p.trim())
+        .filter(Boolean)
+        .map(p => (isAbsolute(p) ? p : join(cwd, p)));
+
+      if (paths.length !== 3) return null;
+      const [rebaseMerge, rebaseApply, merge] = await Promise.all(
+        paths.map(p => this.host.exists(p)),
+      );
+
+      if (rebaseMerge || rebaseApply) return 'rebase';
+
+      return merge ? 'merge' : null;
     } catch {
       return null;
     }
