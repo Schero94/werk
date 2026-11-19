@@ -1,0 +1,258 @@
+import type {CoreEventInput, Usage} from '@n8n-loop/protocol';
+import type {ToolResultPart} from 'ai';
+
+import type {Jobs} from '../../execution/jobs.ts';
+import {
+  type ModelInputs,
+  toolImageOutput,
+} from '../../intelligence/attachments.ts';
+import {DEFAULT_MODEL_INPUTS, OUTPUT, PART} from '../../shared/constants.ts';
+import {errorMessage} from '../../shared/errors.ts';
+import {
+  fail,
+  type SpawnContext,
+  type ToolImage,
+  type ToolResult,
+} from '../capabilities/tools/define-tool.ts';
+import type {Tools} from '../capabilities/tools/registry.ts';
+import type {ApprovalFlow} from '../policy/approval-flow.ts';
+import {chain, type Middleware, type ToolCallInfo} from './middleware.ts';
+import type {ChildOptions, ChildRun} from './types.ts';
+
+/** Cap on tool output copied into events, so large reads don't flood clients. */
+const MAX_EVENT_OUTPUT = 50_000;
+
+/** Most calls from one model reply that run at the same time. */
+const MAX_PARALLEL_CALLS = 8;
+
+/** A call the model made, waiting to run. */
+export interface PendingCall {
+  toolCallId: string;
+  /** Rokura's name for the tool. */
+  toolName: string;
+  /** The name the model called it by, when the model harness renamed it. */
+  modelToolName?: string;
+  input: unknown;
+  error?: string;
+}
+
+/** The session options running tools reads. */
+interface ToolRunnerOptions {
+  middleware?: Middleware[];
+  modelInputs?: ModelInputs;
+  saveImage?: (image: ToolImage) => Promise<{id: string; mediaType: string}>;
+  sandbox: SpawnContext['sandbox'];
+}
+
+export interface ToolRunnerHost {
+  readonly id: string;
+  readonly opts: ToolRunnerOptions;
+  readonly approvals: ApprovalFlow;
+  tools(): Tools;
+  jobs(): Jobs | undefined;
+  emit(event: CoreEventInput): void;
+  checkpoint(pending: readonly ToolResultPart[]): void;
+  spawn(opts: ChildOptions): ChildRun;
+}
+
+/** Runs a model reply's tool calls for a session: approval, middleware, the tool itself, and its result as history keeps it. */
+export class ToolRunner {
+  constructor(private readonly host: ToolRunnerHost) {}
+
+  /**
+   * Runs a model reply's calls, adding each result to `pending` (and checkpointing) as it comes in. Consecutive calls to
+   * tools that allow it run at the same time; the rest run one by one, so approvals are asked one at a time.
+   */
+  async runTools(
+    calls: PendingCall[],
+    signal: AbortSignal,
+    usage: Usage,
+    pending: ToolResultPart[],
+  ): Promise<void> {
+    const runOne = async (call: PendingCall) => {
+      const result = await this.runTool(call, signal, usage);
+      pending.push(result);
+      this.host.checkpoint(pending);
+    };
+
+    let i = 0;
+
+    while (i < calls.length) {
+      let end = i;
+      while (
+        end < calls.length &&
+        end - i < MAX_PARALLEL_CALLS &&
+        this.concurrent(calls[end]!)
+      )
+        end++;
+
+      if (end === i) {
+        await runOne(calls[i]!);
+        i++;
+        continue;
+      }
+
+      const settled = await Promise.allSettled(calls.slice(i, end).map(runOne));
+      const failed = settled.find(
+        (s): s is PromiseRejectedResult => s.status === 'rejected',
+      );
+
+      if (failed) throw failed.reason;
+      i = end;
+    }
+  }
+
+  private tool(name: string) {
+    const tools = this.host.tools();
+
+    return Object.hasOwn(tools, name) ? tools[name] : undefined;
+  }
+
+  private concurrent(call: PendingCall): boolean {
+    const def = this.tool(call.toolName);
+    if (!def?.policy.concurrent || call.error) return false;
+    // A call that will ask to reach outside the workspace runs alone, so its question is asked on its own.
+    const parsed = def.spec.parse(call.input);
+
+    return (
+      !parsed.ok || !this.host.approvals.outsidePaths(def, parsed.input).length
+    );
+  }
+
+  private async runTool(
+    call: PendingCall,
+    signal: AbortSignal,
+    usage: Usage,
+  ): Promise<ToolResultPart> {
+    const {toolCallId, toolName} = call;
+    const emit = (event: CoreEventInput) => this.host.emit(event);
+    const reply = (output: ToolResultPart['output']): ToolResultPart => ({
+      type: PART.toolResult,
+      toolCallId,
+      // History keeps the model's name, so its calls and results match on the next request.
+      toolName: call.modelToolName ?? toolName,
+      output,
+    });
+
+    const finish = async (r: ToolResult): Promise<ToolResultPart> => {
+      const output =
+        r.output.length > MAX_EVENT_OUTPUT
+          ? `${r.output.slice(0, MAX_EVENT_OUTPUT)}\n[truncated]`
+          : r.output;
+
+      emit({
+        type: 'tool.finished',
+        callId: toolCallId,
+        ok: r.ok,
+        summary: r.summary,
+        output,
+      });
+
+      return reply(await this.toolOutput(r));
+    };
+
+    const def = this.tool(toolName);
+    const shown = call.error ? undefined : def?.policy.display?.(call.input);
+    emit({
+      type: 'tool.started',
+      callId: toolCallId,
+      tool: shown?.tool ?? toolName,
+      input: shown ? shown.input : call.input,
+    });
+
+    if (!def) return finish(fail(`Unknown tool "${toolName}"`));
+    if (call.error) return finish(fail(`Invalid arguments: ${call.error}`));
+
+    const parsed = def.spec.parse(call.input);
+    if (!parsed.ok) return finish(fail(`Invalid arguments: ${parsed.error}`));
+    const {input} = parsed;
+    const jobs = this.host.jobs();
+
+    // Approval and running get different contexts: deciding never touches the sandbox's write side, and running never
+    // sees the policy.
+    const runCtx: SpawnContext = {
+      sandbox: this.host.opts.sandbox,
+      signal,
+      callId: toolCallId,
+      ...(jobs && {jobs}),
+      onOutput: chunk => emit({type: 'tool.output', callId: toolCallId, chunk}),
+      spawn: child => this.host.spawn(child),
+      onAgent: event => {
+        // A subagent's tokens are part of what this turn cost.
+        if (event.type === 'agent.step') {
+          usage.inputTokens += event.step.inputTokens;
+          usage.outputTokens += event.step.outputTokens;
+        }
+
+        emit({...event, callId: toolCallId});
+      },
+    };
+
+    const info: ToolCallInfo = {
+      sessionId: this.host.id,
+      callId: toolCallId,
+      toolName,
+      input,
+      signal,
+    };
+
+    try {
+      const auth = await this.host.approvals.authorize(def, input, info);
+
+      if ('refused' in auth) {
+        emit({
+          type: 'tool.finished',
+          callId: toolCallId,
+          ok: false,
+          summary: auth.refused.summary,
+        });
+
+        return reply({
+          type: OUTPUT.executionDenied,
+          reason: auth.refused.reason,
+        });
+      }
+
+      if (auth.approved) runCtx.approved = auth.approved;
+
+      return finish(
+        await chain(
+          this.host.opts.middleware ?? [],
+          m => m.tool,
+          info,
+          () => def.run(input, runCtx),
+        ),
+      );
+    } catch (err) {
+      if (signal.aborted) throw err;
+
+      return finish(fail(errorMessage(err)));
+    }
+  }
+
+  /**
+   * A tool's result as history keeps it. Its images are stored like attachments, so the history holds a reference to
+   * each rather than its bytes; a model that doesn't take images, or a session that can't store them, gets a note.
+   */
+  private async toolOutput(r: ToolResult): Promise<ToolResultPart['output']> {
+    const images = r.images ?? [];
+    if (!images.length) return {type: OUTPUT.text, value: r.output};
+    const save = this.host.opts.saveImage;
+    const inputs = this.host.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
+    const note = (why: string) => ({
+      type: OUTPUT.text,
+      value: `${r.output}\n\n[${images.length === 1 ? 'An image' : `${images.length} images`} left out: ${why}.]`,
+    });
+
+    if (!inputs.image) return note("this model doesn't take images");
+    if (!save) return note("this thread can't show images");
+
+    try {
+      const saved = await Promise.all(images.map(image => save(image)));
+
+      return toolImageOutput(r.output, saved);
+    } catch (err) {
+      return note(`it couldn't be stored (${errorMessage(err)})`);
+    }
+  }
+}

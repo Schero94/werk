@@ -1,0 +1,105 @@
+import type {ApprovalPolicy, CoreEvent, TurnRuntime} from '@n8n-loop/protocol';
+import type {LanguageModel, ModelMessage} from 'ai';
+
+import type {Jobs} from '../../execution/jobs.ts';
+import type {Sandbox} from '../../execution/sandbox.ts';
+import type {
+  AttachmentReader,
+  ModelInputs,
+} from '../../intelligence/attachments.ts';
+import type {AgentRole} from '../../intelligence/context/system-prompt.ts';
+import type {MemoryEvent} from '../../intelligence/memory/index.ts';
+import type {ModelHarness} from '../../intelligence/models/harness/harness.ts';
+import type {ProviderOptions} from '../../intelligence/models/model-config.ts';
+import type {ToolProvider} from '../capabilities/providers.ts';
+import type {ToolImage} from '../capabilities/tools/define-tool.ts';
+import type {Tools} from '../capabilities/tools/registry.ts';
+import type {AskApproval} from '../policy/approval-flow.ts';
+import type {Permissions} from '../policy/permission-rules.ts';
+import type {MemoryOptions} from './memory-scheduler.ts';
+import type {Middleware} from './middleware.ts';
+import type {Checkpoint} from './types.ts';
+
+export interface SessionOptions {
+  model: LanguageModel;
+  /**
+   * The model's id, e.g. "anthropic/claude-sonnet-4-5". Observations record it, so a thread continued on another model,
+   * whose prompt cache holds nothing of it, resumes from them.
+   */
+  modelId?: string;
+  /** Provider-specific request options, e.g. the reasoning effort. */
+  providerOptions?: ProviderOptions;
+  /** Shapes each call for `model`: prompt, tools, messages, request options. From `resolveModel`; the base harness by default. */
+  modelHarness?: ModelHarness;
+  sandbox: Sandbox;
+  /**
+   * The thread's background commands, kept by the host across the sessions it builds for the thread. Without it (or on
+   * a sandbox that isn't `longRunning`), commands end with their call. Subagents never get it.
+   */
+  jobs?: Jobs;
+  policy?: ApprovalPolicy;
+  /** Maximum model calls per user turn. */
+  maxSteps?: number;
+  id?: string;
+  /** Conversation to resume, as previously read from `history`. */
+  history?: ModelMessage[];
+  /** `seq` of the first event, so a resumed session continues its numbering. */
+  firstSeq?: number;
+  /** The built-in tools to offer; all of them by default. */
+  tools?: Tools;
+  /**
+   * Tools beyond the built-in ones (subagents, skills, MCP, the host's), loaded when the first turn starts and again at
+   * the start of the turn after `reloadTools` or a provider's `onChange`.
+   */
+  loadTools?: () => Promise<ToolProvider>;
+  /** Who the agent is and how it works; the main agent's by default. */
+  role?: AgentRole;
+  /** Groups model calls that share a prompt prefix, for providers that route on it; the session id by default. */
+  cacheKey?: string;
+  /**
+   * How the next turn runs, recorded on its `turn.started`. Asked once per turn; returns undefined when nothing changed
+   * since the thread's last stamp, so unchanged turns aren't stamped again.
+   */
+  runtime?: () => TurnRuntime | undefined;
+  /** Reads attached files. Without it, messages with attachments are refused. */
+  readAttachment?: AttachmentReader;
+  /** What the model accepts beyond text; other attachments reach it as text or as a note naming the file. */
+  modelInputs?: ModelInputs;
+  /**
+   * Stores an image a tool returned with the thread's attachments, for `readAttachment` to read back by the id it
+   * returns, possibly downscaled and so with another type. Without it, the model is told the image was left out.
+   */
+  saveImage?: (image: ToolImage) => Promise<{id: string; mediaType: string}>;
+  /** The model's context window in tokens, so the agent can be told when the conversation nears it. */
+  contextWindow?: number;
+  /**
+   * Tell the agent which files changed between its turns, and during a turn between its steps, which the user or
+   * another program did. On by default for sessions with extra tools (the main agent's), off for subagents.
+   * `intervalMs` is the least time between checks during a turn.
+   */
+  watchWorkspace?: boolean | {intervalMs: number};
+  /**
+   * Observational memory: condense long threads while their prompt cache is warm, and resume from that after the cache
+   * expires. On by default for sessions with extra tools (the main agent's), off for subagents.
+   */
+  memory?: boolean | MemoryOptions;
+  /** What the memory did and what it cost, e.g. for logging. */
+  onMemory?: (event: MemoryEvent) => void;
+  /** Wraps model calls, tool runs and approval decisions, first one outermost. Subagents get the same. */
+  middleware?: Middleware[];
+  /** Saved allow and deny rules, checked after the policy and middleware. Subagents get the same. */
+  permissions?: Permissions;
+  onEvent: (event: CoreEvent) => void;
+  /**
+   * Called each time the conversation moves on: the user's message, each model reply, each tool result. A host that
+   * saves it before returning loses at most the step in progress if the app dies.
+   */
+  onCheckpoint?: (checkpoint: Checkpoint) => void;
+  /** For a subagent, the policy of the thread that started it; see PolicyContext.parentPolicy. */
+  parentPolicy?: ApprovalPolicy;
+  /**
+   * Asks about gated calls on this session's behalf instead of emitting its own approval events. A subagent's events
+   * don't reach the client, so its questions go to the parent, whose card the user can see and answer.
+   */
+  askApproval?: AskApproval;
+}
