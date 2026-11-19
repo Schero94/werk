@@ -23,10 +23,11 @@ export interface DesktopShell {
   openExternal(url: string): Promise<void>;
   /** Asks the user for folders; empty when they cancel. */
   pickFolders(defaultPath: string): Promise<string[]>;
-  /** Asks where to save a file, starting from `defaultPath`; null when they cancel. */
+  /** Asks where to save a file, starting from `defaultPath`, under the dialog's `title`; null when they cancel. */
   pickSaveFile?(
     defaultPath: string,
     filter: {name: string; extensions: string[]},
+    title: string,
   ): Promise<string | null>;
   /** Asks for one file to open; null when they cancel. */
   pickOpenFile?(filter: {

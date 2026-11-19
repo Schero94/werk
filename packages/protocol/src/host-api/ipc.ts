@@ -263,6 +263,15 @@ export const invokes = {
         .refine(d => d.byteLength <= MAX_ATTACHMENT_BYTES),
     ]),
   ),
+  /** Asks where to save an image the user is viewing, suggesting its name, and writes it there; null when they cancel. */
+  saveImage: returns<string | null>()(
+    z.tuple([
+      z.string().max(500),
+      z
+        .instanceof(Uint8Array)
+        .refine(d => d.byteLength <= MAX_ATTACHMENT_BYTES),
+    ]),
+  ),
   /** An attached text file's contents (text, Markdown, CSV, JSON), or null when it isn't one or isn't readable. */
   attachmentText: returns<string | null>()(z.tuple([Id, Attachment.shape.id])),
   /** The system prompt, tool definitions and messages the model works from in a thread. */

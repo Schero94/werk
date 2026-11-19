@@ -31,6 +31,7 @@ import {
   attachmentText,
   openAttachment,
   saveAttachment,
+  saveImage,
 } from '../threads/attachments';
 import {forkThreadData} from '../threads/fork';
 import {threadAfter, threadBefore} from '../threads/sidebar-order';
@@ -57,6 +58,7 @@ type ThreadHandlers = Pick<
   | 'openAttachment'
   | 'stagePendingPage'
   | 'stagePendingFile'
+  | 'saveImage'
   | 'attachmentText'
   | 'getThreadContext'
   | 'getAgentTranscript'
@@ -419,6 +421,10 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
     stagePendingFile(name, data) {
       return stagePendingFile(name, data);
+    },
+
+    saveImage(name, data) {
+      return saveImage(name, data, ctx.env.homeDir, requireDesktop(ctx.env));
     },
 
     async attachmentText(threadId, id) {

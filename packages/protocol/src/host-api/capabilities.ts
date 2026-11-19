@@ -16,6 +16,7 @@ const LOCAL_ONLY_INVOKES = [
   'saveThreadExport',
   'openThreadImport',
   'openAttachment',
+  'saveImage',
   'openPlace',
   'openSkill',
   'scanImports',
