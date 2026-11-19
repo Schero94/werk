@@ -211,6 +211,59 @@ test('the agent creates, changes, notes on and restores a learned skill, and loa
   assert.deepEqual(await store.files('run-migrations'), ['scripts/check.sh']);
 });
 
+test('a repo skill whose name no folder can take loads, takes notes and shows no state folder', async () => {
+  const {store, project} = setup();
+
+  // Two names that clean up alike, and a learned skill named like the cleaned-up one.
+  for (const [folder, name] of [
+    ['foo', 'n8n:foo'],
+    ['foo2', 'n8n.foo'],
+  ]) {
+    mkdirSync(join(project, `.agents/skills/${folder}`), {recursive: true});
+    writeFileSync(
+      join(project, `.agents/skills/${folder}/SKILL.md`),
+      `---\nname: ${name}\ndescription: Foo.\n---\nDo foo.`,
+    );
+  }
+
+  await store.writeSkill(
+    'n8n-foo',
+    {description: 'Learned foo.', body: '1. Foo.'},
+    thread,
+  );
+
+  const {tools} = await skillsForSession(
+    [project],
+    join(project, 'no-home'),
+    undefined,
+    {store, threadId: 't1'},
+  );
+
+  const load = tools[LOAD_SKILL]!;
+  const skill = tools[WRITE_SKILL]!;
+
+  const first = await load.run({name: 'n8n:foo'}, ctx);
+  assert.ok(first.ok, first.output);
+  assert.match(first.output, /Do foo\./);
+  assert.doesNotMatch(first.output, /State folder/);
+
+  const noted = await skill.run(
+    {action: 'note', name: 'n8n:foo', text: 'Run it twice.'},
+    ctx,
+  );
+
+  assert.ok(noted.ok, noted.output);
+  const again = await load.run({name: 'n8n:foo'}, ctx);
+  assert.match(again.output, /Run it twice\./);
+
+  // The notes stay with that skill alone.
+  assert.equal(await store.notes('n8n.foo'), '');
+  assert.equal(await store.notes('n8n-foo'), '');
+  assert.match((await load.run({name: 'n8n-foo'}, ctx)).output, /State folder/);
+
+  assert.deepEqual(await store.tracked(), ['n8n-foo', 'n8n:foo']);
+});
+
 test('the tool refuses what it must: repo skills, secrets, paths outside the folder', async () => {
   const {store, project} = setup();
   mkdirSync(join(project, '.agents/skills/team'), {recursive: true});

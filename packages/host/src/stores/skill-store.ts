@@ -38,6 +38,27 @@ export function scopeFolder(scope: MemoryScope): string {
 
 const SKILL_FILE = 'SKILL.md';
 const NOTES_FILE = 'notes.md';
+/** In a meta folder whose name isn't the skill's own: the skill's name, so `tracked` can list it. */
+const NAME_FILE = 'name';
+
+/**
+ * The folder under `.meta` for a skill's notes, runs, evals and history. A learned skill's is its name; any other
+ * listed skill may be named anything (`n8n:reproduce-bug`), so its name is made folder-safe, starts with `_` so it
+ * can't be a learned skill's name, and ends with a hash of the name so two that clean up alike stay apart.
+ */
+function metaKey(name: string): string {
+  if (SKILL_NAME.test(name)) return name;
+  if (!name.trim()) throw new Error("A skill's name can't be empty.");
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+
+  const hash = createHash('sha256').update(name).digest('hex').slice(0, 8);
+
+  return `_${slug ? `${slug}-` : ''}${hash}`;
+}
 
 /**
  * The learned skills of every project, one `SkillStore` per memory scope, so clones and worktrees of one repository
@@ -90,7 +111,18 @@ export class SkillStore implements LearnedSkills {
   }
 
   private metaDir(name: string) {
-    return join(this.dir, '.meta', checkName(name));
+    return join(this.dir, '.meta', metaKey(name));
+  }
+
+  /** Creates the skill's meta folder, noting its name in it when the folder's name isn't that. */
+  private ensureMetaDir(name: string): string {
+    const dir = this.metaDir(name);
+    mkdirSync(dir, {recursive: true});
+
+    if (metaKey(name) !== name && !existsSync(join(dir, NAME_FILE)))
+      writeFileAtomic(join(dir, NAME_FILE), name);
+
+    return dir;
   }
 
   private skillDir(name: string) {
@@ -113,9 +145,18 @@ export class SkillStore implements LearnedSkills {
   }
 
   async tracked(): Promise<string[]> {
-    const meta = listDir(join(this.dir, '.meta')).filter(e =>
-      SKILL_NAME.test(e),
-    );
+    const metaRoot = join(this.dir, '.meta');
+    const meta = listDir(metaRoot).flatMap(e => {
+      if (SKILL_NAME.test(e)) return [e];
+
+      try {
+        const name = readFileSync(join(metaRoot, e, NAME_FILE), 'utf8');
+
+        return metaKey(name) === e ? [name] : [];
+      } catch {
+        return [];
+      }
+    });
 
     return [...new Set([...(await this.names()), ...meta])].sort();
   }
@@ -133,6 +174,7 @@ export class SkillStore implements LearnedSkills {
   }
 
   async version(name: string): Promise<number> {
+    if (!SKILL_NAME.test(name)) return 0;
     if (!existsSync(join(this.skillDir(name), SKILL_FILE))) return 0;
 
     return lastSkillVersion(this.historySync(name));
@@ -299,8 +341,7 @@ export class SkillStore implements LearnedSkills {
     after: string,
     meta: SkillWriteMeta,
   ) {
-    const path = join(this.metaDir(name), NOTES_FILE);
-    mkdirSync(dirname(path), {recursive: true});
+    const path = join(this.ensureMetaDir(name), NOTES_FILE);
 
     if (after) writeFileAtomic(path, after);
     else rmSync(path, {force: true});
@@ -324,8 +365,7 @@ export class SkillStore implements LearnedSkills {
     meta: SkillWriteMeta,
     version?: number,
   ) {
-    const path = join(this.metaDir(name), 'history.jsonl');
-    mkdirSync(dirname(path), {recursive: true});
+    const path = join(this.ensureMetaDir(name), 'history.jsonl');
     const revision: SkillRevision = {
       id: randomUUID(),
       skill: name,
@@ -396,8 +436,7 @@ export class SkillStore implements LearnedSkills {
 
   logRun(name: string, run: SkillRun): Promise<void> {
     return this.serial(() => {
-      const path = join(this.metaDir(name), 'runs.jsonl');
-      mkdirSync(dirname(path), {recursive: true});
+      const path = join(this.ensureMetaDir(name), 'runs.jsonl');
       appendLineDurable(path, JSON.stringify(run));
       trimLog(path, LEARNED_LIMITS.runs);
     });
@@ -409,8 +448,7 @@ export class SkillStore implements LearnedSkills {
 
   addEval(name: string, ev: SkillEval): Promise<void> {
     return this.serial(() => {
-      const path = join(this.metaDir(name), 'evals.jsonl');
-      mkdirSync(dirname(path), {recursive: true});
+      const path = join(this.ensureMetaDir(name), 'evals.jsonl');
       const clean = {
         ...ev,
         task: ev.task.slice(0, 2000),

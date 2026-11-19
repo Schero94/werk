@@ -30,7 +30,7 @@ const Input = z.object({
     .string()
     .max(63)
     .describe(
-      "The skill's name: lowercase words joined by -, e.g. deploy-staging.",
+      "The skill's name: as listed, or for a new one lowercase words joined by -, e.g. deploy-staging.",
     ),
   description: z
     .string()

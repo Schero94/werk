@@ -113,7 +113,8 @@ export async function skillsForSession(
 
       const output = [
         `Skill folder: ${dir}`,
-        ...(learned
+        // Only a learned skill has a state folder; other skills may have names no folder can take.
+        ...(learned && skill.scope === 'learned'
           ? [
               `State folder (its scripts may read and write here between runs): ${learned.store.stateDir(name)}`,
             ]
