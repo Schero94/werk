@@ -167,6 +167,7 @@ export class Session {
       opts: this.opts,
       emit,
       signal: () => this.abort?.signal,
+      steered: () => this.steers.length > 0,
     });
 
     this.runner = new ToolRunner({
@@ -343,8 +344,9 @@ export class Session {
 
   /**
    * Adds a message to the running turn without stopping it: the model gets it before its next call, once the current
-   * calls are done. Returns false when no turn is running. Messages the turn ends before taking are dropped; the
-   * `turn.steered` event says which ones it took.
+   * calls are done. Questions the agent is waiting on close unanswered, as the message stands in for the answers;
+   * otherwise the turn would sit on the card with the message unread. Returns false when no turn is running. Messages
+   * the turn ends before taking are dropped; the `turn.steered` event says which ones it took.
    */
   steer(text: string, attachments: Attachment[] = []): boolean {
     if (!this.running) return false;
@@ -353,6 +355,7 @@ export class Session {
     this.steers.push({text, attachments});
     // An agent waiting on a command gets the message now rather than when the wait ends.
     this.jobs?.wake();
+    this.approvals.repliedInstead();
 
     return true;
   }

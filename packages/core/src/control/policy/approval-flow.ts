@@ -29,7 +29,7 @@ import {
 
 /** How the user (or whoever asks for them) answered a gated call: the action to run, which they may have changed. */
 export type ApprovalOutcome =
-  | {approved: false; note?: string}
+  | {approved: false; note?: string; replied?: boolean}
   | {approved: true; action: PendingAction};
 
 /** The client's answer to an `approval.request`. */
@@ -77,6 +77,8 @@ export interface ApprovalHost {
   emit(event: CoreEventInput): void;
   /** The running turn's signal, for questions asked without one of their own. */
   signal(): AbortSignal | undefined;
+  /** The user has sent the running turn a message it hasn't taken yet. */
+  steered?(): boolean;
 }
 
 /** Why a call may not run: a one-line summary for UIs and the reason the model is given. */
@@ -88,6 +90,26 @@ export interface Refusal {
 /** Whether a call may run, and the action the user (or a rule) approved for it, for tools that run only that. */
 export type Authorization = {refused: Refusal} | {approved?: PendingAction};
 
+/** Why the model is told a call didn't run when the user didn't approve it. */
+function rejection(
+  decision: Extract<ApprovalOutcome, {approved: false}>,
+): Refusal {
+  if (decision.replied) {
+    return {
+      summary: 'Not answered',
+      reason:
+        "The user didn't answer these questions; they sent you a message instead. Go by what they said, and ask again only if you still need the answers.",
+    };
+  }
+
+  const note = decision.note ? ` User's note: ${decision.note}` : '';
+
+  return {
+    summary: 'Rejected by user',
+    reason: `The user rejected this action.${note}`,
+  };
+}
+
 /**
  * The approval pipeline for one session's tool calls: folders outside the workspace, the tool's own gate, middleware,
  * saved permission rules and finally the user, asked through the client (or through the parent session).
@@ -95,6 +117,8 @@ export type Authorization = {refused: Refusal} | {approved?: PendingAction};
 export class ApprovalFlow {
   /** Questions waiting for the client, by request id. */
   private readonly waiting = new Map<string, (d: ApprovalDecision) => void>();
+  /** This session's own ask_user cards still waiting, by request id: each closes its card unanswered. */
+  private readonly questions = new Map<string, () => void>();
 
   constructor(private readonly host: ApprovalHost) {}
 
@@ -102,6 +126,15 @@ export class ApprovalFlow {
   respond(requestId: string, decision: ApprovalDecision): void {
     this.waiting.get(requestId)?.(decision);
     this.waiting.delete(requestId);
+    this.questions.delete(requestId);
+  }
+
+  /**
+   * The user wrote to the agent instead of answering its questions: their cards close unanswered, so the turn goes on
+   * and the agent reads the message. Approvals of actions still wait; only the user can decide those.
+   */
+  repliedInstead(): void {
+    for (const close of this.questions.values()) close();
   }
 
   /** Refuses every question still waiting, e.g. when the turn is cancelled. */
@@ -109,6 +142,7 @@ export class ApprovalFlow {
     for (const resolve of this.waiting.values())
       resolve({approved: false, note: 'Cancelled by user'});
     this.waiting.clear();
+    this.questions.clear();
   }
 
   /**
@@ -170,20 +204,11 @@ export class ApprovalFlow {
     }
 
     if (gate?.decision === 'ask') {
-      const decision = await this.request(gate, info.callId);
+      const decision = await this.request(gate, info.callId, undefined, true);
 
-      if (!decision.approved) {
-        const note = decision.note ? ` User's note: ${decision.note}` : '';
-
-        return {
-          refused: {
-            summary: 'Rejected by user',
-            reason: `The user rejected this action.${note}`,
-          },
-        };
-      }
-
-      return {approved: decision.action};
+      return decision.approved
+        ? {approved: decision.action}
+        : {refused: rejection(decision)};
     }
 
     // Tools that run only what the user approved (Rokura settings changes) take a rule's or the user's standing
@@ -249,16 +274,25 @@ export class ApprovalFlow {
     return null;
   }
 
-  /** Asks the client about a gated call. Resolves with the action to run, which the user may have changed. */
+  /**
+   * Asks the client about a gated call. Resolves with the action to run, which the user may have changed. `own`: the
+   * call is this session's, so a message the user sends the turn can stand in for answering its questions.
+   */
   request(
     gate: Gate,
     callId: string,
     signal: AbortSignal | undefined = this.host.signal(),
+    own = false,
   ): Promise<ApprovalOutcome> {
     const {opts} = this.host;
     if (opts.askApproval) return opts.askApproval(gate, callId, signal);
     if (signal?.aborted)
       return Promise.resolve({approved: false, note: 'Cancelled'});
+    const question = own && gate.action.kind === 'question';
+
+    // The user already wrote to the agent, which hasn't read it yet: the questions may be answered there.
+    if (question && this.host.steered?.())
+      return Promise.resolve({approved: false, replied: true});
     const requestId = randomUUID();
     const suggest = opts.permissions?.remember ? suggestRules(gate.action) : [];
     const emit = (event: CoreEventInput) => this.host.emit(event);
@@ -266,6 +300,7 @@ export class ApprovalFlow {
     return new Promise(resolve => {
       // A stopped turn or subagent mustn't stay waiting on a card nobody answers.
       const onAbort = () => {
+        this.questions.delete(requestId);
         if (!this.waiting.delete(requestId)) return;
         emit({type: 'approval.resolved', requestId, approved: false});
         resolve({approved: false, note: 'Cancelled'});
@@ -273,8 +308,19 @@ export class ApprovalFlow {
 
       signal?.addEventListener('abort', onAbort, {once: true});
 
+      if (question) {
+        this.questions.set(requestId, () => {
+          this.questions.delete(requestId);
+          if (!this.waiting.delete(requestId)) return;
+          signal?.removeEventListener('abort', onAbort);
+          emit({type: 'approval.resolved', requestId, approved: false});
+          resolve({approved: false, replied: true});
+        });
+      }
+
       this.waiting.set(requestId, ({approved, note, revised, remember}) => {
         signal?.removeEventListener('abort', onAbort);
+        this.questions.delete(requestId);
 
         if (!approved) {
           emit({type: 'approval.resolved', requestId, approved});
