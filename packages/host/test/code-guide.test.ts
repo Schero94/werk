@@ -12,8 +12,8 @@ import {
 import {LocalSandbox} from '@n8n-loop/sandbox';
 
 import {codeGuideTools, readCodeGuide} from '../src/code-guide.ts';
-import {artifactsIn} from '../src/handlers/thread-handlers.ts';
 import {connectInMemory, createHost} from '../src/index.ts';
+import {artifactsIn} from '../src/threads/artifacts.ts';
 import {testEnv} from './host-env.ts';
 
 const reference = (path = 'entry.ts', startLine = 1, endLine = 2) => ({
