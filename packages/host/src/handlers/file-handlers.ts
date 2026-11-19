@@ -1,13 +1,34 @@
 import {spawn} from 'node:child_process';
-import {existsSync} from 'node:fs';
-import {readdir, readFile, stat} from 'node:fs/promises';
-import {extname, join, posix, relative} from 'node:path';
+import {existsSync, statSync} from 'node:fs';
+import {
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import {
+  basename,
+  dirname,
+  extname,
+  join,
+  posix,
+  relative,
+  sep,
+} from 'node:path';
 
 import type {
   CodeMatch,
   DirEntry,
   FileArtifact,
 } from '@n8n-loop/protocol/host-api/artifacts';
+import type {
+  ListDirOptions,
+  SearchOptions,
+} from '@n8n-loop/protocol/host-api/inputs';
 import {fileView} from '@n8n-loop/protocol/host-api/preview';
 
 import type {AppContext} from '../app-context';
@@ -15,6 +36,7 @@ import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {locateFile} from '../locate-file';
 import {stageLocalFile, stagePendingPage} from '../preview';
+import {ripgrepArgs} from '../search-args';
 
 /** Past these a file isn't shown in a tab: open it in its own app instead. */
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
@@ -37,29 +59,17 @@ const looksBinary = (buf: Buffer): boolean => buf.subarray(0, 8192).includes(0);
 
 const MAX_MATCHES = 200;
 
-/** Plain-text, smart-case ripgrep over a folder, stopped after MAX_MATCHES lines. Paths come back relative to cwd. */
-function ripgrep(cwd: string, query: string): Promise<CodeMatch[]> {
+/** ripgrep over a folder (see ripgrepArgs), stopped after MAX_MATCHES lines. Paths come back relative to cwd. */
+function ripgrep(
+  cwd: string,
+  query: string,
+  options?: SearchOptions,
+): Promise<CodeMatch[]> {
   return new Promise((resolve, reject) => {
-    const rg = spawn(
-      'rg',
-      [
-        '--line-number',
-        '--no-heading',
-        '--with-filename',
-        '--color=never',
-        '--fixed-strings',
-        '--smart-case',
-        '--max-columns=300',
-        '--max-count=20',
-        '--hidden',
-        '-g',
-        '!.git',
-        '--',
-        query,
-        '.',
-      ],
-      {cwd, stdio: ['ignore', 'pipe', 'pipe']},
-    );
+    const rg = spawn('rg', ripgrepArgs(query, options), {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
 
     const matches: CodeMatch[] = [];
     let rest = '';
@@ -128,6 +138,37 @@ async function listFiles(cwd: string): Promise<string[]> {
   for (const f of env) if (!seen.has(f)) files.push(f);
 
   return files;
+}
+
+/**
+ * Which of `names` (direct children of `dir`) git ignores, via `git check-ignore`. Empty when `dir` isn't in a git
+ * repo, or git can't be run: nothing is hidden then.
+ */
+function gitIgnored(dir: string, names: string[]): Promise<Set<string>> {
+  if (names.length === 0) return Promise.resolve(new Set());
+
+  return new Promise(resolve => {
+    let done = false;
+
+    const finish = (ignored: Set<string>) => {
+      if (!done) {
+        done = true;
+        resolve(ignored);
+      }
+    };
+
+    const git = spawn('git', ['check-ignore', '--stdin'], {
+      cwd: dir,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+
+    let out = '';
+    git.stdout.setEncoding('utf8').on('data', (c: string) => (out += c));
+    git.on('error', () => finish(new Set()));
+    git.on('close', () => finish(new Set(out.split('\n').filter(Boolean))));
+    git.stdin.write(`${names.join('\n')}\n`);
+    git.stdin.end();
+  });
 }
 
 /** Runs `rg --files`; entries in `globs` are -g globs, except '--no-ignore'. */
@@ -216,6 +257,13 @@ function pathScore(query: string, path: string): number {
   return inPath < 0 ? -1 : inPath - p.length / 100;
 }
 
+/** Whether two paths are the same file on disk, as one file under two spellings of its name is. */
+function sameFile(a: string, b: string) {
+  const [x, y] = [statSync(a), statSync(b)];
+
+  return x.dev === y.dev && x.ino === y.ino;
+}
+
 /**
  * Files the agent mentions in its replies, opened from the transcript. Paths are looked up in the open project's
  * folders, and anything outside them is refused: the transcript shows agent output, which can't be trusted.
@@ -229,7 +277,13 @@ export function fileHandlers(
   | 'readFile'
   | 'listDir'
   | 'searchCode'
+  | 'watchFiles'
+  | 'unwatchFiles'
   | 'searchFiles'
+  | 'createEntry'
+  | 'renamePath'
+  | 'duplicatePath'
+  | 'deletePath'
 > {
   const {store} = ctx;
 
@@ -418,7 +472,7 @@ export function fileHandlers(
       return {...where, type: 'text', text};
     },
 
-    async listDir(path): Promise<DirEntry[]> {
+    async listDir(path, options?: ListDirOptions): Promise<DirEntry[]> {
       const projectId = store.activeProjectId;
       if (!projectId || !store.project(projectId)) return [];
       if (store.placement(store.activeThreadId) === 'cloud')
@@ -434,9 +488,24 @@ export function fileHandlers(
       if (!abs) throw new Error(`${path} isn't in this project.`);
 
       const entries = await readdir(abs, {withFileTypes: true});
+      let kept = entries.filter(
+        e => e.name !== '.git' && e.name !== '.DS_Store',
+      );
+
+      if (options?.dotfiles === false)
+        kept = kept.filter(e => !e.name.startsWith('.'));
+
+      const ignored =
+        options?.ignored === false
+          ? await gitIgnored(
+              abs,
+              kept.map(e => e.name),
+            )
+          : new Set<string>();
+
       const list = await Promise.all(
-        entries
-          .filter(e => e.name !== '.git' && e.name !== '.DS_Store')
+        kept
+          .filter(e => !ignored.has(e.name))
           .map(async e => ({
             name: e.name,
             // A link to a folder browses like one.
@@ -455,16 +524,33 @@ export function fileHandlers(
       );
     },
 
-    async searchCode(path, query): Promise<CodeMatch[]> {
+    async searchCode(path, query, options): Promise<CodeMatch[]> {
       const out: CodeMatch[] = [];
 
       for (const {name, abs} of searchDirs(path)) {
         if (!abs || out.length >= MAX_MATCHES) continue;
-        for (const m of await ripgrep(abs, query))
+        for (const m of await ripgrep(abs, query, options))
           out.push({...m, path: `${name}/${m.path.split('\\').join('/')}`});
       }
 
       return out.slice(0, MAX_MATCHES);
+    },
+
+    async watchFiles(path) {
+      // Same resolution as listDir: the open local project's folders, or just the one `path` names.
+      if (store.placement(store.activeThreadId) === 'cloud')
+        throw new Error(
+          "Browsing files in a cloud thread isn't supported yet.",
+        );
+      const roots = searchDirs(path).flatMap(({name, abs}) =>
+        abs ? [{name, abs}] : [],
+      );
+
+      ctx.fileWatch.start(roots);
+    },
+
+    unwatchFiles() {
+      ctx.fileWatch.stop();
     },
 
     async searchFiles(path, query): Promise<string[]> {
@@ -499,6 +585,66 @@ export function fileHandlers(
       }
 
       await shell.openInBrowser(file.absolute);
+    },
+
+    async createEntry(path, kind) {
+      const abs = folderPath(path);
+      if (!abs) throw new Error(`${path} isn't in this project.`);
+      if (existsSync(abs)) throw new Error(`${path} already exists.`);
+
+      if (kind === 'folder') await mkdir(abs, {recursive: true});
+      else {
+        await mkdir(dirname(abs), {recursive: true});
+        await writeFile(abs, '');
+      }
+    },
+
+    async renamePath(path, name) {
+      if (name.includes('\\'))
+        throw new Error("A name can't contain a backslash.");
+      const file = find(path);
+      if (!file) throw new Error(`${path} isn't in this project.`);
+
+      // A plain name renames in place; one with a slash is a destination path, given as for listDir, to move it to.
+      const dest = name.includes('/')
+        ? folderPath(name)
+        : join(dirname(file.absolute), name);
+
+      if (!dest) throw new Error(`${name} isn't in this project.`);
+      if (dest === file.absolute || dest.startsWith(file.absolute + sep))
+        throw new Error("Can't move a folder into itself.");
+      // A case-only rename on a case-insensitive disk (macOS's default) finds the file itself at its new name.
+      if (existsSync(dest) && !sameFile(dest, file.absolute))
+        throw new Error(`${name} already exists.`);
+      await rename(file.absolute, dest);
+    },
+
+    async duplicatePath(path) {
+      const file = find(path);
+      if (!file) throw new Error(`${path} isn't in this project.`);
+      const info = await stat(file.absolute);
+      const dir = dirname(file.absolute);
+      const ext = info.isDirectory() ? '' : extname(file.absolute);
+      const base = basename(file.absolute, ext);
+
+      let destName = `${base} copy${ext}`;
+      for (let n = 2; existsSync(join(dir, destName)); n++)
+        destName = `${base} copy ${n}${ext}`;
+
+      await cp(file.absolute, join(dir, destName), {recursive: true});
+
+      const slash = path.lastIndexOf('/');
+
+      return slash < 0 ? destName : `${path.slice(0, slash + 1)}${destName}`;
+    },
+
+    async deletePath(path) {
+      const file = find(path);
+      if (!file) throw new Error(`${path} isn't in this project.`);
+      const trash = ctx.env.desktop?.trashItem;
+
+      if (trash) await trash(file.absolute);
+      else await rm(file.absolute, {recursive: true});
     },
   };
 }

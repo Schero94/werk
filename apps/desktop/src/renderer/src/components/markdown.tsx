@@ -234,27 +234,35 @@ const plugins = [remarkGfm, remarkFileLinks];
 const MarkdownBlock = memo(function MarkdownBlock({
   text,
   plainCode,
+  skipHtml,
 }: {
   text: string;
   plainCode?: boolean;
+  skipHtml?: boolean;
 }) {
   return (
     <ReactMarkdown
       remarkPlugins={plugins}
       components={plainCode ? plainComponents : components}
+      skipHtml={skipHtml}
     >
       {text}
     </ReactMarkdown>
   );
 });
 
-/** `streaming`: the text is still being written, so a code block it ends in is highlighted only once it closes. */
+/**
+ * `streaming`: the text is still being written, so a code block it ends in is highlighted only once it closes.
+ * `skipHtml`: drop raw HTML (comments, <details>, badges) as GitHub hides it, instead of showing it as text.
+ */
 export const Markdown = memo(function Markdown({
   text,
   streaming,
+  skipHtml,
 }: {
   text: string;
   streaming?: boolean;
+  skipHtml?: boolean;
 }) {
   const blocks = markdownBlocks(text);
   const last = blocks.length - 1;
@@ -268,6 +276,7 @@ export const Markdown = memo(function Markdown({
           key={i}
           text={block}
           plainCode={plainLast && i === last}
+          skipHtml={skipHtml}
         />
       ))}
     </div>

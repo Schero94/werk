@@ -1,3 +1,4 @@
+import type {ChangeStage} from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useMemo, useState} from 'react';
 
 /**
@@ -10,10 +11,13 @@ export interface FileTab {
   /** The file's path in the project, as findFile gave it. */
   path: string;
   title: string;
+  /** Shows the checkout's staged or unstaged change to the file instead of the file. */
+  diff?: ChangeStage;
 }
 
 const PREFIX = 'file:';
-export const fileTabId = (path: string): string => PREFIX + path;
+export const fileTabId = (path: string, diff?: ChangeStage): string =>
+  PREFIX + (diff ? `${diff}:` : '') + path;
 export const isFileTabId = (id: string): boolean => id.startsWith(PREFIX);
 
 /** The file tabs open in each thread, kept while the app runs, like artifact tabs. */
@@ -37,15 +41,17 @@ export function useFileTabs(threadId: string | null) {
     [byThread, threadId],
   );
 
-  /** Opens a file's tab, or finds its open one; returns the tab's id. */
+  /** Opens a file's tab, or with `diff` a tab of its staged or unstaged change, or finds the open one; returns its id. */
   const open = useCallback(
-    (path: string): string => {
-      const id = fileTabId(path);
-      const title = path.split('/').filter(Boolean).at(-1) ?? path;
+    (path: string, diff?: ChangeStage): string => {
+      const id = fileTabId(path, diff);
+      const name = path.split('/').filter(Boolean).at(-1) ?? path;
+      // A partly staged file can have both open.
+      const title = diff === 'staged' ? `${name} (staged)` : name;
       update(list =>
         list.some(t => t.id === id)
           ? list
-          : [...list, {kind: 'file', id, path, title}],
+          : [...list, {kind: 'file', id, path, title, diff}],
       );
 
       return id;

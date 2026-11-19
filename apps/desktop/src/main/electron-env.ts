@@ -61,6 +61,7 @@ function desktopShell(
     openPath: path => shell.openPath(path),
     showItemInFolder: path => shell.showItemInFolder(path),
     openExternal: url => shell.openExternal(url),
+    trashItem: path => shell.trashItem(path),
     async pickFolders(defaultPath) {
       const win = window.browserWindow;
       if (!win) return [];

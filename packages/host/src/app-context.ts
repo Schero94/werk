@@ -39,6 +39,7 @@ import {Dreamer} from './dreaming';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {factoryOf} from './factory';
+import {FileWatch} from './file-watch';
 import {GitQueue, type GitPlace} from './git-queue';
 import {invalidateSessions} from './handlers/mcp-handlers';
 import {applySettings} from './handlers/settings-handlers';
@@ -103,6 +104,8 @@ export class AppContext {
   readonly gitQueue: GitQueue;
   /** One for the app, so a global server runs once for every project. */
   readonly mcp: McpService;
+  /** The folders the open file tree shows, watched for changes. */
+  readonly fileWatch: FileWatch;
   /** Local-only things kept per checkout, e.g. desktop's terminal tabs; set by the app that runs the host. */
   places: LocalPlaces | undefined;
   /** Each thread's files, saved to a git ref after its turns, and each turn's changes. */
@@ -182,6 +185,11 @@ export class AppContext {
       // A Factory turn ending says nothing; whether the host accepted the step does, and Factory records that.
       skip: threadId => !!store.thread(threadId)?.factoryWorkId,
     });
+
+    this.fileWatch = new FileWatch(
+      dirs => push('filesChanged', {dirs}),
+      () => push('filesChanged', {failed: true}),
+    );
 
     this.memory.watch(() => push('memoryChanged', null));
     this.dreamer = new Dreamer({

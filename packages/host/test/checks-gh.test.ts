@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import {
+  type CheckBucket,
+  type CheckRun,
+  checksStatus,
+  hasConflicts,
+  isOwnComment,
+} from '@n8n-loop/protocol/host-api/checks';
+
+import {
+  classifyGhError,
+  deleteCommentArgs,
+  editCommentArgs,
+  parseChecks,
+  parsePrComments,
+  parsePrView,
+  parseReviewThreads,
+  postCommentArgs,
+} from '../src/handlers/checks-gh.ts';
+
+test('parsePrView reads gh pr view --json into PullRequestInfo', () => {
+  const pr = parsePrView(
+    JSON.stringify({
+      number: 42,
+      title: 'Add thing',
+      state: 'OPEN',
+      url: 'https://github.com/acme/api/pull/42',
+      isDraft: false,
+      reviewDecision: 'REVIEW_REQUIRED',
+      mergeStateStatus: 'CLEAN',
+      mergeable: 'MERGEABLE',
+      baseRefName: 'main',
+      headRefName: 'feature',
+    }),
+  );
+
+  assert.equal(pr.number, 42);
+  assert.equal(pr.state, 'OPEN');
+  assert.equal(pr.headRefName, 'feature');
+});
+
+test('parsePrView rejects a response missing a required field', () => {
+  assert.throws(() =>
+    parsePrView(JSON.stringify({number: 42, title: 'Add thing'})),
+  );
+});
+
+test('parseChecks reads gh pr checks --json into CheckRun[]', () => {
+  const checks = parseChecks(
+    JSON.stringify([
+      {
+        name: 'build',
+        bucket: 'pass',
+        state: 'SUCCESS',
+        link: 'https://github.com/acme/api/actions/runs/1/job/2',
+        startedAt: '2026-11-18T00:00:00Z',
+        completedAt: '2026-11-18T00:01:00Z',
+        workflow: 'CI',
+      },
+      {
+        name: 'lint',
+        bucket: 'fail',
+        state: 'FAILURE',
+        link: null,
+        startedAt: null,
+        completedAt: null,
+        workflow: 'CI',
+      },
+    ]),
+  );
+
+  assert.equal(checks.length, 2);
+  assert.equal(checks[0]?.bucket, 'pass');
+  assert.equal(checks[1]?.bucket, 'fail');
+});
+
+test('parseChecks rejects a bucket gh has never sent', () => {
+  assert.throws(() =>
+    parseChecks(
+      JSON.stringify([{name: 'build', bucket: 'bogus', state: 'SUCCESS'}]),
+    ),
+  );
+});
+
+test('parseReviewThreads reads the reviewThreads GraphQL response into PrThread[]', () => {
+  const threads = parseReviewThreads(
+    JSON.stringify({
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: {
+              nodes: [
+                {
+                  id: 'RT_1',
+                  isResolved: false,
+                  path: 'src/app.ts',
+                  comments: {
+                    nodes: [
+                      {
+                        databaseId: 100,
+                        body: 'Why this cast?',
+                        createdAt: '2026-11-18T00:00:00Z',
+                        url: 'https://github.com/acme/api/pull/42#discussion_r100',
+                        author: {login: 'octocat'},
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    }),
+  );
+
+  assert.equal(threads.length, 1);
+  assert.equal(threads[0]?.resolved, false);
+  assert.equal(threads[0]?.comments[0]?.id, 100);
+  assert.equal(threads[0]?.comments[0]?.author, 'octocat');
+});
+
+test('parseReviewThreads is empty for a pull request with no threads', () => {
+  assert.deepEqual(
+    parseReviewThreads(JSON.stringify({data: {repository: {pullRequest: {}}}})),
+    [],
+  );
+});
+
+test('classifyGhError sorts gh failures by their own wording', () => {
+  assert.deepEqual(classifyGhError('ENOENT', ''), {kind: 'no-gh'});
+  assert.deepEqual(
+    classifyGhError(
+      undefined,
+      'To get started with GitHub CLI, please run: gh auth login',
+    ),
+    {kind: 'no-auth'},
+  );
+
+  assert.deepEqual(
+    classifyGhError(undefined, 'no pull requests found for branch "feature"'),
+    {kind: 'no-pr'},
+  );
+
+  assert.deepEqual(
+    classifyGhError(undefined, 'no checks reported on the "feature" branch'),
+    {kind: 'no-checks'},
+  );
+
+  assert.deepEqual(classifyGhError(undefined, 'rate limited'), {
+    kind: 'other',
+    message: 'rate limited',
+  });
+});
+
+test('checksStatus rolls checks up for the Checks tab dot', () => {
+  const run = (bucket: CheckBucket): CheckRun => ({
+    name: 'x',
+    bucket,
+    state: 'x',
+    workflow: null,
+    link: null,
+    startedAt: null,
+    completedAt: null,
+  });
+
+  assert.equal(checksStatus([]), null);
+  assert.equal(checksStatus([run('pass')]), 'success');
+  assert.equal(checksStatus([run('pass'), run('pending')]), 'pending');
+  assert.equal(
+    checksStatus([run('pass'), run('fail'), run('pending')]),
+    'failure',
+  );
+
+  assert.equal(checksStatus([run('skipping'), run('cancel')]), 'cancelled');
+});
+
+test('checksStatus is cancelled when nothing else beats it', () => {
+  const run = (bucket: CheckBucket): CheckRun => ({
+    name: 'x',
+    bucket,
+    state: 'x',
+    workflow: null,
+    link: null,
+    startedAt: null,
+    completedAt: null,
+  });
+
+  assert.equal(checksStatus([run('cancel'), run('skipping')]), 'cancelled');
+  assert.equal(checksStatus([run('pass'), run('cancel')]), 'success');
+});
+
+test("parsePrComments reads a pull request's top-level comments", () => {
+  const comments = parsePrComments(
+    JSON.stringify({
+      data: {
+        repository: {
+          pullRequest: {
+            comments: {
+              nodes: [
+                {
+                  databaseId: 200,
+                  body: 'Looks good overall.',
+                  createdAt: '2026-11-18T00:00:00Z',
+                  url: 'https://github.com/acme/api/pull/42#issuecomment-200',
+                  author: {login: 'octocat'},
+                },
+              ],
+            },
+          },
+        },
+      },
+    }),
+  );
+
+  assert.equal(comments.length, 1);
+  assert.equal(comments[0]?.id, 200);
+  assert.equal(comments[0]?.author, 'octocat');
+});
+
+test('parsePrComments is empty for a pull request with no top-level comments', () => {
+  assert.deepEqual(
+    parsePrComments(JSON.stringify({data: {repository: {pullRequest: {}}}})),
+    [],
+  );
+});
+
+test('isOwnComment is true for the signed-in viewer', () => {
+  assert.equal(isOwnComment('octocat', 'octocat'), true);
+});
+
+test('isOwnComment is false for someone else, or when there is no viewer', () => {
+  assert.equal(isOwnComment('octocat', 'other'), false);
+  assert.equal(isOwnComment('octocat', null), false);
+});
+
+test('hasConflicts is true when gh reports the pull request conflicting', () => {
+  assert.equal(hasConflicts({mergeable: 'CONFLICTING'}), true);
+});
+
+test('hasConflicts is false when the pull request can merge', () => {
+  assert.equal(hasConflicts({mergeable: 'MERGEABLE'}), false);
+  assert.equal(hasConflicts({mergeable: null}), false);
+});
+
+test('postCommentArgs builds `gh pr comment`', () => {
+  assert.deepEqual(postCommentArgs(42, 'Nice work'), [
+    'pr',
+    'comment',
+    '42',
+    '--body',
+    'Nice work',
+  ]);
+});
+
+test("editCommentArgs builds `gh api -X PATCH` on the comment's REST id", () => {
+  assert.deepEqual(editCommentArgs('acme/api', 100, 'Updated'), [
+    'api',
+    '-X',
+    'PATCH',
+    'repos/acme/api/pulls/comments/100',
+    '-f',
+    'body=Updated',
+  ]);
+});
+
+test("deleteCommentArgs builds `gh api -X DELETE` on the comment's REST id", () => {
+  assert.deepEqual(deleteCommentArgs('acme/api', 100), [
+    'api',
+    '-X',
+    'DELETE',
+    'repos/acme/api/pulls/comments/100',
+  ]);
+});

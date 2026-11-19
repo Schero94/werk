@@ -1,10 +1,13 @@
 import type {FileArtifact} from '@n8n-loop/protocol/host-api/artifacts';
+import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
+import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
 import {cn} from 'cn';
 import {ExternalLinkIcon, RotateCwIcon, XIcon} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {Markdown} from '@/components/markdown';
-import {CodeViewer} from '@/features/changes/lazy-viewers';
+import {ViewedToggle} from '@/features/changes/changes-page';
+import {CodeViewer, DiffViewer} from '@/features/changes/lazy-viewers';
 import {host, local as localApi} from '@/lib/host';
 
 import {ArtifactIcon, IconButton, KindTag} from './parts';
@@ -16,22 +19,32 @@ type Rendered = 'rendered' | 'source';
 
 /**
  * A project file open in its own tab: Markdown rendered (or as source), code in the read-only editor, an HTML page
- * live in a sandbox like a preview, an image as itself. It's read when the tab opens and again on Reload.
+ * live in a sandbox like a preview, an image as itself; or, for a diff tab, its uncommitted changes. It's read when
+ * the tab opens and again on Reload.
  */
 export function FileView({
   tab,
+  at,
   active,
+  viewed,
+  onToggleViewed,
   onBack,
   onClose,
 }: {
   tab: FileTab;
+  /** The thread, or the checkout with no thread yet, whose folders a diff tab's file is in. */
+  at: Checkout | null;
   active: boolean;
+  /** A diff tab's mark in the thread's review; absent with no thread to keep it. */
+  viewed?: boolean;
+  onToggleViewed?: () => void;
   /** Brings the conversation to the front, leaving the tab open. */
   onBack: () => void;
   /** Absent when the file is shown inside another tab, such as the explorer. */
   onClose?: () => void;
 }) {
   const [file, setFile] = useState<FileArtifact | null>(null);
+  const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<Rendered>('rendered');
   const root = useRef<HTMLDivElement>(null);
@@ -39,19 +52,31 @@ export function FileView({
   const local = localApi();
   const load = useCallback(() => {
     let live = true;
-    host.readFile(tab.path).then(
-      f => {
+    const fail = (err: Error) => live && setError(err.message);
+
+    if (tab.diff && at) {
+      host.getFileDiff(at, tab.path, tab.diff).then(d => {
+        if (!live) return;
+        // A binary file has no lines to show or count: a notice stands in, as for a file that can't be shown.
+        setDiff(d.binary ? null : d);
+        setError(
+          d.binary
+            ? "Binary file changed; there's no text diff to show."
+            : null,
+        );
+      }, fail);
+    } else {
+      host.readFile(tab.path).then(f => {
         if (!live) return;
         setFile(f);
         setError(null);
-      },
-      (err: Error) => live && setError(err.message),
-    );
+      }, fail);
+    }
 
     return () => {
       live = false;
     };
-  }, [tab.path]);
+  }, [tab.path, tab.diff, at]);
 
   useEffect(load, [load]);
   useEffect(() => {
@@ -64,6 +89,17 @@ export function FileView({
 
   if (error) {
     body = <Notice>{error}</Notice>;
+  } else if (tab.diff) {
+    // The editor grows to fit the diff, so the tab scrolls.
+    body = diff && (
+      <div className="size-full overflow-y-auto bg-surface">
+        <DiffViewer
+          path={tab.path}
+          original={diff.original}
+          modified={diff.modified}
+        />
+      </div>
+    );
   } else if (!file) {
     body = null;
   } else if (file.type === 'unsupported') {
@@ -159,8 +195,20 @@ export function FileView({
         >
           {file?.relative ?? tab.path}
         </span>
-        <KindTag kind="file" />
+        {tab.diff ? (
+          diff && (
+            <span className="shrink-0 font-mono type-caption tabular-nums">
+              <span className="text-diff-insert-ink">+{diff.additions}</span>{' '}
+              <span className="text-diff-delete-ink">−{diff.deletions}</span>
+            </span>
+          )
+        ) : (
+          <KindTag kind="file" />
+        )}
         <span className="flex-1" />
+        {tab.diff && onToggleViewed && (
+          <ViewedToggle viewed={!!viewed} onToggle={onToggleViewed} />
+        )}
         {markdown && (
           <div className="grid grid-cols-2 rounded-(--radius-sm) bg-surface-card p-0.5">
             {(['rendered', 'source'] as const).map(v => (

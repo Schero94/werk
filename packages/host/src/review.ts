@@ -5,7 +5,6 @@ import {
   answerReviewQuestion,
   generateReviewFindings,
   generateReviewGuideSteps,
-  resolveModel,
 } from '@n8n-loop/core';
 import {
   EMPTY_REVIEW,
@@ -18,6 +17,7 @@ import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from './app-context';
 import {eventsTranscript} from './memory-watch/transcript';
+import {threadModel} from './thread-model';
 
 const reviewPath = (threadDir: string) => join(threadDir, 'review.json');
 
@@ -222,7 +222,7 @@ async function conversation(ctx: AppContext, threadId: string, max = 12_000) {
 }
 
 export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
-  const {store, settings} = ctx;
+  const {store} = ctx;
 
   const dir = (threadId: string) => {
     if (!store.thread(threadId)) throw new Error('Thread not found.');
@@ -230,17 +230,8 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
     return store.attachmentsDir(threadId);
   };
 
-  function model(threadId: string, preferSubagent: boolean) {
-    const config =
-      (preferSubagent ? settings.subagentModel : undefined) ??
-      settings.modelFor(store.thread(threadId)?.modelId);
-
-    const connection = config && settings.connection(config.id);
-    if (!connection)
-      throw new Error('There is no model to use. Add one in Settings.');
-
-    return resolveModel(connection.config, connection.keys, connection.env);
-  }
+  const model = (threadId: string, preferSubagent: boolean) =>
+    threadModel(ctx, threadId, preferSubagent);
 
   // One write at a time per thread, so a slow save never lands over a newer one.
   const writes = new Map<string, Promise<void>>();

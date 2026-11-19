@@ -1785,7 +1785,7 @@ function PlaceHeader({
  * changes, or a worktree has the branch) it asks what should happen, and hands anything past a plain checkout to the
  * agent. Branches are loaded each time it opens.
  */
-function BranchPicker({
+export function BranchPicker({
   asTitle = false,
   projectId,
   placement,

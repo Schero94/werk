@@ -388,15 +388,20 @@ export interface ContextMessage {
 }
 
 /** Everything the model was sent for a thread: the preamble every request starts with, then the conversation. */
+/** Which of a file's uncommitted changes to diff: the staged one (HEAD to the index) or the rest (the index to disk). */
+export type ChangeStage = 'staged' | 'unstaged';
+
 /** A file as it was before the thread and as it is now, for the code review. */
 export interface FileDiff {
-  /** The file's text at git HEAD, or empty when it is new or the folder isn't a git repository. */
+  /** The file's text at git HEAD (in the index, for an unstaged diff), or empty when git doesn't have it there. */
   original: string;
-  /** The file's text on disk now, or empty when it no longer exists. */
+  /** The file's text on disk now (in the index, for a staged diff), or empty when it no longer exists. */
   modified: string;
   /** Lines added and removed between the two, as git counts them. */
   additions: number;
   deletions: number;
+  /** Set when git sees a binary file: there are no lines to count or show. */
+  binary?: boolean;
   /** Set when other threads edited the file too: `modified` then holds only this thread's edits on top of HEAD. */
   othersExcluded?: boolean;
 }
@@ -437,16 +442,28 @@ export interface GitState {
   hasRemote: boolean;
 }
 
-/** The branch a thread works on, for the Changes panel: how it stands against the default branch, and its latest commits. */
+/** The branch a thread works on, for the Changes panel: how it stands against a base, and its latest commits. */
 export interface BranchLog {
   /** Null when HEAD is detached. */
   branch: string | null;
-  /** The default branch it's compared with; null when there is none. */
+  /** What it's compared with: the override passed to `getBranchLog`, else the default branch or its remote; null when there is none. */
   base: string | null;
+  /** The repository's default branch, regardless of `base`; null when it can't be found. */
+  defaultBranch: string | null;
   ahead: number;
   behind: number;
+  /** Commits ahead of and behind the branch's upstream; null when it doesn't track one. */
+  upstream: {ahead: number; behind: number} | null;
+  /** Lines changed since the branch left `base`, uncommitted and untracked files included; null without a base. */
+  lines: LineCount | null;
   /** Newest first. */
   commits: LogCommit[];
+}
+
+/** Lines added and removed, as `git diff --numstat` counts them. */
+export interface LineCount {
+  additions: number;
+  deletions: number;
 }
 
 export interface LogCommit {
@@ -478,6 +495,26 @@ export interface AgentStaging {
   staged: string[];
   /** Changes staged before, which the agent's commit would take too; set, with nothing staged, until the user chooses. */
   otherStaged: string[];
+}
+
+/** A file in the checkout's git index, staged for the next commit. */
+export interface StagedChange {
+  /** As the thread's change list names it when it's one of them, else relative to the project's folder. */
+  path: string;
+  status: 'new' | 'modified' | 'deleted';
+  /** It has changes that aren't staged too. */
+  partial: boolean;
+  /** The staged lines; null for a binary file. */
+  lines: LineCount | null;
+}
+
+/** A change in the checkout that git hasn't staged: an edited, deleted or untracked file. */
+export interface UnstagedChange {
+  /** As the thread's change list names it when it's one of them, else relative to the project's folder. */
+  path: string;
+  status: 'new' | 'modified' | 'deleted';
+  /** The unstaged lines; null for a binary file, or an untracked one too big to read. */
+  lines: LineCount | null;
 }
 
 /** A tool as the model sees it. */

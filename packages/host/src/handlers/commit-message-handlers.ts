@@ -1,0 +1,73 @@
+import {generateCommitMessage} from '@n8n-loop/core';
+
+import type {AppContext} from '../app-context';
+import type {Handlers} from '../dispatcher';
+import {git, isRepo} from '../git';
+import {smallThreadModel} from '../thread-model';
+
+/** How much of the staged diff the model reads; past it the file list (from `--stat`) still tells the whole story. */
+const DIFF_CAP = 60_000;
+
+/** The staged diff of each folder that is a repository, with its `--stat` first, cut at `cap` characters. */
+export async function stagedDiff(
+  folders: {name: string; path: string}[],
+  cap = DIFF_CAP,
+): Promise<{diff: string; subjects: string[]}> {
+  const parts: string[] = [];
+  let subjects: string[] = [];
+
+  for (const f of folders) {
+    if (!(await isRepo(f.path))) continue;
+    const args = ['diff', '--cached', '--no-color', '--no-ext-diff'];
+    const stat = await git(f.path, [...args, '--stat']);
+    if (!stat.trim()) continue;
+    const head = folders.length > 1 ? `# ${f.name}\n` : '';
+    parts.push(`${head}${stat}\n${await git(f.path, args)}`);
+    if (subjects.length === 0)
+      subjects = await git(f.path, ['log', '-n', '15', '--format=%s']).then(
+        out => out.split('\n').filter(Boolean),
+        () => [], // No commits yet.
+      );
+  }
+
+  const diff = parts.join('\n');
+
+  return {
+    diff:
+      diff.length > cap
+        ? `${diff.slice(0, cap)}\n[cut: ${diff.length - cap} more characters]`
+        : diff,
+    subjects,
+  };
+}
+
+export type CommitMessageHandlers = Pick<Handlers, 'suggestCommitMessage'>;
+
+export function commitMessageHandlers(ctx: AppContext): CommitMessageHandlers {
+  return {
+    async suggestCommitMessage(threadId) {
+      const meta = ctx.store.thread(threadId);
+      if (!meta) throw new Error('Thread not found.');
+      if (meta.placement === 'cloud')
+        throw new Error(
+          "Writing a commit message isn't available in the cloud yet.",
+        );
+      const {diff, subjects} = await stagedDiff(
+        ctx.store.mounts(meta.projectId, threadId),
+      );
+
+      if (!diff) throw new Error('Nothing is staged.');
+      const small = smallThreadModel(ctx, threadId);
+      if (!small)
+        throw new Error('There is no model to use. Add one in Settings.');
+      const {model, providerOptions} = small;
+
+      return generateCommitMessage({
+        model,
+        providerOptions,
+        diff,
+        recentSubjects: subjects,
+      });
+    },
+  };
+}

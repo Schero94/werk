@@ -78,6 +78,8 @@ export class MainWindow {
   private win: BrowserWindow | null = null;
   /** Called whenever the window comes to the front. */
   onFocus: (() => void) | null = null;
+  /** The window closed, whichever one the app has opened. */
+  onClosed: (() => void) | null = null;
 
   get browserWindow(): BrowserWindow | null {
     return this.win;
@@ -161,6 +163,7 @@ export class MainWindow {
     win.on('leave-full-screen', () => this.push('fullscreenChanged', false));
     win.on('closed', () => {
       this.win = null;
+      this.onClosed?.();
     });
 
     this.win = win;

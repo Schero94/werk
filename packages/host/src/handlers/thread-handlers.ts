@@ -2,12 +2,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import {basename, join, relative} from 'node:path';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 
-import {
-  generateThreadTitle,
-  minimalReasoning,
-  resolveModel,
-  titleModelConfig,
-} from '@n8n-loop/core';
+import {generateThreadTitle} from '@n8n-loop/core';
 import type {Attachment, CoreEvent} from '@n8n-loop/protocol';
 import {
   artifactKind,
@@ -21,10 +16,14 @@ import {
   CodeGuideInput,
   SHOW_CODE_GUIDE,
 } from '@n8n-loop/protocol/host-api/code-guide';
-import type {AttachmentInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {
+  AttachmentInput,
+  Checkout,
+} from '@n8n-loop/protocol/host-api/inputs';
 import {previewPages} from '@n8n-loop/protocol/host-api/preview';
 import type {
   BranchLog,
+  ChangeStage,
   FileDiff,
   GitState,
   ThreadContext,
@@ -56,9 +55,12 @@ import {mapLimit} from '../map-limit';
 import {stagePendingFile, stagePendingPage} from '../preview';
 import type {ThreadMeta} from '../stores/workspace-store';
 import {
+  branchLines,
   commitFiles,
   discardFiles,
+  headAndIndex,
   headTexts,
+  indexedFiles,
   type OtherThread,
   otherStaged,
   othersOnly,
@@ -66,9 +68,13 @@ import {
   plan,
   serially,
   sharedFiles,
+  stage,
   stageFiles,
   textNumstat,
+  unstageFiles,
+  workingFiles,
 } from '../thread-commit';
+import {smallThreadModel} from '../thread-model';
 
 type ThreadHandlers = Pick<
   Handlers,
@@ -104,8 +110,14 @@ type ThreadHandlers = Pick<
   | 'getSharedChanges'
   | 'stageForAgent'
   | 'pushChanges'
+  | 'pullChanges'
   | 'discardChanges'
   | 'getBranchLog'
+  | 'getStagedChanges'
+  | 'getUnstagedChanges'
+  | 'stagePaths'
+  | 'unstagePaths'
+  | 'commitStaged'
 >;
 
 export function threadHandlers(ctx: AppContext): ThreadHandlers {
@@ -471,10 +483,10 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return {staged, otherStaged: []};
     },
 
-    async pushChanges(threadId, paths) {
-      const cloud = cloudGit(threadId);
+    async pushChanges(at, paths) {
+      const cloud = cloudGit(at);
       if (cloud) return cloud.push(paths);
-      const folders = threadFolders(threadId);
+      const folders = threadFolders(at);
 
       for (const f of folders) {
         if (!(await isRepo(f.path)) || (await unpushed(f.path)) === 0) continue;
@@ -487,15 +499,74 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         }
       }
 
-      return threadGitState(threadId, folders, paths);
+      return threadGitState(at, folders, paths);
     },
 
-    async discardChanges(threadId, paths) {
-      if (cloudGit(threadId))
+    async pullChanges(at, paths) {
+      if (cloudGit(at))
+        throw new Error("Pulling isn't available for cloud threads yet.");
+      const folders = threadFolders(at);
+
+      for (const f of folders) {
+        if (!(await isRepo(f.path)) || !(await hasUpstream(f.path))) continue;
+        const ahead = await git(f.path, ['rev-list', '--count', '@{u}..HEAD']);
+
+        if (Number(ahead.trim()) === 0) {
+          await git(f.path, ['pull', '--ff-only']);
+          continue;
+        }
+
+        // Unpushed commits can't be fast-forwarded. The user's own git settings decide how to combine them; without
+        // any, replay them on top of the remote's. Either way, a conflict leaves everything as it was.
+        const branch = (await git(f.path, ['branch', '--show-current'])).trim();
+        const keys = await git(f.path, [
+          'config',
+          '--name-only',
+          '--get-regexp',
+          '^(pull|branch)\\.',
+        ]).then(
+          out => out.split('\n'),
+          (): string[] => [], // None set.
+        );
+
+        const configured = [
+          'pull.rebase',
+          'pull.ff',
+          `branch.${branch}.rebase`,
+        ].some(k => keys.includes(k));
+
+        try {
+          await git(f.path, [
+            'pull',
+            '--no-edit',
+            ...(configured ? [] : ['--rebase']),
+          ]);
+        } catch (err) {
+          const abort = (what: string) =>
+            git(f.path, [what, '--abort']).then(
+              () => true,
+              () => false,
+            );
+
+          // Neither started, e.g. uncommitted changes or pull.ff=only: git's own message says why.
+          const stopped = (await abort('rebase')) || (await abort('merge'));
+
+          if (!stopped) throw err;
+          throw new Error(
+            `Your commits in ${f.name} conflict with the remote's. Nothing was changed; pull in a terminal to resolve it.`,
+          );
+        }
+      }
+
+      return threadGitState(at, folders, paths);
+    },
+
+    async discardChanges(at, paths) {
+      if (cloudGit(at))
         throw new Error("Discarding changes isn't available in the cloud yet.");
-      const folders = threadFolders(threadId);
+      const folders = threadFolders(at);
       // Discarding a file other threads changed too would lose their work.
-      const skipped = (await shared(threadId, folders, paths)).map(s => s.path);
+      const skipped = (await shared(at, folders, paths)).map(s => s.path);
       const rest = paths.filter(p => !skipped.includes(p));
 
       for (const [root, files] of plan(folders, rest, [], 'all')) {
@@ -513,26 +584,68 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return skipped;
     },
 
-    async getBranchLog(threadId) {
-      if (cloudGit(threadId)) return null;
+    async getBranchLog(at, base) {
+      if (cloudGit(at)) return null;
 
       // shortcut: only the first repository's branch; a thread over several repositories shows one.
-      for (const f of threadFolders(threadId))
-        if (await isRepo(f.path)) return branchLog(f.path);
+      for (const f of threadFolders(at))
+        if (await isRepo(f.path)) return branchLog(f.path, base);
 
       return null;
     },
 
-    async getFileDiff(threadId, path) {
-      const cloud = cloudGit(threadId);
+    getStagedChanges: (at, paths) => checkoutFiles(at, paths, indexedFiles),
+
+    getUnstagedChanges: (at, paths) => checkoutFiles(at, paths, workingFiles),
+
+    async stagePaths(at, paths) {
+      for (const [root, files] of indexPlan(at, paths))
+        await serially(root, () =>
+          stage(
+            root,
+            files.map(rel => ({path: rel, rel, content: null})),
+          ),
+        );
+    },
+
+    async unstagePaths(at, paths) {
+      for (const [root, files] of indexPlan(at, paths))
+        await serially(root, () => unstageFiles(root, files));
+    },
+
+    async commitStaged(at, message) {
+      if (cloudGit(at))
+        throw new Error("Committing isn't available in the cloud yet.");
+      let committed = false;
+
+      for (const f of threadFolders(at)) {
+        if (!(await isRepo(f.path))) continue;
+        const files = await indexedFiles(f.path);
+        if (files.length === 0) continue;
+        await serially(f.path, () =>
+          git(f.path, ['commit', '-q', '-m', message]),
+        );
+
+        committed = true;
+      }
+
+      if (!committed) throw new Error('Nothing is staged to commit.');
+    },
+
+    async getFileDiff(at, path, stage) {
+      const cloud = cloudGit(at);
       if (cloud) return cloud.diff(path);
-      const folders = threadFolders(threadId);
+      const folders = threadFolders(at);
+      if (stage) return stageDiff(folders, path, stage);
+      // Only a thread has changes of its own to show apart from the checkout's.
+      if (typeof at !== 'string')
+        throw new Error('A checkout with no thread needs a stage.');
 
       return localDiff(
-        threadId,
+        at,
         path,
         folders,
-        () => otherThreads(threadId),
+        () => otherThreads(at),
         await atHead(folders, [path]),
       );
     },
@@ -609,6 +722,24 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
   };
 
+  /** The checkout's staged change to a file (HEAD to the index) or the rest of it (the index to disk), as git shows them. */
+  async function stageDiff(
+    folders: Folder[],
+    path: string,
+    stage: ChangeStage,
+  ): Promise<FileDiff> {
+    const file = locateFile(folders, path);
+    if (!file) throw new Error(`${path} is outside the project's folders.`);
+    const [head, index] = await headAndIndex(file.root, file.absolute);
+    const onDisk = () =>
+      existsSync(file.absolute) ? readFileSync(file.absolute, 'utf8') : '';
+
+    const [original, modified] =
+      stage === 'staged' ? [head, index] : [index, onDisk()];
+
+    return {original, modified, ...(await textNumstat(original, modified))};
+  }
+
   /** A local thread's file diff against HEAD; see getFileDiff. */
   async function localDiff(
     threadId: string,
@@ -661,22 +792,9 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     const before = store.thread(threadId)?.title;
 
     try {
-      // The small model the user picked, else the thread provider's own small model.
-      const chosen = settings.smallModel;
-      const config =
-        chosen ?? settings.modelFor(store.thread(threadId)?.modelId);
-
-      const connection = config && settings.connection(config.id);
-      if (!connection) return;
-      const titleConfig = chosen
-        ? minimalReasoning(connection.config)
-        : titleModelConfig(ctx.catalog, connection.config);
-
-      const {model, providerOptions} = resolveModel(
-        titleConfig,
-        connection.keys,
-        connection.env,
-      );
+      const small = smallThreadModel(ctx, threadId);
+      if (!small) return;
+      const {model, providerOptions} = small;
 
       const title = await generateThreadTitle({
         model,
@@ -704,15 +822,15 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     return inputs.map(a => saveAttachment(dir, a, ctx.env.images));
   }
 
-  /** The other threads working in the same checkout, archived ones aside. */
-  function otherThreads(threadId: string): OtherThread[] {
-    const meta = store.thread(threadId);
-    if (!meta) throw new Error('Thread not found.');
-    const sameCheckout = (t: typeof meta) =>
-      t.id !== threadId &&
+  /** The threads working in the checkout, archived ones aside; with a thread, the others there. */
+  function otherThreads(at: Checkout): OtherThread[] {
+    const here = typeof at === 'string' ? store.thread(at) : at;
+    if (!here) throw new Error('Thread not found.');
+    const sameCheckout = (t: ThreadMeta) =>
+      t.id !== at &&
       !t.archivedAt &&
-      t.projectId === meta.projectId &&
-      (t.worktreeId ?? null) === (meta.worktreeId ?? null);
+      t.projectId === here.projectId &&
+      (t.worktreeId ?? null) === (here.worktreeId ?? null);
 
     return store.threads.filter(sameCheckout).map(t => ({
       id: t.id,
@@ -722,13 +840,13 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
   }
 
   /** The thread's files that other threads working in the same checkout changed too. */
-  async function shared(threadId: string, folders: Folder[], paths: string[]) {
-    return sharedFiles(
-      folders,
-      paths,
-      ctx.threads.peekEvents(threadId),
-      otherThreads(threadId),
-    );
+  async function shared(at: Checkout, folders: Folder[], paths: string[]) {
+    return sharedFiles(folders, paths, ownEvents(at), otherThreads(at));
+  }
+
+  /** What a thread did so far; a checkout with no thread did nothing. */
+  function ownEvents(at: Checkout) {
+    return typeof at === 'string' ? ctx.threads.peekEvents(at) : [];
   }
 
   /**
@@ -736,7 +854,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
    * of it was committed, isn't the thread's to commit any more, so it isn't listed.
    */
   async function threadGitState(
-    threadId: string,
+    at: Checkout,
     folders: Folder[],
     paths: string[],
   ): Promise<GitState> {
@@ -744,8 +862,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     const theirs = await othersOnly(
       folders,
       state.uncommittedPaths,
-      ctx.threads.peekEvents(threadId),
-      () => otherThreads(threadId),
+      ownEvents(at),
+      () => otherThreads(at),
     );
 
     if (theirs.size === 0) return state;
@@ -758,19 +876,70 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
   }
 
   /** Git in the thread's box when it's a cloud thread, else undefined. */
-  function cloudGit(threadId: string): CloudGit | undefined {
-    const meta = store.thread(threadId);
+  function cloudGit(at: Checkout): CloudGit | undefined {
+    if (typeof at !== 'string') return undefined;
+    const meta = store.thread(at);
     if (meta?.placement !== 'cloud') return undefined;
 
-    return new CloudGit(ctx.cloud.sandbox(meta.projectId, threadId));
+    return new CloudGit(ctx.cloud.sandbox(meta.projectId, at));
   }
 
-  function threadFolders(threadId: string): Folder[] {
-    const meta = store.thread(threadId);
+  /** The files each folder's repository should stage or unstage, relative to the folder. */
+  function indexPlan(at: Checkout, paths: string[]): Map<string, string[]> {
+    if (cloudGit(at))
+      throw new Error("Staging isn't available in the cloud yet.");
+    const folders = threadFolders(at);
+    const byRoot = new Map<string, string[]>();
+
+    for (const p of paths) {
+      const file = locateFile(folders, p);
+      if (!file) continue;
+      const rel = relative(file.root, file.absolute).split('\\').join('/');
+      byRoot.set(file.root, [...(byRoot.get(file.root) ?? []), rel]);
+    }
+
+    return byRoot;
+  }
+
+  /** What `list` finds in each of the thread's repositories, named the way the thread names its own files (`paths`). */
+  async function checkoutFiles<T extends {rel: string}>(
+    at: Checkout,
+    paths: string[],
+    list: (root: string) => Promise<T[]>,
+  ): Promise<(Omit<T, 'rel'> & {path: string})[]> {
+    if (cloudGit(at)) return [];
+    const folders = threadFolders(at);
+    const named = new Map(
+      paths.flatMap(p => {
+        const file = locateFile(folders, p);
+
+        return file ? [[file.absolute, p] as const] : [];
+      }),
+    );
+
+    const out: (Omit<T, 'rel'> & {path: string})[] = [];
+
+    for (const f of folders) {
+      if (!(await isRepo(f.path))) continue;
+
+      for (const {rel, ...file} of await list(f.path)) {
+        const absolute = join(f.path, rel);
+        const prefix = folders.length > 1 ? `${f.name}/` : '';
+        out.push({path: named.get(absolute) ?? prefix + rel, ...file});
+      }
+    }
+
+    return out;
+  }
+
+  /** A thread's folders, or a checkout's when no thread works in it yet. */
+  function threadFolders(at: Checkout): Folder[] {
+    if (typeof at !== 'string') return store.checkoutMounts(at);
+    const meta = store.thread(at);
     if (!meta || !store.project(meta.projectId))
       throw new Error('Thread not found.');
 
-    return store.mounts(meta.projectId, threadId);
+    return store.mounts(meta.projectId, at);
   }
 }
 
@@ -800,30 +969,43 @@ export async function threadContext(
 /** How many commits the log shows. */
 const LOG_LIMIT = 50;
 
-/** The branch checked out in `root`, against the default branch as the remote has it when it can, and its latest commits. */
-async function branchLog(root: string): Promise<BranchLog> {
-  const [branch, local] = await Promise.all([
+/**
+ * The branch checked out in `root`, against a base, and its latest commits. Without `baseOverride`, the base is the
+ * default branch as the remote has it when it can.
+ */
+async function branchLog(
+  root: string,
+  baseOverride?: string,
+): Promise<BranchLog> {
+  const [branch, defaultB] = await Promise.all([
     currentBranch(root),
     defaultBranch(root),
   ]);
 
-  const remote = local && `origin/${local}`;
-  const base =
+  const remote = defaultB && `origin/${defaultB}`;
+
+  const autoBase =
     remote && (await localRepos.remoteBranchExists(root, remote))
       ? remote
-      : local;
+      : defaultB;
+
+  const base = baseOverride ?? autoBase;
 
   // Labels only the branch and the base: `%D` would read every ref, and tools add thousands (1.5s on a large repo).
   // Before the first commit there's nothing to log.
-  const [{ahead, behind}, tips, out] = await Promise.all([
-    base ? localRepos.aheadBehind(root, base, 'HEAD') : {ahead: 0, behind: 0},
-    git(root, ['rev-parse', 'HEAD', ...(base ? [base] : [])]).catch(() => ''),
-    git(root, [
-      'log',
-      `-n${LOG_LIMIT}`,
-      '--format=%H%x1f%s%x1f%an%x1f%ct%x1e',
-    ]).catch(() => ''),
-  ]);
+  const [{ahead, behind}, tips, out, hasUp, upstreamCounts, lines] =
+    await Promise.all([
+      base ? localRepos.aheadBehind(root, base, 'HEAD') : {ahead: 0, behind: 0},
+      git(root, ['rev-parse', 'HEAD', ...(base ? [base] : [])]).catch(() => ''),
+      git(root, [
+        'log',
+        `-n${LOG_LIMIT}`,
+        '--format=%H%x1f%s%x1f%an%x1f%ct%x1e',
+      ]).catch(() => ''),
+      hasUpstream(root),
+      localRepos.aheadBehind(root, '@{u}', 'HEAD').catch(() => null),
+      base ? branchLines(root, base) : null,
+    ]);
 
   const [head, baseTip] = tips.split('\n');
 
@@ -847,7 +1029,16 @@ async function branchLog(root: string): Promise<BranchLog> {
       : [];
   });
 
-  return {branch, base, ahead, behind, commits};
+  return {
+    branch,
+    base,
+    defaultBranch: defaultB,
+    ahead,
+    behind,
+    upstream: hasUp ? upstreamCounts : null,
+    lines,
+    commits,
+  };
 }
 
 /** Commits on HEAD its upstream lacks, or, without one, that no remote branch has. */

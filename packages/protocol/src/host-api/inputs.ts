@@ -37,6 +37,11 @@ export const Place = z.strictObject({
   worktreeId: Id.nullable(),
   placement: Placement.optional(),
 });
+export type Place = z.infer<typeof Place>;
+
+/** What a git call works on: a thread's folders, or a checkout no thread works in yet, as a new thread's before it starts. */
+export const Checkout = z.union([Id, Place]);
+export type Checkout = z.infer<typeof Checkout>;
 
 const isAbsolutePath = (p: string) =>
   p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\');
@@ -264,3 +269,20 @@ export const RemoveWorktreeInput = z.strictObject({
   force: z.boolean(),
 });
 export type RemoveWorktreeInput = z.infer<typeof RemoveWorktreeInput>;
+
+/** How a content search matches; comma-separated globs narrow it to files, as in an editor's search panel. */
+export const SearchOptions = z.strictObject({
+  caseSensitive: z.boolean(),
+  wholeWord: z.boolean(),
+  regex: z.boolean(),
+  include: z.string().max(500),
+  exclude: z.string().max(500),
+});
+export type SearchOptions = z.infer<typeof SearchOptions>;
+
+/** Which entries listDir includes besides what it always shows; both default true, matching the plain listing. */
+export const ListDirOptions = z.strictObject({
+  dotfiles: z.boolean(),
+  ignored: z.boolean(),
+});
+export type ListDirOptions = z.infer<typeof ListDirOptions>;

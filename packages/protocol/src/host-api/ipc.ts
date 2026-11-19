@@ -20,6 +20,13 @@ import {
   SkillsQuery,
   type SkillsView,
 } from '../index.ts';
+import {
+  type AgentSession,
+  AgentSessionAgent,
+  AgentSessionScope,
+  type AgentSessionMatch,
+  type AgentSessionTranscript,
+} from './agent-sessions.ts';
 import type {
   CodeMatch,
   DirEntry,
@@ -36,6 +43,7 @@ import type {
   LocalInvokeName,
   LocalPushName,
 } from './capabilities.ts';
+import {type ChecksView, CreatePullRequestInput} from './checks.ts';
 import type {CodeGuideSnapshot} from './code-guide.ts';
 import {
   FactoryAnswer,
@@ -53,10 +61,12 @@ import {
 } from './imports.ts';
 import {
   AddModelInput,
+  Checkout,
   CreateWorktreeInput,
   CredentialInput,
   CredentialUpdate,
   Id,
+  ListDirOptions,
   LocalBranchName,
   RepoName,
   MergeCurrentInput,
@@ -69,6 +79,7 @@ import {
   ProjectInput,
   RemoveWorktreeInput,
   ResolveConflictInput,
+  SearchOptions,
   SecretFiles,
   SettingsUpdate,
   SharedChoice,
@@ -76,6 +87,7 @@ import {
   WorktreeName,
 } from './inputs.ts';
 import type {invokeChannels, pushChannels} from './ipc-channels.ts';
+import {type ListeningPort, StopPortInput} from './ports.ts';
 import {
   type ReviewFindings,
   type ReviewGuide,
@@ -105,11 +117,13 @@ import type {
   SecretFileChoice,
   SessionInfo,
   SharedFile,
+  StagedChange,
   ThreadEventsSince,
   TerminalSnapshot,
   TerminalTab,
   ThreadContext,
   ToolTab,
+  UnstagedChange,
   UsageReport,
   Workspace,
   WorktreeResult,
@@ -315,8 +329,17 @@ export const invokes = {
   listProjectArtifacts: returns<ThreadArtifact[]>()(
     z.tuple([Id, Id.nullable()]),
   ),
-  /** The before and after text of a file a thread changed, given its path as the agent wrote it. */
-  getFileDiff: returns<FileDiff>()(z.tuple([Id, z.string().min(1).max(4096)])),
+  /**
+   * The before and after text of a file a thread changed, given its path as the agent wrote it; with a stage, the
+   * checkout's staged or unstaged change to any file in the thread's folders. A checkout with no thread needs a stage.
+   */
+  getFileDiff: returns<FileDiff>()(
+    z.tuple([
+      Checkout,
+      z.string().min(1).max(4096),
+      z.enum(['staged', 'unstaged']).optional(),
+    ]),
+  ),
   /** getFileDiff for many files in one call, in the same order; a file that fails gets its error instead. */
   getFileDiffs: returns<(FileDiff | {error: string})[]>()(
     z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)]),
@@ -351,17 +374,45 @@ export const invokes = {
       z.enum(['include', 'unstage']).optional(),
     ]),
   ),
-  /** Pushes the current branch of every project folder that has unpushed commits. */
+  /** Pushes the current branch of every project folder that has unpushed commits; sets its upstream if it has none. */
   pushChanges: returns<GitState>()(
-    z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)]),
+    z.tuple([Checkout, z.array(z.string().min(1).max(4096)).max(10_000)]),
+  ),
+  /**
+   * Pulls the current branch of every project folder whose branch tracks a remote one. Unpushed commits are combined
+   * as the user's pull.rebase or pull.ff setting says, else rebased; a conflict changes nothing and throws.
+   */
+  pullChanges: returns<GitState>()(
+    z.tuple([Checkout, z.array(z.string().min(1).max(4096)).max(10_000)]),
   ),
   /**
    * Throws away the uncommitted changes in these files of a thread: back to HEAD, or deleted when HEAD lacks them. Files
    * other threads changed too, and files outside git, are left as they are and returned. Not for cloud threads.
    */
-  discardChanges: returns<string[]>()(z.tuple([Id, Paths.min(1)])),
-  /** The thread's branch in its first repository, with its latest commits; null outside git and for cloud threads. */
-  getBranchLog: returns<BranchLog | null>()(z.tuple([Id])),
+  discardChanges: returns<string[]>()(z.tuple([Checkout, Paths.min(1)])),
+  /**
+   * The thread's branch in its first repository, with its latest commits; null outside git and for cloud threads. With
+   * `base`, the ahead/behind counts and commit refs compare against it instead of the repository's default branch.
+   */
+  getBranchLog: returns<BranchLog | null>()(
+    z.tuple([Checkout, z.string().max(300).optional()]),
+  ),
+  /**
+   * The files in the real git index of the thread's folders, across their repositories. `paths` are the thread's changed
+   * files, so staged ones come back named as the thread names them. Empty for cloud threads.
+   */
+  getStagedChanges: returns<StagedChange[]>()(z.tuple([Checkout, Paths])),
+  /** The thread's folders' changes git hasn't staged, untracked files included, named like getStagedChanges. Empty for cloud threads. */
+  getUnstagedChanges: returns<UnstagedChange[]>()(z.tuple([Checkout, Paths])),
+  /** Stages these files, deletions included, in the real index. Not for cloud threads. */
+  stagePaths: returns()(z.tuple([Checkout, Paths.min(1)])),
+  /** Takes these files out of the real index; the files on disk keep their changes. Not for cloud threads. */
+  unstagePaths: returns()(z.tuple([Checkout, Paths.min(1)])),
+  /** Commits whatever is staged in each folder's repository, as a plain `git commit` does; fails when nothing is staged. */
+  commitStaged: returns()(
+    z.tuple([Checkout, z.string().trim().min(1).max(10_000)]),
+  ),
+  suggestCommitMessage: returns<string>()(z.tuple([Id])),
   /** How Local and each worktree of a project stand: changes, and commits ahead of or behind the base. */
   getWorktreeStatus: returns<WorktreeStatus>()(
     z.tuple([Id, Placement.optional()]),
@@ -561,15 +612,22 @@ export const invokes = {
   readFile: returns<FileArtifact>()(z.tuple([z.string().min(1).max(4096)])),
   /**
    * What's in a folder of the open project, for the file explorer: "" lists the project's folders, "folder-name/rest"
-   * a folder inside one. Folders first, then files, each by name.
+   * a folder inside one. Folders first, then files, each by name. `options` defaults to showing dotfiles and
+   * git-ignored entries, as a plain listing always has.
    */
-  listDir: returns<DirEntry[]>()(z.tuple([z.string().max(4096)])),
+  listDir: returns<DirEntry[]>()(
+    z.tuple([z.string().max(4096), ListDirOptions.optional()]),
+  ),
   /**
-   * Lines containing the text (case-insensitive unless it has capitals) in a folder of the open project, given as for
-   * listDir. Honours .gitignore; capped at a couple hundred matches.
+   * Lines containing the text in a folder of the open project, given as for listDir. Without `options` it's plain text,
+   * case-insensitive unless it has capitals. Honours .gitignore; capped at a couple hundred matches.
    */
   searchCode: returns<CodeMatch[]>()(
-    z.tuple([z.string().max(4096), z.string().min(1).max(500)]),
+    z.tuple([
+      z.string().max(4096),
+      z.string().min(1).max(500),
+      SearchOptions.optional(),
+    ]),
   ),
   /**
    * Files whose path matches the text (fuzzy, best first; hits in the file's own name rank above hits in its
@@ -578,6 +636,28 @@ export const invokes = {
   searchFiles: returns<string[]>()(
     z.tuple([z.string().max(4096), z.string().min(1).max(500)]),
   ),
+  /** Creates an empty file or folder at a path of the open project, given as for listDir; its parent must exist. */
+  createEntry: returns()(
+    z.tuple([z.string().min(1).max(4096), z.enum(['file', 'folder'])]),
+  ),
+  /**
+   * Renames or moves the file or folder at a path of the open project: a plain name keeps it in the same parent; a
+   * destination with a slash, given as for listDir, moves it there instead.
+   */
+  renamePath: returns()(
+    z.tuple([z.string().min(1).max(4096), z.string().min(1).max(4096)]),
+  ),
+  /** Copies a file or folder of the open project beside itself, as "name copy", "name copy 2", etc. Returns its path. */
+  duplicatePath: returns<string>()(z.tuple([z.string().min(1).max(4096)])),
+  /**
+   * Starts telling `filesChanged` when files under a folder of the open project change, given as for listDir ("" for
+   * all its folders). Replaces any earlier watch; fails where it can't watch, and the caller polls instead.
+   */
+  watchFiles: returns()(z.tuple([z.string().max(4096)])),
+  /** Stops the watch `watchFiles` started. */
+  unwatchFiles: returns()(none),
+  /** Deletes a file or folder of the open project: to the trash where the host can, otherwise for good. */
+  deletePath: returns()(z.tuple([z.string().min(1).max(4096)])),
   /** Token use across every thread, by day, with each thread's prices. */
   getUsage: returns<UsageReport>()(none),
   /** The tabs beside the threads of a checkout: the project's main one, or a worktree. */
@@ -669,6 +749,61 @@ export const invokes = {
   updateCheck: returns<UpdateState>()(none),
   /** Restarts into a downloaded update. */
   updateInstall: returns()(none),
+  /** TCP ports in LISTEN state on this machine, for the checkout's Ports tab. */
+  listPorts: returns<ListeningPort[]>()(z.tuple([Place])),
+  /** Sends SIGTERM to a port's process; refused unless the host still sees it listening and owned by the place. */
+  stopPort: returns<boolean>()(z.tuple([Place, StopPortInput])),
+  /** The checkout's pull request, its CI checks and review comments; why there's nothing to show when there isn't one. */
+  getChecks: returns<ChecksView>()(z.tuple([Place])),
+  /** The tail of a failed check's log, from its link in `getChecks`; null when it isn't a GitHub Actions job. */
+  getCheckLog: returns<string | null>()(
+    z.tuple([Place, z.string().trim().min(1).max(2048)]),
+  ),
+  createPullRequest: returns<ChecksView>()(
+    z.tuple([Place, CreatePullRequestInput]),
+  ),
+  /** Replies to a review thread, by one of its comments' ids. */
+  replyToPrComment: returns<ChecksView>()(
+    z.tuple([
+      Place,
+      z.number().int().positive(),
+      z.string().min(1).max(65_536),
+    ]),
+  ),
+  /** Marks a review thread resolved, by its id from `getChecks`. */
+  resolvePrThread: returns<ChecksView>()(
+    z.tuple([Place, z.string().min(1).max(200)]),
+  ),
+  /** Posts a top-level comment on the pull request. */
+  postPrComment: returns<ChecksView>()(
+    z.tuple([Place, z.string().min(1).max(65_536)]),
+  ),
+  /** Edits one of the viewer's own review comments, by its REST id from `getChecks`. */
+  editPrComment: returns<ChecksView>()(
+    z.tuple([
+      Place,
+      z.number().int().positive(),
+      z.string().min(1).max(65_536),
+    ]),
+  ),
+  /** Deletes one of the viewer's own review comments, by its REST id from `getChecks`. */
+  deletePrComment: returns<ChecksView>()(
+    z.tuple([Place, z.number().int().positive()]),
+  ),
+  /** Past Claude Code and Codex sessions found on this machine, for the checkout's Agent sessions tab. */
+  listAgentSessions: returns<AgentSession[]>()(
+    z.tuple([Place, AgentSessionScope]),
+  ),
+  /** Sessions in scope whose title or body text matches the query; a snippet for the ones matched by body. */
+  searchAgentSessions: returns<AgentSessionMatch[]>()(
+    z.tuple([Place, AgentSessionScope, z.string().max(500)]),
+  ),
+  /** Shows a session's JSONL file in the file manager. */
+  revealAgentSessionFile: returns()(z.tuple([z.string().min(1).max(4096)])),
+  /** A session's conversation, for reading it in the app; capped for a huge session. */
+  readAgentSessionTranscript: returns<AgentSessionTranscript>()(
+    z.tuple([z.string().min(1).max(4096), AgentSessionAgent]),
+  ),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 export interface Pushes {
@@ -683,6 +818,8 @@ export interface Pushes {
   settingsChanged: AppSettings;
   /** A server's state changed, or catalog results arrived; MCP views and catalogs should be fetched again. */
   mcpChanged: null;
+  /** Folders (as for listDir) whose entries changed under the watch `watchFiles` started, or that it can't go on. */
+  filesChanged: {dirs: string[]} | {failed: true};
   /** Long-term memory or its pending changes changed; Memory views should fetch again. */
   memoryChanged: null;
   /** An automation or a run changed; automation views should fetch again. */

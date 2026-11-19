@@ -51,6 +51,14 @@ const LOCAL_ONLY_INVOKES = [
   'updateState',
   'updateCheck',
   'updateInstall',
+  'listPorts',
+  'stopPort',
+  'listAgentSessions',
+  'searchAgentSessions',
+  'revealAgentSessionFile',
+  'readAgentSessionTranscript',
+  'watchFiles',
+  'unwatchFiles',
 ] as const satisfies readonly InvokeName[];
 
 const LOCAL_ONLY_PUSHES = [
@@ -65,6 +73,7 @@ const LOCAL_ONLY_PUSHES = [
   'findResult',
   'findEditor',
   'updateChanged',
+  'filesChanged',
 ] as const satisfies readonly PushName[];
 
 export type LocalInvokeName = (typeof LOCAL_ONLY_INVOKES)[number];

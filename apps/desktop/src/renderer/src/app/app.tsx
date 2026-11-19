@@ -1,3 +1,4 @@
+import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
 import type {UpdateState} from '@n8n-loop/protocol/host-api/ipc';
 import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {
@@ -12,6 +13,7 @@ import type {CSSProperties} from 'react';
 
 import {PaperclipIcon, SpinnerIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
+import {AgentSessionsPanel} from '@/features/agent-sessions/agent-sessions-panel';
 import {
   type ArtifactFix,
   ArtifactsContext,
@@ -70,6 +72,7 @@ import {
   useGitState,
   useReview,
 } from '@/features/changes';
+import {ChecksPanel} from '@/features/checks/checks-panel';
 import {appCommands} from '@/features/command-palette/app-commands';
 import {CommandPalette} from '@/features/command-palette/command-palette';
 import {QuickOpen} from '@/features/command-palette/quick-open';
@@ -120,6 +123,7 @@ import {
   useMemory,
 } from '@/features/memory';
 import {Onboarding} from '@/features/onboarding';
+import {PortsPanel} from '@/features/ports/ports-panel';
 import {ProjectPage, type ProjectTabId} from '@/features/projects';
 import {
   SETTINGS_TABS,
@@ -167,10 +171,15 @@ import {cn} from '@/lib/utils';
 import {AppLoading} from './app-loading';
 import {AppRail} from './app-rail';
 import {LiveTranscriptView} from './live-transcript-view';
+import {panelShortcut} from './panel-shortcut';
 import {
+  BAR_POSITIONS,
+  type BarPosition,
+  type PanelBadge,
   PANEL_TABS,
   type PanelTab,
   PanelTabs,
+  PanelTitle,
   RightPanel,
   usePanelWidth,
 } from './right-panel';
@@ -355,7 +364,7 @@ export function App() {
 
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
   const sidebarWidth = useSidebarWidth();
-  // The editor-style panel on the page's right: the project's files, and the thread's changes.
+  // The editor-style panel on the page's right: the project's files, agent sessions, source control, checks and ports.
   const [panelOpen, setPanelOpen] = useStoredState(
     'rokura.panel',
     false,
@@ -369,6 +378,23 @@ export function App() {
   );
 
   const panelWidth = usePanelWidth();
+  const [barPosition, setBarPosition] = useStoredState<BarPosition>(
+    'rokura.panel.bar',
+    'top',
+    oneOf(BAR_POSITIONS),
+  );
+
+  // How the checkout's pull request checks stand, for the Checks tab's dot; reported by the tab once it's opened.
+  const [checksStatus, setChecksStatus] = useState<Exclude<
+    PanelBadge,
+    number
+  > | null>(null);
+
+  // Whether the checkout's branch has a pull request, for Source Control's main button; reported once Checks loads it.
+  const [hasPr, setHasPr] = useState<boolean | null>(null);
+
+  // Bumped by Cmd+Shift+F, so the file tree opens its search.
+  const [fileSearch, setFileSearch] = useState(0);
 
   // The tab in front: an artifact of the thread, a tool tab of its checkout, or null for the conversation.
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
@@ -629,12 +655,33 @@ export function App() {
       ?.warnSharedCommits,
   );
 
-  const git = useGitState(
-    session?.threadId ?? null,
-    allChanges,
-    transcript.running,
-    warnShared,
+  // Tool tabs belong to the place the thread works in: its worktree, or Local.
+  const placeWorktreeId = session?.threadId
+    ? (workspace?.threads.find(t => t.id === session.threadId)?.worktreeId ??
+      null)
+    : (workspace?.activeWorktreeId ?? null);
+
+  // Cloud threads keep their files in a sandbox, so nothing on this computer (terminals, worktrees) applies to them.
+  const placement = session?.threadId
+    ? (workspace?.threads.find(t => t.id === session.threadId)?.placement ??
+      'local')
+    : (workspace?.activePlacement ?? 'local');
+
+  // Nothing on this computer (files, terminals, ports) belongs to a thread or checkout in the cloud.
+  const cloudHere = cloudThread || placement === 'cloud';
+
+  // What git works on: the thread, or before a new thread starts, the checkout it will work in.
+  const draftProjectId = threadId ? null : session?.projectId;
+  const gitAt = useMemo<Checkout | null>(
+    () =>
+      threadId ??
+      (draftProjectId && !cloudHere
+        ? {projectId: draftProjectId, worktreeId: placeWorktreeId}
+        : null),
+    [threadId, draftProjectId, cloudHere, placeWorktreeId],
   );
+
+  const git = useGitState(gitAt, allChanges, transcript.running, warnShared);
 
   // Only what changed since the last commit: committed files drop out, and come back when edited again.
   const changes = useMemo(() => {
@@ -669,18 +716,6 @@ export function App() {
     if (!workspace.projects.some(p => p.id === editor.projectId))
       setEditor(undefined);
   }, [workspace, editor, setEditor]);
-
-  // Tool tabs belong to the place the thread works in: its worktree, or Local.
-  const placeWorktreeId = session?.threadId
-    ? (workspace?.threads.find(t => t.id === session.threadId)?.worktreeId ??
-      null)
-    : (workspace?.activeWorktreeId ?? null);
-
-  // Cloud threads keep their files in a sandbox, so nothing on this computer (terminals, worktrees) applies to them.
-  const placement = session?.threadId
-    ? (workspace?.threads.find(t => t.id === session.threadId)?.placement ??
-      'local')
-    : (workspace?.activePlacement ?? 'local');
 
   // Git changes waiting in the open thread's place, and the threads there they wait for.
   const inPlace = <T extends {worktreeId: string | null; placement: string}>(
@@ -832,6 +867,15 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
+  // The right panel's shortcuts (panel-shortcut.ts). Capture phase, like Cmd+K, so a focused control doesn't take them.
+  const onPanelShortcut = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => onPanelShortcut.current(e);
+    window.addEventListener('keydown', onKey, true);
+
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
   // Cmd+P (Ctrl+P elsewhere) opens a file by name. Shown only where the project's files are (see QuickOpen below).
   const [quickOpen, setQuickOpen] = useState(false);
   const canQuickOpen =
@@ -945,6 +989,16 @@ export function App() {
 
     return () => window.removeEventListener(NEW_THREAD_EVENT, leave);
   }, [setHub, setShowSettings, setShowUsage, setEditor]);
+
+  // One object per checkout, so the panels' effects keyed on it run when it changes, not on every render.
+  const placeProjectId = session?.projectId;
+  const checkoutPlace = useMemo(
+    () =>
+      placeProjectId
+        ? {projectId: placeProjectId, worktreeId: placeWorktreeId}
+        : null,
+    [placeProjectId, placeWorktreeId],
+  );
 
   if (!settings || !workspace || !session) return <AppLoading />;
   if (onboarding)
@@ -1194,7 +1248,7 @@ export function App() {
   const editProject = () => project && openProject(project);
   const hasItems = transcript.items.length > 0;
   const worktreeId = placeWorktreeId;
-  const place = project ? {projectId: project.id, worktreeId} : null;
+  const place = project ? checkoutPlace : null;
 
   const selectTab = (id: string | null) => {
     if (id) lastToolTab.current = id;
@@ -1219,6 +1273,48 @@ export function App() {
 
     if (tab) selectTab(tab.id);
     else void openTerminalTab();
+  };
+
+  /** Runs a command in a new terminal tab of the checkout in view, and brings the tab to the front. */
+  const runInTerminal = async (command: string) => {
+    if (!place || !local) return;
+
+    try {
+      const tab = await local.openTerminalTab(place);
+      selectTab(tab.id);
+      await local.terminalWrite(tab.id, `${command}\r`);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  /** Opens a link in a browser tab of the thread, or in the default browser when there's no thread to hold one. */
+  const openInBrowserTab = async (url: string) => {
+    const id = local ? await browserTabs.open() : null;
+    if (!id || !local) return void window.open(url, '_blank');
+    selectTab(id);
+    await local.browserNavigate(id, url);
+  };
+
+  const panelBadges: Partial<Record<PanelTab, PanelBadge>> = {
+    changes: changes.length,
+    ...(checksStatus && {checks: checksStatus}),
+  };
+
+  onPanelShortcut.current = e => {
+    const action = panelShortcut(e, navigator.platform.startsWith('Mac'));
+    if (!action || !showingThreadArea) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (action === 'toggle') return setPanelOpen(open => !open);
+    const tab = action === 'search' ? 'files' : action;
+
+    // A tab's shortcut closes the panel when that tab is already in front, as in an editor.
+    if (action !== 'search' && panelOpen && panelTab === tab)
+      return setPanelOpen(false);
+    setPanelOpen(true);
+    setPanelTab(tab);
+    if (action === 'search') setFileSearch(n => n + 1);
   };
 
   toggleTerminal.current = () => {
@@ -1529,7 +1625,19 @@ export function App() {
           onTogglePanel={
             showingThreadArea ? () => setPanelOpen(open => !open) : undefined
           }
-          panelTabs={<PanelTabs tab={panelTab} onTab={setPanelTab} />}
+          panelTabs={
+            barPosition === 'top' ? (
+              <PanelTabs
+                tab={panelTab}
+                onTab={setPanelTab}
+                badges={panelBadges}
+                position={barPosition}
+                onPosition={setBarPosition}
+              />
+            ) : (
+              <PanelTitle tab={panelTab} />
+            )
+          }
         >
           <Titlebar
             settingsTab={
@@ -2407,7 +2515,14 @@ export function App() {
                       >
                         <FileView
                           tab={t}
+                          at={gitAt}
                           active={active}
+                          viewed={viewed.has(t.path)}
+                          onToggleViewed={
+                            typeof gitAt === 'string'
+                              ? () => reviewState.toggleViewed(t.path)
+                              : undefined
+                          }
                           onBack={() => selectTab(null)}
                           onClose={() => closeTab(t.id)}
                         />
@@ -2479,8 +2594,19 @@ export function App() {
               <RightPanel
                 tab={panelTab}
                 size={panelWidth}
-                files={
-                  cloudThread || placement === 'cloud' ? (
+                tabs={
+                  barPosition === 'side' && (
+                    <PanelTabs
+                      tab={panelTab}
+                      onTab={setPanelTab}
+                      badges={panelBadges}
+                      position={barPosition}
+                      onPosition={setBarPosition}
+                    />
+                  )
+                }
+                panels={{
+                  files: cloudHere ? (
                     <p className="px-4 py-2 type-small text-muted-ink">
                       A cloud thread's files aren't on this machine.
                     </p>
@@ -2494,32 +2620,66 @@ export function App() {
                         showingArtifact && activeFile ? activeFile.path : null
                       }
                       onSelect={path => setActiveTabId(openFileTab(path))}
+                      search={fileSearch}
                     />
-                  )
-                }
-                changes={
-                  <SourceControl
-                    threadId={session?.threadId ?? null}
-                    changes={changes}
-                    diffs={diffs}
-                    statuses={statuses}
-                    comments={review}
-                    viewed={viewed}
-                    git={git}
-                    cloud={cloudThread || placement === 'cloud'}
-                    onOpen={path => {
-                      setReviewMode('files');
-                      setShowChanges(true);
-                      // The page's file cards are drawn on the next frame.
-                      requestAnimationFrame(() =>
-                        document
-                          .getElementById(anchor(path))
-                          ?.scrollIntoView({block: 'start'}),
-                      );
-                    }}
-                    onViewAll={() => setShowChanges(true)}
-                  />
-                }
+                  ),
+                  agents: (
+                    <AgentSessionsPanel
+                      place={place}
+                      active={panelTab === 'agents'}
+                      onRun={
+                        local && !cloudHere
+                          ? command => void runInTerminal(command)
+                          : undefined
+                      }
+                    />
+                  ),
+                  changes: (
+                    <SourceControl
+                      at={gitAt}
+                      place={cloudHere ? undefined : (place ?? undefined)}
+                      changes={changes}
+                      diffs={diffs}
+                      statuses={statuses}
+                      comments={review}
+                      viewed={viewed}
+                      git={git}
+                      cloud={cloudHere}
+                      worktrees={project?.worktrees ?? []}
+                      hasPr={hasPr}
+                      onOpen={path => {
+                        setReviewMode('files');
+                        setShowChanges(true);
+                        // The page's file cards are drawn on the next frame.
+                        requestAnimationFrame(() =>
+                          document
+                            .getElementById(anchor(path))
+                            ?.scrollIntoView({block: 'start'}),
+                        );
+                      }}
+                      onOpenFile={(path, stage) =>
+                        setActiveTabId(openFileTab(path, stage))
+                      }
+                      onViewAll={() => setShowChanges(true)}
+                      onCreatePr={() => setPanelTab('checks')}
+                    />
+                  ),
+                  checks: (
+                    <ChecksPanel
+                      place={place}
+                      active={panelTab === 'checks'}
+                      onStatus={setChecksStatus}
+                      onHasPr={setHasPr}
+                    />
+                  ),
+                  ports: (
+                    <PortsPanel
+                      place={cloudHere ? null : place}
+                      active={panelTab === 'ports'}
+                      onOpenUrl={url => void openInBrowserTab(url)}
+                    />
+                  ),
+                }}
               />
             )}
           </div>

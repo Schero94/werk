@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {existsSync, mkdtempSync, readdirSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {test} from 'node:test';
+
+import {createHost} from '../src/index.ts';
+import {testEnv} from './host-env.ts';
+
+async function setup() {
+  const base = mkdtempSync(join(tmpdir(), 'rokura-explorer-'));
+  const app = join(base, 'app');
+  const host = createHost({
+    env: testEnv(join(base, 'data')),
+    loadCatalog: false,
+  });
+
+  const {store} = host.context;
+  const project = store.createProject({
+    name: 'app',
+    sources: [{kind: 'folder', path: app}],
+  });
+
+  const thread = store.createThread(project.id, 't');
+  store.setActive(project.id, thread.id);
+
+  return {host, app};
+}
+
+test('createEntry makes a file or folder, and refuses to overwrite one that exists', async () => {
+  const {host, app} = await setup();
+
+  await host.handlers.createEntry('app/new.txt', 'file');
+  assert.ok(existsSync(join(app, 'new.txt')));
+
+  await host.handlers.createEntry('app/sub', 'folder');
+  assert.ok(existsSync(join(app, 'sub')));
+
+  await assert.rejects(
+    async () => host.handlers.createEntry('app/new.txt', 'file'),
+    /already exists/,
+  );
+
+  await host.dispose(0);
+});
+
+test('renamePath moves a file within its folder, and refuses a backslash or a name already taken', async () => {
+  const {host, app} = await setup();
+
+  await host.handlers.createEntry('app/a.txt', 'file');
+  await host.handlers.createEntry('app/b.txt', 'file');
+
+  await host.handlers.renamePath('app/a.txt', 'renamed.txt');
+  assert.ok(!existsSync(join(app, 'a.txt')));
+  assert.ok(existsSync(join(app, 'renamed.txt')));
+
+  await assert.rejects(
+    async () => host.handlers.renamePath('app/renamed.txt', 'evil\\txt'),
+    /backslash/,
+  );
+
+  await assert.rejects(
+    async () => host.handlers.renamePath('app/renamed.txt', 'b.txt'),
+    /already exists/,
+  );
+
+  await host.dispose(0);
+});
+
+test('renamePath changes only the case of a name, even on a case-insensitive disk', async () => {
+  const {host, app} = await setup();
+
+  await host.handlers.createEntry('app/Foo.txt', 'file');
+  await host.handlers.renamePath('app/Foo.txt', 'foo.txt');
+  assert.ok(readdirSync(app).includes('foo.txt'));
+  assert.ok(!readdirSync(app).includes('Foo.txt'));
+
+  await host.dispose(0);
+});
+
+test('renamePath moves a file to a destination path with a slash, across folders', async () => {
+  const {host, app} = await setup();
+
+  await host.handlers.createEntry('app/sub', 'folder');
+  await host.handlers.createEntry('app/a.txt', 'file');
+
+  await host.handlers.renamePath('app/a.txt', 'app/sub/a.txt');
+  assert.ok(!existsSync(join(app, 'a.txt')));
+  assert.ok(existsSync(join(app, 'sub', 'a.txt')));
+
+  await host.handlers.createEntry('app/sub/clash.txt', 'file');
+  await host.handlers.createEntry('app/clash.txt', 'file');
+
+  await assert.rejects(
+    async () => host.handlers.renamePath('app/clash.txt', 'app/sub/clash.txt'),
+    /already exists/,
+  );
+
+  await host.dispose(0);
+});
+
+test('renamePath refuses to move a folder into itself or its own child', async () => {
+  const {host} = await setup();
+
+  await host.handlers.createEntry('app/sub', 'folder');
+  await host.handlers.createEntry('app/sub/child', 'folder');
+
+  await assert.rejects(
+    async () => host.handlers.renamePath('app/sub', 'app/sub/moved'),
+    /itself/,
+  );
+
+  await assert.rejects(
+    async () => host.handlers.renamePath('app/sub', 'app/sub/child/moved'),
+    /itself/,
+  );
+
+  await host.dispose(0);
+});
+
+test('duplicatePath copies a file beside itself, numbering repeats', async () => {
+  const {host, app} = await setup();
+
+  await host.handlers.createEntry('app/a.txt', 'file');
+
+  const first = await host.handlers.duplicatePath('app/a.txt');
+  assert.equal(first, 'app/a copy.txt');
+  assert.ok(existsSync(join(app, 'a copy.txt')));
+
+  const second = await host.handlers.duplicatePath('app/a.txt');
+  assert.equal(second, 'app/a copy 2.txt');
+  assert.ok(existsSync(join(app, 'a copy 2.txt')));
+
+  await host.dispose(0);
+});
+
+test('duplicatePath copies a folder and its contents', async () => {
+  const {host, app} = await setup();
+
+  await host.handlers.createEntry('app/sub', 'folder');
+  await host.handlers.createEntry('app/sub/inner.txt', 'file');
+
+  const dup = await host.handlers.duplicatePath('app/sub');
+  assert.equal(dup, 'app/sub copy');
+  assert.ok(existsSync(join(app, 'sub copy', 'inner.txt')));
+
+  await host.dispose(0);
+});
+
+test('listDir shows dotfiles and git-ignored files by default, and can hide either', async () => {
+  const {host, app} = await setup();
+
+  await host.handlers.createEntry('app/visible.txt', 'file');
+  await host.handlers.createEntry('app/.hidden', 'file');
+  execFileSync('git', ['init', '-q'], {cwd: app});
+  writeFileSync(join(app, '.gitignore'), 'ignored.txt\n');
+  await host.handlers.createEntry('app/ignored.txt', 'file');
+
+  const names = (es: {name: string}[]) => es.map(e => e.name).sort();
+
+  assert.deepEqual(
+    names(await host.handlers.listDir('app')),
+    ['.gitignore', '.hidden', 'ignored.txt', 'visible.txt'].sort(),
+  );
+
+  assert.deepEqual(
+    names(await host.handlers.listDir('app', {dotfiles: false, ignored: true})),
+    ['ignored.txt', 'visible.txt'],
+  );
+
+  assert.deepEqual(
+    names(await host.handlers.listDir('app', {dotfiles: true, ignored: false})),
+    ['.gitignore', '.hidden', 'visible.txt'],
+  );
+
+  await host.dispose(0);
+});
+
+test('deletePath removes a file for good when there is no desktop shell to trash it', async () => {
+  const {host, app} = await setup();
+
+  await host.handlers.createEntry('app/gone.txt', 'file');
+  assert.ok(existsSync(join(app, 'gone.txt')));
+
+  await host.handlers.deletePath('app/gone.txt');
+  assert.ok(!existsSync(join(app, 'gone.txt')));
+
+  await host.dispose(0);
+});

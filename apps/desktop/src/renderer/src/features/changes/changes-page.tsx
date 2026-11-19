@@ -503,6 +503,10 @@ function FileCard({
             <p className="px-4 py-6 text-center type-small text-error-ink">
               {diff.error}
             </p>
+          ) : diff.binary ? (
+            <p className="px-4 py-6 text-center type-small text-muted-ink">
+              Binary file changed; there's no text diff to show.
+            </p>
           ) : !near && !draft && comments.length === 0 && !notes?.length ? (
             // Off screen, a placeholder about the diff's size stands in: an editor per file stalls a page of hundreds.
             <div style={{height: placeholderHeight(change, diff)}} />
@@ -565,7 +569,7 @@ function AllReviewed({
 }
 
 /** A file header's "Viewed" mark: a circle that ticks green. */
-function ViewedToggle({
+export function ViewedToggle({
   viewed,
   onToggle,
 }: {
