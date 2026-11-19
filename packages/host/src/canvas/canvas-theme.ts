@@ -280,7 +280,7 @@ const HSL_TRIPLE = /^-?[\d.]+(deg)?\s+[\d.]+%\s+[\d.]+%(\s*\/\s*[\d.]+%?)?$/;
  * Custom properties declared on :root or in a Tailwind @theme block, by theme: "" for the plain root, else the name
  * in `:root[data-theme='x']` or `:root.x`. Dark-mode blocks and nested selectors are left out.
  */
-export function rootProperties(css: string): Map<string, Map<string, string>> {
+function rootProperties(css: string): Map<string, Map<string, string>> {
   const themes = new Map<string, Map<string, string>>();
   const block =
     /(^|[\s,}])(:root((?:\[[^\]]+\]|\.[\w-]+)*)|@theme(?:\s+inline)?)\s*\{([^}]*)\}/g;
@@ -365,9 +365,7 @@ const ROLES: Record<Role, RegExp[]> = {
 };
 
 /** The theme a stylesheet's custom properties describe, or null when they don't name an accent and a base colour. */
-export function tokensFromProperties(
-  props: Map<string, string>,
-): ThemeTokens | null {
+function tokensFromProperties(props: Map<string, string>): ThemeTokens | null {
   const t: ThemeTokens = {};
   const names = [...props.keys()];
 
@@ -433,7 +431,7 @@ const detected = new Map<
 const RECHECK_MS = 60_000;
 
 /** The project's own design tokens, if it has any, from the stylesheet that fills the most roles. Cached per project. */
-export function detectProjectTheme(projectDir: string): Detected | null {
+function detectProjectTheme(projectDir: string): Detected | null {
   const hit = detected.get(projectDir);
   const now = Date.now();
 

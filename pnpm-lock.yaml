@@ -63,9 +63,6 @@ importers:
       '@n8n-loop/config':
         specifier: workspace:*
         version: link:../../packages/config
-      '@n8n-loop/core':
-        specifier: workspace:*
-        version: link:../../packages/core
       '@n8n-loop/host':
         specifier: workspace:*
         version: link:../../packages/host
@@ -159,9 +156,6 @@ importers:
       vite:
         specifier: ^7.3.6
         version: 7.3.6(@types/node@24.19.1)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.15)(yaml@2.9.1)
-      zod:
-        specifier: ^4.6.5
-        version: 4.6.5
 
   apps/server:
     dependencies:

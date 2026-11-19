@@ -78,7 +78,7 @@ export function realish(p: string): string {
   }
 }
 
-export const SNAPSHOT_LIMITS = {maxBytes: 50 * 1024 * 1024, maxFiles: 5000};
+const SNAPSHOT_LIMITS = {maxBytes: 50 * 1024 * 1024, maxFiles: 5000};
 
 /**
  * Copies a built preview to where it's kept with the thread, replacing an earlier copy. Symlinks are skipped, so a

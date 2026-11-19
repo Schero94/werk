@@ -32,7 +32,7 @@ type State = z.infer<typeof State>;
 type MomentKind = 'turn' | 'step';
 
 /** A word is everyday once it's in this share of threads, after this many threads are counted. */
-export const EVERYDAY_THREAD_SHARE = 0.15;
+const EVERYDAY_THREAD_SHARE = 0.15;
 const EVERYDAY_AFTER_THREADS = 20;
 const KEEP_COUNTED = 2000;
 /** Words in fewer threads than this are dropped when the file grows past `KEEP_WORDS`. */

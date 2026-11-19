@@ -89,7 +89,7 @@ function refresh(match: StoredSource, input: SourceInput): StoredSource {
 }
 
 /** A repository URL compared loosely: no trailing `.git` or slash, any case. */
-export function normalizeRepoUrl(url: string): string {
+function normalizeRepoUrl(url: string): string {
   return url
     .trim()
     .replace(/\/+$/, '')
@@ -118,11 +118,6 @@ export function sourceProblem(a: StoredSource): string | null {
     case 'repo':
       return null;
   }
-}
-
-/** The folder a source has on this host, or null for a repository known only by URL. */
-export function sourcePath(a: StoredSource): string | null {
-  return a.kind === 'folder' ? a.path : null;
 }
 
 export function toPublicSource(a: StoredSource): Source {

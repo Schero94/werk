@@ -93,7 +93,7 @@ export function resolveRuntime(
 }
 
 /** A thread's own effort when its model offers it (an automation's run keeps one), else the model's setting. */
-export function threadEffort(
+function threadEffort(
   config: ModelConfig,
   own: string | undefined,
 ): string | null {

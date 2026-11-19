@@ -45,7 +45,7 @@ export function finishAfterLoopProbe(ms: number): void {
 }
 
 /** Records the last stage and writes the line; later marks are ignored. */
-export function finish(stage: string): void {
+function finish(stage: string): void {
   if (written) return;
   mark(stage);
   written = true;

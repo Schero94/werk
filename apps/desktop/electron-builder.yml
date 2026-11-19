@@ -15,7 +15,7 @@ files:
 extraResources:
   - from: ../../packages/host/skills
     to: skills
-  # The design kit's files (packages/host/src/canvas-assets.ts), which pages load from the app instead of the network:
+  # The design kit's files (packages/host/src/canvas/canvas-assets.ts), which pages load from the app instead of the network:
   # Resources/kit. Only these three files, not their packages, which are devDependencies and don't ship.
   - from: node_modules/mermaid/dist
     to: kit

@@ -21,7 +21,7 @@ import {readJsonFile} from '../stores/json-file';
 import {dayKey} from '../usage';
 
 /** Dreaming's model calls show on the usage page under this pseudo-thread. */
-export const DREAM_THREAD_ID = 'memory-dreaming';
+const DREAM_THREAD_ID = 'memory-dreaming';
 /** Days of dreaming usage kept. */
 const KEEP_USAGE_DAYS = 400;
 

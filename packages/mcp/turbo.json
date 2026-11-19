@@ -1,4 +1,4 @@
 {
   "extends": ["//"],
-  "tags": ["runtime"]
+  "tags": ["runtime", "mcp"]
 }

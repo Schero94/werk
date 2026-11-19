@@ -7,7 +7,7 @@
  * through `ignore(reason)`, so it's still seen when it fails.
  */
 
-export type LogLevel = 'info' | 'warn' | 'error';
+type LogLevel = 'info' | 'warn' | 'error';
 
 export interface Logger {
   info(message: string, err?: unknown): void;

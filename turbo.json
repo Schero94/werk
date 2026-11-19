@@ -26,6 +26,12 @@
       },
       "runtime": {
         "dependencies": {"deny": ["app"]}
+      },
+      "core": {
+        "dependencies": {"deny": ["mcp", "host"]}
+      },
+      "mcp": {
+        "dependencies": {"deny": ["host"]}
       }
     }
   }

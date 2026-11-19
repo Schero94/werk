@@ -14,7 +14,7 @@ import {type NotCarried, turnDiff} from './turns';
  */
 
 /** A repository a thread works in, as the history knows it. */
-export interface HistoryRepo {
+interface HistoryRepo {
   /** Stable across machines: the repository's canonical remote, else its folder's name. */
   key: string;
   /** Its canonical remote, e.g. `github.com/acme/api`, or null when it has none. */

@@ -39,9 +39,7 @@ export function canonicalRemote(url: string): string {
 }
 
 /** Which repository `dir` is a checkout of, or undefined when it isn't in one. */
-export async function repoIdentity(
-  dir: string,
-): Promise<RepoIdentity | undefined> {
+async function repoIdentity(dir: string): Promise<RepoIdentity | undefined> {
   if (!(await repoRoot(dir))) return undefined;
   const url = await git(dir, ['remote', 'get-url', 'origin']).catch(() => '');
 

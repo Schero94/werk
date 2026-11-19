@@ -50,7 +50,7 @@ export const placementOf = (w: StoredWorktree): Placement =>
 export const nameOf = (w: {name?: string; repos: WorktreeRepo[]}) =>
   w.name ?? w.repos[0]?.branch ?? 'the worktree';
 
-export const worktreeResult = (
+const worktreeResult = (
   message: string,
   parts: Partial<WorktreeResult> & {
     warnings?: string[];
@@ -245,8 +245,6 @@ export function worktreePlaces(ctx: AppContext) {
     changed,
   };
 }
-
-export type WorktreePlaces = ReturnType<typeof worktreePlaces>;
 
 /** What an update from the base branch says, in the place named by `where`. */
 function synced(
@@ -1026,5 +1024,3 @@ export function worktreeService(ctx: AppContext) {
     remove,
   };
 }
-
-export type WorktreeService = ReturnType<typeof worktreeService>;

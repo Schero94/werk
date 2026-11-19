@@ -35,7 +35,7 @@ export interface MemoryStats {
 const who = (actor: MemoryRevision['actor']) =>
   actor === 'user' ? 'user' : actor.startsWith('dream:') ? 'dream' : 'thread';
 
-export function memoryStats(
+function memoryStats(
   revisions: readonly MemoryRevision[],
   proposals: readonly MemoryProposal[],
   entries: readonly {

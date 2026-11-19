@@ -1,9 +1,11 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "ignore": ["**/components/ui/**", ".agents/**"],
+  "ignoreBinaries": ["ditto", "pkill", "plutil", "rg"],
   "workspaces": {
     "apps/desktop": {
-      "entry": ["scripts/*.{cjs,mjs}"]
+      "entry": ["scripts/*.{cjs,mjs}"],
+      "ignoreDependencies": ["elkjs", "mermaid"]
     },
     "apps/web": {
       "ignoreDependencies": ["@fontsource-variable/inter"]
@@ -12,7 +14,8 @@
       "entry": ["scripts/*.{mjs,ts}"]
     },
     "packages/host": {
-      "entry": ["scripts/*.ts"]
+      "entry": ["scripts/*.ts"],
+      "ignoreDependencies": ["@fontsource-variable/inter", "elkjs", "mermaid"]
     }
   }
 }

@@ -62,7 +62,7 @@ export function readThreadBundle(bytes: Uint8Array): ReadBundle {
 }
 
 /** The model an import will run on here: theirs when it's enabled, else the default. */
-export function importModel(
+function importModel(
   settings: SettingsStore,
   runtime: BundleRuntime | undefined,
 ): {id: string; name: string; theirs: boolean} | null {
