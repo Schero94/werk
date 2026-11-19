@@ -7,30 +7,15 @@ import {
   type CoreEvent,
   type CoreEventInput,
   type MessageIntent,
-  type PendingAction,
-  type PermissionRule,
   STEERED,
-  type TurnRuntime,
   type TurnStatus,
   type Usage,
 } from '@n8n-loop/protocol';
-import {
-  APICallError,
-  type LanguageModel,
-  type ModelMessage,
-  RetryError,
-  streamText,
-  type ToolResultPart,
-} from 'ai';
+import {type ModelMessage, streamText, type ToolResultPart} from 'ai';
 
-import {type Jobs, jobNotes} from '../../execution/jobs.ts';
-import type {Sandbox} from '../../execution/sandbox.ts';
-import {isToolOutput} from '../../execution/tool-output.ts';
+import type {Jobs} from '../../execution/jobs.ts';
 import {
-  type AttachmentReader,
-  type ModelInputs,
   resolveAttachments,
-  toolImageOutput,
   userContent,
 } from '../../intelligence/attachments.ts';
 import {
@@ -47,9 +32,9 @@ import {
   contextBreakdown,
   type PromptSizes,
   promptSizes,
-  textLength,
   toolSizes,
 } from '../../intelligence/context/context-breakdown.ts';
+import {jobNotes} from '../../intelligence/context/job-notes.ts';
 import {
   appendToResults,
   contextWindowNotes,
@@ -61,231 +46,49 @@ import {
   toldIn,
   withTold,
 } from '../../intelligence/context/notes.ts';
-import {
-  type AgentRole,
-  buildSystemPrompt,
-} from '../../intelligence/context/system-prompt.ts';
+import {buildSystemPrompt} from '../../intelligence/context/system-prompt.ts';
 import {workspaceWatch} from '../../intelligence/context/workspace-watch.ts';
-import {
-  changedFiles,
-  hashFiles,
-  latestObservation,
-  latestResume,
-  type MemoryEvent,
-  type MemoryModel,
-  modelView,
-  observe,
-  resumeFrom,
-  touchedFiles,
-  withObservation,
-  withResume,
-  withTime,
-} from '../../intelligence/memory/index.ts';
+import {modelView, withTime} from '../../intelligence/memory/index.ts';
 import type {
   CallInfo,
-  MemoryPolicy,
   ModelHarness,
 } from '../../intelligence/models/harness/harness.ts';
 import {baseModelHarness} from '../../intelligence/models/harness/registry.ts';
-import type {ProviderOptions} from '../../intelligence/models/model-config.ts';
 import {modelToolSet} from '../../intelligence/tool-view.ts';
-import {MEMORY_EVENT, OUTPUT, PART, ROLE} from '../../shared/constants.ts';
+import {DEFAULT_MODEL_INPUTS, PART, ROLE} from '../../shared/constants.ts';
+import {errorMessage} from '../../shared/errors.ts';
 import {wellFormedDeep} from '../../shared/text.ts';
+import {READ_HISTORY} from '../../shared/tool-names.ts';
 import {historyTool} from '../capabilities/history-tool.ts';
 import {
   assembleTools,
   NO_PROVIDER,
   type ToolProvider,
 } from '../capabilities/providers.ts';
-import {
-  type Gate,
-  type PolicyContext,
-  type SpawnContext,
-  specsOf,
-  type Tool,
-  type ToolImage,
-  type ToolResult,
-} from '../capabilities/tools/define-tool.ts';
+import {specsOf, type Tool} from '../capabilities/tools/define-tool.ts';
 import {builtinTools, type Tools} from '../capabilities/tools/registry.ts';
-import {decideExternal} from '../policy/approval-policy.ts';
-import {
-  checkRules,
-  type Permissions,
-  suggestRules,
-} from '../policy/permission-rules.ts';
+import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
+import {ContextBudget} from './context-budget.ts';
+import {errorSource, staleThinking, turnErrorMessage} from './errors.ts';
 import {
   closeUnansweredCalls,
   dropSignedThinking,
   lastAssistantText,
 } from './history.ts';
-import {
-  applyGates,
-  chain,
-  type Middleware,
-  type ToolCallInfo,
-} from './middleware.ts';
-import type {Checkpoint, ChildOptions, ChildRun, TurnResult} from './types.ts';
+import {MemoryScheduler} from './memory-scheduler.ts';
+import {chain} from './middleware.ts';
+import type {SessionOptions} from './session-options.ts';
+import {type PendingCall, ToolRunner} from './tool-runner.ts';
+import type {ChildOptions, ChildRun, TurnResult} from './types.ts';
 
+export type {SessionOptions} from './session-options.ts';
 export type {TurnResult} from './types.ts';
 
 /**
- * When to write observations and resume from them, over the model harness's policy; see memory/index.ts. Without a
- * known context window, the shares never apply: turns aren't observed (unless one would overrun), the log is never
- * reflected, and an expired cache always resumes from what observations there are.
+ * One thread's agent loop: takes the user's turns, calls the model step by step and runs the tools it asks for. The rest
+ * lives beside it: asking for approval (policy/approval-flow.ts), running tools (tool-runner.ts), observational memory
+ * (memory-scheduler.ts), the context window's budget (context-budget.ts) and what a failed turn says (errors.ts).
  */
-export interface MemoryOptions extends Partial<MemoryPolicy> {
-  /** The model the Observer and Reflector run on; the session's own by default. A cheap, fast one is best. */
-  model?: MemoryModel;
-  /** Long-term memory as rendered for the prompt, shown to the Observer so it doesn't suggest keeping it again. */
-  longTerm?: () => Promise<string | undefined>;
-}
-
-/**
- * The policy before the model harness adjusts it. Every provider is taken to cache the prompt, and to keep it 5
- * minutes after the last call, unless a harness layer knows better.
- */
-const MEMORY_DEFAULTS: MemoryPolicy = {
-  // Half of observeAtShare: when the cache expires, at most this much history isn't observed yet and is sent whole.
-  observeNewShare: 0.1,
-  observeMidTurnAtShare: 0.6,
-  waitAtShare: 0.9,
-  observeAtShare: 0.2,
-  reflectAtShare: 0.15,
-  reflectToShare: 0.09,
-  workingSetShare: 0.01,
-  cacheTtlMs: 5 * 60_000,
-  retryMs: 30_000,
-};
-
-type MemorySettings = MemoryPolicy & {model: MemoryModel};
-
-/** Cap on tool output copied into events, so large reads don't flood clients. */
-const MAX_EVENT_OUTPUT = 50_000;
-
-/** Most calls from one model reply that run at the same time. */
-const MAX_PARALLEL_CALLS = 8;
-
-export interface SessionOptions {
-  model: LanguageModel;
-  /**
-   * The model's id, e.g. "anthropic/claude-sonnet-4-5". Observations record it, so a thread continued on another model,
-   * whose prompt cache holds nothing of it, resumes from them.
-   */
-  modelId?: string;
-  /** Provider-specific request options, e.g. the reasoning effort. */
-  providerOptions?: ProviderOptions;
-  /** Shapes each call for `model`: prompt, tools, messages, request options. From `resolveModel`; the base harness by default. */
-  modelHarness?: ModelHarness;
-  sandbox: Sandbox;
-  /**
-   * The thread's background commands, kept by the host across the sessions it builds for the thread. Without it (or on
-   * a sandbox that isn't `longRunning`), commands end with their call. Subagents never get it.
-   */
-  jobs?: Jobs;
-  policy?: ApprovalPolicy;
-  /** Maximum model calls per user turn. */
-  maxSteps?: number;
-  id?: string;
-  /** Conversation to resume, as previously read from `history`. */
-  history?: ModelMessage[];
-  /** `seq` of the first event, so a resumed session continues its numbering. */
-  firstSeq?: number;
-  /** The built-in tools to offer; all of them by default. */
-  tools?: Tools;
-  /**
-   * Tools beyond the built-in ones (subagents, skills, MCP, the host's), loaded when the first turn starts and again at
-   * the start of the turn after `reloadTools` or a provider's `onChange`.
-   */
-  loadTools?: () => Promise<ToolProvider>;
-  /** Who the agent is and how it works; the main agent's by default. */
-  role?: AgentRole;
-  /** Groups model calls that share a prompt prefix, for providers that route on it; the session id by default. */
-  cacheKey?: string;
-  /**
-   * How the next turn runs, recorded on its `turn.started`. Asked once per turn; returns undefined when nothing changed
-   * since the thread's last stamp, so unchanged turns aren't stamped again.
-   */
-  runtime?: () => TurnRuntime | undefined;
-  /** Reads attached files. Without it, messages with attachments are refused. */
-  readAttachment?: AttachmentReader;
-  /** What the model accepts beyond text; other attachments reach it as text or as a note naming the file. */
-  modelInputs?: ModelInputs;
-  /**
-   * Stores an image a tool returned with the thread's attachments, for `readAttachment` to read back by the id it
-   * returns, possibly downscaled and so with another type. Without it, the model is told the image was left out.
-   */
-  saveImage?: (image: ToolImage) => Promise<{id: string; mediaType: string}>;
-  /** The model's context window in tokens, so the agent can be told when the conversation nears it. */
-  contextWindow?: number;
-  /**
-   * Tell the agent which files changed between its turns, and during a turn between its steps, which the user or
-   * another program did. On by default for sessions with extra tools (the main agent's), off for subagents.
-   * `intervalMs` is the least time between checks during a turn.
-   */
-  watchWorkspace?: boolean | {intervalMs: number};
-  /**
-   * Observational memory: condense long threads while their prompt cache is warm, and resume from that after the cache
-   * expires. On by default for sessions with extra tools (the main agent's), off for subagents.
-   */
-  memory?: boolean | MemoryOptions;
-  /** What the memory did and what it cost, e.g. for logging. */
-  onMemory?: (event: MemoryEvent) => void;
-  /** Wraps model calls, tool runs and approval decisions, first one outermost. Subagents get the same. */
-  middleware?: Middleware[];
-  /** Saved allow and deny rules, checked after the policy and middleware. Subagents get the same. */
-  permissions?: Permissions;
-  onEvent: (event: CoreEvent) => void;
-  /**
-   * Called each time the conversation moves on: the user's message, each model reply, each tool result. A host that
-   * saves it before returning loses at most the step in progress if the app dies.
-   */
-  onCheckpoint?: (checkpoint: Checkpoint) => void;
-  /**
-   * Asks about gated calls on this session's behalf instead of emitting its own approval events. A subagent's events
-   * don't reach the client, so its questions go to the parent, whose card the user can see and answer.
-   */
-  /** For a subagent, the policy of the thread that started it; see PolicyContext.parentPolicy. */
-  parentPolicy?: ApprovalPolicy;
-  askApproval?: (
-    gate: Gate,
-    callId: string,
-    signal?: AbortSignal,
-  ) => Promise<ApprovalOutcome>;
-}
-
-type ApprovalOutcome =
-  | {approved: false; note?: string}
-  | {approved: true; action: PendingAction};
-
-/** How far each policy lets the agent go, so a child run never gets more than its parent. */
-const POLICY_RANK: Record<ApprovalPolicy, number> = {
-  'read-only': 0,
-  ask: 1,
-  auto: 2,
-  yolo: 3,
-};
-
-function narrowerPolicy(a: ApprovalPolicy, b: ApprovalPolicy): ApprovalPolicy {
-  return POLICY_RANK[a] <= POLICY_RANK[b] ? a : b;
-}
-
-interface ApprovalDecision {
-  approved: boolean;
-  note?: string;
-  revised?: PendingAction;
-  remember?: PermissionRule[];
-}
-
-interface PendingCall {
-  toolCallId: string;
-  /** Rokura's name for the tool. */
-  toolName: string;
-  /** The name the model called it by, when the model harness renamed it. */
-  modelToolName?: string;
-  input: unknown;
-  error?: string;
-}
-
 export class Session {
   readonly id: string;
   private readonly opts: SessionOptions & {
@@ -293,7 +96,6 @@ export class Session {
     maxSteps: number;
   };
   private readonly messages: ModelMessage[] = [];
-  private readonly approvals = new Map<string, (d: ApprovalDecision) => void>();
   private tools: Tools;
   private extra: ToolProvider = NO_PROVIDER;
   /** Stops the current provider's change notifications. */
@@ -309,32 +111,19 @@ export class Session {
   private seq: number;
   /** How much of `messages` the last checkpoint covered. */
   private checkpointed: number;
-  /** The last model call's context size, in tokens. */
-  private contextTokens = 0;
-  /** How many messages `contextTokens` covers; what came after is estimated. */
-  private measuredAt = 0;
-  /** Characters of the tool definitions the model is sent. */
-  private toolChars = 0;
   /** What changed in the workspace between turns, when it's watched. */
   private readonly watch: ReturnType<typeof workspaceWatch> | undefined;
   /** The session's own sources of notes the agent is given as things happen; see context/notes.ts. */
   private readonly noteSources: readonly NoteSource[];
   /** When the last model call ended, which is when the provider's cache was last refreshed. */
   private lastCallAt: number | undefined;
-  /** The observation being written, if any. */
-  private observing: Promise<void> | undefined;
-  /**
-   * Observations that failed in a row. Past `MAX_FORCED_FAILURES`, a turn that's too full stops waiting on new ones and
-   * goes on without, so a broken memory model can't hold every step up for the Observer's whole timeout.
-   */
-  private observeFailures = 0;
-  /** Counts the times turns were taken back, so an observation written meanwhile knows its messages may be gone. */
-  private takenBack = 0;
-  /** The retry of a failed observation, scheduled; see `observe`. */
-  private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly historyTool = historyTool(() => this.messages);
   /** Rokura's tool names by the names the model sees, for tools the model harness renamed. */
   private modelNames: Record<string, string> = {};
+  private readonly budget: ContextBudget;
+  private readonly memory: MemoryScheduler;
+  private readonly approvals: ApprovalFlow;
+  private readonly runner: ToolRunner;
 
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
@@ -343,6 +132,46 @@ export class Session {
     this.seq = firstSeq ?? 0;
     if (history) this.messages.push(...history);
     this.checkpointed = this.messages.length;
+
+    // The helpers share this session's options object, so a policy changed mid-turn reaches them too.
+    const emit = (event: CoreEventInput) => this.emit(event);
+    this.budget = new ContextBudget({
+      messages: this.messages,
+      systemPrompt: () => this.systemPrompt,
+      contextWindow: () => this.opts.contextWindow,
+    });
+
+    this.memory = new MemoryScheduler({
+      opts: this.opts,
+      messages: this.messages,
+      budget: this.budget,
+      harness: () => this.harness,
+      lastCallAt: () => this.lastCallAt,
+      running: () => this.running,
+      emit,
+      changedFrom: index => this.changedFrom(index),
+      checkpoint: () => this.checkpoint(),
+      dropThinking: from => this.dropThinking(from),
+      toolByModelName: name => this.toolByModelName(name),
+    });
+
+    this.approvals = new ApprovalFlow({
+      opts: this.opts,
+      emit,
+      signal: () => this.abort?.signal,
+    });
+
+    this.runner = new ToolRunner({
+      id: this.id,
+      opts: this.opts,
+      approvals: this.approvals,
+      tools: () => this.tools,
+      jobs: () => this.jobs,
+      emit,
+      checkpoint: pending => this.checkpoint(pending),
+      spawn: child => this.spawn(child),
+    });
+
     const watching = this.opts.watchWorkspace ?? Boolean(this.opts.loadTools);
     this.watch = watching
       ? workspaceWatch(
@@ -354,7 +183,7 @@ export class Session {
     const sources: NoteSource[] = [
       ...(this.watch ? [this.watch.source] : []),
       contextWindowNotes(() => ({
-        tokens: this.contextTokens,
+        tokens: this.budget.contextTokens,
         window: this.opts.contextWindow,
       })),
       stepBudgetNotes(this.opts.maxSteps),
@@ -392,7 +221,7 @@ export class Session {
    * it isn't lost.
    */
   get memorySettled(): Promise<void> | undefined {
-    return this.observing;
+    return this.memory.observing;
   }
 
   /** The conversation so far, in a form that can be passed back as `history`. */
@@ -410,14 +239,12 @@ export class Session {
 
         return;
       case 'approval.respond':
-        this.approvals.get(msg.requestId)?.({
+        this.approvals.respond(msg.requestId, {
           approved: msg.decision === 'approve',
           note: msg.note,
           revised: msg.revised,
           ...(msg.remember ? {remember: msg.remember} : {}),
         });
-
-        this.approvals.delete(msg.requestId);
 
         return;
       case 'session.cancel':
@@ -454,15 +281,14 @@ export class Session {
 
   /** Resolves once the observation being written, if any, is done; for hosts and tests that need it settled. */
   async settled(): Promise<void> {
-    await this.observing;
+    await this.memory.observing;
   }
 
   /** Stops listening to tool providers. The session can still run; it just won't hear about changes. */
   dispose(): void {
     this.unwatch?.();
     this.unwatch = undefined;
-    clearTimeout(this.retryTimer);
-    this.retryTimer = undefined;
+    this.memory.dispose();
   }
 
   /** A child run on this session's engine, e.g. a subagent: same ports, no more permissive than this session. */
@@ -503,7 +329,7 @@ export class Session {
       // The top thread's policy, so nested subagents ask exactly when the thread the user sees would.
       parentPolicy: this.opts.parentPolicy ?? this.opts.policy,
       askApproval: (gate, callId, signal) =>
-        this.requestApproval(gate, callId, signal),
+        this.approvals.request(gate, callId, signal),
     });
   }
 
@@ -537,9 +363,7 @@ export class Session {
 
   cancel(): void {
     this.abort?.abort();
-    for (const resolve of this.approvals.values())
-      resolve({approved: false, note: 'Cancelled by user'});
-    this.approvals.clear();
+    this.approvals.cancelAll();
   }
 
   private emit(event: CoreEventInput): void {
@@ -561,11 +385,15 @@ export class Session {
     });
   }
 
+  /** The history changed from `index` on: the next checkpoint covers it. */
+  private changedFrom(index: number): void {
+    this.checkpointed = Math.min(this.checkpointed, index);
+  }
+
   /** Answers the last reply's calls that have no result, so the history stays valid; the next checkpoint covers it. */
   private closeCalls(why: Parameters<typeof closeUnansweredCalls>[1]): void {
     const changed = closeUnansweredCalls(this.messages, why);
-    if (changed !== -1)
-      this.checkpointed = Math.min(this.checkpointed, changed);
+    if (changed !== -1) this.changedFrom(changed);
   }
 
   /**
@@ -575,7 +403,7 @@ export class Session {
   private dropThinking(from: number): boolean {
     const changed = dropSignedThinking(this.messages, from);
     if (changed === -1) return false;
-    this.checkpointed = Math.min(this.checkpointed, changed);
+    this.changedFrom(changed);
 
     return true;
   }
@@ -626,7 +454,7 @@ export class Session {
 
       // A full window needs observations to continue from, however small the last measured call was.
       if (status === 'completed' || status === 'context-full')
-        this.observe(status === 'context-full');
+        this.memory.observe(status === 'context-full');
 
       return result;
     };
@@ -645,7 +473,7 @@ export class Session {
     let quietSeq = this.seq;
 
     try {
-      const inputs = this.opts.modelInputs ?? {image: true, pdf: false};
+      const inputs = this.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
       const content = read
         ? await userContent(text, attachments, read, inputs)
         : text;
@@ -657,41 +485,18 @@ export class Session {
       );
 
       this.checkpoint();
-
-      if (!this.systemPrompt || this.toolsStale) {
-        this.toolsStale = false;
-        this.unwatch?.();
-        this.extra = await (this.opts.loadTools?.() ?? NO_PROVIDER);
-        this.unwatch = this.extra.onChange?.(() => this.reloadTools());
-        this.tools = assembleTools(
-          this.extra,
-          this.opts.tools ?? builtinTools,
-          Boolean(this.opts.loadTools),
-        );
-
-        // Always offered when memory is on, so the tool list doesn't change (and break the cache) on a resume.
-        if (this.memory)
-          this.tools = {...this.tools, read_history: this.historyTool};
-        this.systemPrompt = buildSystemPrompt(
-          this.extra.sections,
-          this.opts.role,
-          {
-            catalog: Boolean(this.opts.loadTools),
-          },
-        );
-      }
-
+      const systemPrompt = await this.loadTools();
       const toolParts = toolSizes(specsOf(this.tools));
-      this.toolChars =
+      this.budget.toolChars =
         (toolParts.tools ?? 0) + (toolParts.skills ?? 0) + (toolParts.mcp ?? 0);
 
       // Over the window, continuing from observations is the one way to fit, whether or not the cache expired: they're
       // brought up to date first, so they cover everything before this message.
-      const over = this.overLimit() > 0;
-      if (over) await this.condense(turnStart);
-      const resumed = await this.resume(
+      const over = this.budget.overLimit() > 0;
+      if (over) await this.memory.condense(turnStart);
+      const resumed = await this.memory.resume(
         turnStart,
-        over ? 'over' : this.crowded() ? 'crowded' : undefined,
+        over ? 'over' : this.memory.crowded() ? 'crowded' : undefined,
       );
 
       // Only the user's own words say what the turn is about: a message the app wrote for them (continue, retry,
@@ -705,7 +510,7 @@ export class Session {
 
       // Saying what memory brought up is not the agent saying or doing anything: the turn can still be taken back.
       quietSeq += this.seq - beforeContext;
-      const prompt = promptSizes(this.systemPrompt, context);
+      const prompt = promptSizes(systemPrompt, context);
       this.promptSizes = {
         ...prompt,
         ...toolParts,
@@ -715,10 +520,10 @@ export class Session {
       };
 
       for (let step = 0; step < this.opts.maxSteps; step++) {
-        if (step > 0) await this.keepFitting(turnStart);
-        const over = this.overLimit();
+        if (step > 0) await this.memory.keepFitting(turnStart);
+        const over = this.budget.overLimit();
         if (over > 0)
-          return finish('context-full', this.contextFullMessage(over));
+          return finish('context-full', this.budget.contextFullMessage(over));
         let calls: PendingCall[] = [];
         let answered = false;
         await chain(
@@ -746,7 +551,7 @@ export class Session {
         }
 
         await this.watch?.beforeTools();
-        await this.runTools(calls, abort.signal, usage, pending);
+        await this.runner.runTools(calls, abort.signal, usage, pending);
         await this.watch?.afterTools();
         const order = new Map(calls.map((c, i) => [c.toolCallId, i]));
         pending.sort(
@@ -784,8 +589,8 @@ export class Session {
       // Messages the app wrote (e.g. continuing an interrupted turn) aren't the user's to edit, so those stay.
       if (abort.signal.aborted && !intent && this.seq === quietSeq) {
         this.messages.length = turnStart;
-        this.takenBack++;
-        this.checkpointed = Math.min(this.checkpointed, turnStart);
+        this.memory.tookBack();
+        this.changedFrom(turnStart);
         this.checkpoint();
 
         return finish('cancelled', undefined, true);
@@ -807,6 +612,32 @@ export class Session {
       this.abort = undefined;
       this.steers.length = 0;
     }
+  }
+
+  /**
+   * Loads the extra tools and builds the system prompt on the first turn and after `reloadTools`; otherwise the turn
+   * keeps the ones it has. Returns the system prompt.
+   */
+  private async loadTools(): Promise<string> {
+    if (this.systemPrompt && !this.toolsStale) return this.systemPrompt;
+    this.toolsStale = false;
+    this.unwatch?.();
+    this.extra = await (this.opts.loadTools?.() ?? NO_PROVIDER);
+    this.unwatch = this.extra.onChange?.(() => this.reloadTools());
+    this.tools = assembleTools(
+      this.extra,
+      this.opts.tools ?? builtinTools,
+      Boolean(this.opts.loadTools),
+    );
+
+    // Always offered when memory is on, so the tool list doesn't change (and break the cache) on a resume.
+    if (this.memory.settings)
+      this.tools = {...this.tools, [READ_HISTORY]: this.historyTool};
+    this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
+      catalog: Boolean(this.opts.loadTools),
+    });
+
+    return this.systemPrompt;
   }
 
   /**
@@ -873,7 +704,7 @@ export class Session {
     if (recalled.length)
       this.emit({type: 'memory.recalled', moment: 'turn', entries: recalled});
 
-    this.checkpointed = Math.min(this.checkpointed, index);
+    this.changedFrom(index);
     this.checkpoint();
 
     return sections;
@@ -893,48 +724,11 @@ export class Session {
     ]).collect(moment, toldIn(this.messages), step, subject, whole);
   }
 
-  /**
-   * By how many tokens the next request would go over the context window, estimated: the last call's measured size
-   * plus what was added since, or when nothing's measured (a new session, or after a resume) the whole request.
-   * Zero or less when it fits or there's no window.
-   */
-  private overLimit(): number {
-    const window = this.opts.contextWindow;
-    if (!window) return 0;
-
-    return this.nextRequestTokens() - window;
-  }
-
-  /** The next request's size in tokens, estimated as `overLimit` describes. */
-  private nextRequestTokens(): number {
-    return this.contextTokens > 0
-      ? this.contextTokens +
-          tokens(textLength(this.messages.slice(this.measuredAt)))
-      : tokens(
-          (this.systemPrompt?.length ?? 0) +
-            this.toolChars +
-            textLength(modelView(this.messages)),
-        );
-  }
-
-  /** The next request's share of the context window; 0 without a window. */
-  private windowShare(): number {
-    const window = this.opts.contextWindow;
-
-    return window ? this.nextRequestTokens() / window : 0;
-  }
-
-  private contextFullMessage(over: number): string {
-    const window = this.opts.contextWindow ?? 0;
-
-    return `The conversation no longer fits this thread's context window: the next request needs about ${window + over} tokens, and the window is ${window}.`;
-  }
-
   /** Adds the messages the user steered with to the conversation, between two steps. False when there were none. */
   private async takeSteers(): Promise<boolean> {
     if (this.steers.length === 0) return false;
     const read = this.opts.readAttachment;
-    const inputs = this.opts.modelInputs ?? {image: true, pdf: false};
+    const inputs = this.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
 
     while (this.steers.length) {
       const {text, attachments} = this.steers[0]!;
@@ -974,54 +768,11 @@ export class Session {
     return this.opts.modelHarness ?? baseModelHarness;
   }
 
-  /** The memory settings, or undefined when it's off. */
-  private get memory(): MemorySettings | undefined {
-    const opt = this.opts.memory ?? Boolean(this.opts.loadTools);
-    if (opt === false) return undefined;
-    const own = {
-      model: this.opts.model,
-      providerOptions: this.opts.providerOptions,
-      ...(this.opts.contextWindow && {contextWindow: this.opts.contextWindow}),
-    };
+  /** A tool by the name the model called it by, which the history keeps. */
+  private toolByModelName(name: string): Tool | undefined {
+    const own = this.modelNames[name] ?? name;
 
-    const policy = this.harness.memory(
-      {...MEMORY_DEFAULTS},
-      {contextWindow: this.opts.contextWindow},
-    );
-
-    return {...policy, model: own, ...(opt === true ? {} : opt)};
-  }
-
-  /** The conversation before `upTo` as it's sent now, in tokens, roughly. */
-  private sentTokens(upTo: number): number {
-    return tokens(
-      (this.systemPrompt?.length ?? 0) +
-        this.toolChars +
-        textLength(modelView(this.messages.slice(0, upTo))),
-    );
-  }
-
-  /**
-   * Whether a conversation this big takes `observeAtShare` of the window: below that, a small one costs little to cache
-   * again, and observations would lose detail for nothing. Always, with no window known.
-   */
-  private worthResuming(sent: number, memory: MemorySettings): boolean {
-    const window = this.opts.contextWindow;
-
-    return !window || sent >= window * memory.observeAtShare;
-  }
-
-  /**
-   * The window the memory's sizes are shares of: the thread model's, or the memory model's when that's smaller, as the
-   * Observer and Reflector must be able to read what they're given. Undefined when neither is known.
-   */
-  private memoryWindow(memory: MemorySettings): number | undefined {
-    const windows = [
-      this.opts.contextWindow,
-      memory.model.contextWindow,
-    ].filter((w): w is number => Boolean(w));
-
-    return windows.length ? Math.min(...windows) : undefined;
+    return Object.hasOwn(this.tools, own) ? this.tools[own] : undefined;
   }
 
   /**
@@ -1078,395 +829,6 @@ export class Session {
     };
   }
 
-  /**
-   * Whether the conversation, as the next request sends it, takes `observeMidTurnAtShare` of the window: a turn started
-   * like that would be told to observe at its first step, so it starts from observations already written instead.
-   */
-  private crowded(): boolean {
-    const memory = this.memory;
-
-    return (
-      Boolean(memory && this.opts.contextWindow) &&
-      this.windowShare() >= memory!.observeMidTurnAtShare
-    );
-  }
-
-  /**
-   * Starts the turn at `turnStart` from the newest observation instead of the whole history, when the cache has expired
-   * since the last model call, so sending the history again would mean caching all of it again. The last call is this
-   * session's, or after a restart the one the observation recorded. Returns whether it did.
-   *
-   * `full` starts from observations even with the cache fresh: `over` when the conversation no longer fits the window
-   * (observations were brought up to date for it), `crowded` when it takes most of it; see `crowded`. Caching the
-   * shorter conversation once costs less than sending the long one with every step of the turn.
-   */
-  private async resume(
-    turnStart: number,
-    full?: 'over' | 'crowded',
-  ): Promise<boolean> {
-    const memory = this.memory;
-    if (!memory) return false;
-    const overLimit = full === 'over';
-    let found = latestObservation(this.messages.slice(0, turnStart));
-    if (!found) return false;
-
-    // Crowded but already continuing from this observation: starting from it again frees nothing.
-    if (
-      full === 'crowded' &&
-      (latestResume(this.messages)?.from ?? 0) >=
-        (resumeFrom(this.messages, found.observation.covers) ?? 0)
-    )
-      full = undefined;
-    const idleMs =
-      Date.now() - Math.max(this.lastCallAt ?? 0, found.observation.at);
-
-    // Written while the thread ran on another model, and no call on this one yet: nothing of it is cached here.
-    const {cacheModel} = found.observation;
-    const switched =
-      this.lastCallAt === undefined &&
-      Boolean(cacheModel) &&
-      cacheModel !== this.opts.modelId;
-
-    if (idleMs <= memory.cacheTtlMs && !full && !switched) return false;
-    // The whole conversation as it's sent now; a small one costs little to cache again, and observations would lose
-    // detail for nothing.
-    const tokensBefore = this.sentTokens(turnStart);
-    if (!overLimit && !this.worthResuming(tokensBefore, memory)) return false;
-
-    // An observation still being written covers more; resuming from the one before would leave it unused. Merely
-    // crowded, the turn doesn't hold up for it: the next turn starts from it.
-    if (this.observing && full !== 'crowded') {
-      await this.observing;
-      found = latestObservation(this.messages.slice(0, turnStart)) ?? found;
-    }
-
-    const from = resumeFrom(this.messages, found.observation.covers);
-    if (from === undefined) return false;
-    const changed = await changedFiles(
-      this.opts.sandbox,
-      found.observation.files,
-    ).catch(() => []);
-
-    // The steps since the observation are sent again, now after the observations instead of the history they followed.
-    this.dropThinking(from);
-    this.messages[turnStart] = withResume(this.messages[turnStart]!, {
-      from,
-      observation: found.index,
-      changed,
-    });
-
-    this.checkpointed = Math.min(this.checkpointed, turnStart);
-    this.checkpoint();
-    this.opts.onMemory?.({
-      type: MEMORY_EVENT.resumed,
-      from,
-      observation: found.index,
-      idleMs,
-      changed,
-    });
-
-    this.emit({
-      type: 'memory.updated',
-      phase: 'resumed',
-      ...(full && {reason: 'limit' as const}),
-      tokensBefore: this.contextTokens > 0 ? this.contextTokens : tokensBefore,
-      tokensAfter: found.observation.tokens,
-    });
-
-    // The request is smaller now; until the next call measures it, it's estimated whole.
-    this.contextTokens = 0;
-
-    return true;
-  }
-
-  /**
-   * After a turn on a long thread, has the Observer add what happened since the last observation to the log, and the
-   * Reflector condense it if it grew too big. In the background; the next turn can start meanwhile.
-   */
-  private observe(
-    force = false,
-    covers = this.messages.length,
-    retry = false,
-  ): void {
-    const memory = this.memory;
-    if (!memory || this.observing) return;
-    clearTimeout(this.retryTimer);
-    this.retryTimer = undefined;
-    // Observations are of use once a resume may start from them, so not before the thread is big enough for one; that
-    // takes knowing the window.
-    if (
-      !force &&
-      (!this.opts.contextWindow ||
-        !this.worthResuming(this.sentTokens(covers), memory))
-    )
-      return;
-    const previous = latestObservation(this.messages)?.observation;
-    if (previous?.covers === covers) return;
-    // After the first observation, wait until enough has happened since to be worth writing up, as a share of the
-    // smaller window: the Observer must be able to read it.
-    const window = this.memoryWindow(memory);
-
-    // A retry catches up on what the failed one couldn't, whatever its size.
-    if (!force && !retry && previous && window) {
-      const fresh = tokens(
-        textLength(this.messages.slice(previous.covers, covers)),
-      );
-
-      if (fresh < window * memory.observeNewShare) return;
-    }
-
-    const startedAt = Date.now();
-    const pending = covers - (previous?.covers ?? 0);
-    this.emit({
-      type: 'memory.updated',
-      phase: 'observing',
-      messages: pending,
-      ...(force && {forced: true}),
-    });
-
-    const failed = (error: string, takenBack = false) => {
-      if (!takenBack) this.observeFailures++;
-      const durationMs = Date.now() - startedAt;
-      this.emit({
-        type: 'memory.updated',
-        phase: 'failed',
-        error,
-        durationMs,
-        messages: pending,
-        failures: this.observeFailures,
-      });
-
-      this.opts.onMemory?.({
-        type: MEMORY_EVENT.failed,
-        error,
-        durationMs,
-        messages: pending,
-        failures: this.observeFailures,
-      });
-
-      if (!takenBack) this.scheduleRetry();
-    };
-
-    // After a turn, a backlog too big for a few Observer calls is caught up over the next turns; when the turn needs
-    // the room, all of it at once. After a failure, one call at a time, so each try is short and its work kept.
-    this.observing = this.writeObservation(
-      memory,
-      covers,
-      this.observeFailures > 0 ? 1 : force ? undefined : MAX_OBSERVER_BATCHES,
-      startedAt,
-    )
-      .then(written => {
-        if (written) this.observeFailures = 0;
-        else failed('The turn it covered was taken back meanwhile', true);
-      })
-      .catch(err => failed(errorMessage(err)))
-      .finally(() => {
-        this.observing = undefined;
-      });
-  }
-
-  /**
-   * Tries a failed observation again after a pause, between turns: the next turn's end would be too late when the
-   * backlog it leaves is what makes the turn slow. A running turn tries again itself, in `keepFitting` and at its end.
-   */
-  private scheduleRetry(): void {
-    const memory = this.memory;
-    if (!memory || this.observeFailures > MAX_OBSERVER_RETRIES) return;
-    clearTimeout(this.retryTimer);
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined;
-      if (!this.running) this.observe(false, this.messages.length, true);
-    }, memory.retryMs);
-
-    this.retryTimer.unref?.();
-  }
-
-  /**
-   * Between the steps of a long turn, keeps it inside the context window: past `observeMidTurnAtShare` the Observer writes up
-   * the turn so far in the background, past `waitAtShare` (or over the window) the turn waits for that, and once
-   * observations of part of this turn are ready, it continues from them and the steps since.
-   */
-  private async keepFitting(turnStart: number): Promise<void> {
-    const memory = this.memory;
-    if (!memory || !this.opts.contextWindow) return;
-    await this.continueMidTurn(turnStart);
-    const tooFull = () =>
-      this.windowShare() >= memory.waitAtShare || this.overLimit() > 0;
-
-    if (tooFull() && this.observing) {
-      await this.observing;
-      await this.continueMidTurn(turnStart);
-    }
-
-    // The Observer keeps failing: going on without it beats waiting out its timeout at every step.
-    if (this.observeFailures >= MAX_FORCED_FAILURES) return;
-
-    if (tooFull()) {
-      this.observe(true);
-      await this.observing;
-      await this.continueMidTurn(turnStart);
-    } else if (this.windowShare() >= memory.observeMidTurnAtShare) {
-      this.observe(true);
-    }
-  }
-
-  /**
-   * Continues the running turn from the newest observation, when it covers part of this turn that the model is still
-   * sent in full: the model gets the observations, then the steps after them. Returns whether it did.
-   */
-  private async continueMidTurn(turnStart: number): Promise<boolean> {
-    const found = latestObservation(this.messages);
-    if (!found) return false;
-    const {covers} = found.observation;
-    const carrier = this.messages[covers - 1];
-    if (
-      covers <= turnStart ||
-      carrier?.role !== ROLE.tool ||
-      found.index !== covers - 1
-    )
-      return false;
-    if ((latestResume(this.messages)?.from ?? 0) >= covers) return false;
-    const tokensBefore = this.nextRequestTokens();
-    const changed = await changedFiles(
-      this.opts.sandbox,
-      found.observation.files,
-    ).catch(() => []);
-
-    // The steps taken while the observation was written are sent again, now after it instead of the turn so far.
-    this.dropThinking(covers);
-    this.messages[covers - 1] = withResume(carrier, {
-      from: covers,
-      observation: found.index,
-      changed,
-    });
-
-    this.checkpointed = Math.min(this.checkpointed, covers - 1);
-    this.checkpoint();
-    // The request is smaller now; until the next call measures it, it's estimated whole.
-    this.contextTokens = 0;
-    this.opts.onMemory?.({
-      type: MEMORY_EVENT.resumed,
-      from: covers,
-      observation: found.index,
-      idleMs: 0,
-      changed,
-    });
-
-    this.emit({
-      type: 'memory.updated',
-      phase: 'resumed',
-      reason: 'limit',
-      midTurn: true,
-      tokensBefore,
-      tokensAfter: this.nextRequestTokens(),
-    });
-
-    return true;
-  }
-
-  /** Waits for observations of everything before `turnStart`, writing them if no observation covers it yet. */
-  private async condense(turnStart: number): Promise<void> {
-    await this.observing;
-    if (
-      latestObservation(this.messages.slice(0, turnStart))?.observation
-        .covers === turnStart
-    )
-      return;
-    this.observe(true, turnStart);
-    await this.observing;
-  }
-
-  /** Writes the observation of the first `covers` messages; false when there was nothing left to write it on. */
-  private async writeObservation(
-    memory: MemorySettings,
-    upTo: number,
-    maxBatches?: number,
-    startedAt = Date.now(),
-  ): Promise<boolean> {
-    if (!this.messages[upTo - 1]) return false;
-    const takenBack = this.takenBack;
-    const before = this.messages.slice(0, upTo);
-    // The turn's last call, which the cache's age counts from; the Observer's own calls don't refresh it.
-    const lastCallAt = this.lastCallAt ?? Date.now();
-    const previous = latestObservation(before)?.observation;
-    const start = previous?.covers ?? 0;
-    const window = this.memoryWindow(memory);
-    const longTerm =
-      typeof this.opts.memory === 'object'
-        ? await this.opts.memory.longTerm?.().catch(() => undefined)
-        : undefined;
-
-    const result = await observe({
-      ...(longTerm && {longTerm}),
-      memory: memory.model,
-      previous,
-      messages: before.slice(start),
-      ...(window && {
-        reflectAboveTokens: Math.floor(window * memory.reflectAtShare),
-        reflectToTokens: Math.floor(window * memory.reflectToShare),
-        workingSetTokens: Math.floor(window * memory.workingSetShare),
-      }),
-      ...(maxBatches !== undefined && {maxBatches}),
-      // Batches the size of the smaller window, not the memory model's alone: one call over a huge backlog is slow and
-      // the first to time out.
-      ...(window && {batchTokens: Math.floor(window * OBSERVER_BATCH_SHARE)}),
-      signal: AbortSignal.timeout(300_000),
-    });
-
-    const covers = start + result.count;
-    const touched = touchedFiles(
-      this.messages.slice(0, covers),
-      name => this.toolByModelName(name)?.spec,
-    );
-
-    const files = await hashFiles(this.opts.sandbox, touched);
-    // The turn it covers was taken back meanwhile. Compared by count, not identity: messages are replaced in place
-    // (thinking dropped, resume marks) without being taken back.
-    if (this.takenBack !== takenBack || this.messages.length < covers)
-      return false;
-    const current = this.messages[covers - 1]!;
-    const {reflected, usage, durable, count: _, ...memoryState} = result;
-    const model = memory.model.id;
-    const cacheModel = this.opts.modelId;
-    this.messages[covers - 1] = withObservation(current, {
-      ...memoryState,
-      covers,
-      at: lastCallAt,
-      files,
-      reflected,
-      usage,
-      ...(model && {model}),
-      ...(cacheModel && {cacheModel}),
-    });
-
-    this.checkpointed = Math.min(this.checkpointed, covers - 1);
-    // A running turn's next checkpoint covers it, with that turn's pending results.
-    if (!this.running) this.checkpoint();
-    this.emit({
-      type: 'memory.updated',
-      phase: 'observed',
-      reflected,
-      tokensBefore: previous?.tokens ?? 0,
-      tokensAfter: memoryState.tokens,
-      step: usage,
-      ...(model && {model}),
-      durationMs: Date.now() - startedAt,
-      messages: result.count,
-    });
-
-    this.opts.onMemory?.({
-      type: MEMORY_EVENT.observed,
-      durationMs: Date.now() - startedAt,
-      covers,
-      tokens: memoryState.tokens,
-      reflected,
-      usage,
-      durable,
-    });
-
-    return true;
-  }
-
   /** One model call. Streams text to the client and returns the tool calls the model made. */
   private async modelStep(
     signal: AbortSignal,
@@ -1519,7 +881,7 @@ export class Session {
 
             // Each call resends the whole conversation, so this call's input plus its reply is the context size.
             if (input > 0) {
-              this.contextTokens = input + output;
+              this.budget.contextTokens = input + output;
               this.emit({
                 type: 'context.updated',
                 contextTokens: input + output,
@@ -1576,7 +938,8 @@ export class Session {
 
     const responseMessages = await result.responseMessages;
     this.messages.push(...responseMessages);
-    if (this.contextTokens > 0) this.measuredAt = this.messages.length;
+    if (this.budget.contextTokens > 0)
+      this.budget.measuredAt = this.messages.length;
 
     // The SDK already answers some invalid calls itself; don't answer those twice.
     const answered = new Set(
@@ -1594,498 +957,4 @@ export class Session {
       answered: answered.size > 0,
     };
   }
-
-  /**
-   * Runs a model reply's calls, adding each result to `pending` (and checkpointing) as it comes in. Consecutive calls to
-   * tools that allow it run at the same time; the rest run one by one, so approvals are asked one at a time.
-   */
-  private async runTools(
-    calls: PendingCall[],
-    signal: AbortSignal,
-    usage: Usage,
-    pending: ToolResultPart[],
-  ): Promise<void> {
-    const runOne = async (call: PendingCall) => {
-      const result = await this.runTool(call, signal, usage);
-      pending.push(result);
-      this.checkpoint(pending);
-    };
-
-    let i = 0;
-
-    while (i < calls.length) {
-      let end = i;
-      while (
-        end < calls.length &&
-        end - i < MAX_PARALLEL_CALLS &&
-        this.concurrent(calls[end]!)
-      )
-        end++;
-
-      if (end === i) {
-        await runOne(calls[i]!);
-        i++;
-        continue;
-      }
-
-      const settled = await Promise.allSettled(calls.slice(i, end).map(runOne));
-      const failed = settled.find(
-        (s): s is PromiseRejectedResult => s.status === 'rejected',
-      );
-
-      if (failed) throw failed.reason;
-      i = end;
-    }
-  }
-
-  /** A tool by the name the model called it by, which the history keeps. */
-  private toolByModelName(name: string): Tool | undefined {
-    const own = this.modelNames[name] ?? name;
-
-    return Object.hasOwn(this.tools, own) ? this.tools[own] : undefined;
-  }
-
-  private concurrent(call: PendingCall): boolean {
-    const def = Object.hasOwn(this.tools, call.toolName)
-      ? this.tools[call.toolName]
-      : undefined;
-
-    if (!def?.policy.concurrent || call.error) return false;
-    // A call that will ask to reach outside the workspace runs alone, so its question is asked on its own.
-    const parsed = def.spec.parse(call.input);
-
-    return !parsed.ok || !this.outsidePaths(def, parsed.input).length;
-  }
-
-  /** The paths a call reaches outside the workspace and the folders it allowed so far, with the folder each needs. */
-  private outsidePaths(
-    def: Tool,
-    input: unknown,
-  ): {path: string; directory: string}[] {
-    const sandbox = this.opts.sandbox;
-    if (!sandbox.outsideFolder || !def.policy.paths) return [];
-
-    return def.policy.paths(input).flatMap(path => {
-      const directory = sandbox.outsideFolder!(path);
-
-      return directory ? [{path, directory}] : [];
-    });
-  }
-
-  /**
-   * Asks to reach a folder outside the workspace when the call needs one, and lets the sandbox reach it once allowed.
-   * Returns why the call can't run, or null when it can.
-   */
-  private async allowOutside(
-    def: Tool,
-    input: unknown,
-    callId: string,
-  ): Promise<{summary: string; reason: string} | null> {
-    for (const {path, directory} of this.outsidePaths(def, input)) {
-      // Saved tool outputs are read where they are, without asking.
-      if (await isToolOutput(path)) continue;
-      const action: PendingAction = {kind: 'external', path, directory};
-      const ruled = this.opts.permissions
-        ? checkRules(this.opts.permissions.rules(), action)
-        : null;
-
-      if (ruled === 'deny')
-        return {
-          summary: 'Blocked by a deny rule',
-          reason: "The user's saved permission rules don't allow this action.",
-        };
-
-      if (
-        (ruled ?? decideExternal(this.opts.policy, this.opts.parentPolicy)) ===
-        'ask'
-      ) {
-        const decision = await this.requestApproval(
-          {decision: 'ask', action},
-          callId,
-        );
-
-        if (!decision.approved) {
-          const note = decision.note ? ` User's note: ${decision.note}` : '';
-
-          return {
-            summary: 'Rejected by user',
-            reason: `The user didn't allow access to ${directory}, outside the workspace.${note}`,
-          };
-        }
-      }
-
-      this.opts.sandbox.allowFolder?.(directory);
-    }
-
-    return null;
-  }
-
-  private async runTool(
-    call: PendingCall,
-    signal: AbortSignal,
-    usage: Usage,
-  ): Promise<ToolResultPart> {
-    const {toolCallId, toolName} = call;
-    const reply = (output: ToolResultPart['output']): ToolResultPart => ({
-      type: PART.toolResult,
-      toolCallId,
-      // History keeps the model's name, so its calls and results match on the next request.
-      toolName: call.modelToolName ?? toolName,
-      output,
-    });
-
-    const finish = async (r: ToolResult): Promise<ToolResultPart> => {
-      const output =
-        r.output.length > MAX_EVENT_OUTPUT
-          ? `${r.output.slice(0, MAX_EVENT_OUTPUT)}\n[truncated]`
-          : r.output;
-
-      this.emit({
-        type: 'tool.finished',
-        callId: toolCallId,
-        ok: r.ok,
-        summary: r.summary,
-        output,
-      });
-
-      return reply(await this.toolOutput(r));
-    };
-
-    const def = Object.hasOwn(this.tools, toolName)
-      ? this.tools[toolName]
-      : undefined;
-
-    const shown = call.error ? undefined : def?.policy.display?.(call.input);
-    this.emit({
-      type: 'tool.started',
-      callId: toolCallId,
-      tool: shown?.tool ?? toolName,
-      input: shown ? shown.input : call.input,
-    });
-
-    if (!def) return finish(failure(`Unknown tool "${toolName}"`));
-    if (call.error) return finish(failure(`Invalid arguments: ${call.error}`));
-
-    const parsed = def.spec.parse(call.input);
-    if (!parsed.ok)
-      return finish(failure(`Invalid arguments: ${parsed.error}`));
-    const {input} = parsed;
-
-    // Approval and running get different contexts: deciding never touches the sandbox's write side, and running never
-    // sees the policy.
-    const policyCtx: PolicyContext = {
-      policy: this.opts.policy,
-      ...(this.opts.parentPolicy && {parentPolicy: this.opts.parentPolicy}),
-      workspace: this.opts.sandbox,
-      signal,
-    };
-
-    const runCtx: SpawnContext = {
-      sandbox: this.opts.sandbox,
-      signal,
-      callId: toolCallId,
-      ...(this.jobs && {jobs: this.jobs}),
-      onOutput: chunk =>
-        this.emit({type: 'tool.output', callId: toolCallId, chunk}),
-      spawn: child => this.spawn(child),
-      onAgent: event => {
-        // A subagent's tokens are part of what this turn cost.
-        if (event.type === 'agent.step') {
-          usage.inputTokens += event.step.inputTokens;
-          usage.outputTokens += event.step.outputTokens;
-        }
-
-        this.emit({...event, callId: toolCallId});
-      },
-    };
-
-    const middleware = this.opts.middleware ?? [];
-    const info: ToolCallInfo = {
-      sessionId: this.id,
-      callId: toolCallId,
-      toolName,
-      input,
-      signal,
-    };
-
-    try {
-      const refused = await this.allowOutside(def, input, toolCallId);
-
-      if (refused) {
-        this.emit({
-          type: 'tool.finished',
-          callId: toolCallId,
-          ok: false,
-          summary: refused.summary,
-        });
-
-        return reply({type: OUTPUT.executionDenied, reason: refused.reason});
-      }
-
-      const own = def.policy.approval
-        ? await def.policy.approval(input, policyCtx)
-        : null;
-
-      const gated = middleware.length
-        ? await applyGates(middleware, info, own)
-        : own;
-
-      // Saved rules come last: a deny rule refuses what the policy allows, an allow rule skips a question it would ask.
-      const ruled =
-        gated && this.opts.permissions
-          ? checkRules(this.opts.permissions.rules(), gated.action)
-          : null;
-
-      const gate: Gate | null =
-        gated && ruled === 'deny'
-          ? {...gated, decision: 'deny'}
-          : gated && ruled === 'allow' && gated.decision === 'ask'
-            ? {...gated, decision: 'allow'}
-            : gated;
-
-      if (gate?.decision === 'deny') {
-        const byRule = ruled === 'deny';
-        this.emit({
-          type: 'tool.finished',
-          callId: toolCallId,
-          ok: false,
-          summary: byRule
-            ? 'Blocked by a deny rule'
-            : 'Blocked by read-only policy',
-        });
-
-        return reply({
-          type: OUTPUT.executionDenied,
-          reason: byRule
-            ? "The user's saved permission rules don't allow this action."
-            : `The "${this.opts.policy}" approval policy does not allow this action.`,
-        });
-      }
-
-      // Tools that run only what the user approved (Rokura settings changes) take a rule's or the user's standing
-      // approval (e.g. memory's auto-approve setting) as the user's.
-      if (gate && (gate !== gated || gate.decision === 'allow'))
-        runCtx.approved = gate.action;
-
-      if (gate?.decision === 'ask') {
-        const decision = await this.requestApproval(gate, toolCallId);
-
-        if (!decision.approved) {
-          this.emit({
-            type: 'tool.finished',
-            callId: toolCallId,
-            ok: false,
-            summary: 'Rejected by user',
-          });
-
-          const note = decision.note ? ` User's note: ${decision.note}` : '';
-
-          return reply({
-            type: OUTPUT.executionDenied,
-            reason: `The user rejected this action.${note}`,
-          });
-        }
-
-        runCtx.approved = decision.action;
-      }
-
-      return finish(
-        await chain(
-          middleware,
-          m => m.tool,
-          info,
-          () => def.run(input, runCtx),
-        ),
-      );
-    } catch (err) {
-      if (signal.aborted) throw err;
-
-      return finish(failure(errorMessage(err)));
-    }
-  }
-
-  /**
-   * A tool's result as history keeps it. Its images are stored like attachments, so the history holds a reference to
-   * each rather than its bytes; a model that doesn't take images, or a session that can't store them, gets a note.
-   */
-  private async toolOutput(r: ToolResult): Promise<ToolResultPart['output']> {
-    const images = r.images ?? [];
-    if (!images.length) return {type: OUTPUT.text, value: r.output};
-    const save = this.opts.saveImage;
-    const inputs = this.opts.modelInputs ?? {image: true, pdf: false};
-    const note = (why: string) => ({
-      type: OUTPUT.text,
-      value: `${r.output}\n\n[${images.length === 1 ? 'An image' : `${images.length} images`} left out: ${why}.]`,
-    });
-
-    if (!inputs.image) return note("this model doesn't take images");
-    if (!save) return note("this thread can't show images");
-
-    try {
-      const saved = await Promise.all(images.map(image => save(image)));
-
-      return toolImageOutput(r.output, saved);
-    } catch (err) {
-      return note(`it couldn't be stored (${errorMessage(err)})`);
-    }
-  }
-
-  /** Asks the client about a gated call. Resolves with the action to run, which the user may have changed. */
-  private requestApproval(
-    gate: Gate,
-    callId: string,
-    signal: AbortSignal | undefined = this.abort?.signal,
-  ): Promise<ApprovalOutcome> {
-    if (this.opts.askApproval)
-      return this.opts.askApproval(gate, callId, signal);
-    if (signal?.aborted)
-      return Promise.resolve({approved: false, note: 'Cancelled'});
-    const requestId = randomUUID();
-    const suggest = this.opts.permissions?.remember
-      ? suggestRules(gate.action)
-      : [];
-
-    return new Promise(resolve => {
-      // A stopped turn or subagent mustn't stay waiting on a card nobody answers.
-      const onAbort = () => {
-        if (!this.approvals.delete(requestId)) return;
-        this.emit({type: 'approval.resolved', requestId, approved: false});
-        resolve({approved: false, note: 'Cancelled'});
-      };
-
-      signal?.addEventListener('abort', onAbort, {once: true});
-
-      this.approvals.set(requestId, ({approved, note, revised, remember}) => {
-        signal?.removeEventListener('abort', onAbort);
-
-        if (!approved) {
-          this.emit({type: 'approval.resolved', requestId, approved});
-
-          return resolve({approved, note});
-        }
-
-        let action = gate.action;
-
-        if (revised && gate.revise) {
-          try {
-            action = gate.revise(revised);
-          } catch (err) {
-            this.emit({type: 'approval.resolved', requestId, approved: false});
-
-            return resolve({
-              approved: false,
-              note: `The changed request was invalid: ${errorMessage(err)}`,
-            });
-          }
-        }
-
-        if (remember?.length) this.opts.permissions?.remember?.(remember);
-
-        const changed = action !== gate.action;
-        this.emit({
-          type: 'approval.resolved',
-          requestId,
-          approved,
-          ...(changed ? {action} : {}),
-        });
-
-        resolve({approved, action});
-      });
-
-      this.emit({
-        type: 'approval.request',
-        requestId,
-        callId,
-        action: gate.action,
-        ...(suggest.length ? {suggest} : {}),
-      });
-    });
-  }
 }
-
-/** Most Observer calls for one observation after a turn; see `observe`. */
-const MAX_OBSERVER_BATCHES = 5;
-
-/** Failed observations in a row after which a too-full turn stops waiting for the Observer; see `keepFitting`. */
-const MAX_FORCED_FAILURES = 2;
-
-/** Most of the smaller window one Observer call reads; see `writeObservation`. */
-const OBSERVER_BATCH_SHARE = 0.5;
-
-/** Failures in a row after which a failed observation isn't tried again until a turn ends; see `scheduleRetry`. */
-const MAX_OBSERVER_RETRIES = 3;
-
-/** Tokens in this many characters, roughly; errs high, so the window isn't overrun. */
-function tokens(chars: number): number {
-  return Math.ceil(chars / 3.5);
-}
-
-function failure(message: string): ToolResult {
-  return {ok: false, output: `Error: ${message}`, summary: message};
-}
-
-/** Errors a sandbox raises about itself carry `source: 'sandbox'` (see `SandboxError` in @n8n-loop/sandbox). */
-function errorSource(err: unknown): 'sandbox' | undefined {
-  return (err as {source?: unknown} | null)?.source === 'sandbox'
-    ? 'sandbox'
-    : undefined;
-}
-
-/**
- * Whether the provider refused the request over thinking sent back to it: Anthropic's 400 for a block whose signature
- * no longer matches what comes before it.
- */
-function staleThinking(err: unknown): boolean {
-  if (RetryError.isInstance(err)) err = err.lastError;
-
-  return (
-    APICallError.isInstance(err) &&
-    err.statusCode === 400 &&
-    /thinking/i.test(err.message) &&
-    /signature|bound to a different conversation/i.test(err.message)
-  );
-}
-
-/**
- * What a failed turn shows. The AI SDK's own messages are about its internals ("Failed to process successful response"
- * means the provider answered 200 but the stream broke or couldn't be parsed), so model call errors get a plain reason
- * and the underlying cause, kept short.
- */
-function turnErrorMessage(err: unknown): string {
-  // After retries the SDK wraps the last attempt's error.
-  if (RetryError.isInstance(err)) err = err.lastError;
-  if (!APICallError.isInstance(err)) return errorMessage(err);
-
-  const cause = err.cause === undefined ? '' : errorMessage(err.cause);
-  const detail = (cause || '').replace(/\s+/g, ' ').trim().slice(0, 200);
-  const withDetail = (text: string) =>
-    detail && detail !== err.message ? `${text} (${detail})` : text;
-
-  const status = err.statusCode;
-
-  if (status === undefined || status < 300)
-    return withDetail(
-      'The connection to the model provider dropped mid-response.',
-    );
-  if (status === 401 || status === 403)
-    return `The provider rejected the API key (${status}). Check it in Settings.`;
-  if (status === 402 || status === 429)
-    return `The provider is rate-limiting or out of credits (${status}): ${err.message}`;
-  if (status === 413 || /context|too long|maximum.*tokens/i.test(err.message))
-    return `The request was too large for the model (${status}): ${err.message}`;
-  if (status >= 500)
-    return `The provider had an error (${status}). Try again in a moment.`;
-
-  return `The provider refused the request (${status}): ${err.message}`;
-}
-
-function errorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
-
-  return typeof err === 'string' ? err : JSON.stringify(err);
-}
-
-/**
- * OpenAI caches long prompts by itself, but spreads requests over machines; a per-thread key keeps a thread's calls on the
- * machine that holds its cache. Options are keyed by provider, so other providers ignore it.
- */

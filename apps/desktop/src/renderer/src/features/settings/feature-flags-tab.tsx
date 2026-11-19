@@ -16,6 +16,12 @@ export function FeatureFlagsTab({blurb}: {blurb: string}) {
       <SettingsHeader title="Feature flags" description={blurb} />
       <SettingsGroup>
         <SettingsCard>
+          {FEATURE_FLAGS.length === 0 && (
+            <SettingsRow
+              title="Nothing behind a flag"
+              description="Every feature in this version is on for everyone."
+            />
+          )}
           {FEATURE_FLAGS.map(f => (
             <SettingsRow key={f.id} title={f.label} description={f.description}>
               <Switch

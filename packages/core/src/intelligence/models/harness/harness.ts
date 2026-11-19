@@ -57,7 +57,7 @@ export interface MemoryPolicy {
 }
 
 /** What a memory policy hook knows about the model. */
-export interface MemoryInfo {
+interface MemoryInfo {
   /** The model's context window in tokens, when known. */
   contextWindow?: number;
 }
@@ -72,7 +72,7 @@ export interface ModelUse {
 }
 
 /** The tools as the model sees them. `names` maps a name the model sees back to Rokura's own, for renamed tools. */
-export interface ModelTools {
+interface ModelTools {
   tools: ToolSet;
   names: Record<string, string>;
 }

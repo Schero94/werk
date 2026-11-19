@@ -1,4 +1,4 @@
-import {execFile} from 'node:child_process';
+import {execFile, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {
   existsSync,
@@ -115,6 +115,77 @@ export const localGit: GitHost = {
     rmSync(abs, {recursive: true, force: true});
   },
 };
+
+/*
+ * The few git calls GitHost's string-in, string-out shape can't carry, all on this computer. With localGit they are
+ * the only places Rokura starts git, so how it's run (environment, buffers, error wording) is decided here.
+ */
+
+/** git's stdout as bytes, for binary output such as bundles and binary diffs. Fails with git's stderr. */
+export function localGitBuffer(
+  cwd: string,
+  args: readonly string[],
+): Promise<Buffer> {
+  return new Promise((resolve, reject) =>
+    execFile(
+      'git',
+      [...args],
+      {cwd, encoding: 'buffer', maxBuffer: 512 * 1024 * 1024},
+      (err, stdout, stderr) =>
+        err
+          ? reject(new Error(stderr.toString().trim() || err.message))
+          : resolve(stdout),
+    ),
+  );
+}
+
+/** git with `input` on its stdin, e.g. `cat-file --batch`; resolves with its stdout as bytes once it exits cleanly. */
+export function localGitWithInput(
+  cwd: string,
+  args: readonly string[],
+  input: string,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', [...args], {cwd});
+    const chunks: Buffer[] = [];
+
+    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+    // Outside a repository git exits before reading its input; the exit code reports that, not the broken pipe.
+    child.stdin.on('error', () => {});
+    child.on('error', reject);
+    child.on('close', code =>
+      code === 0
+        ? resolve(Buffer.concat(chunks))
+        : reject(new Error(`git ${args[0]} exited with ${code}`)),
+    );
+
+    child.stdin.end(input);
+  });
+}
+
+/**
+ * git run for its exit code as well as its output, for commands where a non-zero exit is an answer (git grep's 1 is
+ * "no match"). `code` is null when git couldn't be run or didn't finish in time.
+ */
+export function localGitProbe(
+  cwd: string,
+  args: readonly string[],
+  timeoutMs: number,
+): Promise<{code: number | null; stdout: string}> {
+  return new Promise(done =>
+    execFile(
+      'git',
+      ['-C', cwd, ...args],
+      {timeout: timeoutMs},
+      (error, stdout) => {
+        if (!error) return done({code: 0, stdout});
+        const code = typeof error.code === 'number' ? error.code : null;
+
+        done({code: error.killed ? null : code, stdout});
+      },
+    ),
+  );
+}
 
 export async function tryGit(
   host: GitHost,

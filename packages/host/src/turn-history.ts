@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import type {GitHost} from './git-host';
 import {dropTurnSnapshots} from './snapshot';
 import {writeFileAtomic} from './stores/durable-file';
+import {readJsonFile} from './stores/json-file';
 import {type NotCarried, turnDiff} from './turns';
 
 /**
@@ -69,15 +70,14 @@ export class TurnHistory {
   ) {}
 
   read(): TurnIndex {
-    try {
-      const parsed = JSON.parse(
-        readFileSync(join(this.dir, 'index.json'), 'utf8'),
-      ) as TurnIndex;
+    const parsed = readJsonFile<TurnIndex | null>(
+      join(this.dir, 'index.json'),
+      null,
+    );
 
-      return parsed.version === 1 ? parsed : {...EMPTY};
-    } catch {
-      return {...EMPTY, repos: [], turns: []};
-    }
+    if (!parsed) return {...EMPTY, repos: [], turns: []};
+
+    return parsed.version === 1 ? parsed : {...EMPTY};
   }
 
   patch(name: string): string {

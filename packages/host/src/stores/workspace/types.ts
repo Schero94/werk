@@ -1,0 +1,121 @@
+import type {SessionOptions} from '@n8n-loop/core';
+import type {
+  ApprovalPolicy,
+  CoreEvent,
+  NetworkAccess,
+} from '@n8n-loop/protocol';
+import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
+import type {Project} from '@n8n-loop/protocol/host-api/types';
+
+import type {StoredSource, StoredWorktree} from '../../sources';
+
+export type History = NonNullable<SessionOptions['history']>;
+
+export type StoredProject = Omit<Project, 'sources' | 'worktrees' | 'cloud'> & {
+  sources: StoredSource[];
+  /** Absent in projects saved before worktrees existed. */
+  worktrees?: StoredWorktree[];
+  /** Absent until the project's Cloud is set up. */
+  cloud?: StoredCloud;
+};
+
+/** A project's Cloud: one machine per project, holding Cloud's checkout and the cloud worktrees. */
+export interface StoredCloud {
+  state: 'setting-up' | 'ready';
+  setupThreadId?: string;
+  /** The machine, once it has been made. */
+  boxId?: string;
+  /** The repository remote the machine was cloned from, so another host can find the machine for the same repo. */
+  remote?: string;
+  secretFiles: string[];
+}
+
+/** A thread as the host works with it; where it works is always set (see StoredThreadMeta for the file). */
+export interface ThreadMeta {
+  id: string;
+  projectId: string;
+  /** The worktree the thread works in; null for Local, the project's own folders. */
+  worktreeId: string | null;
+  /** Where it runs: this computer, or a cloud machine. */
+  placement: 'local' | 'cloud';
+  /** The cloud thread's box, once it has one. */
+  cloudBoxId?: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  /** The model this thread runs on; absent for threads from before models were per-thread. */
+  modelId?: string;
+  /** Caps this thread's context window below its model's setting; absent to use the model's. */
+  contextLimit?: number;
+  archivedAt?: number;
+  /** A turn finished while the user wasn't looking at the thread, and they haven't opened it since. */
+  unread?: boolean;
+  /** Its turn was cut off because the app quit or crashed while it ran, and the user hasn't opened it since. */
+  interrupted?: boolean;
+  /** The thread this one was forked from, if it was. */
+  forkedFrom?: string;
+  /** How many of its first turns were copied from the thread it was forked from; their usage counts there. */
+  inheritedTurns?: number;
+  /** Where it came from, when it was imported from someone's export; its first `imported.turns` turns ran there. */
+  imported?: ImportedFrom;
+  /** How many of its events have been sent to a sync store. Nothing syncs yet; the cursor is kept for when it does. */
+  lastSyncedSeq?: number;
+  /**
+   * The host allowed to run the thread's turns, so a sync store can keep a single writer. Every thread is owned by the
+   * host that made it; absent on threads from before this was recorded, which this host owns.
+   */
+  owner?: {hostId: string; since: number};
+  /** The automation that started it, when it's an automation's run. */
+  automationId?: string;
+  /** The thread whose agent started it, when one did. */
+  startedBy?: string;
+  /** What it may do without asking, in place of the app's policy; set on automations' runs. */
+  policy?: ApprovalPolicy;
+  /** The MCP servers it gets, by name, in place of every enabled one; set on automations' runs. */
+  mcpServers?: string[];
+  /** Its model's reasoning effort, in place of the model's setting; set on automations' runs. */
+  effort?: string;
+  /** Internet access for its commands, in place of the app's; set on automations' runs. */
+  network?: NetworkAccess;
+}
+
+/**
+ * A thread as workspace.json keeps it: Local and this computer are left out, as every thread from before worktrees and
+ * cloud machines has them, and older copies of the app read the file the same way.
+ */
+export type StoredThreadMeta = Omit<ThreadMeta, 'worktreeId' | 'placement'> & {
+  worktreeId?: string;
+  placement?: 'cloud';
+};
+
+/** What a thread started by something other than the user (an automation, another thread) sets when it's made. */
+export type ThreadRunOptions = Pick<
+  ThreadMeta,
+  'automationId' | 'startedBy' | 'policy' | 'mcpServers' | 'effort' | 'network'
+> & {
+  /** The id to give it, when the caller picked one already; a new one when absent. */
+  id?: string;
+};
+
+export interface ThreadData {
+  history: History;
+  events: CoreEvent[];
+}
+
+/** What's open: the project, and a thread in it or the blank one and where it will work. */
+export interface Selection {
+  activeProjectId: string | null;
+  activeThreadId: string | null;
+  /** Where the blank thread will work, when it isn't Local. */
+  draftWorktreeId?: string | null;
+  /** Where the blank thread will run, when it isn't this computer. */
+  draftPlacement?: 'cloud' | null;
+}
+
+/** workspace.json as it's kept in memory. */
+export interface WorkspaceData extends Selection {
+  /** See migrations.ts. */
+  version: number;
+  projects: StoredProject[];
+  threads: ThreadMeta[];
+}

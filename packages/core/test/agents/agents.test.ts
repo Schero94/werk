@@ -8,28 +8,23 @@ import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
 import {
+  AGENT_TYPES,
+  MemoryAgentStore,
+} from '../../src/control/capabilities/agents/agents.ts';
+import {
   defineTool,
   ok,
   type Tool,
   toolFromDef,
 } from '../../src/control/capabilities/tools/define-tool.ts';
 import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
-import {
-  AGENT_TYPES,
-  type AgentType,
-  RUNNER_AGENT,
-  type AgentRecord,
-  agentTools,
-  MemoryAgentStore,
-  Session,
-} from '../../src/index.ts';
+import {type AgentRecord, agentTools, Session} from '../../src/index.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 function setup(
   steps: ReturnType<typeof textStep>[],
   store = new MemoryAgentStore(),
   services?: ToolNamespace[],
-  extraTypes?: Record<string, AgentType>,
 ) {
   const {dir, sandbox} = tempSandbox();
   writeFileSync(path.join(dir, 'auth.ts'), 'export function login() {}\n');
@@ -48,7 +43,6 @@ function setup(
         store,
         parentId: 'thread-1',
         ...(services ? {services} : {}),
-        ...(extraTypes ? {extraTypes} : {}),
       }),
     onEvent: e => events.push(e),
   });
@@ -307,42 +301,3 @@ function record(patch: Partial<AgentRecord>): AgentRecord {
     ...patch,
   };
 }
-
-test('the runner subagent that can write exists only where a session opts in', async () => {
-  const plain = setup([
-    spawn('call-1', {agent: 'runner', task: 'Rerun the tests'}),
-    textStep('It was refused.'),
-  ]);
-
-  await plain.session.handle({type: 'session.message', text: 'go'});
-  assert.match(
-    JSON.stringify(plain.model.doStreamCalls[1]!.prompt),
-    /invalid_value/,
-  );
-
-  const opted = setup(
-    [
-      spawn('call-1', {agent: 'runner', task: 'Rerun the tests'}),
-      textStep('Agree: 1 passed.'),
-      textStep('Verified.'),
-    ],
-    undefined,
-    undefined,
-    {runner: RUNNER_AGENT},
-  );
-
-  await opted.session.handle({type: 'session.message', text: 'go'});
-  assert.deepEqual(
-    opted.model.doStreamCalls[1]!.tools?.map(t => t.name).sort(),
-    [
-      'command_output',
-      'command_stop',
-      'edit_file',
-      'list_files',
-      'read_file',
-      'run_command',
-      'search',
-      'write_file',
-    ],
-  );
-});

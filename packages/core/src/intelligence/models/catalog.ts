@@ -61,7 +61,7 @@ export interface CatalogModel {
   lab?: string;
 }
 
-export interface CatalogProvider {
+interface CatalogProvider {
   id: string;
   name: string;
   adapter: AdapterId;
@@ -361,7 +361,7 @@ export function snapshotCatalog(): Catalog {
   return parseCatalog(snapshot);
 }
 
-export const CATALOG_URL = 'https://models.dev/api.json';
+const CATALOG_URL = 'https://models.dev/api.json';
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export interface LoadCatalogOptions {

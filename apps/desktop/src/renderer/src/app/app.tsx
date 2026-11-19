@@ -1,5 +1,4 @@
 import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
-import type {UpdateState} from '@n8n-loop/protocol/host-api/ipc';
 import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {
   CircleAlertIcon,
@@ -21,49 +20,28 @@ import {
   ArtifactView,
   collectArtifacts,
   shapesArtifacts,
-  type CommandCall,
   CommandView,
   FileView,
-  isArtifactTabId,
-  isCommandTabId,
-  isFileTabId,
   ProjectTree,
-  useArtifactTabs,
-  useCommandTabs,
-  useFileTabs,
   versionAt,
 } from '@/features/artifacts';
 import {
   HubNav,
-  HubPages,
   type HubView,
   inboxCounts,
   inboxItems,
-  isHubView,
   runNumber,
-  StartedBy,
   useAutomations,
 } from '@/features/automations';
-import {
-  AgentPanel,
-  agentAsk,
-  browsingNow,
-} from '@/features/browser/agent-panel';
+import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserPeek} from '@/features/browser/browser-peek';
-import {
-  browserTitle,
-  BrowserView,
-  isBrowserTabId,
-  useBrowserTabs,
-} from '@/features/browser/browser-view';
+import {browserTitle, BrowserView} from '@/features/browser/browser-view';
 import {
   anchor,
   ChangesBar,
-  ChangesPage,
   fileChanges,
   touchesFiles,
   fileStatus,
-  formatReview,
   GuideNav,
   type ReviewMode,
   ReviewNav,
@@ -76,7 +54,6 @@ import {ChecksPanel} from '@/features/checks/checks-panel';
 import {appCommands} from '@/features/command-palette/app-commands';
 import {CommandPalette} from '@/features/command-palette/command-palette';
 import {QuickOpen} from '@/features/command-palette/quick-open';
-import {isQuickOpenShortcut} from '@/features/command-palette/quick-open-logic';
 import {
   Composer,
   ComposerControls,
@@ -87,9 +64,7 @@ import {
   useFileDrop,
   WorkspaceLine,
 } from '@/features/composer';
-import {ConflictsPage, useConflicts} from '@/features/conflicts';
 import {
-  ContextPage,
   ContextPanel,
   ContextToggle,
   textOf,
@@ -97,39 +72,14 @@ import {
   observationsAt,
   windowAt,
 } from '@/features/context-meter';
-import {
-  factoryCommands,
-  type FactoryLocation,
-  FactoryNav,
-  FactoryPages,
-  isFactoryLocation,
-  useFactory,
-  useFactoryFolder,
-} from '@/features/factory';
-import {useFeatureFlag} from '@/features/feature-flags';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
-import {
-  BackdropHostContext,
-  CloudSetup,
-  NewThread,
-  StartError,
-  Welcome,
-} from '@/features/home';
-import {McpIconsContext, useMcpIcons} from '@/features/mcp';
-import {
-  MemoryNav,
-  MemoryPage,
-  type MemoryView,
-  useMemory,
-} from '@/features/memory';
+import {BackdropHostContext} from '@/features/home';
+import {useMcpIcons} from '@/features/mcp';
+import {MemoryNav, type MemoryView, useMemory} from '@/features/memory';
 import {Onboarding} from '@/features/onboarding';
 import {PortsPanel} from '@/features/ports/ports-panel';
-import {ProjectPage, type ProjectTabId} from '@/features/projects';
-import {
-  SETTINGS_TABS,
-  SettingsPage,
-  type SettingsTabId,
-} from '@/features/settings';
+import type {ProjectTabId} from '@/features/projects';
+import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {
   Sidebar,
   SidebarResizeHandle,
@@ -137,41 +87,30 @@ import {
   useSidebarWidth,
 } from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
-import {
-  NewArtifactPage,
-  TabPath,
-  ToolView,
-  usePlaceTabs,
-} from '@/features/tabs';
+import {TabPath, ToolView} from '@/features/tabs';
 import {
   canExport,
   ExportDialog,
   ImportDialog,
-  ImportedBanner,
   openExport,
   openImport,
 } from '@/features/thread-bundle';
-import {
-  awaitingUser,
-  commandInput,
-  commandState,
-  JobBar,
-} from '@/features/transcript';
+import {awaitingUser, JobBar} from '@/features/transcript';
 import {
   KeyErrorCard,
   KeyFixContext,
 } from '@/features/transcript/key-error-card';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
-import {UsageCard, UsagePage, useUsage} from '@/features/usage';
+import {UsageCard, useUsage} from '@/features/usage';
 import {totalCost} from '@/lib/cost';
 import {host, local as localApi, NEW_THREAD_EVENT} from '@/lib/host';
-import {showNotice} from '@/lib/notify';
+import {openPlace, type Place, placeKey, samePlace} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
 import {AppLoading} from './app-loading';
 import {AppRail} from './app-rail';
-import {LiveTranscriptView} from './live-transcript-view';
-import {panelShortcut} from './panel-shortcut';
+import {MainPage, type MainPageKind} from './main-page';
+import type {PanelShortcut} from './panel-shortcut';
 import {
   BAR_POSITIONS,
   type BarPosition,
@@ -184,11 +123,12 @@ import {
   usePanelWidth,
 } from './right-panel';
 import {Titlebar} from './titlebar';
+import {useAppShortcuts} from './use-app-shortcuts';
 import {useAppState} from './use-app-state';
 import {useCloudProgress} from './use-cloud-progress';
 import {useItemsDerived} from './use-items-derived';
 import {isHubPage, type NavLocation, useNavHistory} from './use-nav-history';
-import {useProjectEditor} from './use-project-editor';
+import {usePlace} from './use-place';
 import {useScrollFade} from './use-scroll-fade';
 import {
   isBoolean,
@@ -196,66 +136,38 @@ import {
   oneOf,
   useStoredState,
 } from './use-stored-state';
+import {useThreadTabs} from './use-thread-tabs';
+import {useUpdateNotice} from './use-update-notice';
+import {coverOf, frontCover, type ThreadPage, useView} from './use-view';
 import {WindowBar} from './window-bar';
-
-const CONTEXT_KEY = 'rokura.contextPage';
-const CHANGES_KEY = 'rokura.changesPage';
-
-/**
- * What the model is told when the user continues a turn that filled the context window. The session condenses the
- * conversation into observations before sending it; the transcript shows a marker instead.
- */
-const CONDENSE_MESSAGE =
-  'Your previous turn stopped because the conversation outgrew the context window. Continue the task from where you left off, keeping what you read focused (search, read_file with offset and limit, no large outputs).';
-
-/** What the model is told when the user continues an interrupted turn; the transcript shows a marker instead. */
-const RESUME_MESSAGE =
-  'Your previous turn was interrupted because n8n Loop closed while you were working. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
-
-/**
- * What the model is told when the user continues a turn they stopped; the transcript shows a divider instead.
- */
-const CONTINUE_MESSAGE =
-  'I stopped your previous turn and now want you to carry on with it. Pick up exactly where you stopped, without repeating or summarizing what you already did: if you were mid-sentence, continue from the next word. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
-
-/** What the model is told when the user continues a turn that failed in the model call; the card above shows it continued. */
-const RETRY_MESSAGE =
-  'Your previous turn failed partway because of an error calling the model, not because of anything you did. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
-
-/** What the agent is asked from the conflicts page. */
-const RESOLVE_MESSAGE =
-  "A merge here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.";
-
-const placeKey = (projectId: string, worktreeId: string | null) =>
-  `${projectId}:${worktreeId ?? ''}`;
-
-/** The version whose update notice was shown, so it shows once. */
-let updateOffered: string | undefined;
 
 export function App() {
   // Terminals and tabs need a host on this machine; without one their buttons are hidden.
   const local = localApi();
-  // The rail pages, and where in them, survive a refresh.
-  const [showSettings, setShowSettings] = useStoredState(
-    'rokura.showSettings',
-    false,
-    isBoolean,
+
+  // Where the user is: the thread's page, the pages over it and the tab in front. It survives a refresh, and so do
+  // the settings tab, provider page and memory view below, which say where in those pages.
+  const [view, dispatch] = useView();
+  const rail = coverOf(view, 'rail');
+  const showSettings = Boolean(rail);
+  const showingMemory = rail?.page === 'memory';
+  const showUsage = Boolean(coverOf(view, 'usage'));
+  const editor = coverOf(view, 'project')?.editor;
+  const activeTabId = view.tab;
+  const showChanges = view.page.kind === 'changes';
+  const showContext = view.page.kind === 'context';
+
+  const setActiveTabId = useCallback(
+    (tab: string | null) => dispatch({type: 'tab', tab}),
+    [dispatch],
   );
+
+  const openPage = (page: ThreadPage) => dispatch({type: 'open-page', page});
+  const closePage = (kind: ThreadPage['kind']) =>
+    dispatch({type: 'close-page', kind});
 
   // First-run setup covers the app until it's finished or skipped; shown while no model has a key.
   const [onboarding, setOnboarding] = useState(false);
-  const [showUsage, setShowUsage] = useStoredState(
-    'rokura.showUsage',
-    false,
-    isBoolean,
-  );
-
-  // The Inbox or an Automations page, shown over the thread like usage.
-  const [hub, setHub] = useStoredState<HubView | null>(
-    'rokura.hub',
-    null,
-    isHubView,
-  );
 
   const [settingsTab, setSettingsTab] = useStoredState<SettingsTabId>(
     'rokura.settingsTab',
@@ -270,22 +182,6 @@ export function App() {
     isNullableString,
   );
 
-  // Memory and Factory are rail pages like settings: `showSettings` says one is open, this says which.
-  const [railPage, setRailPage] = useStoredState<
-    'settings' | 'memory' | 'factory'
-  >(
-    'rokura.railPage',
-    'settings',
-    oneOf(['settings', 'memory', 'factory'] as const),
-  );
-
-  // Factory's project and page; its project follows the open thread's until the user picks another there.
-  const [factoryAt, setFactoryAt] = useStoredState<FactoryLocation | null>(
-    'rokura.factory',
-    null,
-    isFactoryLocation,
-  );
-
   const [memoryView, setMemoryView] = useStoredState<MemoryView>(
     'rokura.memoryView',
     'scope:user',
@@ -295,8 +191,9 @@ export function App() {
       (typeof v === 'string' && v.startsWith('scope:')),
   );
 
-  const [editor, setEditor] = useProjectEditor();
   const [contextOpen, setContextOpen] = useState(false);
+  // A finished browser task's panel the user closed; a new task shows again.
+  const [hiddenAsk, setHiddenAsk] = useState<string | null>(null);
   // An agent commit asked for from the review page, for the changes bar to show once it's back.
   const [agentCommitAsked, setAgentCommitAsked] = useState(false);
   const [pageRef, pageFade] = useScrollFade<HTMLElement>();
@@ -306,61 +203,11 @@ export function App() {
 
   // Behind the page and edge to edge with the card, past the scrollbar gutter the page reserves.
   const [backdropHost, setBackdropHost] = useState<HTMLDivElement | null>(null);
-
-  /** The checkout (by `placeKey`) whose conflicts page is open; it shows while that checkout is the one in view. */
-  const [conflictsFor, setConflictsFor] = useState<string | null>(null);
-  const [showChanges, setShowChangesState] = useState(
-    () => localStorage.getItem(CHANGES_KEY) === '1',
-  );
-
-  // Code review and context are pages of the conversation, so opening one brings its tab to the front.
-  // Code review lists its files in the right panel, so opening it opens the panel on them.
-  const setShowChanges = (open: boolean) => {
-    if (open) {
-      setActiveTabId(null);
-      setConflictsFor(null);
-      setShowNewArtifactState(false);
-      setPanelOpen(true);
-      setPanelTab('changes');
-      localStorage.setItem(CHANGES_KEY, '1');
-    } else localStorage.removeItem(CHANGES_KEY);
-    setShowChangesState(open);
-  };
-
   // Files first; the guide is opened by choice, per thread.
   const [reviewMode, setReviewMode] = useState<ReviewMode>('files');
-
-  const [showContext, setShowContextState] = useState(
-    () => localStorage.getItem(CONTEXT_KEY) === '1',
-  );
-
-  // Remembered so a refresh stays on the context page, like the project pages.
-  const setShowContext = (open: boolean) => {
-    if (open) {
-      setActiveTabId(null);
-      setConflictsFor(null);
-      setShowNewArtifactState(false);
-      localStorage.setItem(CONTEXT_KEY, '1');
-    } else localStorage.removeItem(CONTEXT_KEY);
-    setShowContextState(open);
-  };
-
-  // The page to start a terminal or open any of the thread's artifacts, a page of the conversation like Context.
-  const [showNewArtifact, setShowNewArtifactState] = useState(false);
   // The project the sidebar asked to open the artefacts page in: it opens once that project's thread is shown,
   // since showing another thread closes the conversation's pages.
   const artifactsAfterSwitch = useRef<string | null>(null);
-
-  const setShowNewArtifact = (open: boolean) => {
-    if (open) {
-      setActiveTabId(null);
-      setConflictsFor(null);
-      setShowChangesState(false);
-      setShowContextState(false);
-    }
-
-    setShowNewArtifactState(open);
-  };
 
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
   const sidebarWidth = useSidebarWidth();
@@ -396,10 +243,12 @@ export function App() {
   // Bumped by Cmd+Shift+F, so the file tree opens its search.
   const [fileSearch, setFileSearch] = useState(0);
 
-  // The tab in front: an artifact of the thread, a tool tab of its checkout, or null for the conversation.
-  const [activeTabId, setActiveTabId] = useState<string | null>(null);
-  // The tool tab last in front, which Ctrl+` returns to.
-  const lastToolTab = useRef<string | null>(null);
+  // Code review lists its files in the right panel, so opening it opens the panel on them.
+  const openChanges = () => {
+    openPage({kind: 'changes'});
+    setPanelOpen(true);
+    setPanelTab('changes');
+  };
 
   const {
     settings,
@@ -424,22 +273,11 @@ export function App() {
       if (s.models.every(m => m.keySource === 'missing')) setOnboarding(true);
     },
     onSessionShown: (info, navigated, replaced) => {
-      // A session refresh (settings, a running turn) stays on this page. Opening another thread leaves it.
+      // A session refresh (settings, a running turn) stays on this page. Opening another thread leaves it, except
+      // that archiving or deleting the open thread from a list (the project page, the inbox) keeps that list in view.
       if (!navigated) return;
-
-      // Archiving or deleting the open thread from a list (the project page, the inbox) keeps that list in view.
-      if (!replaced) {
-        setShowSettings(false);
-        setShowUsage(false);
-        setHub(null);
-        setEditor(undefined);
-      }
-
-      setShowContext(false);
+      dispatch({type: 'thread-shown', keepCovers: replaced});
       setContextOpen(false);
-      setShowChanges(false);
-      setShowNewArtifactState(false);
-      setActiveTabId(null);
       setReviewMode('files');
 
       if (
@@ -447,7 +285,7 @@ export function App() {
         artifactsAfterSwitch.current === info.projectId
       ) {
         artifactsAfterSwitch.current = null;
-        setShowNewArtifactState(true);
+        dispatch({type: 'open-page', page: {kind: 'new-artifact'}});
       }
     },
   });
@@ -502,103 +340,50 @@ export function App() {
     collectArtifacts,
   );
 
-  const artifactTabs = useArtifactTabs(threadId, artifacts);
-  const openArtifactTab = artifactTabs.open;
-  // An artifact of another thread picked on the new-tab page: it opens once that thread and its transcript are shown.
-  const [openAfterSwitch, setOpenAfterSwitch] = useState<{
-    threadId: string;
-    group: string;
-  } | null>(null);
-
-  useEffect(() => {
-    if (
-      !openAfterSwitch ||
-      openAfterSwitch.threadId !== threadId ||
-      !artifacts.byGroup.has(openAfterSwitch.group)
-    )
-      return;
-    setOpenAfterSwitch(null);
-    setActiveTabId(
-      openArtifactTab({group: openAfterSwitch.group, n: null, page: 0}),
-    );
-  }, [openAfterSwitch, threadId, artifacts, openArtifactTab]);
-
   // The right panel's file tree and the file tabs it opens are keyed by thread, or by project on a new thread's page,
   // so files can be browsed before the first message.
   const explorerKey =
     threadId ?? (session?.projectId ? `new:${session.projectId}` : null);
 
-  // Project files the user opened, from the transcript, the file tree or the palette.
-  const fileTabs = useFileTabs(explorerKey);
+  const where = usePlace(workspace, session, transcript.running);
+  const {worktreeId: placeWorktreeId, placement, cloudThread} = where;
+  const conflicts = where.conflicts;
+  const projectId = session?.projectId ?? null;
+  const currentProject = workspace?.projects.find(p => p.id === projectId);
+  const place: Place | null = currentProject ? where.place : null;
+
+  // Nothing on this computer (files, terminals, ports) belongs to a thread or checkout in the cloud.
+  const cloudHere = cloudThread || placement === 'cloud';
+
+  const tabs = useThreadTabs({
+    threadId,
+    explorerKey,
+    place,
+    projectId,
+    worktreeId: placeWorktreeId,
+    artifacts,
+    items: transcript.items,
+    running: transcript.running,
+    local,
+    activeTabId,
+    setActiveTabId,
+  });
+
+  const {
+    artifactTabs,
+    fileTabs,
+    commandTabs,
+    browserTabs,
+    toolTabs,
+    selectTab,
+    closeTab,
+    openProjectFile,
+  } = tabs;
+
+  const openArtifactTab = artifactTabs.open;
   const openFileTab = fileTabs.open;
-  // Commands' output the user opened full size from the transcript.
-  const commandTabs = useCommandTabs(threadId);
   const openCommandTab = commandTabs.open;
-  // What each open command tab shows: its call as the transcript has it now, live while it runs.
-  const commandCalls = useMemo(() => {
-    const calls = new Map<string, CommandCall>();
-    if (commandTabs.tabs.length === 0) return calls;
-    const wanted = new Set(commandTabs.tabs.map(t => t.callId));
 
-    for (const item of transcript.items) {
-      if (item.kind !== 'tool' || !wanted.has(item.id)) continue;
-      const input = commandInput(item.input);
-
-      if (input) {
-        const {output, streamed, status, job} = commandState(item);
-        calls.set(item.id, {
-          ...input,
-          output,
-          ...(streamed !== undefined && {streamed}),
-          status,
-          ...(job?.state === 'running' && {jobId: job.id}),
-        });
-      }
-    }
-
-    return calls;
-  }, [commandTabs.tabs, transcript.items]);
-
-  // A file or folder the file tree was asked to show, for the tree it was asked in.
-  const [reveal, setReveal] = useState<{
-    key: string | null;
-    path: string;
-    n: number;
-  } | null>(null);
-
-  /** Opens a project file ("folder-name/rest") in its tab and shows it in the file tree; returns the tab's id. */
-  const openProjectFile = useCallback(
-    (path: string): string => {
-      setReveal(prev => ({key: explorerKey, path, n: (prev?.n ?? 0) + 1}));
-
-      return openFileTab(path);
-    },
-    [explorerKey, openFileTab],
-  );
-
-  const cloudThread =
-    workspace?.threads.find(t => t.id === threadId)?.placement === 'cloud';
-
-  // Built-in browser tabs, opened by the user or when the agent opens a page. The agent's pages don't take the
-  // front: the chat stays put and its peek shows what the agent is doing, opening the tab when the user clicks it.
-  // The browser tab the agent last acted in, which the chat's peek opens.
-  const [agentBrowserId, setAgentBrowserId] = useState<string | null>(null);
-  const browserTabs = useBrowserTabs(threadId, setAgentBrowserId);
-
-  // What the agent needs from the user, shown beside a browser page so they can act without leaving it.
-  const browserAsk = useMemo(
-    () => agentAsk(transcript.items, transcript.running),
-    [transcript.items, transcript.running],
-  );
-
-  // While the agent works in the browser and the chat is in front, a peek over the chat opens its page.
-  const peekBrowser = browsingNow(transcript.items, transcript.running)
-    ? (browserTabs.tabs.find(t => t.id === agentBrowserId) ??
-      browserTabs.tabs.at(-1))
-    : undefined;
-
-  // The closing message the user hid, so it stays hidden until the agent says something new.
-  const [hiddenAsk, setHiddenAsk] = useState<string | null>(null);
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
       threadId,
@@ -650,26 +435,7 @@ export function App() {
     fileChanges,
   );
 
-  const warnShared = Boolean(
-    workspace?.projects.find(p => p.id === session?.projectId)
-      ?.warnSharedCommits,
-  );
-
-  // Tool tabs belong to the place the thread works in: its worktree, or Local.
-  const placeWorktreeId = session?.threadId
-    ? (workspace?.threads.find(t => t.id === session.threadId)?.worktreeId ??
-      null)
-    : (workspace?.activeWorktreeId ?? null);
-
-  // Cloud threads keep their files in a sandbox, so nothing on this computer (terminals, worktrees) applies to them.
-  const placement = session?.threadId
-    ? (workspace?.threads.find(t => t.id === session.threadId)?.placement ??
-      'local')
-    : (workspace?.activePlacement ?? 'local');
-
-  // Nothing on this computer (files, terminals, ports) belongs to a thread or checkout in the cloud.
-  const cloudHere = cloudThread || placement === 'cloud';
-
+  const warnShared = Boolean(currentProject?.warnSharedCommits);
   // What git works on: the thread, or before a new thread starts, the checkout it will work in.
   const draftProjectId = threadId ? null : session?.projectId;
   const gitAt = useMemo<Checkout | null>(
@@ -711,197 +477,75 @@ export function App() {
     [diffs],
   );
 
+  // A project page closes when its project is removed.
   useEffect(() => {
     if (!workspace || !editor?.projectId) return;
     if (!workspace.projects.some(p => p.id === editor.projectId))
-      setEditor(undefined);
-  }, [workspace, editor, setEditor]);
-
-  // Git changes waiting in the open thread's place, and the threads there they wait for.
-  const inPlace = <T extends {worktreeId: string | null; placement: string}>(
-    x: T,
-  ) =>
-    x.worktreeId === placeWorktreeId &&
-    (placeWorktreeId !== null || x.placement === placement);
-
-  const placeGitJobs = useMemo(
-    () =>
-      (workspace?.gitJobs ?? []).filter(
-        j => j.projectId === session?.projectId && inPlace(j),
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- inPlace reads only the deps listed
-    [workspace?.gitJobs, session?.projectId, placeWorktreeId, placement],
-  );
-
-  const placeThreads = useMemo(
-    () =>
-      placeGitJobs.length
-        ? (workspace?.threads ?? []).filter(
-            t => t.projectId === session?.projectId && inPlace(t),
-          )
-        : [],
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- inPlace reads only the deps listed
-    [placeGitJobs, workspace?.threads, session?.projectId],
-  );
-
-  const toolTabs = usePlaceTabs(session?.projectId ?? null, placeWorktreeId);
-  // Whether a tab of the current thread is still open; another thread's tabs are checked once it's shown.
-  const tabOpen = (tab: string) =>
-    browserTabs.tabs.some(t => t.id === tab) ||
-    artifactTabs.tabs.some(t => t.id === tab) ||
-    fileTabs.tabs.some(t => t.id === tab) ||
-    commandTabs.tabs.some(t => t.id === tab) ||
-    toolTabs.some(t => t.id === tab);
-
-  const factoryOn = useFeatureFlag('factory');
-  const factory = useFactory();
-  const factoryLoc: FactoryLocation = factoryAt ?? {
-    projectId: session?.projectId ?? workspace?.projects[0]?.id ?? null,
-    at: {page: 'inbox'},
-  };
-
-  const factoryFolder = useFactoryFolder(
-    showSettings && railPage === 'factory' && factoryOn
-      ? factoryLoc.projectId
-      : null,
-    factoryLoc.at.page,
-  );
-
-  const factoryWaiting =
-    factory?.work.filter(w => w.state === 'needs-you').length ?? 0;
+      dispatch({type: 'uncover', kind: 'project'});
+  }, [workspace, editor, dispatch]);
 
   const history = useNavHistory(
     {
       thread: session?.threadId ?? null,
-      tab: activeTabId,
-      settings: showSettings,
-      railPage,
+      view,
       settingsTab,
       settingsProvider,
       memoryView,
-      factory: factoryLoc,
-      usage: showUsage,
-      hub,
-      editor,
-      changes: showChanges,
-      context: showContext,
     },
-    (l: NavLocation) =>
+    (l: NavLocation) => {
+      const tab = l.view.tab;
+      const projectEditor = coverOf(l.view, 'project')?.editor;
+
       // No thread (startup, a new unsaved thread) can't be reopened, so it's only reachable while still on none. The
       // Inbox and Automations pages don't need theirs: they come back over whatever thread is open.
-      (isHubPage(l) ||
-        (l.thread === null
-          ? !session?.threadId
-          : (workspace?.threads.some(t => t.id === l.thread) ?? false))) &&
-      (l.tab === null || l.thread !== session?.threadId || tabOpen(l.tab)) &&
-      (!l.editor?.projectId ||
-        (workspace?.projects.some(p => p.id === l.editor!.projectId) ?? false)),
+      return (
+        (isHubPage(l) ||
+          (l.thread === null
+            ? !session?.threadId
+            : (workspace?.threads.some(t => t.id === l.thread) ?? false))) &&
+        (tab === null || l.thread !== session?.threadId || tabs.tabOpen(tab)) &&
+        (!projectEditor?.projectId ||
+          (workspace?.projects.some(p => p.id === projectEditor.projectId) ??
+            false))
+      );
+    },
     (l: NavLocation) => {
-      // The page setters clear the tab, so they go first and the tab last.
-      setShowChanges(l.changes);
-      setShowContext(l.context);
-      setConflictsFor(null);
-      setShowSettings(l.settings);
-      setRailPage(l.railPage);
       setSettingsTab(l.settingsTab as SettingsTabId);
       setSettingsProvider(l.settingsProvider);
       setMemoryView(l.memoryView as MemoryView);
-      setFactoryAt(l.factory);
-      setShowUsage(l.usage);
-      setHub(l.hub);
-      setEditor(l.editor);
-      setActiveTabId(l.tab && tabOpen(l.tab) ? l.tab : null);
+      const tab = l.view.tab && tabs.tabOpen(l.view.tab) ? l.view.tab : null;
+      dispatch({type: 'restore', view: {...l.view, tab}});
+
+      if (l.view.page.kind === 'changes') {
+        setPanelOpen(true);
+        setPanelTab('changes');
+      }
     },
   );
 
-  const projectId = session?.projectId ?? null;
-  const conflictPlace = useMemo(
-    () => (projectId ? {projectId, worktreeId: placeWorktreeId} : null),
-    [projectId, placeWorktreeId],
-  );
-
-  // Read again when a turn ends and when the workspace changes, as it does after the sidebar's branch actions.
-  const conflicts = useConflicts(conflictPlace, `${transcript.running}`);
-  const reloadConflicts = conflicts.reload;
-  // With several agents running, pushes come in bursts as their turns start and end; one read covers a burst.
-  useEffect(() => {
-    const timer = setTimeout(() => void reloadConflicts(), 300);
-
-    return () => clearTimeout(timer);
-  }, [workspace, reloadConflicts]);
-
-  // Ctrl+` flips between the conversation and a terminal, as in most editors. Capture phase, so it works while a
-  // terminal has focus and the shell never sees it.
-  const toggleTerminal = useRef<() => void>(() => undefined);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || e.metaKey || e.altKey || e.code !== 'Backquote') return;
-      e.preventDefault();
-      e.stopPropagation();
-      toggleTerminal.current();
-    };
-
-    window.addEventListener('keydown', onKey, true);
-
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, []);
-
-  // Cmd+W leaves what sits over the thread (an artifact, a tab, code review) before it closes the window. Main sends
-  // the key, since a focused frame or browser tab keeps it from this page.
-  const closeKey = useRef<() => void>(() => window.close());
-  useEffect(() => local?.onCloseKey(() => closeKey.current()), [local]);
-
-  // Cmd+K (Ctrl+K elsewhere) opens the command palette. Capture phase, so a focused terminal doesn't take it.
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = navigator.platform.startsWith('Mac') ? e.metaKey : e.ctrlKey;
-      if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
-      e.preventDefault();
-      e.stopPropagation();
-      setPaletteOpen(open => !open);
-    };
-
-    window.addEventListener('keydown', onKey, true);
-
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, []);
-
-  // The right panel's shortcuts (panel-shortcut.ts). Capture phase, like Cmd+K, so a focused control doesn't take them.
-  const onPanelShortcut = useRef<(e: KeyboardEvent) => void>(() => undefined);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => onPanelShortcut.current(e);
-    window.addEventListener('keydown', onKey, true);
-
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, []);
-
-  // Cmd+P (Ctrl+P elsewhere) opens a file by name. Shown only where the project's files are (see QuickOpen below).
-  const [quickOpen, setQuickOpen] = useState(false);
+  // Cmd+P opens a file by name, only where the project's files are.
   const canQuickOpen =
     Boolean(explorerKey) && !cloudThread && placement !== 'cloud';
 
-  useEffect(() => {
-    if (!canQuickOpen) {
-      setQuickOpen(false);
+  // Read by the shortcuts once they're set up below; assigned each render with what's on screen then.
+  const keys = useRef<{
+    toggleTerminal(): void;
+    close(): void;
+    panel(action: PanelShortcut): boolean;
+  }>({
+    toggleTerminal: () => {},
+    close: () => window.close(),
+    panel: () => false,
+  });
 
-      return;
-    }
-
-    const onKey = (e: KeyboardEvent) => {
-      if (!isQuickOpenShortcut(e, navigator.platform.startsWith('Mac'))) return;
-      // A terminal's Ctrl+P is the shell's.
-      if ((e.target as Element | null)?.closest?.('.xterm')) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setPaletteOpen(false);
-      setQuickOpen(open => !open);
-    };
-
-    window.addEventListener('keydown', onKey, true);
-
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [canQuickOpen]);
+  const {paletteOpen, setPaletteOpen, quickOpen, setQuickOpen} =
+    useAppShortcuts({
+      local,
+      canQuickOpen,
+      onToggleTerminal: () => keys.current.toggleTerminal(),
+      onCloseKey: () => keys.current.close(),
+      onPanelKey: action => keys.current.panel(action),
+    });
 
   // Cmd+F finds in the window, as in Chrome; an open search follows the window to whatever it shows next.
   useFindShortcut(
@@ -909,96 +553,30 @@ export function App() {
       session?.threadId ?? null,
       activeTabId,
       showSettings,
-      railPage,
+      rail?.page ?? 'settings',
       showUsage,
       showChanges,
       editor ? [editor.projectId, editor.tab] : null,
     ]),
   );
 
-  // A terminal tab to bring to the front once its checkout is in view. Going to another thread puts the conversation in
-  // front first, so the tab waits until the checkout it belongs to is the one shown.
-  const [pendingTab, setPendingTab] = useState<{
-    place: string;
-    id: string;
-  } | null>(null);
-
-  const placeInView = session?.projectId
-    ? placeKey(session.projectId, placeWorktreeId)
-    : null;
-
-  useEffect(() => {
-    if (!pendingTab || pendingTab.place !== placeInView) return;
-    lastToolTab.current = pendingTab.id;
-    setActiveTabId(pendingTab.id);
-    setPendingTab(null);
-  }, [pendingTab, placeInView]);
-
   const cloudProgress = useCloudProgress(session?.threadId ?? null);
 
-  // A downloaded update offers a restart in a notice that stays until dismissed, once per version, so the 30-minute
-  // checks don't bring a dismissed one back. Ignored, it installs on the next quit.
-  useEffect(() => {
-    if (!local) return;
+  // Settings overlays the current view, so closing it returns to where the user was.
+  const openSettings = (tab?: SettingsTabId) => {
+    if (tab) setSettingsTab(tab);
+    dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
+  };
 
-    const offer = (s: UpdateState) => {
-      if (s.status !== 'ready' || s.next === updateOffered) return;
-      updateOffered = s.next;
-      showNotice({
-        id: 'update-ready',
-        sticky: true,
-        tone: 'info',
-        title: `n8n Loop ${s.next} is ready`,
-        lines: ['Restart to update, or it installs next time you quit.'],
-        actions: [
-          {
-            label: 'Restart',
-            primary: true,
-            onClick: () => void local.updateInstall(),
-          },
-          {
-            // The notice stays, so Restart is still there after reading them.
-            label: 'Release notes',
-            onClick: () => {
-              setSettingsTab('updates');
-              setShowUsage(false);
-              setRailPage('settings');
-              setShowSettings(true);
-            },
-          },
-        ],
-      });
-    };
-
-    // One that finished downloading before the app drew is offered too.
-    void local.updateState().then(offer);
-
-    return local.onUpdateChanged(offer);
-  }, [local, setSettingsTab, setShowUsage, setRailPage, setShowSettings]);
+  useUpdateNotice(local, () => openSettings('updates'));
 
   // Starting a thread from anywhere leaves the page covering the thread view (Inbox, Automations, Usage, Settings).
   useEffect(() => {
-    const leave = () => {
-      setShowSettings(false);
-      setShowUsage(false);
-      setHub(null);
-      setEditor(undefined);
-    };
-
+    const leave = () => dispatch({type: 'leave'});
     window.addEventListener(NEW_THREAD_EVENT, leave);
 
     return () => window.removeEventListener(NEW_THREAD_EVENT, leave);
-  }, [setHub, setShowSettings, setShowUsage, setEditor]);
-
-  // One object per checkout, so the panels' effects keyed on it run when it changes, not on every render.
-  const placeProjectId = session?.projectId;
-  const checkoutPlace = useMemo(
-    () =>
-      placeProjectId
-        ? {projectId: placeProjectId, worktreeId: placeWorktreeId}
-        : null,
-    [placeProjectId, placeWorktreeId],
-  );
+  }, [dispatch]);
 
   if (!settings || !workspace || !session) return <AppLoading />;
   if (onboarding)
@@ -1018,21 +596,16 @@ export function App() {
 
   const projectTab = editor?.tab ?? 'threads';
 
-  const project = workspace.projects.find(p => p.id === session.projectId);
+  const project = currentProject;
   const thread = workspace.threads.find(t => t.id === session.threadId);
   const ready = Boolean(project && !session.error);
+  const front = frontCover(view);
   // Usage, like settings, overlays the current view, so closing it returns to where the user was.
-  const showingUsage =
-    showUsage && !showSettings && editingProject === undefined;
-
+  const showingUsage = front?.kind === 'usage';
   // The Inbox and Automations pages cover the thread the same way.
-  const showingHub =
-    hub !== null &&
-    !showSettings &&
-    !showingUsage &&
-    editingProject === undefined;
-
-  const hubPage = showingHub ? hub : null;
+  const hubPage = front?.kind === 'hub' ? front.hub : null;
+  // Tabs and the thread's pages sit in the thread area; any cover hides them.
+  const showingThreadArea = Boolean(project) && !front;
 
   // While a page covers the thread (Inbox, Automations, Usage), the sidebar shows no thread or project as open.
   const sidebarWorkspace =
@@ -1040,132 +613,85 @@ export function App() {
       ? {...workspace, activeProjectId: null, activeThreadId: null}
       : workspace;
 
-  // The conflicts page belongs to one checkout, and shows (over the other pages) while that checkout is in view.
+  // The conflicts page belongs to one checkout, and shows while that checkout is in view.
   const showingConflicts =
-    conflictsFor !== null &&
-    conflictsFor === (project ? placeKey(project.id, placeWorktreeId) : null) &&
-    !showSettings &&
-    !showingUsage &&
-    !showingHub &&
-    editingProject === undefined;
+    showingThreadArea &&
+    view.page.kind === 'conflicts' &&
+    view.page.place === where.key;
 
   const showingNewArtifact =
-    !showingConflicts &&
-    showNewArtifact &&
-    Boolean(project) &&
-    !showSettings &&
-    !showingUsage &&
-    !showingHub &&
-    editingProject === undefined;
+    showingThreadArea && view.page.kind === 'new-artifact';
 
   const showingContextPage =
-    !showingConflicts &&
-    !showingNewArtifact &&
-    showContext &&
-    Boolean(session.threadId) &&
-    !showSettings &&
-    !showingUsage &&
-    !showingHub &&
-    editingProject === undefined;
+    showingThreadArea && showContext && Boolean(session.threadId);
 
   const showingChanges =
-    !showingConflicts &&
-    !showingNewArtifact &&
+    showingThreadArea &&
     showChanges &&
     changes.length > 0 &&
-    Boolean(session.threadId) &&
-    !showSettings &&
-    !showingUsage &&
-    !showingHub &&
-    editingProject === undefined;
+    Boolean(session.threadId);
 
-  // Tabs sit over the thread; settings, usage and project editing cover them like everything else.
-  const showingThreadArea =
-    Boolean(project) &&
-    !showSettings &&
-    !showingUsage &&
-    !showingHub &&
-    editingProject === undefined;
-
-  const activeTool = toolTabs.find(t => t.id === activeTabId);
-  const showingTool = showingThreadArea && Boolean(activeTool);
-  const activeArtifact = artifactTabs.tabs.find(t => t.id === activeTabId);
-  const activeFile = fileTabs.tabs.find(t => t.id === activeTabId);
-  const activeCommand = commandTabs.tabs.find(t => t.id === activeTabId);
-  const activeBrowser = browserTabs.tabs.find(t => t.id === activeTabId);
-
+  const {active} = tabs;
+  const showingTool = showingThreadArea && Boolean(active.tool);
+  const activeFile = active.file;
   const showingArtifact =
     showingThreadArea &&
-    Boolean(activeArtifact || activeFile || activeCommand || activeBrowser);
+    Boolean(active.artifact || active.file || active.command || active.browser);
 
   // A tab other than the conversation is in front, covering it.
   const showingTab = showingTool || showingArtifact;
   const showingProjectPage =
-    editingProject !== undefined ||
-    showSettings ||
-    showingUsage ||
-    showingHub ||
+    Boolean(front) ||
     showingConflicts ||
     showingNewArtifact ||
     showingContextPage ||
     showingChanges;
 
   const canAttach = ready && !showingProjectPage && !showingTab;
+  const hasItems = transcript.items.length > 0;
+
+  const mainKind = ((): MainPageKind => {
+    if (showingMemory) return 'memory';
+    if (showSettings) return 'settings';
+    if (editingProject !== undefined) return 'project';
+    if (showingUsage) return 'usage';
+    if (hubPage) return 'hub';
+    if (showingConflicts) return 'conflicts';
+    if (showingNewArtifact) return 'new-artifact';
+    if (showingChanges) return 'changes';
+    if (showingContextPage) return 'context';
+    if (!project) return 'welcome';
+    if (session.error && !hasItems) return 'start-error';
+
+    if (
+      !hasItems &&
+      !session.threadId &&
+      placement === 'cloud' &&
+      !project.cloud
+    )
+      return 'cloud-setup';
+
+    return hasItems ? 'transcript' : 'new-thread';
+  })();
 
   const inbox = inboxCounts(inboxItems(automations, workspace, memory.pending));
 
-  const openHub = (next: HubView) => {
-    setShowSettings(false);
-    setShowUsage(false);
-    setEditor(undefined);
-    setHub(next);
-  };
+  const openHub = (next: HubView) =>
+    dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
 
   // From the Inbox or an automation to one of its runs.
   const openRunThread = (id: string) => {
     // Opening another thread leaves the page on its own. Leaving it first would add the old thread to history between
     // the page and the run, so Back would land there instead of on the page.
-    if (id === session?.threadId) setHub(null);
+    if (id === session?.threadId) dispatch({type: 'uncover', kind: 'hub'});
     void host.openThread(id);
-  };
-
-  // Settings overlays the current view, so closing it returns to where the user was.
-  const openSettings = (tab?: SettingsTabId) => {
-    if (tab) setSettingsTab(tab);
-    setShowUsage(false);
-    setRailPage('settings');
-    setShowSettings(true);
   };
 
   // Opens on what needs the user, if anything does.
   const openMemory = () => {
-    setShowUsage(false);
-    if (railPage !== 'memory' || !showSettings)
+    if (!showingMemory)
       setMemoryView(memory.pending.length ? 'pending' : memoryView);
-    setRailPage('memory');
-    setShowSettings(true);
-  };
-
-  const showingMemory = showSettings && railPage === 'memory';
-  const showingFactory = showSettings && railPage === 'factory' && factoryOn;
-
-  // Factory opens on the project in front: the open thread's, unless the user picked another in Factory.
-  const openFactory = (next?: FactoryLocation) => {
-    setShowUsage(false);
-    setHub(null);
-    setEditor(undefined);
-    setFactoryAt(
-      next ??
-        (factoryAt && showingFactory
-          ? factoryAt
-          : {
-              projectId: session?.projectId ?? factoryLoc.projectId,
-              at: {page: 'inbox'},
-            }),
-    );
-
-    setRailPage('factory');
-    setShowSettings(true);
+    dispatch({type: 'cover', cover: {kind: 'rail', page: 'memory'}});
   };
 
   const memoryLabel =
@@ -1195,84 +721,82 @@ export function App() {
       }
     : undefined;
 
+  // For an error that stopped the session, saving a key only fixes the session: there's no failed message to resend.
+  const sessionKeyFix = keyFix && {
+    ...keyFix,
+    save: async (apiKey: string) =>
+      setSettings(await host.testModelKey(threadModel!.id, apiKey)),
+  };
+
   const newThread = () => {
-    setShowUsage(false);
+    dispatch({type: 'uncover', kind: 'usage'});
     // On the branch or worktree the user is on now: the open thread's checkout, or the draft's.
     if (project) void host.newThread(project.id, placeWorktreeId ?? undefined);
   };
 
-  const openProject = (next: Project | null, tab: ProjectTabId = 'general') => {
-    setShowSettings(false);
-    setShowUsage(false);
-    setEditor({projectId: next?.id ?? null, tab});
-  };
+  const openProject = (next: Project | null, tab: ProjectTabId = 'general') =>
+    dispatch({
+      type: 'cover',
+      cover: {kind: 'project', editor: {projectId: next?.id ?? null, tab}},
+    });
 
-  const closeProject = () => setEditor(undefined);
+  const closeProject = () => dispatch({type: 'uncover', kind: 'project'});
 
   /** Opens the conflicts page for a checkout, going to it first (its latest thread, or a new one) if it isn't in view. */
-  const openConflicts = (target: {
-    projectId: string;
-    worktreeId: string | null;
-  }) => {
-    setShowSettings(false);
-    setShowUsage(false);
-    setEditor(undefined);
-    setShowChanges(false);
-    setShowContext(false);
-    setActiveTabId(null);
-    setConflictsFor(placeKey(target.projectId, target.worktreeId));
-    const here =
-      project?.id === target.projectId && placeWorktreeId === target.worktreeId;
+  const openConflicts = (target: Place) => {
+    dispatch({type: 'to-thread'});
+    openPage({
+      kind: 'conflicts',
+      place: placeKey(target.projectId, target.worktreeId),
+    });
 
-    if (here) {
+    if (place && samePlace(place, target)) {
       void conflicts.reload();
 
       return;
     }
 
-    const latest = workspace.threads.find(
-      t =>
-        t.projectId === target.projectId &&
-        (t.worktreeId ?? null) === target.worktreeId &&
-        !t.archivedAt,
-    );
-
-    if (latest) void host.openThread(latest.id);
-    else void host.newThread(target.projectId, target.worktreeId ?? undefined);
+    void openPlace(workspace.threads, target);
   };
 
   const selectProjectTab = (tab: ProjectTabId) => {
-    if (editor) setEditor({...editor, tab});
+    if (editor)
+      dispatch({
+        type: 'cover',
+        cover: {kind: 'project', editor: {...editor, tab}},
+      });
   };
 
   const editProject = () => project && openProject(project);
-  const hasItems = transcript.items.length > 0;
-  const worktreeId = placeWorktreeId;
-  const place = project ? checkoutPlace : null;
 
-  const selectTab = (id: string | null) => {
-    if (id) lastToolTab.current = id;
-    setActiveTabId(id);
-  };
+  keys.current = {
+    // Ctrl+` flips between the conversation and a terminal.
+    toggleTerminal: () => {
+      if (!showingThreadArea || !local) return;
+      if (showingTool) selectTab(null);
+      else tabs.showTerminal();
+    },
+    close: () => {
+      if (showingTab) selectTab(null);
+      else if (showingNewArtifact) closePage('new-artifact');
+      else if (showingChanges) closePage('changes');
+      else window.close();
+    },
+    panel: action => {
+      if (!showingThreadArea) return false;
 
-  const openTerminalTab = async (folderIndex?: number) => {
-    if (!place || !local) return;
+      if (action === 'toggle') setPanelOpen(open => !open);
+      // A tab's shortcut closes the panel when that tab is already in front, as in an editor.
+      else if (action !== 'search' && panelOpen && panelTab === action)
+        setPanelOpen(false);
+      else {
+        setPanelOpen(true);
+        setPanelTab(action === 'search' ? 'files' : action);
+        if (action === 'search') setFileSearch(n => n + 1);
+      }
 
-    try {
-      selectTab((await local.openTerminalTab(place, folderIndex)).id);
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  /** The terminal last in front, or the first one, or a new one when the checkout has none. */
-  const showTerminal = () => {
-    const terminals = toolTabs.filter(t => t.kind === 'terminal');
-    const tab =
-      terminals.find(t => t.id === lastToolTab.current) ?? terminals[0];
-
-    if (tab) selectTab(tab.id);
-    else void openTerminalTab();
+      return true;
+    },
   };
 
   /** Runs a command in a new terminal tab of the checkout in view, and brings the tab to the front. */
@@ -1301,95 +825,22 @@ export function App() {
     ...(checksStatus && {checks: checksStatus}),
   };
 
-  onPanelShortcut.current = e => {
-    const action = panelShortcut(e, navigator.platform.startsWith('Mac'));
-    if (!action || !showingThreadArea) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (action === 'toggle') return setPanelOpen(open => !open);
-    const tab = action === 'search' ? 'files' : action;
-
-    // A tab's shortcut closes the panel when that tab is already in front, as in an editor.
-    if (action !== 'search' && panelOpen && panelTab === tab)
-      return setPanelOpen(false);
-    setPanelOpen(true);
-    setPanelTab(tab);
-    if (action === 'search') setFileSearch(n => n + 1);
-  };
-
-  toggleTerminal.current = () => {
-    if (!showingThreadArea || !local) return;
-    if (showingTool) selectTab(null);
-    else showTerminal();
-  };
-
-  closeKey.current = () => {
-    if (showingTab) selectTab(null);
-    else if (showingNewArtifact) setShowNewArtifactState(false);
-    else if (showingChanges) setShowChanges(false);
-    else window.close();
-  };
-
   /**
    * From the sidebar: goes to a checkout (its latest thread, or a new one there) and opens the artefacts page there.
    */
-  const openArtifactsAt = async (target: {
-    projectId: string;
-    worktreeId: string | null;
-  }) => {
+  const openArtifactsAt = async (target: Place) => {
     if (!local) return;
-    setShowSettings(false);
-    setShowUsage(false);
-    setEditor(undefined);
-    setShowChanges(false);
-    setShowContext(false);
+    dispatch({type: 'to-thread'});
 
     try {
-      const here =
-        project?.id === target.projectId &&
-        placeWorktreeId === target.worktreeId;
-
-      setShowNewArtifact(true);
-      if (here) return;
+      openPage({kind: 'new-artifact'});
+      if (place && samePlace(place, target)) return;
       artifactsAfterSwitch.current = target.projectId;
-      const latest = workspace.threads.find(
-        t =>
-          t.projectId === target.projectId &&
-          (t.worktreeId ?? null) === target.worktreeId &&
-          !t.archivedAt,
-      );
-
-      if (latest) await host.openThread(latest.id);
-      else
-        await host.newThread(target.projectId, target.worktreeId ?? undefined);
+      await openPlace(workspace.threads, target);
     } catch (err) {
       artifactsAfterSwitch.current = null;
       console.error(err);
     }
-  };
-
-  const closeTab = (id: string) => {
-    // The neighbour to the left takes its place, or the conversation when it was the first.
-    if (id === activeTabId) {
-      const order = [
-        ...artifactTabs.tabs.map(t => t.id),
-        ...fileTabs.tabs.map(t => t.id),
-        ...commandTabs.tabs.map(t => t.id),
-        ...browserTabs.tabs.map(t => t.id),
-        ...toolTabs.map(t => t.id),
-      ];
-
-      selectTab(order[order.indexOf(id) - 1] ?? null);
-    }
-
-    if (isBrowserTabId(id)) browserTabs.close(id);
-    else if (isArtifactTabId(id)) artifactTabs.close(id);
-    else if (isFileTabId(id)) fileTabs.close(id);
-    else if (isCommandTabId(id)) commandTabs.close(id);
-    else if (place && local)
-      void local
-        .closeTab(place, id)
-        .catch((err: unknown) => console.error(err));
   };
 
   const composer = (docked: boolean) => (
@@ -1434,8 +885,8 @@ export function App() {
             </div>
           )}
           <GitQueueBar
-            jobs={placeGitJobs}
-            threads={placeThreads}
+            jobs={where.gitJobs}
+            threads={where.gitThreads}
             threadId={session.threadId}
             onAction={(id, action) =>
               void host
@@ -1446,7 +897,7 @@ export function App() {
           <QueueBar
             queued={queued}
             running={transcript.running}
-            held={placeGitJobs.length > 0}
+            held={where.gitJobs.length > 0}
             onAction={(id, action) => void actOnQueued(id, action)}
           />
           <ChangesBar
@@ -1456,7 +907,7 @@ export function App() {
             diffs={diffs}
             git={git}
             running={transcript.running}
-            onOpen={() => setShowChanges(true)}
+            onOpen={openChanges}
             onAskAgent={({text, intent}) => void send(text, [], intent)}
             agentCommitAsked={agentCommitAsked}
             onAgentCommitSeen={() => setAgentCommitAsked(false)}
@@ -1469,7 +920,7 @@ export function App() {
               onNewChat={newThread}
               onShowDetails={() => {
                 setContextOpen(false);
-                setShowContext(true);
+                openPage({kind: 'context'});
               }}
             />
           ) : null}
@@ -1491,13 +942,13 @@ export function App() {
         project ? (
           <WorkspaceLine
             project={project}
-            worktreeId={worktreeId}
+            worktreeId={placeWorktreeId}
             placement={placement}
             // Only a blank thread can still change where it runs.
             placements={session.threadId ? undefined : workspace.placements}
             onPlacement={p => void host.newThread(project.id, undefined, p)}
             onOpenTerminal={
-              local && placement === 'local' ? showTerminal : undefined
+              local && placement === 'local' ? tabs.showTerminal : undefined
             }
           />
         ) : null
@@ -1509,18 +960,11 @@ export function App() {
   const showFiles = (dir?: string) => {
     setPanelOpen(true);
     setPanelTab('files');
-    if (dir)
-      setReveal(prev => ({key: explorerKey, path: dir, n: (prev?.n ?? 0) + 1}));
+    if (dir) tabs.revealPath(dir);
   };
 
   // Leaves overlays and pages so whatever the palette opens is what's in front.
-  const toThread = () => {
-    setShowSettings(false);
-    setShowUsage(false);
-    setEditor(undefined);
-    setShowChanges(false);
-    setShowContext(false);
-  };
+  const toThread = () => dispatch({type: 'to-thread'});
 
   const paletteCommands = () =>
     appCommands({
@@ -1552,12 +996,11 @@ export function App() {
         session.threadId && changes.length > 0
           ? () => {
               toThread();
-              setActiveTabId(null);
-              setShowChanges(true);
+              openChanges();
             }
           : undefined,
       toggleTerminal:
-        project && local ? () => toggleTerminal.current() : undefined,
+        project && local ? () => keys.current.toggleTerminal() : undefined,
       newThread: project
         ? () => {
             toThread();
@@ -1577,25 +1020,10 @@ export function App() {
       reportProblem:
         thread && canExport() ? () => openExport(thread.id) : undefined,
       importThread: canExport() ? () => void openImport() : undefined,
-      factory: factoryOn
-        ? factoryCommands({
-            view: factory,
-            at: showingFactory
-              ? factoryLoc
-              : {
-                  projectId: project?.id ?? factoryLoc.projectId,
-                  at: {page: 'inbox'},
-                },
-            open: showingFactory,
-            projectName: id => workspace?.projects.find(p => p.id === id)?.name,
-            go: openFactory,
-            openThread: id => {
-              toThread();
-              void host.openThread(id);
-            },
-          })
-        : undefined,
     });
+
+  const scrollToFile = (path: string) =>
+    document.getElementById(anchor(path))?.scrollIntoView({block: 'start'});
 
   return (
     // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
@@ -1640,11 +1068,7 @@ export function App() {
           }
         >
           <Titlebar
-            settingsTab={
-              showSettings && !showingMemory && !showingFactory
-                ? settingsTab
-                : null
-            }
+            settingsTab={showSettings && !showingMemory ? settingsTab : null}
             settingsPage={
               settingsTab === 'models'
                 ? settings?.credentials.find(c => c.id === settingsProvider)
@@ -1656,13 +1080,6 @@ export function App() {
               setSettingsTab(tab);
             }}
             memory={showingMemory ? memoryLabel : null}
-            factory={
-              showingFactory
-                ? (workspace?.projects.find(
-                    p => p.id === factoryLoc.projectId,
-                  ) ?? null)
-                : undefined
-            }
             hub={
               hubPage && {
                 section: hubPage.page === 'inbox' ? 'inbox' : 'automations',
@@ -1719,13 +1136,13 @@ export function App() {
                       ? {
                           label: 'Conflicts',
                           icon: <GitMergeIcon size={14} className="shrink-0" />,
-                          close: () => setConflictsFor(null),
+                          close: () => closePage('conflicts'),
                         }
                       : showingNewArtifact
                         ? {
                             label: 'New artefact',
                             icon: <LayersIcon size={14} className="shrink-0" />,
-                            close: () => setShowNewArtifact(false),
+                            close: () => closePage('new-artifact'),
                           }
                         : showingContextPage
                           ? {
@@ -1733,7 +1150,7 @@ export function App() {
                               icon: (
                                 <GaugeIcon size={14} className="shrink-0" />
                               ),
-                              close: () => setShowContext(false),
+                              close: () => closePage('context'),
                             }
                           : showingChanges
                             ? {
@@ -1744,7 +1161,7 @@ export function App() {
                                     className="shrink-0"
                                   />
                                 ),
-                                close: () => setShowChanges(false),
+                                close: () => closePage('changes'),
                               }
                             : null
                   }
@@ -1783,7 +1200,7 @@ export function App() {
                   tabs={toolTabs}
                   activeId={showingTab ? activeTabId : null}
                   onSelect={selectTab}
-                  onNewArtifact={() => setShowNewArtifact(true)}
+                  onNewArtifact={() => openPage({kind: 'new-artifact'})}
                   onRename={(id, title) =>
                     void local
                       ?.renameTab(place, id, title)
@@ -1795,10 +1212,7 @@ export function App() {
             }
             showingUsage={showingUsage}
             cost={
-              !showSettings &&
-              !showingUsage &&
-              !showingHub &&
-              !editingProject &&
+              showingThreadArea &&
               session.pricing &&
               transcript.steps.length > 0
                 ? totalCost(transcript.steps, session.pricing)
@@ -1806,7 +1220,7 @@ export function App() {
             }
             onShowCost={() => {
               threadContext.selectFromEnd(0);
-              setShowContext(true);
+              openPage({kind: 'context'});
             }}
             onNewThread={newThread}
           />
@@ -1815,22 +1229,9 @@ export function App() {
         half has the card's edge shadow, clipped off on the side where they meet so the seam doesn't stack three lines. */}
         <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
           <AppRail
-            view={
-              showSettings
-                ? railPage === 'factory' && !factoryOn
-                  ? 'settings'
-                  : railPage
-                : 'chat'
-            }
-            onChat={() => {
-              // Back to the conversation from any page shown over it.
-              setShowSettings(false);
-              setShowUsage(false);
-              setHub(null);
-              setEditor(undefined);
-            }}
-            onFactory={factoryOn ? () => openFactory() : undefined}
-            factoryBadge={factoryWaiting}
+            view={rail ? rail.page : 'chat'}
+            // Back to the conversation from any page shown over it.
+            onChat={() => dispatch({type: 'leave'})}
             onMemory={openMemory}
             onSettings={() => openSettings()}
           />
@@ -1854,33 +1255,21 @@ export function App() {
               onNewProject={() => openProject(null)}
               onEditProject={openProject}
               onOpenCloudSettings={() => openSettings('cloud')}
-              settingsTab={
-                showSettings && !showingMemory && !showingFactory
-                  ? settingsTab
-                  : null
-              }
+              settingsTab={showSettings && !showingMemory ? settingsTab : null}
               onSettingsTab={tab => {
                 setSettingsProvider(null);
                 setSettingsTab(tab);
               }}
-              pageNav={
+              memoryNav={
                 showingMemory ? (
                   <MemoryNav
                     data={memory}
                     view={memoryView}
                     onView={setMemoryView}
                   />
-                ) : showingFactory ? (
-                  <FactoryNav
-                    projects={workspace?.projects ?? []}
-                    view={factory}
-                    folder={factoryFolder}
-                    at={factoryLoc}
-                    onGo={setFactoryAt}
-                  />
                 ) : null
               }
-              onCloseSettings={() => setShowSettings(false)}
+              onCloseSettings={() => dispatch({type: 'uncover', kind: 'rail'})}
               projectTab={editingProject ? projectTab : null}
               projectName={editingProject?.name ?? ''}
               onProjectTab={selectProjectTab}
@@ -1889,15 +1278,14 @@ export function App() {
                 <UsageCard
                   entries={usage.entries}
                   active={showingUsage}
-                  onOpen={() => {
-                    // The card toggles: open the page, or fold it back to where the user was.
-                    if (!showingUsage) {
-                      setShowSettings(false);
-                      setEditor(undefined);
-                    }
-
-                    setShowUsage(!showingUsage);
-                  }}
+                  // The card toggles: open the page, or fold it back to where the user was.
+                  onOpen={() =>
+                    dispatch(
+                      showingUsage
+                        ? {type: 'uncover', kind: 'usage'}
+                        : {type: 'cover', cover: {kind: 'usage'}},
+                    )
+                  }
                 />
               }
               hubNav={
@@ -1921,8 +1309,8 @@ export function App() {
                 />
               }
               onOpenThread={() => {
-                setShowUsage(false);
-                setHub(null);
+                dispatch({type: 'uncover', kind: 'usage'});
+                dispatch({type: 'uncover', kind: 'hub'});
               }}
               onOpenConflicts={openConflicts}
               onOpenTerminal={
@@ -1937,14 +1325,10 @@ export function App() {
                           review={reviewState}
                           changes={changes}
                           diffs={diffs}
-                          onSelect={path =>
-                            document
-                              .getElementById(anchor(path))
-                              ?.scrollIntoView({block: 'start'})
-                          }
+                          onSelect={scrollToFile}
                         />
                       ),
-                      onClose: () => setShowChanges(false),
+                      onClose: () => closePage('changes'),
                     }
                   : showingChanges &&
                       reviewMode === 'review' &&
@@ -1954,14 +1338,10 @@ export function App() {
                           <ReviewNav
                             review={reviewState}
                             paths={changes.map(c => c.path)}
-                            onSelect={path =>
-                              document
-                                .getElementById(anchor(path))
-                                ?.scrollIntoView({block: 'start'})
-                            }
+                            onSelect={scrollToFile}
                           />
                         ),
-                        onClose: () => setShowChanges(false),
+                        onClose: () => closePage('changes'),
                       }
                     : null
               }
@@ -1988,7 +1368,7 @@ export function App() {
                       })),
                       selected: threadContext.selected,
                       onSelect: threadContext.setSelected,
-                      onClose: () => setShowContext(false),
+                      onClose: () => closePage('context'),
                     }
                   : null
               }
@@ -2037,362 +1417,68 @@ export function App() {
                       style={pageFade}
                       className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
                     >
-                      {showingFactory ? (
-                        <FactoryPages
-                          at={factoryLoc}
-                          onGo={setFactoryAt}
-                          view={factory}
-                          folder={factoryFolder}
-                          projects={workspace?.projects ?? []}
-                          models={settings?.models ?? []}
-                          defaultModelId={settings?.defaultModelId ?? null}
-                          onOpenThread={id => {
-                            setShowSettings(false);
-                            void host.openThread(id);
-                          }}
-                        />
-                      ) : showingMemory ? (
-                        <MemoryPage
-                          data={memory}
-                          view={memoryView}
-                          onView={setMemoryView}
-                          threads={workspace.threads}
-                          settings={settings}
-                          onSave={async update => {
-                            setSettings(await host.updateSettings(update));
-                          }}
-                          onOpenThread={id => {
-                            setShowSettings(false);
-                            void host.openThread(id);
-                          }}
-                        />
-                      ) : showSettings ? (
-                        <SettingsPage
-                          settings={settings}
-                          tab={settingsTab}
-                          provider={settingsProvider}
-                          onProvider={setSettingsProvider}
-                          onClose={() => setShowSettings(false)}
-                          onSave={async update => {
-                            setSettings(await host.updateSettings(update));
-                          }}
-                          onCredentials={{
-                            add: async input =>
-                              void setSettings(await host.addCredential(input)),
-                            update: async (id, update) =>
-                              void setSettings(
-                                await host.updateCredential(id, update),
-                              ),
-                            remove: async id =>
-                              void setSettings(await host.removeCredential(id)),
-                            test: async id =>
-                              void setSettings(await host.testCredential(id)),
-                          }}
-                          onModels={{
-                            add: async inputs =>
-                              void setSettings(await host.addModels(inputs)),
-                            update: async (id, update) =>
-                              void setSettings(
-                                await host.updateModel(id, update),
-                              ),
-                            remove: async id =>
-                              void setSettings(await host.removeModel(id)),
-                          }}
-                        />
-                      ) : showingUsage ? (
-                        <UsagePage
-                          entries={usage.entries}
-                          error={usage.error}
-                          workspace={workspace}
-                          onOpenThread={id => {
-                            setShowUsage(false);
-                            void host.openThread(id);
-                          }}
-                        />
-                      ) : hubPage ? (
-                        <McpIconsContext.Provider value={mcpIcons}>
-                          <HubPages
-                            hub={hubPage}
-                            onHub={openHub}
-                            view={automations}
-                            workspace={workspace}
-                            settings={settings}
-                            memory={memory}
-                            onOpenThread={openRunThread}
-                            onOpenMemory={openMemory}
-                          />
-                        </McpIconsContext.Provider>
-                      ) : showingConflicts ? (
-                        <ConflictsPage
-                          conflicts={conflicts}
-                          running={transcript.running}
-                          onAskAgent={() => {
-                            void send(RESOLVE_MESSAGE, []);
-                            setConflictsFor(null);
-                          }}
-                          onClose={() => setConflictsFor(null)}
-                        />
-                      ) : showingNewArtifact ? (
-                        <NewArtifactPage
-                          openTabs={[
-                            ...browserTabs.tabs.map(t => ({
-                              id: t.id,
-                              title: browserTitle(t),
-                              kind: 'browser' as const,
-                            })),
-                            ...fileTabs.tabs.map(t => ({
-                              id: t.id,
-                              title: t.title,
-                              kind: 'file' as const,
-                            })),
-                            ...commandTabs.tabs.map(t => ({
-                              id: t.id,
-                              title: t.title,
-                              kind: 'command' as const,
-                            })),
-                          ]}
-                          onOpenTab={id => {
-                            setShowNewArtifact(false);
-                            setActiveTabId(id);
-                          }}
-                          folders={
-                            project?.sources
-                              .filter(a => a.kind === 'folder')
-                              .map(a => a.name) ?? []
-                          }
-                          artifacts={[...artifacts.byGroup.values()].map(a => {
-                            const v = versionAt(a, null);
-
-                            return {
-                              group: a.group,
-                              title: v.title,
-                              kind: v.kind,
-                              versions: a.versions.length,
-                            };
-                          })}
-                          onNewTerminal={
-                            local
-                              ? i => {
-                                  setShowNewArtifact(false);
-                                  void openTerminalTab(i);
-                                }
-                              : undefined
-                          }
-                          onNewBrowser={
-                            local && threadId
-                              ? () => {
-                                  setShowNewArtifact(false);
-                                  void browserTabs
-                                    .open()
-                                    .then(id => id && setActiveTabId(id))
-                                    .catch((err: unknown) =>
-                                      console.error(err),
-                                    );
-                                }
-                              : undefined
-                          }
-                          onOpenExplorer={
-                            threadId && placement !== 'cloud'
-                              ? () => {
-                                  setShowNewArtifact(false);
-                                  showFiles();
-                                }
-                              : undefined
-                          }
-                          onOpenArtifact={group => {
-                            setShowNewArtifact(false);
-                            // An open tab comes to the front as it was; otherwise it opens on the newest version.
-                            const open = artifactTabs.tabs.find(
-                              t => t.group === group,
-                            );
-
-                            setActiveTabId(
-                              open?.id ??
-                                openArtifactTab({group, n: null, page: 0}),
-                            );
-                          }}
-                        />
-                      ) : showingChanges ? (
-                        <ChangesPage
-                          diffs={diffs}
-                          changes={changes}
-                          review={reviewState}
-                          mode={reviewMode}
-                          onMode={setReviewMode}
-                          running={transcript.running}
-                          git={git}
-                          onAskAgent={({text, intent}) => {
-                            void send(text, [], intent);
-                            if (intent.kind === 'commit')
-                              setAgentCommitAsked(true);
-                            setShowChanges(false);
-                          }}
-                          onSend={summary => {
-                            void send(formatReview(review, summary), []);
-                            reviewState.clearComments();
-                            setShowChanges(false);
-                          }}
-                        />
-                      ) : showingContextPage ? (
-                        <ContextPage
-                          context={threadContext.context}
-                          error={threadContext.error}
-                          turn={threadContext.turns[threadContext.selected]}
-                          usageIndex={
-                            // Usage is recorded per started turn; align from the end in case early turns predate it.
-                            threadContext.selected +
-                            ((threadContext.context?.usage.length ?? 0) -
-                              threadContext.turns.length)
-                          }
-                        />
-                      ) : showingProjectPage ? (
-                        <ProjectPage
-                          key={editingProject?.id ?? 'new'}
-                          project={editingProject ?? undefined}
-                          threads={
-                            editingProject
-                              ? // Automation runs aren't project threads until forked; they live in the Inbox.
-                                workspace.threads.filter(
-                                  t =>
-                                    t.projectId === editingProject.id &&
-                                    !t.automationId,
-                                )
-                              : []
-                          }
-                          tab={projectTab}
-                          onClose={closeProject}
-                        />
-                      ) : !project ? (
-                        <Welcome onCreateProject={() => openProject(null)} />
-                      ) : session.error && !hasItems ? (
-                        <StartError
-                          error={session.error}
-                          source={session.errorSource}
-                          card={
-                            session.errorSource === 'settings' &&
-                            isAuthError(session.error) ? (
-                              <KeyFixContext.Provider
-                                value={
-                                  keyFix && {
-                                    ...keyFix,
-                                    save: async (apiKey: string) =>
-                                      setSettings(
-                                        await host.testModelKey(
-                                          threadModel!.id,
-                                          apiKey,
-                                        ),
-                                      ),
-                                  }
-                                }
-                              >
-                                <KeyErrorCard
-                                  text={session.error}
-                                  offer
-                                  resends={false}
-                                />
-                              </KeyFixContext.Provider>
-                            ) : undefined
-                          }
-                          onOpenSettings={() =>
-                            openSettings(
-                              session.errorSource === 'cloud'
-                                ? 'cloud'
-                                : 'models',
-                            )
-                          }
-                          onEditProject={editProject}
-                        />
-                      ) : !hasItems &&
-                        !session.threadId &&
-                        placement === 'cloud' &&
-                        !project.cloud ? (
-                        <CloudSetup
-                          key={project.id}
-                          project={project}
-                          connected={workspace.placements.includes('cloud')}
-                          onOpenSettings={() => openSettings('cloud')}
-                        />
-                      ) : !hasItems ? (
-                        <McpIconsContext.Provider value={mcpIcons}>
-                          <NewThread
-                            project={project}
-                            projects={workspace.projects}
-                            onProject={id => {
-                              if (id !== project.id) void host.newThread(id);
-                            }}
-                            onNewProject={() => openProject(null)}
-                            composer={composer(true)}
-                            threads={workspace.threads}
-                            onOpenThread={id => void host.openThread(id)}
-                            onOpenMcpSettings={() => openSettings('mcp')}
-                          />
-                        </McpIconsContext.Provider>
-                      ) : (
-                        <McpIconsContext.Provider value={mcpIcons}>
-                          <LiveTranscriptView
-                            store={transcriptStore}
-                            threadId={session.threadId}
-                            pricing={session.pricing}
-                            onShowCost={turnsAfter => {
-                              threadContext.selectFromEnd(turnsAfter);
-                              setShowContext(true);
-                            }}
-                            onFork={
-                              session.threadId
-                                ? turns => void fork(turns)
-                                : undefined
-                            }
-                            onResume={() =>
-                              void send(RESUME_MESSAGE, [], {kind: 'resume'})
-                            }
-                            onContinue={() =>
-                              void send(CONTINUE_MESSAGE, [], {
-                                kind: 'resume',
-                                after: 'stopped',
-                              })
-                            }
-                            onRetry={() =>
-                              void send(RETRY_MESSAGE, [], {
-                                kind: 'resume',
-                                after: 'failed',
-                              })
-                            }
-                            onCondense={() =>
-                              void send(CONDENSE_MESSAGE, [], {
-                                kind: 'resume',
-                                after: 'context-full',
-                              })
-                            }
-                            keyFix={keyFix}
-                            onEditWorkingWords={() => openSettings('editor')}
-                            onAnswer={answer}
-                            header={
-                              session.threadId && thread?.automationId ? (
-                                <StartedBy
-                                  threadId={session.threadId}
-                                  automationId={thread.automationId}
-                                  view={automations}
-                                  onOpen={id =>
-                                    openHub({page: 'automation', id})
-                                  }
-                                />
-                              ) : session.threadId && thread?.imported ? (
-                                <ImportedBanner
-                                  key={session.threadId}
-                                  threadId={session.threadId}
-                                  imported={thread.imported}
-                                  settings={settings}
-                                  modelId={session.modelId}
-                                />
-                              ) : undefined
-                            }
-                          />
-                        </McpIconsContext.Provider>
-                      )}
+                      <MainPage
+                        kind={mainKind}
+                        workspace={workspace}
+                        settings={settings}
+                        setSettings={setSettings}
+                        session={session}
+                        project={project}
+                        thread={thread}
+                        editingProject={editingProject}
+                        projectTab={projectTab}
+                        settingsTab={settingsTab}
+                        settingsProvider={settingsProvider}
+                        onSettingsProvider={setSettingsProvider}
+                        memory={memory}
+                        memoryView={memoryView}
+                        onMemoryView={setMemoryView}
+                        usage={usage}
+                        automations={automations}
+                        hub={hubPage}
+                        mcpIcons={mcpIcons}
+                        place={where}
+                        tabs={tabs}
+                        artifacts={artifacts}
+                        review={{
+                          diffs,
+                          changes,
+                          state: reviewState,
+                          git,
+                          mode: reviewMode,
+                          onMode: setReviewMode,
+                        }}
+                        threadContext={threadContext}
+                        running={transcript.running}
+                        transcriptStore={transcriptStore}
+                        hasItems={hasItems}
+                        keyFix={keyFix}
+                        sessionKeyFix={sessionKeyFix}
+                        composer={mainKind === 'new-thread' && composer(true)}
+                        local={Boolean(local)}
+                        send={send}
+                        answer={answer}
+                        fork={fork}
+                        nav={{
+                          openHub,
+                          openRunThread,
+                          openMemory,
+                          openSettings,
+                          openProject,
+                          closeProject,
+                          editProject,
+                          uncover: kind => dispatch({type: 'uncover', kind}),
+                          openPage,
+                          closePage,
+                          showFiles: () => showFiles(),
+                          showTab: setActiveTabId,
+                          onAgentCommitAsked: () => setAgentCommitAsked(true),
+                        }}
+                      />
                     </main>
                   </BackdropHostContext.Provider>
 
-                  {peekBrowser &&
+                  {tabs.peekBrowser &&
                     !showingProjectPage &&
                     project &&
                     hasItems && (
@@ -2400,8 +1486,8 @@ export function App() {
                       <div className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden [scrollbar-gutter:stable]">
                         <div className="mx-auto flex w-full max-w-(--content-width) justify-end px-6 pt-4 pb-2">
                           <BrowserPeek
-                            tab={peekBrowser}
-                            onOpen={() => selectTab(peekBrowser.id)}
+                            tab={tabs.peekBrowser}
+                            onOpen={() => selectTab(tabs.peekBrowser!.id)}
                           />
                         </div>
                       </div>
@@ -2415,21 +1501,7 @@ export function App() {
                     <ComposerDock>
                       {session.errorSource === 'settings' &&
                       isAuthError(session.error) ? (
-                        // Saving a key here only fixes the session; there's no failed message to send again.
-                        <KeyFixContext.Provider
-                          value={
-                            keyFix && {
-                              ...keyFix,
-                              save: async (apiKey: string) =>
-                                setSettings(
-                                  await host.testModelKey(
-                                    threadModel!.id,
-                                    apiKey,
-                                  ),
-                                ),
-                            }
-                          }
-                        >
+                        <KeyFixContext.Provider value={sessionKeyFix}>
                           <KeyErrorCard
                             text={session.error}
                             offer
@@ -2455,7 +1527,7 @@ export function App() {
               {project && place && toolTabs.length > 0 && (
                 <ToolView
                   tabs={toolTabs}
-                  activeId={activeTool?.id ?? null}
+                  activeId={active.tool?.id ?? null}
                   className={cn('absolute inset-0', !showingTool && 'hidden')}
                   onRestart={id =>
                     void local
@@ -2479,7 +1551,7 @@ export function App() {
                 >
                   {artifactTabs.tabs.map(t => {
                     const a = artifacts.byGroup.get(t.group);
-                    const active = showingArtifact && t.id === activeTabId;
+                    const isActive = showingArtifact && t.id === activeTabId;
 
                     return (
                       a && (
@@ -2487,13 +1559,13 @@ export function App() {
                           key={t.id}
                           className={cn(
                             'absolute inset-0',
-                            !active && 'hidden',
+                            !isActive && 'hidden',
                           )}
                         >
                           <ArtifactView
                             artifact={a}
                             at={t}
-                            active={active}
+                            active={isActive}
                             sidebarHost={
                               sidebarOpen ? artifactSidebarHost : null
                             }
@@ -2506,17 +1578,20 @@ export function App() {
                     );
                   })}
                   {fileTabs.tabs.map(t => {
-                    const active = showingArtifact && t.id === activeTabId;
+                    const isActive = showingArtifact && t.id === activeTabId;
 
                     return (
                       <div
                         key={t.id}
-                        className={cn('absolute inset-0', !active && 'hidden')}
+                        className={cn(
+                          'absolute inset-0',
+                          !isActive && 'hidden',
+                        )}
                       >
                         <FileView
                           tab={t}
                           at={gitAt}
-                          active={active}
+                          active={isActive}
                           viewed={viewed.has(t.path)}
                           onToggleViewed={
                             typeof gitAt === 'string'
@@ -2530,17 +1605,20 @@ export function App() {
                     );
                   })}
                   {commandTabs.tabs.map(t => {
-                    const active = showingArtifact && t.id === activeTabId;
+                    const isActive = showingArtifact && t.id === activeTabId;
 
                     return (
                       <div
                         key={t.id}
-                        className={cn('absolute inset-0', !active && 'hidden')}
+                        className={cn(
+                          'absolute inset-0',
+                          !isActive && 'hidden',
+                        )}
                       >
                         <CommandView
                           tab={t}
-                          call={commandCalls.get(t.callId)}
-                          active={active}
+                          call={tabs.commandCalls.get(t.callId)}
+                          active={isActive}
                           onBack={() => selectTab(null)}
                           onClose={() => closeTab(t.id)}
                         />
@@ -2548,29 +1626,32 @@ export function App() {
                     );
                   })}
                   {browserTabs.tabs.map(t => {
-                    const active = showingArtifact && t.id === activeTabId;
+                    const isActive = showingArtifact && t.id === activeTabId;
 
                     return (
                       <div
                         key={t.id}
-                        className={cn('absolute inset-0', !active && 'hidden')}
+                        className={cn(
+                          'absolute inset-0',
+                          !isActive && 'hidden',
+                        )}
                       >
                         <BrowserView
                           tab={t}
-                          active={active}
+                          active={isActive}
                           aside={
-                            browserAsk &&
+                            tabs.browserAsk &&
                             !(
-                              browserAsk.kind === 'done' &&
-                              browserAsk.id === hiddenAsk
+                              tabs.browserAsk.kind === 'done' &&
+                              tabs.browserAsk.id === hiddenAsk
                             ) && (
                               <AgentPanel
-                                ask={browserAsk}
+                                ask={tabs.browserAsk}
                                 onAnswer={answer}
                                 onOpenChat={() => selectTab(null)}
                                 onDismiss={() =>
-                                  browserAsk.kind === 'done' &&
-                                  setHiddenAsk(browserAsk.id)
+                                  tabs.browserAsk?.kind === 'done' &&
+                                  setHiddenAsk(tabs.browserAsk.id)
                                 }
                               />
                             )
@@ -2579,7 +1660,7 @@ export function App() {
                           // Opened from the peek while the agent still works there, X folds it back into the
                           // peek rather than closing the page out from under the agent.
                           onClose={() =>
-                            t.id === peekBrowser?.id
+                            t.id === tabs.peekBrowser?.id
                               ? selectTab(null)
                               : closeTab(t.id)
                           }
@@ -2615,7 +1696,9 @@ export function App() {
                     <ProjectTree
                       key={explorerKey}
                       active={panelTab === 'files'}
-                      reveal={reveal?.key === explorerKey ? reveal : null}
+                      reveal={
+                        tabs.reveal?.key === explorerKey ? tabs.reveal : null
+                      }
                       selected={
                         showingArtifact && activeFile ? activeFile.path : null
                       }
@@ -2649,18 +1732,14 @@ export function App() {
                       hasPr={hasPr}
                       onOpen={path => {
                         setReviewMode('files');
-                        setShowChanges(true);
+                        openChanges();
                         // The page's file cards are drawn on the next frame.
-                        requestAnimationFrame(() =>
-                          document
-                            .getElementById(anchor(path))
-                            ?.scrollIntoView({block: 'start'}),
-                        );
+                        requestAnimationFrame(() => scrollToFile(path));
                       }}
                       onOpenFile={(path, stage) =>
                         setActiveTabId(openFileTab(path, stage))
                       }
-                      onViewAll={() => setShowChanges(true)}
+                      onViewAll={openChanges}
                       onCreatePr={() => setPanelTab('checks')}
                     />
                   ),

@@ -18,8 +18,10 @@ import {
   type ProviderInfo,
 } from '../../../intelligence/models/catalog.ts';
 import {DEFAULT_MODELS} from '../../../intelligence/models/model-config.ts';
+import {plural} from '../../../shared/units.ts';
+import {type ActionNeeds, appActionTool} from '../tools/action-tool.ts';
 import {fail, ok, type ToolResult} from '../tools/define-tool.ts';
-import {type Approved, appTool, type ProposalOf} from './app-tool.ts';
+import type {Approved, ProposalOf} from './app-tool.ts';
 
 /** Where the host keeps settings; the tool reads and changes them only through it. */
 export interface SettingsHost {
@@ -115,6 +117,16 @@ const Input = z.object({
 });
 
 type Input = z.infer<typeof Input>;
+
+const NEEDS: ActionNeeds<Input> = {
+  set_model: [{field: 'model', as: 'the model'}],
+  set_effort: [{field: 'effort', as: 'the effort'}],
+  set_approval_policy: [{field: 'policy', as: 'the policy'}],
+  remove_model: [{field: 'model', as: 'the model'}],
+  set_key: [
+    {field: 'provider', as: "the provider, or 'custom' for any other endpoint"},
+  ],
+};
 
 const DESCRIPTION = `Manages n8n Loop's settings, the app you run in, the way the user would on its settings page: the model this thread runs on, reasoning effort, the approval policy, enabled models and API keys. Use it whenever the user wants to check or change any of these; never edit n8n Loop's settings files yourself.
 - show: the approval policy, this thread's model, the enabled models and the saved API keys. catalog: models a provider offers. These run right away.
@@ -260,8 +272,7 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
         return null;
 
       case 'set_model': {
-        if (!input.model) throw new Error('set_model needs the model.');
-        const m = findModel(view, input.model);
+        const m = findModel(view, input.model!);
         const effort = input.effort ? level(m, input.effort) : undefined;
         const changesEffort = effort !== undefined && effort !== m.effort;
         if (m.id === currentModel(view)?.id && !changesEffort)
@@ -279,13 +290,12 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
       }
 
       case 'set_effort': {
-        if (!input.effort) throw new Error('set_effort needs the effort.');
         const m = input.model
           ? findModel(view, input.model)
           : currentModel(view);
 
         if (!m) throw new Error('No model is enabled yet.');
-        const effort = level(m, input.effort);
+        const effort = level(m, input.effort!);
         if (effort === m.effort)
           throw new Error(`${m.name} already uses ${effort} effort.`);
 
@@ -296,18 +306,17 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
       }
 
       case 'set_approval_policy': {
-        if (!input.policy)
-          throw new Error('set_approval_policy needs the policy.');
+        const policy = input.policy!;
 
-        if (input.policy === view.policy) {
+        if (policy === view.policy) {
           throw new Error(
-            `The approval policy is already ${APPROVAL_POLICIES[input.policy].label}.`,
+            `The approval policy is already ${APPROVAL_POLICIES[policy].label}.`,
           );
         }
 
         return proposal(
-          {type: 'settings.setPolicy', policy: input.policy},
-          APPROVAL_POLICIES[input.policy].label,
+          {type: 'settings.setPolicy', policy},
+          APPROVAL_POLICIES[policy].label,
         );
       }
 
@@ -372,19 +381,14 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
       }
 
       case 'remove_model': {
-        if (!input.model) throw new Error('remove_model needs the model.');
-        const m = findModel(view, input.model);
+        const m = findModel(view, input.model!);
 
         return proposal({type: 'settings.removeModel', modelId: m.id}, m.name);
       }
 
       case 'set_key': {
-        if (!input.provider)
-          throw new Error(
-            "set_key needs the provider, or 'custom' for any other endpoint.",
-          );
-        const custom = norm(input.provider) === 'custom';
-        const provider = custom ? undefined : findProvider(input.provider);
+        const custom = norm(input.provider!) === 'custom';
+        const provider = custom ? undefined : findProvider(input.provider!);
         const existing = view.credentials.filter(c =>
           provider
             ? c.providerId === provider.id
@@ -615,10 +619,11 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
     }
   }
 
-  return appTool({
+  return appActionTool({
     domain: 'settings',
     description: DESCRIPTION,
     schema: Input,
+    needs: NEEDS,
     propose(input) {
       const p = proposeFor(input);
 
@@ -736,7 +741,7 @@ function formatView(
   for (const c of view.credentials) {
     const where = c.baseURL ? ` · ${c.baseURL}` : '';
     lines.push(
-      `- ${c.name} (${c.providerName})${where} · ${c.hasKey ? 'key saved' : 'no key'} · used by ${c.modelCount} model${c.modelCount === 1 ? '' : 's'}`,
+      `- ${c.name} (${c.providerName})${where} · ${c.hasKey ? 'key saved' : 'no key'} · used by ${plural(c.modelCount, 'model')}`,
     );
   }
 

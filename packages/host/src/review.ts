@@ -1,4 +1,4 @@
-import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
+import {mkdir, rename, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
 import {
@@ -17,19 +17,16 @@ import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from './app-context';
 import {eventsTranscript} from './memory-watch/transcript';
+import {readJsonFileAsync} from './stores/json-file';
 import {threadModel} from './thread-model';
 
 const reviewPath = (threadDir: string) => join(threadDir, 'review.json');
 
 /** A thread's saved review, or an empty one when none was saved or the file can't be read. */
 export async function readReview(threadDir: string): Promise<ReviewState> {
-  try {
-    return ReviewState.parse(
-      JSON.parse(await readFile(reviewPath(threadDir), 'utf8')),
-    );
-  } catch {
-    return EMPTY_REVIEW;
-  }
+  return readJsonFileAsync(reviewPath(threadDir), EMPTY_REVIEW, {
+    parse: raw => ReviewState.parse(raw),
+  });
 }
 
 export async function writeReview(

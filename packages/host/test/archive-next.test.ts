@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {threadAfter, threadBefore} from '../src/handlers/thread-handlers.ts';
 import type {ThreadMeta} from '../src/stores/workspace-store.ts';
+import {threadAfter, threadBefore} from '../src/threads/sidebar-order.ts';
 
 const thread = (
   id: string,
@@ -14,6 +14,8 @@ const thread = (
   title: id,
   createdAt,
   updatedAt: createdAt,
+  worktreeId: null,
+  placement: 'local',
   ...extra,
 });
 

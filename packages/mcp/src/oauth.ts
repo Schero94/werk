@@ -1,5 +1,5 @@
 import {randomBytes} from 'node:crypto';
-import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {createServer, type Server} from 'node:http';
 import path from 'node:path';
 
@@ -9,6 +9,7 @@ import type {
   OAuthClientMetadata,
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
+import {writeFileAtomic} from '@n8n-loop/core';
 
 import {loopHome} from './config.ts';
 
@@ -30,9 +31,7 @@ export class FileAuthStore implements AuthStore {
     if (value === null) delete data[key];
     else data[key] = value;
     mkdirSync(path.dirname(this.file), {recursive: true});
-    writeFileSync(this.file, `${JSON.stringify(data, null, 2)}\n`, {
-      mode: 0o600,
-    });
+    writeFileAtomic(this.file, `${JSON.stringify(data, null, 2)}\n`);
   }
 
   private read(): Record<string, string> {

@@ -1,0 +1,390 @@
+import type {AppProposal, ThreadPlace} from '@n8n-loop/protocol';
+import {type KeyboardEvent, useEffect, useRef, useState} from 'react';
+
+import {
+  AlertIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  SpinnerIcon,
+  XIcon,
+} from '@/components/icons';
+import {
+  Kbd,
+  type ProposalCardProps,
+  ProposalNote,
+} from '@/components/proposal-card';
+import {Mark} from '@/features/transcript/question-card';
+import {host} from '@/lib/host';
+import {cn} from '@/lib/utils';
+
+type ThreadProposal = Extract<AppProposal, {domain: 'thread'}>;
+
+/** The row the keyboard is on, or the pointer is over; the same tint the question card uses. */
+const CURSOR = 'bg-[color-mix(in_srgb,var(--color-ink)_5%,transparent)]';
+
+/** How long a picked row stays in view before the next step opens, as in the question card. */
+const ADVANCE_MS = 300;
+
+const keyOf = (
+  p: Pick<ThreadPlace, 'projectId' | 'worktreeId' | 'placement'>,
+) => `${p.placement}:${p.projectId}:${p.worktreeId ?? ''}`;
+
+type Step = 'start' | 'project' | 'place';
+
+const PROMPTS: Record<Step, string> = {
+  start: 'Start a new thread?',
+  project: 'Which project?',
+  place: 'Which branch or worktree?',
+};
+
+interface Row {
+  key: string;
+  label: string;
+  meta?: string;
+  selected: boolean;
+  pick: () => void;
+}
+
+/**
+ * The agent wants to start another thread. Asked like the question card, one step at a time: start it at all, then
+ * which project, then which branch or worktree; a step with only one answer is skipped. What the thread will be told
+ * stays folded under its title until the user opens it.
+ */
+export function ThreadProposalCard({
+  proposal,
+  status,
+  result,
+  onAnswer,
+}: ProposalCardProps<ThreadProposal>) {
+  if (status === 'rejected')
+    return (
+      <ProposalNote icon={<XIcon size={12} />}>
+        Didn't start {proposal.title}
+      </ProposalNote>
+    );
+
+  if (status === 'approved') {
+    if (result?.status === 'error')
+      return (
+        <ProposalNote icon={<AlertIcon size={12} />}>
+          Couldn't start {proposal.title}: {result.summary}
+        </ProposalNote>
+      );
+
+    if (result?.status === 'running')
+      return (
+        <ProposalNote icon={<SpinnerIcon size={12} />}>
+          Starting {proposal.title}…
+        </ProposalNote>
+      );
+
+    const chosen = proposal.places.find(p => keyOf(p) === keyOf(proposal));
+
+    return (
+      <div className="flex items-center gap-1.5 px-1.5 py-[3px] type-small text-muted-soft">
+        <span className="flex size-3 shrink-0 items-center justify-center">
+          <CheckIcon size={12} />
+        </span>
+        <span className="min-w-0 truncate">
+          Started{' '}
+          <button
+            type="button"
+            onClick={() => void host.openThread(proposal.threadId)}
+            className="text-muted-ink underline decoration-hairline-strong underline-offset-2 hover:text-ink"
+          >
+            {proposal.title}
+          </button>
+          {chosen && ` in ${chosen.projectName} · ${placeName(chosen)}`}
+        </span>
+      </div>
+    );
+  }
+
+  return <Pending proposal={proposal} onAnswer={onAnswer} />;
+}
+
+function Pending({
+  proposal,
+  onAnswer,
+}: Pick<ProposalCardProps<ThreadProposal>, 'proposal' | 'onAnswer'>) {
+  const {places} = proposal;
+  const projects = [...new Map(places.map(p => [p.projectId, p])).values()];
+  const [step, setStep] = useState<Step>('start');
+  const [projectId, setProjectId] = useState(proposal.projectId);
+  const [place, setPlace] = useState(keyOf(proposal));
+  const [cursor, setCursor] = useState(0);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    card.current?.focus({preventScroll: true});
+  }, [step]);
+
+  const inProject = (id: string) => places.filter(p => p.projectId === id);
+  const steps: Step[] = [
+    'start',
+    ...(projects.length > 1 ? (['project'] as const) : []),
+    ...(inProject(projectId).length > 1 ? (['place'] as const) : []),
+  ];
+
+  const index = steps.indexOf(step);
+
+  const go = (to: Step) => {
+    clearTimeout(timer.current);
+    setPicked(null);
+    setStep(to);
+  };
+
+  const send = async (approved: boolean, key = place) => {
+    if (busy) return;
+    clearTimeout(timer.current);
+    setBusy(true);
+    const target = places.find(p => keyOf(p) === key);
+    const moved = approved && target && key !== keyOf(proposal);
+    await onAnswer(
+      approved,
+      moved
+        ? {
+            ...proposal,
+            projectId: target.projectId,
+            worktreeId: target.worktreeId,
+            placement: target.placement,
+          }
+        : undefined,
+    ).catch(() => setBusy(false));
+  };
+
+  /** Show the pick for a beat, then go on: to the next step, or send after the last. */
+  const advance = (key: string, then: () => void) => {
+    setPicked(key);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(then, ADVANCE_MS);
+  };
+
+  const after = (from: Step, project = projectId): Step | null => {
+    const order: Step[] = [
+      'start',
+      ...(projects.length > 1 ? (['project'] as const) : []),
+      ...(inProject(project).length > 1 ? (['place'] as const) : []),
+    ];
+
+    return order[order.indexOf(from) + 1] ?? null;
+  };
+
+  function rowsFor(s: Step): Row[] {
+    if (s === 'start')
+      return [
+        {
+          key: 'yes',
+          label: 'Start it',
+          selected: false,
+          pick: () =>
+            advance('yes', () => {
+              const next = after('start');
+              if (next) go(next);
+              else void send(true);
+            }),
+        },
+        {
+          key: 'no',
+          label: "Don't start",
+          selected: false,
+          pick: () => void send(false),
+        },
+      ];
+
+    if (s === 'project')
+      return projects.map(p => ({
+        key: p.projectId,
+        label: p.projectName,
+        meta: p.projectId === proposal.projectId ? 'Suggested' : undefined,
+        selected: p.projectId === projectId,
+        pick: () => {
+          const options = inProject(p.projectId);
+          // Keep the suggested place in its own project; elsewhere, start from the project's main checkout.
+          const key =
+            p.projectId === proposal.projectId
+              ? keyOf(proposal)
+              : keyOf(options.find(o => !o.worktreeId) ?? options[0]!);
+
+          setProjectId(p.projectId);
+          setPlace(key);
+          advance(p.projectId, () => {
+            const next = after('project', p.projectId);
+            if (next) go(next);
+            else void send(true, key);
+          });
+        },
+      }));
+
+    return inProject(projectId).map(p => ({
+      key: keyOf(p),
+      label: p.name,
+      meta: placeMeta(p, places),
+      selected: keyOf(p) === place,
+      pick: () => {
+        setPlace(keyOf(p));
+        advance(keyOf(p), () => void send(true, keyOf(p)));
+      },
+    }));
+  }
+
+  const rows = rowsFor(step);
+  const at = Math.min(cursor, rows.length - 1);
+  const chosenRow = Math.max(
+    0,
+    rows.findIndex(r => r.selected),
+  );
+
+  // Each step opens with the cursor on what's chosen so far, so ↵ alone keeps the suggestion.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- only when the step changes
+  useEffect(() => setCursor(chosenRow), [step]);
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (busy || e.target !== card.current) return;
+    if (e.key === 'ArrowDown') setCursor(Math.min(rows.length - 1, at + 1));
+    else if (e.key === 'ArrowUp') setCursor(Math.max(0, at - 1));
+    else if (e.key === 'Enter') rows[at]?.pick();
+    else if (e.key === 'ArrowLeft' && index > 0) go(steps[index - 1]!);
+    else return;
+    e.preventDefault();
+  };
+
+  return (
+    // role="presentation": it only routes the menu's keys, and isn't a control itself.
+    <div
+      ref={card}
+      role="presentation"
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      className="flex flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md) outline-none"
+    >
+      <div className="flex items-baseline gap-2 px-4 pt-3.5 pb-1">
+        {index > 0 && (
+          <button
+            type="button"
+            onClick={() => go(steps[index - 1]!)}
+            disabled={busy}
+            className="-ml-1 self-center text-muted-soft transition-colors duration-(--duration-fast) hover:text-ink"
+            aria-label="Previous step"
+          >
+            <ChevronLeftIcon size={13} />
+          </button>
+        )}
+        <h3 className="min-w-0 flex-1 type-body text-pretty text-ink">
+          {PROMPTS[step]}
+        </h3>
+        {steps.length > 1 && (
+          <span className="shrink-0 type-small text-muted-soft tabular-nums">
+            {index + 1} / {steps.length}
+          </span>
+        )}
+      </div>
+
+      <Details proposal={proposal} />
+
+      <fieldset disabled={busy} className="flex min-w-0 flex-col p-1.5">
+        <legend className="sr-only">{PROMPTS[step]}</legend>
+        {rows.map((row, n) => {
+          const selected = picked ? picked === row.key : row.selected;
+
+          return (
+            <button
+              key={row.key}
+              type="button"
+              aria-pressed={selected}
+              onMouseMove={() => setCursor(n)}
+              onClick={row.pick}
+              className={cn(
+                'flex min-h-8 min-w-0 items-center gap-2.5 rounded-(--radius-control) px-2.5 py-1.5 text-left type-small outline-none',
+                n === at && CURSOR,
+              )}
+            >
+              <Mark selected={selected} round />
+              <span className="min-w-0 flex-1 truncate text-ink">
+                {row.label}
+              </span>
+              {busy && selected ? (
+                <span className="text-muted-soft">
+                  <SpinnerIcon size={12} />
+                </span>
+              ) : (
+                row.meta && (
+                  <span className="shrink-0 text-muted-soft">{row.meta}</span>
+                )
+              )}
+            </button>
+          );
+        })}
+      </fieldset>
+
+      <div className="flex h-10 items-center gap-3 border-t border-hairline-soft bg-surface-soft px-4 type-caption text-muted-soft">
+        <span className="flex items-center gap-1">
+          <Kbd>↑↓</Kbd> Move
+        </span>
+        <span className="flex items-center gap-1">
+          <Kbd>↵</Kbd> Pick
+        </span>
+        <span className="ml-auto">It runs on its own, in the sidebar</span>
+      </div>
+    </div>
+  );
+}
+
+/** The new thread's title, with what it will be told and why folded beneath it. */
+function Details({proposal}: {proposal: ThreadProposal}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="flex flex-col px-2.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+        className="group/details flex min-h-7 min-w-0 items-center gap-1.5 rounded-(--radius-control) px-1.5 text-left type-small text-muted-ink outline-none transition-colors duration-(--duration-fast) hover:text-ink focus-visible:bg-surface-soft"
+      >
+        <ChevronRightIcon
+          size={12}
+          className={cn(
+            'shrink-0 text-muted-soft transition-[rotate] duration-(--duration-fast) ease-(--ease-out)',
+            open && 'rotate-90',
+          )}
+        />
+        <span className="min-w-0 truncate">{proposal.title}</span>
+      </button>
+      {open && (
+        <div className="mx-1.5 mt-1 mb-1 flex max-h-64 flex-col gap-2 overflow-y-auto border-l border-hairline pl-3">
+          <p className="type-small whitespace-pre-wrap wrap-break-word text-ink">
+            {proposal.prompt}
+          </p>
+          {proposal.reason && (
+            <p className="type-small text-pretty text-muted-soft">
+              {proposal.reason}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A place's name, with "cloud" when it's on the project's cloud machine. */
+function placeName(p: ThreadPlace): string {
+  return p.placement === 'cloud' ? `${p.name} (cloud)` : p.name;
+}
+
+/** What a place is, at the end of its row: the main checkout or a worktree, and where, when the project has both. */
+function placeMeta(p: ThreadPlace, places: readonly ThreadPlace[]): string {
+  const kind = p.worktreeId ? 'Worktree' : 'Default branch';
+  const both =
+    new Set(
+      places.filter(x => x.projectId === p.projectId).map(x => x.placement),
+    ).size > 1;
+
+  return both
+    ? `${kind} · ${p.placement === 'cloud' ? 'Cloud' : 'This computer'}`
+    : kind;
+}

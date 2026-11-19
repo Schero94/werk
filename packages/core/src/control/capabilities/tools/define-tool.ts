@@ -9,6 +9,7 @@ import {toJSONSchema, type z} from 'zod';
 import type {Jobs} from '../../../execution/jobs.ts';
 import type {Sandbox, WorkspaceView} from '../../../execution/sandbox.ts';
 import type {ToolSpec, ToolSpecs} from '../../../intelligence/tool-view.ts';
+import type {ToolResult} from '../../../shared/tool-result.ts';
 import type {Spawn} from '../../loop/types.ts';
 import type {Decision} from '../../policy/approval-policy.ts';
 
@@ -54,26 +55,6 @@ export interface SpawnContext extends RunContext {
 export const canSpawn = (ctx: RunContext): ctx is SpawnContext =>
   typeof (ctx as Partial<SpawnContext>).spawn === 'function';
 
-export interface ToolResult {
-  ok: boolean;
-  /** Full text returned to the model. */
-  output: string;
-  /** One-line summary for UIs. */
-  summary: string;
-  /**
-   * Images the model should see with `output`, e.g. a screenshot. The session stores them outside the history and
-   * sends them as images when the model takes images in tool results; otherwise `output` gets a note saying so.
-   */
-  images?: ToolImage[];
-}
-
-/** An image a tool hands the model. */
-export interface ToolImage {
-  data: Uint8Array;
-  /** One of image/png, image/jpeg, image/gif, image/webp. */
-  mediaType: string;
-}
-
 export interface Gate {
   decision: Decision;
   action: PendingAction;
@@ -106,10 +87,8 @@ export interface ToolDisplay {
   input: unknown;
 }
 
-export const defineTool = <S extends z.ZodType>(def: ToolDef<S>) => def;
-
 /** The control plane's half of a tool: whether and how a call may run, and how it's shown. */
-export interface ToolPolicy {
+interface ToolPolicy {
   /** See `ToolDef.concurrent`. */
   concurrent?: boolean;
   /**
@@ -131,7 +110,7 @@ export interface ToolPolicy {
 }
 
 /** The execution plane's half of a tool: doing the work in the sandbox or an external service. */
-export type ToolRun = (input: unknown, ctx: RunContext) => Promise<ToolResult>;
+type ToolRun = (input: unknown, ctx: RunContext) => Promise<ToolResult>;
 
 /**
  * A tool as a session runs it, whether built in or provided by an MCP server, split by plane: `spec` is what the model
@@ -143,6 +122,13 @@ export interface Tool {
   run: ToolRun;
 }
 
+/** Types a tool definition by its schema, without making it a tool; `toolFromDef` does both. */
+export const defineTool = <S extends z.ZodType>(def: ToolDef<S>) => def;
+
+/**
+ * The way to make a tool: its definition, typed by its schema, turned into the `Tool` a session runs. Every tool module
+ * exports or returns the result; higher-level helpers (`appTool`, `actionTool`) build on it.
+ */
 export function toolFromDef<S extends z.ZodType>(def: ToolDef<S>): Tool {
   return {
     spec: {
@@ -189,15 +175,10 @@ export function specsOf(tools: Readonly<Record<string, Tool>>): ToolSpecs {
   return specs;
 }
 
-export const ok = (output: string, summary: string): ToolResult => ({
-  ok: true,
-  output,
-  summary,
-});
-export const fail = (message: string): ToolResult => ({
-  ok: false,
-  output: `Error: ${message}`,
-  summary: message,
-});
-
 export {clip} from '../../../shared/text.ts';
+export {
+  fail,
+  ok,
+  type ToolImage,
+  type ToolResult,
+} from '../../../shared/tool-result.ts';

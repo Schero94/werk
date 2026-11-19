@@ -1,9 +1,9 @@
 import {z} from 'zod';
 
 import {decideWrite} from '../../policy/approval-policy.ts';
-import {clip, defineTool, ok} from './define-tool.ts';
+import {clip, toolFromDef, ok} from './define-tool.ts';
 
-export const writeFile = defineTool({
+export const writeFile = toolFromDef({
   description:
     'Create a file or overwrite it entirely. Prefer edit_file for changes to existing files.',
   schema: z.object({path: z.string(), content: z.string()}),

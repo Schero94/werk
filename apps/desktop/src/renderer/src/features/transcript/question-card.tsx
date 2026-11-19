@@ -537,7 +537,7 @@ function Hint({keys, label}: {keys: string; label: string}) {
 }
 
 /** An option's mark on the left of its row: round for one answer, a checkbox for any, filled once picked. */
-function Mark({
+export function Mark({
   selected,
   round,
   dashed,

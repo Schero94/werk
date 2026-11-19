@@ -35,6 +35,7 @@ import {
 } from '@/features/projects';
 import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {host} from '@/lib/host';
+import type {Place} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
 import {toggleFoldAll, useAllFolded} from './machine-side';
@@ -85,7 +86,7 @@ export function Sidebar({
   settingsTab,
   onSettingsTab,
   onCloseSettings,
-  pageNav,
+  memoryNav,
   projectTab,
   projectName,
   onProjectTab,
@@ -109,8 +110,8 @@ export function Sidebar({
   settingsTab: SettingsTabId | null;
   onSettingsTab: (tab: SettingsTabId) => void;
   onCloseSettings: () => void;
-  /** Non-null while the Memory or Factory page is open; the sidebar then shows its navigation. Back closes it like settings. */
-  pageNav?: ReactNode;
+  /** Non-null while the Memory page is open; the sidebar then shows its places. Back closes it like settings. */
+  memoryNav?: ReactNode;
   /** Non-null while an existing project is being edited; the sidebar then shows its sections. */
   projectTab: ProjectTabId | null;
   projectName: string;
@@ -142,15 +143,9 @@ export function Sidebar({
   /** A thread was clicked, even the one already open, e.g. to leave a page shown over it. */
   onOpenThread?: () => void;
   /** Opens the page to resolve a checkout's conflicts by hand. */
-  onOpenConflicts?: (place: {
-    projectId: string;
-    worktreeId: string | null;
-  }) => void;
+  onOpenConflicts?: (place: Place) => void;
   /** Goes to a place (Local, or a worktree) and brings a terminal tab there to the front. */
-  onOpenTerminal?: (place: {
-    projectId: string;
-    worktreeId: string | null;
-  }) => void;
+  onOpenTerminal?: (place: Place) => void;
   /** Opens Settings → Cloud, from a project's Cloud place. */
   onOpenCloudSettings?: () => void;
 }) {
@@ -276,7 +271,7 @@ export function Sidebar({
     );
   }
 
-  if (pageNav) {
+  if (memoryNav) {
     return (
       <SidebarFrame>
         <SidebarTop />
@@ -286,7 +281,7 @@ export function Sidebar({
             Back
           </SidebarNav>
         </div>
-        <SidebarScroll>{pageNav}</SidebarScroll>
+        <SidebarScroll>{memoryNav}</SidebarScroll>
       </SidebarFrame>
     );
   }

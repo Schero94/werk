@@ -9,7 +9,7 @@ import {
   decideExec,
   decideOutsideSandbox,
 } from '../../policy/approval-policy.ts';
-import {defineTool} from './define-tool.ts';
+import {toolFromDef} from './define-tool.ts';
 
 /** Most of a command's output kept in memory to save; beyond it, the saved file has the sandbox's head and tail. */
 const MAX_KEPT_CHARS = 16 * 1024 * 1024;
@@ -48,7 +48,7 @@ const DENIED_HINT =
   'If the command needs to write elsewhere (a CLI writing its logs, config or sign-in under your home folder), ' +
   'run it again with outside_sandbox: true and a justification.]';
 
-export const runCommand = defineTool({
+export const runCommand = toolFromDef({
   description:
     'Run a shell command and return its combined stdout/stderr and exit code. ' +
     'Use for builds, tests, linters, git and package managers. Commands are non-interactive. ' +

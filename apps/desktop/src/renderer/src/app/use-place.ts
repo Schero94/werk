@@ -1,0 +1,92 @@
+import type {SessionInfo, Workspace} from '@n8n-loop/protocol/host-api/types';
+import {useEffect, useMemo} from 'react';
+
+import {useConflicts} from '@/features/conflicts';
+import {placeKey} from '@/lib/places';
+
+/**
+ * Where the open thread works (its worktree or Local, on this computer or in the cloud), the git jobs waiting there,
+ * and the checkout's conflicts. A blank thread works where the draft does.
+ */
+export function usePlace(
+  workspace: Workspace | null,
+  session: SessionInfo | null,
+  running: boolean,
+) {
+  const threadId = session?.threadId ?? null;
+  const projectId = session?.projectId ?? null;
+  const thread = threadId
+    ? workspace?.threads.find(t => t.id === threadId)
+    : undefined;
+
+  // Tool tabs belong to the place the thread works in: its worktree, or Local.
+  const worktreeId = threadId
+    ? (thread?.worktreeId ?? null)
+    : (workspace?.activeWorktreeId ?? null);
+
+  // Cloud threads keep their files in a sandbox, so nothing on this computer (terminals, worktrees) applies to them.
+  const placement = threadId
+    ? (thread?.placement ?? 'local')
+    : (workspace?.activePlacement ?? 'local');
+
+  const cloudThread = thread?.placement === 'cloud';
+
+  // Git changes waiting in the open thread's place, and the threads there they wait for.
+  const gitJobs = useMemo(
+    () =>
+      (workspace?.gitJobs ?? []).filter(
+        j =>
+          j.projectId === projectId &&
+          j.worktreeId === worktreeId &&
+          (worktreeId !== null || j.placement === placement),
+      ),
+    [workspace?.gitJobs, projectId, worktreeId, placement],
+  );
+
+  const gitThreads = useMemo(
+    () =>
+      gitJobs.length
+        ? (workspace?.threads ?? []).filter(
+            t =>
+              t.projectId === projectId &&
+              t.worktreeId === worktreeId &&
+              (worktreeId !== null || t.placement === placement),
+          )
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again only when the jobs change, as before
+    [gitJobs, workspace?.threads, projectId],
+  );
+
+  // One object per checkout, so effects keyed on it run when it changes, not on every render.
+  const place = useMemo(
+    () => (projectId ? {projectId, worktreeId, placement} : null),
+    [projectId, worktreeId, placement],
+  );
+
+  const conflictPlace = useMemo(
+    () => (projectId ? {projectId, worktreeId} : null),
+    [projectId, worktreeId],
+  );
+
+  // Read again when a turn ends and when the workspace changes, as it does after the sidebar's branch actions.
+  const conflicts = useConflicts(conflictPlace, `${running}`);
+  const reloadConflicts = conflicts.reload;
+  // With several agents running, pushes come in bursts as their turns start and end; one read covers a burst.
+  useEffect(() => {
+    const timer = setTimeout(() => void reloadConflicts(), 300);
+
+    return () => clearTimeout(timer);
+  }, [workspace, reloadConflicts]);
+
+  return {
+    worktreeId,
+    placement,
+    cloudThread,
+    /** The checkout in view, by `placeKey`. */
+    place,
+    key: projectId ? placeKey(projectId, worktreeId) : null,
+    gitJobs,
+    gitThreads,
+    conflicts,
+  };
+}

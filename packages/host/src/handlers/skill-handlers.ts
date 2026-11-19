@@ -4,7 +4,9 @@ import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 
-function skillsFor(ctx: AppContext, projectId: string | undefined) {
+type SkillDeps = Pick<AppContext, 'env' | 'learnedFor' | 'mcpProject'>;
+
+function skillsFor(ctx: SkillDeps, projectId: string | undefined) {
   const project = projectId ? ctx.mcpProject(projectId) : undefined;
   if (projectId && !project) throw new Error('Project not found.');
 
@@ -20,7 +22,7 @@ function skillsFor(ctx: AppContext, projectId: string | undefined) {
 }
 
 export function skillHandlers(
-  ctx: AppContext,
+  ctx: SkillDeps,
 ): Pick<Handlers, 'skills' | 'openSkill'> {
   return {
     async skills({projectId}) {

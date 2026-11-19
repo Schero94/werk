@@ -1,5 +1,6 @@
 import {APICallError, generateText, type LanguageModel} from 'ai';
 
+import {withTimeout} from '../../shared/signal.ts';
 import type {ProviderOptions} from './model-config.ts';
 
 /**
@@ -49,8 +50,11 @@ export async function testModelConnection(opts: {
   model: LanguageModel;
   providerOptions?: ProviderOptions;
   abortSignal?: AbortSignal;
+  /** How long the test may take; 30 seconds unless given. */
+  timeoutMs?: number;
 }): Promise<void> {
-  const signal = opts.abortSignal ?? AbortSignal.timeout(30_000);
+  // A caller's signal cancels; it doesn't lift the deadline.
+  const signal = withTimeout(opts.abortSignal, opts.timeoutMs ?? 30_000);
 
   try {
     signal.throwIfAborted();

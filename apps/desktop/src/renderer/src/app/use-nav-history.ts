@@ -1,10 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
 
-import type {HubView} from '@/features/automations';
-import type {FactoryLocation} from '@/features/factory';
 import {host} from '@/lib/host';
 
-import type {ProjectEditor} from './use-project-editor';
+import {coverOf, frontCover, type View} from './use-view';
 
 const LIMIT = 100;
 
@@ -15,20 +13,10 @@ const LIMIT = 100;
  */
 export interface NavLocation {
   thread: string | null;
-  tab: string | null;
-  settings: boolean;
-  railPage: 'settings' | 'memory' | 'factory';
+  view: View;
   settingsTab: string;
   settingsProvider: string | null;
   memoryView: string;
-  /** Factory's project and page. */
-  factory: FactoryLocation;
-  usage: boolean;
-  /** The Inbox or an Automations page, or null. */
-  hub: HubView | null;
-  editor: ProjectEditor | undefined;
-  changes: boolean;
-  context: boolean;
 }
 
 /**
@@ -37,28 +25,31 @@ export interface NavLocation {
  * opening one of their runs and going back lands on the page whatever thread was under it.
  */
 function visible(l: NavLocation): string {
-  if (isHubPage(l)) return JSON.stringify({hub: l.hub});
+  const front = frontCover(l.view);
+  if (front?.kind === 'hub') return JSON.stringify({hub: front.hub});
+  // A project page stays where it is while settings is open over it.
+  const editor = coverOf(l.view, 'project')?.editor;
 
-  const page = l.editor
-    ? {editor: l.editor}
-    : l.settings
-      ? l.railPage === 'memory'
+  const page = editor
+    ? {editor}
+    : front?.kind === 'rail'
+      ? front.page === 'memory'
         ? {memory: l.memoryView}
-        : l.railPage === 'factory'
-          ? {factory: l.factory}
-          : {settings: l.settingsTab, provider: l.settingsProvider}
-      : l.usage
+        : {settings: l.settingsTab, provider: l.settingsProvider}
+      : front?.kind === 'usage'
         ? {usage: true}
-        : l.hub
-          ? {hub: l.hub}
-          : {tab: l.tab, changes: l.changes, context: l.context};
+        : {
+            tab: l.view.tab,
+            changes: l.view.page.kind === 'changes',
+            context: l.view.page.kind === 'context',
+          };
 
   return JSON.stringify({thread: l.thread, ...page});
 }
 
 /** Whether the Inbox or an Automations page is what's on screen, rather than a page over it. */
 export function isHubPage(l: NavLocation): boolean {
-  return Boolean(l.hub) && !l.editor && !l.settings && !l.usage;
+  return frontCover(l.view)?.kind === 'hub';
 }
 
 /**

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -426,4 +427,55 @@ test('small and subagent models are picked from enabled ones and reset when remo
   store.removeModel('openai/gpt-5-mini');
   assert.equal(store.toPublic(catalog).smallModelId, null);
   assert.equal(store.toPublic(catalog).observerModelId, null);
+});
+
+test('an unreadable settings or auth file is set aside, not overwritten by the next save', async () => {
+  const {SettingsStore} = await load();
+  const own = mkdtempSync(path.join(tmpdir(), 'rokura-settings-corrupt-'));
+  const ownFile = path.join(own, 'settings.json');
+  const ownAuth = path.join(own, 'auth.json');
+  writeFileSync(ownFile, '{"policy": "ask", "credentials": [');
+  writeFileSync(ownAuth, '{"half": ');
+
+  const store = new SettingsStore(testEnv(own));
+  store.update({policy: 'ask'});
+
+  const aside = (name: string) =>
+    readdirSync(own).filter(f => f.startsWith(`${name}.corrupt-`));
+
+  assert.equal(aside('settings.json').length, 1);
+  assert.equal(aside('auth.json').length, 1);
+  assert.equal(
+    readFileSync(path.join(own, aside('settings.json')[0]!), 'utf8'),
+    '{"policy": "ask", "credentials": [',
+  );
+
+  assert.equal(JSON.parse(readFileSync(ownFile, 'utf8')).policy, 'ask');
+
+  // A later refresh finds nothing new to set aside.
+  store.refresh();
+  assert.equal(aside('settings.json').length, 1);
+  rmSync(own, {recursive: true, force: true});
+});
+
+test('saves replace both files whole and keep them private', async () => {
+  const {SettingsStore} = await load();
+  const own = mkdtempSync(path.join(tmpdir(), 'rokura-settings-atomic-'));
+  const ownFile = path.join(own, 'settings.json');
+  const ownAuth = path.join(own, 'auth.json');
+  // An older file made with a looser mode is locked down by the save too.
+  writeFileSync(ownAuth, '{}', {mode: 0o644});
+
+  const store = new SettingsStore(testEnv(own));
+  store.update({policy: 'ask'});
+
+  assert.equal(statSync(ownFile).mode & 0o777, 0o600);
+  assert.equal(statSync(ownAuth).mode & 0o777, 0o600);
+  assert.deepEqual(
+    readdirSync(own).filter(f => f.endsWith('.tmp')),
+    [],
+  );
+
+  assert.equal(JSON.parse(readFileSync(ownFile, 'utf8')).policy, 'ask');
+  rmSync(own, {recursive: true, force: true});
 });

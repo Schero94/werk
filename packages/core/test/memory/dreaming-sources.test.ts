@@ -10,14 +10,13 @@ import type {
 } from '@n8n-loop/protocol';
 import {MockLanguageModelV4} from 'ai/test';
 
+import {dream, parseDream} from '../../src/index.ts';
+import {alignLabels} from '../../src/intelligence/memory/classify.ts';
 import {
-  alignLabels,
   aroundTurn,
   checkPriority,
-  dream,
-  parseDream,
   recheckAfter,
-} from '../../src/index.ts';
+} from '../../src/intelligence/memory/dreaming.ts';
 
 const DAY = 24 * 60 * 60_000;
 const now = Date.UTC(2026, 10, 7);
@@ -282,6 +281,7 @@ test('a rule gets the moments it applies at, directly even in the user’s memor
     text: 'Commit only staged changes',
     when: ['commit'],
   });
+
   const t = tidy([a, b], ['WHEN a | ui-edit, deploy', 'WHEN b | pr']);
 
   await dream({

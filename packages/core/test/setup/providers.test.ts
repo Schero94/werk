@@ -5,6 +5,7 @@ import type {CoreEvent} from '@n8n-loop/protocol';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
+import {ToolNameClash} from '../../src/control/capabilities/providers.ts';
 import {
   canSpawn,
   defineTool,
@@ -15,7 +16,6 @@ import {
   mergeProviders,
   Session,
   type Tool,
-  ToolNameClash,
   type ToolProvider,
 } from '../../src/index.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';

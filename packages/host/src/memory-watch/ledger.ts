@@ -1,4 +1,4 @@
-import {existsSync, mkdirSync, readFileSync, renameSync} from 'node:fs';
+import {mkdirSync, renameSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {z} from 'zod';
@@ -8,6 +8,7 @@ import {
   readLines,
   writeFileAtomic,
 } from '../stores/durable-file';
+import {readJsonFile} from '../stores/json-file';
 import {WATCH_LIMITS} from './limits';
 import {normalize} from './text';
 import type {LedgerView, WatchDecision, WatchSource} from './types';
@@ -108,23 +109,20 @@ export class Ledger implements LedgerView {
    * above all) can be recovered by hand, and the watch starts from a clean state instead of guessing.
    */
   private load(): State {
-    if (!existsSync(this.stateFile)) return empty(this.today());
+    return readJsonFile<State>(this.stateFile, () => empty(this.today()), {
+      parse: raw => State.parse(raw),
+      onError: error => {
+        const aside = `${this.stateFile}.invalid-${this.now()}`;
+        console.warn(
+          `[memory-watch] state unreadable, moved to ${aside}:`,
+          error,
+        );
 
-    try {
-      return State.parse(JSON.parse(readFileSync(this.stateFile, 'utf8')));
-    } catch (error) {
-      const aside = `${this.stateFile}.invalid-${this.now()}`;
-      console.warn(
-        `[memory-watch] state unreadable, moved to ${aside}:`,
-        error,
-      );
-
-      try {
-        renameSync(this.stateFile, aside);
-      } catch {}
-
-      return empty(this.today());
-    }
+        try {
+          renameSync(this.stateFile, aside);
+        } catch {}
+      },
+    });
   }
 
   private save(): void {

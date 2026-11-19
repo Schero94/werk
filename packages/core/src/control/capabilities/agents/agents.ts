@@ -2,7 +2,6 @@ import {randomUUID} from 'node:crypto';
 
 import {
   type AgentEventInput,
-  type ApprovalPolicy,
   type CoreEvent,
   SPAWN_AGENT,
   type TurnStatus,
@@ -16,19 +15,24 @@ import type {Sandbox} from '../../../execution/sandbox.ts';
 import type {AgentRole} from '../../../intelligence/context/system-prompt.ts';
 import type {ModelHarness} from '../../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../../intelligence/models/model-config.ts';
+import {
+  LIST_FILES,
+  READ_FILE,
+  RUN_COMMAND,
+  SEARCH,
+} from '../../../shared/tool-names.ts';
 import {agentIdFor} from '../../loop/history.ts';
 import type {ToolProvider} from '../providers.ts';
 import {
   canSpawn,
   clip,
-  defineTool,
+  toolFromDef,
   fail,
   ok,
   type SpawnContext,
   type ToolResult,
-  toolFromDef,
 } from '../tools/define-tool.ts';
-import {builtinTools, type Tools} from '../tools/registry.ts';
+import {type ToolName, type Tools, tools} from '../tools/registry.ts';
 import {readOnlyNamespaces, type ToolNamespace} from '../tools/tool-catalog.ts';
 
 /** A kind of subagent: what it's for, how it's told to work, and what it may use. */
@@ -40,12 +44,10 @@ export interface AgentType {
   /** It also gets the connected services' tools that only read, in a tool catalog of its own. */
   services?: boolean;
   maxSteps: number;
-  /** What it may do without asking; it can't ask anyone. Read-only by default. */
-  policy?: ApprovalPolicy;
 }
 
-const pick = (...names: string[]): Tools =>
-  Object.fromEntries(names.map(n => [n, builtinTools[n]!]));
+const pick = (...names: ToolName[]): Tools =>
+  Object.fromEntries(names.map(n => [n, tools[n]]));
 
 const SUBAGENT_INTRO =
   "You are an n8n Loop subagent: the main agent handed you a task and is waiting for your report. You can't see its conversation or ask the user anything; all you know about the task is in the message you get.";
@@ -61,39 +63,10 @@ export const AGENT_TYPES: Record<string, AgentType> = {
 - Stop as soon as you can answer. Don't read further than the task needs.
 - Your final message is all the main agent gets, so make it the report: lead with the answer, cite places as path:line instead of pasting long code and records by their link or id, and say what you couldn't find or aren't sure of. Keep it under about 400 words unless the task asks for more.`,
     },
-    tools: pick('read_file', 'list_files', 'search', 'run_command'),
+    tools: pick(READ_FILE, LIST_FILES, SEARCH, RUN_COMMAND),
     services: true,
     maxSteps: 200,
   },
-};
-
-/**
- * A subagent that may run commands and write files, so it can rerun a piece of work's proof from a clean start. It is
- * not in `AGENT_TYPES`: only threads that opt in through `AgentToolsOptions.extraTypes` (Factory work) can start it.
- * Under `auto`, what could do harm outside the workspace (a push, `rm -rf`) is refused, since it can't ask anyone.
- */
-export const RUNNER_AGENT: AgentType = {
-  description:
-    'Runs things and checks them: reruns commands, tests and the app from a clean start, and writes its evidence to the files the task names. Unlike explore it can run any command and write files, so use it only to re-execute proof, never to make the change. Returns a report of what it ran and what happened.',
-  role: {
-    intro: SUBAGENT_INTRO,
-    howToWork: `- You rerun and check: run the commands and drive the app the task names, from a clean start, and compare what happens with what was claimed. Don't fix the change itself; report what is wrong.
-- Write evidence (logs, screenshots, notes) only to the folder the task names. Don't push, and don't delete anything you didn't create.
-- Your final message is all the main agent gets: lead with agree or disagree, then for each claim say what you ran, what happened, and the file that shows it. Say what you couldn't run and why. Keep it under about 400 words.`,
-  },
-  tools: pick(
-    'read_file',
-    'list_files',
-    'search',
-    'run_command',
-    'command_output',
-    'command_stop',
-    'write_file',
-    'edit_file',
-  ),
-  services: true,
-  maxSteps: 200,
-  policy: 'auto',
 };
 
 /** A subagent's run, saved as it goes so it survives the app quitting or crashing and can be resumed. */
@@ -154,8 +127,6 @@ export interface AgentToolsOptions {
    * read-only tools, allowed without asking; without this they work in the workspace only.
    */
   services?: readonly ToolNamespace[];
-  /** Kinds of subagent only this session gets, on top of `AGENT_TYPES`. */
-  extraTypes?: Record<string, AgentType>;
   store: AgentStore;
   /** The parent session's id; subagents of the same kind share a prompt cache key under it. */
   parentId: string;
@@ -185,12 +156,11 @@ const HOW_TO_WORK = `Hand exploration that would mean reading across many files,
 export function agentTools(opts: AgentToolsOptions): ToolProvider {
   const limit = semaphore(opts.maxConcurrent ?? 4);
   const active = new Set<string>();
-  const types = {...AGENT_TYPES, ...opts.extraTypes};
-  const names = Object.keys(types) as [string, ...string[]];
+  const names = Object.keys(AGENT_TYPES) as [string, ...string[]];
 
-  const spawnAgent = defineTool({
+  const spawnAgent = toolFromDef({
     description: `Run a subagent on a task. It works on its own and returns a report. Agent types:\n${Object.entries(
-      types,
+      AGENT_TYPES,
     )
       .map(([name, t]) => `- ${name}: ${t.description}`)
       .join('\n')}`,
@@ -216,7 +186,7 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
         ),
     }),
     async run(input, ctx) {
-      const type = types[input.agent];
+      const type = AGENT_TYPES[input.agent];
       if (!type)
         return fail(
           `No agent type "${input.agent}". Types: ${names.join(', ')}`,
@@ -278,7 +248,7 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
   });
 
   return {
-    tools: {[SPAWN_AGENT]: toolFromDef(spawnAgent)},
+    tools: {[SPAWN_AGENT]: spawnAgent},
     sections: [
       {
         slot: 'agents',
@@ -344,7 +314,7 @@ async function runAgent(
     ...(opts.providerOptions ? {providerOptions: opts.providerOptions} : {}),
     ...(opts.modelHarness ? {modelHarness: opts.modelHarness} : {}),
     ...(opts.sandbox ? {sandbox: opts.sandbox} : {}),
-    policy: type.policy ?? 'read-only',
+    policy: 'read-only',
     maxSteps: type.maxSteps,
     tools: type.tools,
     ...servicesFor(type, opts),

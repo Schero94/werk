@@ -6,14 +6,12 @@ import {AppContext} from './app-context';
 import {Dispatcher, type Handlers} from './dispatcher';
 import type {HostEnv} from './env';
 import {HostEvents} from './events';
-import {factoryOf} from './factory';
 import {agentSessionsHandlers} from './handlers/agent-sessions-handlers';
 import {automationHandlers} from './handlers/automation-handlers';
 import {bundleHandlers} from './handlers/bundle-handlers';
 import {checksHandlers} from './handlers/checks-handlers';
 import {cloudHandlers} from './handlers/cloud-handlers';
 import {commitMessageHandlers} from './handlers/commit-message-handlers';
-import {factoryHandlers} from './handlers/factory-handlers';
 import {fileHandlers} from './handlers/file-handlers';
 import {importHandlers} from './handlers/import-handlers';
 import {mcpHandlers} from './handlers/mcp-handlers';
@@ -48,7 +46,6 @@ function hostHandlers(ctx: AppContext) {
     ...worktreeHandlers(ctx),
     ...cloudHandlers(ctx),
     ...automationHandlers(ctx),
-    ...factoryHandlers(ctx),
     ...checksHandlers(ctx),
     ...portsHandlers(ctx),
     ...agentSessionsHandlers(ctx),
@@ -126,7 +123,6 @@ export function createHost({
 
       context.automations.stop();
       context.fileWatch.stop();
-      factoryOf(context).stopWatching();
       context.threads.shutdown();
       await Promise.race([
         context.snapshots.flush(busy),

@@ -14,7 +14,12 @@ import {threadUsage, UsageCache} from '../usage';
  */
 const CACHE_WRITE_MS = 5000;
 
-export function usageHandlers(ctx: AppContext): Pick<Handlers, 'getUsage'> {
+export function usageHandlers(
+  ctx: Pick<
+    AppContext,
+    'env' | 'store' | 'threads' | 'dreamer' | 'pricing' | 'modelPricing'
+  >,
+): Pick<Handlers, 'getUsage'> {
   const cache = new UsageCache(join(ctx.env.dataDir, 'usage-cache.json'));
   let writeTimer: NodeJS.Timeout | null = null;
   /**

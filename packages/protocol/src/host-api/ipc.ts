@@ -46,15 +46,6 @@ import type {
 import {type ChecksView, CreatePullRequestInput} from './checks.ts';
 import type {CodeGuideSnapshot} from './code-guide.ts';
 import {
-  FactoryAnswer,
-  type FactoryFileContent,
-  type FactoryFolder,
-  FactorySettingsInput,
-  type FactoryView,
-  type FactoryWork,
-  FactoryWorkInput,
-} from './factory.ts';
-import {
   type ImportResult,
   type ImportScan,
   ImportSelection,
@@ -261,22 +252,6 @@ export const invokes = {
    */
   runAutomation: returns<string | null>()(
     z.tuple([Id, z.boolean().optional()]),
-  ),
-  /** Every project's Factory settings and work. */
-  listFactory: returns<FactoryView>()(none),
-  /** Turns Factory on or off for a project, or changes its rules. Turning it on writes `.factory/` into the project. */
-  saveFactory: returns<FactoryView>()(z.tuple([Id, FactorySettingsInput])),
-  /** A project's `.factory/` folder: step rules and skills, memory, mistakes. */
-  factoryFolder: returns<FactoryFolder>()(z.tuple([Id])),
-  /** Hands Factory a goal: a new worktree and a thread working it there. */
-  startFactoryWork: returns<FactoryWork>()(z.tuple([FactoryWorkInput])),
-  /** Approves what a piece of work waits on (its spec, its merge), or sends it back with a note; it goes on. */
-  answerFactoryWork: returns<FactoryWork>()(z.tuple([Id, FactoryAnswer])),
-  /** Stops a piece of work and removes it with its thread, worktree, branch and watch. */
-  removeFactoryWork: returns()(z.tuple([Id])),
-  /** A file from a piece of work's folder, by its path in there. */
-  factoryFile: returns<FactoryFileContent>()(
-    z.tuple([Id, z.string().min(1).max(1000)]),
   ),
   /** A small data URL of an attached image in a thread, or null when it can't be shown. */
   attachmentPreview: returns<string | null>()(
@@ -824,8 +799,6 @@ export interface Pushes {
   memoryChanged: null;
   /** An automation or a run changed; automation views should fetch again. */
   automationsChanged: null;
-  /** Factory's settings or work changed. */
-  factoryChanged: null;
   /** A shell printed something; `end` counts its characters so far, to line up with a snapshot. */
   terminalData: {id: string; data: string; end: number};
   /** A shell exited by itself. */

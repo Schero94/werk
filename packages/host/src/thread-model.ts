@@ -1,11 +1,8 @@
-import {
-  minimalReasoning,
-  type ResolvedModel,
-  resolveModel,
-  titleModelConfig,
-} from '@n8n-loop/core';
+import {minimalReasoning, resolveModel, titleModelConfig} from '@n8n-loop/core';
 
 import type {AppContext} from './app-context';
+
+type ResolvedModel = ReturnType<typeof resolveModel>;
 
 /** The model a side task for a thread uses: the subagent model when asked and set, else the thread's own. */
 export function threadModel(

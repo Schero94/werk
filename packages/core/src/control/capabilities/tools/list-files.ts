@@ -3,7 +3,7 @@ import path from 'node:path';
 import {z} from 'zod';
 
 import type {Sandbox} from '../../../execution/sandbox.ts';
-import {defineTool, ok} from './define-tool.ts';
+import {toolFromDef, ok} from './define-tool.ts';
 
 const MAX_LIST_ENTRIES = 500;
 const IGNORED_DIRS = new Set([
@@ -15,7 +15,7 @@ const IGNORED_DIRS = new Set([
   '.next',
 ]);
 
-export const listFiles = defineTool({
+export const listFiles = toolFromDef({
   description:
     "List files in the workspace, respecting .gitignore. Optionally filter with a glob like '**/*.ts'.",
   concurrent: true,

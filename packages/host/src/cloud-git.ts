@@ -7,14 +7,36 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import type {CloudSandbox} from '@n8n-loop/sandbox';
 
-import {textNumstat} from './thread-commit';
+import {GitLocks} from './git-locks';
+import {porcelainNames, textNumstat} from './thread-commit';
+
+/** The host's git locks and the project whose cloud machine the box is on. */
+export interface CloudLock {
+  locks: Pick<GitLocks, 'run'>;
+  projectId: string;
+}
 
 /**
- * The changes bar's git work for a cloud thread, run in its box. A cloud thread is the only one working in its box, so
- * none of a shared checkout's care (other threads' edits, their staged files) applies: its changed files are its own.
+ * The changes bar's git work for a cloud thread, run in its box. A cloud thread's changed files are taken as its own;
+ * but the project's cloud threads share the machine's checkouts, so with a `lock`, commits, staging and pushes wait for
+ * each other and for worktree operations on the same folders.
  */
 export class CloudGit {
-  constructor(private readonly box: CloudSandbox) {}
+  constructor(
+    private readonly box: CloudSandbox,
+    private readonly lock?: CloudLock,
+  ) {}
+
+  /** Runs work holding the box's repository folders. */
+  private held<T>(work: () => Promise<T>): Promise<T> {
+    if (!this.lock) return work();
+    const {locks, projectId} = this.lock;
+
+    return locks.run(
+      this.box.mounts.map(m => GitLocks.cloudRepo(projectId, m.path)),
+      work,
+    );
+  }
 
   /** Where a path the agent wrote is: its repository's folder in the box and the path inside it. */
   private locate(path: string): {root: string; rel: string} | null {
@@ -60,25 +82,20 @@ export class CloudGit {
     const uncommittedPaths: string[] = [];
 
     for (const [root, files] of this.byRoot(paths)) {
-      const out = await this.git(root, [
-        'status',
-        '--porcelain',
-        '--untracked-files=all',
-        '--',
-        ...files.map(f => f.rel),
-      ]).catch(() => '');
+      // Raw: a trimmed status loses the first entry's leading space. -z, as on Local: names come unquoted, and a rename
+      // lists both its names.
+      const out = await this.box.git
+        .gitRaw(root, [
+          'status',
+          '--porcelain',
+          '-z',
+          '--untracked-files=all',
+          '--',
+          ...files.map(f => f.rel),
+        ])
+        .catch(() => '');
 
-      const changed = new Set(
-        out
-          .split('\n')
-          .filter(Boolean)
-          .map(line =>
-            line
-              .slice(3)
-              .replace(/^.* -> /, '')
-              .replace(/^"|"$/g, ''),
-          ),
-      );
+      const changed = new Set(porcelainNames(out));
 
       for (const f of files)
         if (changed.has(f.rel)) uncommittedPaths.push(f.path);
@@ -118,6 +135,15 @@ export class CloudGit {
   }
 
   async commit(paths: readonly string[], message: string): Promise<GitState> {
+    await this.held(() => this.commitHeld(paths, message));
+
+    return this.state(paths);
+  }
+
+  private async commitHeld(
+    paths: readonly string[],
+    message: string,
+  ): Promise<void> {
     let committed = false;
 
     for (const [root, files] of this.byRoot(paths)) {
@@ -130,18 +156,22 @@ export class CloudGit {
     }
 
     if (!committed) throw new Error('There is nothing to commit.');
-
-    return this.state(paths);
   }
 
   /** Stages the thread's files so the agent can write the commit itself. */
-  async stage(paths: readonly string[]): Promise<AgentStaging> {
+  stage(paths: readonly string[]): Promise<AgentStaging> {
+    return this.held(() => this.stageHeld(paths));
+  }
+
+  private async stageHeld(paths: readonly string[]): Promise<AgentStaging> {
     const staged: string[] = [];
 
     for (const [root, files] of this.byRoot(paths)) {
       await this.git(root, ['add', '-A', '--', ...files.map(f => f.rel)]);
       const names = new Set(
-        (await this.git(root, ['diff', '--cached', '--name-only'])).split('\n'),
+        (await this.git(root, ['diff', '--cached', '--name-only', '-z'])).split(
+          '\0',
+        ),
       );
 
       for (const f of files) if (names.has(f.rel)) staged.push(f.path);
@@ -154,10 +184,12 @@ export class CloudGit {
 
   /** Pushes the thread's branch in every repository that has commits to push. */
   async push(paths: readonly string[]): Promise<GitState> {
-    for (const m of this.box.mounts) {
-      if ((await this.unpushed(m.path)) === 0) continue;
-      await this.git(m.path, ['push', '-u', 'origin', 'HEAD']);
-    }
+    await this.held(async () => {
+      for (const m of this.box.mounts) {
+        if ((await this.unpushed(m.path)) === 0) continue;
+        await this.git(m.path, ['push', '-u', 'origin', 'HEAD']);
+      }
+    });
 
     return this.state(paths);
   }

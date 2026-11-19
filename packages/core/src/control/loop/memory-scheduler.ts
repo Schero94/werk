@@ -1,0 +1,563 @@
+import type {CoreEventInput} from '@n8n-loop/protocol';
+import type {LanguageModel, ModelMessage} from 'ai';
+
+import type {Sandbox} from '../../execution/sandbox.ts';
+import {textLength} from '../../intelligence/context/context-breakdown.ts';
+import {
+  changedFiles,
+  hashFiles,
+  latestObservation,
+  latestResume,
+  type MemoryEvent,
+  type MemoryModel,
+  observe,
+  resumeFrom,
+  touchedFiles,
+  withObservation,
+  withResume,
+} from '../../intelligence/memory/index.ts';
+import type {
+  MemoryPolicy,
+  ModelHarness,
+} from '../../intelligence/models/harness/harness.ts';
+import type {ProviderOptions} from '../../intelligence/models/model-config.ts';
+import {MEMORY_EVENT, ROLE} from '../../shared/constants.ts';
+import {errorMessage} from '../../shared/errors.ts';
+import {estimateTokens} from '../../shared/units.ts';
+import type {Tool} from '../capabilities/tools/define-tool.ts';
+import type {ContextBudget} from './context-budget.ts';
+
+/**
+ * When to write observations and resume from them, over the model harness's policy; see memory/index.ts. Without a
+ * known context window, the shares never apply: turns aren't observed (unless one would overrun), the log is never
+ * reflected, and an expired cache always resumes from what observations there are.
+ */
+export interface MemoryOptions extends Partial<MemoryPolicy> {
+  /** The model the Observer and Reflector run on; the session's own by default. A cheap, fast one is best. */
+  model?: MemoryModel;
+  /** Long-term memory as rendered for the prompt, shown to the Observer so it doesn't suggest keeping it again. */
+  longTerm?: () => Promise<string | undefined>;
+}
+
+/**
+ * The policy before the model harness adjusts it. Every provider is taken to cache the prompt, and to keep it 5
+ * minutes after the last call, unless a harness layer knows better.
+ */
+const MEMORY_DEFAULTS: MemoryPolicy = {
+  // Half of observeAtShare: when the cache expires, at most this much history isn't observed yet and is sent whole.
+  observeNewShare: 0.1,
+  observeMidTurnAtShare: 0.6,
+  waitAtShare: 0.9,
+  observeAtShare: 0.2,
+  reflectAtShare: 0.15,
+  reflectToShare: 0.09,
+  workingSetShare: 0.01,
+  cacheTtlMs: 5 * 60_000,
+  retryMs: 30_000,
+};
+
+type MemorySettings = MemoryPolicy & {model: MemoryModel};
+
+/** Most Observer calls for one observation after a turn; see `observe`. */
+const MAX_OBSERVER_BATCHES = 5;
+
+/** Failed observations in a row after which a too-full turn stops waiting for the Observer; see `keepFitting`. */
+const MAX_FORCED_FAILURES = 2;
+
+/** Most of the smaller window one Observer call reads; see `writeObservation`. */
+const OBSERVER_BATCH_SHARE = 0.5;
+
+/** Failures in a row after which a failed observation isn't tried again until a turn ends; see `scheduleRetry`. */
+const MAX_OBSERVER_RETRIES = 3;
+
+/** The session options the memory reads. */
+interface MemorySchedulerOptions {
+  model: LanguageModel;
+  modelId?: string;
+  providerOptions?: ProviderOptions;
+  sandbox: Sandbox;
+  contextWindow?: number;
+  loadTools?: unknown;
+  memory?: boolean | MemoryOptions;
+  onMemory?: (event: MemoryEvent) => void;
+}
+
+/** What the scheduler needs of the session it keeps fitting. */
+export interface MemoryHost {
+  readonly opts: MemorySchedulerOptions;
+  readonly messages: ModelMessage[];
+  readonly budget: ContextBudget;
+  harness(): ModelHarness;
+  /** When the last model call ended, which is when the provider's cache was last refreshed. */
+  lastCallAt(): number | undefined;
+  running(): boolean;
+  emit(event: CoreEventInput): void;
+  /** The history changed from `index` on; the next checkpoint must cover it. */
+  changedFrom(index: number): void;
+  checkpoint(): void;
+  dropThinking(from: number): boolean;
+  toolByModelName(name: string): Tool | undefined;
+}
+
+/**
+ * Observational memory for one session: writes observations of a long thread in the background (Observer and
+ * Reflector), retries them when they fail, and continues the conversation from them when the prompt cache expired or
+ * the window is filling up.
+ */
+export class MemoryScheduler {
+  /** The observation being written, if any. */
+  observing: Promise<void> | undefined;
+  /**
+   * Observations that failed in a row. Past `MAX_FORCED_FAILURES`, a turn that's too full stops waiting on new ones and
+   * goes on without, so a broken memory model can't hold every step up for the Observer's whole timeout.
+   */
+  private observeFailures = 0;
+  /** Counts the times turns were taken back, so an observation written meanwhile knows its messages may be gone. */
+  private takenBack = 0;
+  /** The retry of a failed observation, scheduled; see `observe`. */
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private readonly host: MemoryHost) {}
+
+  /** The memory settings, or undefined when it's off. */
+  get settings(): MemorySettings | undefined {
+    const {opts} = this.host;
+    const opt = opts.memory ?? Boolean(opts.loadTools);
+    if (opt === false) return undefined;
+    const own = {
+      model: opts.model,
+      providerOptions: opts.providerOptions,
+      ...(opts.contextWindow && {contextWindow: opts.contextWindow}),
+    };
+
+    const policy = this.host
+      .harness()
+      .memory({...MEMORY_DEFAULTS}, {contextWindow: opts.contextWindow});
+
+    return {...policy, model: own, ...(opt === true ? {} : opt)};
+  }
+
+  /** A turn was taken back: observations being written of it are dropped. */
+  tookBack(): void {
+    this.takenBack++;
+  }
+
+  /** Stops the scheduled retry, if any. */
+  dispose(): void {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+  }
+
+  /**
+   * Whether a conversation this big takes `observeAtShare` of the window: below that, a small one costs little to cache
+   * again, and observations would lose detail for nothing. Always, with no window known.
+   */
+  private worthResuming(sent: number, memory: MemorySettings): boolean {
+    const window = this.host.opts.contextWindow;
+
+    return !window || sent >= window * memory.observeAtShare;
+  }
+
+  /**
+   * The window the memory's sizes are shares of: the thread model's, or the memory model's when that's smaller, as the
+   * Observer and Reflector must be able to read what they're given. Undefined when neither is known.
+   */
+  private memoryWindow(memory: MemorySettings): number | undefined {
+    const windows = [
+      this.host.opts.contextWindow,
+      memory.model.contextWindow,
+    ].filter((w): w is number => Boolean(w));
+
+    return windows.length ? Math.min(...windows) : undefined;
+  }
+
+  /**
+   * Whether the conversation, as the next request sends it, takes `observeMidTurnAtShare` of the window: a turn started
+   * like that would be told to observe at its first step, so it starts from observations already written instead.
+   */
+  crowded(): boolean {
+    const memory = this.settings;
+
+    return (
+      Boolean(memory && this.host.opts.contextWindow) &&
+      this.host.budget.windowShare() >= memory!.observeMidTurnAtShare
+    );
+  }
+
+  /**
+   * Starts the turn at `turnStart` from the newest observation instead of the whole history, when the cache has expired
+   * since the last model call, so sending the history again would mean caching all of it again. The last call is this
+   * session's, or after a restart the one the observation recorded. Returns whether it did.
+   *
+   * `full` starts from observations even with the cache fresh: `over` when the conversation no longer fits the window
+   * (observations were brought up to date for it), `crowded` when it takes most of it; see `crowded`. Caching the
+   * shorter conversation once costs less than sending the long one with every step of the turn.
+   */
+  async resume(turnStart: number, full?: 'over' | 'crowded'): Promise<boolean> {
+    const memory = this.settings;
+    if (!memory) return false;
+    const {messages, budget, opts} = this.host;
+    const overLimit = full === 'over';
+    let found = latestObservation(messages.slice(0, turnStart));
+    if (!found) return false;
+
+    // Crowded but already continuing from this observation: starting from it again frees nothing.
+    if (
+      full === 'crowded' &&
+      (latestResume(messages)?.from ?? 0) >=
+        (resumeFrom(messages, found.observation.covers) ?? 0)
+    )
+      full = undefined;
+    const lastCallAt = this.host.lastCallAt();
+    const idleMs = Date.now() - Math.max(lastCallAt ?? 0, found.observation.at);
+
+    // Written while the thread ran on another model, and no call on this one yet: nothing of it is cached here.
+    const {cacheModel} = found.observation;
+    const switched =
+      lastCallAt === undefined &&
+      Boolean(cacheModel) &&
+      cacheModel !== opts.modelId;
+
+    if (idleMs <= memory.cacheTtlMs && !full && !switched) return false;
+    // The whole conversation as it's sent now; a small one costs little to cache again, and observations would lose
+    // detail for nothing.
+    const tokensBefore = budget.sentTokens(turnStart);
+    if (!overLimit && !this.worthResuming(tokensBefore, memory)) return false;
+
+    // An observation still being written covers more; resuming from the one before would leave it unused. Merely
+    // crowded, the turn doesn't hold up for it: the next turn starts from it.
+    if (this.observing && full !== 'crowded') {
+      await this.observing;
+      found = latestObservation(messages.slice(0, turnStart)) ?? found;
+    }
+
+    const from = resumeFrom(messages, found.observation.covers);
+    if (from === undefined) return false;
+    const changed = await changedFiles(
+      opts.sandbox,
+      found.observation.files,
+    ).catch(() => []);
+
+    // The steps since the observation are sent again, now after the observations instead of the history they followed.
+    this.host.dropThinking(from);
+    messages[turnStart] = withResume(messages[turnStart]!, {
+      from,
+      observation: found.index,
+      changed,
+    });
+
+    this.host.changedFrom(turnStart);
+    this.host.checkpoint();
+    opts.onMemory?.({
+      type: MEMORY_EVENT.resumed,
+      from,
+      observation: found.index,
+      idleMs,
+      changed,
+    });
+
+    this.host.emit({
+      type: 'memory.updated',
+      phase: 'resumed',
+      ...(full && {reason: 'limit' as const}),
+      tokensBefore:
+        budget.contextTokens > 0 ? budget.contextTokens : tokensBefore,
+      tokensAfter: found.observation.tokens,
+    });
+
+    budget.unmeasure();
+
+    return true;
+  }
+
+  /**
+   * After a turn on a long thread, has the Observer add what happened since the last observation to the log, and the
+   * Reflector condense it if it grew too big. In the background; the next turn can start meanwhile.
+   */
+  observe(
+    force = false,
+    covers = this.host.messages.length,
+    retry = false,
+  ): void {
+    const memory = this.settings;
+    if (!memory || this.observing) return;
+    const {messages, budget, opts} = this.host;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    // Observations are of use once a resume may start from them, so not before the thread is big enough for one; that
+    // takes knowing the window.
+    if (
+      !force &&
+      (!opts.contextWindow ||
+        !this.worthResuming(budget.sentTokens(covers), memory))
+    )
+      return;
+    const previous = latestObservation(messages)?.observation;
+    if (previous?.covers === covers) return;
+    // After the first observation, wait until enough has happened since to be worth writing up, as a share of the
+    // smaller window: the Observer must be able to read it.
+    const window = this.memoryWindow(memory);
+
+    // A retry catches up on what the failed one couldn't, whatever its size.
+    if (!force && !retry && previous && window) {
+      const fresh = estimateTokens(
+        textLength(messages.slice(previous.covers, covers)),
+      );
+
+      if (fresh < window * memory.observeNewShare) return;
+    }
+
+    const startedAt = Date.now();
+    const pending = covers - (previous?.covers ?? 0);
+    this.host.emit({
+      type: 'memory.updated',
+      phase: 'observing',
+      messages: pending,
+      ...(force && {forced: true}),
+    });
+
+    const failed = (error: string, takenBack = false) => {
+      if (!takenBack) this.observeFailures++;
+      const durationMs = Date.now() - startedAt;
+      this.host.emit({
+        type: 'memory.updated',
+        phase: 'failed',
+        error,
+        durationMs,
+        messages: pending,
+        failures: this.observeFailures,
+      });
+
+      opts.onMemory?.({
+        type: MEMORY_EVENT.failed,
+        error,
+        durationMs,
+        messages: pending,
+        failures: this.observeFailures,
+      });
+
+      if (!takenBack) this.scheduleRetry();
+    };
+
+    // After a turn, a backlog too big for a few Observer calls is caught up over the next turns; when the turn needs
+    // the room, all of it at once. After a failure, one call at a time, so each try is short and its work kept.
+    this.observing = this.writeObservation(
+      memory,
+      covers,
+      this.observeFailures > 0 ? 1 : force ? undefined : MAX_OBSERVER_BATCHES,
+      startedAt,
+    )
+      .then(written => {
+        if (written) this.observeFailures = 0;
+        else failed('The turn it covered was taken back meanwhile', true);
+      })
+      .catch(err => failed(errorMessage(err)))
+      .finally(() => {
+        this.observing = undefined;
+      });
+  }
+
+  /**
+   * Tries a failed observation again after a pause, between turns: the next turn's end would be too late when the
+   * backlog it leaves is what makes the turn slow. A running turn tries again itself, in `keepFitting` and at its end.
+   */
+  private scheduleRetry(): void {
+    const memory = this.settings;
+    if (!memory || this.observeFailures > MAX_OBSERVER_RETRIES) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      if (!this.host.running())
+        this.observe(false, this.host.messages.length, true);
+    }, memory.retryMs);
+
+    this.retryTimer.unref?.();
+  }
+
+  /**
+   * Between the steps of a long turn, keeps it inside the context window: past `observeMidTurnAtShare` the Observer writes up
+   * the turn so far in the background, past `waitAtShare` (or over the window) the turn waits for that, and once
+   * observations of part of this turn are ready, it continues from them and the steps since.
+   */
+  async keepFitting(turnStart: number): Promise<void> {
+    const memory = this.settings;
+    if (!memory || !this.host.opts.contextWindow) return;
+    const {budget} = this.host;
+    await this.continueMidTurn(turnStart);
+    const tooFull = () =>
+      budget.windowShare() >= memory.waitAtShare || budget.overLimit() > 0;
+
+    if (tooFull() && this.observing) {
+      await this.observing;
+      await this.continueMidTurn(turnStart);
+    }
+
+    // The Observer keeps failing: going on without it beats waiting out its timeout at every step.
+    if (this.observeFailures >= MAX_FORCED_FAILURES) return;
+
+    if (tooFull()) {
+      this.observe(true);
+      await this.observing;
+      await this.continueMidTurn(turnStart);
+    } else if (budget.windowShare() >= memory.observeMidTurnAtShare) {
+      this.observe(true);
+    }
+  }
+
+  /**
+   * Continues the running turn from the newest observation, when it covers part of this turn that the model is still
+   * sent in full: the model gets the observations, then the steps after them. Returns whether it did.
+   */
+  private async continueMidTurn(turnStart: number): Promise<boolean> {
+    const {messages, budget, opts} = this.host;
+    const found = latestObservation(messages);
+    if (!found) return false;
+    const {covers} = found.observation;
+    const carrier = messages[covers - 1];
+    if (
+      covers <= turnStart ||
+      carrier?.role !== ROLE.tool ||
+      found.index !== covers - 1
+    )
+      return false;
+    if ((latestResume(messages)?.from ?? 0) >= covers) return false;
+    const tokensBefore = budget.nextRequestTokens();
+    const changed = await changedFiles(
+      opts.sandbox,
+      found.observation.files,
+    ).catch(() => []);
+
+    // The steps taken while the observation was written are sent again, now after it instead of the turn so far.
+    this.host.dropThinking(covers);
+    messages[covers - 1] = withResume(carrier, {
+      from: covers,
+      observation: found.index,
+      changed,
+    });
+
+    this.host.changedFrom(covers - 1);
+    this.host.checkpoint();
+    budget.unmeasure();
+    opts.onMemory?.({
+      type: MEMORY_EVENT.resumed,
+      from: covers,
+      observation: found.index,
+      idleMs: 0,
+      changed,
+    });
+
+    this.host.emit({
+      type: 'memory.updated',
+      phase: 'resumed',
+      reason: 'limit',
+      midTurn: true,
+      tokensBefore,
+      tokensAfter: budget.nextRequestTokens(),
+    });
+
+    return true;
+  }
+
+  /** Waits for observations of everything before `turnStart`, writing them if no observation covers it yet. */
+  async condense(turnStart: number): Promise<void> {
+    await this.observing;
+    if (
+      latestObservation(this.host.messages.slice(0, turnStart))?.observation
+        .covers === turnStart
+    )
+      return;
+    this.observe(true, turnStart);
+    await this.observing;
+  }
+
+  /** Writes the observation of the first `covers` messages; false when there was nothing left to write it on. */
+  private async writeObservation(
+    memory: MemorySettings,
+    upTo: number,
+    maxBatches?: number,
+    startedAt = Date.now(),
+  ): Promise<boolean> {
+    const {messages, opts} = this.host;
+    if (!messages[upTo - 1]) return false;
+    const takenBack = this.takenBack;
+    const before = messages.slice(0, upTo);
+    // The turn's last call, which the cache's age counts from; the Observer's own calls don't refresh it.
+    const lastCallAt = this.host.lastCallAt() ?? Date.now();
+    const previous = latestObservation(before)?.observation;
+    const start = previous?.covers ?? 0;
+    const window = this.memoryWindow(memory);
+    const longTerm =
+      typeof opts.memory === 'object'
+        ? await opts.memory.longTerm?.().catch(() => undefined)
+        : undefined;
+
+    const result = await observe({
+      ...(longTerm && {longTerm}),
+      memory: memory.model,
+      previous,
+      messages: before.slice(start),
+      ...(window && {
+        reflectAboveTokens: Math.floor(window * memory.reflectAtShare),
+        reflectToTokens: Math.floor(window * memory.reflectToShare),
+        workingSetTokens: Math.floor(window * memory.workingSetShare),
+      }),
+      ...(maxBatches !== undefined && {maxBatches}),
+      // Batches the size of the smaller window, not the memory model's alone: one call over a huge backlog is slow and
+      // the first to time out.
+      ...(window && {batchTokens: Math.floor(window * OBSERVER_BATCH_SHARE)}),
+      signal: AbortSignal.timeout(300_000),
+    });
+
+    const covers = start + result.count;
+    const touched = touchedFiles(
+      messages.slice(0, covers),
+      name => this.host.toolByModelName(name)?.spec,
+    );
+
+    const files = await hashFiles(opts.sandbox, touched);
+    // The turn it covers was taken back meanwhile. Compared by count, not identity: messages are replaced in place
+    // (thinking dropped, resume marks) without being taken back.
+    if (this.takenBack !== takenBack || messages.length < covers) return false;
+    const current = messages[covers - 1]!;
+    const {reflected, usage, durable, count: _, ...memoryState} = result;
+    const model = memory.model.id;
+    const cacheModel = opts.modelId;
+    messages[covers - 1] = withObservation(current, {
+      ...memoryState,
+      covers,
+      at: lastCallAt,
+      files,
+      reflected,
+      usage,
+      ...(model && {model}),
+      ...(cacheModel && {cacheModel}),
+    });
+
+    this.host.changedFrom(covers - 1);
+    // A running turn's next checkpoint covers it, with that turn's pending results.
+    if (!this.host.running()) this.host.checkpoint();
+    this.host.emit({
+      type: 'memory.updated',
+      phase: 'observed',
+      reflected,
+      tokensBefore: previous?.tokens ?? 0,
+      tokensAfter: memoryState.tokens,
+      step: usage,
+      ...(model && {model}),
+      durationMs: Date.now() - startedAt,
+      messages: result.count,
+    });
+
+    opts.onMemory?.({
+      type: MEMORY_EVENT.observed,
+      durationMs: Date.now() - startedAt,
+      covers,
+      tokens: memoryState.tokens,
+      reflected,
+      usage,
+      durable,
+    });
+
+    return true;
+  }
+}

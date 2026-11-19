@@ -1,0 +1,322 @@
+import {randomUUID} from 'node:crypto';
+
+import type {
+  ApprovalPolicy,
+  CoreEventInput,
+  PendingAction,
+  PermissionRule,
+} from '@n8n-loop/protocol';
+
+import type {Sandbox} from '../../execution/sandbox.ts';
+import {isToolOutput} from '../../execution/tool-output.ts';
+import {errorMessage} from '../../shared/errors.ts';
+import type {
+  Gate,
+  PolicyContext,
+  Tool,
+} from '../capabilities/tools/define-tool.ts';
+import {
+  applyGates,
+  type Middleware,
+  type ToolCallInfo,
+} from '../loop/middleware.ts';
+import {decideExternal} from './approval-policy.ts';
+import {
+  checkRules,
+  type Permissions,
+  suggestRules,
+} from './permission-rules.ts';
+
+/** How the user (or whoever asks for them) answered a gated call: the action to run, which they may have changed. */
+export type ApprovalOutcome =
+  | {approved: false; note?: string}
+  | {approved: true; action: PendingAction};
+
+/** The client's answer to an `approval.request`. */
+export interface ApprovalDecision {
+  approved: boolean;
+  note?: string;
+  revised?: PendingAction;
+  remember?: PermissionRule[];
+}
+
+/** Asks about a gated call on a session's behalf, e.g. a subagent's parent. */
+export type AskApproval = (
+  gate: Gate,
+  callId: string,
+  signal?: AbortSignal,
+) => Promise<ApprovalOutcome>;
+
+/** How far each policy lets the agent go, so a child run never gets more than its parent. */
+const POLICY_RANK: Record<ApprovalPolicy, number> = {
+  'read-only': 0,
+  ask: 1,
+  auto: 2,
+  yolo: 3,
+};
+
+export function narrowerPolicy(
+  a: ApprovalPolicy,
+  b: ApprovalPolicy,
+): ApprovalPolicy {
+  return POLICY_RANK[a] <= POLICY_RANK[b] ? a : b;
+}
+
+/** The session options approvals read. `policy` is read on each call, as the user may change it mid-turn. */
+interface ApprovalOptions {
+  policy: ApprovalPolicy;
+  parentPolicy?: ApprovalPolicy;
+  sandbox: Sandbox;
+  middleware?: Middleware[];
+  permissions?: Permissions;
+  askApproval?: AskApproval;
+}
+
+export interface ApprovalHost {
+  readonly opts: ApprovalOptions;
+  emit(event: CoreEventInput): void;
+  /** The running turn's signal, for questions asked without one of their own. */
+  signal(): AbortSignal | undefined;
+}
+
+/** Why a call may not run: a one-line summary for UIs and the reason the model is given. */
+export interface Refusal {
+  summary: string;
+  reason: string;
+}
+
+/** Whether a call may run, and the action the user (or a rule) approved for it, for tools that run only that. */
+export type Authorization = {refused: Refusal} | {approved?: PendingAction};
+
+/**
+ * The approval pipeline for one session's tool calls: folders outside the workspace, the tool's own gate, middleware,
+ * saved permission rules and finally the user, asked through the client (or through the parent session).
+ */
+export class ApprovalFlow {
+  /** Questions waiting for the client, by request id. */
+  private readonly waiting = new Map<string, (d: ApprovalDecision) => void>();
+
+  constructor(private readonly host: ApprovalHost) {}
+
+  /** The client answered `requestId`. */
+  respond(requestId: string, decision: ApprovalDecision): void {
+    this.waiting.get(requestId)?.(decision);
+    this.waiting.delete(requestId);
+  }
+
+  /** Refuses every question still waiting, e.g. when the turn is cancelled. */
+  cancelAll(): void {
+    for (const resolve of this.waiting.values())
+      resolve({approved: false, note: 'Cancelled by user'});
+    this.waiting.clear();
+  }
+
+  /**
+   * Decides whether a parsed call may run: reaching outside the workspace, then the tool's own gate, then middleware,
+   * then the saved rules, asking the user where one says to.
+   */
+  async authorize(
+    def: Tool,
+    input: unknown,
+    info: ToolCallInfo,
+  ): Promise<Authorization> {
+    const {opts} = this.host;
+    // Deciding never touches the sandbox's write side.
+    const policyCtx: PolicyContext = {
+      policy: opts.policy,
+      ...(opts.parentPolicy && {parentPolicy: opts.parentPolicy}),
+      workspace: opts.sandbox,
+      signal: info.signal,
+    };
+
+    const refused = await this.allowOutside(def, input, info.callId);
+    if (refused) return {refused};
+
+    const middleware = opts.middleware ?? [];
+    const own = def.policy.approval
+      ? await def.policy.approval(input, policyCtx)
+      : null;
+
+    const gated = middleware.length
+      ? await applyGates(middleware, info, own)
+      : own;
+
+    // Saved rules come last: a deny rule refuses what the policy allows, an allow rule skips a question it would ask.
+    const ruled =
+      gated && opts.permissions
+        ? checkRules(opts.permissions.rules(), gated.action)
+        : null;
+
+    const gate: Gate | null =
+      gated && ruled === 'deny'
+        ? {...gated, decision: 'deny'}
+        : gated && ruled === 'allow' && gated.decision === 'ask'
+          ? {...gated, decision: 'allow'}
+          : gated;
+
+    if (gate?.decision === 'deny') {
+      const byRule = ruled === 'deny';
+
+      return {
+        refused: {
+          summary: byRule
+            ? 'Blocked by a deny rule'
+            : 'Blocked by read-only policy',
+          reason: byRule
+            ? "The user's saved permission rules don't allow this action."
+            : `The "${opts.policy}" approval policy does not allow this action.`,
+        },
+      };
+    }
+
+    if (gate?.decision === 'ask') {
+      const decision = await this.request(gate, info.callId);
+
+      if (!decision.approved) {
+        const note = decision.note ? ` User's note: ${decision.note}` : '';
+
+        return {
+          refused: {
+            summary: 'Rejected by user',
+            reason: `The user rejected this action.${note}`,
+          },
+        };
+      }
+
+      return {approved: decision.action};
+    }
+
+    // Tools that run only what the user approved (Rokura settings changes) take a rule's or the user's standing
+    // approval (e.g. memory's auto-approve setting) as the user's.
+    return gate && (gate !== gated || gate.decision === 'allow')
+      ? {approved: gate.action}
+      : {};
+  }
+
+  /** The paths a call reaches outside the workspace and the folders it allowed so far, with the folder each needs. */
+  outsidePaths(def: Tool, input: unknown): {path: string; directory: string}[] {
+    const {sandbox} = this.host.opts;
+    if (!sandbox.outsideFolder || !def.policy.paths) return [];
+
+    return def.policy.paths(input).flatMap(path => {
+      const directory = sandbox.outsideFolder!(path);
+
+      return directory ? [{path, directory}] : [];
+    });
+  }
+
+  /**
+   * Asks to reach a folder outside the workspace when the call needs one, and lets the sandbox reach it once allowed.
+   * Returns why the call can't run, or null when it can.
+   */
+  private async allowOutside(
+    def: Tool,
+    input: unknown,
+    callId: string,
+  ): Promise<Refusal | null> {
+    const {opts} = this.host;
+
+    for (const {path, directory} of this.outsidePaths(def, input)) {
+      // Saved tool outputs are read where they are, without asking.
+      if (await isToolOutput(path)) continue;
+      const action: PendingAction = {kind: 'external', path, directory};
+      const ruled = opts.permissions
+        ? checkRules(opts.permissions.rules(), action)
+        : null;
+
+      if (ruled === 'deny')
+        return {
+          summary: 'Blocked by a deny rule',
+          reason: "The user's saved permission rules don't allow this action.",
+        };
+
+      if ((ruled ?? decideExternal(opts.policy, opts.parentPolicy)) === 'ask') {
+        const decision = await this.request({decision: 'ask', action}, callId);
+
+        if (!decision.approved) {
+          const note = decision.note ? ` User's note: ${decision.note}` : '';
+
+          return {
+            summary: 'Rejected by user',
+            reason: `The user didn't allow access to ${directory}, outside the workspace.${note}`,
+          };
+        }
+      }
+
+      opts.sandbox.allowFolder?.(directory);
+    }
+
+    return null;
+  }
+
+  /** Asks the client about a gated call. Resolves with the action to run, which the user may have changed. */
+  request(
+    gate: Gate,
+    callId: string,
+    signal: AbortSignal | undefined = this.host.signal(),
+  ): Promise<ApprovalOutcome> {
+    const {opts} = this.host;
+    if (opts.askApproval) return opts.askApproval(gate, callId, signal);
+    if (signal?.aborted)
+      return Promise.resolve({approved: false, note: 'Cancelled'});
+    const requestId = randomUUID();
+    const suggest = opts.permissions?.remember ? suggestRules(gate.action) : [];
+    const emit = (event: CoreEventInput) => this.host.emit(event);
+
+    return new Promise(resolve => {
+      // A stopped turn or subagent mustn't stay waiting on a card nobody answers.
+      const onAbort = () => {
+        if (!this.waiting.delete(requestId)) return;
+        emit({type: 'approval.resolved', requestId, approved: false});
+        resolve({approved: false, note: 'Cancelled'});
+      };
+
+      signal?.addEventListener('abort', onAbort, {once: true});
+
+      this.waiting.set(requestId, ({approved, note, revised, remember}) => {
+        signal?.removeEventListener('abort', onAbort);
+
+        if (!approved) {
+          emit({type: 'approval.resolved', requestId, approved});
+
+          return resolve({approved, note});
+        }
+
+        let action = gate.action;
+
+        if (revised && gate.revise) {
+          try {
+            action = gate.revise(revised);
+          } catch (err) {
+            emit({type: 'approval.resolved', requestId, approved: false});
+
+            return resolve({
+              approved: false,
+              note: `The changed request was invalid: ${errorMessage(err)}`,
+            });
+          }
+        }
+
+        if (remember?.length) opts.permissions?.remember?.(remember);
+
+        const changed = action !== gate.action;
+        emit({
+          type: 'approval.resolved',
+          requestId,
+          approved,
+          ...(changed ? {action} : {}),
+        });
+
+        resolve({approved, action});
+      });
+
+      emit({
+        type: 'approval.request',
+        requestId,
+        callId,
+        action: gate.action,
+        ...(suggest.length ? {suggest} : {}),
+      });
+    });
+  }
+}

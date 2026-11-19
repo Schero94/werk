@@ -1,4 +1,3 @@
-import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {
   existsSync,
@@ -17,6 +16,7 @@ import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
 import type {LineCount, SharedFile} from '@n8n-loop/protocol/host-api/types';
 
 import {git} from './git';
+import {localGitWithInput} from './git-host';
 import {locateFile} from './locate-file';
 import {mapLimit} from './map-limit';
 
@@ -358,44 +358,31 @@ export async function headAndIndex(
 }
 
 /** Each named file's content from one `git cat-file --batch`, in order; null for a name git has no file for. */
-function catFile(root: string, names: string[]): Promise<(string | null)[]> {
-  if (names.length === 0) return Promise.resolve([]);
+async function catFile(
+  root: string,
+  names: string[],
+): Promise<(string | null)[]> {
+  if (names.length === 0) return [];
 
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      'git',
-      ['cat-file', '--batch=%(objecttype) %(objectsize)'],
-      {cwd: root},
-    );
+  const out = await localGitWithInput(
+    root,
+    ['cat-file', '--batch=%(objecttype) %(objectsize)'],
+    names.map(n => `${n}\n`).join(''),
+  );
 
-    const chunks: Buffer[] = [];
-    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
-    // Outside a repository git exits before reading its input; the exit code reports that, not the broken pipe.
-    child.stdin.on('error', () => {});
-    child.on('error', reject);
-    child.on('close', code => {
-      if (code !== 0)
-        return reject(new Error(`git cat-file exited with ${code}`));
-      const out = Buffer.concat(chunks);
-      let at = 0;
+  let at = 0;
 
-      resolve(
-        names.map(() => {
-          const end = out.indexOf(10, at);
-          // "blob 12" then the content and a newline; a name it can't find is echoed back with "missing".
-          const header = /^(\w+) (\d+)$/.exec(out.toString('utf8', at, end));
-          at = end + 1;
-          if (!header) return null;
-          const size = Number(header[2]);
-          const text = out.toString('utf8', at, at + size);
-          at += size + 1;
+  return names.map(() => {
+    const end = out.indexOf(10, at);
+    // "blob 12" then the content and a newline; a name it can't find is echoed back with "missing".
+    const header = /^(\w+) (\d+)$/.exec(out.toString('utf8', at, end));
+    at = end + 1;
+    if (!header) return null;
+    const size = Number(header[2]);
+    const text = out.toString('utf8', at, at + size);
+    at += size + 1;
 
-          return header[1] === 'blob' ? text : null;
-        }),
-      );
-    });
-
-    child.stdin.end(names.map(n => `${n}\n`).join(''));
+    return header[1] === 'blob' ? text : null;
   });
 }
 
@@ -495,22 +482,25 @@ export async function stage(
   }
 }
 
-const locks = new Map<string, Promise<unknown>>();
-
 /**
- * Runs git work on a folder's repository one at a time, so two threads committing at once don't trip over each other's
- * index lock. Git commands the agents run themselves aren't covered.
+ * The names in `git status --porcelain -z` output, relative to the top of the repository. A rename or copy gives its new
+ * name and then its old, which comes in a field of its own. With -z nothing is quoted, so names with spaces, quotes or
+ * non-ASCII characters come through as they are.
  */
-export function serially<T>(root: string, work: () => Promise<T>): Promise<T> {
-  const run = (locks.get(root) ?? Promise.resolve())
-    .catch(() => undefined)
-    .then(work);
+export function porcelainNames(out: string): string[] {
+  const names: string[] = [];
+  const fields = out.split('\0');
 
-  const settled = run.catch(() => undefined);
-  locks.set(root, settled);
-  void settled.then(() => locks.get(root) === settled && locks.delete(root));
+  for (let i = 0; i < fields.length; i++) {
+    const entry = fields[i]!;
+    if (entry.length < 4) continue;
+    const status = entry.slice(0, 2);
+    names.push(entry.slice(3));
+    if (status.includes('R') || status.includes('C'))
+      names.push(fields[++i] ?? '');
+  }
 
-  return run;
+  return names.filter(Boolean);
 }
 
 /**

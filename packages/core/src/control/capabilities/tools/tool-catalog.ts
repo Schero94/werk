@@ -3,14 +3,15 @@ import {z} from 'zod';
 
 import type {CatalogEntry} from '../../../intelligence/context/catalog.ts';
 import {rankBM25} from '../../../shared/bm25.ts';
+import {errorMessage} from '../../../shared/errors.ts';
 import {
   clip,
-  defineTool,
+  toolFromDef,
   fail,
   ok,
   type Tool,
   type ToolDisplay,
-  toolFromDef,
+  type ToolResult,
 } from './define-tool.ts';
 import type {Tools} from './registry.ts';
 
@@ -41,7 +42,7 @@ export function catalogTools(namespaces: readonly ToolNamespace[]): Tools {
   /** Namespaces whose instructions the model already got from this session. */
   const instructed = new Set<string>();
 
-  const find = defineTool({
+  const find = toolFromDef({
     description: `Look up tools from the tool catalog in the context: what they do and their input schemas. Look a tool up before calling it with ${CALL_TOOL}.
 - namespace and tools: each named tool's full description and input schema. Name several at once when you'll need several.
 - namespace alone: every tool in it, briefly.
@@ -112,7 +113,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
           try {
             re = new RegExp(pattern, 'i');
           } catch (err) {
-            return fail(`Invalid pattern: ${(err as Error).message}`);
+            return fail(`Invalid pattern: ${errorMessage(err)}`);
           }
         }
 
@@ -179,24 +180,28 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
     },
   });
 
-  /** The tool a `call_tool` input names, its arguments, and those as the tool parsed them. */
-  function resolve(input: unknown):
-    | {
-        ok: true;
-        ns: ToolNamespace;
-        name: string;
-        tool: Tool;
-        raw: Record<string, unknown>;
-        parsed: ReturnType<Tool['spec']['parse']>;
-      }
-    | {ok: false; error: string} {
+  /**
+   * The tool a `call_tool` input names, worked out once per call: the session hands the same input to display,
+   * approval, paths and run.
+   */
+  const resolved = new WeakMap<object, Target>();
+
+  function resolve(input: unknown): Target {
     if (!input || typeof input !== 'object')
       return {ok: false, error: 'Expected an object.'};
-    const {
-      namespace,
-      tool,
-      arguments: rawArgs,
-    } = input as Record<string, unknown>;
+    let target = resolved.get(input);
+
+    if (!target) {
+      target = resolveTarget(input as Record<string, unknown>);
+      resolved.set(input, target);
+    }
+
+    return target;
+  }
+
+  /** The tool a `call_tool` input names, its arguments, and those as the tool parsed them. */
+  function resolveTarget(input: Record<string, unknown>): Target {
+    const {namespace, tool, arguments: rawArgs} = input;
 
     if (typeof namespace !== 'string' || typeof tool !== 'string') {
       return {ok: false, error: 'Pass the namespace and tool to call.'};
@@ -217,13 +222,14 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
       return {
         ok: false,
         error: `arguments must be an object matching ${name}'s input schema.\n${schemaOf(def)}`,
+        schemaShown: true,
       };
     }
 
     return {ok: true, ns, name, tool: def, raw, parsed: def.spec.parse(raw)};
   }
 
-  const call = defineTool({
+  const call = toolFromDef({
     description: `Call a tool from the tool catalog in the context. Get its input schema with ${FIND_TOOLS} first, and pass its input as arguments.`,
     schema: z.object({
       namespace: z
@@ -261,12 +267,20 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
     },
     async run(input, ctx) {
       const target = resolve(input);
-      if (!target.ok) return fail(target.error);
+
+      if (!target.ok) {
+        const result = fail(target.error);
+        if (target.schemaShown) withSchema.add(result);
+
+        return result;
+      }
 
       // A wrong call comes back with the schema, so the model can fix it without another lookup.
       if (!target.parsed.ok) {
-        return fail(
-          `Invalid arguments for ${target.name}: ${target.parsed.error}\n${schemaOf(target.tool)}`,
+        return showsSchema(
+          fail(
+            `Invalid arguments for ${target.name}: ${target.parsed.error}\n${schemaOf(target.tool)}`,
+          ),
         );
       }
 
@@ -276,19 +290,19 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
       if (
         !result.ok &&
         INPUT_ERROR.test(result.output) &&
-        !result.output.includes('Input schema:')
+        !withSchema.has(result)
       ) {
-        return {
+        return showsSchema({
           ...result,
           output: `${result.output}\n${schemaOf(target.tool)}`,
-        };
+        });
       }
 
       return result;
     },
   });
 
-  return {[FIND_TOOLS]: toolFromDef(find), [CALL_TOOL]: toolFromDef(call)};
+  return {[FIND_TOOLS]: find, [CALL_TOOL]: call};
 }
 
 /**
@@ -374,6 +388,27 @@ function parseArgs(raw: unknown): Record<string, unknown> | undefined {
 /** Errors that are about the arguments, as servers word them. */
 const INPUT_ERROR =
   /invalid (argument|param|input)|validation|required (field|property|parameter)|missing (required|argument|param)|unexpected (key|property|field)|expected .* (received|got)|-32602/i;
+
+/** What `call_tool` resolved an input to, or why it couldn't. */
+type Target =
+  | {
+      ok: true;
+      ns: ToolNamespace;
+      name: string;
+      tool: Tool;
+      raw: Record<string, unknown>;
+      parsed: ReturnType<Tool['spec']['parse']>;
+    }
+  | {ok: false; error: string; schemaShown?: true};
+
+/** Results whose output already ends with the called tool's input schema, so a nested `call_tool` doesn't add it twice. */
+const withSchema = new WeakSet<ToolResult>();
+
+function showsSchema(result: ToolResult): ToolResult {
+  withSchema.add(result);
+
+  return result;
+}
 
 const schemaOf = (tool: Tool) =>
   `Input schema: ${JSON.stringify(tool.spec.jsonSchema)}`;

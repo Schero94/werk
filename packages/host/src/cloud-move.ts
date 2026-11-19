@@ -1,4 +1,3 @@
-import {execFile} from 'node:child_process';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, posix} from 'node:path';
@@ -6,6 +5,7 @@ import {join, posix} from 'node:path';
 import type {CloudSandbox} from '@n8n-loop/sandbox';
 
 import {localRepos} from './git';
+import {localGitBuffer} from './git-host';
 
 /**
  * Moving work between this computer and a project's cloud machine without pushing to origin: commits travel as git
@@ -21,20 +21,6 @@ const shq = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
 /** Untracked files bigger than this aren't carried over. */
 const MAX_UNTRACKED = 1_000_000;
-
-function localGitBuffer(cwd: string, args: string[]): Promise<Buffer> {
-  return new Promise((resolve, reject) =>
-    execFile(
-      'git',
-      args,
-      {cwd, encoding: 'buffer', maxBuffer: 512 * 1024 * 1024},
-      (err, stdout, stderr) =>
-        err
-          ? reject(new Error(stderr.toString().trim() || err.message))
-          : resolve(stdout),
-    ),
-  );
-}
 
 async function machineRun(
   machine: CloudSandbox,

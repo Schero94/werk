@@ -3,7 +3,7 @@ import type {Usage} from '@n8n-loop/protocol';
 import type {Gate, ToolResult} from '../capabilities/tools/define-tool.ts';
 
 /** One model call about to run. */
-export interface ModelCallInfo {
+interface ModelCallInfo {
   sessionId: string;
   /** The step within the turn, from 0. */
   step: number;

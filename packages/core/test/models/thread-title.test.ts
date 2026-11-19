@@ -4,7 +4,6 @@ import {test} from 'node:test';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {
-  cleanTitle,
   configFromCatalog,
   configFromCustom,
   generateThreadTitle,
@@ -12,6 +11,7 @@ import {
   snapshotCatalog,
   titleModelConfig,
 } from '../../src/index.ts';
+import {cleanTitle} from '../../src/intelligence/models/thread-title.ts';
 
 const catalog = snapshotCatalog();
 

@@ -1,6 +1,7 @@
 import {generateText, Output} from 'ai';
 import {z} from 'zod';
 
+import {withTimeout} from '../../shared/signal.ts';
 import {
   type DurableCandidate,
   durableDetails,
@@ -13,9 +14,9 @@ import {type MemoryModel, type MemoryUsage, trackedCall} from './types.ts';
  * them itself. Only suggests: the host's memory watch labels and decides what becomes of each one.
  */
 
-export const REVIEW_MAX = 3;
+const REVIEW_MAX = 3;
 
-export const REVIEW_SYSTEM = `You look back over a stretch of a conversation between a user and a coding agent, and pick out the few facts worth remembering in later conversations.
+const REVIEW_SYSTEM = `You look back over a stretch of a conversation between a user and a coding agent, and pick out the few facts worth remembering in later conversations.
 
 Learn mainly from what the user says: their lines ("User:") carry the most weight. A preference, correction, "always"/"never", or a fact the user states about their codebase is worth far more than anything inferred from the agent's or tools' output. Only keep something learned from the agent's work alone when it is a clear, reusable gotcha or convention, and never infer a user preference from the agent's work.
 
@@ -98,7 +99,7 @@ export async function reviewThread(input: ReviewInput): Promise<ReviewResult> {
       output: Output.object({name: 'memory_review', schema: Schema}),
       temperature: 0.2,
       maxOutputTokens: 2000,
-      abortSignal: input.signal ?? AbortSignal.timeout(60_000),
+      abortSignal: withTimeout(input.signal, 60_000),
     }),
   );
 

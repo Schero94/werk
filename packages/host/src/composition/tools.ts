@@ -1,0 +1,122 @@
+import {
+  agentTools,
+  appTools,
+  askUserTools,
+  memoryTools,
+  mergeProviders,
+  skillsForSession,
+} from '@n8n-loop/core';
+import {mcpAppTool} from '@n8n-loop/mcp';
+
+import type {AppContext} from '../app-context';
+import {automationRunGuidance} from '../automation-run';
+import {browserTools} from '../browser';
+import {codeGuideTools} from '../code-guide';
+import {memoryOn, projectMemoryScopes} from '../long-term-memory';
+import {pageTools} from '../page';
+import {resolveSubagentModel} from '../runtime';
+import type {ThreadRegistry} from '../thread-registry';
+import {threadStarterHost} from '../thread-starter';
+import {threadWorktreeHost} from '../worktrees/thread-move';
+
+type ExtraTools = ConstructorParameters<typeof ThreadRegistry>[0]['extraTools'];
+
+/**
+ * The tools a thread's session gets beyond the core ones: skills, MCP servers, memory, subagents, pages, the browser
+ * and the app's own (settings, worktrees, other threads).
+ */
+export function sessionTools(ctx: AppContext): ExtraTools {
+  const {store, settings, env} = ctx;
+
+  return async (projectId, threadId, sessionSandbox) => {
+    const project = ctx.mcpProject(projectId) ?? {id: projectId, dirs: []};
+    // Every session is rebuilt, so they pick up the changed tools with their next message. MCP servers are shared by
+    // every project.
+    const onChanged = () => ctx.threads.invalidateAll();
+
+    const [skills, mcp, memory] = await Promise.all([
+      skillsForSession(
+        project.dirs,
+        undefined,
+        env.appSkillsDir,
+        ((learned = ctx.learnedFor(projectId)) =>
+          learned && {store: learned, threadId})(),
+      ),
+      // An automation's run gets only the servers it was given.
+      ctx.mcp.forSession(store.thread(threadId)?.mcpServers),
+      memoryOn(store, projectId)
+        ? memoryTools({
+            store: ctx.memory,
+            threadId,
+            askFirst: () => settings.memoryAskFirst,
+            gate: write =>
+              ctx.memoryWatch.fromAgent({...write, projectId, threadId}),
+            strength: () => ctx.memoryWatch.strengths(),
+            everyday: () => ctx.memoryWatch.everyday(),
+            // Read with a message too short to say what it is about. "New thread" says nothing either.
+            subject: () => {
+              const title = store.thread(threadId)?.title;
+
+              return title && title !== 'New thread' ? title : undefined;
+            },
+            ...projectMemoryScopes(store, projectId),
+          })
+        : undefined,
+    ]);
+
+    // Subagents run on the model picked for them, else the thread's, and save their progress with the thread
+    // so they can be resumed.
+    const runtime = ctx.runtime(projectId, threadId);
+    const {model, modelName, providerOptions, modelHarness} =
+      resolveSubagentModel(settings) ?? runtime;
+
+    // One sandbox per thread: subagents and pages see the folders the session sees, including after it
+    // moves to a worktree mid-turn.
+    const sandbox = sessionSandbox ?? runtime.sandbox;
+
+    return mergeProviders(
+      agentTools({
+        model,
+        modelName,
+        providerOptions,
+        modelHarness,
+        sandbox,
+        // The MCP servers this thread has; subagents get their read-only tools.
+        services: mcp.deferred ?? [],
+        store: store.agentStore(threadId),
+        parentId: threadId,
+      }),
+      skills,
+      mcp,
+      askUserTools(),
+      automationRunGuidance(() => ctx.automations.view(), threadId),
+      codeGuideTools({threadDir: store.attachmentsDir(threadId)}),
+      pageTools({
+        threadId,
+        threadDir: store.attachmentsDir(threadId),
+        sandbox,
+        designDir: project.dirs[0],
+        choices: ctx.themeChoices,
+        inspect: env.desktop?.inspectPage,
+      }),
+      ...(env.desktop?.browser
+        ? [
+            browserTools({
+              browser: env.desktop.browser.forThread(threadId),
+              threadDir: store.attachmentsDir(threadId),
+            }),
+          ]
+        : []),
+      appTools({
+        mcp: mcpAppTool({service: ctx.mcp, onChanged}),
+        settings: {host: ctx.settingsHost, threadId},
+        // Cloud threads move between worktrees from the workspace bar only, for now.
+        ...(store.thread(threadId)?.placement !== 'cloud' && {
+          worktree: threadWorktreeHost(ctx, threadId),
+        }),
+        threads: threadStarterHost(ctx, threadId),
+      }),
+      ...(memory ? [memory] : []),
+    );
+  };
+}

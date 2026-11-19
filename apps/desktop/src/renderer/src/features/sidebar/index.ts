@@ -1,4 +1,4 @@
-export {BranchPicker} from './project-threads';
+export {BranchPicker} from './branch-picker';
 export {Sidebar} from './sidebar';
 export {
   SidebarAction,

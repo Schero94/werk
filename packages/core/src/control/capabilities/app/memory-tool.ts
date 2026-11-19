@@ -34,8 +34,10 @@ import {
   recallMemory,
   recallNote,
 } from '../../../intelligence/memory/recall.ts';
+import {plural} from '../../../shared/units.ts';
 import type {ToolProvider} from '../providers.ts';
-import {appTool, type ProposalOf} from './app-tool.ts';
+import {type ActionNeeds, appActionTool} from '../tools/action-tool.ts';
+import type {ProposalOf} from './app-tool.ts';
 
 type Proposal = ProposalOf<'memory'>;
 
@@ -121,6 +123,13 @@ const Input = z.object({
 
 type Input = z.infer<typeof Input>;
 
+const NEEDS: ActionNeeds<Input> = {
+  open: [{field: 'topic', check: 'trim'}],
+  remember: ['text'],
+  update: ['entry_id'],
+  forget: ['entry_id'],
+};
+
 export interface MemoryToolsOptions {
   store: MemoryStore;
   threadId: string;
@@ -161,7 +170,7 @@ const RECALLED_KEPT = 80;
 const shortId = (id: string) => id.slice(-8);
 
 /** One of the agent's adds or updates, as the gate sees it. */
-export interface MemoryWrite {
+interface MemoryWrite {
   scope: 'user' | 'project' | 'system';
   /** The system, when `scope` is `system`. */
   system?: string;
@@ -177,7 +186,7 @@ export interface MemoryWrite {
   entryId?: string;
 }
 
-export interface MemoryGateOutcome {
+interface MemoryGateOutcome {
   action: 'saved' | 'inbox' | 'dropped';
   why: string;
 }
@@ -279,7 +288,7 @@ export async function memoryTools(
   const rendered = [
     renderMemory(sections, opts.maxChars ?? MEMORY_CONTEXT_CHARS),
     systems.length
-      ? `## Outside systems (search with scope system)\n${systems.map(s => `- ${s.name}: ${s.count} ${s.count === 1 ? 'entry' : 'entries'}`).join('\n')}`
+      ? `## Outside systems (search with scope system)\n${systems.map(s => `- ${s.name}: ${plural(s.count, 'entry', 'entries')}`).join('\n')}`
       : '',
   ]
     .filter(Boolean)
@@ -403,8 +412,7 @@ export async function memoryTools(
   };
 
   const entryFor = (input: Input): MemoryEntry => {
-    if (!input.entry_id) throw new Error(`${input.action} needs entry_id.`);
-    const entry = known.get(input.entry_id);
+    const entry = known.get(input.entry_id!);
     if (!entry)
       throw new Error(
         `No entry ${input.entry_id} in this thread's memory. Search for it first.`,
@@ -422,7 +430,6 @@ export async function memoryTools(
         return null;
 
       case 'remember': {
-        if (!input.text) throw new Error('remember needs text.');
         const from = input.from?.trim();
 
         return {
@@ -436,7 +443,7 @@ export async function memoryTools(
           change: {
             kind: 'add',
             fields: {
-              text: input.text,
+              text: input.text!,
               ...(input.details?.length && {details: input.details}),
               ...(input.artifact && {artifact: input.artifact}),
               ...(input.topic && {topic: input.topic}),
@@ -555,8 +562,9 @@ export async function memoryTools(
     return {ok: true, output, summary: output.slice(0, 80)};
   }
 
-  const tool = appTool({
+  const tool = appActionTool({
     domain: 'memory',
+    needs: NEEDS,
     description:
       'Search long-term memory, or remember, change or forget an entry. Changes are saved at once, or shown to the user as a card when they asked to approve them first.',
     schema: Input,
@@ -588,8 +596,7 @@ export async function memoryTools(
     },
     async run(input, approved) {
       if (!approved && input.action === 'open') {
-        const topic = input.topic?.trim().toLowerCase();
-        if (!topic) throw new Error('open needs topic.');
+        const topic = input.topic!.trim().toLowerCase();
         // A query takes up to 10 scopes.
         const all = [...scopes, ...systemScopes];
         const found: MemoryEntry[] = [];
@@ -609,7 +616,7 @@ export async function memoryTools(
           output: entries.length
             ? entries.map(e => memoryLine(e, true)).join('\n')
             : `No entries in topic ${topic}.`,
-          summary: `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} in ${topic}`,
+          summary: `${plural(entries.length, 'entry', 'entries')} in ${topic}`,
         };
       }
 
@@ -665,7 +672,7 @@ export async function memoryTools(
                   : []),
               ].join('\n')
             : 'Nothing in memory matches.',
-          summary: `${found.length} ${found.length === 1 ? 'entry' : 'entries'}`,
+          summary: `${plural(found.length, 'entry', 'entries')}`,
         };
       }
 

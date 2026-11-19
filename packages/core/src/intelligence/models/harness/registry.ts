@@ -12,7 +12,7 @@ import {anthropic, base, openai, openaiCompatible} from './layers.ts';
  * A model gets every layer whose rule matches it, in this order, so narrower layers see and refine broader ones.
  * To support a new model's quirks, add a layer here instead of branching in the session.
  */
-export const MODEL_HARNESS_LAYERS: readonly ModelHarnessLayer[] = [
+const MODEL_HARNESS_LAYERS: readonly ModelHarnessLayer[] = [
   base,
   anthropic,
   openai,

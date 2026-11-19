@@ -9,7 +9,7 @@ import {
   listSkills,
   parseSkill,
   skillRoots,
-} from '../../src/control/capabilities/skills/skills.ts';
+} from '../../src/skills/skills.ts';
 
 function writeSkill(root: string, folder: string, text: string) {
   mkdirSync(path.join(root, folder), {recursive: true});

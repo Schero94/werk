@@ -8,12 +8,13 @@ import type {CoreEventInput} from '@n8n-loop/protocol';
 import {LocalSandbox} from '@n8n-loop/sandbox';
 
 import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
-import {forModel, Jobs, jobNotes} from '../../src/execution/jobs.ts';
+import {forModel, Jobs} from '../../src/execution/jobs.ts';
 import {
   buildContext,
   renderReminder,
   stateOf,
 } from '../../src/intelligence/context/context-block.ts';
+import {jobNotes} from '../../src/intelligence/context/job-notes.ts';
 
 function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), 'rokura-jobs-'));

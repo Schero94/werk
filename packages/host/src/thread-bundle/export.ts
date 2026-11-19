@@ -13,6 +13,7 @@ import {
 import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 
 import {threadPagesRoot} from '../preview-files';
+import {readJsonFile} from '../stores/json-file';
 import type {SettingsStore} from '../stores/settings-store';
 import type {WorkspaceStore} from '../stores/workspace-store';
 import {bundleRuntime} from './runtime';
@@ -113,7 +114,7 @@ export async function buildThreadExport(
       updatedAt: meta.updatedAt,
       modelId: meta.modelId,
       contextLimit: meta.contextLimit,
-      placement: meta.placement ?? 'local',
+      placement: meta.placement,
       worktree: Boolean(meta.worktreeId),
       forkedFrom: meta.forkedFrom,
       inheritedTurns: meta.inheritedTurns,
@@ -296,11 +297,7 @@ function asText(bytes: Uint8Array): string | null {
 }
 
 function readJson(path: string): unknown {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    return undefined;
-  }
+  return readJsonFile(path, undefined);
 }
 
 function omitOrigin(manifest: BundleManifest) {

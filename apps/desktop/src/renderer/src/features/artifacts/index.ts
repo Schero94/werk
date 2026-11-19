@@ -9,6 +9,7 @@ export {
 } from './context';
 export {FileView} from './file-view';
 export {
+  type Artifacts,
   collectArtifacts,
   isArtifactTabId,
   shapesArtifacts,

@@ -16,7 +16,7 @@ export const MEMORY_CONTEXT_CHARS = 4000;
 /**
  * How many entries of a topic the context lists; the rest are a topic away, so memory stays a short index as it grows.
  */
-export const TOPIC_PREVIEW = 3;
+const TOPIC_PREVIEW = 3;
 
 export interface MemorySection {
   /** Heading for the entries, e.g. "Yours" or "github.com/acme/api". */
@@ -30,7 +30,7 @@ const fileNote = (e: MemoryEntry) =>
   e.artifact ? ` (file: ${e.artifact.name})` : '';
 
 /** An entry's saved file in full, fenced, for when the entry is read rather than listed. */
-export function memoryArtifact(e: MemoryEntry): string {
+function memoryArtifact(e: MemoryEntry): string {
   if (!e.artifact) return '';
   const fence = e.artifact.body.includes('```') ? '~~~~' : '```';
   const lang = e.artifact.name.split('.').pop() ?? '';
@@ -60,7 +60,7 @@ export function memoryLine(e: MemoryEntry, full = false): string {
 }
 
 /** An entry in the index: its summary and id only; the memory tool's search gives the rest. */
-export function memoryIndexLine(e: MemoryEntry): string {
+function memoryIndexLine(e: MemoryEntry): string {
   return `- ${e.text.replace(/\s+/g, ' ')}${fileNote(e)} [id: ${e.id}]`;
 }
 

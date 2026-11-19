@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {existsSync, readdirSync, readFileSync, rmSync} from 'node:fs';
+import {existsSync, readdirSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
 
 import type {Attachment, CoreEvent, TurnStatus} from '@n8n-loop/protocol';
@@ -17,6 +17,7 @@ import {
 } from '@n8n-loop/protocol/host-api/automations';
 
 import {writeFileAtomic} from './stores/durable-file';
+import {readJsonFile} from './stores/json-file';
 
 /** How often the scheduler looks for automations that are due. */
 const TICK_MS = 30_000;
@@ -42,26 +43,28 @@ export class AutomationStore {
   }
 
   read(): AutomationsFile {
-    if (!existsSync(this.file)) {
-      this.unreadable = false;
+    let unreadable = false;
+    const data = readJsonFile<Partial<AutomationsFile>>(
+      this.file,
+      {},
+      {
+        parse: raw => {
+          if (!raw || typeof raw !== 'object')
+            throw new Error('Not an object.');
 
-      return {automations: [], runs: []};
-    }
+          return raw as Partial<AutomationsFile>;
+        },
+        onError: err => {
+          if (!this.unreadable)
+            console.warn('[automations] unreadable file:', err);
+          unreadable = true;
+        },
+      },
+    );
 
-    try {
-      const data = JSON.parse(
-        readFileSync(this.file, 'utf8'),
-      ) as Partial<AutomationsFile>;
+    this.unreadable = unreadable;
 
-      this.unreadable = false;
-
-      return {automations: data.automations ?? [], runs: data.runs ?? []};
-    } catch (err) {
-      if (!this.unreadable) console.warn('[automations] unreadable file:', err);
-      this.unreadable = true;
-
-      return {automations: [], runs: []};
-    }
+    return {automations: data.automations ?? [], runs: data.runs ?? []};
   }
 
   /** Saves the file; `byUser` overwrites one that couldn't be read, the scheduler never does. */

@@ -54,7 +54,7 @@ export function bundleRuntime(
     policy: settings.policy,
     rules: settings.rules,
     network: settings.network,
-    placement: thread.placement ?? 'local',
+    placement: thread.placement,
     worktree: Boolean(thread.worktreeId),
     subagentModel: settings.subagentModel?.id ?? null,
     observerModel: settings.observerModel?.id ?? null,

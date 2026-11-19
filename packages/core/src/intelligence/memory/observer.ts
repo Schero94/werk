@@ -1,7 +1,9 @@
 import {generateText, type ModelMessage} from 'ai';
 
 import {ROLE} from '../../shared/constants.ts';
+import {withTimeout} from '../../shared/signal.ts';
 import {wellFormed} from '../../shared/text.ts';
+import {estimateTokens as estimate} from '../../shared/units.ts';
 import type {DurableCandidate} from './long-term.ts';
 import {
   notesShare,
@@ -115,9 +117,7 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
         messages: [{role: ROLE.user, content: wellFormed(prompt)}],
         temperature: 0.3,
         // Each call has its own limit, so a stuck one fails fast instead of using up the whole observation's time.
-        abortSignal: input.signal
-          ? AbortSignal.any([input.signal, AbortSignal.timeout(callTimeout)])
-          : AbortSignal.timeout(callTimeout),
+        abortSignal: withTimeout(input.signal, callTimeout),
       }),
     );
 
@@ -309,9 +309,6 @@ function batchEnd(
 
   return messages.length;
 }
-
-/** Tokens in this many characters, roughly; errs high. */
-const estimate = (chars: number) => Math.ceil(chars / 3.5);
 
 /**
  * What the reply's text took, without any reasoning before it: the size it adds to the log. Estimated from the text

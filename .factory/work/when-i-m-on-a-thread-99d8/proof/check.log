@@ -1,7 +1,0 @@
-
-> @n8n-loop/desktop@0.1.19 typecheck /Users/riqwan/Library/Application Support/n8n Loop/worktrees/e58c0be3-7f89-47db-bab9-8da86ca85055/bb1f7e1f-4ae3-4bd8-b76c-cde462520b65/rokura/apps/desktop
-> tsc -p tsconfig.node.json && tsc -p tsconfig.web.json
-
-
-Found 743 warnings and 0 errors.
-Finished in 334ms on 289 files with 174 rules using 12 threads.

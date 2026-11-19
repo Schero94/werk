@@ -30,6 +30,9 @@ export const OUTPUT = {
   content: 'content',
 } as const;
 
+/** What a model takes beyond text when nothing says otherwise; see `ModelInputs`. */
+export const DEFAULT_MODEL_INPUTS = {image: true, pdf: false} as const;
+
 /** What observational memory reports doing; see `MemoryEvent`. */
 export const MEMORY_EVENT = {
   observed: 'memory.observed',

@@ -1,15 +1,15 @@
 import type {SkillInfo} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
+import {errorMessage} from '../../../shared/errors.ts';
 import {
-  defineTool,
-  fail,
-  ok,
-  type Tool,
-  toolFromDef,
-} from '../tools/define-tool.ts';
-import {LEARNED_LIMITS, type LearnedSkills, SKILL_NAME} from './learned.ts';
-import {frontmatter} from './skills.ts';
+  LEARNED_LIMITS,
+  type LearnedSkills,
+  SKILL_NAME,
+} from '../../../skills/learned.ts';
+import {frontmatter} from '../../../skills/skills.ts';
+import {type ActionNeeds, actionTool} from '../tools/action-tool.ts';
+import {fail, ok, type Tool} from '../tools/define-tool.ts';
 
 const Input = z.object({
   action: z
@@ -74,6 +74,34 @@ const Input = z.object({
 
 type Input = z.infer<typeof Input>;
 
+const NEEDS: ActionNeeds<Input> = {
+  create: [
+    {field: 'description', check: 'trim'},
+    {field: 'body', check: 'trim'},
+  ],
+  update: [
+    {field: 'reason', as: 'reason: what the change fixes', check: 'trim'},
+  ],
+  write_file: ['file', {field: 'body', check: 'defined'}],
+  remove_file: ['file'],
+  note: [{field: 'text', check: 'trim'}],
+  delete: [
+    {
+      field: 'reason',
+      as: 'reason: why the skill is no longer useful',
+      check: 'trim',
+    },
+  ],
+  restore: [
+    'version',
+    {
+      field: 'reason',
+      as: 'reason: why the earlier version was better',
+      check: 'trim',
+    },
+  ],
+};
+
 export interface SkillWriteToolOptions {
   store: LearnedSkills;
   threadId: string;
@@ -129,11 +157,9 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
           throw new Error(
             `A skill named ${name} already exists (${existing.scope === 'app' ? 'built in' : existing.scope}). Note on it, or pick another name.`,
           );
-        if (!input.description?.trim() || !input.body?.trim())
-          throw new Error('create needs description and body.');
         await store.writeSkill(
           name,
-          {description: input.description, body: input.body},
+          {description: input.description!, body: input.body!},
           meta(input.reason ?? 'Created.'),
         );
 
@@ -149,8 +175,6 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
         const skill = await ownSkill(name, skills);
         if (!input.body?.trim() && !input.description?.trim())
           throw new Error('update needs the new body or description.');
-        if (!input.reason?.trim())
-          throw new Error('update needs reason: what the change fixes.');
         const current = (await store.read(name)) ?? '';
         const version = await store.writeSkill(
           name,
@@ -173,9 +197,12 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
 
       case 'write_file': {
         await ownSkill(name, skills);
-        if (!input.file || input.body === undefined)
-          throw new Error('write_file needs file and body.');
-        await store.writeFile(name, input.file, input.body, meta(input.reason));
+        await store.writeFile(
+          name,
+          input.file!,
+          input.body!,
+          meta(input.reason),
+        );
 
         return {
           output: `Saved ${input.file} in skill ${name}.`,
@@ -185,8 +212,7 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
 
       case 'remove_file': {
         await ownSkill(name, skills);
-        if (!input.file) throw new Error('remove_file needs file.');
-        await store.removeFile(name, input.file, meta(input.reason));
+        await store.removeFile(name, input.file!, meta(input.reason));
 
         return {
           output: `Removed ${input.file} from skill ${name}.`,
@@ -199,21 +225,16 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
           throw new Error(
             `No skill named ${name}. Skills: ${[...skills.keys()].sort().join(', ') || '(none)'}`,
           );
-        if (!input.text?.trim()) throw new Error('note needs text.');
-        await store.addNote(name, input.text, meta(input.reason));
+        await store.addNote(name, input.text!, meta(input.reason));
 
         return {
-          output: `Noted on ${name}. ${input.text.trim()}`,
+          output: `Noted on ${name}. ${input.text!.trim()}`,
           summary: `Noted on skill ${name}`,
         };
       }
 
       case 'delete': {
         await ownSkill(name, skills);
-        if (!input.reason?.trim())
-          throw new Error(
-            'delete needs reason: why the skill is no longer useful.',
-          );
         await store.remove(name, meta(input.reason));
         await opts.skills();
 
@@ -242,14 +263,9 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
       }
 
       case 'restore': {
-        if (!input.version) throw new Error('restore needs version.');
-        if (!input.reason?.trim())
-          throw new Error(
-            'restore needs reason: why the earlier version was better.',
-          );
         const skill = skills.get(name);
         if (skill && skill.scope !== 'learned') await ownSkill(name, skills);
-        await store.restore(name, input.version, meta(input.reason));
+        await store.restore(name, input.version!, meta(input.reason));
         await opts.skills();
 
         return {
@@ -260,20 +276,19 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
     }
   }
 
-  return toolFromDef(
-    defineTool({
-      description:
-        "Create, update or delete this project's learned skills, kept by n8n Loop rather than in the repository, and note lessons on any listed skill. Saved straight away; every change can be undone.",
-      schema: Input,
-      async run(input) {
-        try {
-          const {output, summary} = await run(input);
+  return actionTool({
+    needs: NEEDS,
+    description:
+      "Create, update or delete this project's learned skills, kept by n8n Loop rather than in the repository, and note lessons on any listed skill. Saved straight away; every change can be undone.",
+    schema: Input,
+    async run(input) {
+      try {
+        const {output, summary} = await run(input);
 
-          return ok(output, summary);
-        } catch (err) {
-          return fail((err as Error).message);
-        }
-      },
-    }),
-  );
+        return ok(output, summary);
+      } catch (err) {
+        return fail(errorMessage(err));
+      }
+    },
+  });
 }
