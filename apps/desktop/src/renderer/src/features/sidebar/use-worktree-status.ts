@@ -1,0 +1,82 @@
+import type {
+  Placement,
+  WorktreeStatus,
+} from '@n8n-loop/protocol/host-api/types';
+import {useCallback, useEffect, useRef, useState} from 'react';
+
+import {host} from '@/lib/host';
+
+/**
+ * A project's git state on one machine: its main checkout and worktrees. Read again when `signature` changes (after a
+ * pause, as changes come in bursts) and when the window regains focus.
+ */
+export function useWorktreeStatus(
+  projectId: string,
+  enabled: boolean,
+  signature: string,
+  placement: Placement,
+): readonly [WorktreeStatus | null, () => Promise<void>] {
+  // Starts from the last status seen, so after a reload the project keeps its shape (Local, branch, badges) while
+  // git is asked again, instead of showing a flat list that jumps once the answer lands.
+  const cacheKey =
+    placement === 'cloud'
+      ? `rokura.worktreeStatus.cloud.${projectId}`
+      : `rokura.worktreeStatus.${projectId}`;
+
+  const [status, setStatus] = useState<WorktreeStatus | null>(() => {
+    try {
+      const saved = localStorage.getItem(cacheKey);
+
+      return saved ? (JSON.parse(saved) as WorktreeStatus) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const latest = useRef(0);
+  const load = useCallback(async () => {
+    // Several loads can be in flight at once; only the newest may land, or an old answer overwrites a new one.
+    const id = ++latest.current;
+    const next = await host
+      .getWorktreeStatus(projectId, placement)
+      .catch(() => undefined);
+
+    if (next && id === latest.current) {
+      setStatus(next);
+
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify(next));
+      } catch {
+        // A full or unavailable storage only costs the head start on the next reload.
+      }
+    }
+  }, [projectId, cacheKey, placement]);
+
+  // `signature` is what says the places changed. The first load runs at once; later ones wait for the burst to
+  // settle, since each one spawns git per worktree.
+  const loadedOnce = useRef(false);
+  useEffect(() => {
+    if (!enabled) return;
+
+    if (!loadedOnce.current) {
+      loadedOnce.current = true;
+      load();
+
+      return;
+    }
+
+    const timer = setTimeout(load, 500);
+
+    return () => clearTimeout(timer);
+  }, [enabled, load, signature]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    // Commits and edits made outside the app show up when the user comes back to it.
+    window.addEventListener('focus', load);
+
+    return () => window.removeEventListener('focus', load);
+  }, [enabled, load]);
+
+  return [status, load] as const;
+}
