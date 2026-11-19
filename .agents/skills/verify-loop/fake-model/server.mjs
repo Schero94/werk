@@ -147,6 +147,8 @@ export function createFakeModel({log} = {}) {
       last: {role: input.role, text: input.text.slice(0, 500)},
       tools: offered,
       responseFormat: body.response_format?.type,
+      // The reasoning effort the app asked for, to check a thread's or its subagents' effort reached the model.
+      effort: body.reasoning_effort ?? body.reasoning?.effort,
       turn: null,
       flags: [],
       status: 'streaming',

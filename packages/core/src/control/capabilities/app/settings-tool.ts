@@ -554,6 +554,25 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
           'Context window changed',
         );
 
+      case 'settings.setThreadSubagentModel': {
+        const name = request.modelId
+          ? (model(request.modelId)?.name ?? request.modelId)
+          : null;
+
+        return ok(
+          `This thread's subagents now run on ${name ?? "the app's subagent model"}, from the user's next message.${note}`,
+          name ? `Subagents: ${name}` : 'Subagents: app default',
+        );
+      }
+
+      case 'settings.setThreadSubagentEffort':
+        return ok(
+          `This thread's subagents now run at ${request.effort ? `${request.effort} effort, where their model offers it` : "their model's effort"}, from the user's next message.${note}`,
+          request.effort
+            ? `Subagent effort: ${request.effort}`
+            : 'Subagent effort: model default',
+        );
+
       case 'settings.setThreadAccess':
         return ok(
           `This thread's ${request.policy ? `approval policy is now ${APPROVAL_POLICIES[request.policy].label}` : 'internet access changed'}.${note}`,

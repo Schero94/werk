@@ -96,10 +96,12 @@ export function CommandPalette({
   );
 
   const list = useRef<HTMLDivElement>(null);
-  // Where each level of the stack was left: its search and the row that was opened, so going back lands there.
-  const trail = useRef<{query: string; id: string}[]>([]);
-  // The row to select once the list gone back to has it (a nested list may still be loading).
+  // Where each level of the stack was left: its search, the row that was opened and how far the list was scrolled,
+  // so going back lands exactly there.
+  const trail = useRef<{query: string; id: string; scroll: number}[]>([]);
+  // The row to select once the list gone back to has it (a nested list may still be loading), and its scroll.
   const reselect = useRef<string | undefined>(undefined);
+  const rescroll = useRef<number | undefined>(undefined);
 
   // Each opening starts fresh, at the top level with an empty search.
   const [wasOpen, setWasOpen] = useState(open);
@@ -205,7 +207,9 @@ export function CommandPalette({
 
   // A fresh opening forgets a row still waiting to be reselected.
   useEffect(() => {
-    if (open) reselect.current = undefined;
+    if (!open) return;
+    reselect.current = undefined;
+    rescroll.current = undefined;
   }, [open]);
 
   useEffect(() => {
@@ -217,6 +221,10 @@ export function CommandPalette({
     const i = shown.findIndex(c => c.id === reselect.current);
     if (i < 0) return;
     reselect.current = undefined;
+    // Rows are on screen by now: put the list back where it was, so the selected row is where it was left.
+    if (list.current && rescroll.current !== undefined)
+      list.current.scrollTop = rescroll.current;
+    rescroll.current = undefined;
     setActive(i);
   }, [shown]);
 
@@ -233,10 +241,12 @@ export function CommandPalette({
       // Cut to the stack's depth: a fresh opening starts with an empty stack but keeps the old trail.
       trail.current = [
         ...trail.current.slice(0, stack.length),
-        {query, id: c.id},
+        {query, id: c.id, scroll: list.current?.scrollTop ?? 0},
       ];
 
       reselect.current = undefined;
+      rescroll.current = undefined;
+      if (list.current) list.current.scrollTop = 0;
       setStack(s => [...s, c]);
       setQuery('');
 
@@ -259,6 +269,7 @@ export function CommandPalette({
     const left = trail.current.at(-1);
     trail.current = trail.current.slice(0, -1);
     reselect.current = left?.id;
+    rescroll.current = left?.scroll;
     setStack(s => s.slice(0, -1));
     setQuery(left?.query ?? '');
   };
@@ -348,6 +359,7 @@ export function CommandPalette({
           value={query}
           onChange={e => {
             reselect.current = undefined;
+            rescroll.current = undefined;
             setQuery(e.target.value);
           }}
           placeholder={parent?.placeholder ?? 'Search commands and projects…'}
@@ -381,6 +393,8 @@ export function CommandPalette({
                       c.expand && 'pr-9',
                     )}
                     onMouseMove={() => setActive(i)}
+                    // Focus stays in the search box, so typing still filters after a click opens or leaves a list.
+                    onMouseDown={e => e.preventDefault()}
                     onClick={() => choose(c)}
                   >
                     {c.icon}

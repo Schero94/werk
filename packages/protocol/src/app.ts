@@ -189,6 +189,10 @@ function describeSettings(
       return r.modelId === null
         ? "Use the app's subagent model in this thread"
         : `Run this thread's subagents on ${subject ?? r.modelId}`;
+    case 'settings.setThreadSubagentEffort':
+      return r.effort === null
+        ? "Run this thread's subagents at their model's effort"
+        : `Run this thread's subagents at ${r.effort} effort`;
     case 'settings.setThreadAccess':
       return r.policy
         ? `Change this thread's approval policy to ${APPROVAL_POLICIES[r.policy].label}`

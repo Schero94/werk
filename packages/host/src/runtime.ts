@@ -16,6 +16,7 @@ import type {CloudThreads} from './cloud/cloud';
 import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
+import type {ThreadMeta} from './stores/workspace/types';
 
 /** The agent can't run because of the project, so the fix lives on the project page rather than in settings. */
 export class ProjectError extends Error {}
@@ -206,20 +207,25 @@ function resolveMemoryModel(
 }
 
 /**
- * The model the user picked for subagents, for the thread or else the app, ready to call; undefined to run them on the
- * thread's model.
+ * The model the user picked for subagents, for the thread or else the app, ready to call, at the thread's subagent
+ * effort when that model offers it. With no model picked but an effort, the thread's own model at that effort; with
+ * neither, undefined, to run them as the thread runs.
  */
 export function resolveSubagentModel(
   settings: SettingsStore,
-  threadPick?: string,
+  thread?: Pick<ThreadMeta, 'modelId' | 'subagentModelId' | 'subagentEffort'>,
 ) {
-  const config = settings.subagentModelFor(threadPick);
+  const config =
+    settings.subagentModelFor(thread?.subagentModelId) ??
+    (thread?.subagentEffort ? settings.modelFor(thread.modelId) : undefined);
+
   if (!config) return undefined;
   const {config: connected, keys, env} = settings.connection(config.id)!;
+  const effort = threadEffort(connected, thread?.subagentEffort);
 
   try {
     const {model, providerOptions, modelHarness} = resolveModel(
-      connected,
+      {...connected, effort},
       keys,
       env,
     );

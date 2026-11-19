@@ -895,6 +895,7 @@ export function App() {
   // Leaves overlays and pages so whatever the palette opens is what's in front.
   const toThread = () => dispatch({type: 'to-thread'});
 
+  const openThreadId = session.threadId;
   const paletteCommands = () =>
     appCommands({
       settings,
@@ -943,9 +944,31 @@ export function App() {
       toggleSidebar,
       openMemory,
       openSettings,
+      threadSubagentModelId: session.threadSubagentModelId,
       selectModel: id => void host.selectModel(id).then(setSettings),
       setEffort: (id, effort) =>
         void host.updateModel(id, {effort}).then(setSettings),
+      setSubagentModel: openThreadId
+        ? modelId =>
+            void host
+              .settings({
+                type: 'settings.setThreadSubagentModel',
+                threadId: openThreadId,
+                modelId,
+              })
+              .then(setSettings)
+        : undefined,
+      threadSubagentEffort: session.threadSubagentEffort,
+      setSubagentEffort: openThreadId
+        ? effort =>
+            void host
+              .settings({
+                type: 'settings.setThreadSubagentEffort',
+                threadId: openThreadId,
+                effort,
+              })
+              .then(setSettings)
+        : undefined,
       reportProblem:
         thread && canExport() ? () => openExport(thread.id) : undefined,
       importThread: canExport() ? () => void openImport() : undefined,

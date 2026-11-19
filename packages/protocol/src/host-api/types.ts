@@ -595,6 +595,8 @@ export interface SessionInfo {
   threadNetwork: NetworkAccess | null;
   /** The model this thread's subagents run on, or null when it follows the app's subagent model. */
   threadSubagentModelId: string | null;
+  /** The reasoning effort this thread's subagents run at, or null when they use their model's setting. */
+  threadSubagentEffort: string | null;
   /** The thread model's prices, for showing what the thread cost. Null when the catalog doesn't list them. */
   pricing: ModelPricing | null;
   sandbox: string | null;

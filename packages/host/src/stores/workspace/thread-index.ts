@@ -17,6 +17,7 @@ export type ThreadPatch = Partial<
     | 'modelId'
     | 'contextLimit'
     | 'subagentModelId'
+    | 'subagentEffort'
     | 'archivedAt'
     | 'unread'
     | 'interrupted'

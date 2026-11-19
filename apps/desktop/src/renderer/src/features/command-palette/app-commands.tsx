@@ -3,11 +3,13 @@ import type {
   ThreadSummary,
 } from '@n8n-loop/protocol/host-api/types';
 import {
+  BotIcon,
   BrainIcon,
   CpuIcon,
   FileDiffIcon,
   FileInputIcon,
   FolderIcon,
+  GitBranchPlusIcon,
   LifeBuoyIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
@@ -32,9 +34,15 @@ const ago = (t: number) => {
   return `${Math.round(m / 60 / 24)}d`;
 };
 
+type ModelInfo = AppSettings['models'][number];
+
 export interface AppCommandsInput {
   settings: AppSettings | null | undefined;
   modelId: string | null | undefined;
+  /** The open thread's own subagent model, if it has one. */
+  threadSubagentModelId?: string | null;
+  /** The open thread's own subagent effort, if it has one. */
+  threadSubagentEffort?: string | null;
   threads: ThreadSummary[];
   currentThreadId: string | null;
   projectName: (projectId: string) => string | undefined;
@@ -50,22 +58,59 @@ export interface AppCommandsInput {
   /** Set when a terminal can open here. */
   toggleTerminal?: () => void;
   newThread?: () => void;
+  /** Set when the open project is a git repository: picks or names a branch for a new worktree. */
+  newWorktree?: () => void;
   openThread: (id: string) => void;
   toggleSidebar: () => void;
   openMemory: () => void;
   openSettings: (tab?: 'mcp') => void;
   selectModel: (id: string) => void;
   setEffort: (modelId: string, effort: string) => void;
+  /** Set when a thread is open: null goes back to the app's subagent model. */
+  setSubagentModel?: (modelId: string | null) => void;
+  /** Set when a thread is open: null goes back to the subagent model's own effort. */
+  setSubagentEffort?: (effort: string | null) => void;
   /** Set when the open thread can be saved to a file as a problem report. */
   reportProblem?: () => void;
   /** Set when threads can be imported from a file here. */
   importThread?: () => void;
 }
 
+/** A row that lists a model's reasoning efforts; none when the model has no levels. */
+function effortCommand(
+  id: string,
+  label: string,
+  model: ModelInfo | undefined,
+  setEffort: (modelId: string, effort: string) => void,
+): PaletteCommand[] {
+  const levels = model?.reasoning?.levels ?? [];
+  if (!model || !levels.length) return [];
+
+  return [
+    {
+      id,
+      group: 'Thread',
+      label,
+      icon: <BrainIcon />,
+      keywords: 'thinking',
+      meta: capitalize(model.effort ?? ''),
+      placeholder: 'Pick an effort…',
+      items: () =>
+        levels.map(l => ({
+          id: l,
+          group: 'Effort',
+          label: capitalize(l),
+          meta: l === model.effort ? 'Current' : undefined,
+          back: true,
+          run: () => setEffort(model.id, l),
+        })),
+    },
+  ];
+}
+
 /** Everything the Cmd+K palette offers, given what's open now. */
 export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   const model = a.settings?.models.find(m => m.id === a.modelId);
-  const levels = model?.reasoning?.levels ?? [];
   const actions: PaletteCommand[] = [];
   // Each project, found from the top level once something is typed (it's also under "Switch project").
   const projects: PaletteCommand[] = [];
@@ -77,6 +122,16 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'New thread',
       icon: <PlusIcon />,
       run: a.newThread,
+    });
+
+  if (a.newWorktree)
+    actions.push({
+      id: 'worktree',
+      group: 'Actions',
+      label: 'New worktree…',
+      icon: <GitBranchPlusIcon />,
+      keywords: 'git branch checkout',
+      run: a.newWorktree,
     });
 
   if (a.switchProject && (a.projects?.length ?? 0) > 1) {
@@ -118,10 +173,13 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       });
   }
 
+  // The open thread's model and subagents: their own group, apart from app-wide actions.
+  const thread: PaletteCommand[] = [];
+
   if (a.settings?.models.length)
-    actions.push({
+    thread.push({
       id: 'model',
-      group: 'Actions',
+      group: 'Thread',
       label: 'Change model',
       icon: <CpuIcon />,
       meta: model?.name,
@@ -133,27 +191,96 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
           label: m.name,
           keywords: m.providerName,
           meta: m.id === model?.id ? 'Current' : m.providerName,
+          back: true,
           run: () => a.selectModel(m.id),
         })),
     });
-  if (model && levels.length)
-    actions.push({
-      id: 'effort',
-      group: 'Actions',
-      label: 'Change reasoning effort',
-      icon: <BrainIcon />,
-      keywords: 'thinking',
-      meta: capitalize(model.effort ?? ''),
-      placeholder: 'Pick an effort…',
-      items: () =>
-        levels.map(l => ({
-          id: l,
-          group: 'Effort',
-          label: capitalize(l),
-          meta: l === model.effort ? 'Current' : undefined,
-          run: () => a.setEffort(model.id, l),
+  thread.push(
+    ...effortCommand('effort', 'Change reasoning effort', model, a.setEffort),
+  );
+
+  if (a.setSubagentModel && a.settings?.models.length) {
+    const own = a.settings.models.find(m => m.id === a.threadSubagentModelId);
+    const app = a.settings.models.find(
+      m => m.id === a.settings!.subagentModelId,
+    );
+
+    const fallback = app?.name ?? "Thread's model";
+
+    thread.push({
+      id: 'subagent',
+      group: 'Thread',
+      label: 'Change subagent model',
+      icon: <BotIcon />,
+      keywords: 'agents delegate',
+      meta: own?.name ?? fallback,
+      placeholder: 'Pick a subagent model…',
+      items: () => [
+        {
+          id: 'default',
+          group: 'Subagent model',
+          label: 'App default',
+          keywords: fallback,
+          meta: own ? fallback : 'Current',
+          back: true,
+          run: () => a.setSubagentModel!(null),
+        },
+        ...a.settings!.models.map(m => ({
+          id: m.id,
+          group: 'Subagent model',
+          label: m.name,
+          keywords: m.providerName,
+          meta: m.id === own?.id ? 'Current' : m.providerName,
+          back: true,
+          run: () => a.setSubagentModel!(m.id),
         })),
+      ],
     });
+  }
+
+  // The thread's own effort for its subagents, on the model they run on: the thread's pick, else the app's, else the
+  // thread's own model. Only that model's levels are offered; a pick it doesn't offer runs at its own effort.
+  if (a.setSubagentEffort && a.settings?.models.length) {
+    const runsOn =
+      a.settings.models.find(m => m.id === a.threadSubagentModelId) ??
+      a.settings.models.find(m => m.id === a.settings!.subagentModelId) ??
+      model;
+
+    const levels = runsOn?.reasoning?.levels ?? [];
+    const own = levels.find(l => l === a.threadSubagentEffort);
+    const modelEffort = capitalize(runsOn?.effort ?? '');
+
+    if (runsOn && levels.length)
+      thread.push({
+        id: 'subagent-effort',
+        group: 'Thread',
+        label: 'Change subagent reasoning effort',
+        icon: <BrainIcon />,
+        keywords: 'thinking agents delegate',
+        meta: own ? capitalize(own) : modelEffort,
+        placeholder: 'Pick an effort…',
+        items: () => [
+          {
+            id: 'default',
+            group: 'Subagent effort',
+            label: `${runsOn.name} default`,
+            keywords: modelEffort,
+            meta: own ? modelEffort : 'Current',
+            back: true,
+            run: () => a.setSubagentEffort!(null),
+          },
+          ...levels.map(l => ({
+            id: l,
+            group: 'Subagent effort',
+            label: capitalize(l),
+            meta: l === own ? 'Current' : undefined,
+            back: true,
+            run: () => a.setSubagentEffort!(l),
+          })),
+        ],
+      });
+  }
+
   if (a.toggleTerminal)
     actions.push({
       id: 'terminal',
@@ -256,6 +383,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   return [
     ...(a.files ? explorerCommands(a.files) : []),
     ...actions,
+    ...thread,
     ...pages,
     ...projects,
   ];

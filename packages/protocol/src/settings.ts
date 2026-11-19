@@ -239,6 +239,15 @@ export const SettingsRequest = z.discriminatedUnion('type', [
     modelId: Id.nullable(),
   }),
   /**
+   * Runs the thread's subagents at this reasoning effort, in place of their model's setting; null goes back to it. A level
+   * their model doesn't offer is ignored.
+   */
+  z.object({
+    type: z.literal('settings.setThreadSubagentEffort'),
+    threadId: Id,
+    effort: text(40).nullable(),
+  }),
+  /**
    * Changes the approval policy or network of a thread that has its own (an automation's run), in place of the app's.
    * The policy applies from the agent's next action, even mid-turn; the network from the next message.
    */

@@ -80,6 +80,15 @@ export function applySettings(ctx: SettingsDeps, req: SettingsRequest): void {
 
       break;
 
+    case 'settings.setThreadSubagentEffort':
+      if (!store.thread(req.threadId)) throw new Error('Thread not found.');
+      // Kept even when the subagent model has no such level: it applies again once they run on one that does.
+      store.updateThread(req.threadId, {
+        subagentEffort: req.effort ?? undefined,
+      });
+
+      break;
+
     case 'settings.addModels':
       settings.addModels(req.models, ctx.catalog);
       break;
@@ -111,6 +120,7 @@ export function applySettings(ctx: SettingsDeps, req: SettingsRequest): void {
   } else if (
     req.type === 'settings.setThreadContext' ||
     req.type === 'settings.setThreadSubagentModel' ||
+    req.type === 'settings.setThreadSubagentEffort' ||
     req.type === 'settings.setThreadAccess'
   ) {
     // A new network needs a new sandbox; the policy has already reached the live session.

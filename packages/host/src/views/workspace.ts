@@ -68,6 +68,7 @@ export function sessionView(
     threadPolicy: own?.policy ?? null,
     threadNetwork: own?.network ?? null,
     threadSubagentModelId: settings.model(own?.subagentModelId)?.id ?? null,
+    threadSubagentEffort: own?.subagentEffort ?? null,
     pricing: threadPricing(ctx, threadId),
     sandbox: null,
     error: null,
