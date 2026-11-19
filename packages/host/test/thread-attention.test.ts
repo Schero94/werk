@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {ThreadAttention} from '../src/thread-attention.ts';
+import {ThreadAttention} from '../src/threads/thread-attention.ts';
 
 function setup(focused: boolean) {
   const threads = new Map<string, {unread?: boolean; interrupted?: boolean}>([

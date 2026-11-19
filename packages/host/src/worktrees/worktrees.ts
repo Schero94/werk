@@ -1,0 +1,803 @@
+import {basename, join} from 'node:path';
+
+import type {
+  BranchStatus,
+  RepoBranchStatus,
+  WorktreeRepo,
+} from '@n8n-loop/protocol/host-api/types';
+
+import {type Git, localRepos, type Strategy} from '../git/git';
+import {logger} from '../log';
+
+const log = logger('worktrees');
+
+/**
+ * Worktrees: creating, updating, landing and removing them, and swapping one's branch with Local's. A branch can only
+ * be checked out in one place. Every step that can fail undoes what it did, and a stash is only dropped once it has
+ * applied. Each takes the `Git` of the machine the checkouts are on, this computer's by default.
+ */
+
+export interface Report {
+  warnings: string[];
+  conflicts: string[];
+}
+
+const name = (root: string) => basename(root);
+
+/** Applies a stash and drops it; one that conflicts stays in the stash list and is reported. */
+async function restore(
+  cwd: string,
+  sha: string | null,
+  what: string,
+  report: Report,
+  g: Git,
+): Promise<void> {
+  if (!sha) return;
+  if (await g.stashApply(cwd, sha)) await g.stashDrop(cwd, sha);
+  else
+    report.warnings.push(
+      `${what} conflicted when put back, so it was kept in the stash list (git stash list).`,
+    );
+}
+
+/**
+ * A fresh worktree on a new branch, cut from `from` (a local or remote branch) or else each repository's current branch.
+ * The branch's base is what it was cut from.
+ */
+export async function createWorktrees(
+  roots: string[],
+  dir: string,
+  branch: string,
+  from?: string,
+  g: Git = localRepos,
+): Promise<WorktreeRepo[]> {
+  return addWorktrees(g, roots, dir, async root => {
+    const known =
+      from &&
+      ((await g.branchExists(root, from)) ||
+        (await g.remoteBranchExists(root, from)));
+
+    // Starting somewhere else than asked would put the work on the wrong base without anyone noticing.
+    if (from && !known)
+      throw new Error(`${name(root)} has no branch called ${from}.`);
+
+    const base =
+      (known ? from : null) ??
+      (await g.currentBranch(root)) ??
+      (await g.defaultBranch(root));
+
+    if (!base) throw new Error(`${name(root)} has no commits to branch from.`);
+    if (await g.branchExists(root, branch))
+      throw new Error(`${name(root)} already has a branch called ${branch}.`);
+
+    return {
+      branch,
+      args: path => ['worktree', 'add', '-b', branch, path, base],
+      created: true,
+      base,
+    };
+  });
+}
+
+/**
+ * A worktree on a branch that exists already: a local one, or a remote one (`origin/x`), which gets a local branch of
+ * the same name that tracks it. Its base is the default branch. A repository of the project without that branch gets a
+ * new one of the same name, cut from its current branch, so every repository's worktree is on the same name.
+ */
+export async function existingBranchWorktrees(
+  roots: string[],
+  dir: string,
+  existing: string,
+  g: Git = localRepos,
+): Promise<WorktreeRepo[]> {
+  const first = roots[0];
+  if (!first)
+    throw new Error("None of this project's folders is a git repository.");
+  const remote = (await g.branchExists(first, existing))
+    ? null
+    : await g.splitRemoteBranch(first, existing);
+
+  if (!remote && !(await g.branchExists(first, existing)))
+    throw new Error(`There's no branch called ${existing}.`);
+  const branch = remote?.branch ?? existing;
+
+  if (remote && (await g.branchExists(first, branch))) {
+    throw new Error(
+      `There's a local ${branch} already. Pick it from the local branches instead.`,
+    );
+  }
+
+  return addWorktrees(g, roots, dir, async root => {
+    const fallback = async () =>
+      (await g.currentBranch(root)) ?? (await g.defaultBranch(root));
+
+    const main = await g.defaultBranch(root);
+    const base = main && main !== branch ? main : null;
+
+    if (!remote && (await g.branchExists(root, branch))) {
+      return {
+        branch,
+        args: path => ['worktree', 'add', path, branch],
+        created: false,
+        base,
+      };
+    }
+
+    if (
+      remote &&
+      !(await g.branchExists(root, branch)) &&
+      (await g.remoteBranchExists(root, existing))
+    ) {
+      return {
+        branch,
+        args: path => [
+          'worktree',
+          'add',
+          '--track',
+          '-b',
+          branch,
+          path,
+          existing,
+        ],
+        created: true,
+        base,
+      };
+    }
+
+    const start = await fallback();
+    if (!start) throw new Error(`${name(root)} has no commits to branch from.`);
+    if (await g.branchExists(root, branch))
+      throw new Error(`${name(root)} already has a branch called ${branch}.`);
+
+    return {
+      branch,
+      args: path => ['worktree', 'add', '-b', branch, path, start],
+      created: true,
+      base: start,
+    };
+  });
+}
+
+interface WorktreePlan {
+  branch: string;
+  /** The `git worktree add` arguments for the folder it goes in. */
+  args: (path: string) => string[];
+  /** The branch is new, so undoing a failure deletes it; an existing one is always kept. */
+  created: boolean;
+  base: string | null;
+}
+
+/** Adds a worktree in each repository as `plan` says, in folders under `dir`; a failure takes all of them back down. */
+async function addWorktrees(
+  g: Git,
+  roots: string[],
+  dir: string,
+  plan: (root: string) => Promise<WorktreePlan>,
+): Promise<WorktreeRepo[]> {
+  const done: {repo: WorktreeRepo; created: boolean}[] = [];
+  await g.host.mkdir(dir);
+
+  try {
+    const used = new Set<string>();
+
+    for (const root of roots) {
+      const p = await plan(root);
+      const path = join(dir, uniqueName(name(root), used));
+      await g.git(root, p.args(path));
+      // Where it started, so a snapshot or another host can rebuild the worktree from the repository alone.
+      const baseCommit = (
+        await g.git(path, ['rev-parse', 'HEAD']).catch(() => '')
+      ).trim();
+
+      done.push({
+        repo: {
+          repoRoot: root,
+          path,
+          branch: p.branch,
+          baseBranch: p.base,
+          ...(baseCommit && {baseCommit}),
+        },
+        created: p.created,
+      });
+    }
+
+    return done.map(d => d.repo);
+  } catch (err) {
+    for (const {repo: r, created} of done) {
+      await g
+        .removeWorktree(r.repoRoot, r.path)
+        .catch(log.ignore(`Rolling back: removing the worktree at ${r.path}`));
+
+      if (created)
+        await g
+          .git(r.repoRoot, ['branch', '-D', r.branch])
+          .catch(log.ignore(`Rolling back: deleting branch ${r.branch}`));
+    }
+
+    await g.host.remove(dir);
+    throw err;
+  }
+}
+
+/**
+ * Checks out `branch` in each repository's main checkout (Local), as `git checkout` would: uncommitted changes come
+ * along unless they clash with it, in which case git refuses. A failure puts the repositories already switched back.
+ */
+export async function checkoutLocal(
+  roots: string[],
+  branch: string,
+  g: Git = localRepos,
+  /** Cuts `branch` from where each repository is instead, as `git checkout -b` would. */
+  create = false,
+): Promise<void> {
+  // Where each one was: its branch, or the commit it was detached at.
+  const done: {root: string; was: string}[] = [];
+
+  try {
+    for (const root of roots) {
+      const on = await g.currentBranch(root);
+      if (on === branch) continue;
+      const was = on ?? (await g.headCommit(root));
+      await g.git(
+        root,
+        create ? ['checkout', '-b', branch] : ['checkout', branch, '--'],
+      );
+
+      done.push({root, was});
+    }
+  } catch (err) {
+    for (const {root, was} of done.reverse()) {
+      await g
+        .git(root, ['checkout', was, '--'])
+        .catch(log.ignore(`Rolling back: checking out ${was} in ${root}`));
+
+      if (create)
+        await g
+          .git(root, ['branch', '-D', branch])
+          .catch(log.ignore(`Rolling back: deleting branch ${branch}`));
+    }
+
+    throw err;
+  }
+}
+
+function uniqueName(base: string, used: Set<string>): string {
+  let n = base;
+  for (let i = 2; used.has(n); i++) n = `${base}-${i}`;
+  used.add(n);
+
+  return n;
+}
+
+/**
+ * Brings each worktree's base branch into it. A dirty worktree is stashed around the update. When the update conflicts
+ * with the base, or the stashed work no longer fits on top of it, that worktree is put back exactly as it was and
+ * `blocked` is set: the user can commit the work first (`commit`), after which the conflicts are left to resolve in place.
+ */
+export async function syncWorktrees(
+  repos: WorktreeRepo[],
+  strategy: Strategy,
+  options: {commit: boolean} = {commit: false},
+  g: Git = localRepos,
+): Promise<Report & {updated: number; blocked: boolean}> {
+  const report: Report & {updated: number; blocked: boolean} = {
+    warnings: [],
+    conflicts: [],
+    updated: 0,
+    blocked: false,
+  };
+
+  for (const r of repos) {
+    if (!r.baseBranch || !(await g.branchExists(r.repoRoot, r.baseBranch)))
+      continue;
+    const {behind} = await g.aheadBehind(r.path, r.baseBranch, r.branch);
+    if (behind === 0) continue;
+    const dirty = (await g.changedFiles(r.path)).length > 0;
+
+    if (dirty && options.commit) {
+      await g.git(r.path, ['add', '--all']);
+      await g.git(r.path, ['commit', '-m', `Work in progress on ${r.branch}`]);
+    }
+
+    const sha =
+      dirty && !options.commit
+        ? await g.stash(
+            r.path,
+            `rokura: updating ${r.branch} from ${r.baseBranch}`,
+          )
+        : null;
+
+    const before = await g.headCommit(r.path);
+    let conflicts: string[];
+
+    try {
+      conflicts = await g.integrate(r.path, r.baseBranch, strategy);
+    } catch (err) {
+      await restore(r.path, sha, 'Your uncommitted work', report, g);
+      throw err;
+    }
+
+    const where = `${name(r.repoRoot)} (${r.branch})`;
+
+    if (conflicts.length && sha) {
+      // Can't leave a merge half done on top of work that was stashed away; undo it and let the user commit first.
+      await g.abortIntegration(r.path, strategy);
+      await restore(r.path, sha, 'Your uncommitted work', report, g);
+      report.blocked = true;
+      report.warnings.push(
+        `${r.baseBranch} conflicts with ${where} in ${conflicts.join(', ')}. Nothing was changed. Commit your work first, then the conflicts can be resolved in place.`,
+      );
+
+      continue;
+    }
+
+    if (conflicts.length) {
+      report.conflicts.push(...conflicts.map(f => `${name(r.repoRoot)}/${f}`));
+      continue;
+    }
+
+    if (sha && !(await g.stashApply(r.path, sha))) {
+      // The update went in, but the uncommitted work clashes with it. Leaving conflict markers in files nobody
+      // committed breaks the checkout with no merge to finish, so the update is undone and the work put back.
+      const clashing = await g.unmergedFiles(r.path);
+      await g.undoStashApply(r.path, sha, before);
+
+      if (await g.stashApply(r.path, sha)) await g.stashDrop(r.path, sha);
+      else {
+        await g.undoStashApply(r.path, sha, before);
+        report.warnings.push(
+          'Your uncommitted work was kept in the stash list (git stash list); restore it from there.',
+        );
+      }
+
+      report.blocked = true;
+      report.warnings.push(
+        `Your uncommitted changes${clashing.length ? ` to ${clashing.join(', ')}` : ''} in ${where} clash with what ${r.baseBranch} changed, so it wasn't updated. Commit them first, then the conflicts can be resolved in place.`,
+      );
+
+      continue;
+    }
+
+    if (sha) await g.stashDrop(r.path, sha);
+    report.updated++;
+  }
+
+  return report;
+}
+
+/** A merge that can go ahead once the user agrees to something; says what, so the UI can offer it. */
+export class MergeBlockedError extends Error {
+  constructor(
+    message: string,
+    readonly commit: boolean,
+    readonly switchTo: string | null,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Merges each worktree's branch into the repository's default branch, in the main checkout. Everything is checked
+ * before anything changes. Uncommitted work in a worktree, or a main checkout on another branch, stops it with a
+ * `MergeBlockedError` unless `commit` / `switchMain` say the user agreed to fix that. A conflict is left in the main
+ * checkout to resolve.
+ */
+export async function mergeWorktrees(
+  repos: WorktreeRepo[],
+  options: {commit: boolean; switchMain: boolean},
+  g: Git = localRepos,
+): Promise<Report & {merged: number; target: string | null}> {
+  const report: Report & {merged: number; target: string | null} = {
+    warnings: [],
+    conflicts: [],
+    merged: 0,
+    target: null,
+  };
+
+  const plan: {
+    r: WorktreeRepo;
+    target: string;
+    dirty: boolean;
+    here: string | null;
+  }[] = [];
+
+  const blocked: string[] = [];
+  let needCommit = false;
+  let switchTo: string | null = null;
+
+  for (const r of repos) {
+    const target = await g.defaultBranch(r.repoRoot);
+    if (!target)
+      throw new Error(
+        `${name(r.repoRoot)} has no default branch to merge into.`,
+      );
+    if (target === r.branch)
+      throw new Error(
+        `${r.branch} is the default branch; there is nothing to merge it into.`,
+      );
+    if (!(await g.exists(r.path)))
+      throw new Error(`${name(r.repoRoot)}'s worktree folder is missing.`);
+    const dirty = (await g.changedFiles(r.path)).length > 0;
+    const here = await g.currentBranch(r.repoRoot);
+
+    if (dirty && !options.commit) {
+      needCommit = true;
+      blocked.push(
+        `${r.branch} has uncommitted changes that wouldn't be merged`,
+      );
+    }
+
+    if (here !== target && !options.switchMain) {
+      switchTo = target;
+      blocked.push(`Local is on ${here ?? 'a detached HEAD'}, not ${target}`);
+    }
+
+    plan.push({r, target, dirty, here});
+  }
+
+  if (blocked.length) {
+    throw new MergeBlockedError(
+      `Can't merge yet: ${blocked.join(', and ')}.`,
+      needCommit,
+      switchTo,
+    );
+  }
+
+  for (const {r, target, dirty, here} of plan) {
+    report.target = target;
+
+    if (dirty) {
+      await g.git(r.path, ['add', '--all']);
+      await g.git(r.path, ['commit', '-m', `Work in progress on ${r.branch}`]);
+    }
+
+    if ((await g.aheadBehind(r.repoRoot, target, r.branch)).ahead === 0)
+      continue;
+    // Uncommitted work in the main checkout travels with it to the other branch and back.
+    const moving = here !== target;
+    const mainDirty = moving && (await g.changedFiles(r.repoRoot)).length > 0;
+    const sha = mainDirty
+      ? await g.stash(r.repoRoot, `rokura: merging ${r.branch} into ${target}`)
+      : null;
+
+    try {
+      if (moving) await g.checkout(r.repoRoot, target);
+    } catch (err) {
+      await restore(r.repoRoot, sha, 'Your uncommitted work', report, g);
+      throw err;
+    }
+
+    const conflicts = await g.integrate(r.repoRoot, r.branch, 'merge');
+
+    if (conflicts.length) {
+      report.conflicts.push(...conflicts.map(f => `${name(r.repoRoot)}/${f}`));
+      if (sha)
+        report.warnings.push(
+          'Your earlier uncommitted work is in the stash list (git stash list) until the merge is resolved.',
+        );
+      continue;
+    }
+
+    report.merged++;
+    await restore(r.repoRoot, sha, 'Your uncommitted work', report, g);
+  }
+
+  return report;
+}
+
+/**
+ * Merges the branch checked out in each main checkout into the repository's default branch, and leaves the main
+ * checkout on the default branch. Everything is checked before anything changes. Uncommitted work stops it with a
+ * `MergeBlockedError` unless `commit` says the user agreed to commit it first. The default branch must not be checked
+ * out in another folder, since git won't check it out twice. A conflict is left in the main checkout to resolve.
+ */
+export async function mergeCurrent(
+  roots: string[],
+  options: {commit: boolean},
+  g: Git = localRepos,
+): Promise<
+  Report & {merged: number; target: string | null; branch: string | null}
+> {
+  const report: Report & {
+    merged: number;
+    target: string | null;
+    branch: string | null;
+  } = {
+    warnings: [],
+    conflicts: [],
+    merged: 0,
+    target: null,
+    branch: null,
+  };
+
+  const plan: {root: string; branch: string; target: string; dirty: boolean}[] =
+    [];
+
+  const dirtyBranches: string[] = [];
+
+  for (const root of roots) {
+    const branch = await g.currentBranch(root);
+    if (!branch)
+      throw new Error(
+        `${name(root)} isn't on a branch (detached HEAD), so there is nothing to merge.`,
+      );
+    const target = await g.defaultBranch(root);
+    if (!target)
+      throw new Error(`${name(root)} has no default branch to merge into.`);
+    if (branch === target)
+      throw new Error(
+        `${branch} is the default branch; there is nothing to merge it into.`,
+      );
+    const elsewhere = (await g.listWorktrees(root)).find(
+      w => w.branch === target,
+    );
+
+    if (elsewhere) {
+      throw new Error(
+        `${target} is checked out in another folder (${elsewhere.path}), so Local can't switch to it. Swap that worktree with Local first.`,
+      );
+    }
+
+    const dirty = (await g.changedFiles(root)).length > 0;
+    if (dirty && !options.commit) dirtyBranches.push(branch);
+    plan.push({root, branch, target, dirty});
+  }
+
+  if (dirtyBranches.length) {
+    throw new MergeBlockedError(
+      `Can't merge yet: ${dirtyBranches.join(', ')} has uncommitted changes that wouldn't be merged.`,
+      true,
+      null,
+    );
+  }
+
+  for (const {root, branch, target, dirty} of plan) {
+    report.target = target;
+    report.branch = branch;
+
+    if (dirty) {
+      await g.git(root, ['add', '--all']);
+      await g.git(root, ['commit', '-m', `Work in progress on ${branch}`]);
+    }
+
+    if ((await g.aheadBehind(root, target, branch)).ahead === 0) continue;
+    await g.checkout(root, target);
+    const conflicts = await g.integrate(root, branch, 'merge');
+
+    if (conflicts.length) {
+      report.conflicts.push(...conflicts.map(f => `${name(root)}/${f}`));
+      continue;
+    }
+
+    report.merged++;
+  }
+
+  return report;
+}
+
+/** Removes worktrees. Without `force`, one with uncommitted changes stops it before anything is removed. */
+export async function removeWorktrees(
+  repos: WorktreeRepo[],
+  options: {deleteBranch: boolean; force: boolean},
+  g: Git = localRepos,
+): Promise<Report> {
+  const report: Report = {warnings: [], conflicts: []};
+
+  if (!options.force) {
+    for (const r of repos) {
+      if ((await g.exists(r.path)) && (await g.changedFiles(r.path)).length) {
+        throw new Error(
+          `${name(r.repoRoot)}'s worktree has uncommitted changes. Commit them or discard them first.`,
+        );
+      }
+    }
+  }
+
+  for (const r of repos) {
+    await g.removeWorktree(r.repoRoot, r.path);
+
+    // The default branch is never deleted: `-d` would allow it whenever it matches its upstream, e.g. for a worktree an
+    // older version of the app left holding it.
+    if (
+      options.deleteBranch &&
+      r.branch !== (await g.defaultBranch(r.repoRoot))
+    ) {
+      // -d refuses a branch that isn't merged, which is what keeps unlanded commits from being lost.
+      await g
+        .git(r.repoRoot, ['branch', '-d', r.branch])
+        .catch(() =>
+          report.warnings.push(
+            `Branch ${r.branch} in ${name(r.repoRoot)} was kept: it has commits that aren't merged.`,
+          ),
+        );
+    }
+  }
+
+  return report;
+}
+
+export async function branchStatus(
+  repos: WorktreeRepo[],
+  g: Git = localRepos,
+): Promise<BranchStatus> {
+  const status: BranchStatus = {
+    dirty: 0,
+    ahead: 0,
+    behind: 0,
+    missing: false,
+    conflicts: 0,
+    unfinished: false,
+  };
+
+  const each: RepoBranchStatus[] = [];
+
+  for (const r of repos) {
+    if (!(await g.exists(r.path))) {
+      status.missing = true;
+      continue;
+    }
+
+    const dirty = (await g.changedFiles(r.path).catch(() => [])).length;
+    status.dirty += dirty;
+    const own: RepoBranchStatus = {
+      name: name(r.repoRoot),
+      branch: r.branch,
+      baseBranch: r.baseBranch,
+      dirty,
+      ahead: 0,
+    };
+
+    each.push(own);
+    const conflicts = await conflictSummary([r.path], g);
+    status.conflicts += conflicts.conflicts;
+    status.unfinished ||= conflicts.unfinished;
+
+    if (r.baseBranch) {
+      const {ahead, behind} = await g.aheadBehind(
+        r.path,
+        r.baseBranch,
+        r.branch,
+      );
+
+      status.ahead += ahead;
+      status.behind += behind;
+      own.ahead = ahead;
+    }
+  }
+
+  return repos.length > 1 ? {...status, repos: each} : status;
+}
+
+/** Conflicted files, and whether a merge or rebase waits to be finished, across checkouts. */
+export async function conflictSummary(
+  paths: string[],
+  g: Git = localRepos,
+): Promise<Pick<BranchStatus, 'conflicts' | 'unfinished'>> {
+  const summary = {conflicts: 0, unfinished: false};
+
+  for (const path of paths) {
+    if (!(await g.exists(path))) continue;
+    summary.conflicts += (await g.unmergedFiles(path)).length;
+    summary.unfinished ||= (await g.integrationInProgress(path)) !== null;
+  }
+
+  return summary;
+}
+
+/**
+ * Trades places: each repository's main checkout takes the worktree's branch, and the worktree takes the branch the
+ * main checkout was on. Uncommitted work stays with its branch. It is its own inverse, so doing it again swaps back.
+ * The base follows the branch too: the branch arriving in the worktree is based on the default branch, as it was in the
+ * main checkout, rather than inheriting the base of the branch that left.
+ */
+export async function swapWorktrees(
+  repos: WorktreeRepo[],
+  g: Git = localRepos,
+): Promise<{repos: WorktreeRepo[]} & Report> {
+  const report: Report = {warnings: [], conflicts: []};
+  const done: {was: WorktreeRepo; now: WorktreeRepo}[] = [];
+
+  try {
+    for (const r of repos) {
+      if (!(await g.exists(r.path))) {
+        throw new Error(
+          `${name(r.repoRoot)}'s worktree folder is missing, so there is nothing to swap with.`,
+        );
+      }
+
+      const main = await g.currentBranch(r.repoRoot);
+      if (!main)
+        throw new Error(
+          `${name(r.repoRoot)} isn't on a branch (detached HEAD), so it can't be swapped.`,
+        );
+      const base = await g.defaultBranch(r.repoRoot);
+      await swapRepo(g, r, main, r.branch, report);
+      done.push({
+        was: r,
+        now: {
+          ...r,
+          branch: main,
+          baseBranch: base && base !== main ? base : null,
+        },
+      });
+    }
+  } catch (err) {
+    // The main checkout now has what the worktree had; swapping the same pair again puts each branch back.
+    for (const {was, now} of done.reverse()) {
+      await swapRepo(g, now, was.branch, now.branch, {
+        warnings: [],
+        conflicts: [],
+      }).catch(log.ignore(`Rolling back: swapping ${now.path} back`));
+    }
+
+    throw err;
+  }
+
+  return {repos: done.map(d => d.now), ...report};
+}
+
+/** Puts `incoming` in the main checkout and `outgoing`, which the main checkout has now, in the worktree. */
+async function swapRepo(
+  g: Git,
+  r: WorktreeRepo,
+  outgoing: string,
+  incoming: string,
+  report: Report,
+): Promise<void> {
+  const none: Report = {warnings: [], conflicts: []};
+  const mainStash = (await g.changedFiles(r.repoRoot)).length
+    ? await g.stash(r.repoRoot, `rokura: swapping ${outgoing}`)
+    : null;
+
+  const wtStash = (await g.changedFiles(r.path)).length
+    ? await g.stash(r.path, `rokura: swapping ${incoming}`)
+    : null;
+
+  try {
+    // A branch is only free once nothing has it checked out, so the worktree lets go first.
+    await g.checkout(r.path, null);
+    await g.checkout(r.repoRoot, incoming);
+    await g.checkout(r.path, outgoing);
+  } catch (err) {
+    await g
+      .checkout(r.path, null)
+      .catch(log.ignore(`Rolling back: detaching ${r.path}`));
+
+    await g
+      .checkout(r.repoRoot, outgoing)
+      .catch(
+        log.ignore(`Rolling back: checking out ${outgoing} in ${r.repoRoot}`),
+      );
+
+    await g
+      .checkout(r.path, incoming)
+      .catch(log.ignore(`Rolling back: checking out ${incoming} in ${r.path}`));
+
+    await restore(
+      r.repoRoot,
+      mainStash,
+      "The main checkout's changes",
+      none,
+      g,
+    );
+
+    await restore(r.path, wtStash, "The worktree's changes", none, g);
+    throw err;
+  }
+
+  await restore(
+    r.path,
+    mainStash,
+    `Changes that were on ${outgoing}`,
+    report,
+    g,
+  );
+
+  await restore(
+    r.repoRoot,
+    wtStash,
+    `Changes that were on ${incoming}`,
+    report,
+    g,
+  );
+}

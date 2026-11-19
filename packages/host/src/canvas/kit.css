@@ -1,0 +1,834 @@
+@font-face {
+  font-family: 'Inter Variable';
+  src: url('__KIT__/inter.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  color-scheme: light;
+  /* canvas is what's behind the page (the chat); surface fills boxes and cards. */
+  --color-canvas: #f8f8f7;
+  --color-surface: #ffffff;
+  --color-surface-soft: #f8f8f8;
+  --color-surface-card: #f1f1f1;
+  --color-selected: #eaeaea;
+  --color-ink: #191919;
+  --color-body: #242424;
+  --color-muted: #676767;
+  --color-muted-soft: #868686;
+  --color-hairline: #e0e0e0;
+  --color-hairline-strong: #bfbfbf;
+  --color-primary: #ff91ac;
+  --color-on-primary: #191919;
+  --color-danger: #87003c;
+  --color-warning-ink: #5a0026;
+  --color-warning-soft: #ffd0d9;
+  --color-error-ink: #87003c;
+  --color-error-soft: #ffe8ec;
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-pill: 400px;
+  /* Chart series, in order. The brand has one accent, so the rest step through the greys and the deep pink. */
+  --series-1: #ff91ac;
+  --series-2: #191919;
+  --series-3: #87003c;
+  --series-4: #868686;
+  --series-5: #ffd0d9;
+  --series-6: #bfbfbf;
+  --font-sans:
+    'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui,
+    sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+:root[data-mode='dark'] {
+  color-scheme: dark;
+  --color-canvas: #303030;
+  --color-surface: #303030;
+  --color-surface-soft: #363636;
+  --color-surface-card: #3b3b3b;
+  --color-selected: #4a4a4a;
+  --color-ink: #ffffff;
+  --color-body: #f2f2f2;
+  --color-muted: #c4c4c4;
+  --color-muted-soft: #9a9a9a;
+  --color-hairline: #4d4d4d;
+  --color-hairline-strong: #6b6b6b;
+  --color-primary: #ff91ac;
+  --color-on-primary: #191919;
+  --color-danger: #ff9aa2;
+  --color-warning-ink: #ffc2cf;
+  --color-warning-soft: #4f3a40;
+  --color-error-ink: #ff9aa2;
+  --color-error-soft: #4a3336;
+  --series-1: #ff91ac;
+  --series-2: #ffffff;
+  --series-3: #ff9aa2;
+  --series-4: #9a9a9a;
+  --series-5: #7a4c58;
+  --series-6: #6b6b6b;
+}
+/* Layout rules (after Linear's system):
+   - Spacing is on a 4px grid: 4, 8, 12, 16, 24, 32, 48. Nothing else.
+   - Five text sizes: 20 title, 15 lead, 13 body, 12 secondary, 11 only for tiny tags.
+   - Weights 400 / 510 / 590; never bold 700. Titles get slightly tight tracking.
+   - Three text colours: ink for what matters, body for prose, muted for support. No uppercase labels.
+   - One left edge: title, lead, diagram, steps and notes all start at the same x. Prose stops at ~72ch.
+   - Groups are separated by space, not lines: 32px between sections, 16px inside one. */
+:root {
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+  --w-medium: 510;
+  --w-semi: 590;
+}
+* {
+  box-sizing: border-box;
+}
+html {
+  background: transparent;
+}
+body {
+  margin: 0;
+  padding: var(--s6) var(--s7);
+  background: transparent;
+  color: var(--color-body);
+  font: 13px/1.55 var(--font-sans);
+  position: relative;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'cv11', 'ss01';
+}
+/* In the chat the page is flush with the reply's text; a couple of pixels keep outlines from being clipped. */
+html[data-inline] body {
+  padding: 2px;
+}
+body > :last-child {
+  margin-bottom: 0;
+}
+h1 {
+  font-size: 20px;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+  color: var(--color-ink);
+  margin: 0 0 var(--s2);
+  font-weight: var(--w-semi);
+}
+h2 {
+  font-size: 13px;
+  margin: var(--s6) 0 var(--s3);
+  color: var(--color-ink);
+  font-weight: var(--w-semi);
+}
+h1 + h2,
+h2:first-child {
+  margin-top: 0;
+}
+h3 {
+  font-size: 13px;
+  margin: 0 0 var(--s1);
+  color: var(--color-ink);
+  font-weight: var(--w-medium);
+}
+p {
+  margin: 0 0 var(--s2);
+  max-width: 72ch;
+}
+p.lead {
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--color-muted);
+  margin: 0 0 var(--s6);
+}
+code,
+.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+pre {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-control);
+  padding: 10px 12px;
+  overflow: auto;
+  margin: 0;
+}
+.muted {
+  color: var(--color-muted);
+}
+
+.row {
+  display: flex;
+  gap: 16px;
+  align-items: stretch;
+}
+.row > * {
+  flex: 1;
+  min-width: 0;
+}
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.grid-2,
+.grid-3 {
+  display: grid;
+  gap: 16px;
+}
+.grid-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+.grid-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-card);
+  padding: 14px;
+}
+.group {
+  border: 1px dashed var(--color-hairline-strong);
+  border-radius: var(--radius-card);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.group > .title {
+  font-size: 12px;
+  font-weight: var(--w-medium);
+  color: var(--color-muted);
+}
+
+.node {
+  background: var(--color-surface);
+  border: 1px solid var(--color-hairline-strong);
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
+  cursor: pointer;
+  transition:
+    opacity 0.15s,
+    border-color 0.15s,
+    box-shadow 0.15s;
+  position: relative;
+  z-index: 1;
+}
+.node b {
+  display: block;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.node small {
+  color: var(--color-muted);
+  display: block;
+}
+.node .path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-muted-soft);
+}
+.node.hot {
+  border-color: var(--color-ink);
+  box-shadow: 0 0 0 1px var(--color-ink);
+}
+.node.dim {
+  opacity: 0.3;
+}
+.node.bad {
+  border-color: var(--color-danger);
+}
+.node.new {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
+}
+
+.badge {
+  display: inline-block;
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-card);
+  color: var(--color-muted);
+}
+.badge.new {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+.badge.bad {
+  background: var(--color-error-soft);
+  color: var(--color-error-ink);
+}
+.badge.warn {
+  background: var(--color-warning-soft);
+  color: var(--color-warning-ink);
+}
+.finding {
+  margin-top: var(--s5);
+  max-width: 72ch;
+  border-left: 2px solid var(--color-danger);
+  padding: var(--s1) 0 var(--s1) var(--s3);
+  color: var(--color-body);
+}
+.finding + .finding {
+  margin-top: var(--s3);
+}
+.finding.ok {
+  border-color: var(--color-primary);
+}
+.finding.note {
+  border-color: var(--color-hairline-strong);
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+th,
+td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--color-hairline);
+}
+th {
+  font-weight: var(--w-medium);
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.bar {
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-card);
+  overflow: hidden;
+}
+.bar > i {
+  display: block;
+  height: 100%;
+  background: var(--color-primary);
+}
+
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.steps [data-step] {
+  opacity: 0.35;
+  transition: opacity 0.2s;
+}
+.steps [data-step].on {
+  opacity: 1;
+}
+.player {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+button {
+  font: inherit;
+  font-size: 12px;
+  font-weight: var(--w-medium);
+  color: var(--color-ink);
+  background: var(--color-surface);
+  border: 1px solid var(--color-hairline);
+  border-radius: 6px;
+  height: 24px;
+  padding: 0 var(--s2);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+button:hover {
+  background: var(--color-surface-card);
+}
+
+svg.wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 0;
+  color: var(--color-muted-soft);
+}
+svg.wires path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+}
+svg.wires path.issue {
+  stroke: var(--color-danger);
+  stroke-dasharray: 4 3;
+}
+svg.wires path.hot {
+  stroke: var(--color-ink);
+  stroke-width: 2;
+}
+svg.wires text {
+  fill: var(--color-muted);
+  font-size: 10px;
+  paint-order: stroke;
+  stroke: var(--color-canvas);
+  stroke-width: 3px;
+}
+svg.wires path.dashed {
+  stroke-dasharray: 4 3;
+}
+svg.wires path.dim {
+  opacity: 0.2;
+}
+
+/* Shapes for hand-made .node boxes. */
+.node.on {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary);
+}
+.node.start,
+.node.end {
+  border-radius: var(--radius-pill);
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+}
+.node.start b,
+.node.end b,
+.node.start small,
+.node.end small {
+  color: var(--color-surface);
+}
+.node.decision {
+  background: var(--color-warning-soft);
+  border-color: var(--color-primary);
+  clip-path: polygon(
+    14px 0,
+    calc(100% - 14px) 0,
+    100% 50%,
+    calc(100% - 14px) 100%,
+    14px 100%,
+    0 50%
+  );
+  padding: 8px 22px;
+}
+.node.io {
+  transform: skewX(-10deg);
+}
+.node.io > * {
+  transform: skewX(10deg);
+}
+.node.store {
+  border-radius: 50% / 14px;
+  padding-top: 14px;
+  padding-bottom: 12px;
+}
+
+/* Charts drawn by canvas.chart(). */
+.chart {
+  width: 100%;
+}
+.chart svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.chart .grid line {
+  stroke: var(--color-hairline);
+}
+.chart .axis text {
+  fill: var(--color-muted);
+  font-size: 10px;
+}
+.chart .axis-title {
+  fill: var(--color-muted);
+  font-size: 11px;
+}
+.chart .legend {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--color-muted);
+  margin-top: 6px;
+}
+.chart .legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+.chart .tip {
+  position: absolute;
+  pointer-events: none;
+  background: var(--color-ink);
+  color: var(--color-surface);
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.1s;
+  z-index: 5;
+}
+.chart .mark {
+  cursor: default;
+}
+.chart .mark:hover {
+  opacity: 0.8;
+}
+.chart .note-line {
+  stroke: var(--color-danger);
+  stroke-dasharray: 3 3;
+}
+.chart .note-text {
+  fill: var(--color-danger);
+  font-size: 10px;
+}
+
+/* Sequence diagrams drawn by canvas.sequence(). */
+.seq svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.seq .actor rect {
+  fill: var(--color-surface);
+  stroke: var(--color-hairline-strong);
+}
+.seq .actor text {
+  fill: var(--color-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.seq .life {
+  stroke: var(--color-hairline-strong);
+  stroke-dasharray: 3 4;
+}
+.seq .msg line,
+.seq .msg path {
+  stroke: var(--color-ink);
+  fill: none;
+  stroke-width: 1.2;
+}
+.seq .msg.reply line {
+  stroke-dasharray: 4 3;
+  stroke: var(--color-muted);
+}
+.seq .msg text {
+  fill: var(--color-body);
+  font-size: 11px;
+}
+.seq .msg .num {
+  fill: var(--color-muted-soft);
+}
+.seq .msg.issue line,
+.seq .msg.issue path {
+  stroke: var(--color-danger);
+}
+.seq .msg.issue text {
+  fill: var(--color-danger);
+}
+
+/* Diagrams laid out by Mermaid: zones are tinted areas, boxes are quiet, one accent marks what's in play. */
+:root {
+  --zone-1: var(--color-surface-card);
+  --zone-2: color-mix(in srgb, var(--color-primary) 13%, var(--color-surface));
+  --zone-3: color-mix(in srgb, var(--series-3) 8%, var(--color-surface));
+  --zone-4: color-mix(in srgb, var(--color-ink) 8%, var(--color-surface));
+}
+pre.mermaid {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  overflow: visible;
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+pre.mermaid:not(.mm) {
+  color: transparent;
+  min-height: 80px;
+}
+.mm svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0;
+}
+.mm g.node {
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+.mm g.node.dim,
+.mm g.cluster.dim,
+.mm .edgeLabel.dim {
+  opacity: 0.28;
+}
+.mm .flowchart-link {
+  transition: opacity 0.2s;
+}
+.mm .flowchart-link.dim {
+  opacity: 0.18;
+}
+.mm .flowchart-link.hot {
+  stroke: var(--color-ink) !important;
+  stroke-width: 2px !important;
+}
+.mm .flowchart-link.issue {
+  stroke: var(--color-danger) !important;
+  stroke-dasharray: 4 3;
+}
+.mm g.node > :is(rect, path, polygon, circle, ellipse) {
+  stroke-width: 1px !important;
+}
+.mm g.node.new > :is(rect, path, polygon, circle, ellipse) {
+  stroke: var(--color-primary) !important;
+  stroke-width: 2px !important;
+}
+.mm g.node.bad > :is(rect, path, polygon, circle, ellipse) {
+  stroke: var(--color-danger) !important;
+  stroke-width: 1.5px !important;
+}
+.mm g.node.hot > :is(rect, path, polygon, circle, ellipse) {
+  stroke: var(--color-ink) !important;
+  stroke-width: 1.5px !important;
+}
+.mm g.node.on > :is(rect, path, polygon, circle, ellipse) {
+  stroke: var(--color-primary) !important;
+  stroke-width: 2px !important;
+}
+.mm g.node > rect {
+  rx: 6px;
+  ry: 6px;
+}
+.mm g.cluster > rect {
+  fill: none !important;
+  stroke: var(--color-hairline) !important;
+}
+/* Label rules also match the container Mermaid measures text in (#dmermaid-…), so boxes are sized for the text as styled. */
+:is(.mm, [id^='dmermaid']) .cluster-label :is(.nodeLabel, p) {
+  font-size: 12px;
+  font-weight: 510;
+  color: var(--color-muted);
+  line-height: 16px;
+}
+:is(.mm, [id^='dmermaid']) .nodeLabel {
+  line-height: 18px;
+}
+:is(.mm, [id^='dmermaid']) .nodeLabel b {
+  font-size: 13px;
+  font-weight: 510;
+  color: var(--color-ink);
+}
+:is(.mm, [id^='dmermaid']) .nodeLabel small {
+  display: block;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-muted);
+  font-weight: 400;
+}
+:is(.mm, [id^='dmermaid']) :is(.edgeLabel, .edgeLabel p, .edgeLabel span) {
+  background: var(--color-canvas) !important;
+  color: var(--color-muted) !important;
+  font-size: 12px;
+  line-height: 16px;
+}
+:is(.mm, [id^='dmermaid']) .edgeLabel p {
+  padding: 0 var(--s1);
+}
+.mm circle.dot {
+  fill: var(--color-primary);
+  stroke: var(--color-ink);
+  stroke-width: 1;
+  pointer-events: none;
+}
+svg.wires circle.dot {
+  fill: var(--color-primary);
+  stroke: var(--color-ink);
+  stroke-width: 1;
+}
+.detail {
+  margin-top: var(--s3);
+  min-height: 24px;
+  font-size: 12px;
+  line-height: 24px;
+  color: var(--color-muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s2);
+}
+.detail b {
+  color: var(--color-ink);
+  font-weight: var(--w-medium);
+}
+.detail .path {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.detail button {
+  background: transparent;
+}
+.detail:empty {
+  display: none;
+}
+/* Anything that opens a project file or starts a question in the app (canvas.open, canvas.ask). */
+[data-open],
+[data-ask] {
+  cursor: pointer;
+}
+:is(code, span, a, b)[data-open] {
+  text-decoration: underline;
+  text-decoration-color: var(--color-hairline-strong);
+  text-underline-offset: 3px;
+}
+:is(code, span, a, b)[data-open]:hover {
+  color: var(--color-ink);
+  text-decoration-color: currentColor;
+}
+
+/* Diagrams laid out by canvas.diagram: outlined boxes, right-angle arrows, quiet labels; nothing dimmed until asked. */
+.dg svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.dg g.node {
+  cursor: pointer;
+  transition: opacity 0.15s;
+  outline: none;
+}
+.dg g.node .shape {
+  fill: var(--color-canvas);
+  stroke: var(--color-hairline-strong);
+  stroke-width: 1;
+  stroke-linejoin: round;
+  transition: stroke 0.15s;
+}
+.dg g.node .name {
+  fill: var(--color-ink);
+  font-size: 13px;
+  font-weight: 510;
+}
+.dg g.node .note {
+  fill: var(--color-muted);
+  font-size: 12px;
+}
+.dg g.node.new .shape {
+  stroke: var(--color-primary);
+  stroke-width: 1.5;
+}
+.dg g.node.bad .shape {
+  stroke: var(--color-danger);
+  stroke-width: 1.5;
+}
+.dg g.node.on .shape {
+  stroke: var(--color-ink);
+}
+.dg g.node:is(.hot, :focus-visible) .shape {
+  stroke: var(--color-ink);
+  stroke-width: 1.5;
+}
+.dg g.zone rect {
+  fill: none;
+  stroke: var(--color-hairline);
+}
+.dg g.zone text {
+  fill: var(--color-muted);
+  font-size: 12px;
+  font-weight: 510;
+}
+.dg path.link {
+  fill: none;
+  stroke: var(--color-muted-soft);
+  stroke-width: 1.25;
+  transition:
+    stroke 0.15s,
+    opacity 0.15s;
+}
+.dg path.link.dashed {
+  stroke-dasharray: 4 3;
+}
+.dg path.link.issue {
+  stroke: var(--color-danger);
+  stroke-dasharray: 4 3;
+}
+.dg path.link.hot {
+  stroke: var(--color-ink);
+}
+.dg text.elabel {
+  fill: var(--color-muted);
+  font-size: 11.5px;
+  transition: opacity 0.15s;
+}
+.dg :is(g.node, path.link, text.elabel).dim {
+  opacity: 0.3;
+}
+.dg circle.dot {
+  fill: var(--color-primary);
+  stroke: var(--color-ink);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+/* Steps under a diagram: numbered stops, a caption, and what's in play lit up. */
+.walk {
+  display: flex;
+  gap: var(--s4);
+  align-items: center;
+  margin-top: var(--s5);
+}
+.walk .ctl {
+  display: flex;
+  gap: var(--s1);
+  align-items: center;
+  flex-shrink: 0;
+}
+.walk .stops {
+  display: flex;
+  gap: var(--s1);
+  margin: 0 var(--s1);
+}
+.walk .stops button {
+  width: 24px;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+}
+.walk .stops button.on {
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+  color: var(--color-surface);
+}
+.walk .cap {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-ink);
+  max-width: 72ch;
+}
+.walk .cap:empty::before {
+  content: 'Step through it';
+  color: var(--color-muted);
+}
+.walk + .finding {
+  margin-top: var(--s6);
+}
+
+/* Before and after, side by side. */
+.compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 28px;
+}
+.compare > div > h2 {
+  margin-bottom: 10px;
+}

@@ -5,12 +5,11 @@ import type {
   MemoryDetail,
   MemoryEntry,
   MemoryProposal,
-  MemoryScope,
   MemoryStore,
   PermissionRule,
 } from '@n8n-loop/protocol';
 
-import type {ProjectMemoryScopes} from '../long-term-memory';
+import type {ProjectMemoryScopes} from '../memory/long-term-memory';
 
 export type WatchMode = 'on' | 'shadow' | 'off';
 
@@ -47,17 +46,12 @@ export interface WatchCandidate {
   entryId?: string;
 }
 
-export type GuardStage =
-  | 'admission'
-  | 'safety'
-  | 'quality'
-  | 'dedup'
-  | 'policy';
+type GuardStage = 'admission' | 'safety' | 'quality' | 'dedup' | 'policy';
 /**
  * `noted`: not saved, but kept as evidence (see ./evidence): counted for the entry it restates, or held as a signal
  * until more conversations show it or the budget allows it.
  */
-export type WatchAction = 'saved' | 'inbox' | 'dropped' | 'noted';
+type WatchAction = 'saved' | 'inbox' | 'dropped' | 'noted';
 
 export interface WatchDecision {
   at: number;
@@ -128,7 +122,7 @@ export interface ReviewRequest {
 }
 
 /** What a detector can do with an event: suggest facts directly, ask for a review, or nothing. */
-export type DetectorOutput =
+type DetectorOutput =
   | {
       kind: 'candidates';
       candidates: Omit<WatchCandidate, 'projectId' | 'threadId'>[];
@@ -166,5 +160,3 @@ export interface MemoryWatchDeps {
   classify?: ClassifyFn;
   now?: () => number;
 }
-
-export type {MemoryScope};

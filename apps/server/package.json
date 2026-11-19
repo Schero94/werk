@@ -4,10 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --env-file-if-exists=.env --import tsx src/main.ts",
-    "start": "node --env-file-if-exists=.env --import tsx src/main.ts",
+    "dev": "node --env-file-if-exists=.env --import tsx --import @n8n-loop/host/raw-loader src/main.ts",
+    "start": "node --env-file-if-exists=.env --import tsx --import @n8n-loop/host/raw-loader src/main.ts",
     "typecheck": "tsc -p .",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --import @n8n-loop/host/raw-loader --test test/*.test.ts"
   },
   "dependencies": {
     "@n8n-loop/host": "workspace:*",

@@ -8,7 +8,7 @@ import {findPersonalData} from '../pii-scan';
 import {redactSecrets} from '../secret-scan';
 
 /** Where the thread's own files (attachments, canvases) live in the bundle's text, wherever the host keeps them. */
-export const THREAD_PLACEHOLDER = '$thread';
+const THREAD_PLACEHOLDER = '$thread';
 
 /** At most this many personal-data hits are listed; the rest are counted in the last one's place. */
 const MAX_PERSONAL = 50;
@@ -85,7 +85,7 @@ export class Scrubber {
 }
 
 /** `$project` for a project's first folder, `$project2`, `$project3`… for the rest. */
-export function projectPlaceholder(index: number): string {
+function projectPlaceholder(index: number): string {
   return index === 0
     ? PROJECT_PLACEHOLDER
     : `${PROJECT_PLACEHOLDER}${index + 1}`;

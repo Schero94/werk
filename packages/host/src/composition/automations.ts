@@ -4,8 +4,8 @@ import {join} from 'node:path';
 import type {Automation} from '@n8n-loop/protocol/host-api/automations';
 
 import type {AppContext} from '../app-context';
-import {saveAttachment} from '../attachments';
-import {AutomationScheduler} from '../automations';
+import {AutomationScheduler} from '../automations/automations';
+import {saveAttachment} from '../threads/attachments';
 
 /** The scheduler for saved prompts, each run in a thread of its own. Started by the caller. */
 export function composeAutomations(ctx: AppContext): AutomationScheduler {

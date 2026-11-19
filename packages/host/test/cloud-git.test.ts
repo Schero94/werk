@@ -7,9 +7,9 @@ import {test} from 'node:test';
 
 import type {CloudSandbox} from '@n8n-loop/sandbox';
 
-import {CloudGit} from '../src/cloud-git.ts';
-import {GitLocks} from '../src/git-locks.ts';
-import {porcelainNames} from '../src/thread-commit.ts';
+import {CloudGit} from '../src/cloud/cloud-git.ts';
+import {GitLocks} from '../src/git/git-locks.ts';
+import {porcelainNames} from '../src/git/thread-commit.ts';
 
 const sh = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, {cwd, encoding: 'utf8'});

@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {GitLocks} from '../src/git-locks.ts';
+import {GitLocks} from '../src/git/git-locks.ts';
 
 const tick = () => new Promise(r => setTimeout(r, 5));
 

@@ -1,0 +1,706 @@
+import {
+  type Checkpoint,
+  type DurableCandidate,
+  type ExtraTools,
+  estimateContextBreakdown,
+  Jobs,
+  MEMORY_EVENT,
+  modelView,
+  requestPreamble,
+  Session,
+} from '@n8n-loop/core';
+import {type CoreEvent, memoryMarks, rulesForProject} from '@n8n-loop/protocol';
+import type {
+  ThreadContext,
+  ThreadStatus,
+} from '@n8n-loop/protocol/host-api/types';
+
+import {type ImageCodec, passthroughImages} from '../env';
+import {editsIn, type PathEdits} from '../git/thread-commit';
+import type {Runtime} from '../runtime';
+import type {SettingsStore} from '../stores/settings-store';
+import type {
+  History,
+  ThreadData,
+  WorkspaceStore,
+} from '../stores/workspace-store';
+import {attachmentReader, saveAttachment} from './attachments';
+import {changedTurnRuntime, turnRuntime} from './turn-runtime';
+
+/** A thread that has been opened since launch. Its session is created lazily and dropped when settings change. */
+interface LiveThread {
+  session: Session | null;
+  /** The session's sandbox, shared with its subagents and pages; retargeted in place when the thread moves mid-turn. */
+  sandbox?: Runtime['sandbox'];
+  history: History;
+  events: CoreEvent[];
+  status: ThreadStatus;
+  /** Rebuild the session after the current turn, because its sources or settings changed. */
+  stale: boolean;
+  /** The version of the thread's file this copy last read or wrote. */
+  version: number;
+  /** How many of `events` are on disk, in the thread's file or its journal. */
+  saved: number;
+  /** Where the history stops being on disk, after a checkpoint couldn't be written; the next one covers from here. */
+  unsavedFrom?: number;
+}
+
+export interface ThreadRegistryDeps {
+  settings: SettingsStore;
+  store: WorkspaceStore;
+  runtime(projectId: string, threadId: string | null): Runtime;
+  /** Downscales images tools return before they're stored with the thread; none by default. */
+  images?: ImageCodec;
+  /** Tools beyond the built-in ones: the project's skills, its MCP tools once its servers have started, and those that manage Rokura. */
+  extraTools(
+    projectId: string,
+    threadId: string,
+    /** The session's own sandbox, shared with its subagents and pages so a thread has one view of its folders. */
+    sandbox?: Runtime['sandbox'],
+  ): Promise<ExtraTools>;
+  /** Long-term memory: what the Observer is shown, and where the facts it finds worth keeping go. */
+  longTerm?: {
+    render(projectId: string): Promise<string>;
+    durable(
+      projectId: string,
+      threadId: string,
+      candidates: readonly DurableCandidate[],
+    ): void;
+  };
+  onEvent(event: CoreEvent): void;
+  /** Every event with the thread it belongs to, for background watchers such as memory watch. */
+  onThreadEvent?(threadId: string, event: CoreEvent): void;
+  /** A thread's turn finished, just before the status change is reported. */
+  onTurnFinished(threadId: string): void;
+  /** Something happened in a thread the user should look at outside a turn, e.g. a background command failed. */
+  onAttention?(threadId: string): void;
+  /** A thread's status changed, or it started a turn. */
+  onStatusChanged(): void;
+  /** A thread's transcript changed outside a turn, e.g. a backfilled context breakdown. */
+  onThreadChanged(threadId: string): void;
+  /** The user stopped a turn before the agent did anything, and it was taken back; `empty` when no turns are left. */
+  onTurnWithdrawn(threadId: string, empty: boolean): void;
+}
+
+/** How many recently used threads stay loaded; older idle ones are dropped and reloaded from disk when needed. */
+export const KEEP_LOADED = 5;
+
+/**
+ * Owns the sessions of recently opened threads, and keeps their history and events saved: a running turn step by
+ * step in its journal, so a crash or quit loses at most the step in progress, and the whole thread when the turn ends.
+ */
+export class ThreadRegistry {
+  private readonly live = new Map<string, LiveThread>();
+  /** Each thread's background commands; kept apart from `live`, since they outlast its sessions and its eviction. */
+  private readonly jobs = new Map<string, Jobs>();
+  private quitting = false;
+  private readonly edits = new Map<string, {key: string; edits: PathEdits[]}>();
+
+  constructor(private readonly deps: ThreadRegistryDeps) {}
+
+  status(id: string): ThreadStatus {
+    return this.live.get(id)?.status ?? 'idle';
+  }
+
+  /** Whether the thread's session is running a turn. */
+  running(id: string): boolean {
+    return this.live.get(id)?.session?.running ?? false;
+  }
+
+  events(id: string): CoreEvent[] {
+    return this.get(id).events;
+  }
+
+  /**
+   * The events after `seq`, for a client catching up. Held events are as streamed; saved ones had runs of deltas merged,
+   * so a seq inside a merged run can't be resumed from, and the whole log is given instead.
+   */
+  eventsSince(
+    id: string,
+    seq: number,
+  ): {resumed: boolean; events: CoreEvent[]} {
+    const t = this.live.get(id);
+    const events = t ? t.events : this.deps.store.peekEvents(id);
+    const at = events.findIndex(e => e.seq === seq);
+    if (seq >= 0 && at < 0) return {resumed: false, events: [...events]};
+
+    return {resumed: true, events: events.slice(at + 1)};
+  }
+
+  /**
+   * A thread's events without opening it. A turn running here is ahead of the disk; otherwise the disk is at least as
+   * new as what's held here, and may be newer: another copy of the app may have saved the thread or be running a turn
+   * in it, which an open thread here wouldn't know until it reloads.
+   */
+  peekEvents(id: string): readonly CoreEvent[] {
+    const t = this.live.get(id);
+    if (t?.session?.running) return t.events;
+    // Held and still the file's version: the copy here is the same (or ahead), so the file isn't read and parsed again.
+    if (t && t.version === this.deps.store.threadVersion(id)) return t.events;
+
+    return this.deps.store.peekEvents(id);
+  }
+
+  /** A thread's history without opening it, held here when it's current (as peekEvents), else read from its file. */
+  peekHistory(id: string): Readonly<History> {
+    const t = this.live.get(id);
+    if (t?.session?.running) return t.session.history;
+    if (t && t.version === this.deps.store.threadVersion(id))
+      return t.session ? t.session.history : t.history;
+
+    return this.deps.store.peekHistory(id);
+  }
+
+  /**
+   * A thread's file edits, as peekEvents would give them. They're kept per version of the thread's files, so checking
+   * which files threads share doesn't read every thread in the project again each time.
+   */
+  peekEdits(id: string): PathEdits[] {
+    const running = this.runningEvents(id);
+    // A running turn only adds events, and its edits change only when a call finishes, so where the last one finished
+    // tells whether they can have changed. Not the count of events: every streamed token changes that.
+    const key = running
+      ? `running:${running.findLastIndex(e => e.type === 'tool.finished')}`
+      : this.deps.store.eventsVersion(id);
+
+    const hit = this.edits.get(id);
+    if (hit?.key === key) return hit.edits;
+    const edits = editsIn(running ?? this.peekEvents(id));
+    this.edits.set(id, {key, edits});
+
+    return edits;
+  }
+
+  /** The events of a thread whose turn is running, which are ahead of its saved file; null otherwise. */
+  runningEvents(id: string): readonly CoreEvent[] | null {
+    const t = this.live.get(id);
+
+    return t?.session?.running ? t.events : null;
+  }
+
+  /** The thread's conversation as it stands, including a running turn that hasn't been saved yet. */
+  data(id: string): ThreadData {
+    const t = this.get(id);
+
+    return {
+      history: t.session ? [...t.session.history] : t.history,
+      events: t.events,
+    };
+  }
+
+  /** The thread's session, created with current settings if it has none. */
+  session(threadId: string): Session {
+    const t = this.get(threadId);
+    if (t.session) return t.session;
+    const meta = this.deps.store.thread(threadId);
+    if (!meta) throw new Error('Thread not found.');
+    const {
+      model,
+      modelId,
+      providerOptions,
+      modelHarness,
+      sandbox,
+      inputs,
+      contextWindow,
+      memoryModel,
+      placement,
+      effort,
+    } = this.deps.runtime(meta.projectId, threadId);
+
+    t.sandbox = sandbox;
+
+    t.session = new Session({
+      id: threadId,
+      model,
+      modelId,
+      providerOptions,
+      modelHarness,
+      sandbox,
+      jobs: this.jobsOf(threadId),
+      readAttachment: attachmentReader(
+        this.deps.store.attachmentsDir(threadId),
+      ),
+      // Kept out of the thread's attachment list: only the tool result refers to it.
+      saveImage: async ({data, mediaType}) => {
+        const saved = saveAttachment(
+          this.deps.store.attachmentsDir(threadId),
+          {
+            name: `tool-image.${mediaType.split('/')[1] ?? 'png'}`,
+            mediaType,
+            data: new Uint8Array(data),
+          },
+          this.deps.images ?? passthroughImages,
+        );
+
+        return {id: saved.id, mediaType: saved.mediaType};
+      },
+      modelInputs: inputs,
+      ...(contextWindow ? {contextWindow} : {}),
+      // An automation's run keeps the policy it was given; other threads follow the app's.
+      policy: meta.policy ?? this.deps.settings.policy,
+      permissions: {
+        rules: () => rulesForProject(this.deps.settings.rules, meta.projectId),
+        // A folder outside the workspace is allowed for this project, not every project.
+        remember: rules =>
+          this.deps.settings.addRules(
+            rules.map(r =>
+              r.match.kind === 'external'
+                ? {...r, match: {...r.match, project: meta.projectId}}
+                : r,
+            ),
+          ),
+      },
+      history: [...t.history],
+      firstSeq: (t.events.at(-1)?.seq ?? -1) + 1,
+      // Read at each turn: the policy and other app-wide settings change without the session being rebuilt.
+      runtime: () =>
+        changedTurnRuntime(
+          turnRuntime(
+            this.deps.settings,
+            {modelId, contextWindow, placement, effort},
+            // Read fresh: the thread's own policy can change while its session lives (see applyPolicy).
+            {
+              policy: this.deps.store.thread(threadId)?.policy,
+              network: meta.network,
+            },
+          ),
+          this.live.get(threadId)?.events ?? [],
+        ),
+      loadTools: () => this.deps.extraTools(meta.projectId, threadId, sandbox),
+      onEvent: event => this.onSessionEvent(threadId, event),
+      onCheckpoint: checkpoint => this.journal(threadId, checkpoint),
+      memory: {
+        ...(memoryModel && {model: memoryModel}),
+        ...(this.deps.longTerm && {
+          longTerm: () => this.deps.longTerm!.render(meta.projectId),
+        }),
+      },
+      onMemory: event => {
+        if (event.type === MEMORY_EVENT.failed)
+          console.warn(`[memory] thread ${threadId}: save failed`, event);
+        else console.info(`[memory] thread ${threadId}:`, event);
+
+        if (event.type === MEMORY_EVENT.observed && event.durable.length)
+          this.deps.longTerm?.durable(meta.projectId, threadId, event.durable);
+
+        // An observation lands after its turn was saved; save it too, unless the next turn is running and will.
+        if (
+          event.type === MEMORY_EVENT.observed &&
+          !this.quitting &&
+          !this.live.get(threadId)?.session?.running
+        ) {
+          this.persist(threadId);
+        }
+      },
+    });
+
+    return t.session;
+  }
+
+  /** What the model is sent in this thread: the current system prompt and tools, and the conversation so far. */
+  async context(
+    threadId: string,
+  ): Promise<Omit<ThreadContext, 'pricing' | 'memoryPricing'>> {
+    const t = this.get(threadId);
+    const meta = this.deps.store.thread(threadId);
+    if (!meta) throw new Error('Thread not found.');
+    const extra = await this.deps.extraTools(meta.projectId, threadId);
+    const preamble = requestPreamble(extra);
+    const messages = t.session ? t.session.history : t.history;
+    const usage: ThreadContext['usage'] = [];
+    const memory: ThreadContext['memory'] = [];
+
+    for (const e of t.events) {
+      if (e.type === 'turn.started') {
+        usage.push([]);
+        memory.push([]);
+      } else if (e.type === 'context.updated')
+        usage.at(-1)?.push(e.step ?? null);
+      else if (e.type === 'memory.updated' && e.step) {
+        memory.at(-1)?.push({
+          step: e.step,
+          ...(e.model && {model: e.model}),
+          reflected: e.reflected ?? false,
+        });
+      }
+    }
+
+    return {
+      ...preamble,
+      messages: structuredClone([...messages]) as ThreadContext['messages'],
+      usage,
+      memory,
+      leads: leadsOf(messages),
+    };
+  }
+
+  /** Rebuilds sessions with current settings, after their turn if one is running. */
+  invalidateAll(projectId?: string): void {
+    for (const [id, t] of this.live) {
+      if (projectId && this.deps.store.thread(id)?.projectId !== projectId)
+        continue;
+      this.invalidateLive(t);
+    }
+  }
+
+  /**
+   * Hands live sessions the approval policy they should run under now, the thread's own or else the app's, so a change
+   * applies from the agent's next action rather than its next turn. With an id, only that thread's.
+   */
+  applyPolicy(threadId?: string): void {
+    for (const [id, t] of this.live) {
+      if (!t.session || (threadId && id !== threadId)) continue;
+      const meta = this.deps.store.thread(id);
+      t.session.setPolicy(meta?.policy ?? this.deps.settings.policy);
+    }
+  }
+
+  /**
+   * Points a thread's live sandbox at other folders now, for a move in the middle of its turn; the session itself is
+   * rebuilt after the turn as usual (invalidate). False when there's no live session or its sandbox can't move.
+   */
+  retarget(
+    id: string,
+    mounts: Parameters<NonNullable<Runtime['sandbox']['retarget']>>[0],
+  ): boolean {
+    const t = this.live.get(id);
+    if (!t?.session || !t.sandbox?.retarget) return false;
+    t.sandbox.retarget(mounts);
+
+    return true;
+  }
+
+  /** Rebuilds one thread's session with current settings, after its turn if one is running. */
+  invalidate(id: string): void {
+    const t = this.live.get(id);
+    if (t) this.invalidateLive(t);
+  }
+
+  /** How many background commands are running, in every thread: the app asks before quitting stops them. */
+  runningJobs(): number {
+    let n = 0;
+    for (const jobs of this.jobs.values()) n += jobs.running().length;
+
+    return n;
+  }
+
+  /** Stops a thread's background commands, e.g. when it's archived. */
+  stopJobs(id: string): void {
+    this.jobs.get(id)?.stopAll();
+  }
+
+  discard(id: string): void {
+    this.stopJobs(id);
+    this.jobs.delete(id);
+    this.live.get(id)?.session?.cancel();
+    this.live.delete(id);
+    this.edits.delete(id);
+  }
+
+  /**
+   * Saves running turns as interrupted rather than cancelled, so they can be continued next time; stops their commands.
+   * Later events and checkpoints are ignored, so stopping doesn't record the turn as cancelled.
+   */
+  shutdown(): void {
+    const running = [...this.live].filter(([, t]) => t.session?.running);
+    for (const [id] of running) this.journal(id);
+    this.quitting = true;
+    for (const [, t] of running) t.session?.cancel();
+    // They can't outlive the app; the next launch marks them as ended when it closed.
+    for (const jobs of this.jobs.values()) jobs.stopAll();
+    this.deps.store.flushAgentSaves();
+  }
+
+  private jobsOf(threadId: string): Jobs {
+    let jobs = this.jobs.get(threadId);
+
+    if (!jobs) {
+      jobs = new Jobs();
+      this.jobs.set(threadId, jobs);
+    }
+
+    return jobs;
+  }
+
+  /**
+   * Background commands the thread's saved events show as running, that aren't running here: they ended when an earlier
+   * run of the app closed or crashed. Each gets an ending event, so its row stops showing it as running, and the agent
+   * is told at its next turn.
+   */
+  private endLostJobs(threadId: string, events: CoreEvent[]): boolean {
+    const open = new Map<string, Extract<CoreEvent, {type: 'job.updated'}>>();
+
+    for (const e of events) {
+      if (e.type !== 'job.updated') continue;
+      if (e.state === 'running') open.set(e.jobId, e);
+      else open.delete(e.jobId);
+    }
+
+    const jobs = this.jobsOf(threadId);
+    let seq = (events.at(-1)?.seq ?? -1) + 1;
+    let changed = false;
+
+    for (const e of open.values()) {
+      if (jobs.get(e.jobId)?.running) continue;
+      jobs.markLost({id: e.jobId, command: e.command, logFile: e.logFile});
+      events.push({
+        ...e,
+        seq: seq++,
+        state: 'ended',
+        waiting: false,
+        endedAt: Date.now(),
+      });
+
+      changed = true;
+    }
+
+    return changed;
+  }
+
+  /** The thread, reloaded if it is idle and another running copy of the app has saved it since. */
+  private get(id: string): LiveThread {
+    let t = this.live.get(id);
+    if (
+      t &&
+      !t.session?.running &&
+      t.version !== this.deps.store.threadVersion(id)
+    )
+      t = undefined;
+
+    if (t) {
+      // Map order is recency order: move it to the end.
+      this.live.delete(id);
+      this.live.set(id, t);
+    } else {
+      const version = this.deps.store.threadVersion(id);
+      const data = this.deps.store.loadThread(id);
+      t = {
+        session: null,
+        history: data.history,
+        events: data.events,
+        status: 'idle',
+        stale: false,
+        // Loading may have recovered an interrupted turn and saved it, changing the file.
+        version: Math.max(version, this.deps.store.threadVersion(id)),
+        saved: data.events.length,
+      };
+
+      this.live.set(id, t);
+      if (this.endLostJobs(id, t.events)) this.persist(id);
+      void this.backfillContextBreakdown(id, t);
+      this.evict(id);
+    }
+
+    return t;
+  }
+
+  /**
+   * Drops the least recently used threads beyond `KEEP_LOADED`, keeping any that are busy: running or waiting, not
+   * fully saved, or still writing a memory observation. Everything they hold is on disk, so they reload as they were.
+   */
+  private evict(keep: string): void {
+    let excess = this.live.size - KEEP_LOADED;
+
+    for (const [id, t] of this.live) {
+      if (excess <= 0) break;
+      const busy =
+        id === keep ||
+        t.status !== 'idle' ||
+        t.session?.running ||
+        t.session?.memorySettled ||
+        t.stale ||
+        this.jobs.get(id)?.running().length ||
+        t.saved < t.events.length ||
+        t.unsavedFrom !== undefined;
+
+      if (busy) continue;
+      t.session?.dispose();
+      this.live.delete(id);
+      excess--;
+    }
+  }
+
+  private onSessionEvent(threadId: string, event: CoreEvent): void {
+    if (this.quitting) return;
+    const t = this.live.get(threadId) ?? this.get(threadId);
+    t.events.push(event);
+    this.deps.onEvent(event);
+    this.deps.onThreadEvent?.(threadId, event);
+
+    // A background command's output and endings arrive between turns too; they don't make the thread busy.
+    if (
+      (event.type === 'job.updated' || event.type === 'tool.output') &&
+      !t.session?.running
+    ) {
+      if (event.type === 'job.updated' && event.state !== 'running') {
+        this.persist(threadId);
+        // A command that failed after its turn ended is news the user should see, like a finished turn.
+        if (event.state === 'exited' && event.exitCode !== 0)
+          this.deps.onAttention?.(threadId);
+      }
+
+      return;
+    }
+
+    const status: ThreadStatus =
+      event.type === 'turn.finished'
+        ? 'idle'
+        : event.type === 'approval.request'
+          ? 'waiting'
+          : 'running';
+
+    if (event.type === 'turn.started')
+      this.deps.store.updateThread(threadId, {
+        updatedAt: Date.now(),
+        interrupted: false,
+      });
+    // Waiting for an answer can take a while; record now that the call hasn't run, in case the app stops meanwhile.
+    if (event.type === 'approval.request') this.journal(threadId);
+
+    if (event.type === 'turn.finished') {
+      // A withdrawn turn leaves no trace: the session already took its message out of the history.
+      if (event.withdrawn) {
+        const start = t.events.findLastIndex(e => e.type === 'turn.started');
+        t.events.length = Math.max(0, start);
+      }
+
+      this.persist(threadId);
+      if (t.stale) this.retire(t);
+      // A cancelled turn was stopped by the user, so there's nothing new to tell them about.
+      if (event.status !== 'cancelled') this.deps.onTurnFinished(threadId);
+      if (event.withdrawn)
+        this.deps.onTurnWithdrawn(threadId, t.events.length === 0);
+    }
+
+    // The memory works in the background after a turn; it doesn't make the thread busy.
+    if (event.type === 'memory.updated') return;
+
+    if (status !== t.status || event.type === 'turn.started') {
+      t.status = status;
+      this.deps.onStatusChanged();
+    }
+  }
+
+  /** Saves the whole thread, which then holds everything the running turn's journal did. */
+  private persist(threadId: string): void {
+    const t = this.live.get(threadId);
+    if (!t) return;
+    if (t.session) t.history = [...t.session.history];
+    this.deps.store.saveThread(threadId, {
+      history: t.history,
+      events: t.events,
+    });
+
+    this.deps.store.clearJournal(threadId);
+    t.version = this.deps.store.threadVersion(threadId);
+    t.saved = t.events.length;
+    t.unsavedFrom = undefined;
+  }
+
+  /** Adds the turn's progress since the last save to its journal: how the conversation moved on, and the new events. */
+  private journal(threadId: string, checkpoint?: Checkpoint): void {
+    if (this.quitting) return;
+    const t = this.live.get(threadId);
+    if (!t) return;
+    const events = t.events.slice(t.saved);
+    if (!checkpoint && events.length === 0) return;
+    // After a failed write, cover the history from where the journal left off, so it can still be replayed in order.
+    const from = t.unsavedFrom;
+
+    if (checkpoint && from !== undefined && from < checkpoint.at && t.session) {
+      checkpoint = {
+        ...checkpoint,
+        at: from,
+        messages: t.session.history.slice(from),
+      };
+    }
+
+    try {
+      this.deps.store.appendJournal(threadId, {
+        ...(checkpoint ? {checkpoint} : {}),
+        events,
+      });
+
+      t.saved = t.events.length;
+      if (checkpoint) t.unsavedFrom = undefined;
+    } catch (err) {
+      // The turn goes on; the next checkpoint tries again, and the thread is saved whole when the turn ends.
+      if (checkpoint)
+        t.unsavedFrom = Math.min(t.unsavedFrom ?? checkpoint.at, checkpoint.at);
+      console.error(`Couldn't save thread ${threadId}'s progress:`, err);
+    }
+  }
+
+  private invalidateLive(t: LiveThread): void {
+    if (!t.session) return;
+    if (t.session.running) t.stale = true;
+    else this.retire(t);
+  }
+
+  /** Drops a thread's session, keeping its history, so the next message starts one with current settings. */
+  private retire(t: LiveThread): void {
+    const session = t.session;
+    // An observation still being written would land in the dropped session's history and be lost; wait for it.
+    const observing = session?.memorySettled;
+
+    if (session && observing) {
+      t.stale = true;
+      void observing.then(() => {
+        if (t.session === session && t.stale && !session.running)
+          this.retire(t);
+      });
+
+      return;
+    }
+
+    if (t.session) {
+      t.history = [...t.session.history];
+      t.session.dispose();
+    }
+
+    t.session = null;
+    t.sandbox = undefined;
+    t.stale = false;
+  }
+
+  /** Threads saved before breakdowns existed only know their context total; estimate the split so the panel can show it. */
+  private async backfillContextBreakdown(
+    threadId: string,
+    t: LiveThread,
+  ): Promise<void> {
+    const last = t.events.findLast(e => e.type === 'context.updated');
+    if (last?.type !== 'context.updated' || last.breakdown) return;
+    if (!this.deps.store.thread(threadId)) return;
+    last.breakdown = estimateContextBreakdown(t.history, last.contextTokens);
+    this.deps.onThreadChanged(threadId);
+  }
+}
+
+/**
+ * For each switch to observations, the message the model's view starts with from there: the observations, and mid-turn
+ * the context and the turn's request, merged into one user message. Built by the session's own `modelView`, so the
+ * context page shows exactly what was sent. Mid-turn, its wording changes once the next turn starts, so both are kept.
+ */
+function leadsOf(
+  messages: Parameters<typeof modelView>[0],
+): NonNullable<ThreadContext['leads']> {
+  const leads: NonNullable<ThreadContext['leads']> = [];
+
+  messages.forEach((m, i) => {
+    const {resume} = memoryMarks(m);
+    if (!resume) return;
+    const next = messages.findIndex((n, j) => j > i && n.role === 'user');
+    const during = modelView(messages.slice(0, i + 1))[0];
+    const after =
+      next === -1 ? during : modelView(messages.slice(0, next + 1))[0];
+
+    if (!during || !after) return;
+    leads.push(
+      structuredClone({from: resume.from, during, after}) as NonNullable<
+        ThreadContext['leads']
+      >[number],
+    );
+  });
+
+  return leads;
+}

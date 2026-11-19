@@ -15,11 +15,11 @@ import {
   machineHas,
   sendCheckout,
   sharedBase,
-} from '../cloud-move';
+} from '../cloud/cloud-move';
 import type {Handlers} from '../dispatcher';
-import {localRepos} from '../git';
+import {localRepos} from '../git/git';
 import type {StoredProject} from '../stores/workspace-store';
-import * as wt from '../worktrees';
+import * as wt from '../worktrees/worktrees';
 
 type CloudHandlers = Pick<
   Handlers,

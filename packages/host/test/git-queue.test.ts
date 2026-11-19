@@ -6,7 +6,7 @@ import type {
   WorktreeResult,
 } from '@n8n-loop/protocol/host-api/types';
 
-import {GitQueue, type GitPlace} from '../src/git-queue.ts';
+import {GitQueue, type GitPlace} from '../src/git/git-queue.ts';
 
 const W1: GitPlace = {projectId: 'p', worktreeId: 'w1', placement: 'local'};
 const LOCAL: GitPlace = {projectId: 'p', worktreeId: null, placement: 'local'};

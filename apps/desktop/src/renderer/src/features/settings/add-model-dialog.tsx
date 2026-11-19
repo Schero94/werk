@@ -25,8 +25,10 @@ export function AddModelDialog({
   onClose,
   onAdd,
   initialMode = 'predefined',
+  defaultCredentialId,
 }: {
   initialMode?: Mode;
+  defaultCredentialId?: string;
   settings: AppSettings;
   onClose: () => void;
   onAdd: (inputs: AddModelInput[]) => Promise<void>;
@@ -83,6 +85,7 @@ export function AddModelDialog({
           <TabsContent value="custom" className="pt-3">
             <CustomTab
               credentials={settings.credentials}
+              defaultCredentialId={defaultCredentialId}
               error={alert}
               onCancel={onClose}
               onSubmit={submit}

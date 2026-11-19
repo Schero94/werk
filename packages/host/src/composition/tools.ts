@@ -9,14 +9,14 @@ import {
 import {mcpAppTool} from '@n8n-loop/mcp';
 
 import type {AppContext} from '../app-context';
-import {automationRunGuidance} from '../automation-run';
+import {automationRunGuidance} from '../automations/automation-run';
 import {browserTools} from '../browser';
-import {codeGuideTools} from '../code-guide';
-import {memoryOn, projectMemoryScopes} from '../long-term-memory';
-import {pageTools} from '../page';
+import {codeGuideTools} from '../canvas/code-guide';
+import {pageTools} from '../canvas/page';
+import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {resolveSubagentModel} from '../runtime';
-import type {ThreadRegistry} from '../thread-registry';
-import {threadStarterHost} from '../thread-starter';
+import type {ThreadRegistry} from '../threads/thread-registry';
+import {threadStarterHost} from '../threads/thread-starter';
 import {threadWorktreeHost} from '../worktrees/thread-move';
 
 type ExtraTools = ConstructorParameters<typeof ThreadRegistry>[0]['extraTools'];

@@ -11,7 +11,6 @@ import {dirname, join, normalize, sep} from 'node:path';
 
 import {
   composeSkill,
-  frontmatter,
   LEARNED_LIMITS,
   type LearnedSkills,
   SKILL_NAME,
@@ -26,7 +25,7 @@ import {findSecrets} from '../secret-scan';
 import {appendLineDurable, readLines, writeFileAtomic} from './durable-file';
 
 /** The folder under the data folder that holds every project's learned skills. */
-export const SKILLS_DIR = 'skills';
+const SKILLS_DIR = 'skills';
 
 /** A scope's folder name: readable, and unique even when two keys read the same once cleaned. */
 export function scopeFolder(scope: MemoryScope): string {
@@ -508,7 +507,3 @@ function trimLog(path: string, max: number) {
   if (lines.length <= max * 1.5) return;
   writeFileAtomic(path, `${lines.slice(-max).join('\n')}\n`);
 }
-
-/** The description of a learned skill's `SKILL.md`, for lists. */
-export const skillDescription = (text: string | undefined) =>
-  (text && frontmatter(text)?.fields.description) || '';

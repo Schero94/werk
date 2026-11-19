@@ -3,7 +3,7 @@ import type {MemoryLearned} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
-import {projectMemoryScopes} from '../long-term-memory';
+import {projectMemoryScopes} from '../memory/long-term-memory';
 
 type MemoryHandlers = Pick<
   Handlers,

@@ -7,11 +7,11 @@ import type {CoreEvent} from '@n8n-loop/protocol';
 import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
 
-import {threadPagesRoot} from '../preview-files';
-import {dropSnapshot} from '../snapshot';
+import {threadPagesRoot} from '../canvas/preview-files';
+import {dropSnapshot} from '../git/snapshot';
 import {type StoredWorktree, sandboxMounts} from '../sources';
-import type {JournalEntry} from '../thread-recovery';
-import type {TurnHistory} from '../turn-history';
+import type {JournalEntry} from '../threads/thread-recovery';
+import type {TurnHistory} from '../threads/turn-history';
 import {ProjectRepo} from './workspace/project-repo';
 import {SelectionState} from './workspace/selection-state';
 import {type ThreadDirs, ThreadFiles} from './workspace/thread-files';

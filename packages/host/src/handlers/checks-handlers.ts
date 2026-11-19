@@ -10,7 +10,7 @@ import type {Placement} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
-import {currentBranch, defaultBranch, isRepo} from '../git';
+import {currentBranch, defaultBranch, isRepo} from '../git/git';
 import {sandboxMounts} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
 import {

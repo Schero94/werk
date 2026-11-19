@@ -1,7 +1,12 @@
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {type Catalog, type SettingsHost, snapshotCatalog} from '@n8n-loop/core';
+import {
+  type Catalog,
+  loadCatalog,
+  type SettingsHost,
+  snapshotCatalog,
+} from '@n8n-loop/core';
 import {type McpProject, McpRegistry, McpService} from '@n8n-loop/mcp';
 import type {MemoryStore} from '@n8n-loop/protocol';
 import type {
@@ -10,38 +15,38 @@ import type {
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
 
-import type {AutomationScheduler} from './automations';
-import {ThemeChoices} from './canvas-theme';
-import {CloudThreads} from './cloud';
+import type {AutomationScheduler} from './automations/automations';
+import {ThemeChoices} from './canvas/canvas-theme';
+import {CloudThreads} from './cloud/cloud';
 import {composeAutomations} from './composition/automations';
 import {composeMemory} from './composition/memory';
 import {sessionTools} from './composition/tools';
-import type {Dreamer} from './dreaming';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {FileWatch} from './file-watch';
-import {GitLocks} from './git-locks';
-import {GitQueue, type GitPlace} from './git-queue';
+import {GitLocks} from './git/git-locks';
+import {GitQueue, type GitPlace} from './git/git-queue';
+import {localThreadRepos} from './git/thread-repos';
+import type {MemoryWatch} from './memory-watch';
+import type {MemoryCallLog} from './memory-watch/call-log';
+import type {Dreamer} from './memory/dreaming';
 import {
   longTermForObserver,
   memoryOn,
   projectMemoryScopes,
-} from './long-term-memory';
-import type {MemoryWatch} from './memory-watch';
-import type {MemoryCallLog} from './memory-watch/call-log';
-import {MessageQueue, type OutgoingMessage} from './message-queue';
+} from './memory/long-term-memory';
+import type {SkillWatch} from './memory/skill-watch';
 import {resolveRuntime} from './runtime';
 import {applySettings} from './settings-apply';
-import type {SkillWatch} from './skill-watch';
 import {sandboxMounts} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
-import {ThreadAttention} from './thread-attention';
-import {ThreadRegistry} from './thread-registry';
-import {localThreadRepos} from './thread-repos';
-import {ThreadSnapshots} from './thread-snapshots';
-import type {LiveRepo} from './turn-history';
+import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
+import {ThreadAttention} from './threads/thread-attention';
+import {ThreadRegistry} from './threads/thread-registry';
+import {ThreadSnapshots} from './threads/thread-snapshots';
+import type {LiveRepo} from './threads/turn-history';
 import {
   modelPricing,
   placements,
@@ -69,6 +74,10 @@ export interface LocalPlaces {
 export class AppContext {
   /** The bundled catalog until models.dev has been fetched or read from cache. */
   catalog: Catalog = snapshotCatalog();
+  /** In-flight catalog refresh, shared by concurrent callers. */
+  private catalogRefresh: Promise<Catalog> | null = null;
+  /** Whether this host is allowed to fetch models.dev (tests disable it to stay offline). */
+  catalogFetchEnabled = true;
   readonly threads: ThreadRegistry;
   /** A workspace push for a status change is already on its way. */
   private statusPushPending = false;
@@ -399,6 +408,32 @@ export class AppContext {
   syncFromDisk(): void {
     this.store.refresh();
     if (this.settings.refresh()) this.threads.invalidateAll();
+  }
+
+  /**
+   * Loads the models.dev catalog from cache or network and updates `this.catalog`.
+   * With `force: true`, bypasses a fresh on-disk cache. Concurrent calls share one request.
+   */
+  refreshCatalog(opts: {force?: boolean} = {}): Promise<Catalog> {
+    if (!this.catalogFetchEnabled) return Promise.resolve(this.catalog);
+    if (this.catalogRefresh && !opts.force) return this.catalogRefresh;
+
+    const run = loadCatalog({
+      cacheFile: join(this.env.dataDir, 'models-catalog.json'),
+      force: opts.force,
+    }).then(c => {
+      this.catalog = c;
+
+      return c;
+    });
+
+    const tracked = run.finally(() => {
+      if (this.catalogRefresh === tracked) this.catalogRefresh = null;
+    });
+
+    this.catalogRefresh = tracked;
+
+    return tracked;
   }
 
   workspace(): Workspace {

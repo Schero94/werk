@@ -331,6 +331,64 @@ test('the catalog cache keeps only the parsed catalog, and an old raw cache is t
   rmSync(dir, {recursive: true, force: true});
 });
 
+test('loadCatalog with force bypasses a fresh cache and falls back to it if the fetch fails', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'catalog-force-'));
+  const cacheFile = join(dir, 'catalog.json');
+  let calls = 0;
+  const first = (async () => {
+    calls++;
+
+    return new Response(JSON.stringify(raw));
+  }) as unknown as typeof fetch;
+
+  await loadCatalog({fetch: first, cacheFile});
+  assert.equal(calls, 1);
+
+  // Without force, the fresh cache is returned without fetching.
+  await loadCatalog({fetch: first, cacheFile});
+  assert.equal(calls, 1);
+
+  // With force, a fresh fetch runs and updates the cache.
+  const updatedRaw = {
+    ...raw,
+    acme: {
+      ...raw.acme,
+      models: {
+        ...raw.acme.models,
+        'm-2': {
+          id: 'm-2',
+          name: 'M2',
+          tool_call: true,
+          limit: {context: 2000, output: 200},
+        },
+      },
+    },
+  };
+
+  const second = (async () => {
+    calls++;
+
+    return new Response(JSON.stringify(updatedRaw));
+  }) as unknown as typeof fetch;
+
+  const refreshed = await loadCatalog({fetch: second, cacheFile, force: true});
+  assert.equal(calls, 2);
+  assert.deepEqual(refreshed.acme?.models.map(m => m.id).sort(), [
+    'm-1',
+    'm-2',
+  ]);
+
+  // If a forced fetch fails, it still falls back to the cached catalog.
+  const failing = (async () => {
+    throw new Error('offline');
+  }) as unknown as typeof fetch;
+
+  const fallback = await loadCatalog({fetch: failing, cacheFile, force: true});
+  assert.deepEqual(fallback.acme?.models.map(m => m.id).sort(), ['m-1', 'm-2']);
+
+  rmSync(dir, {recursive: true, force: true});
+});
+
 test('keys only travel over https, or plain http to this machine', () => {
   assert.equal(baseURLProblem('https://inference.baseten.co/v1'), null);
   assert.equal(baseURLProblem('http://localhost:1234/v1'), null);

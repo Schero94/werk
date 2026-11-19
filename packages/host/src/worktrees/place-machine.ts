@@ -3,8 +3,8 @@ import {join, posix} from 'node:path';
 import type {Placement, WorktreeRepo} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
-import {gitRoots} from '../branch-sync';
-import {type Git, localRepos} from '../git';
+import {gitRoots} from '../git/branch-sync';
+import {type Git, localRepos} from '../git/git';
 import type {StoredProject} from '../stores/workspace-store';
 
 /** The machine a place's checkouts are on: git there, its main checkouts, and where its worktrees go. */

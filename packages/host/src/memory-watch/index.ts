@@ -34,9 +34,6 @@ import type {
   WatchDecision,
 } from './types';
 
-export {DETECTORS} from './detectors';
-export {GUARDS} from './guards';
-export {WATCH_LIMITS} from './limits';
 export type * from './types';
 
 /**
@@ -1230,7 +1227,7 @@ function addsDetails(
  * compares new facts against. The newest few come along too, so a fact worded nothing like its entry still has a
  * chance of meeting it.
  */
-export function nearestTo(
+function nearestTo(
   texts: readonly string[],
   entries: readonly MemoryEntry[],
 ): MemoryEntry[] {
@@ -1253,7 +1250,7 @@ export function nearestTo(
 }
 
 /** The first guard that fails, with its reason, or undefined when all pass. */
-export function runGuards(
+function runGuards(
   guards: readonly Guard[],
   ctx: GuardContext,
 ): {guard: Guard; why: string} | undefined {

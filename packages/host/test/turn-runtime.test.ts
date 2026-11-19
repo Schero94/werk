@@ -3,7 +3,10 @@ import {test} from 'node:test';
 
 import type {CoreEvent, TurnRuntime} from '@n8n-loop/protocol';
 
-import {changedTurnRuntime, lastTurnRuntime} from '../src/turn-runtime.ts';
+import {
+  changedTurnRuntime,
+  lastTurnRuntime,
+} from '../src/threads/turn-runtime.ts';
 
 const stamp: TurnRuntime = {
   model: {id: 'anthropic/claude', name: 'Claude', providerName: 'Anthropic'},

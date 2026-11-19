@@ -27,7 +27,7 @@ async function load() {
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
 
   const {SettingsStore} = await import('../src/stores/settings-store.ts');
-  const {ThreadRegistry} = await import('../src/thread-registry.ts');
+  const {ThreadRegistry} = await import('../src/threads/thread-registry.ts');
 
   return {WorkspaceStore, SettingsStore, ThreadRegistry};
 }

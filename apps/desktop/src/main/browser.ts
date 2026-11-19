@@ -41,7 +41,7 @@ interface Bounds {
 }
 
 /** Turns what the user typed in the address bar into a URL: an address as is, anything else a search. */
-export function toUrl(input: string): string {
+function toUrl(input: string): string {
   const text = input.trim();
   if (/^(https?|about|file):/i.test(text)) return text;
   if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(text))

@@ -12,7 +12,7 @@ import {
 import {allowedFolders} from '@n8n-loop/protocol';
 import type {Sandbox, SandboxFactory} from '@n8n-loop/sandbox';
 
-import type {CloudThreads} from './cloud';
+import type {CloudThreads} from './cloud/cloud';
 import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
@@ -93,7 +93,7 @@ export function resolveRuntime(
 }
 
 /** A thread's own effort when its model offers it (an automation's run keeps one), else the model's setting. */
-export function threadEffort(
+function threadEffort(
   config: ModelConfig,
   own: string | undefined,
 ): string | null {

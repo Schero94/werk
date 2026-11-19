@@ -33,7 +33,7 @@ function fit(image: NativeImage, edge: number): NativeImage {
 }
 
 /** Electron's image library, which also sniffs pasted images stored without an extension. */
-export const electronImages: ImageCodec = {
+const electronImages: ImageCodec = {
   downscale(bytes, mediaType, edge) {
     const image = nativeImage.createFromBuffer(bytes);
     const {width, height} = image.getSize();

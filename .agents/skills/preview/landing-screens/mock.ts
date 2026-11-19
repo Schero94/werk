@@ -590,6 +590,7 @@ const api: Record<string, unknown> = {
       {id: 'openrouter', name: 'OpenRouter', adapter: 'openai-compatible'},
     ]),
   getCatalog: () => later([]),
+  refreshCatalog: () => later([]),
   getThreadContext: () =>
     later({
       system:

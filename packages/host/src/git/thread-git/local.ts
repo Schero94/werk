@@ -15,6 +15,8 @@ import type {
   UnstagedChange,
 } from '@n8n-loop/protocol/host-api/types';
 
+import {locateFile} from '../../locate-file';
+import {mapLimit} from '../../map-limit';
 import {
   currentBranch,
   defaultBranch,
@@ -22,10 +24,15 @@ import {
   hasUpstream,
   isRepo,
   localRepos,
-} from '../../git';
-import type {GitLocks} from '../../git-locks';
-import {locateFile} from '../../locate-file';
-import {mapLimit} from '../../map-limit';
+} from '../git';
+import type {GitLocks} from '../git-locks';
+import {
+  type LineCounts,
+  LOG_FORMAT,
+  lineCounts,
+  parseLog,
+  parseNumstat,
+} from '../parse';
 import {
   branchLines,
   commitFiles,
@@ -45,14 +52,7 @@ import {
   textNumstat,
   unstageFiles,
   workingFiles,
-} from '../../thread-commit';
-import {
-  type LineCounts,
-  LOG_FORMAT,
-  lineCounts,
-  parseLog,
-  parseNumstat,
-} from '../parse';
+} from '../thread-commit';
 import {asError, DIFF_CONCURRENCY, type ThreadGit} from './thread-git';
 
 export interface Folder {

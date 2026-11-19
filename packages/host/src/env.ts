@@ -1,6 +1,6 @@
 import type {CloudProvider, SandboxFactory} from '@n8n-loop/sandbox';
 
-import type {PageInspector} from './canvas-check';
+import type {PageInspector} from './canvas/canvas-check';
 
 /**
  * Encrypts secrets (API keys, MCP secrets and tokens) before they're saved in settings. The desktop app uses the OS

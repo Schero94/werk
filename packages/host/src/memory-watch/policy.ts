@@ -10,7 +10,7 @@ import {
   type PermissionRule,
 } from '@n8n-loop/protocol';
 
-import type {ProjectMemoryScopes} from '../long-term-memory';
+import type {ProjectMemoryScopes} from '../memory/long-term-memory';
 import {WATCH_LIMITS} from './limits';
 import {overlap} from './text';
 import type {GuardContext} from './types';

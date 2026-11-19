@@ -2,7 +2,7 @@ import {generateCommitMessage} from '@n8n-loop/core';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
-import {git, isRepo} from '../git';
+import {git, isRepo} from '../git/git';
 import {smallThreadModel} from '../thread-model';
 
 /** How much of the staged diff the model reads; past it the file list (from `--stat`) still tells the whole story. */

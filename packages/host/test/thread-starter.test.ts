@@ -8,7 +8,7 @@ import type {CoreEvent} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../src/app-context.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
-import {threadStarterHost} from '../src/thread-starter.ts';
+import {threadStarterHost} from '../src/threads/thread-starter.ts';
 
 function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-starter-'));

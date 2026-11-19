@@ -370,6 +370,8 @@ export interface LoadCatalogOptions {
   fetch?: typeof fetch;
   /** Skip the network and use the cache or snapshot only. */
   offline?: boolean;
+  /** Ignore a fresh cache and fetch from models.dev now. */
+  force?: boolean;
   timeoutMs?: number;
 }
 
@@ -386,7 +388,7 @@ const PARSE_VERSION = 2;
 export async function loadCatalog(
   opts: LoadCatalogOptions = {},
 ): Promise<Catalog> {
-  const {cacheFile, offline = false, timeoutMs = 8000} = opts;
+  const {cacheFile, offline = false, force = false, timeoutMs = 8000} = opts;
   const doFetch = opts.fetch ?? fetch;
 
   let cached: Catalog | undefined;
@@ -422,7 +424,11 @@ export async function loadCatalog(
     } catch {}
   }
 
-  if (cached && (fresh || offline) && Object.keys(cached).length > 0)
+  if (
+    cached &&
+    ((fresh && !force) || offline) &&
+    Object.keys(cached).length > 0
+  )
     return cached;
 
   if (!offline) {

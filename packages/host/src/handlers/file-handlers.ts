@@ -32,10 +32,10 @@ import type {
 import {fileView} from '@n8n-loop/protocol/host-api/preview';
 
 import type {AppContext} from '../app-context';
+import {stageLocalFile, stagePendingPage} from '../canvas/preview';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {locateFile} from '../locate-file';
-import {stageLocalFile, stagePendingPage} from '../preview';
 import {ripgrepArgs} from '../search-args';
 
 /** Past these a file isn't shown in a tab: open it in its own app instead. */

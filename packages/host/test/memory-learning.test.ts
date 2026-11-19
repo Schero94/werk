@@ -8,8 +8,6 @@ import {test} from 'node:test';
 import type {MemoryKind, MemoryModel} from '@n8n-loop/core';
 import type {MemoryEntry, MemoryScope} from '@n8n-loop/protocol';
 
-import {importLegacyMemory} from '../src/memory-import.ts';
-import {codeNames, goneFromCode} from '../src/memory-source.ts';
 import {strengthOf} from '../src/memory-watch/evidence.ts';
 import {
   type ClassifyFn,
@@ -18,6 +16,8 @@ import {
   type WatchCandidate,
 } from '../src/memory-watch/index.ts';
 import {WATCH_LIMITS} from '../src/memory-watch/limits.ts';
+import {importLegacyMemory} from '../src/memory/memory-import.ts';
+import {codeNames, goneFromCode} from '../src/memory/memory-source.ts';
 import {JsonMemoryStore} from '../src/stores/memory-store.ts';
 import type {WorkspaceStore} from '../src/stores/workspace-store.ts';
 import {testEnv} from './host-env.ts';

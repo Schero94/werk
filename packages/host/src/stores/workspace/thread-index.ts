@@ -6,7 +6,7 @@ import {hostId} from '../../host-id';
 import type {ThreadMeta, ThreadRunOptions} from './types';
 import type {WorkspaceFile} from './workspace-file';
 
-export const MAX_TITLE = 60;
+const MAX_TITLE = 60;
 
 /** What a thread's metadata may be changed to after it's made. */
 export type ThreadPatch = Partial<

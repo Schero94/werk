@@ -3,8 +3,8 @@ import {test} from 'node:test';
 
 import {type CoreEvent, STEERED} from '@n8n-loop/protocol';
 
-import {forkThreadData} from '../src/fork.ts';
 import type {History} from '../src/stores/workspace-store.ts';
+import {forkThreadData} from '../src/threads/fork.ts';
 import {threadUsage} from '../src/usage.ts';
 
 let seq = 0;

@@ -21,7 +21,7 @@ interface PairingCode {
 }
 
 /** How long a pairing code works. */
-export const PAIRING_MS = 10 * 60 * 1000;
+const PAIRING_MS = 10 * 60 * 1000;
 
 const hash = (token: string) =>
   createHash('sha256').update(token).digest('hex');

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {test} from 'node:test';
 
-import {ownerAlive} from '../src/dreaming.ts';
+import {ownerAlive} from '../src/memory/dreaming.ts';
 
 test('a lease taken by a copy of the app that has exited no longer holds', () => {
   assert.equal(ownerAlive(`${process.pid}-${Date.now()}`), true);

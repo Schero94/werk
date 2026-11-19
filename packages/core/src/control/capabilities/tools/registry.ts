@@ -47,5 +47,9 @@ export const tools: Readonly<Record<ToolName, Tool>> = {
 /** Tools by the name the model sees. */
 export type Tools = Record<string, Tool>;
 
-/** The built-in tools as a tool set, for looking up by any name. */
+/**
+ * The built-in tools as a tool set, for looking up by any name.
+ *
+ * @alias
+ */
 export const builtinTools: Tools = tools;

@@ -7,9 +7,10 @@ import type {
 import type {
   AppSettings,
   CredentialSummary,
+  ProviderSummary,
 } from '@n8n-loop/protocol/host-api/types';
-import {CircleAlertIcon, SearchIcon} from 'lucide-react';
-import {useState} from 'react';
+import {CircleAlertIcon, RefreshCwIcon, SearchIcon} from 'lucide-react';
+import {useEffect, useState} from 'react';
 
 import {PlusIcon} from '@/components/icons';
 import {
@@ -24,6 +25,8 @@ import {
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {AddCredentialDialog} from './add-credential-dialog';
@@ -33,7 +36,6 @@ import {ModelControls} from './model-controls';
 import {ProviderCard, quietOthers, RECOMMENDED_PROVIDER} from './provider-card';
 import {ProviderPage} from './provider-page';
 import {TaskModels} from './task-models';
-import {useProviders} from './use-settings';
 
 export interface CredentialActions {
   add: (input: CredentialInput) => Promise<void>;
@@ -72,10 +74,40 @@ export function ModelsTab({
   onCredentials: CredentialActions;
   onSave: Save;
 }) {
-  const providers = useProviders();
+  const [providers, setProviders] = useState<ProviderSummary[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    host
+      .getProviders()
+      .then(list => {
+        if (!cancelled) setProviders(list);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const refreshCatalog = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+
+    try {
+      await host.refreshCatalog();
+      setProviders(await host.getProviders());
+      setError(null);
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const run: Run = async action => {
     try {
@@ -134,7 +166,27 @@ export function ModelsTab({
 
   return (
     <>
-      <SettingsHeader title="Models" description={blurb} />
+      <SettingsHeader title="Models" description={blurb}>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label="Refresh model catalog"
+                disabled={refreshing}
+                onClick={() => void refreshCatalog()}
+              />
+            }
+          >
+            <RefreshCwIcon
+              size={13}
+              className={refreshing ? 'animate-spin' : undefined}
+            />
+          </TooltipTrigger>
+          <TooltipContent>Refresh model catalog</TooltipContent>
+        </Tooltip>
+      </SettingsHeader>
 
       <SettingsGroup>
         <SettingsGroupTitle>Connected</SettingsGroupTitle>
