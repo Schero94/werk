@@ -1,7 +1,7 @@
-import type {AppContext} from './app-context';
+import type {AppContext} from '../app-context';
+import type {StoredProject} from '../stores/workspace-store';
 import {type Git, localRepos} from './git';
 import {GitLocks} from './git-locks';
-import type {StoredProject} from './stores/workspace-store';
 
 /** The git repositories among the project's folders, each once. */
 export async function gitRoots(

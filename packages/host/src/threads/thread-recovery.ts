@@ -6,7 +6,7 @@ import {
 } from '@n8n-loop/core';
 import type {CoreEvent, Usage} from '@n8n-loop/protocol';
 
-import type {ThreadData} from './stores/workspace-store';
+import type {ThreadData} from '../stores/workspace-store';
 
 /**
  * One line of a thread's journal: how its conversation moved on (a session checkpoint) and the events since the line

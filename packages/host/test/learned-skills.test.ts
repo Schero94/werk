@@ -18,7 +18,7 @@ import {
 } from '@n8n-loop/core';
 import {LOAD_SKILL, type CoreEvent, WRITE_SKILL} from '@n8n-loop/protocol';
 
-import {SkillWatch} from '../src/skill-watch';
+import {SkillWatch} from '../src/memory/skill-watch';
 import {SkillStores, scopeFolder} from '../src/stores/skill-store';
 
 const DAY = 24 * 60 * 60_000;

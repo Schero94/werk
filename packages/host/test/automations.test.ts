@@ -7,9 +7,9 @@ import {test} from 'node:test';
 import type {CoreEvent} from '@n8n-loop/protocol';
 import type {AutomationInput} from '@n8n-loop/protocol/host-api/automations';
 
-import {saveAttachment} from '../src/attachments.ts';
-import {AutomationScheduler} from '../src/automations.ts';
+import {AutomationScheduler} from '../src/automations/automations.ts';
 import {passthroughImages} from '../src/env.ts';
+import {saveAttachment} from '../src/threads/attachments.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;

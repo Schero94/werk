@@ -11,8 +11,8 @@ import {dirname, join} from 'node:path';
 import type {AgentRecord, AgentStore} from '@n8n-loop/core';
 import type {CoreEvent} from '@n8n-loop/protocol';
 
-import {type JournalEntry, recoverThread} from '../../thread-recovery';
-import {TurnHistory} from '../../turn-history';
+import {type JournalEntry, recoverThread} from '../../threads/thread-recovery';
+import {TurnHistory} from '../../threads/turn-history';
 import {appendLineDurable, readLines, writeFileAtomic} from '../durable-file';
 import {fileVersion} from '../file-version';
 import {packHistory, unpackHistory} from '../thread-packing';

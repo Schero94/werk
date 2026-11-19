@@ -5,7 +5,10 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {canonicalRemote, refreshRepoIdentities} from '../src/repo-identity.ts';
+import {
+  canonicalRemote,
+  refreshRepoIdentities,
+} from '../src/git/repo-identity.ts';
 import {fromPortable, toPortable} from '../src/stores/portable-paths.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
 

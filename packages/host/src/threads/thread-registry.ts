@@ -15,16 +15,16 @@ import type {
   ThreadStatus,
 } from '@n8n-loop/protocol/host-api/types';
 
-import {attachmentReader, saveAttachment} from './attachments';
-import {type ImageCodec, passthroughImages} from './env';
-import type {Runtime} from './runtime';
-import type {SettingsStore} from './stores/settings-store';
+import {type ImageCodec, passthroughImages} from '../env';
+import {editsIn, type PathEdits} from '../git/thread-commit';
+import type {Runtime} from '../runtime';
+import type {SettingsStore} from '../stores/settings-store';
 import type {
   History,
   ThreadData,
   WorkspaceStore,
-} from './stores/workspace-store';
-import {editsIn, type PathEdits} from './thread-commit';
+} from '../stores/workspace-store';
+import {attachmentReader, saveAttachment} from './attachments';
 import {changedTurnRuntime, turnRuntime} from './turn-runtime';
 
 /** A thread that has been opened since launch. Its session is created lazily and dropped when settings change. */

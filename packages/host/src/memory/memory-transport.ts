@@ -5,8 +5,8 @@ import type {
   Pushes,
 } from '@n8n-loop/protocol/host-api/ipc';
 
-import type {DispatchOptions, Dispatcher} from './dispatcher.ts';
-import type {HostEvents, PushName} from './events.ts';
+import type {DispatchOptions, Dispatcher} from '../dispatcher.ts';
+import type {HostEvents, PushName} from '../events.ts';
 
 export interface HostClient {
   invoke<K extends InvokeName>(

@@ -8,6 +8,7 @@ import type {
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
+import {refreshRepoIdentities} from '../git/repo-identity';
 import {
   findSetups,
   type FoundServer,
@@ -15,7 +16,6 @@ import {
   liftSecrets,
   secretName,
 } from '../import-sources';
-import {refreshRepoIdentities} from '../repo-identity';
 
 /** What the other agents have, with what this host already has marked. */
 function scan(ctx: AppContext): FoundSetup {

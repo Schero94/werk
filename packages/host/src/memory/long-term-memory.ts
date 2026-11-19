@@ -5,7 +5,7 @@ import {
   memoryScopeKey,
 } from '@n8n-loop/protocol';
 
-import type {WorkspaceStore} from './stores/workspace-store';
+import type {WorkspaceStore} from '../stores/workspace-store';
 
 export interface ProjectMemoryScopes {
   /** Where facts about the project go: its first repository's, keyed on the remote, else the project's own. */

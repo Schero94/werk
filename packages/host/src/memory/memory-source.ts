@@ -8,10 +8,10 @@ import {
   memoryScopeKey,
 } from '@n8n-loop/protocol';
 
-import {localGitProbe} from './git-host';
+import {localGitProbe} from '../git/git-host';
+import {sandboxMounts} from '../sources';
+import type {WorkspaceStore} from '../stores/workspace-store';
 import {projectMemoryScopes} from './long-term-memory';
-import {sandboxMounts} from './sources';
-import type {WorkspaceStore} from './stores/workspace-store';
 
 const MAX_BYTES = 200_000;
 

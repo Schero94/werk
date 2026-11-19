@@ -6,7 +6,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import type {CloudSandbox} from '@n8n-loop/sandbox';
 
-import {CloudGit, type CloudLock} from '../../cloud-git';
+import {CloudGit, type CloudLock} from '../../cloud/cloud-git';
 import {mapLimit} from '../../map-limit';
 import {asError, DIFF_CONCURRENCY, type ThreadGit} from './thread-git';
 

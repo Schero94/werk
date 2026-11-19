@@ -7,7 +7,7 @@ import {
   runDigest,
 } from '@n8n-loop/protocol/host-api/automations';
 
-import type {AppContext} from './app-context';
+import type {AppContext} from '../app-context';
 
 /** How much of a thread's last answer `check` gives the agent about one thread. */
 const ANSWER_CHARS = 4000;

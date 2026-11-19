@@ -12,7 +12,7 @@ import {
 } from '@n8n-loop/protocol/host-api/thread-bundle';
 import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 
-import {threadPagesRoot} from '../preview-files';
+import {threadPagesRoot} from '../canvas/preview-files';
 import {readJsonFile} from '../stores/json-file';
 import type {SettingsStore} from '../stores/settings-store';
 import type {WorkspaceStore} from '../stores/workspace-store';

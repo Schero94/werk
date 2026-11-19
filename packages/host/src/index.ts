@@ -12,20 +12,20 @@ export {
   conflictState,
   finishConflicts,
   resolveConflict,
-} from './conflicts.ts';
+} from './git/conflicts.ts';
 export {
   type PageThumbnailer,
   previewHandler,
   stagePendingPage,
-} from './preview.ts';
-export {pageTools} from './page.ts';
+} from './canvas/preview.ts';
+export {pageTools} from './canvas/page.ts';
 export {
   injectScript,
   isInside,
   snapshotFolder,
   threadPagesRoot,
-} from './preview-files.ts';
-export {codeGuideTools, readCodeGuide} from './code-guide.ts';
+} from './canvas/preview-files.ts';
+export {codeGuideTools, readCodeGuide} from './canvas/code-guide.ts';
 export {sandboxMounts} from './sources.ts';
 export {threadUsage} from './usage.ts';
 export {Dispatcher, type DispatchOptions, type Handlers} from './dispatcher.ts';
@@ -41,14 +41,14 @@ export {
 } from './env.ts';
 export {HostEvents, type PushListener, type PushName} from './events.ts';
 export {hostId} from './host-id.ts';
-export type {PageInspection, PageInspector} from './canvas-check.ts';
+export type {PageInspection, PageInspector} from './canvas/canvas-check.ts';
 export {KeyCipher, plainCipher} from './key-cipher.ts';
-export {cloudBranch, cloudRepos, CloudThreads} from './cloud.ts';
+export {cloudBranch, cloudRepos, CloudThreads} from './cloud/cloud.ts';
 export {adoptLoginShellPath} from './platform.ts';
 export {findPersonalData} from './pii-scan.ts';
 export {findSecrets} from './secret-scan.ts';
-export {connectInMemory, type HostClient} from './memory-transport.ts';
-export {type GitHost, localGit} from './git-host.ts';
+export {connectInMemory, type HostClient} from './memory/memory-transport.ts';
+export {type GitHost, localGit} from './git/git-host.ts';
 export {
   DEFAULT_MAX_DIFF_FILE_BYTES,
   type NotCarried,
@@ -57,7 +57,7 @@ export {
   type TurnDiff,
   turnDiff,
   workingTree,
-} from './turns.ts';
+} from './threads/turns.ts';
 export {
   DEFAULT_MAX_SNAPSHOT_BYTES,
   dropSnapshot,
@@ -73,4 +73,4 @@ export {
   type SnapshotResult,
   snapshotRef,
   snapshotThread,
-} from './snapshot.ts';
+} from './git/snapshot.ts';

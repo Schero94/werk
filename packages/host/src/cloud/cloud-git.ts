@@ -7,8 +7,8 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import type {CloudSandbox} from '@n8n-loop/sandbox';
 
-import {GitLocks} from './git-locks';
-import {porcelainNames, textNumstat} from './thread-commit';
+import {GitLocks} from '../git/git-locks';
+import {porcelainNames, textNumstat} from '../git/thread-commit';
 
 /** The host's git locks and the project whose cloud machine the box is on. */
 export interface CloudLock {

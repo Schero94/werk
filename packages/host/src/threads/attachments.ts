@@ -11,7 +11,7 @@ import {
 } from '@n8n-loop/protocol/host-api/inputs';
 import {fileView} from '@n8n-loop/protocol/host-api/preview';
 
-import type {DesktopShell, ImageCodec} from './env';
+import type {DesktopShell, ImageCodec} from '../env';
 
 /** Longest image edge sent to the model; larger images cost more tokens without helping it. */
 const MAX_IMAGE_EDGE = 1568;

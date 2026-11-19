@@ -12,7 +12,7 @@ import {
 import {allowedFolders} from '@n8n-loop/protocol';
 import type {Sandbox, SandboxFactory} from '@n8n-loop/sandbox';
 
-import type {CloudThreads} from './cloud';
+import type {CloudThreads} from './cloud/cloud';
 import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {StoredProject, WorkspaceStore} from './stores/workspace-store';

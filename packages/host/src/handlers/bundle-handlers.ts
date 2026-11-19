@@ -7,7 +7,7 @@ import {BUNDLE_EXTENSION} from '@n8n-loop/protocol/host-api/thread-bundle';
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
-import {currentBranch, git, isRepo} from '../git';
+import {currentBranch, git, isRepo} from '../git/git';
 import {
   buildThreadExport,
   finishExport,

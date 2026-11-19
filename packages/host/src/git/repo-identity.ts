@@ -1,7 +1,7 @@
 import type {RepoIdentity} from '@n8n-loop/protocol/host-api/types';
 
+import type {WorkspaceStore} from '../stores/workspace-store';
 import {defaultBranch, git, repoRoot} from './git';
-import type {WorkspaceStore} from './stores/workspace-store';
 
 /**
  * One name for a repository however it was cloned: `git@github.com:acme/api.git`, `https://user:token@github.com/acme/api`

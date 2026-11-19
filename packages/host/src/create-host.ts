@@ -6,6 +6,7 @@ import {AppContext} from './app-context';
 import {Dispatcher, type Handlers} from './dispatcher';
 import type {HostEnv} from './env';
 import {HostEvents} from './events';
+import {refreshRepoIdentities} from './git/repo-identity';
 import {automationHandlers} from './handlers/automation-handlers';
 import {bundleHandlers} from './handlers/bundle-handlers';
 import {cloudHandlers} from './handlers/cloud-handlers';
@@ -19,10 +20,9 @@ import {skillHandlers} from './handlers/skill-handlers';
 import {threadHandlers} from './handlers/thread-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
-import {refreshRepoIdentities} from './repo-identity';
-import {reviewHandlers} from './review';
 import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
+import {reviewHandlers} from './threads/review';
 
 function hostHandlers(ctx: AppContext) {
   const threads = threadHandlers(ctx);

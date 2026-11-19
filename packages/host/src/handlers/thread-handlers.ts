@@ -15,24 +15,24 @@ import type {AttachmentInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
+import {readCodeGuide} from '../canvas/code-guide';
+import {stagePendingFile, stagePendingPage} from '../canvas/preview';
+import type {Handlers} from '../dispatcher';
+import {requireDesktop} from '../env';
+import type {OtherThread} from '../git/thread-commit';
+import {CloudThreadGit} from '../git/thread-git/cloud';
+import {LocalThreadGit} from '../git/thread-git/local';
+import type {ThreadGit} from '../git/thread-git/thread-git';
+import type {ThreadMeta} from '../stores/workspace-store';
+import {artifactsIn, RECENT_THREADS} from '../threads/artifacts';
 import {
   attachmentImage,
   attachmentPreview,
   attachmentText,
   openAttachment,
   saveAttachment,
-} from '../attachments';
-import {readCodeGuide} from '../code-guide';
-import type {Handlers} from '../dispatcher';
-import {requireDesktop} from '../env';
-import {forkThreadData} from '../fork';
-import {CloudThreadGit} from '../git/thread-git/cloud';
-import {LocalThreadGit} from '../git/thread-git/local';
-import type {ThreadGit} from '../git/thread-git/thread-git';
-import {stagePendingFile, stagePendingPage} from '../preview';
-import type {ThreadMeta} from '../stores/workspace-store';
-import type {OtherThread} from '../thread-commit';
-import {artifactsIn, RECENT_THREADS} from '../threads/artifacts';
+} from '../threads/attachments';
+import {forkThreadData} from '../threads/fork';
 import {threadAfter, threadBefore} from '../threads/sidebar-order';
 
 type ThreadHandlers = Pick<

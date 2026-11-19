@@ -4,7 +4,10 @@ import {test} from 'node:test';
 import type {CoreEvent, TurnStatus} from '@n8n-loop/protocol';
 import type {QueuedMessage} from '@n8n-loop/protocol/host-api/types';
 
-import {MessageQueue, type OutgoingMessage} from '../src/message-queue.ts';
+import {
+  MessageQueue,
+  type OutgoingMessage,
+} from '../src/threads/message-queue.ts';
 
 const T = 'thread';
 

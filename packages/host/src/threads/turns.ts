@@ -1,5 +1,5 @@
-import {type GitHost, localGit, tryGit} from './git-host.ts';
-import {pathspecs} from './snapshot.ts';
+import {type GitHost, localGit, tryGit} from '../git/git-host.ts';
+import {pathspecs} from '../git/snapshot.ts';
 
 /** Files bigger than this aren't carried in a turn's diff; the diff names them so a rebuild can say what's missing. */
 export const DEFAULT_MAX_DIFF_FILE_BYTES = 1024 * 1024;

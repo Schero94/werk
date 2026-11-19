@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {currentBranch, git, listWorktrees} from '../src/git.ts';
+import {currentBranch, git, listWorktrees} from '../src/git/git.ts';
 import {sandboxMounts, worktreeProblem} from '../src/sources.ts';
 import {
   branchStatus,
@@ -15,7 +15,7 @@ import {
   removeWorktrees,
   swapWorktrees,
   syncWorktrees,
-} from '../src/worktrees.ts';
+} from '../src/worktrees/worktrees.ts';
 
 const sh = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();

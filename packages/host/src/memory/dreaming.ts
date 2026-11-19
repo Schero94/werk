@@ -15,10 +15,10 @@ import {
 } from '@n8n-loop/protocol';
 import type {UsageEntry} from '@n8n-loop/protocol/host-api/types';
 
-import type {HostEnv} from './env';
-import {writeFileAtomic} from './stores/durable-file';
-import {readJsonFile} from './stores/json-file';
-import {dayKey} from './usage';
+import type {HostEnv} from '../env';
+import {writeFileAtomic} from '../stores/durable-file';
+import {readJsonFile} from '../stores/json-file';
+import {dayKey} from '../usage';
 
 /** Dreaming's model calls show on the usage page under this pseudo-thread. */
 export const DREAM_THREAD_ID = 'memory-dreaming';

@@ -11,7 +11,7 @@ import {
 } from '@n8n-loop/protocol/host-api/code-guide';
 import {LocalSandbox} from '@n8n-loop/sandbox';
 
-import {codeGuideTools, readCodeGuide} from '../src/code-guide.ts';
+import {codeGuideTools, readCodeGuide} from '../src/canvas/code-guide.ts';
 import {connectInMemory, createHost} from '../src/index.ts';
 import {artifactsIn} from '../src/threads/artifacts.ts';
 import {testEnv} from './host-env.ts';

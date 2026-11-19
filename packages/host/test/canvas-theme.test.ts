@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {themeCss} from '../src/canvas-theme';
+import {themeCss} from '../src/canvas/canvas-theme';
 
 const modes = (css: string) => css.split(':root[data-mode="dark"]');
 

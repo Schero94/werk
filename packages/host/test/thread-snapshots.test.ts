@@ -14,7 +14,7 @@ test('a worktree thread is snapshotted, owned by this host, and its snapshot dro
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
 
   const {SettingsStore} = await import('../src/stores/settings-store.ts');
-  const {ThreadSnapshots} = await import('../src/thread-snapshots.ts');
+  const {ThreadSnapshots} = await import('../src/threads/thread-snapshots.ts');
   const {hostId} = await import('../src/index.ts');
 
   const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-snap-data-'));
@@ -50,7 +50,7 @@ test('a worktree thread is snapshotted, owned by this host, and its snapshot dro
   assert.equal(thread.owner?.hostId, hostId(dataDir));
 
   writeFileSync(path.join(repo, 'a.txt'), 'two\n');
-  const {localThreadRepos} = await import('../src/thread-repos.ts');
+  const {localThreadRepos} = await import('../src/git/thread-repos.ts');
   const snapshots = new ThreadSnapshots(
     store,
     new SettingsStore(testEnv(dataDir)),
@@ -72,8 +72,8 @@ test('a Local thread records each turn, and its history rebuilds it in a fresh c
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
 
   const {SettingsStore} = await import('../src/stores/settings-store.ts');
-  const {ThreadSnapshots} = await import('../src/thread-snapshots.ts');
-  const {localThreadRepos} = await import('../src/thread-repos.ts');
+  const {ThreadSnapshots} = await import('../src/threads/thread-snapshots.ts');
+  const {localThreadRepos} = await import('../src/git/thread-repos.ts');
   const {rebuildWorkspace} = await import('../src/index.ts');
 
   const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-snap-data-'));
@@ -141,8 +141,8 @@ test('turn history over its cap squashes the oldest turns into one patch', async
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
 
   const {SettingsStore} = await import('../src/stores/settings-store.ts');
-  const {ThreadSnapshots} = await import('../src/thread-snapshots.ts');
-  const {localThreadRepos} = await import('../src/thread-repos.ts');
+  const {ThreadSnapshots} = await import('../src/threads/thread-snapshots.ts');
+  const {localThreadRepos} = await import('../src/git/thread-repos.ts');
   const {listTurnSnapshots, rebuildWorkspace} = await import('../src/index.ts');
 
   const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-snap-data-'));

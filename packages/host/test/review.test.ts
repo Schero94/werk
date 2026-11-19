@@ -11,7 +11,7 @@ import {
   numberedDiff,
   readReview,
   writeReview,
-} from '../src/review.ts';
+} from '../src/threads/review.ts';
 
 test('a saved review reads back, and a missing or broken one reads as empty', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'review-'));

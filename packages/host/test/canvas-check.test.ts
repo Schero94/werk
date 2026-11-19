@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {looksLikeAppUi} from '../src/canvas-check';
+import {looksLikeAppUi} from '../src/canvas/canvas-check';
 
 test('an app mockup reads as UI', () => {
   const html = `<h1>Settings</h1><aside class="sidebar"><nav>

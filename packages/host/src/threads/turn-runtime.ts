@@ -5,8 +5,8 @@ import type {
   TurnRuntime,
 } from '@n8n-loop/protocol';
 
-import type {Runtime} from './runtime';
-import type {SettingsStore} from './stores/settings-store';
+import type {Runtime} from '../runtime';
+import type {SettingsStore} from '../stores/settings-store';
 
 /** How a turn on `runtime` runs with the current settings: what `turn.started` records (see `TurnRuntime`). */
 export function turnRuntime(

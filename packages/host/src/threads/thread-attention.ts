@@ -1,5 +1,5 @@
-import type {HostEnv} from './env';
-import type {WorkspaceStore} from './stores/workspace-store';
+import type {HostEnv} from '../env';
+import type {WorkspaceStore} from '../stores/workspace-store';
 
 /**
  * Whether the user has seen what a thread did: a thread turns unread when something happens in it while the user

@@ -4,13 +4,13 @@ import {basename} from 'node:path';
 import type {WorktreeHost} from '@n8n-loop/core';
 
 import type {AppContext} from '../app-context';
-import {gitRoots} from '../branch-sync';
-import {localRepos} from '../git';
+import {gitRoots} from '../git/branch-sync';
+import {localRepos} from '../git/git';
 import {sandboxMounts, type StoredWorktree} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
-import * as wt from '../worktrees';
 import {requireRoots} from './place-machine';
 import {nameOf, placementOf, worktreePlaces} from './worktree-service';
+import * as wt from './worktrees';
 
 /** A place's git checkouts, each with the repository it is a copy of. */
 async function placeCheckouts(

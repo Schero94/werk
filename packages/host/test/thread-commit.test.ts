@@ -27,7 +27,7 @@ import {
   sharedFiles,
   stageFiles,
   threadEdits,
-} from '../src/thread-commit.ts';
+} from '../src/git/thread-commit.ts';
 
 const sh = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();

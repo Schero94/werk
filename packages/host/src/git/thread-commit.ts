@@ -14,9 +14,9 @@ import type {CoreEvent} from '@n8n-loop/protocol';
 import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
 import type {SharedFile} from '@n8n-loop/protocol/host-api/types';
 
+import {locateFile} from '../locate-file';
 import {git} from './git';
 import {localGitWithInput} from './git-host';
-import {locateFile} from './locate-file';
 
 interface Folder {
   name: string;

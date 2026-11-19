@@ -15,9 +15,9 @@
 /// <reference path="./raw.d.ts" />
 import {kitUrl} from '@n8n-loop/protocol/host-api/preview';
 
-import kitJs from './canvas/kit.js?raw';
+import kitJs from './kit.js?raw';
 
-import kitCss from './canvas/kit.css?raw';
+import kitCss from './kit.css?raw';
 
 const withKitUrls = (text: string) =>
   text.replaceAll(/__KIT__\/([\w.-]+)/g, (_, file: string) => kitUrl(file));

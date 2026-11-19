@@ -2,7 +2,7 @@ import {readdirSync, readFileSync, statSync} from 'node:fs';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {dirname, join, relative} from 'node:path';
 
-import {readJsonFileAsync} from './stores/json-file';
+import {readJsonFileAsync} from '../stores/json-file';
 
 /**
  * Where a canvas's look comes from, in order: the design saved for the project (one the agent read from the project or

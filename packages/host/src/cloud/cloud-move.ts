@@ -4,8 +4,8 @@ import {join, posix} from 'node:path';
 
 import type {CloudSandbox} from '@n8n-loop/sandbox';
 
-import {localRepos} from './git';
-import {localGitBuffer} from './git-host';
+import {localRepos} from '../git/git';
+import {localGitBuffer} from '../git/git-host';
 
 /**
  * Moving work between this computer and a project's cloud machine without pushing to origin: commits travel as git

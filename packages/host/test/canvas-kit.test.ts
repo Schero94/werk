@@ -3,7 +3,7 @@ import {test} from 'node:test';
 
 import {kitUrl} from '@n8n-loop/protocol/host-api/preview';
 
-import {canvasDocument} from '../src/canvas-kit';
+import {canvasDocument} from '../src/canvas/canvas-kit';
 
 const parts = (doc: string) => {
   const style = /<style>([\s\S]*?)<\/style>/.exec(doc)?.[1] ?? '';

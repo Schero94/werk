@@ -11,13 +11,13 @@ import {
   type MachineFile,
 } from '@n8n-loop/sandbox';
 
-import type {HostEnv} from './env';
-import {Git, git} from './git';
-import type {StoredWorktree} from './sources';
-import type {SettingsStore} from './stores/settings-store';
-import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
-import {repoKey} from './thread-repos';
-import type {LiveRepo} from './turn-history';
+import type {HostEnv} from '../env';
+import {Git, git} from '../git/git';
+import {repoKey} from '../git/thread-repos';
+import type {StoredWorktree} from '../sources';
+import type {SettingsStore} from '../stores/settings-store';
+import type {StoredProject, WorkspaceStore} from '../stores/workspace-store';
+import type {LiveRepo} from '../threads/turn-history';
 
 /** The branch a cloud thread from before project machines worked on, in its own box. */
 export const cloudBranch = (threadId: string) =>

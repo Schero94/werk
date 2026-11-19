@@ -1,6 +1,6 @@
 import {type CoreEvent, isSteered} from '@n8n-loop/protocol';
 
-import type {History, ThreadData} from './stores/workspace-store';
+import type {History, ThreadData} from '../stores/workspace-store';
 
 /**
  * A thread's conversation cut after its first `turns` turns, for a new thread with id `forkId` to continue from.

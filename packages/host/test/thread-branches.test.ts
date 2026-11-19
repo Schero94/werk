@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {branchesToRecord, rehome} from '../src/thread-branches.ts';
+import {branchesToRecord, rehome} from '../src/git/thread-branches.ts';
 
 const wts = [{id: 'w1', branch: 'new-work'}];
 

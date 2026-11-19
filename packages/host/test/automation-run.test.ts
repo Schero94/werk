@@ -9,7 +9,7 @@ import type {
 import {
   automationRunContext,
   automationRunGuidance,
-} from '../src/automation-run.ts';
+} from '../src/automations/automation-run.ts';
 
 /** Tuesday 10 March 2026, 09:00 local time. */
 const NINE = new Date(2026, 2, 10, 9, 0).getTime();

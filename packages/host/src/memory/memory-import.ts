@@ -8,11 +8,11 @@ import {
   memoryScopeKey,
 } from '@n8n-loop/protocol';
 
-import type {MemoryWatch} from './memory-watch';
-import {normalize} from './memory-watch/text';
-import {writeFileAtomic} from './stores/durable-file';
-import {readJsonFile} from './stores/json-file';
-import type {JsonMemoryStore} from './stores/memory-store';
+import type {MemoryWatch} from '../memory-watch';
+import {normalize} from '../memory-watch/text';
+import {writeFileAtomic} from '../stores/durable-file';
+import {readJsonFile} from '../stores/json-file';
+import type {JsonMemoryStore} from '../stores/memory-store';
 
 /**
  * Takes in the long-term memory of an earlier data folder, once. When the app was renamed, the new folder could

@@ -5,7 +5,7 @@ import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
-import {refreshRepoIdentities} from '../repo-identity';
+import {refreshRepoIdentities} from '../git/repo-identity';
 
 type ProjectHandlers = Pick<
   Handlers,

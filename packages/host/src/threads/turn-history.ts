@@ -1,10 +1,10 @@
 import {existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
 
-import type {GitHost} from './git-host';
-import {dropTurnSnapshots} from './snapshot';
-import {writeFileAtomic} from './stores/durable-file';
-import {readJsonFile} from './stores/json-file';
+import type {GitHost} from '../git/git-host';
+import {dropTurnSnapshots} from '../git/snapshot';
+import {writeFileAtomic} from '../stores/durable-file';
+import {readJsonFile} from '../stores/json-file';
 import {type NotCarried, turnDiff} from './turns';
 
 /**

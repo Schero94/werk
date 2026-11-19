@@ -13,17 +13,16 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
-import {gitRoots, refreshWorktreeBranches} from '../branch-sync';
-import * as conflicts from '../conflicts';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
-import {type Git, splitRemoteRef} from '../git';
-import {GitLocks} from '../git-locks';
-import type {GitPlace} from '../git-queue';
+import {gitRoots, refreshWorktreeBranches} from '../git/branch-sync';
+import * as conflicts from '../git/conflicts';
+import {type Git, splitRemoteRef} from '../git/git';
+import {GitLocks} from '../git/git-locks';
+import type {GitPlace} from '../git/git-queue';
 import {mapLimit} from '../map-limit';
 import {sandboxMounts, type StoredWorktree} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
-import * as wt from '../worktrees';
 import {
   currentRepos,
   type PlaceMachine,
@@ -31,6 +30,7 @@ import {
   requireRoots,
   uncommitted,
 } from './place-machine';
+import * as wt from './worktrees';
 
 /** Worktrees whose status is read at once: enough to overlap git's waits, few enough not to swamp the disk. */
 const STATUS_CONCURRENCY = 6;

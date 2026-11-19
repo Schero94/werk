@@ -10,14 +10,14 @@ import {
   type ThreadImportPreview,
 } from '@n8n-loop/protocol/host-api/thread-bundle';
 
-import {ensurePagesIgnored, threadPagesRoot} from '../preview-files';
+import {ensurePagesIgnored, threadPagesRoot} from '../canvas/preview-files';
 import type {SettingsStore} from '../stores/settings-store';
 import type {
   ThreadData,
   ThreadMeta,
   WorkspaceStore,
 } from '../stores/workspace-store';
-import {type JournalEntry, recoverThread} from '../thread-recovery';
+import {type JournalEntry, recoverThread} from '../threads/thread-recovery';
 import {mapStrings, restorePaths} from './scrub';
 import {type BundleFiles, checkEntryName, readZip} from './zip';
 

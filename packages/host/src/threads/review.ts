@@ -16,9 +16,9 @@ import {
 } from '@n8n-loop/protocol/host-api/review';
 import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
 
-import type {AppContext} from './app-context';
-import {eventsTranscript} from './memory-watch/transcript';
-import {readJsonFileAsync} from './stores/json-file';
+import type {AppContext} from '../app-context';
+import {eventsTranscript} from '../memory-watch/transcript';
+import {readJsonFileAsync} from '../stores/json-file';
 
 const reviewPath = (threadDir: string) => join(threadDir, 'review.json');
 

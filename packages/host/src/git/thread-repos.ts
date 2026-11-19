@@ -1,10 +1,10 @@
 import {basename} from 'node:path';
 
+import type {WorkspaceStore} from '../stores/workspace-store';
+import type {LiveRepo} from '../threads/turn-history';
 import {gitRoots} from './branch-sync';
 import {type GitHost, localGit} from './git-host';
 import {canonicalRemote} from './repo-identity';
-import type {WorkspaceStore} from './stores/workspace-store';
-import type {LiveRepo} from './turn-history';
 
 /** How a repository is known on any machine: its canonical remote, else its folder's name. */
 export async function repoKey(

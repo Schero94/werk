@@ -6,7 +6,7 @@ import type {
   WorktreeRepo,
 } from '@n8n-loop/protocol/host-api/types';
 
-import {type Git, localRepos, type Strategy} from './git';
+import {type Git, localRepos, type Strategy} from '../git/git';
 
 /**
  * Worktrees: creating, updating, landing and removing them, and swapping one's branch with Local's. A branch can only

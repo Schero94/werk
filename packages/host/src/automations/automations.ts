@@ -16,8 +16,8 @@ import {
   STILL_GOING,
 } from '@n8n-loop/protocol/host-api/automations';
 
-import {writeFileAtomic} from './stores/durable-file';
-import {readJsonFile} from './stores/json-file';
+import {writeFileAtomic} from '../stores/durable-file';
+import {readJsonFile} from '../stores/json-file';
 
 /** How often the scheduler looks for automations that are due. */
 const TICK_MS = 30_000;

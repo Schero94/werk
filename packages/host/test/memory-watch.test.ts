@@ -12,7 +12,6 @@ import type {
 } from '@n8n-loop/core';
 import type {CoreEvent, MemoryScope, PermissionRule} from '@n8n-loop/protocol';
 
-import {readMemoryStats} from '../src/memory-stats.ts';
 import {
   type ClassifyFn,
   MemoryWatch,
@@ -21,6 +20,7 @@ import {
   type WatchMode,
 } from '../src/memory-watch/index.ts';
 import {replayThreads} from '../src/memory-watch/replay.ts';
+import {readMemoryStats} from '../src/memory/memory-stats.ts';
 import {JsonMemoryStore} from '../src/stores/memory-store.ts';
 import {testEnv} from './host-env.ts';
 

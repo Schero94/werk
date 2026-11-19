@@ -10,37 +10,37 @@ import type {
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
 
-import type {AutomationScheduler} from './automations';
-import {ThemeChoices} from './canvas-theme';
-import {CloudThreads} from './cloud';
+import type {AutomationScheduler} from './automations/automations';
+import {ThemeChoices} from './canvas/canvas-theme';
+import {CloudThreads} from './cloud/cloud';
 import {composeAutomations} from './composition/automations';
 import {composeMemory} from './composition/memory';
 import {sessionTools} from './composition/tools';
-import type {Dreamer} from './dreaming';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
-import {GitLocks} from './git-locks';
-import {GitQueue, type GitPlace} from './git-queue';
+import {GitLocks} from './git/git-locks';
+import {GitQueue, type GitPlace} from './git/git-queue';
+import {localThreadRepos} from './git/thread-repos';
+import type {MemoryWatch} from './memory-watch';
+import type {MemoryCallLog} from './memory-watch/call-log';
+import type {Dreamer} from './memory/dreaming';
 import {
   longTermForObserver,
   memoryOn,
   projectMemoryScopes,
-} from './long-term-memory';
-import type {MemoryWatch} from './memory-watch';
-import type {MemoryCallLog} from './memory-watch/call-log';
-import {MessageQueue, type OutgoingMessage} from './message-queue';
+} from './memory/long-term-memory';
+import type {SkillWatch} from './memory/skill-watch';
 import {resolveRuntime} from './runtime';
 import {applySettings} from './settings-apply';
-import type {SkillWatch} from './skill-watch';
 import {sandboxMounts} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
-import {ThreadAttention} from './thread-attention';
-import {ThreadRegistry} from './thread-registry';
-import {localThreadRepos} from './thread-repos';
-import {ThreadSnapshots} from './thread-snapshots';
-import type {LiveRepo} from './turn-history';
+import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
+import {ThreadAttention} from './threads/thread-attention';
+import {ThreadRegistry} from './threads/thread-registry';
+import {ThreadSnapshots} from './threads/thread-snapshots';
+import type {LiveRepo} from './threads/turn-history';
 import {
   modelPricing,
   placements,

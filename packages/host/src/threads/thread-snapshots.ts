@@ -1,6 +1,6 @@
-import {pushSnapshot, snapshotThread} from './snapshot';
-import type {SettingsStore} from './stores/settings-store';
-import type {WorkspaceStore} from './stores/workspace-store';
+import {pushSnapshot, snapshotThread} from '../git/snapshot';
+import type {SettingsStore} from '../stores/settings-store';
+import type {WorkspaceStore} from '../stores/workspace-store';
 import type {LiveRepo} from './turn-history';
 
 /**
