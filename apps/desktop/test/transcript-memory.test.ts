@@ -107,3 +107,49 @@ test('what was learned sits with the turn it came from', () => {
 
   assert.equal(learnedByTurn([learned(1, true)], [{key: 'c'}]).size, 0);
 });
+
+test('retrying a failed memory save replaces the failed item in place and preserves retrying state', () => {
+  const events = [
+    ev({type: 'turn.started', text: 'hello', at: 1000}),
+    ev({type: 'assistant.delta', text: 'Hi.'}),
+    ev({type: 'turn.finished', status: 'completed', usage, durationMs: 100}),
+    ev({type: 'memory.updated', phase: 'observing', messages: 2}),
+    ev({
+      type: 'memory.updated',
+      phase: 'failed',
+      error: 'overloaded',
+      retrying: true,
+    }),
+  ];
+
+  let t = reduce(emptyTranscript, {type: 'load', events});
+  const failedItem = t.items.at(-1);
+  assert.equal(failedItem?.kind, 'memory');
+  assert.equal(failedItem.phase, 'failed');
+  assert.equal(failedItem.retrying, true);
+  assert.equal(failedItem.error, 'overloaded');
+
+  // Retrying replaces the failed item in place with `observing` (same id, no duplicate).
+  t = reduce(t, {
+    type: 'event',
+    event: ev({type: 'memory.updated', phase: 'observing', messages: 2}),
+  });
+
+  assert.equal(t.items.filter(i => i.kind === 'memory').length, 1);
+  const retrying = t.items.at(-1);
+  assert.equal(retrying?.kind, 'memory');
+  assert.equal(retrying.id, failedItem.id);
+  assert.equal(retrying.phase, 'observing');
+
+  // Failing without `retrying` clears it.
+  t = reduce(t, {
+    type: 'event',
+    event: ev({type: 'memory.updated', phase: 'failed', error: 'still down'}),
+  });
+
+  const exhausted = t.items.at(-1);
+  assert.equal(exhausted?.kind, 'memory');
+  assert.equal(exhausted.phase, 'failed');
+  assert.equal(exhausted.retrying, undefined);
+  assert.equal(exhausted.error, 'still down');
+});

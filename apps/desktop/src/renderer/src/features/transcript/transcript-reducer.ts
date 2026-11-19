@@ -138,6 +138,8 @@ export type Item =
       tokensAfter?: number;
       /** When `failed`, why. */
       error?: string;
+      /** When `failed`, whether an automatic retry is scheduled before the next turn. */
+      retrying?: boolean;
       /** When `observing`, a turn too full to go on is waiting for it. */
       forced?: boolean;
     }
@@ -393,6 +395,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         ...(e.tokensBefore !== undefined && {tokensBefore: e.tokensBefore}),
         ...(e.tokensAfter !== undefined && {tokensAfter: e.tokensAfter}),
         ...(e.error && {error: e.error}),
+        ...(e.retrying && {retrying: true}),
         ...(e.forced && {forced: true}),
       };
 
@@ -404,6 +407,21 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
 
       if (e.phase !== 'observing' && e.phase !== 'resumed' && writing !== -1) {
         items[writing] = {...item, id: items[writing]!.id};
+
+        return {...state, items};
+      }
+
+      // Retrying a failed save right after it failed: replace the failure in place so the chip flips back to "Saving memory…".
+      const failedAt = items.findLastIndex(
+        i => i.kind === 'memory' && i.phase === 'failed',
+      );
+
+      if (
+        e.phase === 'observing' &&
+        failedAt !== -1 &&
+        failedAt === items.length - 1
+      ) {
+        items[failedAt] = {...item, id: items[failedAt]!.id};
 
         return {...state, items};
       }

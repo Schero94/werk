@@ -498,6 +498,11 @@ function Transcript({
             after: 'context-full',
           })
         }
+        onRetryMemory={
+          session.threadId
+            ? () => void host.send({type: 'memory.retry'})
+            : undefined
+        }
         keyFix={keyFix}
         onEditWorkingWords={() => nav.openSettings('editor')}
         onAnswer={answer}

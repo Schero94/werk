@@ -183,13 +183,18 @@ function memoryLabel(item: Extract<Item, {kind: 'memory'}>): {
             hint: 'Context window is nearly full; the agent goes on once the summary is saved.',
           }
         : {text: 'Saving memory…', hint: 'Summarising in the background.'};
-    case 'failed':
+
+    case 'failed': {
+      const retryNote = item.retrying
+        ? 'Will try again shortly.'
+        : 'Will try again on the next turn, or retry now.';
+
       return {
         text: 'Memory save failed',
-        hint: item.error
-          ? `${item.error}. Tried again shortly.`
-          : 'Tried again shortly.',
+        hint: item.error ? `${item.error}. ${retryNote}` : retryNote,
       };
+    }
+
     case 'resumed':
       return item.limit
         ? {
@@ -217,7 +222,15 @@ function memoryLabel(item: Extract<Item, {kind: 'memory'}>): {
  * A quiet row marking where observational memory changed, or is changing, the agent's context; click for why. Inline,
  * it takes the turn footer's text size and spacing instead of its own.
  */
-function MemoryDivider({item, inline}: {item: MemoryItem; inline?: boolean}) {
+function MemoryDivider({
+  item,
+  inline,
+  onRetry,
+}: {
+  item: MemoryItem;
+  inline?: boolean;
+  onRetry?: () => void;
+}) {
   const {text, hint} = memoryLabel(item);
   const size =
     item.tokensAfter === undefined
@@ -227,32 +240,48 @@ function MemoryDivider({item, inline}: {item: MemoryItem; inline?: boolean}) {
   const Icon = item.phase === 'resumed' ? HistoryIcon : BrainIcon;
 
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <div
-            className={cn(
-              'flex items-center gap-1.5 text-muted-soft transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:text-muted-ink',
-              !inline && 'py-1 type-caption',
-              // Hidden until the turn is hovered, like the time; kept while observing, and after a failure.
-              item.phase !== 'observing' &&
-                item.phase !== 'failed' &&
-                'opacity-0 group-hover/turn:opacity-100',
-              item.phase === 'failed' && 'text-danger',
-            )}
-          />
-        }
-      >
-        <Icon size={12} className="shrink-0 opacity-70" />
-        <span
-          className={item.phase === 'observing' ? 'animate-pulse' : undefined}
+    <div
+      className={cn(
+        'flex items-center gap-1.5 text-muted-soft transition-opacity duration-(--duration-fast) ease-(--ease-out)',
+        !inline && 'py-1 type-caption',
+        // Hidden until the turn is hovered, like the time; kept while observing, and after a failure.
+        item.phase !== 'observing' &&
+          item.phase !== 'failed' &&
+          'opacity-0 group-hover/turn:opacity-100',
+        item.phase === 'failed' && 'text-danger',
+      )}
+    >
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <div
+              className={cn(
+                'flex items-center gap-1.5',
+                item.phase !== 'failed' && 'hover:text-muted-ink',
+              )}
+            />
+          }
         >
-          {text}
-        </span>
-        {size && <span className="tabular-nums opacity-70">{size}</span>}
-      </TooltipTrigger>
-      <TooltipContent>{hint}</TooltipContent>
-    </Tooltip>
+          <Icon size={12} className="shrink-0 opacity-70" />
+          <span
+            className={item.phase === 'observing' ? 'animate-pulse' : undefined}
+          >
+            {text}
+          </span>
+          {size && <span className="tabular-nums opacity-70">{size}</span>}
+        </TooltipTrigger>
+        <TooltipContent>{hint}</TooltipContent>
+      </Tooltip>
+      {item.phase === 'failed' && onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="cursor-pointer text-muted-ink underline decoration-hairline-strong underline-offset-2 transition-colors duration-(--duration-fast) ease-(--ease-out) hover:text-ink hover:decoration-ink"
+        >
+          Retry
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -313,15 +342,19 @@ function memorySummary(memory: MemoryItem[]): {
  */
 function MemoryChip({
   summary,
+  onRetry,
 }: {
   summary: NonNullable<ReturnType<typeof memorySummary>>;
+  onRetry?: () => void;
 }) {
   const {resumes, memoryAt, memoryNow, memoryFirst, saves, observing, pending} =
     summary;
 
   // A save under way or failed is shown on its own, so it's seen.
   if (resumes.length === 0 || pending?.phase === 'failed')
-    return pending ? <MemoryDivider item={pending} inline /> : null;
+    return pending ? (
+      <MemoryDivider item={pending} inline onRetry={onRetry} />
+    ) : null;
 
   const allFull = resumes.every(r => r.limit);
 
@@ -464,6 +497,7 @@ export function TranscriptView({
   onContinue,
   onRetry,
   onCondense,
+  onRetryMemory,
   keyFix,
   onAnswer,
   header,
@@ -487,6 +521,8 @@ export function TranscriptView({
   onRetry?: () => void;
   /** Continues a turn that filled the context window from observations; absent hides the button. */
   onCondense?: () => void;
+  /** Retries a failed observational memory save on the latest turn; absent hides the Retry button. */
+  onRetryMemory?: () => void;
   /** Fixes a rejected API key from its error; absent shows the error without a fix. */
   keyFix?: KeyFix;
   onAnswer: Answer;
@@ -626,7 +662,7 @@ export function TranscriptView({
                             ) : (
                               header
                             )}
-                            {segments.slice(hidden).map(seg => {
+                            {segments.slice(hidden).map((seg, i, visible) => {
                               // Memory marks sit beside the turn's cost; a plain reply has no work block, so its footer shows them.
                               const workedId = seg.items.findLast(
                                 i => i.kind === 'worked',
@@ -641,6 +677,9 @@ export function TranscriptView({
                               const footerMarks =
                                 workedId === undefined &&
                                 (seg.recalled || learnedIn.has(seg.key));
+
+                              const isLatest = i === visible.length - 1;
+                              const memory = memorySummary(seg.memory);
 
                               return (
                                 <div
@@ -661,15 +700,20 @@ export function TranscriptView({
                                   ))}
                                   {((seg.fork &&
                                     (onFork || seg.at !== undefined)) ||
-                                    memorySummary(seg.memory) ||
+                                    memory ||
                                     footerMarks) && (
                                     <TurnFooter
                                       at={seg.fork ? seg.at : undefined}
-                                      memory={memorySummary(seg.memory)}
+                                      memory={memory}
                                       marks={footerMarks ? marks : undefined}
                                       onFork={
                                         onFork && seg.fork
                                           ? () => onFork(seg.fork as number)
+                                          : undefined
+                                      }
+                                      onRetryMemory={
+                                        isLatest && !running
+                                          ? onRetryMemory
                                           : undefined
                                       }
                                     />
@@ -1437,15 +1481,30 @@ function TurnFooter({
   onFork,
   memory,
   marks,
+  onRetryMemory,
 }: {
   at?: number;
   onFork?: () => void;
   memory: ReturnType<typeof memorySummary>;
   /** What a turn without a work block was given from long-term memory and taught it: always shown, unlike the rest. */
   marks?: Marks;
+  /** Retries a failed memory save on this turn. */
+  onRetryMemory?: () => void;
 }) {
+  // Always-visible memory states (saving or failed) sit flush left so they don't float past invisible hover-only items.
+  const memoryAlwaysVisible = Boolean(memory?.pending);
+  const hasMeta = Boolean(onFork || at !== undefined);
+
   return (
     <div className="-mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 px-1.5 py-[3px] type-small text-muted-soft">
+      {memoryAlwaysVisible && memory && (
+        <MemoryChip summary={memory} onRetry={onRetryMemory} />
+      )}
+      {memoryAlwaysVisible && hasMeta && (
+        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100">
+          <Dot />
+        </span>
+      )}
       {onFork && <ForkButton onClick={onFork} />}
       {at !== undefined && (
         <time
@@ -1459,12 +1518,14 @@ function TurnFooter({
           {finishedAt(at)}
         </time>
       )}
-      {memory && (onFork || at !== undefined) && (
+      {!memoryAlwaysVisible && memory && hasMeta && (
         <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100">
           <Dot />
         </span>
       )}
-      {memory && <MemoryChip summary={memory} />}
+      {!memoryAlwaysVisible && memory && (
+        <MemoryChip summary={memory} onRetry={onRetryMemory} />
+      )}
       {marks && <MemoryMarks {...marks} className="ml-auto" />}
     </div>
   );

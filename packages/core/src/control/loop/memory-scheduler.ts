@@ -319,6 +319,9 @@ export class MemoryScheduler {
     const failed = (error: string, takenBack = false) => {
       if (!takenBack) this.observeFailures++;
       const durationMs = Date.now() - startedAt;
+      const retrying =
+        !takenBack && this.observeFailures <= MAX_OBSERVER_RETRIES;
+
       this.host.emit({
         type: 'memory.updated',
         phase: 'failed',
@@ -326,6 +329,7 @@ export class MemoryScheduler {
         durationMs,
         messages: pending,
         failures: this.observeFailures,
+        ...(retrying && {retrying: true}),
       });
 
       opts.onMemory?.({
@@ -336,7 +340,7 @@ export class MemoryScheduler {
         failures: this.observeFailures,
       });
 
-      if (!takenBack) this.scheduleRetry();
+      if (retrying) this.scheduleRetry();
     };
 
     // After a turn, a backlog too big for a few Observer calls is caught up over the next turns; when the turn needs
@@ -355,6 +359,16 @@ export class MemoryScheduler {
       .finally(() => {
         this.observing = undefined;
       });
+  }
+
+  /**
+   * Tries a failed observation again on demand, resetting the consecutive failure count so automatic retries and
+   * forced mid-turn waits work again if this attempt also fails.
+   */
+  retry(): void {
+    if (this.observing || this.host.running()) return;
+    this.observeFailures = 0;
+    this.observe(false, this.host.messages.length, true);
   }
 
   /**

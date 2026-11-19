@@ -264,6 +264,10 @@ export class Session {
         this.opts.jobs?.stop(msg.jobId, 'user');
 
         return;
+      case 'memory.retry':
+        this.memory.retry();
+
+        return;
     }
   }
 

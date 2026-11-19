@@ -1367,6 +1367,60 @@ test('a failed observation is tried again after a pause, between turns', async (
   session.dispose();
 });
 
+test('memory.retry retries a failed observation on demand and clears retrying once automatic retries are exhausted', async () => {
+  const {sandbox} = tempSandbox();
+  let calls = 0;
+  const observer = new MockLanguageModelV4({
+    doGenerate: async () => {
+      calls++;
+      if (calls <= 4) throw new Error('overloaded');
+
+      return reply('<observations>\n* 🔴 User said hello\n</observations>');
+    },
+  });
+
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model: new MockLanguageModelV4({doStream: [textStep('Hi.')]}),
+    contextWindow: 1_000_000,
+    memory: {model: {model: observer}, observeAtShare: 0, retryMs: 5},
+    sandbox,
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle({type: 'session.message', text: 'hello'});
+  await session.settled();
+
+  // Wait for the 3 automatic retries to fail as well (4 calls total).
+  const deadline = Date.now() + 2_000;
+
+  while (calls < 4 && Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 15));
+    await session.settled();
+  }
+
+  assert.equal(calls, 4);
+  const failures = events.filter(
+    (e): e is Extract<CoreEvent, {type: 'memory.updated'}> =>
+      e.type === 'memory.updated' && e.phase === 'failed',
+  );
+
+  assert.equal(failures.length, 4);
+  assert.equal(failures[0]?.retrying, true);
+  assert.equal(failures[3]?.retrying, undefined);
+  assert.equal(latestObservation(session.history), undefined);
+
+  await session.handle({type: 'memory.retry'});
+  await session.settled();
+  assert.equal(calls, 5);
+  assert.match(
+    latestObservation(session.history)?.observation.observations ?? '',
+    /said hello/,
+  );
+
+  session.dispose();
+});
+
 test("a model resolved for one-shot requests isn't asked to cache them", () => {
   const harness = modelHarnessFor({
     adapter: 'anthropic',

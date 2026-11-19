@@ -159,6 +159,8 @@ export const ClientMsg = z.discriminatedUnion('type', [
   z.object({type: z.literal('session.cancel')}),
   /** Stops a command running in the background. Stopping the turn doesn't; this does. */
   z.object({type: z.literal('job.stop'), jobId: z.string()}),
+  /** Tries a failed observational memory save again on demand. */
+  z.object({type: z.literal('memory.retry')}),
 ]);
 export type ClientMsg = z.infer<typeof ClientMsg>;
 
@@ -272,6 +274,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     forced: z.boolean().optional(),
     /** When `failed`, failures in a row, this one included. */
     failures: z.number().optional(),
+    /** When `failed`, whether an automatic retry is scheduled before the next turn. */
+    retrying: z.boolean().optional(),
   }),
   /**
    * Long-term memory entries were brought up for the agent because the turn's work touched them: on the user's
