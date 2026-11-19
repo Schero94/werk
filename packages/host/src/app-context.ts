@@ -68,6 +68,7 @@ import type {WorkspaceStore} from './stores/workspace-store';
 import {ThreadRegistry} from './thread-registry';
 import {localThreadRepos} from './thread-repos';
 import {ThreadSnapshots} from './thread-snapshots';
+import {threadStarterHost} from './thread-starter';
 import type {LiveRepo} from './turn-history';
 import {threadWorktreeHost} from './worktrees/thread-move';
 
@@ -427,6 +428,7 @@ export class AppContext {
             ...(store.thread(threadId)?.placement !== 'cloud' && {
               worktree: threadWorktreeHost(this, threadId),
             }),
+            threads: threadStarterHost(this, threadId),
           }),
           ...(memory ? [memory] : []),
         );
