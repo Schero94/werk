@@ -24,7 +24,6 @@ import {
   othersOnly,
   ownVersion,
   plan,
-  serially,
   sharedFiles,
   stageFiles,
   threadEdits,
@@ -138,7 +137,7 @@ test("a shared file commits only this thread's edits, leaving the other's unstag
   sh(root, 'add', 'c.txt');
 
   const [r, files] = only(plan(folders, paths, shared, 'own'));
-  assert.ok(await serially(r, () => commitFiles(r, files, 'mine')));
+  assert.ok(await commitFiles(r, files, 'mine'));
   assert.equal(sh(root, 'show', 'HEAD:a.txt'), 'ONE\ntwo\nthree');
   assert.equal(sh(root, 'show', 'HEAD:b.txt'), 'B');
   // `sh` trims, so a.txt's leading space (unstaged) is gone; c.txt is still staged.

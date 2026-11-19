@@ -85,6 +85,7 @@ test('config and sign-in files are replaced whole, never rewritten in place', ()
     config: statSync(globalFile).ino,
     auth: statSync(authFile).ino,
   };
+
   updateMcpFile(globalFile, servers => {
     servers.x = {command: 'x'};
   });
@@ -102,6 +103,7 @@ test('config and sign-in files are replaced whole, never rewritten in place', ()
     a: '1',
     b: '2',
   });
+
   // Tokens stay private; the config keeps the mode it had.
   assert.equal(statSync(authFile).mode & 0o777, 0o600);
   assert.equal(statSync(globalFile).mode & 0o777, 0o644);
