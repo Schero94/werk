@@ -1,4 +1,4 @@
-import {existsSync, mkdirSync, readFileSync} from 'node:fs';
+import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {
@@ -17,6 +17,7 @@ import type {UsageEntry} from '@n8n-loop/protocol/host-api/types';
 
 import type {HostEnv} from './env';
 import {writeFileAtomic} from './stores/durable-file';
+import {readJsonFile} from './stores/json-file';
 import {dayKey} from './usage';
 
 /** Dreaming's model calls show on the usage page under this pseudo-thread. */
@@ -130,13 +131,7 @@ export class Dreamer {
   }
 
   private read(): DreamState {
-    try {
-      return existsSync(this.file)
-        ? (JSON.parse(readFileSync(this.file, 'utf8')) as DreamState)
-        : {};
-    } catch {
-      return {};
-    }
+    return readJsonFile<DreamState>(this.file, () => ({}));
   }
 
   /** Dreaming's model calls, a usage entry per day and model. */

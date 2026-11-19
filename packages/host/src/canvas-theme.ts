@@ -1,6 +1,8 @@
 import {readdirSync, readFileSync, statSync} from 'node:fs';
-import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, writeFile} from 'node:fs/promises';
 import {dirname, join, relative} from 'node:path';
+
+import {readJsonFileAsync} from './stores/json-file';
 
 /**
  * Where a canvas's look comes from, in order: the design saved for the project (one the agent read from the project or
@@ -494,14 +496,10 @@ export class ThemeChoices {
   constructor(private readonly file: string) {}
 
   private async all(): Promise<Record<string, ThemeChoice>> {
-    try {
-      return JSON.parse(await readFile(this.file, 'utf8')) as Record<
-        string,
-        ThemeChoice
-      >;
-    } catch {
-      return {};
-    }
+    return readJsonFileAsync<Record<string, ThemeChoice>>(
+      this.file,
+      () => ({}),
+    );
   }
 
   async get(projectDir: string): Promise<ThemeChoice | undefined> {

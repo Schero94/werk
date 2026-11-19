@@ -1,10 +1,11 @@
 import {randomUUID} from 'node:crypto';
-import {existsSync, mkdirSync, readFileSync} from 'node:fs';
+import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {z} from 'zod';
 
 import {writeFileAtomic} from '../stores/durable-file';
+import {readJsonFile} from '../stores/json-file';
 import {WATCH_LIMITS} from './limits';
 import {normalize, overlap} from './text';
 import type {WatchCandidate} from './types';
@@ -129,16 +130,19 @@ export class Evidence {
   }
 
   private load(): State {
-    if (!existsSync(this.file)) return {version: 1, signals: [], entries: {}};
-
-    try {
-      return State.parse(JSON.parse(readFileSync(this.file, 'utf8')));
-    } catch (error) {
-      // Only counts are lost; they build up again.
-      console.warn('[memory-watch] evidence unreadable, starting over:', error);
-
-      return {version: 1, signals: [], entries: {}};
-    }
+    return readJsonFile<State>(
+      this.file,
+      () => ({version: 1, signals: [], entries: {}}),
+      {
+        parse: raw => State.parse(raw),
+        // Only counts are lost; they build up again.
+        onError: error =>
+          console.warn(
+            '[memory-watch] evidence unreadable, starting over:',
+            error,
+          ),
+      },
+    );
   }
 
   private save(): void {

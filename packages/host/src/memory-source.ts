@@ -1,4 +1,3 @@
-import {execFile} from 'node:child_process';
 import {existsSync, readFileSync, realpathSync, statSync} from 'node:fs';
 import {isAbsolute, join, relative, resolve} from 'node:path';
 
@@ -9,6 +8,7 @@ import {
   memoryScopeKey,
 } from '@n8n-loop/protocol';
 
+import {localGitProbe} from './git-host';
 import {projectMemoryScopes} from './long-term-memory';
 import {sandboxMounts} from './sources';
 import type {WorkspaceStore} from './stores/workspace-store';
@@ -123,22 +123,16 @@ export function codeNames(entry: Pick<MemoryEntry, 'text' | 'details'>): {
  * Asks git about a folder's tracked files: true when the command found something, false when it ran and found
  * nothing, undefined when that can't be told (not a repository, git missing, timed out).
  */
-function gitFinds(
+async function gitFinds(
   folder: string,
   args: readonly string[],
 ): Promise<boolean | undefined> {
-  return new Promise(done => {
-    execFile(
-      'git',
-      ['-C', folder, ...args],
-      {timeout: 10_000},
-      (error, stdout) => {
-        if (!error) done(stdout.trim().length > 0);
-        // Exit 1 is git grep's "no match"; anything else says nothing about the code.
-        else done(error.code === 1 ? false : undefined);
-      },
-    );
-  });
+  const {code, stdout} = await localGitProbe(folder, args, 10_000);
+
+  if (code === 0) return stdout.trim().length > 0;
+
+  // Exit 1 is git grep's "no match"; anything else says nothing about the code.
+  return code === 1 ? false : undefined;
 }
 
 /**

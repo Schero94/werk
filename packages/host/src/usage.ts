@@ -1,9 +1,8 @@
-import {existsSync, readFileSync} from 'node:fs';
-
 import type {CoreEvent, StepUsage} from '@n8n-loop/protocol';
 import type {UsageEntry} from '@n8n-loop/protocol/host-api/types';
 
 import {writeFileAtomic} from './stores/durable-file';
+import {readJsonFile} from './stores/json-file';
 import type {ThreadMeta} from './stores/workspace-store';
 
 /** A local calendar day as YYYY-MM-DD. */
@@ -110,19 +109,15 @@ export class UsageCache {
   private dirty = false;
 
   constructor(private readonly file?: string) {
-    if (!file || !existsSync(file)) return;
+    if (!file) return;
+    // A damaged cache is just recomputed.
+    const data = readJsonFile<{
+      format?: number;
+      threads?: Record<string, Cached>;
+    } | null>(file, null);
 
-    try {
-      const data = JSON.parse(readFileSync(file, 'utf8')) as {
-        format?: number;
-        threads?: Record<string, Cached>;
-      };
-
-      if (data.format !== CACHE_FORMAT || !data.threads) return;
-      for (const [id, c] of Object.entries(data.threads)) this.saved.set(id, c);
-    } catch {
-      // A damaged cache is just recomputed.
-    }
+    if (data?.format !== CACHE_FORMAT || !data.threads) return;
+    for (const [id, c] of Object.entries(data.threads)) this.saved.set(id, c);
   }
 
   entries(

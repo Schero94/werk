@@ -1,4 +1,4 @@
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {
@@ -11,6 +11,7 @@ import {
 import type {MemoryWatch} from './memory-watch';
 import {normalize} from './memory-watch/text';
 import {writeFileAtomic} from './stores/durable-file';
+import {readJsonFile} from './stores/json-file';
 import type {JsonMemoryStore} from './stores/memory-store';
 
 /**
@@ -35,13 +36,7 @@ interface FolderRemote {
   remote: string;
 }
 
-const readJson = (file: string): unknown => {
-  try {
-    return JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    return undefined;
-  }
-};
+const readJson = (file: string): unknown => readJsonFile(file, undefined);
 
 /** Each folder of a saved workspace that is a checkout of a repository, with the remote it had. */
 function legacyRemotes(workspace: unknown): FolderRemote[] {

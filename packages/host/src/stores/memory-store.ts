@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {existsSync, mkdirSync, readFileSync} from 'node:fs';
+import {existsSync, mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {rankBM25, searchWords} from '@n8n-loop/core';
@@ -26,6 +26,7 @@ import type {HostEnv} from '../env';
 import {findSecrets} from '../secret-scan';
 import {appendLineDurable, readLines, writeFileAtomic} from './durable-file';
 import {fileVersion} from './file-version';
+import {readJsonFile} from './json-file';
 
 interface StoredMemory {
   version: number;
@@ -124,11 +125,7 @@ export class JsonMemoryStore implements MemoryStore {
   }
 
   async reads(): Promise<Record<string, {count: number; lastAt: number}>> {
-    try {
-      return JSON.parse(readFileSync(this.readsFile, 'utf8'));
-    } catch {
-      return {};
-    }
+    return readJsonFile(this.readsFile, () => ({}));
   }
 
   async noteReads(entryIds: readonly string[]): Promise<void> {
@@ -510,11 +507,10 @@ export class JsonMemoryStore implements MemoryStore {
   private load(): void {
     this.version = fileVersion(this.file);
 
-    try {
-      this.data = {...empty(), ...JSON.parse(readFileSync(this.file, 'utf8'))};
-    } catch {
-      this.data = empty();
-    }
+    this.data = {
+      ...empty(),
+      ...readJsonFile<Partial<ReturnType<typeof empty>>>(this.file, {}),
+    };
 
     if (this.data.version < VERSION) {
       const now = Date.now();

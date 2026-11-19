@@ -1,4 +1,4 @@
-import {existsSync, mkdirSync, readFileSync} from 'node:fs';
+import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {callsSubject, searchWords} from '@n8n-loop/core';
@@ -6,6 +6,7 @@ import type {CoreEvent} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import {writeFileAtomic} from '../stores/durable-file';
+import {readJsonFile} from '../stores/json-file';
 
 /**
  * How many threads each word turned up in, in the user's messages (`turn`) and in what the agent's commands did
@@ -61,13 +62,9 @@ export class MomentWordStats {
   }
 
   private load(): State {
-    if (!existsSync(this.file)) return empty();
-
-    try {
-      return State.parse(JSON.parse(readFileSync(this.file, 'utf8')));
-    } catch {
-      return empty();
-    }
+    return readJsonFile<State>(this.file, empty, {
+      parse: raw => State.parse(raw),
+    });
   }
 
   /** Counts the words of a thread's event: the user's own messages, and the commands the agent ran. */
