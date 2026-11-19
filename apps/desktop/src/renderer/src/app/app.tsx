@@ -217,11 +217,27 @@ export function App() {
 
   const panelWidth = usePanelWidth();
 
-  // Code review lists its files in the right panel, so opening it opens the panel on them.
-  const openChanges = () => {
-    openPage({kind: 'changes'});
+  // Code review lists its files in the right panel, so opening it opens the panel on them. Leaving it puts the panel
+  // back the way the user had it.
+  const panelBeforeReview = useRef<{open: boolean; tab: PanelTab} | null>(null);
+
+  const showPanelForReview = () => {
+    panelBeforeReview.current ??= {open: panelOpen, tab: panelTab};
     setPanelOpen(true);
     setPanelTab('changes');
+  };
+
+  useEffect(() => {
+    const before = panelBeforeReview.current;
+    if (showChanges || !before) return;
+    panelBeforeReview.current = null;
+    setPanelOpen(before.open);
+    setPanelTab(before.tab);
+  }, [showChanges, setPanelOpen, setPanelTab]);
+
+  const openChanges = () => {
+    openPage({kind: 'changes'});
+    showPanelForReview();
   };
 
   const {
@@ -483,10 +499,7 @@ export function App() {
       const tab = l.view.tab && tabs.tabOpen(l.view.tab) ? l.view.tab : null;
       dispatch({type: 'restore', view: {...l.view, tab}});
 
-      if (l.view.page.kind === 'changes') {
-        setPanelOpen(true);
-        setPanelTab('changes');
-      }
+      if (l.view.page.kind === 'changes') showPanelForReview();
     },
   );
 
