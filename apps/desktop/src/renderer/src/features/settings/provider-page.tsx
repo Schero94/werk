@@ -284,10 +284,21 @@ export function ProviderPage({
                 </Tooltip>
               </>
             )}
-            <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
-              <PlusIcon size={13} />
-              Custom model
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="outline"
+                    aria-label="Custom model"
+                    onClick={() => setAdding(true)}
+                  />
+                }
+              >
+                <PlusIcon size={13} />
+              </TooltipTrigger>
+              <TooltipContent>Custom model</TooltipContent>
+            </Tooltip>
           </div>
         </SettingsGroupHead>
         <SettingsCard>
