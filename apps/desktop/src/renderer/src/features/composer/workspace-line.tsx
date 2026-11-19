@@ -2,6 +2,7 @@ import type {Placement, Project} from '@n8n-loop/protocol/host-api/types';
 import {CloudIcon, GitBranchIcon, LaptopIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
+import {CostTag} from '@/components/cost-tag';
 import {TerminalIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -9,8 +10,8 @@ import {SourceIcon, sourceDetail} from '@/features/projects';
 import {host} from '@/lib/host';
 
 /**
- * The quiet line under the composer: the folders the thread works in and the branch, on the left, and a button that
- * opens a terminal there, on the right. Shown under a new thread's composer and the docked one alike.
+ * The quiet line under the composer: the folders the thread works in and the branch, on the left, and the thread's
+ * cost and a button that opens a terminal there, on the right. Shown under a new thread's composer and the docked one alike.
  */
 export function WorkspaceLine({
   project,
@@ -19,6 +20,8 @@ export function WorkspaceLine({
   placements,
   onPlacement,
   onOpenTerminal,
+  cost,
+  onShowCost,
 }: {
   project: Project;
   /** The worktree the thread works in, or null for Local. */
@@ -28,6 +31,10 @@ export function WorkspaceLine({
   placements?: Placement[];
   onPlacement?: (placement: Placement) => void;
   onOpenTerminal?: () => void;
+  /** What the thread has cost so far in USD; hidden when absent. */
+  cost?: number;
+  /** Opens the cost breakdown, from the thread cost. */
+  onShowCost?: () => void;
 }) {
   const [currentBranch, setCurrentBranch] = useState<string | null>(null);
   const cloud = placement === 'cloud';
@@ -96,6 +103,15 @@ export function WorkspaceLine({
         )}
         {(cloud || canSwitch) && <PlacementSwitch placement={placement} />}
       </p>
+      {cost !== undefined && (
+        <CostTag
+          usd={cost}
+          className="shrink-0 text-muted-soft"
+          onClick={onShowCost}
+        >
+          Thread cost so far
+        </CostTag>
+      )}
       {onOpenTerminal && (
         <Button
           variant="ghost"

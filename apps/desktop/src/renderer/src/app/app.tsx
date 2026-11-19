@@ -881,6 +881,15 @@ export function App() {
             onOpenTerminal={
               local && placement === 'local' ? tabs.showTerminal : undefined
             }
+            cost={
+              session.pricing && transcript.steps.length > 0
+                ? totalCost(transcript.steps, session.pricing)
+                : undefined
+            }
+            onShowCost={() => {
+              threadContext.selectFromEnd(0);
+              openPage({kind: 'context'});
+            }}
           />
         ) : null
       }
@@ -1010,7 +1019,6 @@ export function App() {
           canGoForward={history.canGoForward}
           onBack={history.back}
           onForward={history.forward}
-          onNewThread={project ? newThread : undefined}
           panelOpen={panelOpen && showingThreadArea}
           onTogglePanel={
             showingThreadArea ? () => setPanelOpen(open => !open) : undefined
@@ -1161,17 +1169,6 @@ export function App() {
               )
             }
             showingUsage={showingUsage}
-            cost={
-              showingThreadArea &&
-              session.pricing &&
-              transcript.steps.length > 0
-                ? totalCost(transcript.steps, session.pricing)
-                : undefined
-            }
-            onShowCost={() => {
-              threadContext.selectFromEnd(0);
-              openPage({kind: 'context'});
-            }}
             onNewThread={newThread}
           />
         </WindowBar>

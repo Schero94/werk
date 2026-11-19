@@ -3,7 +3,6 @@ import type {ComponentProps, ReactNode} from 'react';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
-  ComposeIcon,
   SidebarIcon,
 } from '@/components/icons';
 import {Button} from '@/components/ui/button';
@@ -11,7 +10,7 @@ import {cn} from '@/lib/utils';
 
 /**
  * The draggable bar across the top of the window: the macOS window controls, the sidebar toggle, back and forward
- * between opened threads, then the breadcrumb (`children`), a new thread, and on the right the right panel's tabs and toggle.
+ * between opened threads, then the breadcrumb (`children`), and on the right the right panel's tabs and toggle.
  */
 export function WindowBar({
   sidebarOpen,
@@ -20,7 +19,6 @@ export function WindowBar({
   canGoForward,
   onBack,
   onForward,
-  onNewThread,
   panelOpen,
   onTogglePanel,
   panelTabs,
@@ -32,8 +30,6 @@ export function WindowBar({
   canGoForward: boolean;
   onBack: () => void;
   onForward: () => void;
-  /** Absent when there is no project to start a thread in. */
-  onNewThread?: () => void;
   panelOpen: boolean;
   /** Absent when the page has no right panel. */
   onTogglePanel?: () => void;
@@ -77,14 +73,6 @@ export function WindowBar({
         </BarButton>
       </div>
       <div className="flex min-w-0 flex-1 items-center pl-2">{children}</div>
-      <BarButton
-        onClick={onNewThread}
-        disabled={!onNewThread}
-        title="New thread"
-        aria-label="New thread"
-      >
-        <ComposeIcon size={15} />
-      </BarButton>
       {/* Over the open right panel, as wide as it and continuing its edge line: its tabs on the left, the toggle in
           the corner. */}
       <div

@@ -2,7 +2,6 @@ import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {CalendarClockIcon, ChartColumnIcon, InboxIcon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
-import {CostTag} from '@/components/cost-tag';
 import {BrainIcon, SettingsIcon} from '@/components/icons';
 import {
   PROJECT_TABS,
@@ -15,7 +14,7 @@ import {cn} from '@/lib/utils';
 
 import {DevDataMenu} from './dev-data-menu';
 
-/** Where you are, and the thread's cost. Sits in the window's top bar, after its navigation buttons. */
+/** Where you are. Sits in the window's top bar, after its navigation buttons. */
 export function Titlebar({
   settingsTab,
   settingsPage,
@@ -28,8 +27,6 @@ export function Titlebar({
   memory,
   hub,
   automation,
-  cost,
-  onShowCost,
   onNewThread,
 }: {
   /** The Inbox or an Automations page is open: its section, the page under it, and the way back to the section. */
@@ -60,10 +57,6 @@ export function Titlebar({
   showingUsage?: boolean;
   /** The Memory page is open, at this section; the breadcrumb names it. */
   memory?: string | null;
-  /** What the thread has cost so far in USD; hidden when absent. */
-  cost?: number;
-  /** Opens the cost breakdown, from the thread cost. */
-  onShowCost?: () => void;
   /** The breadcrumb's project name opens a new thread in it. */
   onNewThread: () => void;
 }) {
@@ -200,15 +193,6 @@ export function Titlebar({
       )}
       <div className="flex-1" />
       {import.meta.env.DEV && <DevDataMenu />}
-      {cost !== undefined && (
-        <CostTag
-          usd={cost}
-          className="mr-1.5 type-caption text-muted-soft [-webkit-app-region:no-drag]"
-          onClick={onShowCost}
-        >
-          Thread cost so far
-        </CostTag>
-      )}
     </div>
   );
 }
