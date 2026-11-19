@@ -101,9 +101,9 @@ export function parsePrComments(json: string): PrComment[] {
   }));
 }
 
-/** Arguments for `gh pr comment`, posting a top-level comment on the pull request. */
-export function postCommentArgs(prNumber: number, body: string): string[] {
-  return ['pr', 'comment', String(prNumber), '--body', body];
+/** Arguments for `gh pr comment`, posting a top-level comment on the pull request at this URL. */
+export function postCommentArgs(prUrl: string, body: string): string[] {
+  return ['pr', 'comment', prUrl, '--body', body];
 }
 
 /** Arguments for `gh api -X PATCH`, editing one of the viewer's own review comments by its REST id. */

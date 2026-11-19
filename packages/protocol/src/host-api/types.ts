@@ -390,14 +390,17 @@ export interface ContextMessage {
 }
 
 /** Everything the model was sent for a thread: the preamble every request starts with, then the conversation. */
-/** Which of a file's uncommitted changes to diff: the staged one (HEAD to the index) or the rest (the index to disk). */
-export type ChangeStage = 'staged' | 'unstaged';
+/**
+ * Which change to a file to diff: the staged one (HEAD to the index), the rest (the index to disk), or what the branch
+ * committed since it left its base (where it left to HEAD).
+ */
+export type ChangeStage = 'staged' | 'unstaged' | 'branch';
 
 /** A file as it was before the thread and as it is now, for the code review. */
 export interface FileDiff {
-  /** The file's text at git HEAD (in the index, for an unstaged diff), or empty when git doesn't have it there. */
+  /** The file's text at git HEAD (in the index, for an unstaged diff; where the branch left its base, for a branch diff), or empty when git doesn't have it there. */
   original: string;
-  /** The file's text on disk now (in the index, for a staged diff), or empty when it no longer exists. */
+  /** The file's text on disk now (in the index, for a staged diff; at HEAD, for a branch diff), or empty when it no longer exists. */
   modified: string;
   /** Lines added and removed between the two, as git counts them. */
   additions: number;
@@ -458,6 +461,13 @@ export interface BranchLog {
   upstream: {ahead: number; behind: number} | null;
   /** Lines changed since the branch left `base`, uncommitted and untracked files included; null without a base. */
   lines: LineCount | null;
+  /** The files committed on the branch since it left `base`, relative to the project's folder; empty without a base. */
+  files: {
+    path: string;
+    status: 'new' | 'modified' | 'deleted';
+    /** Null for a binary file. */
+    lines: LineCount | null;
+  }[];
   /** Newest first. */
   commits: LogCommit[];
 }

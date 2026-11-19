@@ -18,11 +18,13 @@ export async function stagedDiff(
 
   for (const f of folders) {
     if (!(await isRepo(f.path))) continue;
+    // Only the folder's part: in a larger repository, what's staged elsewhere isn't shown or committed (commitStagedIn).
     const args = ['diff', '--cached', '--no-color', '--no-ext-diff'];
-    const stat = await git(f.path, [...args, '--stat']);
+    const scope = ['--', '.'];
+    const stat = await git(f.path, [...args, '--stat', ...scope]);
     if (!stat.trim()) continue;
     const head = folders.length > 1 ? `# ${f.name}\n` : '';
-    parts.push(`${head}${stat}\n${await git(f.path, args)}`);
+    parts.push(`${head}${stat}\n${await git(f.path, [...args, ...scope])}`);
     if (subjects.length === 0)
       subjects = await git(f.path, ['log', '-n', '15', '--format=%s']).then(
         out => out.split('\n').filter(Boolean),

@@ -90,13 +90,15 @@ export function ChangesPage({
 }) {
   const {comments, viewed, setComments: onComments} = review;
   const onToggleViewed = review.toggleViewed;
+  // The guide and the review cover the agent's edits; "View all" adds the checkout's other files, which have none.
+  const own = useMemo(() => changes.filter(c => c.hunks.length > 0), [changes]);
 
   // The Guide and Review tabs are the user's call; opening one is what makes it, never a turn ending.
   const openMode = (next: ReviewMode) => {
     onMode(next);
-    if (next === 'guide' && !review.guide && changes.length > 0)
+    if (next === 'guide' && !review.guide && own.length > 0)
       review.generateGuide();
-    if (next === 'review' && !review.findings && changes.length > 0)
+    if (next === 'review' && !review.findings && own.length > 0)
       review.runReview();
   };
 
@@ -200,22 +202,22 @@ export function ChangesPage({
               </span>
             </div>
           )}
-          {mode === 'review' && changes.length > 0 ? (
+          {mode === 'review' && own.length > 0 ? (
             <ReviewBody
               review={review}
-              paths={changes.map(c => c.path)}
+              paths={own.map(c => c.path)}
               renderFile={path => {
-                const change = changes.find(c => c.path === path);
+                const change = own.find(c => c.path === path);
 
                 return change ? fileCard(change, false, true) : null;
               }}
             />
-          ) : mode === 'guide' && changes.length > 0 ? (
+          ) : mode === 'guide' && own.length > 0 ? (
             <GuideBody
               review={review}
-              paths={changes.map(c => c.path)}
+              paths={own.map(c => c.path)}
               renderFile={path => {
-                const change = changes.find(c => c.path === path);
+                const change = own.find(c => c.path === path);
 
                 return change ? fileCard(change, true) : null;
               }}

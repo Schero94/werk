@@ -31,8 +31,11 @@ export interface GitActions {
   push: () => Promise<void>;
   /** Brings in the upstream's commits, combined with unpushed ones as the user's git settings say; false when it failed. */
   pull: () => Promise<boolean>;
-  /** Throws away the uncommitted changes in these files; returns the paths left as they were, or null when it failed. */
-  discard: (files: string[]) => Promise<string[] | null>;
+  /**
+   * Throws away the uncommitted changes in these files, or with 'unstaged' only what isn't staged; returns the paths left
+   * as they were, or null when it failed.
+   */
+  discard: (files: string[], stage?: 'unstaged') => Promise<string[] | null>;
   /** Puts these files in the git index, or takes them out; false when it failed. */
   stage: (files: string[]) => Promise<boolean>;
   unstage: (files: string[]) => Promise<boolean>;
@@ -217,13 +220,13 @@ export function useGitState(
   }, [at, paths, setState]);
 
   const discard = useCallback(
-    async (files: string[]) => {
+    async (files: string[], stage?: 'unstaged') => {
       if (!at) return null;
       setBusy('discard');
       setError(null);
 
       try {
-        const skipped = await host.discardChanges(at, files);
+        const skipped = await host.discardChanges(at, files, stage);
         if (threadId && paths)
           setState(await host.getGitState(threadId, paths.split('\n')));
         setVersion(v => v + 1);

@@ -11,13 +11,19 @@ export interface FileTab {
   /** The file's path in the project, as findFile gave it. */
   path: string;
   title: string;
-  /** Shows the checkout's staged or unstaged change to the file instead of the file. */
+  /** Shows the checkout's staged or unstaged change to the file, or what the branch committed to it, instead of the file. */
   diff?: ChangeStage;
+  /** What a branch diff compares with. */
+  base?: string;
 }
 
 const PREFIX = 'file:';
-export const fileTabId = (path: string, diff?: ChangeStage): string =>
-  PREFIX + (diff ? `${diff}:` : '') + path;
+export const fileTabId = (
+  path: string,
+  diff?: ChangeStage,
+  base?: string,
+): string =>
+  PREFIX + (diff ? `${diff}:` : '') + (base ? `${base}:` : '') + path;
 export const isFileTabId = (id: string): boolean => id.startsWith(PREFIX);
 
 /** The file tabs open in each thread, kept while the app runs, like artifact tabs. */
@@ -41,17 +47,26 @@ export function useFileTabs(threadId: string | null) {
     [byThread, threadId],
   );
 
-  /** Opens a file's tab, or with `diff` a tab of its staged or unstaged change, or finds the open one; returns its id. */
+  /**
+   * Opens a file's tab, or with `diff` a tab of its staged or unstaged change or, against `base`, of what the branch
+   * committed to it; or finds the open one. Returns its id.
+   */
   const open = useCallback(
-    (path: string, diff?: ChangeStage): string => {
-      const id = fileTabId(path, diff);
+    (path: string, diff?: ChangeStage, base?: string): string => {
+      const id = fileTabId(path, diff, base);
       const name = path.split('/').filter(Boolean).at(-1) ?? path;
-      // A partly staged file can have both open.
-      const title = diff === 'staged' ? `${name} (staged)` : name;
+      // A partly staged file can have both open, and its branch diff too.
+      const title =
+        diff === 'staged'
+          ? `${name} (staged)`
+          : diff === 'branch'
+            ? `${name} (vs ${base})`
+            : name;
+
       update(list =>
         list.some(t => t.id === id)
           ? list
-          : [...list, {kind: 'file', id, path, title, diff}],
+          : [...list, {kind: 'file', id, path, title, diff, base}],
       );
 
       return id;

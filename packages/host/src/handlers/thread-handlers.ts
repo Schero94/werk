@@ -377,8 +377,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return threadGit(at).pull(paths);
     },
 
-    async discardChanges(at, paths) {
-      return threadGit(at).discard(paths);
+    async discardChanges(at, paths, stage) {
+      return threadGit(at).discard(paths, stage);
     },
 
     async getBranchLog(at, base) {
@@ -405,12 +405,12 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return threadGit(at).commitStaged(message);
     },
 
-    async getFileDiff(at, path, stage) {
+    async getFileDiff(at, path, stage, base) {
       // Only a thread has changes of its own to show apart from the checkout's.
       if (!stage && typeof at !== 'string')
         throw new Error('A checkout with no thread needs a stage.');
 
-      return threadGit(at).diff(path, stage);
+      return threadGit(at).diff(path, stage, base);
     },
 
     async getFileDiffs(threadId, paths) {

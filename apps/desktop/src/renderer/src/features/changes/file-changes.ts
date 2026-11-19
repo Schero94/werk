@@ -1,3 +1,5 @@
+import type {LineCount} from '@n8n-loop/protocol/host-api/types';
+
 import {multiEditStrings} from '../transcript/edit-input';
 import type {Item} from '../transcript/transcript-reducer';
 
@@ -108,4 +110,27 @@ export function fileChanges(items: Item[]): FileChange[] {
   }
 
   return [...byPath.values()];
+}
+
+/** The thread's changes, then the checkout's other uncommitted files, each listed once, as "View all" shows them. */
+export function withOtherFiles(
+  changes: FileChange[],
+  files: {path: string; lines: LineCount | null}[],
+): FileChange[] {
+  const all = [...changes];
+  const listed = new Set(changes.map(c => c.path));
+
+  for (const f of files) {
+    if (listed.has(f.path)) continue;
+    listed.add(f.path);
+    all.push({
+      path: f.path,
+      written: false,
+      hunks: [],
+      additions: f.lines?.additions ?? 0,
+      deletions: f.lines?.deletions ?? 0,
+    });
+  }
+
+  return all;
 }

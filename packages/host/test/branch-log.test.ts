@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -97,6 +97,51 @@ test('getBranchLog counts the lines changed since the base: committed, uncommitt
   // a.txt went from `one` to `two three four` since main: +3 −1; new.txt adds 2.
   const log = await host.handlers.getBranchLog(id, 'main');
   assert.deepEqual(log?.lines, {additions: 5, deletions: 1});
+
+  await host.dispose(0);
+});
+
+test('getBranchLog lists the files committed on the branch, and getFileDiff shows each one since the base', async () => {
+  const {host, app, id} = setup();
+  writeFileSync(join(app, 'gone.txt'), 'bye\n');
+  git(app, 'add', '.');
+  git(app, 'commit', '-qm', 'more on main');
+
+  git(app, 'checkout', '-qb', 'feature');
+  writeFileSync(join(app, 'a.txt'), 'one\ntwo\n');
+  writeFileSync(join(app, 'added.txt'), 'hi\n');
+  git(app, 'rm', '-q', 'gone.txt');
+  git(app, 'add', '.');
+  git(app, 'commit', '-qm', 'feature work');
+  // Uncommitted and untracked changes aren't the branch's yet.
+  writeFileSync(join(app, 'a.txt'), 'edited\n');
+  writeFileSync(join(app, 'untracked.txt'), 'u\n');
+
+  const log = await host.handlers.getBranchLog(id, 'main');
+  assert.deepEqual(log?.files, [
+    {path: 'a.txt', status: 'modified', lines: {additions: 1, deletions: 0}},
+    {path: 'added.txt', status: 'new', lines: {additions: 1, deletions: 0}},
+    {path: 'gone.txt', status: 'deleted', lines: {additions: 0, deletions: 1}},
+  ]);
+
+  const diff = await host.handlers.getFileDiff(id, 'a.txt', 'branch', 'main');
+  assert.equal(diff.original, 'one\n');
+  assert.equal(diff.modified, 'one\ntwo\n');
+  assert.equal(diff.additions, 1);
+
+  const deleted = await host.handlers.getFileDiff(
+    id,
+    'gone.txt',
+    'branch',
+    'main',
+  );
+
+  assert.deepEqual([deleted.original, deleted.modified], ['bye\n', '']);
+
+  // Main has nothing the branch lacks: comparing main with itself lists nothing.
+  git(app, 'checkout', '-q', '--', 'a.txt');
+  git(app, 'checkout', '-q', 'main');
+  assert.deepEqual((await host.handlers.getBranchLog(id, 'main'))?.files, []);
 
   await host.dispose(0);
 });
@@ -237,6 +282,145 @@ test('pullChanges leaves the checkout as it was when a merge the user asked for 
   assert.equal(git(app, 'rev-parse', 'HEAD'), head);
   assert.equal(git(app, 'status', '--porcelain'), '');
   assert.throws(() => git(app, 'rev-parse', '--verify', '-q', 'MERGE_HEAD'));
+
+  await host.dispose(0);
+});
+
+test('pullChanges refuses while a merge of the user is in progress, so their resolution is kept', async () => {
+  const {host, dir, origin, app, id} = setup();
+  git(app, 'checkout', '-qb', 'side');
+  writeFileSync(join(app, 'a.txt'), 'side\n');
+  git(app, 'commit', '-qam', 'side');
+  git(app, 'checkout', '-q', 'main');
+  writeFileSync(join(app, 'a.txt'), 'main\n');
+  git(app, 'commit', '-qam', 'main');
+  assert.throws(() => git(app, 'merge', 'side'));
+  writeFileSync(join(app, 'a.txt'), 'resolved by hand\n');
+  pushFromElsewhere(dir, origin, 'b.txt', 'b\n');
+
+  await assert.rejects(
+    async () => host.handlers.pullChanges(id, []),
+    /in the middle of a merge or rebase/,
+  );
+
+  git(app, 'rev-parse', '--verify', '-q', 'MERGE_HEAD');
+  assert.equal(readFileSync(join(app, 'a.txt'), 'utf8'), 'resolved by hand\n');
+
+  await host.dispose(0);
+});
+
+test('pushChanges publishes only the shown branch of a project over two repositories', async () => {
+  const {host, dir, origin, app} = setup();
+  const libOrigin = join(dir, 'lib.git');
+  const lib = join(dir, 'lib');
+  mkdirSync(lib);
+  git(dir, 'init', '--bare', '-b', 'main', libOrigin);
+  git(lib, 'init', '-q', '-b', 'main');
+  git(lib, 'config', 'user.email', 't@t');
+  git(lib, 'config', 'user.name', 't');
+  writeFileSync(join(lib, 'l.txt'), 'l\n');
+  git(lib, 'add', '.');
+  git(lib, 'commit', '-qm', 'init');
+  git(lib, 'remote', 'add', 'origin', libOrigin);
+  git(lib, 'push', '-u', 'origin', 'main');
+  git(app, 'checkout', '-qb', 'feature');
+  git(lib, 'checkout', '-qb', 'draft');
+
+  const {store} = host.context;
+  const project = store.createProject({
+    name: 'both',
+    sources: [
+      {kind: 'folder', path: app},
+      {kind: 'folder', path: lib},
+    ],
+  });
+
+  const thread = store.createThread(project.id, 't');
+  await host.handlers.pushChanges(thread.id, []);
+
+  assert.equal(
+    git(origin, 'rev-parse', 'feature'),
+    git(app, 'rev-parse', 'HEAD'),
+  );
+
+  assert.equal(git(libOrigin, 'branch', '--list', 'draft'), '');
+
+  await host.dispose(0);
+});
+
+test('pushChanges publishes a new branch even when it has no commits of its own', async () => {
+  const {host, origin, app, id} = setup();
+  git(app, 'checkout', '-qb', 'feature');
+
+  await host.handlers.pushChanges(id, []);
+
+  assert.equal(
+    git(origin, 'rev-parse', 'feature'),
+    git(app, 'rev-parse', 'HEAD'),
+  );
+
+  assert.equal(git(app, 'rev-parse', '--abbrev-ref', '@{u}'), 'origin/feature');
+
+  await host.dispose(0);
+});
+
+test("a worktree's place stages, commits and pushes on the worktree's branch, and leaves the main checkout alone", async () => {
+  const {host, origin, app, id} = setup();
+  const {store} = host.context;
+  const projectId = store.thread(id)!.projectId;
+  const worktreeId = (
+    await host.handlers.createWorktree(projectId, {
+      branch: 'feat',
+    })
+  ).worktreeId!;
+
+  const wt = store
+    .project(projectId)!
+    .worktrees!.find(w => w.id === worktreeId)!.repos[0]!.path;
+
+  const at = {projectId, worktreeId};
+  const main = git(app, 'rev-parse', 'HEAD');
+  writeFileSync(join(wt, 'a.txt'), 'two\n');
+  writeFileSync(join(app, 'a.txt'), 'local edit\n');
+
+  await host.handlers.stagePaths(at, ['a.txt']);
+  await host.handlers.commitStaged(at, 'on feat');
+  await host.handlers.pushChanges(at, []);
+
+  assert.equal(git(origin, 'log', '-1', '--format=%s', 'feat'), 'on feat');
+  assert.equal(git(origin, 'rev-parse', 'main'), main);
+  assert.equal(git(app, 'rev-parse', 'HEAD'), main);
+  assert.equal(git(app, 'status', '--porcelain'), 'M a.txt');
+
+  await host.dispose(0);
+});
+
+test('pushChanges publishes a branch cut from origin/main under its own name, never to main', async () => {
+  const {host, origin, app, id} = setup();
+  const {store} = host.context;
+  const projectId = store.thread(id)!.projectId;
+  const worktreeId = (
+    await host.handlers.createWorktree(projectId, {
+      branch: 'feat',
+      from: 'origin/main',
+    })
+  ).worktreeId!;
+
+  const wt = store
+    .project(projectId)!
+    .worktrees!.find(w => w.id === worktreeId)!.repos[0]!.path;
+
+  const main = git(origin, 'rev-parse', 'main');
+  // With this setting a plain `git push` goes to the tracked branch: main.
+  git(app, 'config', 'push.default', 'upstream');
+  writeFileSync(join(wt, 'a.txt'), 'two\n');
+  git(wt, 'commit', '-qam', 'on feat');
+
+  await host.handlers.pushChanges({projectId, worktreeId}, []);
+
+  assert.equal(git(origin, 'rev-parse', 'main'), main);
+  assert.equal(git(origin, 'rev-parse', 'feat'), git(wt, 'rev-parse', 'HEAD'));
+  assert.equal(git(wt, 'rev-parse', '--abbrev-ref', '@{u}'), 'origin/feat');
 
   await host.dispose(0);
 });

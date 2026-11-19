@@ -115,10 +115,12 @@ function CommentRow({
 
 /** One review thread: its comments, a reply box, and a resolve button when it's still open. */
 function Thread({
+  pr,
   thread,
   viewer,
   act,
 }: {
+  pr: number;
   thread: PrThread;
   viewer: string | null;
   act: ActFn;
@@ -133,7 +135,7 @@ function Thread({
     const id = first?.id;
     if (!body || !id) return;
     setSending(true);
-    const ok = await act(p => host.replyToPrComment(p, id, body));
+    const ok = await act(p => host.replyToPrComment(p, pr, id, body));
     setSending(false);
     if (ok) setReply('');
   };
@@ -202,10 +204,13 @@ function Thread({
 
 /** The pull request's review threads: comments on the diff, each repliable and resolvable, filtered by resolution. */
 export function ReviewThreads({
+  pr,
   threads,
   viewer,
   act,
 }: {
+  /** The pull request's number: replies go to the one shown. */
+  pr: number;
   threads: PrThread[];
   viewer: string | null;
   act: ActFn;
@@ -244,7 +249,7 @@ export function ReviewThreads({
       ) : (
         <ul className="flex flex-col gap-2">
           {visible.map(t => (
-            <Thread key={t.id} thread={t} viewer={viewer} act={act} />
+            <Thread key={t.id} pr={pr} thread={t} viewer={viewer} act={act} />
           ))}
         </ul>
       )}

@@ -246,13 +246,10 @@ test('hasConflicts is false when the pull request can merge', () => {
 });
 
 test('postCommentArgs builds `gh pr comment`', () => {
-  assert.deepEqual(postCommentArgs(42, 'Nice work'), [
-    'pr',
-    'comment',
-    '42',
-    '--body',
-    'Nice work',
-  ]);
+  assert.deepEqual(
+    postCommentArgs('https://github.com/o/r/pull/42', 'Nice work'),
+    ['pr', 'comment', 'https://github.com/o/r/pull/42', '--body', 'Nice work'],
+  );
 });
 
 test("editCommentArgs builds `gh api -X PATCH` on the comment's REST id", () => {

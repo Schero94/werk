@@ -48,7 +48,9 @@ import {
   SourceControl,
   useFileDiffs,
   useGitState,
+  useIndex,
   useReview,
+  withOtherFiles,
 } from '@/features/changes';
 import {ChecksPanel} from '@/features/checks/checks-panel';
 import {appCommands} from '@/features/command-palette/app-commands';
@@ -457,7 +459,23 @@ export function App() {
     return allChanges.filter(c => pending.has(c.path));
   }, [allChanges, git.state]);
 
-  const diffs = useFileDiffs(session?.threadId ?? null, changes, git.version);
+  // "View all" lists the checkout's other uncommitted files after the thread's; only then are they loaded.
+  const pageAll = view.page.kind === 'changes' && view.page.all === true;
+  const index = useIndex(pageAll ? gitAt : null, changes, git, cloudHere);
+  const pageChanges = useMemo(
+    () =>
+      pageAll
+        ? withOtherFiles(changes, [...index.working, ...index.staged])
+        : changes,
+    [pageAll, changes, index],
+  );
+
+  const diffs = useFileDiffs(
+    session?.threadId ?? null,
+    pageChanges,
+    git.version,
+  );
+
   const reviewState = useReview(
     session?.threadId ?? null,
     diffs,
@@ -628,7 +646,7 @@ export function App() {
   const showingChanges =
     showingThreadArea &&
     showChanges &&
-    changes.length > 0 &&
+    pageChanges.length > 0 &&
     Boolean(session.threadId);
 
   const {active} = tabs;
@@ -806,7 +824,8 @@ export function App() {
     try {
       const tab = await local.openTerminalTab(place);
       selectTab(tab.id);
-      await local.terminalWrite(tab.id, `${command}\r`);
+      // The shell starts once its tab is drawn; what's written before then is typed when it does.
+      await local.terminalWrite(tab.terminalId, `${command}\r`);
     } catch (err) {
       console.error(err);
     }
@@ -1442,7 +1461,7 @@ export function App() {
                         artifacts={artifacts}
                         review={{
                           diffs,
-                          changes,
+                          changes: pageChanges,
                           state: reviewState,
                           git,
                           mode: reviewMode,
@@ -1591,6 +1610,7 @@ export function App() {
                         <FileView
                           tab={t}
                           at={gitAt}
+                          version={git.version + git.indexVersion}
                           active={isActive}
                           viewed={viewed.has(t.path)}
                           onToggleViewed={
@@ -1730,16 +1750,10 @@ export function App() {
                       cloud={cloudHere}
                       worktrees={project?.worktrees ?? []}
                       hasPr={hasPr}
-                      onOpen={path => {
-                        setReviewMode('files');
-                        openChanges();
-                        // The page's file cards are drawn on the next frame.
-                        requestAnimationFrame(() => scrollToFile(path));
-                      }}
-                      onOpenFile={(path, stage) =>
-                        setActiveTabId(openFileTab(path, stage))
+                      onOpenFile={(path, stage, base) =>
+                        setActiveTabId(openFileTab(path, stage, base))
                       }
-                      onViewAll={openChanges}
+                      onViewAll={() => openPage({kind: 'changes', all: true})}
                       onCreatePr={() => setPanelTab('checks')}
                     />
                   ),

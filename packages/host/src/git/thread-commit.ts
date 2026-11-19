@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {
+  copyFileSync,
   existsSync,
   readFileSync,
   rmSync,
@@ -19,6 +20,9 @@ import {locateFile} from '../locate-file';
 import {mapLimit} from '../map-limit';
 import {git} from './git';
 import {localGitWithInput} from './git-host';
+
+/** Takes the paths given to git as names, not patterns: `[id].tsx` must not also match `i.tsx`. */
+const LITERAL = '--literal-pathspecs';
 
 interface Folder {
   name: string;
@@ -357,6 +361,23 @@ export async function headAndIndex(
   return [head ?? '', index ?? ''];
 }
 
+/** A file's text where the branch left `base` and at HEAD, "" where git has none. */
+export async function forkAndHead(
+  root: string,
+  absolute: string,
+  base: string,
+): Promise<[string, string]> {
+  const fork = await mergeBase(root, base);
+  if (!fork) throw new Error(`The branch and ${base} share no history.`);
+  const rel = toRel(root, absolute);
+  const [before, after] = await catFile(root, [
+    `${fork}:./${rel}`,
+    `HEAD:./${rel}`,
+  ]);
+
+  return [before ?? '', after ?? ''];
+}
+
 /** Each named file's content from one `git cat-file --batch`, in order; null for a name git has no file for. */
 async function catFile(
   root: string,
@@ -447,10 +468,14 @@ export async function stage(
 
   if (whole.length) {
     // One path git doesn't know, and that no longer exists, fails the whole call; then go one by one.
-    await git(root, ['add', '-A', '--', ...whole], env).catch(async () => {
-      for (const rel of whole)
-        await git(root, ['add', '-A', '--', rel], env).catch(() => undefined);
-    });
+    await git(root, [LITERAL, 'add', '-A', '--', ...whole], env).catch(
+      async () => {
+        for (const rel of whole)
+          await git(root, [LITERAL, 'add', '-A', '--', rel], env).catch(
+            () => undefined,
+          );
+      },
+    );
   }
 
   for (const f of files) {
@@ -464,7 +489,7 @@ export async function stage(
       ).trim();
 
       const known = (
-        await git(root, ['ls-files', '-s', '--', f.rel], env)
+        await git(root, [LITERAL, 'ls-files', '-s', '--', f.rel], env)
       ).split(' ')[0];
 
       const mode =
@@ -537,9 +562,13 @@ export async function commitFiles(
     rmSync(index, {force: true});
   }
 
-  await git(root, ['reset', '-q', '--', ...files.map(f => f.rel)]).catch(
-    () => undefined,
-  );
+  await git(root, [
+    LITERAL,
+    'reset',
+    '-q',
+    '--',
+    ...files.map(f => f.rel),
+  ]).catch(() => undefined);
 
   return true;
 }
@@ -555,6 +584,7 @@ export async function discardFiles(
   // ls-tree takes and prints paths relative to the folder, like `rels`. No HEAD yet means none are tracked.
   const tracked = (
     await git(root, [
+      LITERAL,
       'ls-tree',
       '-r',
       '-z',
@@ -569,10 +599,151 @@ export async function discardFiles(
 
   const known = new Set(tracked);
   const fresh = rels.filter(rel => !known.has(rel));
-  if (tracked.length) await git(root, ['checkout', 'HEAD', '--', ...tracked]);
+  if (tracked.length)
+    await git(root, [LITERAL, 'checkout', 'HEAD', '--', ...tracked]);
   if (fresh.length === 0) return;
-  await git(root, ['rm', '--cached', '-q', '--ignore-unmatch', '--', ...fresh]);
+  await git(root, [
+    LITERAL,
+    'rm',
+    '--cached',
+    '-q',
+    '--ignore-unmatch',
+    '--',
+    ...fresh,
+  ]);
+
   for (const rel of fresh) rmSync(join(root, rel), {force: true});
+}
+
+/**
+ * Throws away only what isn't staged: files go back to their staged version, and ones the index lacks are deleted.
+ * `rels` as for {@link discardFiles}.
+ */
+export async function discardUnstaged(
+  root: string,
+  rels: string[],
+): Promise<void> {
+  const indexed = new Set(
+    (await git(root, [LITERAL, 'ls-files', '-z', '--', ...rels]))
+      .split('\0')
+      .filter(Boolean),
+  );
+
+  const kept = rels.filter(rel => indexed.has(rel));
+  if (kept.length) await git(root, [LITERAL, 'checkout', '--', ...kept]);
+  for (const rel of rels)
+    if (!indexed.has(rel)) rmSync(join(root, rel), {force: true});
+}
+
+/**
+ * Commits what's staged under the folder. When the folder is part of a larger repository, the commit is made from a
+ * copy of the index with everything outside the folder put back as HEAD has it, so what's staged elsewhere, which the
+ * folder's lists don't show, stays staged and out of the commit.
+ */
+export async function commitStagedIn(
+  root: string,
+  message: string,
+): Promise<void> {
+  const prefix = (await git(root, ['rev-parse', '--show-prefix'])).trim();
+  if (!prefix) return void (await git(root, ['commit', '-q', '-m', message]));
+
+  // A merge committed from here would be recorded as done while leaving out what it brought outside the folder.
+  if (
+    await git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).catch(
+      () => '',
+    )
+  )
+    throw new Error(
+      "The repository is in the middle of a merge. Commit it from the repository's top folder, so the merge keeps its changes outside this one.",
+    );
+
+  const real = (
+    await git(root, [
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-path',
+      'index',
+    ])
+  ).trim();
+
+  const index = join(tmpdir(), `rokura-index-${randomUUID()}`);
+  const env = {GIT_INDEX_FILE: index};
+  const outside = [':(top)', ':(exclude).'];
+  copyFileSync(real, index);
+
+  try {
+    const hasHead = Boolean(
+      await git(root, ['rev-parse', '-q', '--verify', 'HEAD']).catch(() => ''),
+    );
+
+    await git(
+      root,
+      hasHead
+        ? ['reset', '-q', '--', ...outside]
+        : // Forced past the check for a file edited again since it was staged: only the copy loses it.
+          [
+            'rm',
+            '--cached',
+            '-r',
+            '-f',
+            '-q',
+            '--ignore-unmatch',
+            '--',
+            ...outside,
+          ],
+      env,
+    );
+
+    // What's about to be committed, to find what a pre-commit hook stages on its way in.
+    const planned = (
+      await git(root, ['write-tree'], env).catch(() => '')
+    ).trim();
+
+    await git(root, ['commit', '-q', '-m', message], env);
+    if (planned) await takeHookChanges(root, planned);
+  } finally {
+    rmSync(index, {force: true});
+  }
+}
+
+/**
+ * A pre-commit hook's fixes are staged in the copy the commit was made from. The real index takes them too, wherever it
+ * still holds what was planned, so the next commit doesn't undo them; a different version staged there stays.
+ */
+async function takeHookChanges(root: string, planned: string): Promise<void> {
+  const top = (await git(root, ['rev-parse', '--show-toplevel'])).trim();
+  const names = (out: string) => out.split('\0').filter(Boolean);
+  const changed = names(
+    await git(top, [
+      'diff-tree',
+      '-r',
+      '-z',
+      '--name-only',
+      '--no-renames',
+      planned,
+      'HEAD',
+    ]),
+  );
+
+  if (changed.length === 0) return;
+  const otherwise = new Set(
+    names(
+      await git(top, [
+        LITERAL,
+        'diff-index',
+        '--cached',
+        '-z',
+        '--name-only',
+        '--no-renames',
+        planned,
+        '--',
+        ...changed,
+      ]),
+    ),
+  );
+
+  const take = changed.filter(p => !otherwise.has(p));
+  if (take.length) await git(top, [LITERAL, 'reset', '-q', '--', ...take]);
 }
 
 /** The files' names relative to the top of the repository, mapped to their paths as the agent wrote them. */
@@ -650,31 +821,32 @@ async function stagedNames(root: string): Promise<string[]> {
 /** A `git diff --name-status` letter's status: added (staged, or intent-to-add when unstaged), deleted, or else modified. */
 const LETTER_STATUS = {A: 'new', D: 'deleted'} as const;
 
-/** What's staged in the folder's real index, by path relative to the folder: whether each file has unstaged changes too, and its staged lines. */
-export async function indexedFiles(root: string): Promise<
+/** The files `git diff <args>` changes under the folder, by path relative to it, with their lines (null for a binary file). */
+async function changedFiles(
+  root: string,
+  args: string[],
+): Promise<
   {
     rel: string;
     status: 'new' | 'modified' | 'deleted';
-    partial: boolean;
     lines: LineCount | null;
   }[]
 > {
-  const [staged, unstaged, counts] = await Promise.all([
+  const [changed, counts] = await Promise.all([
     git(root, [
       'diff',
-      '--cached',
+      ...args,
       '--name-status',
       '--no-renames',
       '-z',
       '--relative',
+      '--',
     ]),
-    git(root, ['diff', '--name-only', '-z', '--relative']),
-    git(root, ['diff', '--cached', ...NUMSTAT]).then(numstat),
+    git(root, ['diff', ...args, ...NUMSTAT, '--']).then(numstat),
   ]);
 
-  const partial = new Set(unstaged.split('\0').filter(Boolean));
-  const fields = staged.split('\0').filter(Boolean);
-  const out: Awaited<ReturnType<typeof indexedFiles>> = [];
+  const fields = changed.split('\0').filter(Boolean);
+  const out: Awaited<ReturnType<typeof changedFiles>> = [];
 
   // Name-status prints a letter, then the path.
   for (let i = 0; i + 1 < fields.length; i += 2) {
@@ -686,12 +858,30 @@ export async function indexedFiles(root: string): Promise<
     out.push({
       rel,
       status: LETTER_STATUS[letter] ?? 'modified',
-      partial: partial.has(rel),
       lines: counts.get(rel) ?? null,
     });
   }
 
   return out;
+}
+
+/** What's staged in the folder's real index, by path relative to the folder: whether each file has unstaged changes too, and its staged lines. */
+export async function indexedFiles(root: string): Promise<
+  {
+    rel: string;
+    status: 'new' | 'modified' | 'deleted';
+    partial: boolean;
+    lines: LineCount | null;
+  }[]
+> {
+  const [staged, unstaged] = await Promise.all([
+    changedFiles(root, ['--cached']),
+    git(root, ['diff', '--name-only', '-z', '--relative']),
+  ]);
+
+  const partial = new Set(unstaged.split('\0').filter(Boolean));
+
+  return staged.map(f => ({...f, partial: partial.has(f.rel)}));
 }
 
 /** The folder's changes git hasn't staged, by path relative to the folder, with their lines: edited, deleted and untracked files, gitignored ones left out. */
@@ -702,28 +892,10 @@ export async function workingFiles(root: string): Promise<
     lines: LineCount | null;
   }[]
 > {
-  const [changed, untracked, counts] = await Promise.all([
-    git(root, ['diff', '--name-status', '--no-renames', '-z', '--relative']),
+  const [out, untracked] = await Promise.all([
+    changedFiles(root, []),
     untrackedFiles(root),
-    git(root, ['diff', ...NUMSTAT]).then(numstat),
   ]);
-
-  const fields = changed.split('\0').filter(Boolean);
-  const out: Awaited<ReturnType<typeof workingFiles>> = [];
-
-  // Name-status prints a letter, then the path.
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    const [letter, rel] = fields.slice(i, i + 2) as [
-      keyof typeof LETTER_STATUS,
-      string,
-    ];
-
-    out.push({
-      rel,
-      status: LETTER_STATUS[letter] ?? 'modified',
-      lines: counts.get(rel) ?? null,
-    });
-  }
 
   const added = await untrackedLines(root, untracked);
   untracked.forEach((rel, i) =>
@@ -807,11 +979,11 @@ export async function branchLines(
   root: string,
   base: string,
 ): Promise<LineCount | null> {
-  const fork = await git(root, ['merge-base', base, 'HEAD']).catch(() => '');
-  if (!fork.trim()) return null;
+  const fork = await mergeBase(root, base);
+  if (!fork) return null;
 
   const [diff, untracked] = await Promise.all([
-    git(root, ['diff', '--numstat', '-M', '--relative', fork.trim(), '--']),
+    git(root, ['diff', '--numstat', '-M', '--relative', fork, '--']),
     untrackedFiles(root),
   ]);
 
@@ -830,6 +1002,18 @@ export async function branchLines(
   return total;
 }
 
+/** The commit where the branch left `base`; "" when they share no history. */
+async function mergeBase(root: string, base: string): Promise<string> {
+  return (await git(root, ['merge-base', base, 'HEAD']).catch(() => '')).trim();
+}
+
+/** The files committed on the branch since it left `base`, under the folder, with their lines; none when they share no history. */
+export async function branchFiles(root: string, base: string) {
+  const fork = await mergeBase(root, base);
+
+  return fork ? changedFiles(root, [fork, 'HEAD']) : [];
+}
+
 /** Takes files out of the index, whether or not there is a HEAD yet; the files on disk keep their changes. */
 export async function unstageFiles(
   root: string,
@@ -842,7 +1026,7 @@ export async function unstageFiles(
   await git(
     root,
     hasHead
-      ? ['reset', '-q', '--', ...rels]
-      : ['rm', '--cached', '-q', '--ignore-unmatch', '--', ...rels],
+      ? [LITERAL, 'reset', '-q', '--', ...rels]
+      : [LITERAL, 'rm', '--cached', '-q', '--ignore-unmatch', '--', ...rels],
   );
 }

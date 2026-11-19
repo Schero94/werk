@@ -36,8 +36,8 @@ export interface ThreadGit {
   push(paths: string[]): Promise<GitState>;
   /** Pulls every repository whose branch tracks a remote one; see the pullChanges handler. */
   pull(paths: string[]): Promise<GitState>;
-  /** Puts the files back as HEAD has them; returns those it left alone. */
-  discard(paths: string[]): Promise<string[]>;
+  /** Puts the files back as HEAD has them, or with 'unstaged' as the index has them; returns those it left alone. */
+  discard(paths: string[], stage?: 'unstaged'): Promise<string[]>;
   /** The branch of the thread's first repository and its latest commits, against `base` when given; null when there's none to show. */
   branchLog(base?: string): Promise<BranchLog | null>;
   /** What's in the real index of each repository, the thread's own files named as `paths` names them. */
@@ -50,8 +50,8 @@ export interface ThreadGit {
   unstagePaths(paths: string[]): Promise<void>;
   /** Commits whatever is staged in each repository, as a plain `git commit` does; throws when nothing is. */
   commitStaged(message: string): Promise<void>;
-  /** A file against HEAD; with a stage, its staged change (HEAD to the index) or the rest (the index to disk). */
-  diff(path: string, stage?: ChangeStage): Promise<FileDiff>;
+  /** A file against HEAD; with a stage, its staged change (HEAD to the index), the rest (the index to disk), or with 'branch' what the branch committed since it left `base`. */
+  diff(path: string, stage?: ChangeStage, base?: string): Promise<FileDiff>;
   /** {@link diff} for many files, in order; a file that fails gets its error instead. */
   diffs(paths: string[]): Promise<(FileDiff | {error: string})[]>;
 }

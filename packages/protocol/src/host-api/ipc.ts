@@ -308,13 +308,15 @@ export const invokes = {
   ),
   /**
    * The before and after text of a file a thread changed, given its path as the agent wrote it; with a stage, the
-   * checkout's staged or unstaged change to any file in the thread's folders. A checkout with no thread needs a stage.
+   * checkout's staged or unstaged change to any file in the thread's folders, or with 'branch' and a base, what the
+   * branch committed to it since it left that base. A checkout with no thread needs a stage.
    */
   getFileDiff: returns<FileDiff>()(
     z.tuple([
       Checkout,
       z.string().min(1).max(4096),
-      z.enum(['staged', 'unstaged']).optional(),
+      z.enum(['staged', 'unstaged', 'branch']).optional(),
+      z.string().min(1).max(300).optional(),
     ]),
   ),
   /** getFileDiff for many files in one call, in the same order; a file that fails gets its error instead. */
@@ -363,10 +365,13 @@ export const invokes = {
     z.tuple([Checkout, z.array(z.string().min(1).max(4096)).max(10_000)]),
   ),
   /**
-   * Throws away the uncommitted changes in these files of a thread: back to HEAD, or deleted when HEAD lacks them. Files
-   * other threads changed too, and files outside git, are left as they are and returned. Not for cloud threads.
+   * Throws away the uncommitted changes in these files of a thread: back to HEAD, or deleted when HEAD lacks them. With
+   * 'unstaged', only what isn't staged: back to the index, or deleted when the index lacks them. Files other threads
+   * changed too, and files outside git, are left as they are and returned. Not for cloud threads.
    */
-  discardChanges: returns<string[]>()(z.tuple([Checkout, Paths.min(1)])),
+  discardChanges: returns<string[]>()(
+    z.tuple([Checkout, Paths.min(1), z.literal('unstaged').optional()]),
+  ),
   /**
    * The thread's branch in its first repository, with its latest commits; null outside git and for cloud threads. With
    * `base`, the ahead/behind counts and commit refs compare against it instead of the repository's default branch.
@@ -739,10 +744,11 @@ export const invokes = {
   createPullRequest: returns<ChecksView>()(
     z.tuple([Place, CreatePullRequestInput]),
   ),
-  /** Replies to a review thread, by one of its comments' ids. */
+  /** Replies to a review thread of pull request number N, by one of its comments' ids. */
   replyToPrComment: returns<ChecksView>()(
     z.tuple([
       Place,
+      z.number().int().positive(),
       z.number().int().positive(),
       z.string().min(1).max(65_536),
     ]),
@@ -751,9 +757,16 @@ export const invokes = {
   resolvePrThread: returns<ChecksView>()(
     z.tuple([Place, z.string().min(1).max(200)]),
   ),
-  /** Posts a top-level comment on the pull request. */
+  /** Posts a top-level comment on the pull request at this URL: the one shown, even if the checkout has moved on since. */
   postPrComment: returns<ChecksView>()(
-    z.tuple([Place, z.string().min(1).max(65_536)]),
+    z.tuple([
+      Place,
+      z
+        .string()
+        .max(500)
+        .regex(/^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/\d+$/),
+      z.string().min(1).max(65_536),
+    ]),
   ),
   /** Edits one of the viewer's own review comments, by its REST id from `getChecks`. */
   editPrComment: returns<ChecksView>()(

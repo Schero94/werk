@@ -109,7 +109,6 @@ export function SourceControl({
   cloud,
   worktrees,
   hasPr,
-  onOpen,
   onOpenFile,
   onViewAll,
   onCreatePr,
@@ -131,10 +130,8 @@ export function SourceControl({
   worktrees: {id: string; name: string}[];
   /** Whether the branch has a pull request open; null until the Checks tab has loaded that. */
   hasPr: boolean | null;
-  /** A file was clicked: show it on the Changes page. */
-  onOpen: (path: string) => void;
-  /** A file the thread didn't change was clicked: open that row's change, staged or not, in a tab. */
-  onOpenFile: (path: string, stage: ChangeStage) => void;
+  /** A file was clicked: open that row's change, staged, unstaged or committed on the branch since `base`, in a tab. */
+  onOpenFile: (path: string, stage: ChangeStage, base?: string) => void;
   onViewAll: () => void;
   /** The main button offered to create a PR: bring the Checks tab to the front. */
   onCreatePr: () => void;
@@ -142,6 +139,7 @@ export function SourceControl({
   const [stagedOpen, setStagedOpen] = useState(true);
   const [changesOpen, setChangesOpen] = useState(true);
   const [message, setMessage] = useState('');
+  const [branchOpen, setBranchOpen] = useState(true);
   const [commitsOpen, setCommitsOpen] = useState(true);
   const [note, setNote] = useState<string | null>(null);
   const [fetching, setFetching] = useState(false);
@@ -217,6 +215,12 @@ export function SourceControl({
     [unstaged, query],
   );
 
+  const branchFiles = useMemo(() => {
+    const all = log?.files ?? [];
+
+    return query ? all.filter(f => f.path.toLowerCase().includes(query)) : all;
+  }, [log?.files, query]);
+
   // The thread's files in the Changes page's order, so the list reads like the page.
   const files = useMemo(() => {
     const ours = shownUnstaged.filter(c => 'hunks' in c);
@@ -227,9 +231,8 @@ export function SourceControl({
     ];
   }, [shownUnstaged]);
 
-  // The thread's files open on the Changes page; the checkout's others in a diff tab of their own.
-  const open = (path: string, stage: ChangeStage = 'unstaged') =>
-    opens.has(path) ? onOpen(path) : onOpenFile(path, stage);
+  // A row opens its part of the change as git has it; the Changes page shows the thread's whole edit instead.
+  const open = (path: string) => onOpenFile(path, 'unstaged');
 
   const notesByPath = useMemo(() => {
     const counts = new Map<string, number>();
@@ -357,7 +360,8 @@ export function SourceControl({
 
     if (!confirm(`Discard the changes in ${what}? This can't be undone.`))
       return;
-    const skipped = await git.discard(paths);
+    // The Changes list holds what isn't staged, so what's staged stays.
+    const skipped = await git.discard(paths, 'unstaged');
     setNote(
       skipped?.length
         ? `${skipped.length === 1 ? 'One file was' : `${skipped.length} files were`} left as they are: other threads changed them too, or they're outside git.`
@@ -475,7 +479,7 @@ export function SourceControl({
       >
         <button
           type="button"
-          onClick={() => open(path, 'staged')}
+          onClick={() => onOpenFile(path, 'staged')}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-body-strong"
         >
           <FileIcon
@@ -520,11 +524,38 @@ export function SourceControl({
           cloud={cloud}
           busy={git.busy !== null}
           canDiscard={false}
-          onOpen={() => open(path, 'staged')}
+          onOpen={() => onOpenFile(path, 'staged')}
           onStage={() => void git.unstage([path])}
         />
       </ContextMenuContent>
     </ContextMenu>
+  );
+
+  const renderBranchFile = ({path, status, lines}: BranchLog['files'][0]) => (
+    <button
+      type="button"
+      onClick={() => onOpenFile(path, 'branch', log?.base ?? undefined)}
+      className="flex h-full w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) pr-2 pl-2 text-left text-body-strong transition-colors duration-(--duration-fast) hover:bg-surface-card"
+    >
+      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+        <FileIcon
+          size={14}
+          strokeWidth={1.5}
+          className="shrink-0 text-muted-soft"
+        />
+        <FilePath path={path} />
+      </span>
+      {lines && <LineStat {...lines} />}
+      <span
+        title={STATUS[status].label}
+        className={cn(
+          'w-3 shrink-0 text-center font-mono text-[12px] font-semibold',
+          STATUS[status].className,
+        )}
+      >
+        {STATUS[status].letter}
+      </span>
+    </button>
   );
 
   return (
@@ -800,7 +831,8 @@ export function SourceControl({
             <Undo2Icon size={13} />
           </SidebarAction>
         )}
-        {changes.length > 0 && (
+        {/* The page loads its diffs through the thread, so a checkout with no thread yet has none. */}
+        {threadId && (unstaged.length > 0 || staged.length > 0) && (
           <button
             type="button"
             onClick={onViewAll}
@@ -811,7 +843,7 @@ export function SourceControl({
         )}
       </Section>
       {changesOpen && (
-        <div className="min-h-0 flex-1 overflow-y-auto px-2">
+        <div className="min-h-[20%] flex-1 overflow-y-auto px-2">
           {unstaged.length > 0 ? (
             <VirtualRows
               rows={files}
@@ -825,6 +857,31 @@ export function SourceControl({
             </p>
           )}
         </div>
+      )}
+      {branchFiles.length > 0 && (
+        <>
+          <Section
+            title="Committed on Branch"
+            count={branchFiles.length}
+            countTitle={
+              query
+                ? undefined
+                : `${branchFiles.length} ${branchFiles.length === 1 ? 'file' : 'files'} changed vs ${log?.base}`
+            }
+            open={branchOpen}
+            onToggle={() => setBranchOpen(o => !o)}
+          />
+          {branchOpen && (
+            <div className="max-h-[30%] min-h-0 shrink overflow-y-auto px-2">
+              <VirtualRows
+                rows={branchFiles}
+                rowHeight={ROW_HEIGHT}
+                rowKey={f => f.path}
+                renderRow={renderBranchFile}
+              />
+            </div>
+          )}
+        </>
       )}
       {log && (
         <>
@@ -910,12 +967,15 @@ function FileRowMenu({
 export function Section({
   title,
   count,
+  countTitle,
   open,
   onToggle,
   children,
 }: {
   title: string;
   count: number;
+  /** Says what the count counts, on hover. */
+  countTitle?: string;
   open: boolean;
   onToggle: () => void;
   children?: ReactNode;
@@ -933,7 +993,9 @@ export function Section({
           className={cn('shrink-0 transition-transform', open && 'rotate-90')}
         />
         {title}
-        <span className="tabular-nums">{count}</span>
+        <span title={countTitle} className="tabular-nums">
+          {count}
+        </span>
       </button>
       {children}
     </div>
@@ -950,7 +1012,7 @@ function Commits({log}: {log: BranchLog}) {
     );
 
   return (
-    <ol className="max-h-[45%] min-h-0 shrink-0 overflow-y-auto px-2 pb-3">
+    <ol className="max-h-[45%] min-h-0 shrink overflow-y-auto px-2 pb-3">
       {log.commits.map((c, i) => (
         <li
           key={c.hash}
@@ -986,17 +1048,26 @@ function Commits({log}: {log: BranchLog}) {
   );
 }
 
-/** The base the branch is compared against: a picker over the project's remote branches, remembered per project. */
-/** A file's lines added and removed, at the end of its row. */
-function LineStat({additions, deletions}: LineCount) {
+/** A file's lines added and removed, at the end of its row or a diff tab's title; a side with none is left out. */
+export function LineStat({
+  additions,
+  deletions,
+  className = 'text-[12px]',
+}: LineCount & {className?: string}) {
   return (
-    <span className="shrink-0 font-mono text-[12px] tabular-nums">
-      <span className="text-diff-insert-ink">+{additions}</span>{' '}
-      <span className="text-diff-delete-ink">−{deletions}</span>
+    <span className={cn('shrink-0 font-mono tabular-nums', className)}>
+      {additions > 0 && (
+        <span className="text-diff-insert-ink">+{additions}</span>
+      )}
+      {additions > 0 && deletions > 0 && ' '}
+      {deletions > 0 && (
+        <span className="text-diff-delete-ink">−{deletions}</span>
+      )}
     </span>
   );
 }
 
+/** The base the branch is compared against: a picker over the project's remote branches, remembered per project. */
 function CompareBase({
   projectId,
   placement,
@@ -1102,12 +1173,12 @@ function useBranchLog(
  * What's staged in git's index and what isn't yet, across the checkout, loaded again when the thread's files change,
  * after any stage, unstage, commit or discard, and when the window regains focus.
  */
-function useIndex(
+export function useIndex(
   at: Checkout | null,
   changes: FileChange[],
   git: GitActions,
   cloud: boolean,
-) {
+): {staged: StagedChange[]; working: UnstagedChange[]} {
   const [entry, setEntry] = useState<{
     at: Checkout | null;
     staged: StagedChange[];

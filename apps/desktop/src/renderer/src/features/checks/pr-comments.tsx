@@ -10,9 +10,12 @@ import {relativeTime} from '@/lib/relative-time';
 
 /** The pull request's top-level comments, and a box at the bottom to post a new one. */
 export function PrComments({
+  pr,
   comments,
   act,
 }: {
+  /** The pull request's URL: comments go to the one shown, even after the checkout moves to another repository. */
+  pr: string;
   comments: PrComment[];
   act: (fn: (place: Place) => Promise<ChecksView>) => Promise<boolean>;
 }) {
@@ -23,7 +26,7 @@ export function PrComments({
     const text = body.trim();
     if (!text) return;
     setSending(true);
-    const ok = await act(p => host.postPrComment(p, text));
+    const ok = await act(p => host.postPrComment(p, pr, text));
     setSending(false);
     if (ok) setBody('');
   };

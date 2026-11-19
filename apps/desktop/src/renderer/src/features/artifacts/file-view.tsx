@@ -8,6 +8,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {Markdown} from '@/components/markdown';
 import {ViewedToggle} from '@/features/changes/changes-page';
 import {CodeViewer, DiffViewer} from '@/features/changes/lazy-viewers';
+import {LineStat} from '@/features/changes/source-control';
 import {host, local as localApi} from '@/lib/host';
 
 import {ArtifactIcon, IconButton, KindTag} from './parts';
@@ -19,12 +20,14 @@ type Rendered = 'rendered' | 'source';
 
 /**
  * A project file open in its own tab: Markdown rendered (or as source), code in the read-only editor, an HTML page
- * live in a sandbox like a preview, an image as itself; or, for a diff tab, its uncommitted changes. It's read when
+ * live in a sandbox like a preview, an image as itself; or, for a diff tab, its uncommitted changes or what the branch
+ * committed to it. It's read when
  * the tab opens and again on Reload.
  */
 export function FileView({
   tab,
   at,
+  version,
   active,
   viewed,
   onToggleViewed,
@@ -34,6 +37,8 @@ export function FileView({
   tab: FileTab;
   /** The thread, or the checkout with no thread yet, whose folders a diff tab's file is in. */
   at: Checkout | null;
+  /** Bumps when the app changed git's index or HEAD, so the tab reads its file or diff again. */
+  version: number;
   active: boolean;
   /** A diff tab's mark in the thread's review; absent with no thread to keep it. */
   viewed?: boolean;
@@ -55,7 +60,7 @@ export function FileView({
     const fail = (err: Error) => live && setError(err.message);
 
     if (tab.diff && at) {
-      host.getFileDiff(at, tab.path, tab.diff).then(d => {
+      host.getFileDiff(at, tab.path, tab.diff, tab.base).then(d => {
         if (!live) return;
         // A binary file has no lines to show or count: a notice stands in, as for a file that can't be shown.
         setDiff(d.binary ? null : d);
@@ -76,9 +81,10 @@ export function FileView({
     return () => {
       live = false;
     };
-  }, [tab.path, tab.diff, at]);
+  }, [tab.path, tab.diff, tab.base, at]);
 
-  useEffect(load, [load]);
+  // `version` only triggers a read.
+  useEffect(load, [load, version]);
   useEffect(() => {
     if (active) root.current?.focus();
   }, [active]);
@@ -197,10 +203,11 @@ export function FileView({
         </span>
         {tab.diff ? (
           diff && (
-            <span className="shrink-0 font-mono type-caption tabular-nums">
-              <span className="text-diff-insert-ink">+{diff.additions}</span>{' '}
-              <span className="text-diff-delete-ink">−{diff.deletions}</span>
-            </span>
+            <LineStat
+              additions={diff.additions}
+              deletions={diff.deletions}
+              className="type-caption"
+            />
           )
         ) : (
           <KindTag kind="file" />

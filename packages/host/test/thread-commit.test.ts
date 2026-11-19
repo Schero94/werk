@@ -15,6 +15,7 @@ import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
 
+import {GitLocks} from '../src/git/git-locks.ts';
 import {
   commitFiles,
   discardFiles,
@@ -28,6 +29,7 @@ import {
   stageFiles,
   threadEdits,
 } from '../src/git/thread-commit.ts';
+import {LocalThreadGit} from '../src/git/thread-git/local.ts';
 
 const sh = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();
@@ -368,4 +370,28 @@ test('discardFiles restores tracked files, deleted ones included, and deletes ne
   assert.equal(existsSync(path.join(root, 'new.txt')), false);
   assert.equal(existsSync(path.join(root, 'staged.txt')), false);
   assert.equal(sh(root, 'status', '--porcelain'), '');
+});
+
+test("discarding skips a file another thread changed too, and still discards the thread's own", async () => {
+  const {root, folders} = repo();
+  const mine = edits(root, [
+    {path: 'a.txt', old: 'one', new: 'ONE'},
+    {path: 'b.txt', old: 'b', new: 'B'},
+  ]);
+
+  const theirs = edits(root, [{path: 'a.txt', old: 'three', new: 'THREE'}]);
+  const thread = new LocalThreadGit({
+    folders,
+    events: () => mine,
+    others: () => [{id: 't2', title: 'Other', edits: editsIn(theirs)}],
+    locks: new GitLocks(),
+  });
+
+  assert.deepEqual(await thread.discard(['a.txt', 'b.txt']), ['a.txt']);
+  assert.equal(
+    readFileSync(path.join(root, 'a.txt'), 'utf8'),
+    'ONE\ntwo\nTHREE\n',
+  );
+
+  assert.equal(readFileSync(path.join(root, 'b.txt'), 'utf8'), 'b\n');
 });

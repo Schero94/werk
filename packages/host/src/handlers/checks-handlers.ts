@@ -276,12 +276,9 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
       return viewOf(r.dir, r.repo);
     },
 
-    async replyToPrComment(place, commentId, body) {
+    async replyToPrComment(place, number, commentId, body) {
       const r = await resolve(place);
       if ('kind' in r) throw new Error("Can't reply here.");
-      const pr = await gh(['pr', 'view', '--json', 'number'], r.dir);
-      if (!pr.ok) throw new Error("Couldn't find the pull request.");
-      const {number} = JSON.parse(pr.stdout) as {number: number};
       const reply = await gh(
         [
           'api',
@@ -317,13 +314,10 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
       return viewOf(r.dir, r.repo);
     },
 
-    async postPrComment(place, body) {
+    async postPrComment(place, url, body) {
       const r = await resolve(place);
       if ('kind' in r) throw new Error("Can't comment here.");
-      const pr = await gh(['pr', 'view', '--json', 'number'], r.dir);
-      if (!pr.ok) throw new Error("Couldn't find the pull request.");
-      const {number} = JSON.parse(pr.stdout) as {number: number};
-      const posted = await gh(postCommentArgs(number, body), r.dir);
+      const posted = await gh(postCommentArgs(url, body), r.dir);
 
       if (!posted.ok) throw new Error("Couldn't post the comment.");
 

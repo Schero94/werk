@@ -126,10 +126,8 @@ function bucketMatchesScope(
 
 async function readHead(filePath: string, cap: number): Promise<string[]> {
   const lines: string[] = [];
-  const rl = createInterface({
-    input: createReadStream(filePath, {encoding: 'utf8'}),
-    crlfDelay: Infinity,
-  });
+  const input = createReadStream(filePath, {encoding: 'utf8'});
+  const rl = createInterface({input, crlfDelay: Infinity});
 
   try {
     for await (const line of rl) {
@@ -138,6 +136,8 @@ async function readHead(filePath: string, cap: number): Promise<string[]> {
     }
   } finally {
     rl.close();
+    // Closing readline leaves the file open when we stop before its end.
+    input.destroy();
   }
 
   return lines;

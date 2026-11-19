@@ -34,7 +34,10 @@ export function useChecks(place: Place | null, active: boolean): ChecksApi {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const key = place ? `${place.projectId}:${place.worktreeId ?? ''}` : null;
+  const key = place
+    ? `${place.projectId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`
+    : null;
+
   const latest = useRef(0);
   const placeRef = useRef(place);
   placeRef.current = place;

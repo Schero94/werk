@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {existsSync, mkdtempSync, readdirSync, writeFileSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -185,6 +192,65 @@ test('deletePath removes a file for good when there is no desktop shell to trash
 
   await host.handlers.deletePath('app/gone.txt');
   assert.ok(!existsSync(join(app, 'gone.txt')));
+
+  await host.dispose(0);
+});
+
+test('New File refuses a dangling link instead of writing where it points', async () => {
+  const {host, app} = await setup();
+  const outside = mkdtempSync(join(tmpdir(), 'rokura-outside-'));
+  mkdirSync(app, {recursive: true});
+  symlinkSync(join(outside, 'planted.txt'), join(app, 'new.txt'));
+
+  await assert.rejects(async () =>
+    host.handlers.createEntry('app/new.txt', 'file'),
+  );
+
+  assert.deepEqual(readdirSync(outside), []);
+
+  await host.dispose(0);
+});
+
+test('a link inside the project to a folder elsewhere lets nothing be created, moved, copied or deleted there', async () => {
+  const {host, app} = await setup();
+  const outside = mkdtempSync(join(tmpdir(), 'rokura-outside-'));
+  writeFileSync(join(outside, 'keep.txt'), 'keep');
+  mkdirSync(app, {recursive: true});
+  symlinkSync(outside, join(app, 'link'));
+  await host.handlers.createEntry('app/a.txt', 'file');
+
+  await assert.rejects(
+    async () => host.handlers.createEntry('app/link/new.txt', 'file'),
+    /isn't in this project/,
+  );
+
+  await assert.rejects(
+    async () => host.handlers.renamePath('app/a.txt', 'app/link/a.txt'),
+    /isn't in this project/,
+  );
+
+  await assert.rejects(
+    async () => host.handlers.renamePath('app/link/keep.txt', 'moved.txt'),
+    /isn't in this project/,
+  );
+
+  await assert.rejects(
+    async () => host.handlers.duplicatePath('app/link/keep.txt'),
+    /isn't in this project/,
+  );
+
+  await assert.rejects(
+    async () => host.handlers.deletePath('app/link/keep.txt'),
+    /isn't in this project/,
+  );
+
+  assert.deepEqual(readdirSync(outside), ['keep.txt']);
+  assert.ok(existsSync(join(app, 'a.txt')));
+
+  // The link itself is the project's: it can still be removed.
+  await host.handlers.deletePath('app/link');
+  assert.ok(!existsSync(join(app, 'link')));
+  assert.ok(existsSync(join(outside, 'keep.txt')));
 
   await host.dispose(0);
 });

@@ -63,6 +63,9 @@ const ROW_HEIGHT = 26;
 /** Where a file watch can't run, the tree polls for on-disk changes this often instead. */
 const POLL_MS = 4000;
 
+/** The last Cmd+Shift+F a tree acted on. Kept outside the tree, so a tree mounted by the press itself (the panel was closed) still opens the search. */
+let searchSeen = 0;
+
 /** Marks a drag as one of the tree's own rows, so drop targets can tell it apart from a dragged-in file. */
 const DRAG_TYPE = 'application/x-n8n-loop-tree-path';
 
@@ -191,10 +194,9 @@ export function ProjectTree({
   // Opening a search (Cmd+Shift+F) swaps the tree for a search panel; focusSignal re-focuses it on each repeat press.
   const [searching, setSearching] = useState(false);
   const [focusSignal, setFocusSignal] = useState(0);
-  const prevSearch = useRef(search);
   useEffect(() => {
-    if (search === undefined || search === prevSearch.current) return;
-    prevSearch.current = search;
+    if (search === undefined || search === searchSeen) return;
+    searchSeen = search;
     setSearching(true);
     setFocusSignal(n => n + 1);
   }, [search]);

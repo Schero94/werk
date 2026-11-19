@@ -12,7 +12,8 @@ export interface ProjectEditor {
 /** What the thread area shows when nothing covers it: the conversation, or one of its pages. */
 export type ThreadPage =
   | {kind: 'conversation'}
-  | {kind: 'changes'}
+  /** `all`: every uncommitted file in the checkout, not only the thread's, as Source Control's "View all" opens it. */
+  | {kind: 'changes'; all?: true}
   | {kind: 'context'}
   | {kind: 'new-artifact'}
   /** The conflicts page of one checkout (by `placeKey`); it shows while that checkout is in view. */

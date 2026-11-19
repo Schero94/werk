@@ -231,8 +231,14 @@ export function ChecksPanel(props: {
         </p>
       )}
       <ChecksList place={place} checks={checks} />
-      <ReviewThreads threads={threads} viewer={viewer} act={act} />
-      <PrComments comments={comments} act={act} />
+      <ReviewThreads
+        pr={pr.number}
+        threads={threads}
+        viewer={viewer}
+        act={act}
+      />
+      {/* Keyed by URL, so a draft isn't sent to another pull request the checkout moves to. */}
+      <PrComments key={pr.url} pr={pr.url} comments={comments} act={act} />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import {spawn} from 'node:child_process';
-import {existsSync, statSync} from 'node:fs';
+import {existsSync, realpathSync, statSync} from 'node:fs';
 import {
   cp,
   mkdir,
@@ -14,6 +14,7 @@ import {
   basename,
   dirname,
   extname,
+  isAbsolute,
   join,
   posix,
   relative,
@@ -268,6 +269,14 @@ function sameFile(a: string, b: string) {
  * Files the agent mentions in its replies, opened from the transcript. Paths are looked up in the open project's
  * folders, and anything outside them is refused: the transcript shows agent output, which can't be trusted.
  */
+/** The path with links resolved as far as it exists; a new file's folders may not exist yet. */
+function realPath(p: string): string {
+  if (existsSync(p)) return realpathSync(p);
+  const parent = dirname(p);
+
+  return parent === p ? p : join(realPath(parent), basename(p));
+}
+
 export function fileHandlers(
   ctx: Pick<AppContext, 'store' | 'cloud' | 'env' | 'fileWatch'>,
 ): Pick<
@@ -300,6 +309,30 @@ export function fileHandlers(
     if (!abs) throw new Error(`${path} isn't in this project.`);
 
     return abs;
+  }
+
+  /**
+   * Refuses a change whose folder, once links are followed, is outside the open project's folders: a link inside the
+   * project to a folder elsewhere would otherwise let the file tree create, move or delete files there.
+   */
+  function assertInProject(abs: string, path: string) {
+    const projectId = store.activeProjectId;
+    const mounts = projectId
+      ? store.mounts(projectId, store.activeThreadId)
+      : [];
+
+    const real = realPath(dirname(abs));
+
+    const inside = mounts.some(m => {
+      const rel = relative(realPath(m.path), real);
+
+      return (
+        rel === '' ||
+        (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+      );
+    });
+
+    if (!inside) throw new Error(`${path} isn't in this project.`);
   }
 
   /** The folders a search covers: one given as for listDir, or (for "") every folder of the open project. */
@@ -590,12 +623,14 @@ export function fileHandlers(
     async createEntry(path, kind) {
       const abs = folderPath(path);
       if (!abs) throw new Error(`${path} isn't in this project.`);
+      assertInProject(abs, path);
       if (existsSync(abs)) throw new Error(`${path} already exists.`);
 
       if (kind === 'folder') await mkdir(abs, {recursive: true});
       else {
         await mkdir(dirname(abs), {recursive: true});
-        await writeFile(abs, '');
+        // Fails on anything already there, a dangling link included, which a plain write would follow out of the project.
+        await writeFile(abs, '', {flag: 'wx'});
       }
     },
 
@@ -611,6 +646,8 @@ export function fileHandlers(
         : join(dirname(file.absolute), name);
 
       if (!dest) throw new Error(`${name} isn't in this project.`);
+      assertInProject(file.absolute, path);
+      assertInProject(dest, name);
       if (dest === file.absolute || dest.startsWith(file.absolute + sep))
         throw new Error("Can't move a folder into itself.");
       // A case-only rename on a case-insensitive disk (macOS's default) finds the file itself at its new name.
@@ -622,6 +659,7 @@ export function fileHandlers(
     async duplicatePath(path) {
       const file = find(path);
       if (!file) throw new Error(`${path} isn't in this project.`);
+      assertInProject(file.absolute, path);
       const info = await stat(file.absolute);
       const dir = dirname(file.absolute);
       const ext = info.isDirectory() ? '' : extname(file.absolute);
@@ -641,6 +679,7 @@ export function fileHandlers(
     async deletePath(path) {
       const file = find(path);
       if (!file) throw new Error(`${path} isn't in this project.`);
+      assertInProject(file.absolute, path);
       const trash = ctx.env.desktop?.trashItem;
 
       if (trash) await trash(file.absolute);

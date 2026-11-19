@@ -28,6 +28,8 @@ interface Shell {
   end: number;
   /** Printed but not yet sent to the window: see SEND_MS. */
   unsent: string;
+  /** Typed before the shell started, as by a command run in a new tab; it's sent once the shell starts. */
+  typed: string;
   timer: NodeJS.Timeout | null;
 }
 
@@ -57,6 +59,7 @@ export class Terminals {
       buffer: '',
       end: 0,
       unsent: '',
+      typed: '',
       timer: null,
     };
 
@@ -93,6 +96,8 @@ export class Terminals {
     }
 
     shell.pty.onData(data => this.output(shell, data));
+    if (shell.typed) shell.pty.write(shell.typed);
+    shell.typed = '';
     shell.pty.onExit(({exitCode}) => {
       // A shell closed on purpose is already gone; only one that ended by itself is reported.
       if (this.shells.get(shell.id) !== shell) return;
@@ -136,7 +141,9 @@ export class Terminals {
 
   write(id: string, data: string): void {
     const s = this.shells.get(id);
-    if (s && !s.exited) s.pty?.write(data);
+    if (!s || s.exited) return;
+    if (s.pty) s.pty.write(data);
+    else s.typed += data;
   }
 
   /** Forgets what a shell printed, like iTerm's Clear Buffer, keeping only the line being typed on (the prompt). */

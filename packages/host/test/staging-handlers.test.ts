@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -269,6 +276,153 @@ test('before a thread starts, its checkout can be listed, staged, diffed, commit
       host.handlers.getStagedChanges({projectId: 'nope', worktreeId: null}, []),
     /Project not found/,
   );
+
+  await host.dispose(0);
+});
+
+test('discarding what is not staged keeps the staged version, and deletes a file git does not know', async () => {
+  const {host, app, id} = setup();
+  writeFileSync(join(app, 'a.txt'), 'staged\n');
+  await host.handlers.stagePaths(id, ['a.txt']);
+  writeFileSync(join(app, 'a.txt'), 'staged\nthen more\n');
+  writeFileSync(join(app, 'new.txt'), 'n\n');
+
+  await host.handlers.discardChanges(id, ['a.txt', 'new.txt'], 'unstaged');
+
+  assert.equal(readFileSync(join(app, 'a.txt'), 'utf8'), 'staged\n');
+  assert.equal(existsSync(join(app, 'new.txt')), false);
+  assert.equal(sh(app, 'status', '--porcelain'), 'M  a.txt');
+
+  await host.dispose(0);
+});
+
+test('staging and unstaging take names literally: [id].tsx leaves i.tsx alone', async () => {
+  const {host, app, id} = setup();
+  writeFileSync(join(app, '[id].tsx'), 'x\n');
+  writeFileSync(join(app, 'i.tsx'), 'y\n');
+
+  await host.handlers.stagePaths(id, ['[id].tsx']);
+  assert.equal(sh(app, 'diff', '--cached', '--name-only'), '[id].tsx');
+
+  sh(app, 'add', 'i.tsx');
+  await host.handlers.unstagePaths(id, ['[id].tsx']);
+  assert.equal(sh(app, 'diff', '--cached', '--name-only'), 'i.tsx');
+
+  await host.dispose(0);
+});
+
+/** A project over the `app` folder of a larger repository holding app/a.txt and outside.txt, committed unless `fresh`. */
+function subfolder(fresh = false) {
+  const base = mkdtempSync(join(tmpdir(), 'rokura-staging-'));
+  const repo = join(base, 'repo');
+  const app = join(repo, 'app');
+  mkdirSync(app, {recursive: true});
+  sh(repo, 'init', '-q', '-b', 'main');
+  sh(repo, 'config', 'user.email', 't@t');
+  sh(repo, 'config', 'user.name', 't');
+  writeFileSync(join(repo, 'outside.txt'), 'o\n');
+  writeFileSync(join(app, 'a.txt'), 'a\n');
+
+  if (!fresh) {
+    sh(repo, 'add', '.');
+    sh(repo, 'commit', '-qm', 'init');
+  }
+
+  const host = createHost({
+    env: testEnv(join(base, 'data')),
+    loadCatalog: false,
+  });
+
+  const {store} = host.context;
+  const project = store.createProject({
+    name: 'app',
+    sources: [{kind: 'folder', path: app}],
+  });
+
+  const thread = store.createThread(project.id, 't');
+  store.setActive(project.id, thread.id);
+
+  return {host, repo, app, thread};
+}
+
+test('a project in a subfolder commits only what is staged inside it, and leaves the rest staged', async () => {
+  const {host, repo, app, thread} = subfolder();
+
+  writeFileSync(join(repo, 'outside.txt'), 'changed\n');
+  sh(repo, 'add', 'outside.txt');
+  writeFileSync(join(app, 'a.txt'), 'changed\n');
+  await host.handlers.stagePaths(thread.id, ['a.txt']);
+
+  await host.handlers.commitStaged(thread.id, 'only app');
+
+  assert.equal(
+    sh(repo, 'show', '--name-only', '--format=', 'HEAD'),
+    'app/a.txt',
+  );
+
+  assert.equal(sh(repo, 'status', '--porcelain'), 'M  outside.txt');
+
+  await host.dispose(0);
+});
+
+test('a subfolder commit is refused while a merge is pending, so the merge keeps its changes outside the folder', async () => {
+  const {host, repo, app, thread} = subfolder();
+  sh(repo, 'checkout', '-qb', 'side');
+  writeFileSync(join(repo, 'outside.txt'), 'side\n');
+  writeFileSync(join(app, 'a.txt'), 'side\n');
+  sh(repo, 'commit', '-qam', 'side');
+  sh(repo, 'checkout', '-q', 'main');
+  sh(repo, 'merge', '-q', '--no-ff', '--no-commit', 'side');
+  const head = sh(repo, 'rev-parse', 'HEAD');
+
+  await assert.rejects(
+    async () => host.handlers.commitStaged(thread.id, 'merge'),
+    /middle of a merge/,
+  );
+
+  assert.equal(sh(repo, 'rev-parse', 'HEAD'), head);
+  sh(repo, 'rev-parse', '-q', '--verify', 'MERGE_HEAD');
+
+  await host.dispose(0);
+});
+
+test('a subfolder commit keeps what a pre-commit hook staged, and the index agrees with it', async () => {
+  const {host, repo, app, thread} = subfolder();
+  sh(repo, 'config', 'core.hooksPath', '.git/hooks');
+  mkdirSync(join(repo, '.git', 'hooks'), {recursive: true});
+  writeFileSync(
+    join(repo, '.git', 'hooks', 'pre-commit'),
+    "#!/bin/sh\nprintf 'formatted\\n' > app/a.txt && git add app/a.txt\n",
+    {mode: 0o755},
+  );
+
+  writeFileSync(join(repo, 'outside.txt'), 'changed\n');
+  sh(repo, 'add', 'outside.txt');
+  writeFileSync(join(app, 'a.txt'), 'changed\n');
+  await host.handlers.stagePaths(thread.id, ['a.txt']);
+
+  await host.handlers.commitStaged(thread.id, 'formatted');
+
+  assert.equal(sh(repo, 'show', 'HEAD:app/a.txt'), 'formatted');
+  assert.equal(sh(repo, 'status', '--porcelain'), 'M  outside.txt');
+
+  await host.dispose(0);
+});
+
+test('the first subfolder commit works with a file outside staged and edited again', async () => {
+  const {host, repo, thread} = subfolder(true);
+  sh(repo, 'add', 'outside.txt');
+  writeFileSync(join(repo, 'outside.txt'), 'edited again\n');
+  await host.handlers.stagePaths(thread.id, ['a.txt']);
+
+  await host.handlers.commitStaged(thread.id, 'first');
+
+  assert.equal(
+    sh(repo, 'show', '--name-only', '--format=', 'HEAD'),
+    'app/a.txt',
+  );
+
+  assert.equal(sh(repo, 'status', '--porcelain'), 'AM outside.txt');
 
   await host.dispose(0);
 });

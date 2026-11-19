@@ -47,7 +47,11 @@ export function useFileDiffs(
       : (threadId && diffCache.get(threadId)) || new Map();
 
   // Each file's edit count: another edit to a listed file changes its hunks, not its path, and should load it again.
-  const signature = changes.map(c => `${c.hunks.length}\t${c.path}`).join('\n');
+  // A file the thread didn't edit has no hunks; git's line counts for it change instead.
+  const signature = changes
+    .map(c => `${c.hunks.length}:${c.additions}:${c.deletions}\t${c.path}`)
+    .join('\n');
+
   /** What the last load covered, so the next one fetches only the files edited since. */
   const loaded = useRef<{
     threadId: string | null;

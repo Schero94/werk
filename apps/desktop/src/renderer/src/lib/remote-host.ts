@@ -42,10 +42,12 @@ export function remoteHost({
   };
 
   const call = async (name: string, args: unknown[]): Promise<unknown> => {
+    // JSON sends an absent trailing argument as null, which the host's contract rejects: leave it off.
+    const sent = args.slice(0, args.findLastIndex(a => a !== undefined) + 1);
     const res = await fetch(`${base}/api/call`, {
       method: 'POST',
       headers: {...auth, 'content-type': 'application/json'},
-      body: JSON.stringify({name, args}),
+      body: JSON.stringify({name, args: sent}),
     });
 
     if (res.status === 401) onUnauthorized();
