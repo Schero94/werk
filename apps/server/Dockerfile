@@ -18,4 +18,4 @@ ENV N8N_LOOP_DATA_DIR=/data \
 VOLUME /data
 EXPOSE 4317
 WORKDIR /app/apps/server
-CMD ["node", "--import", "tsx", "src/main.ts"]
+CMD ["node", "--import", "tsx", "--import", "@n8n-loop/host/raw-loader", "src/main.ts"]
