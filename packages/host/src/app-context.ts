@@ -41,7 +41,6 @@ import {GitLocks} from './git-locks';
 import {GitQueue, type GitPlace} from './git-queue';
 import {invalidateSessions} from './handlers/mcp-handlers';
 import {applySettings} from './handlers/settings-handlers';
-import {threadWorktreeHost} from './handlers/worktree-handlers';
 import {
   longTermForObserver,
   memoryOn,
@@ -70,6 +69,7 @@ import {ThreadRegistry} from './thread-registry';
 import {localThreadRepos} from './thread-repos';
 import {ThreadSnapshots} from './thread-snapshots';
 import type {LiveRepo} from './turn-history';
+import {threadWorktreeHost} from './worktrees/thread-move';
 
 /** Recent threads read once to start the counts of everyday words in messages and commands. */
 const WORD_COUNT_THREADS = 150;

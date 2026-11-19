@@ -1,0 +1,305 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {test} from 'node:test';
+
+import {createHost} from '../src/index.ts';
+import {testEnv} from './host-env.ts';
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();
+
+const commit = (cwd: string, file: string, text: string, msg = file) => {
+  writeFileSync(join(cwd, file), text);
+  git(cwd, 'add', '.');
+  git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', msg);
+};
+
+/** A host with one project on a git checkout that tracks a bare origin. */
+async function setup() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-wts-')));
+  const origin = join(dir, 'origin.git');
+  const work = join(dir, 'app');
+  mkdirSync(work);
+  git(dir, 'init', '-q', '--bare', '-b', 'main', origin);
+  git(work, 'init', '-q', '-b', 'main');
+  git(work, 'config', 'user.email', 't@t');
+  git(work, 'config', 'user.name', 't');
+  commit(work, 'a.txt', 'one\n', 'init');
+  git(work, 'remote', 'add', 'origin', origin);
+  git(work, 'push', '-q', '-u', 'origin', 'main');
+
+  const host = createHost({
+    env: testEnv(join(dir, 'data')),
+    loadCatalog: false,
+  });
+  const {handlers: h, context: ctx} = host;
+  await h.createProject({name: 'App', sources: [{kind: 'folder', path: work}]});
+  const projectId = ctx.store.activeProjectId!;
+
+  async function worktree(branch: string) {
+    const made = await h.createWorktree(projectId, {branch});
+    const id = made.worktreeId!;
+    const path = ctx.store
+      .project(projectId)!
+      .worktrees!.find(w => w.id === id)!.repos[0]!.path;
+
+    return {id, path};
+  }
+
+  const thread = (title: string, worktreeId?: string) =>
+    ctx.store.createThread(projectId, title, undefined, worktreeId).id;
+
+  const stored = (id: string) =>
+    ctx.store.project(projectId)!.worktrees?.find(w => w.id === id);
+
+  return {dir, origin, work, host, h, ctx, projectId, worktree, thread, stored};
+}
+
+test('renaming a worktree to its branch clears the name, so it follows the branch again', async () => {
+  const {h, projectId, worktree, stored, host} = await setup();
+  const {id} = await worktree('feat');
+
+  await h.renameWorktree(projectId, id, 'Feature work');
+  assert.equal(stored(id)!.name, 'Feature work');
+
+  await h.renameWorktree(projectId, id, 'feat');
+  assert.ok(
+    !stored(id)!.name,
+    'named after its branch means no name of its own',
+  );
+
+  await assert.rejects(
+    async () => h.renameWorktree(projectId, 'missing', 'x'),
+    /Worktree not found/,
+  );
+
+  host.dispose();
+});
+
+test('merging a worktree lands its branch on main, removes it and moves its threads to Local', async () => {
+  const {h, ctx, projectId, work, worktree, thread, stored, host} =
+    await setup();
+  const {id, path} = await worktree('feat');
+  const t = thread('in the worktree', id);
+  commit(path, 'b.txt', 'feature\n');
+
+  const result = await h.mergeWorktree(projectId, id, {
+    commit: false,
+    switchMain: false,
+  });
+
+  assert.match(result.message, /Merged into main\. Removed the worktree/);
+  assert.equal(readFileSync(join(work, 'b.txt'), 'utf8'), 'feature\n');
+  assert.equal(stored(id), undefined);
+  assert.ok(!existsSync(path));
+  assert.equal(ctx.store.thread(t)!.worktreeId ?? null, null);
+
+  host.dispose();
+});
+
+test('merging with uncommitted work is blocked until the user says to commit it', async () => {
+  const {h, projectId, work, worktree, host} = await setup();
+  const {id, path} = await worktree('feat');
+  writeFileSync(join(path, 'b.txt'), 'draft\n');
+
+  const blocked = await h.mergeWorktree(projectId, id, {
+    commit: false,
+    switchMain: false,
+  });
+
+  assert.equal(blocked.blocked?.commit, true);
+  assert.ok(!existsSync(join(work, 'b.txt')), 'nothing merged yet');
+
+  const merged = await h.mergeWorktree(projectId, id, {
+    commit: true,
+    switchMain: false,
+  });
+
+  assert.match(merged.message, /Merged into main/);
+  assert.equal(readFileSync(join(work, 'b.txt'), 'utf8'), 'draft\n');
+
+  host.dispose();
+});
+
+test('removing a worktree archives its threads or moves them to Local', async () => {
+  const {h, ctx, projectId, worktree, thread, stored, host} = await setup();
+
+  const one = await worktree('one');
+  const kept = thread('kept', one.id);
+  const moved = await h.removeWorktree(projectId, one.id, {
+    threads: 'local',
+    force: false,
+  });
+
+  assert.match(moved.message, /its threads moved to Local/);
+  assert.equal(stored(one.id), undefined);
+  assert.equal(ctx.store.thread(kept)!.worktreeId ?? null, null);
+  assert.ok(!ctx.store.thread(kept)!.archivedAt);
+
+  const two = await worktree('two');
+  const archived = thread('archived', two.id);
+  const gone = await h.removeWorktree(projectId, two.id, {
+    threads: 'archive',
+    force: false,
+  });
+
+  assert.match(gone.message, /archived its threads/);
+  assert.ok(ctx.store.thread(archived)!.archivedAt);
+
+  // Uncommitted work keeps a worktree unless the removal is forced.
+  const three = await worktree('three');
+  writeFileSync(join(three.path, 'c.txt'), 'draft\n');
+  await assert.rejects(async () =>
+    h.removeWorktree(projectId, three.id, {threads: 'local', force: false}),
+  );
+
+  assert.ok(stored(three.id));
+  await h.removeWorktree(projectId, three.id, {threads: 'local', force: true});
+  assert.equal(stored(three.id), undefined);
+
+  host.dispose();
+});
+
+test('swapping trades branches and threads between Local and a worktree', async () => {
+  const {h, ctx, projectId, work, worktree, thread, stored, host} =
+    await setup();
+  const {id, path} = await worktree('feat');
+  const inMain = thread('on main');
+  const inWorktree = thread('on feat', id);
+
+  const result = await h.swapWithLocal(projectId, id);
+
+  assert.match(result.message, /Local is on feat now/);
+  assert.equal(git(work, 'branch', '--show-current'), 'feat');
+  assert.equal(git(path, 'branch', '--show-current'), 'main');
+  assert.equal(stored(id)!.repos[0]!.branch, 'main');
+  assert.equal(ctx.store.thread(inMain)!.worktreeId, id);
+  assert.equal(ctx.store.thread(inWorktree)!.worktreeId ?? null, null);
+
+  host.dispose();
+});
+
+test('syncing brings the base branch into a worktree, and Local can bring main into its branch', async () => {
+  const {h, projectId, work, worktree, host} = await setup();
+  const {id, path} = await worktree('feat');
+
+  const nothing = await h.syncWorktree(projectId, id, {
+    strategy: 'merge',
+    commit: false,
+  });
+
+  assert.equal(nothing.message, 'Already up to date.');
+
+  commit(work, 'base.txt', 'base\n');
+  const synced = await h.syncWorktree(projectId, id, {
+    strategy: 'merge',
+    commit: false,
+  });
+
+  assert.equal(synced.message, 'Brought the base branch in.');
+  assert.equal(readFileSync(join(path, 'base.txt'), 'utf8'), 'base\n');
+
+  // Local on a branch of its own takes main in the same way.
+  git(work, 'checkout', '-q', '-b', 'side');
+  git(work, 'checkout', '-q', 'main');
+  commit(work, 'later.txt', 'later\n');
+  git(work, 'checkout', '-q', 'side');
+  const current = await h.syncCurrent(projectId, {
+    strategy: 'rebase',
+    commit: false,
+  });
+
+  assert.equal(current.message, 'Brought the default branch in.');
+  assert.ok(existsSync(join(work, 'later.txt')));
+
+  host.dispose();
+});
+
+test('pulling brings origin into Local, and says when there is nothing to pull', async () => {
+  const {dir, origin, h, projectId, work, host} = await setup();
+
+  assert.equal((await h.pullCurrent(projectId)).message, 'Already up to date.');
+
+  const other = join(dir, 'other');
+  git(dir, 'clone', '-q', origin, other);
+  commit(other, 'remote.txt', 'from origin\n');
+  git(other, 'push', '-q');
+
+  const pulled = await h.pullCurrent(projectId);
+  assert.equal(pulled.message, 'Pulled the latest changes.');
+  assert.equal(readFileSync(join(work, 'remote.txt'), 'utf8'), 'from origin\n');
+
+  // A branch with no upstream has nothing to pull from.
+  git(work, 'checkout', '-q', '-b', 'loose');
+  await assert.rejects(
+    async () => h.pullCurrent(projectId),
+    /doesn't track a remote/,
+  );
+
+  host.dispose();
+});
+
+test('a conflicting sync is left to resolve: listed, resolved file by file, then finished', async () => {
+  const {h, projectId, work, worktree, host} = await setup();
+  const {id, path} = await worktree('feat');
+  commit(path, 'a.txt', 'feature\n');
+  commit(work, 'a.txt', 'main\n');
+
+  const synced = await h.syncWorktree(projectId, id, {
+    strategy: 'merge',
+    commit: false,
+  });
+
+  assert.match(synced.message, /hit conflicts/);
+  const place = {projectId, worktreeId: id};
+  const state = await h.getConflicts(place);
+  const checkout = state.checkouts[0]!;
+  assert.equal(checkout.operation, 'merge');
+  assert.deepEqual(
+    checkout.files.map(f => f.path),
+    ['a.txt'],
+  );
+
+  const resolved = await h.resolveConflict(place, {
+    checkout: checkout.id,
+    path: 'a.txt',
+    resolution: {kind: 'text', text: 'both\n'},
+  });
+
+  assert.equal(resolved.checkouts[0]!.files.length, 0);
+  const finished = await h.finishConflicts(place);
+  assert.equal(finished.checkouts.length, 0);
+  assert.equal(readFileSync(join(path, 'a.txt'), 'utf8'), 'both\n');
+  assert.equal(git(path, 'status', '--porcelain'), '');
+
+  host.dispose();
+});
+
+test('aborting conflicts puts the checkout back as it was', async () => {
+  const {h, projectId, work, worktree, host} = await setup();
+  const {id, path} = await worktree('feat');
+  commit(path, 'a.txt', 'feature\n');
+  commit(work, 'a.txt', 'main\n');
+  const before = git(path, 'rev-parse', 'HEAD');
+
+  await h.syncWorktree(projectId, id, {strategy: 'merge', commit: false});
+  const place = {projectId, worktreeId: id};
+  assert.equal((await h.getConflicts(place)).checkouts.length, 1);
+
+  const aborted = await h.abortConflicts(place);
+  assert.equal(aborted.checkouts.length, 0);
+  assert.equal(git(path, 'rev-parse', 'HEAD'), before);
+  assert.equal(readFileSync(join(path, 'a.txt'), 'utf8'), 'feature\n');
+
+  host.dispose();
+});
