@@ -6,6 +6,7 @@ import {
   MessageIntent,
   MessageWhileRunning,
   NetworkAccess,
+  SubagentAccess,
 } from '../index.ts';
 import {MAX_PROJECT_IMAGE_CHARS, PROJECT_COLORS} from './types.ts';
 
@@ -48,6 +49,7 @@ export const SettingsUpdate = z.strictObject({
   /** null goes back to choosing automatically. */
   smallModelId: Id.nullable().optional(),
   subagentModelId: Id.nullable().optional(),
+  subagentAccess: SubagentAccess.optional(),
   observerModelId: Id.nullable().optional(),
   pushSnapshots: z.boolean().optional(),
   messageWhileRunning: MessageWhileRunning.optional(),

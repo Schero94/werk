@@ -159,6 +159,7 @@ function memoryHost() {
     defaultModelId: 'anthropic/claude-sonnet-5-5',
     smallModelId: null,
     subagentModelId: null,
+    subagentAccess: 'read-only',
     observerModelId: null,
     pushSnapshots: false,
     messageWhileRunning: 'steer',

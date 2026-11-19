@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 
 import {
   type AgentEventInput,
+  type ApprovalPolicy,
   type CoreEvent,
   SPAWN_AGENT,
   type TurnStatus,
@@ -16,10 +17,13 @@ import type {AgentRole} from '../../../intelligence/context/system-prompt.ts';
 import type {ModelHarness} from '../../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../../intelligence/models/model-config.ts';
 import {
+  EDIT_FILE,
   LIST_FILES,
+  MULTI_EDIT,
   READ_FILE,
   RUN_COMMAND,
   SEARCH,
+  WRITE_FILE,
 } from '../../../shared/tool-names.ts';
 import {agentIdFor} from '../../loop/history.ts';
 import type {ToolProvider} from '../providers.ts';
@@ -41,8 +45,15 @@ export interface AgentType {
   description: string;
   role: AgentRole;
   tools: Tools;
-  /** It also gets the connected services' tools that only read, in a tool catalog of its own. */
-  services?: boolean;
+  /**
+   * The connected services' tools it gets, in a tool catalog of its own: `read` only the ones that read, allowed without
+   * asking; `all` every one, under its policy.
+   */
+  services?: 'read' | 'all';
+  /** The most it may do without asking; the thread's own policy caps it. Read-only when absent. */
+  policy?: ApprovalPolicy;
+  /** It changes things, so it's offered only where the user lets subagents (`AgentToolsOptions.fullAgents`). */
+  writes?: boolean;
   maxSteps: number;
 }
 
@@ -64,7 +75,34 @@ export const AGENT_TYPES: Record<string, AgentType> = {
 - Your final message is all the main agent gets, so make it the report: lead with the answer, cite places as path:line instead of pasting long code and records by their link or id, and say what you couldn't find or aren't sure of. Keep it under about 400 words unless the task asks for more.`,
     },
     tools: pick(READ_FILE, LIST_FILES, SEARCH, RUN_COMMAND),
-    services: true,
+    services: 'read',
+    maxSteps: 200,
+  },
+  general: {
+    description:
+      "A full agent for a self-contained piece of work: it reads and edits files, runs commands and uses connected services, under this thread's approval policy (the user is asked where the policy says to). Returns a report of what it did.",
+    role: {
+      intro: SUBAGENT_INTRO,
+      howToWork: `- You work under the thread's approval policy: edits, commands and service calls it doesn't allow on their own are put to the user, and what they reject comes back refused. Don't try to get round a refusal; say in your report what you couldn't do.
+- Look before you act: read the files or records the task touches before changing them. Make focused changes in the style already there.
+- Do only the task you were given. Other subagents may be working in the same workspace at the same time: keep to the files and records the task is about, and never revert changes you didn't make.
+- In connected services, check something isn't there already before creating it. Don't send messages to people, delete, or change many things at once unless the task says to.
+- Check your work where it landed: run the project's build, typecheck or tests when it has them, read back what you changed in a service.
+- Your final message is all the main agent gets, so make it the report: lead with what you did or couldn't do, then what you changed (files as paths, records by their link or id) and how you checked it. Keep it under about 400 words unless the task asks for more.`,
+    },
+    tools: pick(
+      READ_FILE,
+      LIST_FILES,
+      SEARCH,
+      EDIT_FILE,
+      MULTI_EDIT,
+      WRITE_FILE,
+      RUN_COMMAND,
+    ),
+    services: 'all',
+    // As much as the thread may do, and no more.
+    policy: 'yolo',
+    writes: true,
     maxSteps: 200,
   },
 };
@@ -123,10 +161,15 @@ export interface AgentToolsOptions {
   /** Where subagents work; the parent session's sandbox by default. */
   sandbox?: Sandbox;
   /**
-   * The connected services, as the parent's tool catalog has them. Subagents that work in services get each one's
-   * read-only tools, allowed without asking; without this they work in the workspace only.
+   * The connected services, as the parent's tool catalog has them. Read-only subagents get each one's read-only tools,
+   * allowed without asking; full ones get them all. Without this they work in the workspace only.
    */
   services?: readonly ToolNamespace[];
+  /**
+   * Also offer subagents that change things (`AgentType.writes`), under the thread's approval policy. Off by default:
+   * subagents only read.
+   */
+  fullAgents?: boolean;
   store: AgentStore;
   /** The parent session's id; subagents of the same kind share a prompt cache key under it. */
   parentId: string;
@@ -141,10 +184,18 @@ const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 const RESUME_MESSAGE =
   'You were interrupted before you finished. Carry on with the task from where you left off, then give your final report.';
 
-const SECTION = `${SPAWN_AGENT} hands a task to a subagent that works in its own context and returns only its report, which keeps this conversation small. Several calls in one reply run in parallel.
+/** What subagents may change, as the section tells the main agent: nothing, or with full agents offered, what `general` may. */
+const READ_ONLY_LINE = `- Don't use it for what one read or search answers, when you already know where to look, or for anything that changes files or a service: subagents are read-only (of a service's tools they have only the ones its server marks as reading), and you make the changes.`;
+const FULL_AGENT_LINES = `- Don't use it for what one read or search answers, or when you already know where to look.
+- explore subagents are read-only (of a service's tools they have only the ones its server marks as reading). A general subagent can change files and services under this thread's approval policy, and the user is asked where the policy says to: use it for a self-contained piece of work you can brief completely, such as a change confined to one area, or tasks independent of each other in parallel. Never run two at once on the same files.
+- You answer for what a general subagent changed: check its work (read the diff, run the checks) before you report it.`;
+
+const section = (
+  changes: string,
+) => `${SPAWN_AGENT} hands a task to a subagent that works in its own context and returns only its report, which keeps this conversation small. Several calls in one reply run in parallel.
 - Use it for open-ended exploration across many files, or many records in a connected service ("how does X work", "find everything that uses Y", "what was decided about Z"), and for several independent questions at once.
 - It costs far more than doing the work yourself: a subagent starts from nothing, rereads the project and makes its own model calls, often several times the tokens of a direct search or read. Spawn one only when it saves this conversation a lot of reading, or lets independent work run in parallel.
-- Don't use it for what one read or search answers, when you already know where to look, or for anything that changes files or a service: subagents are read-only (of a service's tools they have only the ones its server marks as reading), and you make the changes.
+${changes}
 - A subagent can't see this conversation. Brief it like a colleague who just walked in: the goal, what you already know, where to start, and what its report should contain.
 - Its report is a lead, not a fact: check what you rely on before acting on it.
 - Its report is notes for you, not your answer: don't paste it to the user. Work out what matters and say it in your own words, as Your reply describes.`;
@@ -156,11 +207,15 @@ const HOW_TO_WORK = `Hand exploration that would mean reading across many files,
 export function agentTools(opts: AgentToolsOptions): ToolProvider {
   const limit = semaphore(opts.maxConcurrent ?? 4);
   const active = new Set<string>();
-  const names = Object.keys(AGENT_TYPES) as [string, ...string[]];
+  const offered: Record<string, AgentType> = Object.fromEntries(
+    Object.entries(AGENT_TYPES).filter(([, t]) => !t.writes || opts.fullAgents),
+  );
+
+  const names = Object.keys(offered) as [string, ...string[]];
 
   const spawnAgent = toolFromDef({
     description: `Run a subagent on a task. It works on its own and returns a report. Agent types:\n${Object.entries(
-      AGENT_TYPES,
+      offered,
     )
       .map(([name, t]) => `- ${name}: ${t.description}`)
       .join('\n')}`,
@@ -186,15 +241,19 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
         ),
     }),
     async run(input, ctx) {
-      const type = AGENT_TYPES[input.agent];
-      if (!type)
-        return fail(
-          `No agent type "${input.agent}". Types: ${names.join(', ')}`,
-        );
       const saved = input.resume ? opts.store.load(input.resume) : undefined;
       if (input.resume && !saved)
         return fail(
           `There's no saved subagent "${input.resume}". Start a new one instead.`,
+        );
+      // A resumed subagent goes on as the kind it started as, if that's still offered.
+      const kind = saved?.agent ?? input.agent;
+      const type = Object.hasOwn(offered, kind) ? offered[kind] : undefined;
+      if (!type)
+        return fail(
+          AGENT_TYPES[kind]
+            ? `"${kind}" subagents are turned off in settings: subagents may only read. Types: ${names.join(', ')}`
+            : `No agent type "${kind}". Types: ${names.join(', ')}`,
         );
       const id = saved?.id ?? agentIdFor(ctx.callId ?? randomUUID());
       if (active.has(id)) return fail(`Subagent ${id} is already running.`);
@@ -253,21 +312,26 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
       {
         slot: 'agents',
         title: 'Subagents',
-        body: SECTION,
+        body: section(opts.fullAgents ? FULL_AGENT_LINES : READ_ONLY_LINE),
         howToWork: HOW_TO_WORK,
       },
     ],
   };
 }
 
-/** The connected services' read-only tools, for a kind of subagent that works in services, where there are any. */
+/** The connected services' tools a kind of subagent that works in services gets, where there are any. */
 function servicesFor(
   type: AgentType,
   opts: AgentToolsOptions,
 ): {deferred?: ToolNamespace[]} {
-  return type.services && opts.services
-    ? {deferred: readOnlyNamespaces(opts.services)}
-    : {};
+  if (!type.services || !opts.services) return {};
+
+  return {
+    deferred:
+      type.services === 'all'
+        ? [...opts.services]
+        : readOnlyNamespaces(opts.services),
+  };
 }
 
 async function runAgent(
@@ -314,7 +378,7 @@ async function runAgent(
     ...(opts.providerOptions ? {providerOptions: opts.providerOptions} : {}),
     ...(opts.modelHarness ? {modelHarness: opts.modelHarness} : {}),
     ...(opts.sandbox ? {sandbox: opts.sandbox} : {}),
-    policy: 'read-only',
+    policy: type.policy ?? 'read-only',
     maxSteps: type.maxSteps,
     tools: type.tools,
     ...servicesFor(type, opts),

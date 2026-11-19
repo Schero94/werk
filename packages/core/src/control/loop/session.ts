@@ -132,6 +132,8 @@ export class Session {
   private readonly memory: MemoryScheduler;
   private readonly approvals: ApprovalFlow;
   private readonly runner: ToolRunner;
+  /** Child runs working right now, with the policy each asked for, so a change of this session's policy reaches them. */
+  private readonly children = new Map<Session, ApprovalPolicy>();
 
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
@@ -213,10 +215,16 @@ export class Session {
 
   /**
    * What the agent may do without asking, from its next action: the user picked another policy, maybe mid-turn.
-   * Subagents already running keep the policy they started with.
+   * Subagents running now follow it too, each still capped at the policy it asked for.
    */
   setPolicy(policy: ApprovalPolicy): void {
     this.opts.policy = policy;
+    const top = this.opts.parentPolicy ?? policy;
+
+    for (const [child, asked] of this.children) {
+      child.opts.parentPolicy = top;
+      child.setPolicy(narrowerPolicy(asked, policy));
+    }
   }
 
   /** The thread's background commands, where this session's sandbox can run them. */
@@ -307,8 +315,9 @@ export class Session {
   /** A child run on this session's engine, e.g. a subagent: same ports, no more permissive than this session. */
   private spawn(opts: ChildOptions): ChildRun {
     const deferred = opts.deferred && [...opts.deferred];
+    const asked = opts.policy ?? 'read-only';
 
-    return new Session({
+    const child = new Session({
       id: opts.id,
       model: opts.model ?? this.opts.model,
       providerOptions: opts.providerOptions ?? this.opts.providerOptions,
@@ -316,7 +325,7 @@ export class Session {
       modelHarness:
         opts.modelHarness ?? (opts.model ? undefined : this.opts.modelHarness),
       sandbox: opts.sandbox ?? this.opts.sandbox,
-      policy: narrowerPolicy(opts.policy ?? 'read-only', this.opts.policy),
+      policy: narrowerPolicy(asked, this.opts.policy),
       maxSteps: opts.maxSteps,
       tools: opts.tools,
       // A catalog of its own, without what else comes with extra tools: it's still a child, not a main agent.
@@ -344,6 +353,21 @@ export class Session {
       askApproval: (gate, callId, signal) =>
         this.approvals.request(gate, callId, signal),
     });
+
+    return {
+      get history() {
+        return child.history;
+      },
+      run: async (text, signal) => {
+        this.children.set(child, asked);
+
+        try {
+          return await child.run(text, signal);
+        } finally {
+          this.children.delete(child);
+        }
+      },
+    };
   }
 
   /**

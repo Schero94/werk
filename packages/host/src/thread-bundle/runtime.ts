@@ -57,6 +57,7 @@ export function bundleRuntime(
     placement: thread.placement,
     worktree: Boolean(thread.worktreeId),
     subagentModel: settings.subagentModel?.id ?? null,
+    subagentAccess: settings.subagentAccess,
     observerModel: settings.observerModel?.id ?? null,
     smallModel: settings.smallModel?.id ?? null,
     memoryWatch: settings.memoryWatch,

@@ -5,6 +5,7 @@ import {
   NETWORK_ACCESS,
   type NetworkAccess,
   type PermissionRule,
+  type SubagentAccess,
 } from '@n8n-loop/protocol';
 import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
 import type {AppSettings, Project} from '@n8n-loop/protocol/host-api/types';
@@ -55,6 +56,25 @@ const MESSAGE_MODES: {
   },
 ];
 
+const SUBAGENT_ACCESS: {
+  value: SubagentAccess;
+  label: string;
+  detail: string;
+}[] = [
+  {
+    value: 'read-only',
+    label: 'Read only',
+    detail:
+      'Subagents only look things up in your files and connected services, and never change anything.',
+  },
+  {
+    value: 'thread',
+    label: 'Same as thread',
+    detail:
+      "Subagents can also edit files, run commands and use connected services, under the thread's approval policy. They ask where the thread would.",
+  },
+];
+
 /** Model calls per turn to choose from; 200 is the default. */
 const MAX_STEPS = [50, 100, 200, 500, 1000, 1500, 2000];
 
@@ -93,6 +113,13 @@ export function AgentTab({
   onSave: Save;
 }) {
   const current = POLICIES.find(p => p.value === settings.policy);
+  const subagents = SUBAGENT_ACCESS.find(
+    a => a.value === settings.subagentAccess,
+  );
+
+  // "Same as thread" shows the policy it follows now.
+  const ReadOnlyIcon = POLICIES[0]!.icon;
+  const ThreadIcon = current?.icon ?? ReadOnlyIcon;
   const projects = useProjects();
 
   const outcome = (rule: PermissionRule) => {
@@ -140,6 +167,28 @@ export function AgentTab({
                 description: p.detail,
                 danger: p.value === 'yolo',
                 icon: <p.icon size={12} />,
+              }))}
+            />
+          </SettingsRow>
+          <SettingsRow title="Subagents" description={subagents?.detail}>
+            <SettingsSelect
+              title="Subagents"
+              label={subagents?.label ?? settings.subagentAccess}
+              value={settings.subagentAccess}
+              aria-label="Subagents"
+              onValueChange={value =>
+                void onSave({subagentAccess: value as SubagentAccess})
+              }
+              options={SUBAGENT_ACCESS.map(a => ({
+                value: a.value,
+                label: a.label,
+                description: a.detail,
+                icon:
+                  a.value === 'thread' ? (
+                    <ThreadIcon size={12} />
+                  ) : (
+                    <ReadOnlyIcon size={12} />
+                  ),
               }))}
             />
           </SettingsRow>

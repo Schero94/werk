@@ -117,6 +117,13 @@ export type CredentialSummary = z.infer<typeof CredentialSummary>;
 export const MessageWhileRunning = z.enum(['steer', 'queue', 'interrupt']);
 export type MessageWhileRunning = z.infer<typeof MessageWhileRunning>;
 
+/**
+ * What subagents may do: only read (`read-only`), or, with `thread`, also run as full agents that change things under the
+ * approval policy of the thread that started them.
+ */
+export const SubagentAccess = z.enum(['read-only', 'thread']);
+export type SubagentAccess = z.infer<typeof SubagentAccess>;
+
 /** Rokura's settings as every client shows them. Keys never leave the host. */
 export const SettingsView = z.object({
   policy: ApprovalPolicy,
@@ -131,6 +138,8 @@ export const SettingsView = z.object({
   smallModelId: z.string().nullable(),
   /** The model subagents run on; null runs them on the thread's own model. */
   subagentModelId: z.string().nullable(),
+  /** What subagents may do. */
+  subagentAccess: SubagentAccess,
   /** The model observational memory's Observer and Reflector run on; null uses the small model. */
   observerModelId: z.string().nullable(),
   /** Push worktree threads' snapshots (`refs/rokura/<thread>`) to the repository's origin after each turn. */

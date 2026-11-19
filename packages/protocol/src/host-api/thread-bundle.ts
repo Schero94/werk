@@ -7,6 +7,7 @@ import {
   ModelReasoning,
   NetworkAccess,
   PermissionRule,
+  SubagentAccess,
 } from '../index.ts';
 
 /**
@@ -99,6 +100,8 @@ export const BundleRuntime = z.looseObject({
   placement: z.enum(['local', 'cloud']),
   worktree: z.boolean(),
   subagentModel: z.string().nullable(),
+  /** Absent in bundles from before it was a setting, when subagents were always read-only. */
+  subagentAccess: SubagentAccess.optional(),
   observerModel: z.string().nullable(),
   smallModel: z.string().nullable(),
   memoryWatch: z.enum(['on', 'shadow', 'off']),

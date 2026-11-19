@@ -24,6 +24,7 @@ import {
   type NetworkAccess,
   PermissionRule,
   sameRule,
+  type SubagentAccess,
 } from '@n8n-loop/protocol';
 import type {
   AddModelInput,
@@ -74,6 +75,8 @@ interface StoredSettings {
   /** Absent or null: chosen automatically. */
   smallModelId?: string | null;
   subagentModelId?: string | null;
+  /** What subagents may do; `read-only` when absent. */
+  subagentAccess?: SubagentAccess;
   observerModelId?: string | null;
   /** Push thread snapshots to origin; off when absent. */
   pushSnapshots?: boolean;
@@ -275,6 +278,10 @@ export class SettingsStore {
     return this.data.pushSnapshots ?? false;
   }
 
+  get subagentAccess(): SubagentAccess {
+    return this.data.subagentAccess ?? 'read-only';
+  }
+
   get memoryAskFirst(): boolean {
     return this.data.memoryAskFirst ?? false;
   }
@@ -393,6 +400,8 @@ export class SettingsStore {
       this.data.messageWhileRunning = u.messageWhileRunning;
     if (u.pushSnapshots !== undefined)
       this.data.pushSnapshots = u.pushSnapshots;
+    if (u.subagentAccess !== undefined)
+      this.data.subagentAccess = u.subagentAccess;
     if (u.memoryAskFirst !== undefined)
       this.data.memoryAskFirst = u.memoryAskFirst;
     if (u.turnHistoryMB !== undefined)
@@ -800,6 +809,7 @@ export class SettingsStore {
       defaultModelId: this.data.defaultModelId,
       smallModelId: this.smallModel?.id ?? null,
       subagentModelId: this.subagentModel?.id ?? null,
+      subagentAccess: this.subagentAccess,
       observerModelId: this.observerModel?.id ?? null,
       pushSnapshots: this.pushSnapshots,
       messageWhileRunning: this.messageWhileRunning,
