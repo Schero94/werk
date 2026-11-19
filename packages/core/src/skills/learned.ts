@@ -17,7 +17,7 @@
  */
 
 /** Who changed a learned skill: the agent in a thread, the daily pass, or the user. */
-export type SkillActor = `thread:${string}` | `dream:${string}` | 'user';
+type SkillActor = `thread:${string}` | `dream:${string}` | 'user';
 
 /** One change to one file of a skill. `before` is null when the file was added, `after` when it was removed. */
 export interface SkillRevision {
@@ -38,7 +38,7 @@ export interface SkillRevision {
  * What became of one use of a skill, judged when the turn that loaded it ended: `used` when it ran to the end and the
  * user didn't step in, `corrected` when they redirected or stopped it.
  */
-export type SkillOutcome = 'used' | 'corrected';
+type SkillOutcome = 'used' | 'corrected';
 
 export interface SkillRun {
   at: number;

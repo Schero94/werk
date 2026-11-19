@@ -81,7 +81,6 @@ import type {SessionOptions} from './session-options.ts';
 import {type PendingCall, ToolRunner} from './tool-runner.ts';
 import type {ChildOptions, ChildRun, TurnResult} from './types.ts';
 
-export type {MemoryOptions} from './memory-scheduler.ts';
 export type {SessionOptions} from './session-options.ts';
 export type {TurnResult} from './types.ts';
 

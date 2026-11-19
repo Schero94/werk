@@ -22,7 +22,7 @@ export const PROFILE_REASON = 'Sums up how the user works, from their entries.';
 /** Fewer entries than this say too little about a user to sum up. */
 const PROFILE_MIN_ENTRIES = 5;
 /** The most entries kept in the core set. */
-export const MAX_CORE = 8;
+const MAX_CORE = 8;
 
 const TOPIC = /^[a-z0-9][a-z0-9-]*$/;
 

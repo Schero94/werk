@@ -22,9 +22,6 @@ import {
   PROFILE_REASON,
 } from './dream-verbs.ts';
 import {memoryEntryLine} from './entry-line.ts';
-
-export {DREAM_SYSTEM} from './dream-prompts.ts';
-export {MAX_CORE} from './dream-verbs.ts';
 import {type MemoryModel, type MemoryUsage, trackedCall} from './types.ts';
 
 /**
@@ -81,10 +78,10 @@ export interface DreamResult {
 const DREAM_TIMEOUT_MS = 90_000;
 const DREAM_MAX_OUTPUT_TOKENS = 4000;
 /** At most this many changes per scope and run wait for the user; the rest come up again next time. */
-export const MAX_DREAM_PROPOSALS = 10;
+const MAX_DREAM_PROPOSALS = 10;
 
 /** Topics every scope may use; others only once 3 entries share them. */
-export const MEMORY_TOPICS = [
+const MEMORY_TOPICS = [
   'architecture',
   'build',
   'testing',
@@ -165,7 +162,7 @@ export function aroundTurn(
 }
 
 /** The thread an entry came from, when it came from one. */
-export const sourceThread = (e: Pick<MemoryEntry, 'source'>) =>
+const sourceThread = (e: Pick<MemoryEntry, 'source'>) =>
   e.source.startsWith('thread:') ? e.source.slice(7) : undefined;
 
 /** Proposes the tidy-ups; skips scopes with fewer than two entries, where there's nothing to merge. */
@@ -405,7 +402,7 @@ const tail = (s: string, n: number) =>
 const unpiped = (s: string) => s.replace(/\s+/g, ' ').replace(/\|/g, '/');
 
 /** The topics a scope may file under: the fixed ones, and its own that enough entries share. */
-export function allowedTopics(entries: readonly MemoryEntry[]): Set<string> {
+function allowedTopics(entries: readonly MemoryEntry[]): Set<string> {
   const count = new Map<string, number>();
   for (const e of entries) count.set(e.topic, (count.get(e.topic) ?? 0) + 1);
 
@@ -420,7 +417,7 @@ export function allowedTopics(entries: readonly MemoryEntry[]): Set<string> {
 const KEEP_WORDS_SHARE = 0.6;
 const NEW_WORDS_SHARE = 0.4;
 
-export function sameMeaning(before: string, after: string): boolean {
+function sameMeaning(before: string, after: string): boolean {
   const a = new Set(searchWords(before));
   const b = new Set(searchWords(after));
   if (!a.size || !b.size) return false;
@@ -543,7 +540,7 @@ const MIN_ID_PREFIX = 6;
  * The model's text with abbreviated ids (`m_f7b230b2` for `m_f7b230b2-67ee-…`) spelled out, when exactly one entry
  * starts that way. Models shorten long ids; without this, every line naming one is dropped as unknown.
  */
-export function fullIds(text: string, entries: readonly MemoryEntry[]): string {
+function fullIds(text: string, entries: readonly MemoryEntry[]): string {
   const ids = entries.map(e => e.id);
   const known = new Set(ids);
 

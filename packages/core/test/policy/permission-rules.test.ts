@@ -3,7 +3,8 @@ import {test} from 'node:test';
 
 import type {PermissionRule} from '@n8n-loop/protocol';
 
-import {checkRules, suggestRules} from '../../src/index.ts';
+import {suggestRules} from '../../src/control/policy/permission-rules.ts';
+import {checkRules} from '../../src/index.ts';
 
 const exec = (command: string) => ({kind: 'exec' as const, command});
 const allowExec = (command: string): PermissionRule => ({

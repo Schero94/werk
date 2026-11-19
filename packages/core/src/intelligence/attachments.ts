@@ -25,12 +25,12 @@ const MAX_INLINE_TEXT = 100_000;
 /** Stands in for an attachment's bytes in history, so saved threads stay small. Never valid base64. */
 const REF_PREFIX = 'rokura-attachment:';
 /** An attachment's reference, as history keeps it in place of its bytes. */
-export const attachmentRef = (id: string): string => `${REF_PREFIX}${id}`;
+const attachmentRef = (id: string): string => `${REF_PREFIX}${id}`;
 
 /** About what a provider charges for one downscaled image, in characters of text (≈1.6k tokens). */
 export const IMAGE_CHARS = 6_400;
 
-export const IMAGE_TYPES: ReadonlySet<string> = new Set([
+const IMAGE_TYPES: ReadonlySet<string> = new Set([
   'image/png',
   'image/jpeg',
   'image/gif',

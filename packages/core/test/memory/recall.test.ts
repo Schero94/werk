@@ -15,21 +15,20 @@ import {LocalSandbox} from '@n8n-loop/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
+import {STEP_RECALLS_PER_WINDOW} from '../../src/control/capabilities/app/memory-tool.ts';
 import {
   callsSubject,
   commandWords,
-  cueWords,
   messageWords,
   momentsOf,
   placesIn,
   memoryTools,
   parseDream,
   recallMemory,
-  recallNote,
   Session,
-  STEP_RECALLS_PER_WINDOW,
 } from '../../src/index.ts';
-import {alignLabels} from '../../src/intelligence/memory/classify.ts';
+import {alignLabels, cueWords} from '../../src/intelligence/memory/classify.ts';
+import {recallNote} from '../../src/intelligence/memory/recall.ts';
 
 const repo: MemoryScope = {kind: 'repo', remote: 'github.com/acme/api'};
 const user: MemoryScope = {kind: 'user'};

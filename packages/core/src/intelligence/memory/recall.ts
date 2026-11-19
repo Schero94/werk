@@ -423,7 +423,7 @@ const EVERYDAY_COMMANDS = new Set(
  * How common each word is across the moments of one kind seen so far (messages, or commands), so a cue is weighed by
  * how often it comes up in the work rather than in memory. A cue every git command has says nothing about any one.
  */
-export class MomentWords {
+class MomentWords {
   private seen = 0;
   private readonly counts = new Map<string, number>();
 

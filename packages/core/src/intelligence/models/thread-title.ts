@@ -10,12 +10,12 @@ import {
 } from './model-config.ts';
 
 /** The cheap, fast model each provider titles threads with. */
-export const TITLE_MODELS: Record<string, string> = {
+const TITLE_MODELS: Record<string, string> = {
   anthropic: 'claude-haiku-4-5',
   openai: 'gpt-5.4-nano',
 };
 
-export const MAX_TITLE_LENGTH = 60;
+const MAX_TITLE_LENGTH = 60;
 
 /**
  * The model that titles a thread running on `config`: its provider's small model, connected with the same

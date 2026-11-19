@@ -88,7 +88,7 @@ export interface ToolDisplay {
 }
 
 /** The control plane's half of a tool: whether and how a call may run, and how it's shown. */
-export interface ToolPolicy {
+interface ToolPolicy {
   /** See `ToolDef.concurrent`. */
   concurrent?: boolean;
   /**
@@ -110,7 +110,7 @@ export interface ToolPolicy {
 }
 
 /** The execution plane's half of a tool: doing the work in the sandbox or an external service. */
-export type ToolRun = (input: unknown, ctx: RunContext) => Promise<ToolResult>;
+type ToolRun = (input: unknown, ctx: RunContext) => Promise<ToolResult>;
 
 /**
  * A tool as a session runs it, whether built in or provided by an MCP server, split by plane: `spec` is what the model

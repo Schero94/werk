@@ -170,7 +170,7 @@ const RECALLED_KEPT = 80;
 const shortId = (id: string) => id.slice(-8);
 
 /** One of the agent's adds or updates, as the gate sees it. */
-export interface MemoryWrite {
+interface MemoryWrite {
   scope: 'user' | 'project' | 'system';
   /** The system, when `scope` is `system`. */
   system?: string;
@@ -186,7 +186,7 @@ export interface MemoryWrite {
   entryId?: string;
 }
 
-export interface MemoryGateOutcome {
+interface MemoryGateOutcome {
   action: 'saved' | 'inbox' | 'dropped';
   why: string;
 }

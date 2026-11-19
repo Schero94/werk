@@ -37,7 +37,6 @@ export {OBSERVER_SYSTEM, parseOutput, REFLECTOR_SYSTEM} from './prompts.ts';
 export {trackedCall} from './types.ts';
 export type {
   MemoryCall,
-  MemoryCallKind,
   MemoryEvent,
   MemoryModel,
   Observation,

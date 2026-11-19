@@ -8,19 +8,17 @@ import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
 import {
+  AGENT_TYPES,
+  MemoryAgentStore,
+} from '../../src/control/capabilities/agents/agents.ts';
+import {
   defineTool,
   ok,
   type Tool,
   toolFromDef,
 } from '../../src/control/capabilities/tools/define-tool.ts';
 import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
-import {
-  AGENT_TYPES,
-  type AgentRecord,
-  agentTools,
-  MemoryAgentStore,
-  Session,
-} from '../../src/index.ts';
+import {type AgentRecord, agentTools, Session} from '../../src/index.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 function setup(

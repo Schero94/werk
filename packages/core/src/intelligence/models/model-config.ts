@@ -94,7 +94,7 @@ export function effectiveContextWindow(
 }
 
 /** The context window a newly added model is capped at; the user can raise it up to the model's full window. */
-export const DEFAULT_CONTEXT_LIMIT = 200_000;
+const DEFAULT_CONTEXT_LIMIT = 200_000;
 
 /** The cap a newly added model starts with: `DEFAULT_CONTEXT_LIMIT`, or none when the model's window is no larger. */
 function defaultContextLimit(contextWindow: number): {contextLimit?: number} {

@@ -28,9 +28,9 @@ import {CHECK_SYSTEM, CREATE_SYSTEM, IMPROVE_SYSTEM} from './prompts.ts';
  */
 
 /** A skill unused this long, created at least this long ago, is retired. */
-export const RETIRE_AFTER_MS = 60 * DAY;
+const RETIRE_AFTER_MS = 60 * DAY;
 /** Uses of a version before it can be judged against the one before. */
-export const ROLLBACK_MIN_RUNS = 5;
+const ROLLBACK_MIN_RUNS = 5;
 /** Uses of the version before for the comparison to count. */
 const ROLLBACK_BASE_RUNS = 3;
 /** How much worse a version's success rate must be to roll it back. */
@@ -67,7 +67,7 @@ export interface SkillPassResult {
 }
 
 /** Success rate of a set of uses: the share that ran to the end without the user stepping in. */
-export const successRate = (runs: readonly SkillRun[]) =>
+const successRate = (runs: readonly SkillRun[]) =>
   runs.length ? runs.filter(r => r.outcome === 'used').length / runs.length : 0;
 
 /**

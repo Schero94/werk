@@ -14,15 +14,17 @@ import {
   baseURLProblem,
   configFromCatalog,
   configFromCustom,
-  defaultEffort,
   findApiKey,
   loadCatalog,
   modelFromSpec,
-  parseCatalog,
-  reasoningControl,
   resolveModel,
   snapshotCatalog,
 } from '../../src/index.ts';
+import {
+  defaultEffort,
+  parseCatalog,
+  reasoningControl,
+} from '../../src/intelligence/models/catalog.ts';
 
 const raw = {
   acme: {

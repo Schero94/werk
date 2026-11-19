@@ -14,7 +14,7 @@ import {type Tool, type ToolDef, toolFromDef} from './define-tool.ts';
  * A field an action needs: its name, or how the error names it and what counts as given. By default any truthy value
  * counts; `trim` wants a string with more than whitespace, `defined` anything but undefined (an empty string too).
  */
-export type Need<I> =
+type Need<I> =
   | (keyof I & string)
   | {field: keyof I & string; as?: string; check?: 'trim' | 'defined'};
 
@@ -24,7 +24,7 @@ export type ActionNeeds<I extends {action: string}> = {
 };
 
 /** Throws "<action> needs <field> and <field>.", naming the fields the call's action needs that it left out. */
-export function checkNeeds<I extends {action: string}>(
+function checkNeeds<I extends {action: string}>(
   needs: ActionNeeds<I>,
   input: I,
 ): void {

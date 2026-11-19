@@ -21,7 +21,7 @@ export type JobState = 'running' | 'exited' | 'stopped' | 'ended';
 export type StoppedBy = 'user' | 'agent';
 
 /** Most jobs a thread can have running at once. */
-export const MAX_RUNNING_JOBS = 4;
+const MAX_RUNNING_JOBS = 4;
 /** How long a job can print nothing before a wait on it returns early: it may be stuck on a prompt it can't answer. */
 export const QUIET_MS = 120_000;
 /** Most of a command's output kept in memory while it runs in the foreground, to save whole when it ends. */

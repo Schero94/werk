@@ -3,11 +3,11 @@ import {test} from 'node:test';
 
 import type {ToolSet} from 'ai';
 
+import {modelHarnessFor} from '../../src/index.ts';
 import {
   composeModelHarness,
   type ModelHarnessLayer,
-  modelHarnessFor,
-} from '../../src/index.ts';
+} from '../../src/intelligence/models/harness/harness.ts';
 
 const call = {sessionId: 's', cacheKey: 'k', step: 0};
 
