@@ -245,7 +245,7 @@ export {
   parseSkill,
   type SkillRoot,
   skillRoots,
-} from './control/capabilities/skills/skills.ts';
+} from './skills/skills.ts';
 export {
   composeSkill,
   LEARNED_LIMITS,
@@ -257,7 +257,7 @@ export {
   type SkillRevision,
   type SkillRun,
   type SkillWriteMeta,
-} from './control/capabilities/skills/learned.ts';
+} from './skills/learned.ts';
 export {
   rollbackTarget,
   skillPass,

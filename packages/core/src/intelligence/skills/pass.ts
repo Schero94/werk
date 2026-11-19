@@ -6,16 +6,16 @@ import {
 import {generateText, Output} from 'ai';
 import {z} from 'zod';
 
+import {errorMessage} from '../../shared/errors.ts';
+import {withTimeout} from '../../shared/signal.ts';
+import {DAY_MS as DAY} from '../../shared/units.ts';
 import {
   LEARNED_LIMITS,
   type LearnedSkills,
   SKILL_NAME,
   type SkillRun,
-} from '../../control/capabilities/skills/learned.ts';
-import {frontmatter} from '../../control/capabilities/skills/skills.ts';
-import {errorMessage} from '../../shared/errors.ts';
-import {withTimeout} from '../../shared/signal.ts';
-import {DAY_MS as DAY} from '../../shared/units.ts';
+} from '../../skills/learned.ts';
+import {frontmatter} from '../../skills/skills.ts';
 import type {MemoryModel} from '../memory/types.ts';
 
 /**

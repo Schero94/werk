@@ -3,14 +3,18 @@ import {z} from 'zod';
 
 import {errorMessage} from '../../../shared/errors.ts';
 import {
+  LEARNED_LIMITS,
+  type LearnedSkills,
+  SKILL_NAME,
+} from '../../../skills/learned.ts';
+import {frontmatter} from '../../../skills/skills.ts';
+import {
   defineTool,
   fail,
   ok,
   type Tool,
   toolFromDef,
 } from '../tools/define-tool.ts';
-import {LEARNED_LIMITS, type LearnedSkills, SKILL_NAME} from './learned.ts';
-import {frontmatter} from './skills.ts';
 
 const Input = z.object({
   action: z

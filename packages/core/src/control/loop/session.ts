@@ -13,7 +13,7 @@ import {
 } from '@n8n-loop/protocol';
 import {type ModelMessage, streamText, type ToolResultPart} from 'ai';
 
-import {type Jobs, jobNotes} from '../../execution/jobs.ts';
+import type {Jobs} from '../../execution/jobs.ts';
 import {
   resolveAttachments,
   userContent,
@@ -34,6 +34,7 @@ import {
   promptSizes,
   toolSizes,
 } from '../../intelligence/context/context-breakdown.ts';
+import {jobNotes} from '../../intelligence/context/job-notes.ts';
 import {
   appendToResults,
   contextWindowNotes,

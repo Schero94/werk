@@ -9,14 +9,14 @@ import type {
 } from '@n8n-loop/protocol';
 import {MockLanguageModelV4} from 'ai/test';
 
+import {rollbackTarget, skillPass} from '../../src/intelligence/skills/pass.ts';
 import {
   composeSkill,
   type LearnedSkills,
   type SkillEval,
   type SkillRevision,
   type SkillRun,
-} from '../../src/control/capabilities/skills/learned.ts';
-import {rollbackTarget, skillPass} from '../../src/intelligence/skills/pass.ts';
+} from '../../src/skills/learned.ts';
 
 /** Learned skills in memory, enough for the pass. */
 function fakeStore(): LearnedSkills & {texts: Map<string, string>} {

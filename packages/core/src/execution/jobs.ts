@@ -4,7 +4,6 @@ import path from 'node:path';
 
 import type {CoreEventInput, ExecResult} from '@n8n-loop/protocol';
 
-import type {NoteSource} from '../intelligence/context/notes.ts';
 import {errorMessage} from '../shared/errors.ts';
 import {safeSlice} from '../shared/text.ts';
 import type {Sandbox} from './sandbox.ts';
@@ -373,41 +372,6 @@ export class Jobs {
   }
 }
 
-/**
- * Tells the agent, once, about background jobs that ended while it wasn't waiting on them: at the start of its next
- * turn, or between steps of the current one.
- */
-export function jobNotes(jobs: Jobs): NoteSource {
-  return {
-    id: 'jobs',
-    at: ['turn', 'step'],
-    check() {
-      const {jobs: ended, lost} = jobs.takeUnreported();
-      if (!ended.length && !lost.length) return undefined;
-
-      const lines = [
-        ...ended.map(
-          j =>
-            `- ${j.id} (\`${j.command}\`) ${jobEnding(j)}. Its last output:\n${indent(j.last(2000).trimEnd() || '(no output)')}\n  Read more with command_output or from ${j.logFile}.`,
-        ),
-        ...lost.map(
-          j =>
-            `- ${j.id} (\`${j.command}\`) ended when n8n Loop closed; how it would have ended isn't known.${j.logFile ? ` What it printed is in ${j.logFile}.` : ''}`,
-        ),
-      ];
-
-      return {
-        key: [...ended, ...lost].map(j => j.id).join(','),
-        text: `Background commands that ended:\n${lines.join('\n')}${
-          ended.some(j => j.stoppedBy === 'user')
-            ? "\nDon't restart a command the user stopped unless they ask."
-            : ''
-        }`,
-      };
-    },
-  };
-}
-
 /** One line per job: its id, command and when it started, e.g. "- job_89a76a: `pnpm dev` (since 14:02)". */
 export function describeJobs(jobs: readonly Job[]): string {
   return jobs
@@ -419,13 +383,6 @@ function timeOfDay(ms: number): string {
   const d = new Date(ms);
 
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
-function indent(text: string): string {
-  return text
-    .split('\n')
-    .map(l => `    ${l}`)
-    .join('\n');
 }
 
 // eslint-disable-next-line no-control-regex
