@@ -141,6 +141,8 @@ export const SettingsView = z.object({
   memoryAskFirst: z.boolean(),
   /** How much of each thread's per-turn changes is kept to rebuild it elsewhere, in MB; 0 keeps none. */
   turnHistoryMB: z.number(),
+  /** The most model calls the agent makes in one turn before it stops. */
+  maxSteps: z.number(),
   /** Daytona, where threads can be taken over to run in the cloud. Keys are never sent back, only whether one is set. */
   daytona: z.object({
     hasApiKey: z.boolean(),
@@ -229,6 +231,12 @@ export const SettingsRequest = z.discriminatedUnion('type', [
     type: z.literal('settings.setThreadContext'),
     threadId: Id,
     contextLimit: ContextLimit.nullable(),
+  }),
+  /** Runs the thread's subagents on the model; null goes back to the app's subagent model. */
+  z.object({
+    type: z.literal('settings.setThreadSubagentModel'),
+    threadId: Id,
+    modelId: Id.nullable(),
   }),
   /**
    * Changes the approval policy or network of a thread that has its own (an automation's run), in place of the app's.

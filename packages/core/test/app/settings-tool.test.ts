@@ -164,6 +164,7 @@ function memoryHost() {
     messageWhileRunning: 'steer',
     memoryAskFirst: false,
     turnHistoryMB: 50,
+    maxSteps: 200,
     daytona: {hasApiKey: false, apiUrl: null, hasGitToken: false},
   };
 

@@ -53,6 +53,7 @@ export const SettingsUpdate = z.strictObject({
   messageWhileRunning: MessageWhileRunning.optional(),
   memoryAskFirst: z.boolean().optional(),
   turnHistoryMB: z.number().int().min(0).max(1000).optional(),
+  maxSteps: z.number().int().min(10).max(10_000).optional(),
   /** Empty or null clears the saved value. */
   daytonaApiKey: text(4096).nullable().optional(),
   daytonaApiUrl: text(2048).nullable().optional(),

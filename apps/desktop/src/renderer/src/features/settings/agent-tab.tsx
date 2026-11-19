@@ -55,6 +55,17 @@ const MESSAGE_MODES: {
   },
 ];
 
+/** Model calls per turn to choose from; 200 is the default. */
+const MAX_STEPS = [50, 100, 200, 500, 1000, 1500, 2000];
+
+const stepOptions = (current: number) =>
+  [...new Set([...MAX_STEPS, current])]
+    .sort((a, b) => a - b)
+    .map(n => ({
+      value: String(n),
+      label: n === 200 ? `${n} (default)` : String(n),
+    }));
+
 const removeRule = (rule: PermissionRule) =>
   host.settings({type: 'settings.removeRule', rule});
 
@@ -176,6 +187,19 @@ export function AgentTab({
                 description: m.detail,
                 icon: <m.icon size={12} />,
               }))}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Steps per turn"
+            description="The most model calls the agent makes for one message before it stops and reports back. Applies from each thread's next message."
+          >
+            <SettingsSelect
+              title="Steps per turn"
+              label={String(settings.maxSteps)}
+              value={String(settings.maxSteps)}
+              aria-label="Steps per turn"
+              onValueChange={value => void onSave({maxSteps: Number(value)})}
+              options={stepOptions(settings.maxSteps)}
             />
           </SettingsRow>
           <SettingsRow

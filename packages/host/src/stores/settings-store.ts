@@ -85,6 +85,8 @@ interface StoredSettings {
   memoryWatch?: 'on' | 'shadow' | 'off';
   /** MB of per-turn changes kept per thread; 50 when absent. */
   turnHistoryMB?: number;
+  /** Model calls the agent may make per turn; 200 when absent. */
+  maxSteps?: number;
   /** Daytona's API URL. Versions up to 3 also kept its API key and git token here. */
   daytona?: {apiKey?: string; apiUrl?: string; gitToken?: string};
   /** Older fields, dropped once migrated: secrets moved to `auth.json` in version 4. */
@@ -258,6 +260,13 @@ export class SettingsStore {
     return this.model(this.data.subagentModelId);
   }
 
+  /** The model a thread's subagents run on: its own pick if still enabled, else the app's; undefined for the thread's. */
+  subagentModelFor(
+    threadPick: string | null | undefined,
+  ): ModelConfig | undefined {
+    return this.model(threadPick) ?? this.subagentModel;
+  }
+
   get messageWhileRunning(): MessageWhileRunning {
     return this.data.messageWhileRunning ?? 'steer';
   }
@@ -272,6 +281,10 @@ export class SettingsStore {
 
   get memoryWatch(): 'on' | 'shadow' | 'off' {
     return this.data.memoryWatch ?? 'on';
+  }
+
+  get maxSteps(): number {
+    return this.data.maxSteps ?? 200;
   }
 
   get turnHistoryBytes(): number {
@@ -384,6 +397,7 @@ export class SettingsStore {
       this.data.memoryAskFirst = u.memoryAskFirst;
     if (u.turnHistoryMB !== undefined)
       this.data.turnHistoryMB = u.turnHistoryMB;
+    if (u.maxSteps !== undefined) this.data.maxSteps = u.maxSteps;
 
     if (
       u.daytonaApiKey !== undefined ||
@@ -791,6 +805,7 @@ export class SettingsStore {
       messageWhileRunning: this.messageWhileRunning,
       memoryAskFirst: this.memoryAskFirst,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
+      maxSteps: this.maxSteps,
       daytona: {
         hasApiKey: Boolean(this.decrypt(this.auth.daytona?.apiKey)),
         apiUrl: this.data.daytona?.apiUrl ?? null,
