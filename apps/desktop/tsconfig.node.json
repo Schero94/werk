@@ -1,4 +1,10 @@
 {
   "extends": "@n8n-loop/config/tsconfig.bundler.json",
-  "include": ["electron.vite.config.ts", "src/main", "src/preload", "test"]
+  "include": [
+    "electron.vite.config.ts",
+    "src/main",
+    "src/preload",
+    "src/renderer/src/env.d.ts",
+    "test"
+  ]
 }

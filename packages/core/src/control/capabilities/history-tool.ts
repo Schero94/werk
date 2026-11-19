@@ -23,26 +23,26 @@ const MAX_MATCHES = 50;
 /** `read_history`: the thread's whole history, for details the observations left out. */
 export function historyTool(history: () => readonly ModelMessage[]): Tool {
   return toolFromDef({
-      description:
-        "Read this thread's earlier conversation in full, for details your observations of earlier turns left out. " +
-        'Give one of: turn (1-based) for a whole turn, toolCallId for one tool call and its result, or search ' +
-        '(a regular expression) to find the turns that mention something. Long turns and tool results come in pages; ' +
-        'pass offset (a character position) to read on from where the last page ended.',
-      concurrent: true,
-      schema: z.object({
-        turn: z.number().int().min(1).optional(),
-        toolCallId: z.string().optional(),
-        search: z.string().optional(),
-        offset: z.number().int().min(0).optional(),
-      }),
-      async run({turn, toolCallId, search, offset = 0}) {
-        const messages = history();
-        if (turn !== undefined) return readTurn(messages, turn, offset);
-        if (toolCallId) return readToolCall(messages, toolCallId, offset);
-        if (search) return searchHistory(messages, search);
+    description:
+      "Read this thread's earlier conversation in full, for details your observations of earlier turns left out. " +
+      'Give one of: turn (1-based) for a whole turn, toolCallId for one tool call and its result, or search ' +
+      '(a regular expression) to find the turns that mention something. Long turns and tool results come in pages; ' +
+      'pass offset (a character position) to read on from where the last page ended.',
+    concurrent: true,
+    schema: z.object({
+      turn: z.number().int().min(1).optional(),
+      toolCallId: z.string().optional(),
+      search: z.string().optional(),
+      offset: z.number().int().min(0).optional(),
+    }),
+    async run({turn, toolCallId, search, offset = 0}) {
+      const messages = history();
+      if (turn !== undefined) return readTurn(messages, turn, offset);
+      if (toolCallId) return readToolCall(messages, toolCallId, offset);
+      if (search) return searchHistory(messages, search);
 
-        return fail('Give turn, toolCallId or search.');
-      },
+      return fail('Give turn, toolCallId or search.');
+    },
   });
 }
 

@@ -13,13 +13,7 @@ import {z} from 'zod';
 import type {LearnedSkills} from '../../../skills/learned.ts';
 import {frontmatter, listSkills, skillRoots} from '../../../skills/skills.ts';
 import type {ToolProvider} from '../providers.ts';
-import {
-  clip,
-  toolFromDef,
-  fail,
-  ok,
-  type Tool,
-} from '../tools/define-tool.ts';
+import {clip, toolFromDef, fail, ok, type Tool} from '../tools/define-tool.ts';
 import {skillWriteTool} from './skill-write-tool.ts';
 
 const MAX_FILE_CHARS = 100_000;
