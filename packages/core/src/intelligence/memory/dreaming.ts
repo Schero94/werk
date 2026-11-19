@@ -16,6 +16,7 @@ import {generateText} from 'ai';
 
 import {searchWords} from '../../shared/bm25.ts';
 import {ROLE} from '../../shared/constants.ts';
+import {withTimeout} from '../../shared/signal.ts';
 import {cueWords} from './classify.ts';
 import {type MemoryModel, type MemoryUsage, trackedCall} from './types.ts';
 
@@ -364,9 +365,7 @@ export async function dream(input: DreamInput): Promise<DreamResult> {
       ],
       temperature: 0.2,
       maxOutputTokens: DREAM_MAX_OUTPUT_TOKENS,
-      abortSignal: input.signal
-        ? AbortSignal.any([input.signal, AbortSignal.timeout(DREAM_TIMEOUT_MS)])
-        : AbortSignal.timeout(DREAM_TIMEOUT_MS),
+      abortSignal: withTimeout(input.signal, DREAM_TIMEOUT_MS),
     }),
   );
 

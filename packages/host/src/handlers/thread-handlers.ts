@@ -64,7 +64,7 @@ import {
   othersOnly,
   ownFileText,
   plan,
-  serially,
+  porcelainNames,
   sharedFiles,
   stageFiles,
   textNumstat,
@@ -410,7 +410,9 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
       for (const [root, files] of byRoot) {
         if (!(await isRepo(root))) continue;
-        if (await serially(root, () => commitFiles(root, files, message)))
+        if (
+          await ctx.gitLocks.repo(root, () => commitFiles(root, files, message))
+        )
           committed = true;
       }
 
@@ -462,7 +464,9 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
       for (const [root, files] of repos) {
         staged.push(
-          ...(await serially(root, () => stageFiles(root, files, others))),
+          ...(await ctx.gitLocks.repo(root, () =>
+            stageFiles(root, files, others),
+          )),
         );
       }
 
@@ -507,7 +511,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
         const changed = await changedFiles(root);
         const rels = files.map(f => f.rel).filter(rel => changed?.has(rel));
-        if (rels.length) await serially(root, () => discardFiles(root, rels));
+        if (rels.length)
+          await ctx.gitLocks.repo(root, () => discardFiles(root, rels));
       }
 
       return skipped;
@@ -941,20 +946,9 @@ async function changedFiles(root: string): Promise<Set<string> | null> {
     ]);
 
     const files = new Set<string>();
-    const fields = out.split('\0');
 
-    for (let i = 0; i < fields.length; i++) {
-      const entry = fields[i]!;
-      if (entry.length < 4) continue;
-      const status = entry.slice(0, 2);
-      const names = [entry.slice(3)];
-      // A rename or copy is followed by its source name in its own field.
-      if (status.includes('R') || status.includes('C'))
-        names.push(fields[++i] ?? '');
-
-      for (const name of names)
-        if (name.startsWith(prefix)) files.add(name.slice(prefix.length));
-    }
+    for (const name of porcelainNames(out))
+      if (name.startsWith(prefix)) files.add(name.slice(prefix.length));
 
     return files;
   } catch {

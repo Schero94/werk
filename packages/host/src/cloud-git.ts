@@ -7,7 +7,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import type {CloudSandbox} from '@n8n-loop/sandbox';
 
-import {textNumstat} from './thread-commit';
+import {porcelainNames, textNumstat} from './thread-commit';
 
 /**
  * The changes bar's git work for a cloud thread, run in its box. A cloud thread is the only one working in its box, so
@@ -60,25 +60,20 @@ export class CloudGit {
     const uncommittedPaths: string[] = [];
 
     for (const [root, files] of this.byRoot(paths)) {
-      const out = await this.git(root, [
-        'status',
-        '--porcelain',
-        '--untracked-files=all',
-        '--',
-        ...files.map(f => f.rel),
-      ]).catch(() => '');
+      // Raw: a trimmed status loses the first entry's leading space. -z, as on Local: names come unquoted, and a rename
+      // lists both its names.
+      const out = await this.box.git
+        .gitRaw(root, [
+          'status',
+          '--porcelain',
+          '-z',
+          '--untracked-files=all',
+          '--',
+          ...files.map(f => f.rel),
+        ])
+        .catch(() => '');
 
-      const changed = new Set(
-        out
-          .split('\n')
-          .filter(Boolean)
-          .map(line =>
-            line
-              .slice(3)
-              .replace(/^.* -> /, '')
-              .replace(/^"|"$/g, ''),
-          ),
-      );
+      const changed = new Set(porcelainNames(out));
 
       for (const f of files)
         if (changed.has(f.rel)) uncommittedPaths.push(f.path);
@@ -141,7 +136,9 @@ export class CloudGit {
     for (const [root, files] of this.byRoot(paths)) {
       await this.git(root, ['add', '-A', '--', ...files.map(f => f.rel)]);
       const names = new Set(
-        (await this.git(root, ['diff', '--cached', '--name-only'])).split('\n'),
+        (await this.git(root, ['diff', '--cached', '--name-only', '-z'])).split(
+          '\0',
+        ),
       );
 
       for (const f of files) if (names.has(f.rel)) staged.push(f.path);

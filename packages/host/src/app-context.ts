@@ -37,6 +37,7 @@ import {codeGuideTools} from './code-guide';
 import {Dreamer} from './dreaming';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
+import {GitLocks} from './git-locks';
 import {GitQueue, type GitPlace} from './git-queue';
 import {invalidateSessions} from './handlers/mcp-handlers';
 import {applySettings} from './handlers/settings-handlers';
@@ -99,6 +100,8 @@ export class AppContext {
   readonly queue: MessageQueue;
   /** Git changes waiting for their places' threads to finish their turns. */
   readonly gitQueue: GitQueue;
+  /** The one lock over git work, so a worktree operation and a commit never run on a checkout at once. */
+  readonly gitLocks = new GitLocks();
   /** One for the app, so a global server runs once for every project. */
   readonly mcp: McpService;
   /** Local-only things kept per checkout, e.g. desktop's terminal tabs; set by the app that runs the host. */

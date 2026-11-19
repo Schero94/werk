@@ -125,6 +125,7 @@ export type {
 } from './intelligence/attachments.ts';
 export {MEMORY_EVENT, OUTPUT, PART, ROLE} from './shared/constants.ts';
 export {rankBM25, type SearchField, searchWords} from './shared/bm25.ts';
+export {writeFileAtomic} from './shared/durable-file.ts';
 export {
   agentIdFor,
   applyCheckpoint,

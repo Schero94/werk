@@ -14,11 +14,12 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
-import {gitRoots, moving, refreshWorktreeBranches} from '../branch-sync';
+import {gitRoots, refreshWorktreeBranches} from '../branch-sync';
 import * as conflicts from '../conflicts';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {type Git, localRepos, splitRemoteRef} from '../git';
+import {GitLocks} from '../git-locks';
 import type {GitPlace} from '../git-queue';
 import {mapLimit} from '../map-limit';
 import {sandboxMounts, type StoredWorktree} from '../sources';
@@ -206,24 +207,28 @@ function worktreeKit(ctx: AppContext) {
     );
   }
 
-  /** One git change at a time per machine of a project: Local's and Cloud's run independently. */
-  async function exclusive<T>(
+  /**
+   * One git change at a time per machine of a project: Local's and Cloud's run independently. On Local it also holds
+   * every checkout of the project, so a commit there waits for it rather than racing it.
+   */
+  function exclusive<T>(
     projectId: string,
     placement: Placement,
     fn: () => Promise<T>,
   ): Promise<T> {
-    const key = placement === 'local' ? projectId : `${projectId}:cloud`;
-    if (moving.has(key))
-      throw new Error(
-        'Another worktree operation on this project is still running.',
-      );
-    moving.add(key);
+    return ctx.gitLocks.exclusive(
+      GitLocks.project(projectId, placement),
+      async () => {
+        const p = store.project(projectId);
+        if (!p || placement !== 'local') return [];
 
-    try {
-      return await fn();
-    } finally {
-      moving.delete(key);
-    }
+        return [
+          ...(await gitRoots(p)),
+          ...(p.worktrees ?? []).flatMap(w => w.repos.map(r => r.path)),
+        ];
+      },
+      fn,
+    );
   }
 
   /** The placement of a place: its worktree's, or the given one for a main checkout. */

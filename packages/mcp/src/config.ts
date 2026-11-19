@@ -4,11 +4,12 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
-  writeFileSync,
+  statSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import {writeFileAtomic} from '@n8n-loop/core';
 import {
   McpConfigFile,
   McpServerConfig,
@@ -116,9 +117,11 @@ export function updateMcpFile(
 
   update(servers);
   mkdirSync(path.dirname(file), {recursive: true});
-  writeFileSync(
+  // Replaced whole so a crash can't truncate it; a file that's there keeps its mode (a project's may be shared).
+  writeFileAtomic(
     file,
     `${JSON.stringify({...data, mcpServers: servers}, null, 2)}\n`,
+    existsSync(file) ? statSync(file).mode & 0o777 : 0o644,
   );
 }
 

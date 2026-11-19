@@ -480,22 +480,25 @@ async function stage(
   }
 }
 
-const locks = new Map<string, Promise<unknown>>();
-
 /**
- * Runs git work on a folder's repository one at a time, so two threads committing at once don't trip over each other's
- * index lock. Git commands the agents run themselves aren't covered.
+ * The names in `git status --porcelain -z` output, relative to the top of the repository. A rename or copy gives its new
+ * name and then its old, which comes in a field of its own. With -z nothing is quoted, so names with spaces, quotes or
+ * non-ASCII characters come through as they are.
  */
-export function serially<T>(root: string, work: () => Promise<T>): Promise<T> {
-  const run = (locks.get(root) ?? Promise.resolve())
-    .catch(() => undefined)
-    .then(work);
+export function porcelainNames(out: string): string[] {
+  const names: string[] = [];
+  const fields = out.split('\0');
 
-  const settled = run.catch(() => undefined);
-  locks.set(root, settled);
-  void settled.then(() => locks.get(root) === settled && locks.delete(root));
+  for (let i = 0; i < fields.length; i++) {
+    const entry = fields[i]!;
+    if (entry.length < 4) continue;
+    const status = entry.slice(0, 2);
+    names.push(entry.slice(3));
+    if (status.includes('R') || status.includes('C'))
+      names.push(fields[++i] ?? '');
+  }
 
-  return run;
+  return names.filter(Boolean);
 }
 
 /**

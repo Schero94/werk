@@ -1,6 +1,7 @@
 import {generateText, Output, type LanguageModel} from 'ai';
 import {z} from 'zod';
 
+import {withTimeout} from '../../shared/signal.ts';
 import type {ProviderOptions} from './model-config.ts';
 
 const GUIDE_SYSTEM = `You prepare a guided code review. You get a coding agent's conversation with a developer and \
@@ -140,7 +141,7 @@ export async function answerReviewQuestion(opts: {
     providerOptions: opts.providerOptions,
     system: ASK_SYSTEM,
     prompt: `<conversation>\n${opts.conversation}\n</conversation>\n\n<diff>\n${opts.diff}\n</diff>\n\n<about>\n${opts.about}\n</about>\n\n${earlier}Question: ${opts.question}`,
-    abortSignal: opts.abortSignal ?? AbortSignal.timeout(120_000),
+    abortSignal: withTimeout(opts.abortSignal, 120_000),
   });
 
   return text.trim();

@@ -8,6 +8,7 @@ import {
 import {generateText, Output} from 'ai';
 import {z} from 'zod';
 
+import {withTimeout} from '../../shared/signal.ts';
 import {type MemoryModel, type MemoryUsage, trackedCall} from './types.ts';
 
 /**
@@ -273,7 +274,7 @@ async function classifyBatch(input: ClassifyInput): Promise<ClassifyResult> {
       output: Output.object({name: 'memory_labels', schema: Schema}),
       temperature: 0,
       maxOutputTokens: 5000,
-      abortSignal: input.signal ?? AbortSignal.timeout(30_000),
+      abortSignal: withTimeout(input.signal, 30_000),
     }),
   );
 

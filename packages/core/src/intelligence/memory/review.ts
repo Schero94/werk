@@ -1,6 +1,7 @@
 import {generateText, Output} from 'ai';
 import {z} from 'zod';
 
+import {withTimeout} from '../../shared/signal.ts';
 import {
   type DurableCandidate,
   durableDetails,
@@ -98,7 +99,7 @@ export async function reviewThread(input: ReviewInput): Promise<ReviewResult> {
       output: Output.object({name: 'memory_review', schema: Schema}),
       temperature: 0.2,
       maxOutputTokens: 2000,
-      abortSignal: input.signal ?? AbortSignal.timeout(60_000),
+      abortSignal: withTimeout(input.signal, 60_000),
     }),
   );
 

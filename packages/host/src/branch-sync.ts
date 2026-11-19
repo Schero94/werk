@@ -1,9 +1,7 @@
 import type {AppContext} from './app-context';
 import {type Git, localRepos} from './git';
+import {GitLocks} from './git-locks';
 import type {StoredProject} from './stores/workspace-store';
-
-/** Projects with a worktree operation under way. Their checkouts are mid-change, so nothing reads them as settled. */
-export const moving = new Set<string>();
 
 /** The git repositories among the project's folders, each once. */
 export async function gitRoots(
@@ -30,7 +28,9 @@ export async function refreshWorktreeBranches(
   projectId: string,
   g: Git = localRepos,
 ): Promise<boolean> {
-  if (moving.has(projectId)) return false;
+  // A project with a worktree operation under way has checkouts mid-change, so nothing reads them as settled.
+  const moving = () => ctx.gitLocks.busy(GitLocks.project(projectId, 'local'));
+  if (moving()) return false;
   const {store} = ctx;
   const project = store.project(projectId);
   if (!project?.worktrees?.length) return false;
@@ -54,7 +54,7 @@ export async function refreshWorktreeBranches(
   );
 
   // Another operation may have started while git was being read; what was read could be half way through it.
-  if (moving.has(projectId)) return false;
+  if (moving()) return false;
 
   let changed = false;
 

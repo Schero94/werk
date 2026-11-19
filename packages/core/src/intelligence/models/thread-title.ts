@@ -1,6 +1,7 @@
 import {generateText, Output, type LanguageModel} from 'ai';
 import {z} from 'zod';
 
+import {withTimeout} from '../../shared/signal.ts';
 import type {Catalog} from './catalog.ts';
 import {
   configFromCatalog,
@@ -101,7 +102,7 @@ export async function generateThreadTitle(opts: {
     }),
     // Room for a little reasoning on models that can't turn it off.
     maxOutputTokens: 1000,
-    abortSignal: opts.abortSignal ?? AbortSignal.timeout(30_000),
+    abortSignal: withTimeout(opts.abortSignal, 30_000),
   });
 
   return cleanTitle(output.title);

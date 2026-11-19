@@ -1,6 +1,7 @@
 import {generateText, type ModelMessage} from 'ai';
 
 import {ROLE} from '../../shared/constants.ts';
+import {withTimeout} from '../../shared/signal.ts';
 import {wellFormed} from '../../shared/text.ts';
 import type {DurableCandidate} from './long-term.ts';
 import {
@@ -115,9 +116,7 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
         messages: [{role: ROLE.user, content: wellFormed(prompt)}],
         temperature: 0.3,
         // Each call has its own limit, so a stuck one fails fast instead of using up the whole observation's time.
-        abortSignal: input.signal
-          ? AbortSignal.any([input.signal, AbortSignal.timeout(callTimeout)])
-          : AbortSignal.timeout(callTimeout),
+        abortSignal: withTimeout(input.signal, callTimeout),
       }),
     );
 

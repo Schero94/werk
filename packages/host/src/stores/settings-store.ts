@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {chmodSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, readFileSync, renameSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {
@@ -40,6 +40,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import type {HostEnv} from '../env';
+import {writeFileAtomic} from './durable-file';
 import {fileVersion} from './file-version';
 
 /** Providers that always show up in Settings so their key can be added before any model is. */
@@ -156,15 +157,27 @@ export class SettingsStore {
   private loadAuth(): void {
     this.authVersion = fileVersion(this.authFile);
 
+    const text = readIfThere(this.authFile);
+
+    if (text === undefined) {
+      this.auth = {};
+
+      return;
+    }
+
     try {
-      this.auth = JSON.parse(readFileSync(this.authFile, 'utf8')) ?? {};
-    } catch {
+      this.auth = JSON.parse(text) ?? {};
+    } catch (err) {
+      setAside(this.authFile, err);
+      this.authVersion = 0;
       this.auth = {};
     }
   }
 
   private load(): boolean {
     this.version = fileVersion(this.file);
+    const text = readIfThere(this.file);
+    if (text === undefined) return false;
 
     try {
       this.data = {
@@ -172,9 +185,13 @@ export class SettingsStore {
         credentials: [],
         models: [],
         version: 1,
-        ...JSON.parse(readFileSync(this.file, 'utf8')),
+        ...JSON.parse(text),
       };
-    } catch {
+    } catch (err) {
+      // What's already loaded stays; the unreadable file is kept for rescue rather than overwritten by the next save.
+      setAside(this.file, err);
+      this.version = 0;
+
       return false;
     }
 
@@ -944,14 +961,10 @@ export class SettingsStore {
   }
 
   private save(): void {
-    // The mode only applies to a new file, so an older one is locked down too.
-    writeFileSync(this.authFile, JSON.stringify(this.auth, null, 2), {
-      mode: 0o600,
-    });
-
-    chmodSync(this.authFile, 0o600);
+    // Both are replaced whole, so a crash mid-save can't leave either half-written; both end up private (0600).
+    writeFileAtomic(this.authFile, JSON.stringify(this.auth, null, 2));
     this.authVersion = fileVersion(this.authFile);
-    writeFileSync(this.file, JSON.stringify(this.data, null, 2), {mode: 0o600});
+    writeFileAtomic(this.file, JSON.stringify(this.data, null, 2));
     this.version = fileVersion(this.file);
   }
 
@@ -970,4 +983,25 @@ export class SettingsStore {
       return undefined;
     }
   }
+}
+
+/** A file's text, or undefined when there's none to read. */
+function readIfThere(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** Moves a file that won't parse beside itself, so the next save can't overwrite what it held. */
+function setAside(path: string, err: unknown): void {
+  const aside = `${path}.corrupt-${Date.now()}`;
+  console.error(
+    `${path} couldn't be read (${(err as Error).message}); moved it to ${aside}.`,
+  );
+
+  try {
+    renameSync(path, aside);
+  } catch {}
 }

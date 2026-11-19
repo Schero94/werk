@@ -1,39 +1,7 @@
-import {
-  closeSync,
-  fsyncSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeSync,
-} from 'node:fs';
-import {dirname} from 'node:path';
+import {closeSync, fsyncSync, openSync, readFileSync, writeSync} from 'node:fs';
 
-/**
- * Replaces a file so that a crash or power cut leaves either the old contents or the new, never a mix: the data is
- * written to a temporary file beside it and flushed to disk, then renamed over the original.
- */
-export function writeFileAtomic(path: string, data: string): void {
-  const tmp = `${path}.${process.pid}.tmp`;
-
-  try {
-    const fd = openSync(tmp, 'w', 0o600);
-
-    try {
-      writeSync(fd, data);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-
-    renameSync(tmp, path);
-  } catch (err) {
-    rmSync(tmp, {force: true});
-    throw err;
-  }
-
-  syncDir(dirname(path));
-}
+// Lives in core so @n8n-loop/mcp, which can't import host, writes its files the same way.
+export {writeFileAtomic} from '@n8n-loop/core';
 
 /** Adds a line to a log file and flushes it to disk before returning. */
 export function appendLineDurable(path: string, line: string): void {
@@ -73,17 +41,4 @@ export function readLines<T>(path: string): T[] {
   }
 
   return out;
-}
-
-/** Makes a rename in the folder durable too. Not every platform can open a folder, so failing is fine. */
-function syncDir(dir: string): void {
-  try {
-    const fd = openSync(dir, 'r');
-
-    try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-  } catch {}
 }

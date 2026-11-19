@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -13,7 +20,7 @@ import {LocalSandbox} from '@n8n-loop/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
-import {expandConfig, readMcpFile} from '../src/config.ts';
+import {expandConfig, readMcpFile, updateMcpFile} from '../src/config.ts';
 import {iconLinks, siteOf} from '../src/icons.ts';
 import {McpService, type SecretStore} from '../src/index.ts';
 import {callTool} from '../src/manager.ts';
@@ -64,6 +71,44 @@ test('invalid entries are reported without hiding the valid ones', () => {
   assert.deepEqual(Object.keys(file.servers), ['ok']);
   assert.match(file.error ?? '', /both.*not both/);
   assert.match(file.error ?? '', /bad name/);
+});
+
+test('config and sign-in files are replaced whole, never rewritten in place', () => {
+  const {base, globalFile} = setup();
+  writeJson(globalFile, {other: 1, mcpServers: {}});
+  const authFile = path.join(base, 'home', 'auth.json');
+  const auth = new FileAuthStore(authFile);
+  auth.set('a', '1');
+
+  // A new inode means the data went to a new file renamed over the old: a crash can't leave a truncated one.
+  const before = {
+    config: statSync(globalFile).ino,
+    auth: statSync(authFile).ino,
+  };
+  updateMcpFile(globalFile, servers => {
+    servers.x = {command: 'x'};
+  });
+
+  auth.set('b', '2');
+
+  assert.notEqual(statSync(globalFile).ino, before.config);
+  assert.notEqual(statSync(authFile).ino, before.auth);
+  assert.deepEqual(JSON.parse(readFileSync(globalFile, 'utf8')), {
+    other: 1,
+    mcpServers: {x: {command: 'x'}},
+  });
+
+  assert.deepEqual(JSON.parse(readFileSync(authFile, 'utf8')), {
+    a: '1',
+    b: '2',
+  });
+  // Tokens stay private; the config keeps the mode it had.
+  assert.equal(statSync(authFile).mode & 0o777, 0o600);
+  assert.equal(statSync(globalFile).mode & 0o777, 0o644);
+  assert.deepEqual(
+    readdirSync(path.join(base, 'home')).filter(f => f.endsWith('.tmp')),
+    [],
+  );
 });
 
 test('${NAME} values come from the lookup, and missing ones are listed', () => {

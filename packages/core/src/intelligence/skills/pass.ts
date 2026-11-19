@@ -13,6 +13,7 @@ import {
   type SkillRun,
 } from '../../control/capabilities/skills/learned.ts';
 import {frontmatter} from '../../control/capabilities/skills/skills.ts';
+import {withTimeout} from '../../shared/signal.ts';
 import type {MemoryModel} from '../memory/types.ts';
 
 /**
@@ -280,7 +281,7 @@ async function improve(
     output: Output.object({name: 'skill_improve', schema: ImproveSchema}),
     temperature: 0.2,
     maxOutputTokens: 6000,
-    abortSignal: input.signal ?? AbortSignal.timeout(120_000),
+    abortSignal: withTimeout(input.signal, 120_000),
   });
 
   count(answer.totalUsage);
@@ -372,7 +373,7 @@ async function check(
     output: Output.object({name: 'skill_check', schema: CheckSchema}),
     temperature: 0,
     maxOutputTokens: 1000,
-    abortSignal: input.signal ?? AbortSignal.timeout(60_000),
+    abortSignal: withTimeout(input.signal, 60_000),
   });
 
   count(answer.totalUsage);
@@ -423,7 +424,7 @@ async function create(
     output: Output.object({name: 'skill_create', schema: CreateSchema}),
     temperature: 0.2,
     maxOutputTokens: 4000,
-    abortSignal: input.signal ?? AbortSignal.timeout(120_000),
+    abortSignal: withTimeout(input.signal, 120_000),
   });
 
   count(answer.totalUsage);
