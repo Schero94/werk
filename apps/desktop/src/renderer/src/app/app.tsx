@@ -959,6 +959,7 @@ export function App() {
     <ArtifactsContext.Provider value={artifactsContext}>
       <div
         data-sidebar={sidebarOpen ? 'open' : 'hidden'}
+        data-resizing={sidebarWidth.resizing || undefined}
         className={cn(
           'group/app flex h-full flex-col',
           sidebarWidth.resizing && 'cursor-col-resize select-none',
