@@ -85,7 +85,6 @@ export function Sidebar({
   onEditProject,
   settingsTab,
   onSettingsTab,
-  onCloseSettings,
   memoryNav,
   projectTab,
   projectName,
@@ -109,8 +108,7 @@ export function Sidebar({
   /** Non-null while settings is open; the sidebar then shows settings navigation. */
   settingsTab: SettingsTabId | null;
   onSettingsTab: (tab: SettingsTabId) => void;
-  onCloseSettings: () => void;
-  /** Non-null while the Memory page is open; the sidebar then shows its places. Back closes it like settings. */
+  /** Non-null while the Memory page is open; the sidebar then shows its places. */
   memoryNav?: ReactNode;
   /** Non-null while an existing project is being edited; the sidebar then shows its sections. */
   projectTab: ProjectTabId | null;
@@ -275,12 +273,6 @@ export function Sidebar({
     return (
       <SidebarFrame>
         <SidebarTop />
-        <div className="shrink-0 px-2 pb-2">
-          <SidebarNav onClick={onCloseSettings}>
-            <ChevronLeftIcon size={14} />
-            Back
-          </SidebarNav>
-        </div>
         <SidebarScroll>{memoryNav}</SidebarScroll>
       </SidebarFrame>
     );
@@ -290,12 +282,6 @@ export function Sidebar({
     return (
       <SidebarFrame>
         <SidebarTop />
-        <div className="shrink-0 px-2 pb-2">
-          <SidebarNav onClick={onCloseSettings}>
-            <ChevronLeftIcon size={14} />
-            Back
-          </SidebarNav>
-        </div>
         <SidebarScroll>
           <SidebarSection>Settings</SidebarSection>
           <div className="flex flex-col gap-0.5">

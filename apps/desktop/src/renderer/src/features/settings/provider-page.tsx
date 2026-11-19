@@ -146,6 +146,7 @@ export function ProviderPage({
           </span>
         }
         description={`${on} of ${total} models in the model picker.`}
+        onBack={onBack}
       />
 
       <SettingsGroup>

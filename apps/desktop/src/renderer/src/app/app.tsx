@@ -1187,7 +1187,6 @@ export function App() {
                   />
                 ) : null
               }
-              onCloseSettings={() => dispatch({type: 'uncover', kind: 'rail'})}
               projectTab={editingProject ? projectTab : null}
               projectName={editingProject?.name ?? ''}
               onProjectTab={selectProjectTab}
