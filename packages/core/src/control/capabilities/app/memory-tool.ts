@@ -34,6 +34,7 @@ import {
   recallMemory,
   recallNote,
 } from '../../../intelligence/memory/recall.ts';
+import {plural} from '../../../shared/units.ts';
 import type {ToolProvider} from '../providers.ts';
 import {appTool, type ProposalOf} from './app-tool.ts';
 
@@ -279,7 +280,7 @@ export async function memoryTools(
   const rendered = [
     renderMemory(sections, opts.maxChars ?? MEMORY_CONTEXT_CHARS),
     systems.length
-      ? `## Outside systems (search with scope system)\n${systems.map(s => `- ${s.name}: ${s.count} ${s.count === 1 ? 'entry' : 'entries'}`).join('\n')}`
+      ? `## Outside systems (search with scope system)\n${systems.map(s => `- ${s.name}: ${plural(s.count, 'entry', 'entries')}`).join('\n')}`
       : '',
   ]
     .filter(Boolean)
@@ -609,7 +610,7 @@ export async function memoryTools(
           output: entries.length
             ? entries.map(e => memoryLine(e, true)).join('\n')
             : `No entries in topic ${topic}.`,
-          summary: `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} in ${topic}`,
+          summary: `${plural(entries.length, 'entry', 'entries')} in ${topic}`,
         };
       }
 
@@ -665,7 +666,7 @@ export async function memoryTools(
                   : []),
               ].join('\n')
             : 'Nothing in memory matches.',
-          summary: `${found.length} ${found.length === 1 ? 'entry' : 'entries'}`,
+          summary: `${plural(found.length, 'entry', 'entries')}`,
         };
       }
 

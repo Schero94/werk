@@ -1,6 +1,7 @@
 import type {AppProposal} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
+import {errorMessage} from '../../../shared/errors.ts';
 import {fail, ok} from '../tools/define-tool.ts';
 import {appTool} from './app-tool.ts';
 
@@ -126,7 +127,7 @@ export function worktreeAppTool(host: WorktreeHost) {
             : `Moved to ${p.to}`,
         );
       } catch (err) {
-        return fail((err as Error).message);
+        return fail(errorMessage(err));
       }
     },
   });

@@ -1,5 +1,6 @@
 import type {LanguageModel, streamText} from 'ai';
 
+import {DEFAULT_MODEL_INPUTS} from '../../shared/constants.ts';
 import type {ModelInputs} from '../attachments.ts';
 import {
   type AdapterId,
@@ -181,7 +182,7 @@ export function modelInputs(
     m => m.id === config.modelId,
   )?.input;
 
-  if (!input) return {image: true, pdf: false};
+  if (!input) return {...DEFAULT_MODEL_INPUTS};
 
   return {image: input.includes('image'), pdf: input.includes('pdf')};
 }

@@ -8,7 +8,7 @@ import type {
   UserContent,
 } from 'ai';
 
-import {OUTPUT, PART, ROLE} from '../shared/constants.ts';
+import {DEFAULT_MODEL_INPUTS, OUTPUT, PART, ROLE} from '../shared/constants.ts';
 import {formatBytes, looksBinary} from '../shared/file-kind.ts';
 
 /** Reads an attachment's stored bytes. Each host keeps them its own way, outside the saved history. */
@@ -100,7 +100,7 @@ export function toolImageOutput(
 export async function resolveAttachments(
   messages: readonly ModelMessage[],
   read: AttachmentReader,
-  inputs: ModelInputs = {image: true, pdf: false},
+  inputs: ModelInputs = DEFAULT_MODEL_INPUTS,
 ): Promise<ModelMessage[]> {
   return Promise.all(
     messages.map(async m => {

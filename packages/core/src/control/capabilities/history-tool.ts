@@ -6,6 +6,7 @@ import {
   renderMessage,
   renderPart,
 } from '../../intelligence/memory/transcript.ts';
+import {errorMessage} from '../../shared/errors.ts';
 import {safeCut, safeSlice} from '../../shared/text.ts';
 import {
   clip,
@@ -112,7 +113,7 @@ function searchHistory(
   try {
     re = new RegExp(search, 'i');
   } catch (err) {
-    return fail(`Invalid regular expression: ${(err as Error).message}`);
+    return fail(`Invalid regular expression: ${errorMessage(err)}`);
   }
 
   const turnOf = turnFinder(messages);

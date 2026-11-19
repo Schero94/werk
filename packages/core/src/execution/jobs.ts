@@ -5,6 +5,7 @@ import path from 'node:path';
 import type {CoreEventInput, ExecResult} from '@n8n-loop/protocol';
 
 import type {NoteSource} from '../intelligence/context/notes.ts';
+import {errorMessage} from '../shared/errors.ts';
 import {safeSlice} from '../shared/text.ts';
 import type {Sandbox} from './sandbox.ts';
 import {TOOL_OUTPUT_DIR} from './tool-output.ts';
@@ -138,7 +139,7 @@ export class Job {
           this.exitCode = r.exitCode;
         },
         (err: unknown) => {
-          const text = `\n${err instanceof Error ? err.message : String(err)}\n`;
+          const text = `\n${errorMessage(err)}\n`;
           onChunk(text);
           this.result = {
             exitCode: null,

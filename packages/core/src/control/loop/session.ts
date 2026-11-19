@@ -89,8 +89,16 @@ import type {
 import {baseModelHarness} from '../../intelligence/models/harness/registry.ts';
 import type {ProviderOptions} from '../../intelligence/models/model-config.ts';
 import {modelToolSet} from '../../intelligence/tool-view.ts';
-import {MEMORY_EVENT, OUTPUT, PART, ROLE} from '../../shared/constants.ts';
+import {
+  DEFAULT_MODEL_INPUTS,
+  MEMORY_EVENT,
+  OUTPUT,
+  PART,
+  ROLE,
+} from '../../shared/constants.ts';
+import {errorMessage} from '../../shared/errors.ts';
 import {wellFormedDeep} from '../../shared/text.ts';
+import {estimateTokens} from '../../shared/units.ts';
 import {historyTool} from '../capabilities/history-tool.ts';
 import {
   assembleTools,
@@ -101,6 +109,7 @@ import {
   type Gate,
   type PolicyContext,
   type SpawnContext,
+  fail,
   specsOf,
   type Tool,
   type ToolImage,
@@ -645,7 +654,7 @@ export class Session {
     let quietSeq = this.seq;
 
     try {
-      const inputs = this.opts.modelInputs ?? {image: true, pdf: false};
+      const inputs = this.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
       const content = read
         ? await userContent(text, attachments, read, inputs)
         : text;
@@ -909,8 +918,8 @@ export class Session {
   private nextRequestTokens(): number {
     return this.contextTokens > 0
       ? this.contextTokens +
-          tokens(textLength(this.messages.slice(this.measuredAt)))
-      : tokens(
+          estimateTokens(textLength(this.messages.slice(this.measuredAt)))
+      : estimateTokens(
           (this.systemPrompt?.length ?? 0) +
             this.toolChars +
             textLength(modelView(this.messages)),
@@ -934,7 +943,7 @@ export class Session {
   private async takeSteers(): Promise<boolean> {
     if (this.steers.length === 0) return false;
     const read = this.opts.readAttachment;
-    const inputs = this.opts.modelInputs ?? {image: true, pdf: false};
+    const inputs = this.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
 
     while (this.steers.length) {
       const {text, attachments} = this.steers[0]!;
@@ -994,7 +1003,7 @@ export class Session {
 
   /** The conversation before `upTo` as it's sent now, in tokens, roughly. */
   private sentTokens(upTo: number): number {
-    return tokens(
+    return estimateTokens(
       (this.systemPrompt?.length ?? 0) +
         this.toolChars +
         textLength(modelView(this.messages.slice(0, upTo))),
@@ -1208,7 +1217,7 @@ export class Session {
 
     // A retry catches up on what the failed one couldn't, whatever its size.
     if (!force && !retry && previous && window) {
-      const fresh = tokens(
+      const fresh = estimateTokens(
         textLength(this.messages.slice(previous.covers, covers)),
       );
 
@@ -1763,12 +1772,11 @@ export class Session {
       input: shown ? shown.input : call.input,
     });
 
-    if (!def) return finish(failure(`Unknown tool "${toolName}"`));
-    if (call.error) return finish(failure(`Invalid arguments: ${call.error}`));
+    if (!def) return finish(fail(`Unknown tool "${toolName}"`));
+    if (call.error) return finish(fail(`Invalid arguments: ${call.error}`));
 
     const parsed = def.spec.parse(call.input);
-    if (!parsed.ok)
-      return finish(failure(`Invalid arguments: ${parsed.error}`));
+    if (!parsed.ok) return finish(fail(`Invalid arguments: ${parsed.error}`));
     const {input} = parsed;
 
     // Approval and running get different contexts: deciding never touches the sandbox's write side, and running never
@@ -1900,7 +1908,7 @@ export class Session {
     } catch (err) {
       if (signal.aborted) throw err;
 
-      return finish(failure(errorMessage(err)));
+      return finish(fail(errorMessage(err)));
     }
   }
 
@@ -1912,7 +1920,7 @@ export class Session {
     const images = r.images ?? [];
     if (!images.length) return {type: OUTPUT.text, value: r.output};
     const save = this.opts.saveImage;
-    const inputs = this.opts.modelInputs ?? {image: true, pdf: false};
+    const inputs = this.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
     const note = (why: string) => ({
       type: OUTPUT.text,
       value: `${r.output}\n\n[${images.length === 1 ? 'An image' : `${images.length} images`} left out: ${why}.]`,
@@ -2015,15 +2023,6 @@ const OBSERVER_BATCH_SHARE = 0.5;
 /** Failures in a row after which a failed observation isn't tried again until a turn ends; see `scheduleRetry`. */
 const MAX_OBSERVER_RETRIES = 3;
 
-/** Tokens in this many characters, roughly; errs high, so the window isn't overrun. */
-function tokens(chars: number): number {
-  return Math.ceil(chars / 3.5);
-}
-
-function failure(message: string): ToolResult {
-  return {ok: false, output: `Error: ${message}`, summary: message};
-}
-
 /** Errors a sandbox raises about itself carry `source: 'sandbox'` (see `SandboxError` in @n8n-loop/sandbox). */
 function errorSource(err: unknown): 'sandbox' | undefined {
   return (err as {source?: unknown} | null)?.source === 'sandbox'
@@ -2077,12 +2076,6 @@ function turnErrorMessage(err: unknown): string {
     return `The provider had an error (${status}). Try again in a moment.`;
 
   return `The provider refused the request (${status}): ${err.message}`;
-}
-
-function errorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
-
-  return typeof err === 'string' ? err : JSON.stringify(err);
 }
 
 /**

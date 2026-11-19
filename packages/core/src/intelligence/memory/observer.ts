@@ -3,6 +3,7 @@ import {generateText, type ModelMessage} from 'ai';
 import {ROLE} from '../../shared/constants.ts';
 import {withTimeout} from '../../shared/signal.ts';
 import {wellFormed} from '../../shared/text.ts';
+import {estimateTokens as estimate} from '../../shared/units.ts';
 import type {DurableCandidate} from './long-term.ts';
 import {
   notesShare,
@@ -308,9 +309,6 @@ function batchEnd(
 
   return messages.length;
 }
-
-/** Tokens in this many characters, roughly; errs high. */
-const estimate = (chars: number) => Math.ceil(chars / 3.5);
 
 /**
  * What the reply's text took, without any reasoning before it: the size it adds to the log. Estimated from the text

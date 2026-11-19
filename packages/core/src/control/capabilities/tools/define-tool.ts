@@ -9,6 +9,7 @@ import {toJSONSchema, type z} from 'zod';
 import type {Jobs} from '../../../execution/jobs.ts';
 import type {Sandbox, WorkspaceView} from '../../../execution/sandbox.ts';
 import type {ToolSpec, ToolSpecs} from '../../../intelligence/tool-view.ts';
+import type {ToolResult} from '../../../shared/tool-result.ts';
 import type {Spawn} from '../../loop/types.ts';
 import type {Decision} from '../../policy/approval-policy.ts';
 
@@ -53,26 +54,6 @@ export interface SpawnContext extends RunContext {
 
 export const canSpawn = (ctx: RunContext): ctx is SpawnContext =>
   typeof (ctx as Partial<SpawnContext>).spawn === 'function';
-
-export interface ToolResult {
-  ok: boolean;
-  /** Full text returned to the model. */
-  output: string;
-  /** One-line summary for UIs. */
-  summary: string;
-  /**
-   * Images the model should see with `output`, e.g. a screenshot. The session stores them outside the history and
-   * sends them as images when the model takes images in tool results; otherwise `output` gets a note saying so.
-   */
-  images?: ToolImage[];
-}
-
-/** An image a tool hands the model. */
-export interface ToolImage {
-  data: Uint8Array;
-  /** One of image/png, image/jpeg, image/gif, image/webp. */
-  mediaType: string;
-}
 
 export interface Gate {
   decision: Decision;
@@ -189,15 +170,10 @@ export function specsOf(tools: Readonly<Record<string, Tool>>): ToolSpecs {
   return specs;
 }
 
-export const ok = (output: string, summary: string): ToolResult => ({
-  ok: true,
-  output,
-  summary,
-});
-export const fail = (message: string): ToolResult => ({
-  ok: false,
-  output: `Error: ${message}`,
-  summary: message,
-});
-
 export {clip} from '../../../shared/text.ts';
+export {
+  fail,
+  ok,
+  type ToolImage,
+  type ToolResult,
+} from '../../../shared/tool-result.ts';

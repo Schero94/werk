@@ -1,6 +1,7 @@
 import type {SkillInfo} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
+import {errorMessage} from '../../../shared/errors.ts';
 import {
   defineTool,
   fail,
@@ -271,7 +272,7 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
 
           return ok(output, summary);
         } catch (err) {
-          return fail((err as Error).message);
+          return fail(errorMessage(err));
         }
       },
     }),

@@ -18,6 +18,7 @@ import {
   type ProviderInfo,
 } from '../../../intelligence/models/catalog.ts';
 import {DEFAULT_MODELS} from '../../../intelligence/models/model-config.ts';
+import {plural} from '../../../shared/units.ts';
 import {fail, ok, type ToolResult} from '../tools/define-tool.ts';
 import {type Approved, appTool, type ProposalOf} from './app-tool.ts';
 
@@ -736,7 +737,7 @@ function formatView(
   for (const c of view.credentials) {
     const where = c.baseURL ? ` · ${c.baseURL}` : '';
     lines.push(
-      `- ${c.name} (${c.providerName})${where} · ${c.hasKey ? 'key saved' : 'no key'} · used by ${c.modelCount} model${c.modelCount === 1 ? '' : 's'}`,
+      `- ${c.name} (${c.providerName})${where} · ${c.hasKey ? 'key saved' : 'no key'} · used by ${plural(c.modelCount, 'model')}`,
     );
   }
 

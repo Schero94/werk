@@ -3,6 +3,7 @@ import {z} from 'zod';
 
 import type {CatalogEntry} from '../../../intelligence/context/catalog.ts';
 import {rankBM25} from '../../../shared/bm25.ts';
+import {errorMessage} from '../../../shared/errors.ts';
 import {
   clip,
   defineTool,
@@ -112,7 +113,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
           try {
             re = new RegExp(pattern, 'i');
           } catch (err) {
-            return fail(`Invalid pattern: ${(err as Error).message}`);
+            return fail(`Invalid pattern: ${errorMessage(err)}`);
           }
         }
 

@@ -13,7 +13,9 @@ import {
   type SkillRun,
 } from '../../control/capabilities/skills/learned.ts';
 import {frontmatter} from '../../control/capabilities/skills/skills.ts';
+import {errorMessage} from '../../shared/errors.ts';
 import {withTimeout} from '../../shared/signal.ts';
+import {DAY_MS as DAY} from '../../shared/units.ts';
 import type {MemoryModel} from '../memory/types.ts';
 
 /**
@@ -22,8 +24,6 @@ import type {MemoryModel} from '../memory/types.ts';
  * it decides by reading (fold notes into the steps, check the result against real cases, turn a cluster of memory
  * entries into a new skill) takes a call each. Changes are made directly and recorded as revisions by `dream:<run>`.
  */
-
-const DAY = 24 * 60 * 60_000;
 
 /** A skill unused this long, created at least this long ago, is retired. */
 export const RETIRE_AFTER_MS = 60 * DAY;
@@ -228,7 +228,7 @@ export async function skillPass(
         result.log.push(`improved ${name}`);
       }
     } catch (err) {
-      result.log.push(`could not improve ${name}: ${(err as Error).message}`);
+      result.log.push(`could not improve ${name}: ${errorMessage(err)}`);
     }
   }
 
@@ -238,9 +238,7 @@ export async function skillPass(
       result.applied += made.length;
       for (const n of made) result.log.push(`created ${n} from memory`);
     } catch (err) {
-      result.log.push(
-        `could not look for new skills: ${(err as Error).message}`,
-      );
+      result.log.push(`could not look for new skills: ${errorMessage(err)}`);
     }
 
   return result;

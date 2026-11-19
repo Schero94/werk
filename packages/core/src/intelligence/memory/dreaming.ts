@@ -17,6 +17,7 @@ import {generateText} from 'ai';
 import {searchWords} from '../../shared/bm25.ts';
 import {ROLE} from '../../shared/constants.ts';
 import {withTimeout} from '../../shared/signal.ts';
+import {DAY_MS as DAY} from '../../shared/units.ts';
 import {cueWords} from './classify.ts';
 import {type MemoryModel, type MemoryUsage, trackedCall} from './types.ts';
 
@@ -128,7 +129,6 @@ const TOPIC_MIN_ENTRIES = 3;
 const TRANSCRIPT_CHARS = 10_000;
 const RECENT_CHARS = 4000;
 const FILE_CHARS = 5000;
-const DAY = 24 * 60 * 60_000;
 const RECHECK_MS = 30 * DAY;
 
 /**
