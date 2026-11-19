@@ -25,6 +25,7 @@ import {
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
@@ -166,18 +167,25 @@ export function ModelsTab({
   return (
     <>
       <SettingsHeader title="Models" description={blurb}>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={refreshing}
-          onClick={() => void refreshCatalog()}
-        >
-          <RefreshCwIcon
-            size={13}
-            className={refreshing ? 'animate-spin' : undefined}
-          />
-          {refreshing ? 'Refreshing…' : 'Refresh catalog'}
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label="Refresh model catalog"
+                disabled={refreshing}
+                onClick={() => void refreshCatalog()}
+              />
+            }
+          >
+            <RefreshCwIcon
+              size={13}
+              className={refreshing ? 'animate-spin' : undefined}
+            />
+          </TooltipTrigger>
+          <TooltipContent>Refresh model catalog</TooltipContent>
+        </Tooltip>
       </SettingsHeader>
 
       <SettingsGroup>
