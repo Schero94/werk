@@ -15,11 +15,10 @@ import {frontmatter, listSkills, skillRoots} from '../../../skills/skills.ts';
 import type {ToolProvider} from '../providers.ts';
 import {
   clip,
-  defineTool,
+  toolFromDef,
   fail,
   ok,
   type Tool,
-  toolFromDef,
 } from '../tools/define-tool.ts';
 import {skillWriteTool} from './skill-write-tool.ts';
 
@@ -69,7 +68,7 @@ export async function skillsForSession(
     return renderList(byName);
   };
 
-  const loadSkill = defineTool({
+  const loadSkill = toolFromDef({
     description:
       'Load a skill from the Skills list in the context: its instructions and the other files in its folder. ' +
       'Pass file to read one of those files.',
@@ -142,7 +141,7 @@ export async function skillsForSession(
     },
   });
 
-  const tools: Record<string, Tool> = {[LOAD_SKILL]: toolFromDef(loadSkill)};
+  const tools: Record<string, Tool> = {[LOAD_SKILL]: loadSkill};
 
   if (learned)
     tools[WRITE_SKILL] = skillWriteTool({

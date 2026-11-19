@@ -10,7 +10,7 @@ import {
   QUIET_MS,
 } from '../../../execution/jobs.ts';
 import {spillLargeOutput} from '../../../execution/tool-output.ts';
-import {defineTool, type RunContext} from './define-tool.ts';
+import {toolFromDef, type RunContext} from './define-tool.ts';
 import {settleStopped} from './run-command.ts';
 
 /** Longest a single `command_output` call waits; it waits this long unless told otherwise. */
@@ -81,7 +81,7 @@ async function newOutput(job: Job): Promise<string> {
     : text;
 }
 
-export const commandOutput = defineTool({
+export const commandOutput = toolFromDef({
   description:
     'Wait for a background command (started with run_command background: true) and read what it printed since ' +
     `you last read. Waits until the command ends (at most ${clock(MAX_WAIT_MS)} per call), and returns early when ` +
@@ -143,7 +143,7 @@ export const commandOutput = defineTool({
   },
 });
 
-export const commandStop = defineTool({
+export const commandStop = toolFromDef({
   description:
     'Stop a background command and everything it started, e.g. a dev server once you are done with it. Returns ' +
     'the last of its output. Use this, never kill or pkill, for commands you started in the background.',

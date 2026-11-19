@@ -10,12 +10,11 @@ import {errorMessage} from '../../shared/errors.ts';
 import {safeCut, safeSlice} from '../../shared/text.ts';
 import {
   clip,
-  defineTool,
+  toolFromDef,
   fail,
   ok,
   type Tool,
   type ToolResult,
-  toolFromDef,
 } from './tools/define-tool.ts';
 
 const MAX_OUTPUT = 30_000;
@@ -23,8 +22,7 @@ const MAX_MATCHES = 50;
 
 /** `read_history`: the thread's whole history, for details the observations left out. */
 export function historyTool(history: () => readonly ModelMessage[]): Tool {
-  return toolFromDef(
-    defineTool({
+  return toolFromDef({
       description:
         "Read this thread's earlier conversation in full, for details your observations of earlier turns left out. " +
         'Give one of: turn (1-based) for a whole turn, toolCallId for one tool call and its result, or search ' +
@@ -45,8 +43,7 @@ export function historyTool(history: () => readonly ModelMessage[]): Tool {
 
         return fail('Give turn, toolCallId or search.');
       },
-    }),
-  );
+  });
 }
 
 /** `text` from `offset`, at most MAX_OUTPUT characters, saying where to read on when there's more. */

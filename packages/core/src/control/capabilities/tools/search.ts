@@ -6,9 +6,9 @@ import {
   isToolOutput,
   spillLargeOutput,
 } from '../../../execution/tool-output.ts';
-import {defineTool, fail, ok} from './define-tool.ts';
+import {toolFromDef, fail, ok} from './define-tool.ts';
 
-export const search = defineTool({
+export const search = toolFromDef({
   description:
     'Search file contents with a regular expression (ripgrep syntax). Returns matching lines with paths and line numbers.',
   concurrent: true,

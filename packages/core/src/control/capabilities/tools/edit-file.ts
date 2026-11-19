@@ -1,9 +1,9 @@
 import {z} from 'zod';
 
 import {decideWrite} from '../../policy/approval-policy.ts';
-import {clip, defineTool, fail, ok} from './define-tool.ts';
+import {clip, toolFromDef, fail, ok} from './define-tool.ts';
 
-export const editFile = defineTool({
+export const editFile = toolFromDef({
   description:
     'Replace an exact string in a file. old_string must match the file exactly, including whitespace, ' +
     'and must be unique unless replace_all is true. Read the file first.',

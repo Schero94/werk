@@ -6,12 +6,11 @@ import {rankBM25} from '../../../shared/bm25.ts';
 import {errorMessage} from '../../../shared/errors.ts';
 import {
   clip,
-  defineTool,
+  toolFromDef,
   fail,
   ok,
   type Tool,
   type ToolDisplay,
-  toolFromDef,
 } from './define-tool.ts';
 import type {Tools} from './registry.ts';
 
@@ -42,7 +41,7 @@ export function catalogTools(namespaces: readonly ToolNamespace[]): Tools {
   /** Namespaces whose instructions the model already got from this session. */
   const instructed = new Set<string>();
 
-  const find = defineTool({
+  const find = toolFromDef({
     description: `Look up tools from the tool catalog in the context: what they do and their input schemas. Look a tool up before calling it with ${CALL_TOOL}.
 - namespace and tools: each named tool's full description and input schema. Name several at once when you'll need several.
 - namespace alone: every tool in it, briefly.
@@ -224,7 +223,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
     return {ok: true, ns, name, tool: def, raw, parsed: def.spec.parse(raw)};
   }
 
-  const call = defineTool({
+  const call = toolFromDef({
     description: `Call a tool from the tool catalog in the context. Get its input schema with ${FIND_TOOLS} first, and pass its input as arguments.`,
     schema: z.object({
       namespace: z
@@ -289,7 +288,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
     },
   });
 
-  return {[FIND_TOOLS]: toolFromDef(find), [CALL_TOOL]: toolFromDef(call)};
+  return {[FIND_TOOLS]: find, [CALL_TOOL]: call};
 }
 
 /**

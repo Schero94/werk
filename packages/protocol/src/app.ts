@@ -5,6 +5,17 @@ import {isMcpServerRequest, McpCatalogInfo, McpRequest} from './mcp.ts';
 import {describeRule} from './permissions.ts';
 import {APPROVAL_POLICIES, carriesApiKey, SettingsRequest} from './settings.ts';
 
+/** A place a new thread can run: a project's main checkout or one of its worktrees, on this computer or in its Cloud. */
+const ThreadPlace = z.object({
+  projectId: z.string(),
+  projectName: z.string().max(200),
+  /** Null for the project's main checkout. */
+  worktreeId: z.string().nullable(),
+  placement: z.enum(['local', 'cloud']),
+  /** The place as the user knows it: the default branch (e.g. "main") for the main checkout, else the worktree's name. */
+  name: z.string().max(200),
+});
+
 /**
  * A change to Rokura's own setup that the agent proposes, one kind per domain. Clients show it as a card,
  * the user may adjust it, and approving it applies it on the host with the same request the client's own UI sends.
@@ -62,8 +73,25 @@ export const AppProposal = z.discriminatedUnion('domain', [
     /** Why the agent wants to move, in its words. */
     reason: z.string().max(500).optional(),
   }),
+  z.object({
+    domain: z.literal('thread'),
+    /** The id the new thread gets, chosen when it's proposed so the card can open it once it has started. */
+    threadId: z.string().min(1).max(100),
+    title: z.string().min(1).max(200),
+    /** Its first message, sent as the user would. */
+    prompt: z.string().min(1).max(20_000),
+    /** Where it will run: one of `places`, which the user may change on the card. */
+    projectId: z.string(),
+    worktreeId: z.string().nullable(),
+    placement: z.enum(['local', 'cloud']),
+    /** Every place it could run, for the card's picker. */
+    places: z.array(ThreadPlace).max(500),
+    /** Why the agent wants a new thread, in its words. */
+    reason: z.string().max(500).optional(),
+  }),
 ]);
 export type AppProposal = z.infer<typeof AppProposal>;
+export type ThreadPlace = z.infer<typeof ThreadPlace>;
 export type AppDomain = AppProposal['domain'];
 
 /** The names of the tools that change Rokura's own setup, by domain. */
@@ -72,6 +100,7 @@ export const APP_TOOLS = {
   settings: 'loop_settings',
   memory: 'memory',
   worktree: 'loop_worktree',
+  thread: 'loop_threads',
 } as const satisfies Record<AppDomain, string>;
 
 /** A proposal in one line, for clients that show it as text. */
@@ -82,6 +111,7 @@ export function describeProposal(p: AppProposal): string {
     return p.action === 'create'
       ? `Move this thread to a new worktree on ${p.branch}`
       : `Move this thread to ${p.to}`;
+  if (p.domain === 'thread') return `Start a new thread: ${p.title}`;
 
   return describeSettings(p.request, p.subject);
 }

@@ -9,7 +9,7 @@ import {
   looksBinaryText,
 } from '../../../shared/file-kind.ts';
 import {safeSlice} from '../../../shared/text.ts';
-import {defineTool, fail, ok, type ToolResult} from './define-tool.ts';
+import {toolFromDef, fail, ok, type ToolResult} from './define-tool.ts';
 
 const MAX_READ_LINES = 2000;
 const MAX_LINE_CHARS = 2000;
@@ -19,7 +19,7 @@ const MAX_LINE_CHARS = 2000;
  */
 const MAX_IMAGE_BYTES = 3_750_000;
 
-export const readFile = defineTool({
+export const readFile = toolFromDef({
   description:
     'Read a file from the workspace. Text comes back as lines prefixed with 1-based line numbers; use offset/limit to ' +
     'page through large files. Images (PNG, JPEG, GIF, WebP) come back as the image itself, for you to look at. ' +

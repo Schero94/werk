@@ -29,6 +29,10 @@ export type {
   SettingsHost,
 } from './control/capabilities/app/settings-tool.ts';
 export type {
+  ThreadPlan,
+  ThreadStarterHost,
+} from './control/capabilities/app/thread-tool.ts';
+export type {
   WorktreeHost,
   WorktreePlan,
 } from './control/capabilities/app/worktree-tool.ts';

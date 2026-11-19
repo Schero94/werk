@@ -9,11 +9,10 @@ import {
 } from '../../../skills/learned.ts';
 import {frontmatter} from '../../../skills/skills.ts';
 import {
-  defineTool,
+  toolFromDef,
   fail,
   ok,
   type Tool,
-  toolFromDef,
 } from '../tools/define-tool.ts';
 
 const Input = z.object({
@@ -265,8 +264,7 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
     }
   }
 
-  return toolFromDef(
-    defineTool({
+  return toolFromDef({
       description:
         "Create, update or delete this project's learned skills, kept by n8n Loop rather than in the repository, and note lessons on any listed skill. Saved straight away; every change can be undone.",
       schema: Input,
@@ -279,6 +277,5 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
           return fail(errorMessage(err));
         }
       },
-    }),
-  );
+  });
 }

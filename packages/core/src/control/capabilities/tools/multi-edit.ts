@@ -1,7 +1,7 @@
 import {z} from 'zod';
 
 import {decideWrite} from '../../policy/approval-policy.ts';
-import {clip, defineTool, fail, ok} from './define-tool.ts';
+import {clip, toolFromDef, fail, ok} from './define-tool.ts';
 
 const Edit = z.object({
   old_string: z.string().min(1),
@@ -50,7 +50,7 @@ export function applyEdits(
   return {ok: true, text: current, replacements};
 }
 
-export const multiEdit = defineTool({
+export const multiEdit = toolFromDef({
   description:
     'Make several exact-string replacements in one file in a single call. The edits are applied in order, each to ' +
     'the result of the one before, and the file is only written if all of them apply. Each old_string must match ' +

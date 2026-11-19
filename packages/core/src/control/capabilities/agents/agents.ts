@@ -15,19 +15,24 @@ import type {Sandbox} from '../../../execution/sandbox.ts';
 import type {AgentRole} from '../../../intelligence/context/system-prompt.ts';
 import type {ModelHarness} from '../../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../../intelligence/models/model-config.ts';
+import {
+  LIST_FILES,
+  READ_FILE,
+  RUN_COMMAND,
+  SEARCH,
+} from '../../../shared/tool-names.ts';
 import {agentIdFor} from '../../loop/history.ts';
 import type {ToolProvider} from '../providers.ts';
 import {
   canSpawn,
   clip,
-  defineTool,
+  toolFromDef,
   fail,
   ok,
   type SpawnContext,
   type ToolResult,
-  toolFromDef,
 } from '../tools/define-tool.ts';
-import {builtinTools, type Tools} from '../tools/registry.ts';
+import {type ToolName, type Tools, tools} from '../tools/registry.ts';
 import {readOnlyNamespaces, type ToolNamespace} from '../tools/tool-catalog.ts';
 
 /** A kind of subagent: what it's for, how it's told to work, and what it may use. */
@@ -41,8 +46,8 @@ export interface AgentType {
   maxSteps: number;
 }
 
-const pick = (...names: string[]): Tools =>
-  Object.fromEntries(names.map(n => [n, builtinTools[n]!]));
+const pick = (...names: ToolName[]): Tools =>
+  Object.fromEntries(names.map(n => [n, tools[n]]));
 
 const SUBAGENT_INTRO =
   "You are an n8n Loop subagent: the main agent handed you a task and is waiting for your report. You can't see its conversation or ask the user anything; all you know about the task is in the message you get.";
@@ -58,7 +63,7 @@ export const AGENT_TYPES: Record<string, AgentType> = {
 - Stop as soon as you can answer. Don't read further than the task needs.
 - Your final message is all the main agent gets, so make it the report: lead with the answer, cite places as path:line instead of pasting long code and records by their link or id, and say what you couldn't find or aren't sure of. Keep it under about 400 words unless the task asks for more.`,
     },
-    tools: pick('read_file', 'list_files', 'search', 'run_command'),
+    tools: pick(READ_FILE, LIST_FILES, SEARCH, RUN_COMMAND),
     services: true,
     maxSteps: 200,
   },
@@ -153,7 +158,7 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
   const active = new Set<string>();
   const names = Object.keys(AGENT_TYPES) as [string, ...string[]];
 
-  const spawnAgent = defineTool({
+  const spawnAgent = toolFromDef({
     description: `Run a subagent on a task. It works on its own and returns a report. Agent types:\n${Object.entries(
       AGENT_TYPES,
     )
@@ -243,7 +248,7 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
   });
 
   return {
-    tools: {[SPAWN_AGENT]: toolFromDef(spawnAgent)},
+    tools: {[SPAWN_AGENT]: spawnAgent},
     sections: [
       {
         slot: 'agents',

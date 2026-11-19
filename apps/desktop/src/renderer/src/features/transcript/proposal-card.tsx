@@ -9,6 +9,7 @@ import type {ProposalCardProps} from '@/components/proposal-card';
 import {McpProposalCard} from '@/features/mcp';
 import {MemoryProposalCard} from '@/features/memory/memory-proposal-card';
 import {SettingsProposalCard} from '@/features/settings';
+import {ThreadProposalCard} from '@/features/threads/thread-proposal-card';
 import {WorktreeProposalCard} from '@/features/worktrees/worktree-proposal-card';
 
 import type {ApprovalItem, ToolItem} from './group-items';
@@ -46,6 +47,7 @@ const CARDS: {
   settings: SettingsProposalCard,
   memory: MemoryProposalCard,
   worktree: WorktreeProposalCard,
+  thread: ThreadProposalCard,
 };
 
 /** A change to Rokura the agent proposed, drawn by its domain's card; it stays in place, live, once answered. */

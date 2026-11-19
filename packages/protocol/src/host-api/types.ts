@@ -219,6 +219,8 @@ export interface ThreadSummary {
   imported?: ImportedFrom;
   /** The automation that started it, when it's an automation's run. */
   automationId?: string;
+  /** The thread whose agent started it, when one did. */
+  startedBy?: string;
 }
 
 export interface Workspace {

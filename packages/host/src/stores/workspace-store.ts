@@ -96,6 +96,8 @@ export interface ThreadMeta {
   owner?: {hostId: string; since: number};
   /** The automation that started it, when it's an automation's run. */
   automationId?: string;
+  /** The thread whose agent started it, when one did. */
+  startedBy?: string;
   /** What it may do without asking, in place of the app's policy; set on automations' runs. */
   policy?: ApprovalPolicy;
   /** The MCP servers it gets, by name, in place of every enabled one; set on automations' runs. */
@@ -106,11 +108,14 @@ export interface ThreadMeta {
   network?: NetworkAccess;
 }
 
-/** What an automation's run sets on its thread when it's made. */
+/** What a thread started by something other than the user (an automation, another thread) sets when it's made. */
 export type ThreadRunOptions = Pick<
   ThreadMeta,
-  'automationId' | 'policy' | 'mcpServers' | 'effort' | 'network'
->;
+  'automationId' | 'startedBy' | 'policy' | 'mcpServers' | 'effort' | 'network'
+> & {
+  /** The id to give it, when the caller picked one already; a new one when absent. */
+  id?: string;
+};
 
 export interface ThreadData {
   history: History;
@@ -572,7 +577,7 @@ export class WorkspaceStore {
         : line;
 
     const thread: ThreadMeta = {
-      id: randomUUID(),
+      id: run?.id ?? randomUUID(),
       projectId,
       title: title || 'New thread',
       createdAt: now,
@@ -582,6 +587,7 @@ export class WorkspaceStore {
       ...(worktreeId && {worktreeId}),
       owner: {hostId: hostId(this.dataDir), since: now},
       ...(run?.automationId && {automationId: run.automationId}),
+      ...(run?.startedBy && {startedBy: run.startedBy}),
       ...(run?.policy && {policy: run.policy}),
       ...(run?.mcpServers && {mcpServers: run.mcpServers}),
       ...(run?.effort && {effort: run.effort}),
