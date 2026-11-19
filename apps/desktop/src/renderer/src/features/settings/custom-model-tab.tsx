@@ -33,11 +33,13 @@ const CUSTOM_REASONING: {
 
 export function CustomTab({
   credentials,
+  defaultCredentialId,
   error,
   onCancel,
   onSubmit,
 }: {
   credentials: CredentialSummary[];
+  defaultCredentialId?: string;
   /** Shown just above the actions. */
   error?: ReactNode;
   onCancel: () => void;
@@ -45,7 +47,10 @@ export function CustomTab({
 }) {
   const [name, setName] = useState('');
   const [modelId, setModelId] = useState('');
-  const [credentialId, setCredentialId] = useState(credentials[0]?.id ?? '');
+  const [credentialId, setCredentialId] = useState(
+    defaultCredentialId ?? credentials[0]?.id ?? '',
+  );
+
   const [contextWindow, setContextWindow] = useState('128000');
   const [reasoning, setReasoning] = useState('none');
 
