@@ -87,8 +87,6 @@ export interface ToolDisplay {
   input: unknown;
 }
 
-export const defineTool = <S extends z.ZodType>(def: ToolDef<S>) => def;
-
 /** The control plane's half of a tool: whether and how a call may run, and how it's shown. */
 export interface ToolPolicy {
   /** See `ToolDef.concurrent`. */
@@ -124,6 +122,13 @@ export interface Tool {
   run: ToolRun;
 }
 
+/** Types a tool definition by its schema, without making it a tool; `toolFromDef` does both. */
+export const defineTool = <S extends z.ZodType>(def: ToolDef<S>) => def;
+
+/**
+ * The way to make a tool: its definition, typed by its schema, turned into the `Tool` a session runs. Every tool module
+ * exports or returns the result; higher-level helpers (`appTool`, `actionTool`) build on it.
+ */
 export function toolFromDef<S extends z.ZodType>(def: ToolDef<S>): Tool {
   return {
     spec: {

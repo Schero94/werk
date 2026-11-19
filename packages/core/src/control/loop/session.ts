@@ -58,6 +58,7 @@ import {modelToolSet} from '../../intelligence/tool-view.ts';
 import {DEFAULT_MODEL_INPUTS, PART, ROLE} from '../../shared/constants.ts';
 import {errorMessage} from '../../shared/errors.ts';
 import {wellFormedDeep} from '../../shared/text.ts';
+import {READ_HISTORY} from '../../shared/tool-names.ts';
 import {historyTool} from '../capabilities/history-tool.ts';
 import {
   assembleTools,
@@ -632,7 +633,7 @@ export class Session {
 
     // Always offered when memory is on, so the tool list doesn't change (and break the cache) on a resume.
     if (this.memory.settings)
-      this.tools = {...this.tools, read_history: this.historyTool};
+      this.tools = {...this.tools, [READ_HISTORY]: this.historyTool};
     this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
       catalog: Boolean(this.opts.loadTools),
     });

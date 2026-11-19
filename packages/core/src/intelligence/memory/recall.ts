@@ -1,4 +1,5 @@
 import {
+  CALL_TOOL,
   type MemoryEntry,
   type MemoryMoment,
   memoryDetailsText,
@@ -6,6 +7,12 @@ import {
 } from '@n8n-loop/protocol';
 
 import {searchWords} from '../../shared/bm25.ts';
+import {
+  EDIT_FILE,
+  MULTI_EDIT,
+  RUN_COMMAND,
+  WRITE_FILE,
+} from '../../shared/tool-names.ts';
 import type {NoteCall} from '../context/notes.ts';
 
 /**
@@ -342,6 +349,13 @@ function placeOf(
 }
 
 /** Files whose change is a change to what the user sees. */
+/** Tools that write a file. */
+const FILE_WRITES: ReadonlySet<string> = new Set([
+  EDIT_FILE,
+  MULTI_EDIT,
+  WRITE_FILE,
+]);
+
 const UI_FILE =
   /\.(?:tsx|jsx|vue|svelte|astro|css|scss|less|html)$|(?:^|\/)(?:components|renderer|ui|views|pages|styles)\//i;
 
@@ -362,13 +376,9 @@ export function momentsOf(
     >;
 
     const path = typeof i.path === 'string' ? i.path : '';
-    if (
-      /^(?:edit_file|multi_edit|write_file)$/.test(tool) &&
-      UI_FILE.test(path)
-    )
-      out.add('ui-edit');
+    if (FILE_WRITES.has(tool) && UI_FILE.test(path)) out.add('ui-edit');
 
-    if (tool === 'run_command' && typeof i.command === 'string') {
+    if (tool === RUN_COMMAND && typeof i.command === 'string') {
       const actions = commandActions(i.command.slice(0, 600));
       if (/^git commit\b/m.test(actions)) out.add('commit');
       if (/^gh pr (?:create|edit)\b/m.test(actions)) out.add('pr');
@@ -557,13 +567,13 @@ export function callsSubject(calls: readonly NoteCall[]): {
 
     const mcp = /^(?:mcp__)?([^_]+)__.+$/.exec(tool);
     const name = systemName(
-      tool === 'call_tool' && typeof i.namespace === 'string'
+      tool === CALL_TOOL && typeof i.namespace === 'string'
         ? i.namespace
         : mcp?.[1],
     );
 
     if (name) systems.add(name);
-    if (tool === 'run_command' && typeof i.command === 'string')
+    if (tool === RUN_COMMAND && typeof i.command === 'string')
       commands.push(commandActions(i.command.slice(0, 600)));
 
     for (const key of ['path', 'cwd', 'command'] as const) {

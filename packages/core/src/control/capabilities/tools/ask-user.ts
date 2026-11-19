@@ -32,7 +32,7 @@ const SECTION = `${ASK_USER} shows the user a card with questions and returns th
 
 /** The tool that lets the agent ask the user questions, for hosts with a user to answer them. */
 export function askUserTools(): ToolProvider {
-  const tool = defineTool({
+  const tool = toolFromDef({
     description: DESCRIPTION,
     schema,
     async approval(input) {

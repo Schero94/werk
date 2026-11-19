@@ -2,8 +2,8 @@ import type {AppProposal} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import {errorMessage} from '../../../shared/errors.ts';
+import {appActionTool} from '../tools/action-tool.ts';
 import {fail, ok} from '../tools/define-tool.ts';
-import {appTool} from './app-tool.ts';
 
 type Proposal = Extract<AppProposal, {domain: 'worktree'}>;
 
@@ -67,14 +67,13 @@ create and switch are shown to the user as a card; you get the outcome once they
 After a move, every path and command in this thread is in the new folder, right away and in later turns. Paths you used before the move into the old folder are refused; use the new ones the result gives.`;
 
 export function worktreeAppTool(host: WorktreeHost) {
-  return appTool({
+  return appActionTool({
     domain: 'worktree',
+    needs: {switch: [{field: 'to', as: "to: a worktree, or 'main'"}]},
     description: DESCRIPTION,
     schema: Input,
     async propose(input) {
       if (input.action === 'show') return null;
-      if (input.action === 'switch' && !input.to)
-        throw new Error("switch needs to: a worktree, or 'main'.");
       if (input.existing && !input.branch)
         throw new Error('existing needs the branch to open.');
       const plan = await host.plan(
