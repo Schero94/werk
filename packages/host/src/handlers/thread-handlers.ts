@@ -505,7 +505,10 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
   function threadGit(threadId: string): ThreadGit {
     const meta = store.thread(threadId);
     if (meta?.placement === 'cloud')
-      return new CloudThreadGit(ctx.cloud.sandbox(meta.projectId, threadId));
+      return new CloudThreadGit(ctx.cloud.sandbox(meta.projectId, threadId), {
+        locks: ctx.gitLocks,
+        projectId: meta.projectId,
+      });
     if (!meta || !store.project(meta.projectId))
       throw new Error('Thread not found.');
 

@@ -8,6 +8,7 @@ import {test} from 'node:test';
 import type {CloudSandbox} from '@n8n-loop/sandbox';
 
 import {CloudGit} from '../src/cloud-git.ts';
+import {GitLocks} from '../src/git-locks.ts';
 import {porcelainNames} from '../src/thread-commit.ts';
 
 const sh = (cwd: string, ...args: string[]) =>
@@ -83,6 +84,58 @@ test('staging in the cloud reports names with spaces and quotes', async () => {
   const {staged} = await new CloudGit(box(root)).stage([abs]);
 
   assert.deepEqual(staged, [abs]);
+});
+
+test("cloud commits wait for a worktree operation on the machine's checkout, and for each other", async () => {
+  const root = repo();
+  const locks = new GitLocks();
+  const lock = {locks, projectId: 'p'};
+  const log: string[] = [];
+  let finishMerge!: () => void;
+  const mergeDone = new Promise<void>(r => (finishMerge = r));
+
+  const merging = locks.exclusive(
+    GitLocks.project('p', 'cloud'),
+    async () => [GitLocks.cloudRepo('p', root)],
+    async () => {
+      log.push('merge start');
+      await mergeDone;
+      log.push('merge end');
+    },
+  );
+
+  await new Promise(r => setTimeout(r, 5));
+  writeFileSync(path.join(root, 'a.txt'), 'one\n');
+  writeFileSync(path.join(root, 'plain.txt'), 'two\n');
+  const a = path.posix.join(root, 'a.txt');
+  const b = path.posix.join(root, 'plain.txt');
+  const first = new CloudGit(box(root), lock)
+    .commit([a], 'first')
+    .then(() => log.push('first committed'));
+
+  const second = new CloudGit(box(root), lock)
+    .commit([b], 'second')
+    .then(() => log.push('second committed'));
+
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(log, ['merge start']);
+  // The same folder on another project's machine isn't held.
+  assert.equal(locks.busy(GitLocks.cloudRepo('q', root)), false);
+
+  finishMerge();
+  await Promise.all([merging, first, second]);
+  assert.deepEqual(log, [
+    'merge start',
+    'merge end',
+    'first committed',
+    'second committed',
+  ]);
+
+  assert.deepEqual(sh(root, 'log', '--format=%s').trim().split('\n'), [
+    'second',
+    'first',
+    'init',
+  ]);
 });
 
 test('porcelain -z names: renames give both names', () => {

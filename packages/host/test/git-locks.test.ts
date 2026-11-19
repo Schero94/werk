@@ -36,7 +36,7 @@ test('a worktree operation and a commit on the same repository never overlap', a
   const committing = locks.repo(root, commit.work);
   const merging = locks.exclusive(
     GitLocks.project('p', 'local'),
-    async () => [root],
+    async () => [GitLocks.repo(root)],
     merge.work,
   );
 

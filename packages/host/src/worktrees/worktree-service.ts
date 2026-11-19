@@ -170,8 +170,8 @@ export function worktreePlaces(ctx: AppContext) {
   }
 
   /**
-   * One git change at a time per machine of a project: Local's and Cloud's run independently. On Local it also holds
-   * every checkout of the project, so a commit there waits for it rather than racing it.
+   * One git change at a time per machine of a project: Local's and Cloud's run independently. It also holds every
+   * checkout of the project on that machine, so a commit there waits for it rather than racing it.
    */
   function exclusive<T>(
     projectId: string,
@@ -182,12 +182,25 @@ export function worktreePlaces(ctx: AppContext) {
       GitLocks.project(projectId, placement),
       async () => {
         const p = store.project(projectId);
-        if (!p || placement !== 'local') return [];
+        if (!p) return [];
+        const worktrees = (p.worktrees ?? []).filter(
+          w => placementOf(w) === placement,
+        );
 
-        return [
-          ...(await gitRoots(p)),
-          ...(p.worktrees ?? []).flatMap(w => w.repos.map(r => r.path)),
-        ];
+        const worktreeRoots = worktrees.flatMap(w => w.repos.map(r => r.path));
+
+        if (placement === 'local')
+          return [...(await gitRoots(p)), ...worktreeRoots].map(GitLocks.repo);
+        // Asking for the machine's checkouts doesn't start it. When Cloud isn't set up, the operation fails on its own.
+        let roots: readonly string[] = [];
+
+        try {
+          if (p.cloud) roots = ctx.cloud.git(projectId).roots;
+        } catch {}
+
+        return [...roots, ...worktreeRoots].map(r =>
+          GitLocks.cloudRepo(projectId, r),
+        );
       },
       fn,
     );

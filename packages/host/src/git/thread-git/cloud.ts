@@ -6,19 +6,19 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import type {CloudSandbox} from '@n8n-loop/sandbox';
 
-import {CloudGit} from '../../cloud-git';
+import {CloudGit, type CloudLock} from '../../cloud-git';
 import {mapLimit} from '../../map-limit';
 import {asError, DIFF_CONCURRENCY, type ThreadGit} from './thread-git';
 
 /**
- * A cloud thread's git, run in its box by {@link CloudGit}. The thread is alone there, so nothing is shared with other
- * threads, and committing ignores the shared-file choice.
+ * A cloud thread's git, run in its box by {@link CloudGit}. Its changed files are taken as its own, so committing
+ * ignores the shared-file choice; the lock keeps commits on the machine's shared checkouts from racing.
  */
 export class CloudThreadGit implements ThreadGit {
   private readonly git: CloudGit;
 
-  constructor(box: CloudSandbox) {
-    this.git = new CloudGit(box);
+  constructor(box: CloudSandbox, lock?: CloudLock) {
+    this.git = new CloudGit(box, lock);
   }
 
   state(paths: string[]): Promise<GitState> {

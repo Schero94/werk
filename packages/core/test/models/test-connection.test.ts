@@ -89,6 +89,26 @@ test('connection tests show timeouts on the card rather than raw abort errors', 
   );
 });
 
+test("a caller's signal doesn't lift the deadline: a hung provider still times out", async () => {
+  const model = new MockLanguageModelV4({
+    doGenerate: ({abortSignal}) =>
+      new Promise((_, reject) =>
+        abortSignal?.addEventListener('abort', () =>
+          reject(abortSignal.reason),
+        ),
+      ),
+  });
+
+  await assert.rejects(
+    testModelConnection({
+      model,
+      abortSignal: new AbortController().signal,
+      timeoutMs: 20,
+    }),
+    /connection test timed out/,
+  );
+});
+
 test("network failures and error responses aren't reported as verified", async () => {
   const network = new MockLanguageModelV4({
     doGenerate: async () => {
