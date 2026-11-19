@@ -4,7 +4,7 @@ import type {
   CredentialSummary,
   ModelSummary,
 } from '@n8n-loop/protocol/host-api/types';
-import {InfoIcon, SearchIcon} from 'lucide-react';
+import {InfoIcon, RefreshCwIcon, SearchIcon} from 'lucide-react';
 import {type FormEvent, useEffect, useState} from 'react';
 
 import {PlusIcon} from '@/components/icons';
@@ -47,6 +47,7 @@ export function ProviderPage({
   run: Run;
 }) {
   const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
 
@@ -57,6 +58,17 @@ export function ProviderPage({
         setCatalog(all.find(p => p.id === c.providerId)?.models ?? []),
       );
   }, [c.providerId]);
+
+  const refresh = () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    void host
+      .refreshCatalog()
+      .then(all =>
+        setCatalog(all.find(p => p.id === c.providerId)?.models ?? []),
+      )
+      .finally(() => setRefreshing(false));
+  };
 
   // Several keys for one provider share its catalog models; each model picks its key.
   const siblings = settings.credentials.filter(
@@ -97,6 +109,7 @@ export function ProviderPage({
     return i === -1 ? order.length : i;
   };
 
+  const customRows = custom.filter(m => match(m.name, m.modelId));
   const rows = catalog
     .filter(m => match(m.name, m.id))
     .sort((a, b) => rank(a.id) - rank(b.id));
@@ -233,48 +246,66 @@ export function ProviderPage({
               Turned-on models appear in the model picker in the chat window.
             </SettingsGroupHint>
           </div>
-          {catalog.length > 0 && (
-            <div className="relative w-48">
-              <SearchIcon
-                size={13}
-                className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
-              />
-              <Input
-                value={query}
-                onChange={e => setQuery(e.target.value)}
-                placeholder="Search"
-                aria-label="Search models"
-                className="h-8 pl-8"
-                spellCheck={false}
-              />
-            </div>
-          )}
-          {/* Only endpoints without a catalog need it up front; elsewhere it's offered when a search finds nothing. */}
-          {catalog.length === 0 && (
+          <div className="flex items-center gap-1.5">
+            {catalog.length > 0 && (
+              <>
+                <div className="relative w-48">
+                  <SearchIcon
+                    size={13}
+                    className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
+                  />
+                  <Input
+                    value={query}
+                    onChange={e => setQuery(e.target.value)}
+                    placeholder="Search"
+                    aria-label="Search models"
+                    className="h-8 pl-8"
+                    spellCheck={false}
+                  />
+                </div>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        variant="outline"
+                        aria-label="Refresh model catalog"
+                        disabled={refreshing}
+                        onClick={refresh}
+                      />
+                    }
+                  >
+                    <RefreshCwIcon
+                      size={13}
+                      className={refreshing ? 'animate-spin' : undefined}
+                    />
+                  </TooltipTrigger>
+                  <TooltipContent>Refresh model list</TooltipContent>
+                </Tooltip>
+              </>
+            )}
             <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
               <PlusIcon size={13} />
               Custom model
             </Button>
-          )}
+          </div>
         </SettingsGroupHead>
         <SettingsCard>
-          {custom
-            .filter(m => match(m.name, m.modelId))
-            .map(m => (
-              <SettingsRow
-                key={m.id}
-                title={m.name}
-                icon={<ProviderAvatar providerId="" name={m.name} />}
-                description={`${m.modelId} · ${formatTokens(m.contextWindow)} context · custom`}
-              >
-                {controls(m)}
-                <Switch
-                  checked
-                  aria-label={`Remove ${m.name}`}
-                  onCheckedChange={() => void run(() => onModels.remove(m.id))}
-                />
-              </SettingsRow>
-            ))}
+          {customRows.map(m => (
+            <SettingsRow
+              key={m.id}
+              title={m.name}
+              icon={<ProviderAvatar providerId="" name={m.name} />}
+              description={`${m.modelId} · ${formatTokens(m.contextWindow)} context · custom`}
+            >
+              {controls(m)}
+              <Switch
+                checked
+                aria-label={`Remove ${m.name}`}
+                onCheckedChange={() => void run(() => onModels.remove(m.id))}
+              />
+            </SettingsRow>
+          ))}
           {rows.map(cm => {
             const m = enabled(cm.id);
 
@@ -321,7 +352,7 @@ export function ProviderPage({
               description="Add a custom model with the ID your endpoint expects."
             />
           )}
-          {total > 0 && rows.length === 0 && custom.length === 0 && (
+          {total > 0 && rows.length === 0 && customRows.length === 0 && (
             <SettingsRow
               title={`No models match “${query.trim()}”`}
               description="If it’s too new for the catalog, add it by its ID."
@@ -345,6 +376,7 @@ export function ProviderPage({
           onClose={() => setAdding(false)}
           onAdd={onModels.add}
           initialMode="custom"
+          defaultCredentialId={c.id}
         />
       )}
     </>

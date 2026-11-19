@@ -20,6 +20,7 @@ type SettingsHandlers = Pick<
   | 'getSettings'
   | 'updateSettings'
   | 'getCatalog'
+  | 'refreshCatalog'
   | 'getProviders'
   | 'addCredential'
   | 'updateCredential'
@@ -34,10 +35,33 @@ type SettingsHandlers = Pick<
 >;
 
 export function settingsHandlers(
-  ctx: SettingsDeps & Pick<AppContext, 'syncFromDisk'>,
+  ctx: SettingsDeps & Pick<AppContext, 'syncFromDisk' | 'refreshCatalog'>,
 ): SettingsHandlers {
   const {settings, store} = ctx;
   const publicSettings = () => settings.toPublic(ctx.catalog);
+
+  const catalogList = () => {
+    const ids = new Set<string>(PRESET_PROVIDERS);
+    for (const c of settings.credentials) ids.add(c.providerId);
+
+    return [...ids].flatMap(id => {
+      const p = ctx.catalog[id];
+      if (!p) return [];
+      const models = p.models.map(
+        ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+          id,
+          name,
+          contextWindow,
+          reasoning,
+          cost,
+          releaseDate,
+          lab,
+        }),
+      );
+
+      return [{id: p.id, name: p.name, models}];
+    });
+  };
 
   const apply = (req: SettingsRequest) => {
     applySettings(ctx, req);
@@ -78,39 +102,33 @@ export function settingsHandlers(
     },
 
     // Preset providers, plus any provider the user has a credential for, can have models added from the catalog.
-    getCatalog() {
-      const ids = new Set<string>(PRESET_PROVIDERS);
-      for (const c of settings.credentials) ids.add(c.providerId);
+    async getCatalog() {
+      await ctx.refreshCatalog();
 
-      return [...ids].flatMap(id => {
-        const p = ctx.catalog[id];
-        if (!p) return [];
-        const models = p.models.map(
-          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
-            id,
-            name,
-            contextWindow,
-            reasoning,
-            cost,
-            releaseDate,
-            lab,
-          }),
-        );
-
-        return [{id: p.id, name: p.name, models}];
-      });
+      return catalogList();
     },
 
-    getProviders: () =>
-      listProviders(ctx.catalog).map(({id, name, adapter, baseURL, env}) => ({
-        id,
-        name,
-        adapter,
-        baseURL,
-        envKey: env[0],
-        modelCount: ctx.catalog[id]?.models.length ?? 0,
-        docUrl: ctx.catalog[id]?.docUrl,
-      })),
+    async refreshCatalog() {
+      await ctx.refreshCatalog({force: true});
+
+      return catalogList();
+    },
+
+    async getProviders() {
+      await ctx.refreshCatalog();
+
+      return listProviders(ctx.catalog).map(
+        ({id, name, adapter, baseURL, env}) => ({
+          id,
+          name,
+          adapter,
+          baseURL,
+          envKey: env[0],
+          modelCount: ctx.catalog[id]?.models.length ?? 0,
+          docUrl: ctx.catalog[id]?.docUrl,
+        }),
+      );
+    },
 
     addCredential: credential =>
       apply({type: 'settings.addCredential', credential}),

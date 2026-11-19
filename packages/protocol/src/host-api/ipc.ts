@@ -142,6 +142,8 @@ export const invokes = {
   getSettings: returns<AppSettings>()(none),
   updateSettings: returns<AppSettings>()(z.tuple([SettingsUpdate])),
   getCatalog: returns<CatalogProviderSummary[]>()(none),
+  /** Re-fetches the models.dev catalog now, bypassing the on-disk cache, and returns the updated list. */
+  refreshCatalog: returns<CatalogProviderSummary[]>()(none),
   getProviders: returns<ProviderSummary[]>()(none),
   addCredential: returns<AppSettings>()(z.tuple([CredentialInput])),
   updateCredential: returns<AppSettings>()(z.tuple([Id, CredentialUpdate])),

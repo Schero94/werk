@@ -6,6 +6,7 @@ export const invokeChannels = {
   getSettings: 'settings:get',
   updateSettings: 'settings:update',
   getCatalog: 'catalog:list',
+  refreshCatalog: 'catalog:refresh',
   getProviders: 'provider:list',
   addCredential: 'credential:add',
   updateCredential: 'credential:update',

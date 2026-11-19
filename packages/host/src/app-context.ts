@@ -1,7 +1,12 @@
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {type Catalog, type SettingsHost, snapshotCatalog} from '@n8n-loop/core';
+import {
+  type Catalog,
+  loadCatalog,
+  type SettingsHost,
+  snapshotCatalog,
+} from '@n8n-loop/core';
 import {type McpProject, McpRegistry, McpService} from '@n8n-loop/mcp';
 import type {MemoryStore} from '@n8n-loop/protocol';
 import type {
@@ -68,6 +73,10 @@ export interface LocalPlaces {
 export class AppContext {
   /** The bundled catalog until models.dev has been fetched or read from cache. */
   catalog: Catalog = snapshotCatalog();
+  /** In-flight catalog refresh, shared by concurrent callers. */
+  private catalogRefresh: Promise<Catalog> | null = null;
+  /** Whether this host is allowed to fetch models.dev (tests disable it to stay offline). */
+  catalogFetchEnabled = true;
   readonly threads: ThreadRegistry;
   /** A workspace push for a status change is already on its way. */
   private statusPushPending = false;
@@ -391,6 +400,32 @@ export class AppContext {
   syncFromDisk(): void {
     this.store.refresh();
     if (this.settings.refresh()) this.threads.invalidateAll();
+  }
+
+  /**
+   * Loads the models.dev catalog from cache or network and updates `this.catalog`.
+   * With `force: true`, bypasses a fresh on-disk cache. Concurrent calls share one request.
+   */
+  refreshCatalog(opts: {force?: boolean} = {}): Promise<Catalog> {
+    if (!this.catalogFetchEnabled) return Promise.resolve(this.catalog);
+    if (this.catalogRefresh && !opts.force) return this.catalogRefresh;
+
+    const run = loadCatalog({
+      cacheFile: join(this.env.dataDir, 'models-catalog.json'),
+      force: opts.force,
+    }).then(c => {
+      this.catalog = c;
+
+      return c;
+    });
+
+    const tracked = run.finally(() => {
+      if (this.catalogRefresh === tracked) this.catalogRefresh = null;
+    });
+
+    this.catalogRefresh = tracked;
+
+    return tracked;
   }
 
   workspace(): Workspace {
