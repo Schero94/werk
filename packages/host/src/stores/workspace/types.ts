@@ -47,6 +47,8 @@ export interface ThreadMeta {
   modelId?: string;
   /** Caps this thread's context window below its model's setting; absent to use the model's. */
   contextLimit?: number;
+  /** The model this thread's subagents run on; absent to use the app's subagent model. */
+  subagentModelId?: string;
   archivedAt?: number;
   /** A turn finished while the user wasn't looking at the thread, and they haven't opened it since. */
   unread?: boolean;

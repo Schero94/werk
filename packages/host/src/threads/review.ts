@@ -229,8 +229,9 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
 
   function model(threadId: string, preferSubagent: boolean) {
     const config =
-      (preferSubagent ? settings.subagentModel : undefined) ??
-      settings.modelFor(store.thread(threadId)?.modelId);
+      (preferSubagent
+        ? settings.subagentModelFor(store.thread(threadId)?.subagentModelId)
+        : undefined) ?? settings.modelFor(store.thread(threadId)?.modelId);
 
     const connection = config && settings.connection(config.id);
     if (!connection)

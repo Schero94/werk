@@ -185,6 +185,10 @@ function describeSettings(
       return r.contextLimit === null
         ? "Use the model's context window in this thread"
         : `Cap this thread's context window at ${r.contextLimit} tokens`;
+    case 'settings.setThreadSubagentModel':
+      return r.modelId === null
+        ? "Use the app's subagent model in this thread"
+        : `Run this thread's subagents on ${subject ?? r.modelId}`;
     case 'settings.setThreadAccess':
       return r.policy
         ? `Change this thread's approval policy to ${APPROVAL_POLICIES[r.policy].label}`

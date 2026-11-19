@@ -593,6 +593,8 @@ export interface SessionInfo {
   threadPolicy: ApprovalPolicy | null;
   /** This thread's own internet access for commands, or null when it follows the app's. */
   threadNetwork: NetworkAccess | null;
+  /** The model this thread's subagents run on, or null when it follows the app's subagent model. */
+  threadSubagentModelId: string | null;
   /** The thread model's prices, for showing what the thread cost. Null when the catalog doesn't list them. */
   pricing: ModelPricing | null;
   sandbox: string | null;

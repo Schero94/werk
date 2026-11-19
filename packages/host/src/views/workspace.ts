@@ -67,6 +67,7 @@ export function sessionView(
     // An automation's run keeps its own; the composer shows and changes those rather than the app's.
     threadPolicy: own?.policy ?? null,
     threadNetwork: own?.network ?? null,
+    threadSubagentModelId: settings.model(own?.subagentModelId)?.id ?? null,
     pricing: threadPricing(ctx, threadId),
     sandbox: null,
     error: null,

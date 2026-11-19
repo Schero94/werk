@@ -205,9 +205,15 @@ function resolveMemoryModel(
   }
 }
 
-/** The model the user picked for subagents, ready to call, or undefined to run them on the thread's model. */
-export function resolveSubagentModel(settings: SettingsStore) {
-  const config = settings.subagentModel;
+/**
+ * The model the user picked for subagents, for the thread or else the app, ready to call; undefined to run them on the
+ * thread's model.
+ */
+export function resolveSubagentModel(
+  settings: SettingsStore,
+  threadPick?: string,
+) {
+  const config = settings.subagentModelFor(threadPick);
   if (!config) return undefined;
   const {config: connected, keys, env} = settings.connection(config.id)!;
 

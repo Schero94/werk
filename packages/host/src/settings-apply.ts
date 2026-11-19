@@ -70,6 +70,16 @@ export function applySettings(ctx: SettingsDeps, req: SettingsRequest): void {
       break;
     }
 
+    case 'settings.setThreadSubagentModel':
+      if (!store.thread(req.threadId)) throw new Error('Thread not found.');
+      if (req.modelId !== null && !settings.model(req.modelId))
+        throw new Error('Model not found.');
+      store.updateThread(req.threadId, {
+        subagentModelId: req.modelId ?? undefined,
+      });
+
+      break;
+
     case 'settings.addModels':
       settings.addModels(req.models, ctx.catalog);
       break;
@@ -100,6 +110,7 @@ export function applySettings(ctx: SettingsDeps, req: SettingsRequest): void {
     if (req.threadId) threads.invalidate(req.threadId);
   } else if (
     req.type === 'settings.setThreadContext' ||
+    req.type === 'settings.setThreadSubagentModel' ||
     req.type === 'settings.setThreadAccess'
   ) {
     // A new network needs a new sandbox; the policy has already reached the live session.
