@@ -2,11 +2,7 @@ import type {ConflictState} from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
-
-interface Place {
-  projectId: string;
-  worktreeId: string | null;
-}
+import {type Place, placeKey} from '@/lib/places';
 
 /** Electron prefixes errors thrown in main; the message after it is the one meant for the user. */
 const cleanError = (err: unknown) =>
@@ -39,7 +35,7 @@ export function useConflicts(
   const [state, setState] = useState<ConflictState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const key = place ? `${place.projectId}:${place.worktreeId ?? ''}` : null;
+  const key = place ? placeKey(place.projectId, place.worktreeId) : null;
   const latest = useRef(0);
   const placeRef = useRef(place);
   placeRef.current = place;

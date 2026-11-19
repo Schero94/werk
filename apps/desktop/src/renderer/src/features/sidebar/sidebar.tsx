@@ -35,6 +35,7 @@ import {
 } from '@/features/projects';
 import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {host} from '@/lib/host';
+import type {Place} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
 import {toggleFoldAll, useAllFolded} from './machine-side';
@@ -142,15 +143,9 @@ export function Sidebar({
   /** A thread was clicked, even the one already open, e.g. to leave a page shown over it. */
   onOpenThread?: () => void;
   /** Opens the page to resolve a checkout's conflicts by hand. */
-  onOpenConflicts?: (place: {
-    projectId: string;
-    worktreeId: string | null;
-  }) => void;
+  onOpenConflicts?: (place: Place) => void;
   /** Goes to a place (Local, or a worktree) and brings a terminal tab there to the front. */
-  onOpenTerminal?: (place: {
-    projectId: string;
-    worktreeId: string | null;
-  }) => void;
+  onOpenTerminal?: (place: Place) => void;
   /** Opens Settings → Cloud, from a project's Cloud place. */
   onOpenCloudSettings?: () => void;
 }) {

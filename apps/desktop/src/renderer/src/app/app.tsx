@@ -100,6 +100,7 @@ import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsageCard, useUsage} from '@/features/usage';
 import {totalCost} from '@/lib/cost';
 import {host, local as localApi, NEW_THREAD_EVENT} from '@/lib/host';
+import {openPlace, type Place, placeKey, samePlace} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
 import {AppLoading} from './app-loading';
@@ -118,7 +119,7 @@ import {useAppState} from './use-app-state';
 import {useCloudProgress} from './use-cloud-progress';
 import {useItemsDerived} from './use-items-derived';
 import {isHubPage, type NavLocation, useNavHistory} from './use-nav-history';
-import {placeKey, usePlace} from './use-place';
+import {usePlace} from './use-place';
 import {useScrollFade} from './use-scroll-fade';
 import {
   isBoolean,
@@ -130,11 +131,6 @@ import {useThreadTabs} from './use-thread-tabs';
 import {useUpdateNotice} from './use-update-notice';
 import {coverOf, frontCover, type ThreadPage, useView} from './use-view';
 import {WindowBar} from './window-bar';
-
-interface Place {
-  projectId: string;
-  worktreeId: string | null;
-}
 
 export function App() {
   // Terminals and tabs need a host on this machine; without one their buttons are hidden.
@@ -329,7 +325,7 @@ export function App() {
   const projectId = session?.projectId ?? null;
   const currentProject = workspace?.projects.find(p => p.id === projectId);
   const place: Place | null = currentProject
-    ? {projectId: currentProject.id, worktreeId: placeWorktreeId}
+    ? {projectId: currentProject.id, worktreeId: placeWorktreeId, placement}
     : null;
 
   const tabs = useThreadTabs({
@@ -711,24 +707,13 @@ export function App() {
       place: placeKey(target.projectId, target.worktreeId),
     });
 
-    const here =
-      project?.id === target.projectId && placeWorktreeId === target.worktreeId;
-
-    if (here) {
+    if (place && samePlace(place, target)) {
       void conflicts.reload();
 
       return;
     }
 
-    const latest = workspace.threads.find(
-      t =>
-        t.projectId === target.projectId &&
-        (t.worktreeId ?? null) === target.worktreeId &&
-        !t.archivedAt,
-    );
-
-    if (latest) void host.openThread(latest.id);
-    else void host.newThread(target.projectId, target.worktreeId ?? undefined);
+    void openPlace(workspace.threads, target);
   };
 
   const selectProjectTab = (tab: ProjectTabId) => {
@@ -764,23 +749,10 @@ export function App() {
     dispatch({type: 'to-thread'});
 
     try {
-      const here =
-        project?.id === target.projectId &&
-        placeWorktreeId === target.worktreeId;
-
       openPage({kind: 'new-artifact'});
-      if (here) return;
+      if (place && samePlace(place, target)) return;
       artifactsAfterSwitch.current = target.projectId;
-      const latest = workspace.threads.find(
-        t =>
-          t.projectId === target.projectId &&
-          (t.worktreeId ?? null) === target.worktreeId &&
-          !t.archivedAt,
-      );
-
-      if (latest) await host.openThread(latest.id);
-      else
-        await host.newThread(target.projectId, target.worktreeId ?? undefined);
+      await openPlace(workspace.threads, target);
     } catch (err) {
       artifactsAfterSwitch.current = null;
       console.error(err);

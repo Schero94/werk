@@ -9,6 +9,7 @@ import {type Dispatch, type SetStateAction, useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {openPlace, RESOLVE_CONFLICTS_PROMPT} from '@/lib/places';
 
 import type {Again, Notice} from './git-notice';
 
@@ -119,30 +120,17 @@ export function useGitActions(
     [project.id],
   );
 
-  const goTo = async (worktreeId: string) => {
-    const own = threads.filter(t => t.worktreeId === worktreeId);
-    const latest = own.reduce<ThreadSummary | null>(
-      (a, t) => (!a || t.updatedAt > a.updatedAt ? t : a),
-      null,
-    );
-
-    if (latest) await host.openThread(latest.id);
-    else await host.newThread(project.id, worktreeId);
-  };
+  const goTo = (worktreeId: string) =>
+    openPlace(threads, {projectId: project.id, worktreeId});
 
   const askAgent = async (worktreeId: string | null, pl: Placement) => {
-    const latest = threads.find(
-      t =>
-        t.worktreeId === worktreeId &&
-        (worktreeId !== null || t.placement === pl),
-    );
-
-    if (latest) await host.openThread(latest.id);
-    else await host.newThread(project.id, worktreeId ?? undefined, pl);
-    await host.sendMessage({
-      text: "A merge or rebase here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge or rebase. Don't discard either side's changes without saying so.",
-      attachments: [],
+    await openPlace(threads, {
+      projectId: project.id,
+      worktreeId,
+      placement: pl,
     });
+
+    await host.sendMessage({text: RESOLVE_CONFLICTS_PROMPT, attachments: []});
 
     setNotice(null);
   };

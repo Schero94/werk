@@ -36,6 +36,7 @@ import {
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsagePage, type useUsage} from '@/features/usage';
 import {host} from '@/lib/host';
+import {RESOLVE_CONFLICTS_PROMPT} from '@/lib/places';
 
 import {LiveTranscriptView} from './live-transcript-view';
 import type {TranscriptStore} from './transcript-store';
@@ -75,10 +76,6 @@ const CONTINUE_MESSAGE =
 /** What the model is told when the user continues a turn that failed in the model call; the card above shows it continued. */
 const RETRY_MESSAGE =
   'Your previous turn failed partway because of an error calling the model, not because of anything you did. Continue the task from where you left off. Calls that were cut off say so in their results: check the current state of anything that was in progress before redoing it.';
-
-/** What the agent is asked from the conflicts page. */
-export const RESOLVE_MESSAGE =
-  "A merge here hit conflicts. Resolve them: look at `git status`, fix each conflicted file, stage them and finish the merge. Don't discard either side's changes without saying so.";
 
 type Send = (
   text: string,
@@ -239,7 +236,7 @@ export function MainPage(props: Props): ReactNode {
           conflicts={props.place.conflicts}
           running={props.running}
           onAskAgent={() => {
-            void props.send(RESOLVE_MESSAGE, []);
+            void props.send(RESOLVE_CONFLICTS_PROMPT, []);
             nav.closePage('conflicts');
           }}
           onClose={() => nav.closePage('conflicts')}

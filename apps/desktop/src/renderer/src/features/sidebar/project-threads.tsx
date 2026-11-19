@@ -10,6 +10,7 @@ import {SpinnerIcon} from '@/components/icons';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
 import type {ProjectTabId} from '@/features/projects';
 import {host} from '@/lib/host';
+import type {Place} from '@/lib/places';
 
 import {GitNotice} from './git-notice';
 import {
@@ -49,16 +50,9 @@ export function ProjectThreads({
   open: boolean;
   onEditProject: (project: Project, tab?: ProjectTabId) => void;
   onOpenThread?: () => void;
-  onOpenConflicts?: (place: {
-    projectId: string;
-    worktreeId: string | null;
-    placement?: Placement;
-  }) => void;
+  onOpenConflicts?: (place: Place) => void;
   /** Goes to a place and brings a terminal tab there to the front. */
-  onOpenTerminal?: (place: {
-    projectId: string;
-    worktreeId: string | null;
-  }) => void;
+  onOpenTerminal?: (place: Place) => void;
   /** Opens Settings → Cloud, where the cloud sandbox is set up. */
   onOpenCloudSettings?: () => void;
 }): ReactNode {

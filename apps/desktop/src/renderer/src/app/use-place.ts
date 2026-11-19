@@ -2,10 +2,7 @@ import type {SessionInfo, Workspace} from '@n8n-loop/protocol/host-api/types';
 import {useEffect, useMemo} from 'react';
 
 import {useConflicts} from '@/features/conflicts';
-
-/** One checkout of a project: its worktree, or Local (null). */
-export const placeKey = (projectId: string, worktreeId: string | null) =>
-  `${projectId}:${worktreeId ?? ''}`;
+import {placeKey} from '@/lib/places';
 
 /**
  * Where the open thread works (its worktree or Local, on this computer or in the cloud), the git jobs waiting there,
