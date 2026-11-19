@@ -110,8 +110,8 @@ export function worktreePlaces(ctx: AppContext) {
     return store.threads.filter(
       t =>
         t.projectId === projectId &&
-        (t.worktreeId ?? null) === worktreeId &&
-        (worktreeId !== null || (t.placement ?? 'local') === placement),
+        t.worktreeId === worktreeId &&
+        (worktreeId !== null || t.placement === placement),
     );
   }
 

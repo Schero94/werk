@@ -27,8 +27,6 @@ export function workspaceView(
     threads: store.threads
       .map(t => ({
         ...t,
-        worktreeId: t.worktreeId ?? null,
-        placement: t.placement ?? ('local' as const),
         status: ctx.threads.status(t.id),
         archivedAt: t.archivedAt ?? null,
         unread: t.unread ?? false,

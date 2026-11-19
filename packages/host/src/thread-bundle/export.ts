@@ -113,7 +113,7 @@ export async function buildThreadExport(
       updatedAt: meta.updatedAt,
       modelId: meta.modelId,
       contextLimit: meta.contextLimit,
-      placement: meta.placement ?? 'local',
+      placement: meta.placement,
       worktree: Boolean(meta.worktreeId),
       forkedFrom: meta.forkedFrom,
       inheritedTurns: meta.inheritedTurns,

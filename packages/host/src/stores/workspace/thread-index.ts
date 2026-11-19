@@ -1,0 +1,215 @@
+import {randomUUID} from 'node:crypto';
+
+import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
+
+import {hostId} from '../../host-id';
+import type {ThreadMeta, ThreadRunOptions} from './types';
+import type {WorkspaceFile} from './workspace-file';
+
+export const MAX_TITLE = 60;
+
+/** What a thread's metadata may be changed to after it's made. */
+export type ThreadPatch = Partial<
+  Pick<
+    ThreadMeta,
+    | 'title'
+    | 'updatedAt'
+    | 'modelId'
+    | 'contextLimit'
+    | 'archivedAt'
+    | 'unread'
+    | 'interrupted'
+    | 'cloudBoxId'
+    | 'policy'
+    | 'network'
+    | 'mcpServers'
+    | 'effort'
+  >
+>;
+
+/** What an imported thread brings to its metadata. */
+export interface ImportedMeta {
+  title: string;
+  modelId?: string;
+  contextLimit?: number;
+  imported: ImportedFrom;
+  interrupted: boolean;
+}
+
+/** The threads listed in workspace.json: their metadata, not their conversations (see ThreadFiles). */
+export class ThreadIndex {
+  constructor(private readonly file: WorkspaceFile) {}
+
+  get all(): readonly ThreadMeta[] {
+    return this.file.data.threads;
+  }
+
+  get(id: string | null): ThreadMeta | undefined {
+    return this.file.data.threads.find(t => t.id === id);
+  }
+
+  inProject(projectId: string): ThreadMeta[] {
+    return this.file.data.threads.filter(t => t.projectId === projectId);
+  }
+
+  /** Where a thread runs; this computer for one that doesn't exist. */
+  placement(id: string): 'local' | 'cloud' {
+    return this.get(id)?.placement ?? 'local';
+  }
+
+  create(
+    projectId: string,
+    firstMessage: string,
+    modelId?: string,
+    worktreeId?: string,
+    placement: 'local' | 'cloud' = 'local',
+    run?: ThreadRunOptions,
+  ): ThreadMeta {
+    this.file.refresh();
+    const now = Date.now();
+    const line = firstMessage.trim().split('\n')[0]!.trim();
+    const title =
+      line.length > MAX_TITLE
+        ? `${line.slice(0, MAX_TITLE - 1).trimEnd()}…`
+        : line;
+
+    const thread: ThreadMeta = {
+      id: run?.id ?? randomUUID(),
+      projectId,
+      title: title || 'New thread',
+      createdAt: now,
+      updatedAt: now,
+      modelId,
+      placement,
+      worktreeId: worktreeId || null,
+      owner: this.owner(now),
+      ...(run?.automationId && {automationId: run.automationId}),
+      ...(run?.startedBy && {startedBy: run.startedBy}),
+      ...(run?.policy && {policy: run.policy}),
+      ...(run?.mcpServers && {mcpServers: run.mcpServers}),
+      ...(run?.effort && {effort: run.effort}),
+      ...(run?.network && {network: run.network}),
+    };
+
+    this.file.data.threads.push(thread);
+    this.file.save();
+
+    return thread;
+  }
+
+  /** A fork of `source` under `id`, listed and saved; its conversation is the caller's to write. */
+  fork(
+    source: ThreadMeta,
+    id: string,
+    turns: number,
+    title?: string,
+  ): ThreadMeta {
+    const now = Date.now();
+    const thread: ThreadMeta = {
+      id,
+      projectId: source.projectId,
+      worktreeId: source.worktreeId,
+      // A fork in the cloud gets its own box, cloned afresh.
+      placement: source.placement,
+      title: title ?? source.title,
+      createdAt: now,
+      updatedAt: now,
+      modelId: source.modelId,
+      forkedFrom: source.id,
+      inheritedTurns: turns,
+      // A fork of an import still starts with their turns, so it keeps where they came from.
+      ...(source.imported && {
+        imported: {
+          ...source.imported,
+          turns: Math.min(turns, source.imported.turns),
+        },
+      }),
+    };
+
+    this.file.data.threads.push(thread);
+    this.file.save();
+
+    return thread;
+  }
+
+  /** An imported thread under `id`, in the project's Local checkout, owned by this host; listed and saved. */
+  addImported(projectId: string, id: string, input: ImportedMeta): ThreadMeta {
+    const now = Date.now();
+    const thread: ThreadMeta = {
+      id,
+      projectId,
+      worktreeId: null,
+      placement: 'local',
+      title: input.title.slice(0, MAX_TITLE) || 'Imported thread',
+      createdAt: now,
+      updatedAt: now,
+      ...(input.modelId && {modelId: input.modelId}),
+      ...(input.contextLimit && {contextLimit: input.contextLimit}),
+      inheritedTurns: input.imported.turns,
+      imported: input.imported,
+      ...(input.interrupted && {interrupted: true}),
+      unread: true,
+      owner: this.owner(now),
+    };
+
+    this.file.data.threads.push(thread);
+    this.file.save();
+
+    return thread;
+  }
+
+  update(id: string, patch: ThreadPatch): void {
+    this.file.refresh();
+    const thread = this.get(id);
+    if (!thread) return;
+    // Marking a thread read that already is, and the like, happens often and needn't rewrite the file.
+    const keys = Object.keys(patch) as (keyof ThreadPatch)[];
+    if (keys.every(k => thread[k] === patch[k])) return;
+    Object.assign(thread, patch);
+    this.file.save();
+  }
+
+  /** Points threads at a worktree, or at Local with null. */
+  setWorktree(threadIds: readonly string[], worktreeId: string | null): void {
+    this.file.refresh();
+
+    for (const id of threadIds) {
+      const t = this.get(id);
+      if (t) t.worktreeId = worktreeId;
+    }
+
+    this.file.save();
+  }
+
+  /** Moves a removed worktree's threads to Local, unsaved. */
+  leaveWorktree(worktreeId: string): void {
+    for (const t of this.file.data.threads)
+      if (t.worktreeId === worktreeId) t.worktreeId = null;
+  }
+
+  /** Flags the threads `interrupted` says were cut off; saves only when something changed. */
+  markInterrupted(interrupted: (id: string) => boolean): void {
+    let changed = false;
+
+    for (const t of this.file.data.threads) {
+      if (t.interrupted || !interrupted(t.id)) continue;
+      t.interrupted = true;
+      changed = true;
+    }
+
+    if (changed) this.file.save();
+  }
+
+  /** Drops the thread from the list, unsaved. Returns whether it was there. */
+  forget(id: string): boolean {
+    const {data} = this.file;
+    const before = data.threads.length;
+    data.threads = data.threads.filter(t => t.id !== id);
+
+    return data.threads.length !== before;
+  }
+
+  private owner(now: number): ThreadMeta['owner'] {
+    return {hostId: hostId(this.file.dataDir), since: now};
+  }
+}

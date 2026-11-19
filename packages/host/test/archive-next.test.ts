@@ -14,6 +14,8 @@ const thread = (
   title: id,
   createdAt,
   updatedAt: createdAt,
+  worktreeId: null,
+  placement: 'local',
   ...extra,
 });
 

@@ -121,12 +121,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       if (meta.placement === 'cloud')
         run(ctx.cloud.destroy(id, meta.cloudBoxId));
       if (wasActive)
-        ctx.activate(
-          meta.projectId,
-          null,
-          meta.worktreeId ?? null,
-          meta.placement ?? 'local',
-        );
+        ctx.activate(meta.projectId, null, meta.worktreeId, meta.placement);
       else ctx.broadcastWorkspace();
     },
 
@@ -174,8 +169,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
           ctx.activate(
             leftActive.projectId,
             null,
-            leftActive.worktreeId ?? null,
-            leftActive.placement ?? 'local',
+            leftActive.worktreeId,
+            leftActive.placement,
           );
       } else ctx.broadcastWorkspace();
     },
@@ -492,7 +487,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       t.id !== threadId &&
       !t.archivedAt &&
       t.projectId === meta.projectId &&
-      (t.worktreeId ?? null) === (meta.worktreeId ?? null);
+      t.worktreeId === meta.worktreeId;
 
     return store.threads.filter(sameCheckout).map(t => ({
       id: t.id,

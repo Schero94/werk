@@ -236,8 +236,14 @@ export class AppContext {
           this.threads.discard(threadId);
           this.queue.clear(threadId);
           store.deleteThread(threadId);
+          // Back to a blank thread in the same place, cloud included.
           if (wasActive)
-            this.activate(meta.projectId, null, meta.worktreeId ?? null);
+            this.activate(
+              meta.projectId,
+              null,
+              meta.worktreeId,
+              meta.placement,
+            );
           else this.broadcastWorkspace();
         });
       },
@@ -249,15 +255,13 @@ export class AppContext {
       placeOf: threadId => {
         const t = store.thread(threadId);
         if (!t) return undefined;
-        const worktreeId = t.worktreeId ?? null;
-        const w =
-          worktreeId &&
-          store.project(t.projectId)?.worktrees?.find(x => x.id === worktreeId);
+        const {worktreeId} = t;
+        const w = store.projectRepo.worktree(t.projectId, worktreeId);
 
         return {
           projectId: t.projectId,
           worktreeId,
-          placement: (w ? w.placement : t.placement) ?? 'local',
+          placement: w ? (w.placement ?? 'local') : t.placement,
         };
       },
       cancel: threadId => void this.threads.session(threadId).cancel(),
@@ -290,9 +294,8 @@ export class AppContext {
       .filter(
         t =>
           t.projectId === place.projectId &&
-          (t.worktreeId ?? null) === place.worktreeId &&
-          (place.worktreeId !== null ||
-            (t.placement ?? 'local') === place.placement),
+          t.worktreeId === place.worktreeId &&
+          (place.worktreeId !== null || t.placement === place.placement),
       )
       .map(t => t.id);
   }

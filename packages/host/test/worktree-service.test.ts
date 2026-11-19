@@ -42,6 +42,7 @@ async function setup() {
     env: testEnv(join(dir, 'data')),
     loadCatalog: false,
   });
+
   const {handlers: h, context: ctx} = host;
   await h.createProject({name: 'App', sources: [{kind: 'folder', path: work}]});
   const projectId = ctx.store.activeProjectId!;
@@ -89,6 +90,7 @@ test('renaming a worktree to its branch clears the name, so it follows the branc
 test('merging a worktree lands its branch on main, removes it and moves its threads to Local', async () => {
   const {h, ctx, projectId, work, worktree, thread, stored, host} =
     await setup();
+
   const {id, path} = await worktree('feat');
   const t = thread('in the worktree', id);
   commit(path, 'b.txt', 'feature\n');
@@ -102,7 +104,7 @@ test('merging a worktree lands its branch on main, removes it and moves its thre
   assert.equal(readFileSync(join(work, 'b.txt'), 'utf8'), 'feature\n');
   assert.equal(stored(id), undefined);
   assert.ok(!existsSync(path));
-  assert.equal(ctx.store.thread(t)!.worktreeId ?? null, null);
+  assert.equal(ctx.store.thread(t)!.worktreeId, null);
 
   host.dispose();
 });
@@ -143,7 +145,7 @@ test('removing a worktree archives its threads or moves them to Local', async ()
 
   assert.match(moved.message, /its threads moved to Local/);
   assert.equal(stored(one.id), undefined);
-  assert.equal(ctx.store.thread(kept)!.worktreeId ?? null, null);
+  assert.equal(ctx.store.thread(kept)!.worktreeId, null);
   assert.ok(!ctx.store.thread(kept)!.archivedAt);
 
   const two = await worktree('two');
@@ -173,6 +175,7 @@ test('removing a worktree archives its threads or moves them to Local', async ()
 test('swapping trades branches and threads between Local and a worktree', async () => {
   const {h, ctx, projectId, work, worktree, thread, stored, host} =
     await setup();
+
   const {id, path} = await worktree('feat');
   const inMain = thread('on main');
   const inWorktree = thread('on feat', id);
@@ -184,7 +187,7 @@ test('swapping trades branches and threads between Local and a worktree', async 
   assert.equal(git(path, 'branch', '--show-current'), 'main');
   assert.equal(stored(id)!.repos[0]!.branch, 'main');
   assert.equal(ctx.store.thread(inMain)!.worktreeId, id);
-  assert.equal(ctx.store.thread(inWorktree)!.worktreeId ?? null, null);
+  assert.equal(ctx.store.thread(inWorktree)!.worktreeId, null);
 
   host.dispose();
 });

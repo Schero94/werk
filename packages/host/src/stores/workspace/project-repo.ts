@@ -1,0 +1,215 @@
+import {randomUUID} from 'node:crypto';
+
+import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
+import {randomProjectIcon} from '@n8n-loop/protocol/host-api/project-icons';
+import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
+
+import {
+  normalizeSources,
+  type StoredWorktree,
+  toPublicSource,
+  worktreeProblem,
+} from '../../sources';
+import type {StoredCloud, StoredProject} from './types';
+import type {WorkspaceFile} from './workspace-file';
+
+/** The projects in workspace.json: their sources, worktrees and Cloud. */
+export class ProjectRepo {
+  constructor(private readonly file: WorkspaceFile) {}
+
+  get all(): readonly StoredProject[] {
+    return this.file.data.projects;
+  }
+
+  get(id: string | null): StoredProject | undefined {
+    return this.file.data.projects.find(p => p.id === id);
+  }
+
+  worktree(
+    projectId: string,
+    worktreeId: string | null,
+  ): StoredWorktree | undefined {
+    return worktreeId
+      ? this.get(projectId)?.worktrees?.find(w => w.id === worktreeId)
+      : undefined;
+  }
+
+  toPublic(p: StoredProject): Project {
+    const {cloud, ...rest} = p;
+
+    return {
+      ...rest,
+      sources: p.sources.map(toPublicSource),
+      worktrees: (p.worktrees ?? []).map(w => ({
+        ...w,
+        name: w.name ?? w.repos[0]?.branch ?? 'Worktree',
+        // A cloud worktree's folders are on the machine; whether they're there is found out when it's used.
+        problem: w.placement === 'cloud' ? null : worktreeProblem(w, p.sources),
+        placement: w.placement ?? 'local',
+      })),
+      cloud: cloud
+        ? {
+            state: cloud.state,
+            setupThreadId: cloud.setupThreadId ?? null,
+            secretFiles: cloud.secretFiles,
+          }
+        : null,
+    };
+  }
+
+  /** A project made without saying anything about its icon gets a random one; a null icon keeps the default. */
+  create(input: ProjectInput): StoredProject {
+    this.file.refresh();
+    const sources = normalizeSources(input.sources, []);
+    const icon =
+      input.icon === undefined
+        ? randomProjectIcon(this.file.data.projects.map(p => p.icon))
+        : input.icon;
+
+    const project: StoredProject = {
+      id: randomUUID(),
+      name: input.name.trim() || sources[0]?.name || 'Untitled',
+      sources,
+      ...(icon && {icon}),
+      ...(input.warnSharedCommits && {warnSharedCommits: true}),
+      ...(input.memoryOff && {memoryOff: true}),
+      createdAt: Date.now(),
+    };
+
+    this.file.data.projects.push(project);
+    this.file.save();
+
+    return project;
+  }
+
+  /** Returns whether the sources changed. */
+  update(id: string, input: ProjectInput): boolean {
+    this.file.refresh();
+    const project = this.get(id);
+    if (!project) throw new Error('Project not found');
+    const sources = normalizeSources(input.sources, project.sources);
+    const changed = JSON.stringify(sources) !== JSON.stringify(project.sources);
+    project.name = input.name.trim() || sources[0]?.name || project.name;
+    project.sources = sources;
+    if (input.icon) project.icon = input.icon;
+    else if (input.icon === null) delete project.icon;
+    if (input.warnSharedCommits) project.warnSharedCommits = true;
+    else if (input.warnSharedCommits === false)
+      delete project.warnSharedCommits;
+    if (input.memoryOff) project.memoryOff = true;
+    else if (input.memoryOff === false) delete project.memoryOff;
+    this.file.save();
+
+    return changed;
+  }
+
+  /** Records which repository each of a project's folders is; saves only when something changed. */
+  setRepoIdentities(
+    projectId: string,
+    identities: ReadonlyMap<string, RepoIdentity | undefined>,
+  ): void {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) return;
+    let changed = false;
+
+    project.sources = project.sources.map(source => {
+      if (!identities.has(source.id)) return source;
+      const repo = identities.get(source.id);
+      if (JSON.stringify(repo) === JSON.stringify(source.repo)) return source;
+      changed = true;
+      const {repo: _, ...rest} = source;
+
+      return repo ? {...rest, repo} : rest;
+    });
+
+    if (changed) this.file.save();
+  }
+
+  /** Moves the project to `index` in the list, clamped to its ends. */
+  move(id: string, index: number): void {
+    this.file.refresh();
+    const {projects} = this.file.data;
+    const from = projects.findIndex(p => p.id === id);
+    if (from === -1) throw new Error('Project not found');
+    const [project] = projects.splice(from, 1);
+    const to = Math.max(0, Math.min(projects.length, index));
+    projects.splice(to, 0, project!);
+    this.file.save();
+  }
+
+  /** Drops the project from the list; the caller removes its threads first and saves. */
+  forget(id: string): void {
+    this.file.data.projects = this.file.data.projects.filter(p => p.id !== id);
+  }
+
+  /** Changes the project's Cloud record; `null` forgets it. */
+  updateCloud(
+    projectId: string,
+    patch: Partial<StoredCloud> | null,
+  ): StoredCloud | undefined {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Project not found');
+
+    if (patch === null) {
+      delete project.cloud;
+      project.worktrees = (project.worktrees ?? []).filter(
+        w => w.placement !== 'cloud',
+      );
+    } else
+      project.cloud = {
+        state: 'setting-up',
+        secretFiles: [],
+        ...project.cloud,
+        ...patch,
+      };
+
+    this.file.save();
+
+    return project.cloud;
+  }
+
+  addWorktree(projectId: string, worktree: StoredWorktree): void {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Project not found');
+    project.worktrees = [...(project.worktrees ?? []), worktree];
+    this.file.save();
+  }
+
+  /** Saves which branches a worktree's repositories now hold, e.g. after a checkout made outside the app. */
+  updateWorktreeRepos(
+    projectId: string,
+    worktreeId: string,
+    repos: StoredWorktree['repos'],
+  ): void {
+    this.file.refresh();
+    const worktree = this.worktree(projectId, worktreeId);
+    if (!worktree) return;
+    worktree.repos = repos;
+    this.file.save();
+  }
+
+  /** A blank name goes back to the worktree's branch. */
+  renameWorktree(projectId: string, worktreeId: string, name: string): void {
+    this.file.refresh();
+    const worktree = this.worktree(projectId, worktreeId);
+    if (!worktree) throw new Error('Worktree not found.');
+    const trimmed = name.trim();
+    if (trimmed) worktree.name = trimmed;
+    else delete worktree.name;
+    this.file.save();
+  }
+
+  /** Drops the worktree from the project, unsaved; the caller moves its threads and saves. Returns whether it found the project. */
+  forgetWorktree(projectId: string, worktreeId: string): boolean {
+    const project = this.get(projectId);
+    if (!project) return false;
+    project.worktrees = (project.worktrees ?? []).filter(
+      w => w.id !== worktreeId,
+    );
+
+    return true;
+  }
+}

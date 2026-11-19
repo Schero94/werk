@@ -117,7 +117,7 @@ export function threadStarterHost(
           `There is no project called ${project}. Projects: ${store.projects.map(p => p.name).join(', ')}.`,
         );
 
-      const placement = parent.placement ?? 'local';
+      const {placement} = parent;
       // Where this thread works, when the new one goes to the same project; else that project's main checkout.
       const place =
         all.find(
@@ -125,7 +125,7 @@ export function threadStarterHost(
             p.projectId === projectId &&
             projectId === parent.projectId &&
             p.placement === placement &&
-            p.worktreeId === (parent.worktreeId ?? null),
+            p.worktreeId === parent.worktreeId,
         ) ??
         all.find(p => p.projectId === projectId && p.worktreeId === null) ??
         all.find(p => p.projectId === projectId);

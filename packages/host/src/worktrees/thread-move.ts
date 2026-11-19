@@ -59,7 +59,7 @@ export function threadWorktreeHost(
   function here() {
     const t = store.thread(threadId);
     if (!t) throw new Error('Thread not found.');
-    if ((t.placement ?? 'local') === 'cloud')
+    if (t.placement === 'cloud')
       throw new Error(
         "Moving a cloud thread into a worktree isn't supported yet. The user can start a thread in one from the workspace bar.",
       );

@@ -163,8 +163,8 @@ test('an import is a new thread of mine, on my folders, with their turns kept ou
   assert.equal(meta.inheritedTurns, 2);
   assert.equal(meta.imported?.turns, 2);
   assert.equal(meta.imported?.note, 'tests fail after the fix');
-  assert.equal(meta.placement, undefined);
-  assert.equal(meta.worktreeId, undefined);
+  assert.equal(meta.placement, 'local');
+  assert.equal(meta.worktreeId, null);
 
   const data = me.store.loadThread(meta.id);
   assert.ok(data.events.every(e => e.sessionId === meta.id));
