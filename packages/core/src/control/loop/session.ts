@@ -69,7 +69,15 @@ import {specsOf, type Tool} from '../capabilities/tools/define-tool.ts';
 import {builtinTools, type Tools} from '../capabilities/tools/registry.ts';
 import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
 import {ContextBudget} from './context-budget.ts';
-import {errorSource, staleThinking, turnErrorMessage} from './errors.ts';
+import {
+  errorSource,
+  ModelCallError,
+  staleThinking,
+  turnErrorMessage,
+} from './errors.ts';
+
+/** Stream parts that don't mean the model sent anything: the SDK makes them itself. */
+const SILENT_PARTS = new Set(['start', 'start-step', 'error', 'abort']);
 import {
   closeUnansweredCalls,
   dropSignedThinking,
@@ -837,15 +845,20 @@ export class Session {
     retried = false,
   ): Promise<{calls: PendingCall[]; answered: boolean}> {
     const {params, names} = await this.request(step);
+    const callStart = Date.now();
     const result = streamText({...params, abortSignal: signal});
 
     const calls: PendingCall[] = [];
     let streamError: unknown;
     // What the model has written so far, kept if the user stops it mid-reply.
     let written = '';
+    // When the reply last moved, so a failed call can say whether the model ever answered.
+    let lastPartAt: number | undefined;
 
     try {
       for await (const part of result.fullStream) {
+        if (!SILENT_PARTS.has(part.type)) lastPartAt = Date.now();
+
         switch (part.type) {
           case 'text-delta':
             written += part.text;
@@ -933,7 +946,12 @@ export class Session {
       )
         return this.modelStep(signal, usage, step, true);
 
-      throw streamError;
+      const now = Date.now();
+      throw new ModelCallError(streamError, {
+        ms: now - callStart,
+        received: lastPartAt !== undefined,
+        quietMs: now - (lastPartAt ?? callStart),
+      });
     }
 
     const responseMessages = await result.responseMessages;

@@ -1,6 +1,12 @@
 import type {BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
 import {cn} from 'cn';
-import {ArrowLeftIcon, ArrowRightIcon, RotateCwIcon, XIcon} from 'lucide-react';
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ExternalLinkIcon,
+  RotateCwIcon,
+  XIcon,
+} from 'lucide-react';
 import {
   useCallback,
   type ReactNode,
@@ -297,6 +303,16 @@ export function BrowserView({
             }}
           />
         </form>
+        {/^https?:\/\//.test(tab.url) && (
+          // The window's open handler sends http(s) links to the system browser.
+          <IconButton
+            label="Open in your browser"
+            onClick={() => window.open(tab.url, '_blank')}
+            className="size-7"
+          >
+            <ExternalLinkIcon size={14} />
+          </IconButton>
+        )}
         <IconButton label="Close tab" onClick={onClose} className="size-7">
           <XIcon size={15} />
         </IconButton>
