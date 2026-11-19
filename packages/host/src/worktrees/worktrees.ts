@@ -7,6 +7,9 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import {type Git, localRepos, type Strategy} from '../git/git';
+import {logger} from '../log';
+
+const log = logger('worktrees');
 
 /**
  * Worktrees: creating, updating, landing and removing them, and swapping one's branch with Local's. A branch can only
@@ -201,11 +204,14 @@ async function addWorktrees(
     return done.map(d => d.repo);
   } catch (err) {
     for (const {repo: r, created} of done) {
-      await g.removeWorktree(r.repoRoot, r.path).catch(() => undefined);
+      await g
+        .removeWorktree(r.repoRoot, r.path)
+        .catch(log.ignore(`Rolling back: removing the worktree at ${r.path}`));
+
       if (created)
         await g
           .git(r.repoRoot, ['branch', '-D', r.branch])
-          .catch(() => undefined);
+          .catch(log.ignore(`Rolling back: deleting branch ${r.branch}`));
     }
 
     await g.host.remove(dir);
@@ -241,9 +247,14 @@ export async function checkoutLocal(
     }
   } catch (err) {
     for (const {root, was} of done.reverse()) {
-      await g.git(root, ['checkout', was, '--']).catch(() => undefined);
+      await g
+        .git(root, ['checkout', was, '--'])
+        .catch(log.ignore(`Rolling back: checking out ${was} in ${root}`));
+
       if (create)
-        await g.git(root, ['branch', '-D', branch]).catch(() => undefined);
+        await g
+          .git(root, ['branch', '-D', branch])
+          .catch(log.ignore(`Rolling back: deleting branch ${branch}`));
     }
 
     throw err;
@@ -716,7 +727,7 @@ export async function swapWorktrees(
       await swapRepo(g, now, was.branch, now.branch, {
         warnings: [],
         conflicts: [],
-      }).catch(() => undefined);
+      }).catch(log.ignore(`Rolling back: swapping ${now.path} back`));
     }
 
     throw err;
@@ -748,9 +759,20 @@ async function swapRepo(
     await g.checkout(r.repoRoot, incoming);
     await g.checkout(r.path, outgoing);
   } catch (err) {
-    await g.checkout(r.path, null).catch(() => undefined);
-    await g.checkout(r.repoRoot, outgoing).catch(() => undefined);
-    await g.checkout(r.path, incoming).catch(() => undefined);
+    await g
+      .checkout(r.path, null)
+      .catch(log.ignore(`Rolling back: detaching ${r.path}`));
+
+    await g
+      .checkout(r.repoRoot, outgoing)
+      .catch(
+        log.ignore(`Rolling back: checking out ${outgoing} in ${r.repoRoot}`),
+      );
+
+    await g
+      .checkout(r.path, incoming)
+      .catch(log.ignore(`Rolling back: checking out ${incoming} in ${r.path}`));
+
     await restore(
       r.repoRoot,
       mainStash,
