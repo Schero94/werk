@@ -627,6 +627,7 @@ export function TranscriptView({
 
   // Only the latest turns are rendered; scrolling to the top brings in earlier ones.
   const hidden = Math.max(0, segments.length - shown);
+  useKeepPlace(end, follow, threadId, segments.length, setShown);
   useEffect(() => {
     const el = top.current;
     if (!el || hidden === 0) return;
@@ -684,6 +685,7 @@ export function TranscriptView({
                               return (
                                 <div
                                   key={seg.key}
+                                  data-turn={hidden + i}
                                   className="group/turn flex flex-col gap-3"
                                 >
                                   {seg.items.map(item => (
@@ -915,10 +917,125 @@ const GROUP_KINDS = new Set([
   'preview',
 ]);
 
+/** Where the reader was in a thread they scrolled up in: a turn by its index, and how far its top was below the view's. */
+interface Place {
+  turn: number;
+  offset: number;
+}
+
+/** Where each thread was left, for this session; threads left at the end aren't here and open at the end. */
+const places = new Map<string, Place>();
+
+/**
+ * Puts the reader back where they were reading when they come back to a thread they had scrolled up in, instead of at
+ * its end. Turns are found by index, which stays the same as later turns are added.
+ */
+function useKeepPlace(
+  end: React.RefObject<HTMLElement | null>,
+  follow: FollowEnd,
+  threadId: string | null,
+  turns: number,
+  setShown: React.Dispatch<React.SetStateAction<number>>,
+): void {
+  const pending = useRef<Place | null>(null);
+  const shownId = useRef(threadId);
+  shownId.current = threadId;
+  const total = useRef(turns);
+  total.current = turns;
+
+  const turnEl = (turn: number) =>
+    end.current?.parentElement?.querySelector<HTMLElement>(
+      `:scope > [data-turn="${turn}"]`,
+    ) ?? null;
+
+  const viewTop = (scroller: Element) =>
+    scroller === document.scrollingElement
+      ? 0
+      : scroller.getBoundingClientRect().top;
+
+  // Opening a thread: render down from the turn it was left at, and hold off following its end.
+  useLayoutEffect(() => {
+    const saved = threadId ? places.get(threadId) : undefined;
+    pending.current = null;
+    if (!saved || saved.turn >= total.current) return;
+    follow.hold();
+    pending.current = saved;
+    setShown(n => Math.max(n, total.current - saved.turn));
+  }, [threadId, follow, setShown]);
+
+  // Once that turn is on screen, scroll it to where it was. Checked after each render until then.
+  useLayoutEffect(() => {
+    const want = pending.current;
+    const scroller = follow.scroller();
+    if (!want || !scroller) return;
+
+    if (want.turn >= total.current) {
+      pending.current = null;
+
+      return;
+    }
+
+    const el = turnEl(want.turn);
+    if (!el) return;
+    pending.current = null;
+    scroller.scrollTop +=
+      el.getBoundingClientRect().top - viewTop(scroller) - want.offset;
+  });
+
+  // Note the first turn in view as the reader scrolls, at most once a frame; at the end, forget it.
+  useEffect(() => {
+    const scroller = follow.scroller();
+    if (!scroller) return;
+    const target: Element | Window =
+      scroller === document.scrollingElement ? window : scroller;
+
+    let frame = 0;
+
+    const save = () => {
+      frame = 0;
+      const id = shownId.current;
+      if (!id || pending.current) return;
+
+      if (follow.following()) {
+        places.delete(id);
+
+        return;
+      }
+
+      const top = viewTop(scroller);
+      const rows =
+        end.current?.parentElement?.querySelectorAll<HTMLElement>(
+          ':scope > [data-turn]',
+        ) ?? [];
+
+      for (const row of rows) {
+        const box = row.getBoundingClientRect();
+        if (box.bottom <= top) continue;
+        places.set(id, {turn: Number(row.dataset.turn), offset: box.top - top});
+
+        return;
+      }
+    };
+
+    const onScroll = () => {
+      frame ||= requestAnimationFrame(save);
+    };
+
+    target.addEventListener('scroll', onScroll, {passive: true});
+
+    return () => {
+      cancelAnimationFrame(frame);
+      target.removeEventListener('scroll', onScroll);
+    };
+  }, [end, follow]);
+}
+
 /** Whether the transcript is following its end, and the element it scrolls in, once found. */
 interface FollowEnd {
   following: () => boolean;
   scroller: () => Element | null;
+  /** Stops following, e.g. to put the reader back where they were reading. */
+  hold: () => void;
 }
 
 /** How close to the bottom, in pixels, still counts as reading the latest. */
@@ -940,16 +1057,20 @@ function useFollowEnd(
   const [follow] = useState<FollowEnd>(() => ({
     following: () => following.current,
     scroller: () => scrollerRef.current,
+    hold: () => {
+      following.current = false;
+    },
   }));
 
   const atEnd = useRef(onAtEnd);
   atEnd.current = onAtEnd;
-  useEffect(() => {
+  // Before paint and before later layout effects, so one that puts the reader back somewhere can hold it after.
+  useLayoutEffect(() => {
     following.current = true;
   }, [restart]);
 
-  // Found once, before the effect below first scrolls.
-  useEffect(() => {
+  // Found once, before the effect below first scrolls, and before paint, so a reader put back somewhere has it.
+  useLayoutEffect(() => {
     let el = end.current?.parentElement ?? null;
     while (el && !/auto|scroll|overlay/.test(getComputedStyle(el).overflowY))
       el = el.parentElement;

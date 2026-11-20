@@ -113,7 +113,13 @@ import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsageCard, useUsage} from '@/features/usage';
 import {totalCost} from '@/lib/cost';
 import {host, local as localApi, NEW_THREAD_EVENT} from '@/lib/host';
-import {openPlace, type Place, placeKey, samePlace} from '@/lib/places';
+import {
+  newThreadKey,
+  type Place,
+  placeKey,
+  returnToPlace,
+  samePlace,
+} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
 import {AppLoading} from './app-loading';
@@ -304,21 +310,26 @@ export function App() {
   // A message sent from a new thread's page starts a thread, which takes what was open on that page (files,
   // terminals): the page's key and when it was sent, so only a thread started then takes them.
   const startedFrom = useRef<{key: string; at: number} | null>(null);
+  const where = usePlace(workspace, session, transcript.running);
+  const {worktreeId: placeWorktreeId, placement, cloudThread} = where;
+
+  /** A new thread's page, one per place, so what's typed or opened in one worktree's page stays there. */
+  const blankKey = session?.projectId
+    ? newThreadKey(session.projectId, placeWorktreeId, placement)
+    : null;
+
   const send: typeof sendMessage = useCallback(
     (...args) => {
-      if (session?.projectId && !session.threadId)
-        startedFrom.current = {
-          key: `new:${session.projectId}`,
-          at: Date.now(),
-        };
+      if (blankKey && !session?.threadId)
+        startedFrom.current = {key: blankKey, at: Date.now()};
 
       return sendMessage(...args);
     },
-    [session, sendMessage],
+    [session, blankKey, sendMessage],
   );
 
-  // Each thread keeps its own unsent text and files; a blank thread keeps one per project.
-  const draftKey = session?.threadId ?? `new:${session?.projectId ?? ''}`;
+  // Each thread keeps its own unsent text and files; a blank thread keeps one per place.
+  const draftKey = session?.threadId ?? blankKey ?? 'new:';
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
   const mcpIcons = useMcpIcons();
@@ -367,13 +378,9 @@ export function App() {
     collectArtifacts,
   );
 
-  // The right panel's file tree and the file tabs it opens are keyed by thread, or by project on a new thread's page,
+  // The right panel's file tree and the file tabs it opens are keyed by thread, or by place on a new thread's page,
   // so files can be browsed before the first message.
-  const explorerKey =
-    threadId ?? (session?.projectId ? `new:${session.projectId}` : null);
-
-  const where = usePlace(workspace, session, transcript.running);
-  const {worktreeId: placeWorktreeId, placement, cloudThread} = where;
+  const explorerKey = threadId ?? blankKey;
   const conflicts = where.conflicts;
   const projectId = session?.projectId ?? null;
   const currentProject = workspace?.projects.find(p => p.id === projectId);
@@ -431,7 +438,12 @@ export function App() {
     const thread = workspace?.threads.find(t => t.id === threadId);
     if (
       thread &&
-      started.key === `new:${thread.projectId}` &&
+      started.key ===
+        newThreadKey(
+          thread.projectId,
+          thread.worktreeId ?? null,
+          thread.placement ?? 'local',
+        ) &&
       thread.createdAt >= started.at - 1000
     )
       adoptTabs(started.key, threadId);
@@ -591,7 +603,7 @@ export function App() {
     pickTab: () => {},
   });
 
-  const {paletteOpen, setPaletteOpen, quickOpen, setQuickOpen} =
+  const {paletteOpen, setPaletteOpen, paletteStart, quickOpen, setQuickOpen} =
     useAppShortcuts({
       local,
       canQuickOpen,
@@ -838,7 +850,7 @@ export function App() {
 
   const closeProject = () => dispatch({type: 'uncover', kind: 'project'});
 
-  /** Opens the conflicts page for a checkout, going to it first (its latest thread, or a new one) if it isn't in view. */
+  /** Opens the conflicts page for a checkout, going to it first (as it was left) if it isn't in view. */
   const openConflicts = (target: Place) => {
     dispatch({type: 'to-thread'});
     openPage({
@@ -852,7 +864,7 @@ export function App() {
       return;
     }
 
-    void openPlace(workspace.threads, target);
+    void returnToPlace(workspace.threads, target);
   };
 
   const selectProjectTab = (tab: ProjectTabId) => {
@@ -897,7 +909,7 @@ export function App() {
   };
 
   /**
-   * From the sidebar: goes to a checkout (its latest thread, or a new one there) and opens the artefacts page there.
+   * From the sidebar: goes to a checkout (as it was left) and opens the artefacts page there.
    */
   const openArtifactsAt = async (target: Place) => {
     if (!local) return;
@@ -907,7 +919,7 @@ export function App() {
       openPage({kind: 'new-artifact'});
       if (place && samePlace(place, target)) return;
       artifactsAfterSwitch.current = target.projectId;
-      await openPlace(workspace.threads, target);
+      await returnToPlace(workspace.threads, target);
     } catch (err) {
       artifactsAfterSwitch.current = null;
       console.error(err);
@@ -1054,6 +1066,16 @@ export function App() {
       threads: workspace?.threads ?? [],
       currentThreadId: session.threadId ?? null,
       projectName: id => workspace?.projects.find(p => p.id === id)?.name,
+      placeName: t => {
+        const p = workspace?.projects.find(x => x.id === t.projectId);
+        if (!p) return undefined;
+        if (t.worktreeId)
+          return p.worktrees.find(w => w.id === t.worktreeId)?.name;
+        if (t.placement === 'cloud') return 'Cloud';
+
+        // Local only needs saying when the project has somewhere else to be.
+        return p.worktrees.length || p.cloud ? 'Local' : undefined;
+      },
       projects: workspace?.projects,
       currentProjectId: project?.id ?? null,
       switchProject: id => {
@@ -1885,6 +1907,7 @@ export function App() {
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         commands={paletteCommands}
+        startAt={paletteStart}
       />
       <QuickOpen
         open={quickOpen && canQuickOpen}

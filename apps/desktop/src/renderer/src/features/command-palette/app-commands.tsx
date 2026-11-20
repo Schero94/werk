@@ -34,6 +34,11 @@ const ago = (t: number) => {
   return `${Math.round(m / 60 / 24)}d`;
 };
 
+/** The palette row that lists every thread, which Cmd+E (Ctrl+E elsewhere) opens straight onto. */
+export const THREADS_PAGE = 'threads';
+
+const THREADS_KEY = navigator.platform.startsWith('Mac') ? '⌘E' : 'Ctrl+E';
+
 type ModelInfo = AppSettings['models'][number];
 
 export interface AppCommandsInput {
@@ -46,6 +51,8 @@ export interface AppCommandsInput {
   threads: ThreadSummary[];
   currentThreadId: string | null;
   projectName: (projectId: string) => string | undefined;
+  /** Which checkout a thread works in, e.g. a worktree's name; undefined when there's only one to tell apart. */
+  placeName?: (thread: ThreadSummary) => string | undefined;
   /** Every project, for the switcher. */
   projects?: {id: string; name: string}[];
   currentProjectId?: string | null;
@@ -323,25 +330,36 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     .sort((x, y) => y.updatedAt - x.updatedAt)
     .map((t): PaletteCommand => {
       const project = a.projectName(t.projectId);
+      // Where it works, so two threads with the same title in different worktrees can be told apart.
+      const place = a.placeName?.(t);
+      const where = [project, place].filter(Boolean).join(' / ');
 
       return {
         id: `thread:${t.id}`,
         group: 'Threads',
         label: t.title || 'Untitled thread',
-        keywords: project,
+        keywords: where,
         icon: <MessageSquareIcon />,
-        meta: [project, ago(t.updatedAt)].filter(Boolean).join(' · '),
+        meta: [where, ago(t.updatedAt)].filter(Boolean).join(' · '),
         run: () => a.openThread(t.id),
       };
     });
 
+  // Each thread, also found from the top level once something is typed, without opening "Threads…" first.
+  const threadMatches = threads.map((t): PaletteCommand => ({
+    ...t,
+    id: `find-${t.id}`,
+    searchOnly: true,
+  }));
+
   const pages: PaletteCommand[] = [
     {
-      id: 'threads',
+      id: THREADS_PAGE,
       group: 'Go to',
       label: 'Threads…',
       icon: <MessagesSquareIcon />,
       keywords: 'recent history conversations switch',
+      meta: THREADS_KEY,
       placeholder: 'Search threads…',
       items: () => threads,
     },
@@ -386,5 +404,6 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     ...thread,
     ...pages,
     ...projects,
+    ...threadMatches,
   ];
 }

@@ -1,6 +1,7 @@
 import type {LocalApi} from '@n8n-loop/protocol/host-api/ipc';
 import {useEffect, useState} from 'react';
 
+import {THREADS_PAGE} from '@/features/command-palette/app-commands';
 import {isQuickOpenShortcut} from '@/features/command-palette/quick-open-logic';
 import {useLatest} from '@/lib/hooks';
 
@@ -46,6 +47,8 @@ export function useAppShortcuts({
   onPickTab,
 }: Options) {
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // The palette row whose list the palette opened on: "Threads…" for Cmd+E, none for Cmd+K.
+  const [paletteStart, setPaletteStart] = useState<string | undefined>();
   const [quickOpen, setQuickOpen] = useState(false);
   const closeKey = useLatest(onCloseKey);
   const newKey = useLatest(onNewKey);
@@ -91,6 +94,20 @@ export function useAppShortcuts({
     if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
     e.preventDefault();
     e.stopPropagation();
+    setPaletteStart(undefined);
+    setPaletteOpen(open => !open);
+  });
+
+  // Cmd+E (Ctrl+E elsewhere) opens the palette on every thread, to switch by typing part of a title or place.
+  useCaptureKey(e => {
+    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (!mod || e.altKey || e.shiftKey || e.code !== 'KeyE') return;
+    // A terminal's Ctrl+E is the shell's (end of line).
+    if (!isMac() && (e.target as Element | null)?.closest?.('.xterm')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setQuickOpen(false);
+    setPaletteStart(THREADS_PAGE);
     setPaletteOpen(open => !open);
   });
 
@@ -109,5 +126,11 @@ export function useAppShortcuts({
     setQuickOpen(open => !open);
   }, canQuickOpen);
 
-  return {paletteOpen, setPaletteOpen, quickOpen, setQuickOpen};
+  return {
+    paletteOpen,
+    setPaletteOpen,
+    paletteStart,
+    quickOpen,
+    setQuickOpen,
+  };
 }

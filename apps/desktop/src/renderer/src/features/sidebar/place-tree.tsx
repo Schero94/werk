@@ -15,6 +15,7 @@ import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {returnToPlace} from '@/lib/places';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
@@ -190,6 +191,13 @@ export function PlaceTree({
         merged={false}
         onConflicts={openConflicts && (() => openConflicts(null, pl))}
         onNewThread={localNewThread}
+        onOpen={() =>
+          void returnToPlace(threads, {
+            projectId: project.id,
+            worktreeId: null,
+            placement: pl,
+          })
+        }
         menu={mainMenu({
           project,
           placement: pl,
@@ -286,6 +294,12 @@ export function PlaceTree({
             }
             onConflicts={openConflicts && (() => openConflicts(w.id, pl))}
             onNewThread={() => void host.newThread(project.id, w.id)}
+            onOpen={() =>
+              void returnToPlace(threads, {
+                projectId: project.id,
+                worktreeId: w.id,
+              })
+            }
             menu={worktreeMenu({
               project,
               worktree: w,

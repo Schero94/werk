@@ -16,6 +16,13 @@ export interface Place {
 export const placeKey = (projectId: string, worktreeId: string | null) =>
   `${projectId}:${worktreeId ?? ''}`;
 
+/** A new thread's page in a place: its unsent text, files and tabs belong to that place alone. */
+export const newThreadKey = (
+  projectId: string,
+  worktreeId: string | null,
+  placement: Placement,
+): string => `new:${projectId}:${worktreeId ?? placement}`;
+
 /** Whether two places are the same checkout. */
 export const samePlace = (a: Place, b: Place) =>
   a.projectId === b.projectId &&
@@ -66,6 +73,75 @@ export async function openPlace(
       place.worktreeId ?? undefined,
       place.placement,
     );
+}
+
+/** A place's key for what it last showed: Local and Cloud's main checkouts are two places. */
+const viewKey = (place: Place) =>
+  `${place.projectId}:${place.worktreeId ?? place.placement ?? 'local'}`;
+
+const VIEWS_KEY = 'rokura.placeViews';
+
+/** What each place last showed: a thread's id, or null for its new thread view. Kept across restarts. */
+const lastViews: Record<string, string | null> = (() => {
+  try {
+    const saved = localStorage.getItem(VIEWS_KEY);
+
+    return saved ? (JSON.parse(saved) as Record<string, string | null>) : {};
+  } catch {
+    return {};
+  }
+})();
+
+/** Notes what a place shows now (a thread, or null for its new thread view), so going back to it returns there. */
+export function rememberPlaceView(place: Place, threadId: string | null): void {
+  const key = viewKey(place);
+  if (key in lastViews && lastViews[key] === threadId) return;
+  lastViews[key] = threadId;
+
+  try {
+    localStorage.setItem(VIEWS_KEY, JSON.stringify(lastViews));
+  } catch {
+    // Remembering is a convenience; without storage the place opens its latest thread instead.
+  }
+}
+
+/**
+ * Goes back to a place as it was left: the thread last open there, or its new thread view. A place never visited, or
+ * whose thread is gone (archived, deleted, moved elsewhere), opens like `openPlace`.
+ */
+export async function returnToPlace(
+  threads: readonly ThreadSummary[],
+  place: Place,
+): Promise<void> {
+  const key = viewKey(place);
+  const last = lastViews[key];
+
+  if (key in lastViews && last === null) {
+    await host.newThread(
+      place.projectId,
+      place.worktreeId ?? undefined,
+      place.placement,
+    );
+
+    return;
+  }
+
+  const thread = last ? threads.find(t => t.id === last) : undefined;
+
+  if (
+    thread &&
+    !thread.archivedAt &&
+    samePlace(
+      {
+        projectId: thread.projectId,
+        worktreeId: thread.worktreeId ?? null,
+        placement: thread.placement,
+      },
+      place,
+    )
+  )
+    await host.openThread(thread.id);
+  else await openPlace(threads, place);
 }
 
 /** What the agent is asked when a merge or rebase hit conflicts, from the sidebar's notice or the conflicts page. */

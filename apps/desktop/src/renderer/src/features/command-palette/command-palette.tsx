@@ -81,10 +81,13 @@ export function CommandPalette({
   open,
   onOpenChange,
   commands,
+  startAt,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   commands: () => PaletteCommand[];
+  /** A row with `items` to open on, e.g. "Threads…" for its own shortcut; esc goes up to the whole palette. */
+  startAt?: string;
 }) {
   const [query, setQuery] = useState('');
   const [stack, setStack] = useState<PaletteCommand[]>([]);
@@ -103,15 +106,21 @@ export function CommandPalette({
   const reselect = useRef<string | undefined>(undefined);
   const rescroll = useRef<number | undefined>(undefined);
 
-  // Each opening starts fresh, at the top level with an empty search.
+  // Each opening starts fresh, at the top level (or `startAt`'s list) with an empty search.
   const [wasOpen, setWasOpen] = useState(open);
+  const [wasStart, setWasStart] = useState(startAt);
 
-  if (open !== wasOpen) {
+  if (open !== wasOpen || (open && startAt !== wasStart)) {
     setWasOpen(open);
+    setWasStart(startAt);
 
     if (open) {
+      const start = startAt
+        ? commands().find(c => c.id === startAt && c.items)
+        : undefined;
+
       setQuery('');
-      setStack([]);
+      setStack(start ? [start] : []);
       setActive(0);
       setExpanded(new Set());
       setDetails(new Map());
@@ -208,9 +217,11 @@ export function CommandPalette({
   // A fresh opening forgets a row still waiting to be reselected.
   useEffect(() => {
     if (!open) return;
+    // Going up from a list opened on (`startAt`) lands on the top level, not where an earlier opening was left.
+    if (startAt) trail.current = [];
     reselect.current = undefined;
     rescroll.current = undefined;
-  }, [open]);
+  }, [open, startAt]);
 
   useEffect(() => {
     if (!reselect.current) setActive(0);

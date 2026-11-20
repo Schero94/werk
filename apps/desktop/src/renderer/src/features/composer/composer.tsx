@@ -18,6 +18,7 @@ import {
   type Segment,
   segmentsToText,
 } from './composer-input';
+import {keptDrafts} from './kept-drafts';
 import type {Attachments, PendingAttachment} from './use-attachments';
 
 /** The strip under the transcript that holds the composer, or an error in its place. */
@@ -114,9 +115,6 @@ const WHILE_RUNNING: Record<
   },
 };
 
-/** Unsent text per thread (with its link chips), so switching threads and back keeps what was typed. */
-const textDrafts = new Map<string, Segment[]>();
-
 /** Images that already got their chip in the text, so deleting the chip doesn't bring it back. */
 const placedImages = new Set<string>();
 
@@ -179,14 +177,14 @@ export function Composer({
 }) {
   const [draft, setDraft] = useState(() => ({
     key: draftKey,
-    segments: textDrafts.get(draftKey) ?? [],
+    segments: keptDrafts.get(draftKey) ?? [],
   }));
 
   // Another thread opened: show its draft instead (the input remounts on the key).
   if (draft.key !== draftKey)
-    setDraft({key: draftKey, segments: textDrafts.get(draftKey) ?? []});
+    setDraft({key: draftKey, segments: keptDrafts.get(draftKey) ?? []});
   const segments =
-    draft.key === draftKey ? draft.segments : (textDrafts.get(draftKey) ?? []);
+    draft.key === draftKey ? draft.segments : (keptDrafts.get(draftKey) ?? []);
 
   // The attached images, in the strip's order; their chips in the text are numbered by it.
   const images = useMemo(
@@ -203,8 +201,7 @@ export function Composer({
   const onInputChange = useCallback(
     (next: Segment[]) =>
       setDraft(d => {
-        if (next.length) textDrafts.set(d.key, next);
-        else textDrafts.delete(d.key);
+        keptDrafts.set(d.key, next);
 
         return {key: d.key, segments: next};
       }),

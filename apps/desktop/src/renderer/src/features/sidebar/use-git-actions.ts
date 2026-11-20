@@ -9,7 +9,7 @@ import {type Dispatch, type SetStateAction, useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
-import {openPlace, RESOLVE_CONFLICTS_PROMPT} from '@/lib/places';
+import {openPlace, RESOLVE_CONFLICTS_PROMPT, returnToPlace} from '@/lib/places';
 
 import type {Again, Notice} from './git-notice';
 
@@ -121,7 +121,7 @@ export function useGitActions(
   );
 
   const goTo = (worktreeId: string) =>
-    openPlace(threads, {projectId: project.id, worktreeId});
+    returnToPlace(threads, {projectId: project.id, worktreeId});
 
   const askAgent = async (worktreeId: string | null, pl: Placement) => {
     await openPlace(threads, {
