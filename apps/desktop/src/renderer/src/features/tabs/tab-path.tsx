@@ -7,10 +7,12 @@ import {
 } from 'lucide-react';
 import {useState} from 'react';
 
+import {ComposeIcon} from '@/components/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {canExport, openExport} from '@/features/thread-bundle';
@@ -35,6 +37,7 @@ export function TabPath({
   threadTitle,
   covered,
   onConversation,
+  onNewThread,
   conflicts,
 }: {
   /** The thread's id, for renaming it. Absent for a new thread. */
@@ -44,6 +47,8 @@ export function TabPath({
   covered: boolean;
   /** Brings the conversation back to the front. */
   onConversation: () => void;
+  /** Starts a new thread in the same place, from the thread's menu. */
+  onNewThread?: () => void;
   /** The checkout is mid-merge or has conflicts, and the page to resolve them isn't open: a step that opens it. */
   conflicts?: {count: number; open: () => void} | null;
 }) {
@@ -54,6 +59,7 @@ export function TabPath({
         threadId={threadId}
         covered={covered}
         onConversation={onConversation}
+        onNewThread={onNewThread}
       />
       {conflicts && <Separator />}
       {conflicts && (
@@ -85,18 +91,20 @@ export function TabPath({
 
 /**
  * The thread's step: its title, which brings the conversation to the front. Double-click renames it. A saved thread
- * gets a menu next to it, to copy its id, report a problem with it, or archive it.
+ * gets a menu next to it, to start a new thread in the same place, copy its id, report a problem with it, or archive it.
  */
 function ThreadStep({
   title,
   threadId,
   covered,
   onConversation,
+  onNewThread,
 }: {
   title: string;
   threadId?: string;
   covered: boolean;
   onConversation: () => void;
+  onNewThread?: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
 
@@ -156,6 +164,15 @@ function ThreadStep({
           <ChevronDownIcon size={14} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" sideOffset={6} className="min-w-48">
+          {onNewThread && (
+            <>
+              <DropdownMenuItem onClick={onNewThread}>
+                <ComposeIcon size={13} />
+                New thread
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           <DropdownMenuItem
             onClick={() => void navigator.clipboard.writeText(threadId)}
           >

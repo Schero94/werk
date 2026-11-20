@@ -1392,6 +1392,7 @@ export function App() {
                   })()}
                   covered={showingTab || !!threadSubpage}
                   onConversation={toChat}
+                  onNewThread={newThread}
                   conflicts={
                     conflicts.active && !showingConflicts
                       ? {

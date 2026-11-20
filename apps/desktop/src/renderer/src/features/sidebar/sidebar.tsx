@@ -14,6 +14,7 @@ import type {Place} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
 import {ProjectSection} from './project-section';
+import {RecentThreads} from './recent-threads';
 import {
   SidebarAction,
   SidebarFrame,
@@ -128,11 +129,13 @@ export function Sidebar({
   );
 
   // Projects by id and each project's live threads, worked out once per workspace rather than per project per render.
-  const {projectById, threadsByProject} = useMemo(() => {
+  const {projectById, threadsByProject, liveThreads} = useMemo(() => {
     const threadsByProject = new Map<string, ThreadSummary[]>();
+    const liveThreads: ThreadSummary[] = [];
 
     for (const t of workspace.threads) {
       if (t.archivedAt) continue;
+      liveThreads.push(t);
       const list = threadsByProject.get(t.projectId);
       if (list) list.push(t);
       else threadsByProject.set(t.projectId, [t]);
@@ -141,6 +144,7 @@ export function Sidebar({
     return {
       projectById: new Map(workspace.projects.map(p => [p.id, p])),
       threadsByProject,
+      liveThreads,
     };
   }, [workspace.projects, workspace.threads]);
 
@@ -302,6 +306,12 @@ export function Sidebar({
       <SidebarTop />
       <SidebarScroll>
         {hubNav}
+        <RecentThreads
+          threads={liveThreads}
+          projectById={projectById}
+          activeId={workspace.activeThreadId}
+          onOpenThread={onOpenThread}
+        />
         <div className="mt-4 mb-1 flex items-center justify-between pr-1">
           <SidebarSection className="m-0">Projects</SidebarSection>
           <SidebarAction
