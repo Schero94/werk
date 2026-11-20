@@ -1,5 +1,5 @@
 import type {Placement, Project} from '@n8n-loop/protocol/host-api/types';
-import {CloudIcon, GitBranchIcon, LaptopIcon} from 'lucide-react';
+import {CloudIcon, GitBranchIcon, GitForkIcon, LaptopIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {CostTag} from '@/components/cost-tag';
@@ -70,10 +70,19 @@ export function WorkspaceLine({
         ? null
         : currentBranch;
 
+  // The branch a worktree was made from, which it's measured and merged against.
+  const base = worktree
+    ? [
+        ...new Set(
+          worktree.repos.flatMap(r => (r.baseBranch ? [r.baseBranch] : [])),
+        ),
+      ].join(', ') || null
+    : null;
+
   const canSwitch = !!onPlacement && (placements?.length ?? 0) > 1;
 
   const where = worktree
-    ? `${worktree.name}, on ${branch}`
+    ? `${worktree.name}, on ${branch}${base ? `, made from ${base}` : ''}`
     : `Local, on ${branch}`;
 
   return (
@@ -94,11 +103,20 @@ export function WorkspaceLine({
             className="inline-flex items-center gap-[5px]"
             title={worktree ? `Worktree ${where}` : where}
           >
-            <GitBranchIcon size={11} />
+            {/* A worktree's icon, as on its row in the sidebar. */}
+            {worktree ? <GitForkIcon size={11} /> : <GitBranchIcon size={11} />}
             {branch}
-            <span className="dark:opacity-70">
-              ({worktree ? worktree.name : 'Local'})
-            </span>
+            {worktree ? (
+              base && (
+                <span className="inline-flex items-center gap-[5px] dark:opacity-70">
+                  (from
+                  <GitBranchIcon size={11} />
+                  {base})
+                </span>
+              )
+            ) : (
+              <span className="dark:opacity-70">(Local)</span>
+            )}
           </span>
         )}
         {(cloud || canSwitch) && <PlacementSwitch placement={placement} />}

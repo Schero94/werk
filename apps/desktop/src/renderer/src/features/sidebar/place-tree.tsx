@@ -7,7 +7,7 @@ import type {
   Worktree,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {CloudIcon, GitBranchIcon, ListIcon} from 'lucide-react';
+import {CloudIcon, ListIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
 import {ComposeIcon, SpinnerIcon, TerminalIcon} from '@/components/icons';
@@ -261,7 +261,7 @@ export function PlaceTree({
                 ? `${own.length} ${own.length === 1 ? 'thread' : 'threads'}, last active ${relativeTime(last)}`
                 : 'No threads yet',
             ].join('\n')}
-            branch={worktreeBranch(w, branch, base)}
+            branch={worktreeBranch(w)}
             removing={
               going && (
                 <RemovingLine
@@ -409,16 +409,11 @@ export function CloudSetupPlace({
 }
 
 /**
- * A worktree's branch and the branch it was made from, which it's measured and merged against. A worktree named after
- * its branch doesn't need the branch twice, so it shows only where it came from. Repositories that differ in branch or
- * base get a line each. Nothing (a falsy value) when there's nothing to add, so the header stays on one line.
+ * A worktree's branches, only when its repositories are on different ones: a line each. Otherwise nothing, so the
+ * header stays on one line like Local's; the branch and where it came from are in the tooltip and under the composer.
  */
-function worktreeBranch(
-  w: Worktree,
-  branch: string,
-  base: string | null,
-): ReactNode {
-  if (new Set(w.repos.map(r => `${r.branch}\0${r.baseBranch}`)).size > 1)
+function worktreeBranch(w: Worktree): ReactNode {
+  if (new Set(w.repos.map(r => r.branch)).size > 1)
     return (
       <div className="flex min-w-0 flex-col">
         {w.repos.map(r => (
@@ -428,36 +423,13 @@ function worktreeBranch(
             title={`${repoName(r)}: on ${r.branch}${r.baseBranch ? `, made from ${r.baseBranch}` : ''}`}
           >
             <span className="shrink-0">{repoName(r)}</span>
-            {r.branch !== w.name && (
-              <span className="min-w-0 shrink-[4] truncate text-muted-ink">
-                {r.branch}
-              </span>
-            )}
-            {r.baseBranch && (
-              <span className="min-w-0 truncate">from {r.baseBranch}</span>
-            )}
+            <span className="min-w-0 truncate text-muted-ink">{r.branch}</span>
           </span>
         ))}
       </div>
     );
 
-  return (
-    (w.name !== branch || base) && (
-      <span
-        className={cn(BRANCH_LINE, 'text-muted-soft')}
-        title={`On ${branch}${base ? `, made from ${base}` : ''}`}
-      >
-        <GitBranchIcon size={10} className="shrink-0" />
-        {/* The branch gives way first, and faster; where it came from is the short, stable part. A max
-        width in % would resolve against this content-sized line and truncate it for no reason. */}
-        {w.name !== branch && (
-          <span className="min-w-0 shrink-[4] truncate">{branch}</span>
-        )}
-        {w.name !== branch && base && <span className="shrink-0">·</span>}
-        {base && <span className="min-w-0 truncate">from {base}</span>}
-      </span>
-    )
-  );
+  return null;
 }
 
 /** A worktree being removed, in place of its branch line: a spinner, with what's happening on hover. */
