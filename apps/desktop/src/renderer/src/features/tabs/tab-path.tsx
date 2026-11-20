@@ -5,6 +5,7 @@ import {
   ChevronDownIcon,
   CopyIcon,
   GitMergeIcon,
+  MessagesSquareIcon,
   PencilIcon,
 } from 'lucide-react';
 import {useState} from 'react';
@@ -19,7 +20,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {ThreadStatusMark} from '@/features/sidebar';
+import {NEED_DOT, ThreadStatusMark} from '@/features/sidebar';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
@@ -129,8 +130,9 @@ function needRank(t: ThreadSummary) {
 }
 
 /**
- * The thread's step: its title, which brings the conversation to the front, and a chevron listing the threads beside
- * it, newest first, with a new thread on top. A pill on the chevron counts the others that need you.
+ * The thread's step: its title, which brings the conversation to the front, and a button listing the threads beside
+ * it, newest first, with a new thread on top. The button shows a threads icon and how many there are; when others need
+ * you, the icon gets a dot and the number counts those instead, both in the most urgent one's colour.
  */
 function ThreadStep({
   title,
@@ -160,12 +162,12 @@ function ThreadStep({
 
   const top = needing[0];
   const running = others.find(t => t.status === 'running');
-  const pill =
+  const tone =
     top?.status === 'waiting'
-      ? {box: 'bg-attention/15 text-attention-ink', dot: 'bg-attention'}
+      ? {ink: 'text-attention-ink', dot: NEED_DOT.waiting}
       : top?.interrupted
-        ? {box: 'bg-danger/15 text-danger', dot: 'bg-danger'}
-        : {box: 'bg-unread/15 text-unread', dot: 'bg-unread'};
+        ? {ink: 'text-danger', dot: NEED_DOT.interrupted}
+        : {ink: 'text-unread', dot: NEED_DOT.unread};
 
   if (renaming && threadId)
     return (
@@ -213,24 +215,36 @@ function ThreadStep({
                   ? 'Another thread is running'
                   : 'Switch thread'
             }
-            className={cn(ITEM, LINK, SPLIT_RIGHT)}
+            className={cn(ITEM, LINK, SPLIT_RIGHT, 'pl-1.5')}
           />
         }
       >
-        <ChevronDownIcon size={12} className="text-muted-soft" />
-        {top ? (
+        <span className="relative flex">
+          {/* The dot and its halo sit in a notch cut from the icon, so the halo never tints the icon's stroke. */}
+          <MessagesSquareIcon
+            size={14}
+            className={cn(
+              'text-muted-soft',
+              top &&
+                '[mask-image:radial-gradient(circle_at_calc(100%-1px)_1px,transparent_6px,black_6.5px)]',
+            )}
+          />
+          {top && (
+            <span className={cn('absolute -top-0.5 -right-0.5', tone.dot)} />
+          )}
+        </span>
+        {(top || threads.length > 0) && (
           <span
             className={cn(
-              'flex h-[18px] items-center gap-1 rounded-full px-1.5 type-caption tabular-nums',
-              pill.box,
+              'type-caption tabular-nums',
+              top ? tone.ink : 'text-muted-soft',
             )}
           >
-            <span className={cn('size-1.5 shrink-0 rounded-full', pill.dot)} />
-            {needing.length}
+            {top ? needing.length : threads.length}
           </span>
-        ) : (
-          running && <ThreadStatusMark thread={running} />
         )}
+        {!top && running && <ThreadStatusMark thread={running} />}
+        <ChevronDownIcon size={12} className="text-muted-soft" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-[320px]">
         <DropdownMenuItem onClick={onNewThread}>
