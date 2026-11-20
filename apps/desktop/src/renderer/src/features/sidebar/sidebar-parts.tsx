@@ -92,7 +92,7 @@ function SidebarSection({className, ...props}: ComponentProps<'h2'>) {
   return (
     <h2
       className={cn(
-        'mt-3 mb-1 px-2 type-caption font-medium text-muted-soft',
+        'mt-3 mb-1 px-2 type-caption font-medium uppercase tracking-wide text-muted-soft',
         className,
       )}
       {...props}
