@@ -163,13 +163,25 @@ function ThreadRowInner({
   );
 }
 
+/** The haloed dot every thread state uses, wherever it shows: thread rows, place headers, the title bar's switcher. */
+export const NEED_DOT = {
+  waiting:
+    'size-1.5 rounded-full bg-attention shadow-[0_0_0_2px_var(--color-attention-ring)]',
+  running:
+    'size-1.5 rounded-full bg-muted-ink shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-muted-ink)_45%,transparent)]',
+  interrupted:
+    'size-1.5 rounded-full bg-danger shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-danger)_45%,transparent)]',
+  unread:
+    'size-1.5 rounded-full bg-unread shadow-[0_0_0_2px_var(--color-unread-ring)]',
+} as const;
+
 export function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
   if (thread.status === 'running')
     return <SpinnerIcon size={12} className="shrink-0 text-muted-ink" />;
   if (thread.status === 'waiting')
     return (
       <span
-        className="size-1.5 shrink-0 rounded-full bg-attention shadow-[0_0_0_2px_var(--color-attention-ring)]"
+        className={cn('shrink-0', NEED_DOT.waiting)}
         title="Needs approval"
       />
     );
@@ -185,7 +197,7 @@ export function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
   if (thread.unread)
     return (
       <span
-        className="size-1.5 shrink-0 rounded-full bg-unread shadow-[0_0_0_2px_var(--color-unread-ring)]"
+        className={cn('shrink-0', NEED_DOT.unread)}
         title="Done, not read yet"
       />
     );

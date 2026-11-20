@@ -12,6 +12,6 @@ export {
   SidebarSection,
   SidebarTop,
 } from './sidebar-parts';
-export {ThreadStatusMark} from './thread-row';
+export {NEED_DOT, ThreadStatusMark} from './thread-row';
 export {useSidebarOpen} from './use-sidebar-open';
 export {SidebarResizeHandle, useSidebarWidth} from './use-sidebar-width';

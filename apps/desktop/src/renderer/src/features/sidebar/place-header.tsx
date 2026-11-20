@@ -211,7 +211,7 @@ export function PlaceHeader({
                     void host.openThread(needy.id);
                   }}
                 >
-                  <span className={cn('size-1.5 rounded-full', need.dot)} />
+                  <span className={need.dot} />
                 </button>
               )}
               {!removing && <QueuedMark jobs={jobs} />}
