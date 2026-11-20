@@ -72,11 +72,11 @@ function desktopShell(
 
       return result.canceled ? [] : result.filePaths;
     },
-    async pickSaveFile(defaultPath, filter) {
+    async pickSaveFile(defaultPath, filter, title) {
       const win = window.browserWindow;
       if (!win) return null;
       const result = await dialog.showSaveDialog(win, {
-        title: 'Export thread',
+        title,
         defaultPath,
         filters: [filter],
         properties: ['createDirectory', 'showOverwriteConfirmation'],

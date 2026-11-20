@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
-import {readFile, stat} from 'node:fs/promises';
+import {readFile, stat, writeFile} from 'node:fs/promises';
 import {basename, extname, join} from 'node:path';
 
 import type {AttachmentReader} from '@n8n-loop/core';
@@ -159,6 +159,38 @@ export async function openAttachment(
     throw new Error("This kind of file can't be opened from here.");
   const error = await desktop.openPath(storedFile(dir, id));
   if (error) throw new Error(error);
+}
+
+/**
+ * Asks where to save an image the user is viewing, starting in their Downloads folder under `name`, and writes it
+ * there. Null when they cancel.
+ */
+export async function saveImage(
+  name: string,
+  bytes: Uint8Array,
+  homeDir: string,
+  desktop: DesktopShell,
+): Promise<string | null> {
+  if (!desktop.pickSaveFile)
+    throw new Error('Saving files needs the desktop app.');
+  // Only a file name: no folders, and nothing Finder or Explorer refuse.
+  const file =
+    [...basename(name)]
+      .map(c => (c.charCodeAt(0) < 32 || '/\\:*?"<>|'.includes(c) ? ' ' : c))
+      .join('')
+      .trim() || 'image.png';
+
+  const ext = extname(file).slice(1).toLowerCase();
+  const path = await desktop.pickSaveFile(
+    join(homeDir, 'Downloads', file),
+    {name: 'Image', extensions: ext ? [ext] : ['png']},
+    'Save image',
+  );
+
+  if (!path) return null;
+  await writeFile(path, bytes);
+
+  return path;
 }
 
 function storedFile(dir: string, id: string): string {

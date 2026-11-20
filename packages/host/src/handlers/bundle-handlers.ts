@@ -81,6 +81,7 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
           `${fileName(prepared.summary.title)}.${BUNDLE_EXTENSION}`,
         ),
         FILTER,
+        'Export thread',
       );
 
       if (!path) return null;
