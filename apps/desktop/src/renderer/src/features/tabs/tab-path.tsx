@@ -3,6 +3,7 @@ import {
   ChevronDownIcon,
   CopyIcon,
   GitMergeIcon,
+  LifeBuoyIcon,
 } from 'lucide-react';
 import {useState} from 'react';
 
@@ -12,6 +13,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {canExport, openExport} from '@/features/thread-bundle';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -83,7 +85,7 @@ export function TabPath({
 
 /**
  * The thread's step: its title, which brings the conversation to the front. Double-click renames it. A saved thread
- * gets a menu next to it, to copy its id or archive it.
+ * gets a menu next to it, to copy its id, report a problem with it, or archive it.
  */
 function ThreadStep({
   title,
@@ -160,6 +162,12 @@ function ThreadStep({
             <CopyIcon size={13} />
             Copy thread ID
           </DropdownMenuItem>
+          {canExport() && (
+            <DropdownMenuItem onClick={() => openExport(threadId)}>
+              <LifeBuoyIcon size={13} />
+              Report a problem…
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem
             onClick={() => void host.archiveThreads([threadId], true)}
           >
