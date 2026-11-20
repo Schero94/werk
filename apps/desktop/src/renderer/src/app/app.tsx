@@ -1657,6 +1657,7 @@ export function App() {
                             <BrowserPeek
                               tab={tabs.peekBrowser}
                               onOpen={() => selectTab(tabs.peekBrowser!.id)}
+                              onClose={tabs.closePeek}
                             />
                           </div>
                         </div>

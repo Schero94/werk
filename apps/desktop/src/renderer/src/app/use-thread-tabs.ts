@@ -144,10 +144,22 @@ export function useThreadTabs({
   const browserAsk = useMemo(() => agentAsk(items, running), [items, running]);
 
   // While the agent works in the browser and the chat is in front, a peek over the chat opens its page.
-  const peekBrowser = browsingNow(items, running)
+  const browsing = browsingNow(items, running);
+  const peekTab = browsing
     ? (browserTabs.tabs.find(t => t.id === agentBrowserId) ??
       browserTabs.tabs.at(-1))
     : undefined;
+
+  // The page whose peek the user closed: it stays a tab, just not over the chat, until the agent stops browsing or
+  // moves to another page.
+  const [peekClosedId, setPeekClosedId] = useState<string | null>(null);
+  if (!browsing && peekClosedId !== null) setPeekClosedId(null);
+  const peekBrowser =
+    peekTab && peekTab.id !== peekClosedId ? peekTab : undefined;
+
+  const closePeek = useCallback(() => {
+    if (peekTab) setPeekClosedId(peekTab.id);
+  }, [peekTab]);
 
   // The order the tab strip lists them in: as they were opened, kept per thread like the tabs themselves.
   const [orderBy, setOrderBy] = useKeptByKey('rokura.tabOrder', isString);
@@ -280,6 +292,7 @@ export function useThreadTabs({
     commandCalls,
     browserAsk,
     peekBrowser,
+    closePeek,
     reveal,
     revealPath,
     openProjectFile,
