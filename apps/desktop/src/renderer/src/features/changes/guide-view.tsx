@@ -34,7 +34,9 @@ export function ModeTabs({
 }) {
   return (
     <Tabs value={mode} onValueChange={v => onMode(v as ReviewMode)}>
-      <TabsList>
+      {/* Bordered like the toolbar's other groups: its fill barely shows on the surface, so without an edge the
+          toolbar looks inset further on the left than on the right. Same height as the actions group. */}
+      <TabsList className="border border-hairline group-data-horizontal/tabs:h-[30px]">
         <TabsTrigger value="files">Files</TabsTrigger>
         <TabsTrigger value="guide">Guide</TabsTrigger>
       </TabsList>
@@ -228,7 +230,9 @@ function Step({
           </div>
         )}
       </header>
-      <div className={cn('flex flex-col gap-4', indent)}>{children}</div>
+      {/* The step's text sits under its title, past the number; the file cards span the page like the toolbar above,
+          so both edges line up with it. */}
+      <div className="flex flex-col gap-4">{children}</div>
     </section>
   );
 }

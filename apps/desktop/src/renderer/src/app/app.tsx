@@ -1644,7 +1644,7 @@ export function App() {
                       <main
                         ref={pageRef}
                         style={pageFade}
-                        className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
+                        className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
                       >
                         <MainPage
                           kind={mainKind}
@@ -1718,7 +1718,7 @@ export function App() {
                       project &&
                       hasItems && (
                         // Lined up with the composer's right edge, just above it.
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden [scrollbar-gutter:stable]">
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden [scrollbar-gutter:stable_both-edges]">
                           <div className="mx-auto flex w-full max-w-(--content-width) justify-end px-6 pt-4 pb-2">
                             <BrowserPeek
                               tab={tabs.peekBrowser}

@@ -502,7 +502,7 @@ export function NewThread({
       </div>
 
       {/* Reserves a scrollbar gutter like the composer's dock, so both centre alike; the extra inset keeps the list just inside the composer's edges. */}
-      <div className="w-full overflow-hidden [scrollbar-gutter:stable]">
+      <div className="w-full overflow-hidden [scrollbar-gutter:stable_both-edges]">
         <div className="mx-auto w-full max-w-(--content-width) px-8 pb-4">
           <StartingPoints
             {...(() => {

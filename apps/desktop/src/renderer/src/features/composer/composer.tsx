@@ -21,9 +21,10 @@ export function ComposerDock({
   className,
   ...props
 }: React.ComponentProps<'div'>) {
-  // The page above always reserves its scrollbar's width, so the dock reserves it too and both centre alike.
+  // The page above always reserves its scrollbar's width on both sides (so its left and right insets match), so the
+  // dock reserves it too and both centre alike.
   return (
-    <div className="w-full shrink-0 overflow-hidden [scrollbar-gutter:stable]">
+    <div className="w-full shrink-0 overflow-hidden [scrollbar-gutter:stable_both-edges]">
       <div
         className={cn(
           'mx-auto flex w-full max-w-(--content-width) flex-col gap-2 px-6 pt-2 pb-4',

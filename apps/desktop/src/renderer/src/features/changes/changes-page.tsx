@@ -57,6 +57,18 @@ import type {ReviewApi} from './use-review';
 const TOOLBAR = 'h-16 pb-4';
 const BELOW_TOOLBAR = 'top-16';
 
+// The toolbar's actions sit in one bordered group, split by hairline separators (not divide-x: a button's own
+// border-0 would cancel it): each button drops its own border and fill, and the ends round to the group's corners
+// (less the border) so a hover fill stays inside them.
+const ACTIONS =
+  'flex shrink-0 items-stretch rounded-(--radius-control) border border-hairline';
+
+const IN_GROUP =
+  'h-7 rounded-none border-0 bg-transparent text-ink hover:bg-floor-hover';
+
+const GROUP_START = 'rounded-l-[calc(var(--radius-control)-1px)]';
+const GROUP_END = 'rounded-r-[calc(var(--radius-control)-1px)]';
+
 // Shared by the commit and review popovers.
 const POPOVER =
   'absolute top-full right-0 z-50 mt-1 w-[440px] overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md)';
@@ -137,20 +149,25 @@ export function ChangesPage({
         )}
       >
         <ModeTabs mode={mode} onMode={openMode} />
-        <span className="shrink-0 rounded-full bg-surface-card px-1.5 text-[12px] font-medium">
-          {changes.length}
-        </span>
-        <span className="shrink-0 font-mono text-[12px] whitespace-nowrap">
-          <span className="text-diff-insert-ink">+{additions}</span>{' '}
-          <span className="text-diff-delete-ink">−{deletions}</span>
+        {/* As the panel narrows, labels give way first, then the line counts, then the whole chip. */}
+        <span className="hidden shrink-0 items-center gap-2 rounded-(--radius-pill) border border-hairline px-2.5 py-1 text-[12px] whitespace-nowrap @lg/toolbar:flex">
+          {changes.length} {changes.length === 1 ? 'file' : 'files'}
+          <span className="hidden @xl/toolbar:contents">
+            <DiffStat
+              additions={additions}
+              deletions={deletions}
+              squares={false}
+            />
+          </span>
         </span>
         {changes.length > 0 && (
           <span
-            className="ml-auto shrink-0 text-[12px] whitespace-nowrap text-muted-ink tabular-nums"
+            className="ml-auto flex shrink-0 items-center gap-1.5 text-[12px] whitespace-nowrap text-muted-ink tabular-nums"
             title={`${viewedCount} of ${changes.length} files viewed`}
           >
-            {viewedCount} / {changes.length}
-            <span className="hidden @3xl/toolbar:inline"> viewed</span>
+            <ViewedRing done={viewedCount} total={changes.length} />
+            {viewedCount}/{changes.length}
+            <span className="hidden @4xl/toolbar:inline">viewed</span>
           </span>
         )}
         <Button
@@ -174,9 +191,21 @@ export function ChangesPage({
             <ChevronsDownUpIcon size={14} />
           )}
         </Button>
-        <AgentReview review={review} disabled={changes.length === 0} />
-        <CommitMenu git={git} running={running} onAskAgent={onAskAgent} />
-        <ReviewMenu count={comments.length} running={running} onSend={onSend} />
+        <div className={ACTIONS}>
+          <AgentReview
+            review={review}
+            disabled={changes.length === 0}
+            className={cn(IN_GROUP, GROUP_START)}
+          />
+          <GroupSeparator />
+          <CommitMenu git={git} running={running} onAskAgent={onAskAgent} />
+          <GroupSeparator />
+          <ReviewMenu
+            count={comments.length}
+            running={running}
+            onSend={onSend}
+          />
+        </div>
       </div>
       {git.error && (
         <p className={cn(ERROR_BANNER, 'mx-4 mb-4')}>{git.error}</p>
@@ -547,6 +576,45 @@ function AllReviewed({
   );
 }
 
+/** The hairline between two actions in the toolbar's group. */
+function GroupSeparator() {
+  return <span aria-hidden className="w-px shrink-0 bg-hairline" />;
+}
+
+/** How many files are marked viewed, as a ring that fills green like their Viewed ticks. */
+function ViewedRing({done, total}: {done: number; total: number}) {
+  const size = 16;
+  const r = (size - 3) / 2;
+  const length = 2 * Math.PI * r;
+
+  return (
+    <svg width={size} height={size} className="shrink-0 -rotate-90" aria-hidden>
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        strokeWidth={2}
+        className="stroke-hairline-strong"
+      />
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeDasharray={length}
+        strokeDashoffset={total ? length * (1 - done / total) : length}
+        className={cn(
+          'stroke-success-ink transition-[stroke-dashoffset] duration-300',
+          done === 0 && 'opacity-0',
+        )}
+      />
+    </svg>
+  );
+}
+
 /** A file header's "Viewed" mark: a circle that ticks green. */
 function ViewedToggle({
   viewed,
@@ -644,8 +712,9 @@ function CommitMenu({
     <>
       {!hasChanges && canPush ? (
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
+          className={IN_GROUP}
           disabled={busy !== null}
           title={`Push ${commits}`}
           onClick={() => void git.push()}
@@ -660,12 +729,14 @@ function CommitMenu({
       ) : (
         <div className="relative">
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
+            className={IN_GROUP}
             disabled={(!canCommit && !canPush) || busy !== null}
             title={
-              running && !canPush ? 'The agent is still working' : undefined
+              running && !canPush ? 'The agent is still working' : 'Commit'
             }
+            aria-label="Commit"
             aria-expanded={open}
             onClick={() => setOpen(o => !o)}
           >
@@ -674,7 +745,7 @@ function CommitMenu({
             ) : (
               <GitCommitHorizontalIcon size={14} />
             )}
-            Commit
+            <span className="hidden @3xl/toolbar:inline">Commit</span>
             <ChevronDownIcon size={14} />
           </Button>
           {open && (canCommit || canPush) && (
@@ -798,8 +869,20 @@ function ReviewMenu({
 
   return (
     <div className="relative">
-      <Button size="sm" aria-expanded={open} onClick={() => setOpen(o => !o)}>
-        Review changes
+      {/* Filled only once there are comments to send; until then it weighs the same as the other actions. */}
+      <Button
+        variant={count > 0 ? 'default' : 'ghost'}
+        size="sm"
+        className={cn(
+          'h-7 rounded-none border-0',
+          count === 0 && IN_GROUP,
+          GROUP_END,
+        )}
+        aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+      >
+        <span className="@3xl/toolbar:hidden">Review</span>
+        <span className="hidden @3xl/toolbar:inline">Review changes</span>
         {count > 0 && (
           <span className="rounded-full bg-primary-foreground/20 px-1.5 text-[11px]">
             {count}

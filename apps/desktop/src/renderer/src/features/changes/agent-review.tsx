@@ -29,9 +29,12 @@ const STEPS_SHOWN = 6;
 export function AgentReview({
   review,
   disabled,
+  className,
 }: {
   review: ReviewApi;
   disabled: boolean;
+  /** For its button, e.g. to sit in the toolbar's group of actions. */
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const {reviewing, findings, findingsStale, agentReview: run} = review;
@@ -55,7 +58,7 @@ export function AgentReview({
       <Button
         variant="ghost"
         size="sm"
-        className="shrink-0 text-muted-ink"
+        className={cn('shrink-0 text-muted-ink', className)}
         disabled={disabled}
         title={review.reviewError ?? 'Agent review'}
         aria-label="Agent review"
@@ -63,7 +66,7 @@ export function AgentReview({
       >
         <SparklesIcon size={14} />
         {/* In a short toolbar, the icon alone. */}
-        <span className="hidden @2xl/toolbar:inline">Agent review</span>
+        <span className="hidden @4xl/toolbar:inline">Agent review</span>
       </Button>
     );
 
@@ -87,7 +90,8 @@ export function AgentReview({
       <Button
         variant="ghost"
         size="sm"
-        className="text-muted-ink"
+        className={cn('text-muted-ink', className)}
+        title={label}
         aria-expanded={open}
         onClick={() => setOpen(o => !o)}
       >
@@ -107,7 +111,8 @@ export function AgentReview({
             )}
           />
         )}
-        {label}
+        {/* In a short toolbar, the dot or spinner alone; the label stays in the title. */}
+        <span className="hidden @3xl/toolbar:inline">{label}</span>
         <ChevronDownIcon size={14} />
       </Button>
       {open && (
