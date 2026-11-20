@@ -24,6 +24,7 @@ import type {
   ThreadData,
   WorkspaceStore,
 } from '../stores/workspace-store';
+import {reviewerSession} from './agent-review';
 import {attachmentReader, saveAttachment} from './attachments';
 import {changedTurnRuntime, turnRuntime} from './turn-runtime';
 
@@ -301,6 +302,8 @@ export class ThreadRegistry {
           this.persist(threadId);
         }
       },
+      // An agent review: the reviewer's role, no edit tools, nobody to ask, and no memory.
+      ...(meta.reviewOf && reviewerSession),
     });
 
     return t.session;

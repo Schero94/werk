@@ -29,6 +29,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
   const {store, settings, env} = ctx;
 
   return async (projectId, threadId, sessionSandbox, opts) => {
+    // An agent review reads, runs and reports findings; it has nobody to ask and nothing to show, and keeps no memory.
+    const reviewer = !!store.thread(threadId)?.reviewOf;
+
     const project = ctx.mcpProject(projectId, threadId) ?? {
       id: projectId,
       dirs: [],
@@ -43,7 +46,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         project.dirs,
         undefined,
         env.appSkillsDir,
-        ((learned = ctx.learnedFor(projectId)) =>
+        // A reviewer may read skills but not write learned ones.
+        ((learned = reviewer ? undefined : ctx.learnedFor(projectId)) =>
           learned && {store: learned, threadId})(),
       ),
       // An automation's run gets only the servers it was given.
@@ -51,7 +55,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         store.thread(threadId)?.mcpServers,
         opts?.noWait ? 0 : undefined,
       ),
-      memoryOn(store, projectId)
+      memoryOn(store, projectId) && !reviewer
         ? memoryTools({
             store: ctx.memory,
             threadId,
@@ -80,6 +84,25 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // One sandbox per thread: subagents and pages see the folders the session sees, including after it
     // moves to a worktree mid-turn.
     const sandbox = sessionSandbox ?? runtime.sandbox;
+
+    const subagents = agentTools({
+      model,
+      modelName,
+      providerOptions,
+      modelHarness,
+      sandbox,
+      services: reviewer ? [] : (mcp.deferred ?? []),
+      // A reviewer's subagents read, like it.
+      fullAgents: !reviewer && settings.subagentAccess === 'thread',
+      maxSteps: settings.subagentMaxSteps,
+      timeoutMs: settings.subagentTimeoutMinutes * 60_000,
+      maxConcurrent: settings.subagentMaxConcurrent,
+      store: store.agentStore(threadId),
+      parentId: threadId,
+    });
+
+    const review = reviewer && ctx.agentReviews.tools(threadId);
+    if (review) return mergeProviders(subagents, skills, review);
 
     return mergeProviders(
       agentTools({

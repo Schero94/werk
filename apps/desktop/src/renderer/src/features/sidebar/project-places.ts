@@ -11,7 +11,11 @@ export const sidebarThreads = (
   projectId: string,
 ): ThreadSummary[] =>
   workspace.threads.filter(
-    t => t.projectId === projectId && !t.archivedAt && !t.automationId,
+    t =>
+      t.projectId === projectId &&
+      !t.archivedAt &&
+      !t.automationId &&
+      !t.reviewOf,
   );
 
 /**

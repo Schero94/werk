@@ -45,6 +45,8 @@ export function RecentThreads({
   const recent = [...threads]
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .filter(t => {
+      // An agent review is opened from its thread's Files view, never listed.
+      if (t.reviewOf) return false;
       if (!t.automationId) return true;
       if (automations.has(t.automationId)) return false;
       automations.add(t.automationId);

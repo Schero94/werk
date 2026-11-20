@@ -1,4 +1,5 @@
 import {
+  type AgentReviewRun,
   EMPTY_REVIEW,
   type ReviewAsk,
   type ReviewFinding,
@@ -37,13 +38,19 @@ export interface ReviewApi {
   /** Asks a follow-up in a question's thread, with the thread so far. */
   reply: (id: string, text: string) => void;
   dismissAsk: (id: string) => void;
-  /** The model's review of the changes: findings on lines, with what the reviewer decided on each. */
+  /** The agent review's findings on lines, with what the user decided on each; they come in while it runs. */
   findings: ReviewFindings | null;
   /** The diffs differ from the ones the review was made from. */
   findingsStale: boolean;
+  /** The latest agent review, running or finished: a full agent in a hidden thread of its own. */
+  agentReview: AgentReviewRun | null;
+  /** An agent review is starting or running. */
   reviewing: boolean;
+  /** Why the review couldn't start, or why it failed. */
   reviewError: string | null;
+  /** Starts an agent review of the changed files, replacing the last one and its findings. */
   runReview: () => void;
+  stopReview: () => void;
   /** Adds a finding to the review as a pending comment, dismisses it, or (null) takes that back. */
   decideFinding: (id: string, decision: 'added' | 'dismissed' | null) => void;
   /** Sends nothing: clears comments after they went to the agent. */
@@ -85,8 +92,8 @@ export function useReview(
   const [generating, setGenerating] = useState(false);
   const [guideError, setGuideError] = useState<string | null>(null);
   const [asking, setAsking] = useState<Set<string>>(() => new Set());
-  const [reviewing, setReviewing] = useState(false);
-  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
   const review = state.threadId === threadId ? state.review : EMPTY_REVIEW;
   const latest = useRef(review);
   latest.current = review;
@@ -96,8 +103,8 @@ export function useReview(
   useEffect(() => {
     setGuideError(null);
     setGenerating(false);
-    setReviewError(null);
-    setReviewing(false);
+    setStartError(null);
+    setStarting(false);
     if (!threadId) return setState({threadId, review: EMPTY_REVIEW});
     let live = true;
     void host
@@ -105,8 +112,27 @@ export function useReview(
       .catch(() => EMPTY_REVIEW)
       .then(r => live && setState({threadId, review: r}));
 
+    // The agent review runs on the host: its progress and findings come in as it goes. Decisions made here and not yet
+    // saved win over the host's.
+    const off = host.onReviewChanged(({threadId: id, review: r}) => {
+      if (!live || id !== threadId) return;
+      setState(prev =>
+        prev.threadId === threadId
+          ? {
+              threadId,
+              review: {
+                ...prev.review,
+                findings: withDecisions(r.findings, prev.review.findings),
+                agentReview: r.agentReview,
+              },
+            }
+          : prev,
+      );
+    });
+
     return () => {
       live = false;
+      off();
     };
   }, [threadId]);
 
@@ -172,21 +198,41 @@ export function useReview(
       .finally(() => setGenerating(false));
   };
 
+  const agentReview = review.agentReview;
+  const reviewing = starting || agentReview?.status === 'running';
+
   const runReview = () => {
     if (!threadId || reviewing || paths.length === 0) return;
-    setReviewing(true);
-    setReviewError(null);
+    // Saves decisions made so far first, so the new review's push doesn't race them.
+    flush();
+    setStarting(true);
+    setStartError(null);
     host
-      .reviewChanges(threadId, paths, fingerprint)
-      .then(findings =>
+      .startAgentReview(threadId, paths, fingerprint)
+      .then(run =>
         setState(prev =>
-          prev.threadId === threadId
-            ? {threadId, review: {...prev.review, findings}}
+          prev.threadId === threadId &&
+          prev.review.agentReview?.reviewThreadId !== run.reviewThreadId
+            ? {
+                threadId,
+                review: {
+                  ...prev.review,
+                  findings: {fingerprint, summary: '', findings: []},
+                  agentReview: run,
+                },
+              }
             : prev,
         ),
       )
-      .catch((err: unknown) => setReviewError(ipcErrorMessage(err)))
-      .finally(() => setReviewing(false));
+      .catch((err: unknown) => setStartError(ipcErrorMessage(err)))
+      .finally(() => setStarting(false));
+  };
+
+  const stopReview = () => {
+    if (!threadId) return;
+    host
+      .stopAgentReview(threadId)
+      .catch((err: unknown) => setStartError(ipcErrorMessage(err)));
   };
 
   const decideFinding: ReviewApi['decideFinding'] = (id, decision) =>
@@ -332,11 +378,33 @@ export function useReview(
       review.findings !== null &&
       loaded &&
       review.findings.fingerprint !== fingerprint,
+    agentReview,
     reviewing,
-    reviewError,
+    reviewError:
+      startError ??
+      (agentReview?.status === 'failed' ? (agentReview.error ?? null) : null),
     runReview,
+    stopReview,
     decideFinding,
     clearComments: () => update(r => ({...r, comments: []})),
+  };
+}
+
+/** The host's findings, with the decisions made here on the ones it already had. */
+function withDecisions(
+  host: ReviewFindings | null,
+  local: ReviewFindings | null,
+): ReviewFindings | null {
+  if (!host || !local) return host;
+  const decided = new Map(local.findings.map(f => [f.id, f]));
+
+  return {
+    ...host,
+    findings: host.findings.map(f => {
+      const d = decided.get(f.id);
+
+      return d ? {...f, decision: d.decision, commentId: d.commentId} : f;
+    }),
   };
 }
 

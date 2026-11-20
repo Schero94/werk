@@ -302,7 +302,10 @@ export function MainPage(props: Props): ReactNode {
             editingProject
               ? // Automation runs aren't project threads until forked; they live in the Inbox.
                 workspace.threads.filter(
-                  t => t.projectId === editingProject.id && !t.automationId,
+                  t =>
+                    t.projectId === editingProject.id &&
+                    !t.automationId &&
+                    !t.reviewOf,
                 )
               : []
           }
@@ -531,6 +534,13 @@ function Transcript({
               automationId={thread.automationId}
               view={automations}
               onOpen={id => nav.openHub({page: 'automation', id})}
+            />
+          ) : session.threadId && thread?.reviewOf ? (
+            <StartedByThread
+              parentId={thread.reviewOf}
+              threads={workspace.threads}
+              verb="Review of"
+              onOpen={id => void host.openThread(id)}
             />
           ) : session.threadId && thread?.startedBy ? (
             <StartedByThread

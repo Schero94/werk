@@ -29,6 +29,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
 import {cn} from '@/lib/utils';
 
+import {AgentReview} from './agent-review';
 import {anchor} from './anchors';
 import {AskCard} from './ask-card';
 import {OpenablePath} from './change-card';
@@ -41,7 +42,6 @@ import {findingNotes} from './finding-notes';
 import {GuideBody, ModeTabs, type ReviewMode} from './guide-view';
 import {DiffViewer} from './lazy-viewers';
 import {askAsComment, type ReviewComment} from './review';
-import {ReviewBody} from './review-view';
 import {useCommitFlow} from './use-commit-flow';
 import {
   fileStatus,
@@ -94,13 +94,11 @@ export function ChangesPage({
   const {comments, viewed, setComments: onComments} = review;
   const onToggleViewed = review.toggleViewed;
 
-  // The Guide and Review tabs are the user's call; opening one is what makes it, never a turn ending.
+  // The guide is the user's call; opening its tab is what makes it, never a turn ending. So is an agent review.
   const openMode = (next: ReviewMode) => {
     onMode(next);
     if (next === 'guide' && !review.guide && changes.length > 0)
       review.generateGuide();
-    if (next === 'review' && !review.findings && changes.length > 0)
-      review.runReview();
   };
 
   const [draft, setDraft] = useState<(Draft & {path: string}) | null>(null);
@@ -135,7 +133,7 @@ export function ChangesPage({
       <div
         className={cn(
           TOOLBAR,
-          'sticky top-0 z-30 flex min-w-0 items-center gap-3 bg-surface px-4',
+          'sticky top-0 z-30 @container/toolbar flex min-w-0 items-center gap-3 bg-surface px-4',
         )}
       >
         <ModeTabs mode={mode} onMode={openMode} />
@@ -148,18 +146,11 @@ export function ChangesPage({
         </span>
         {changes.length > 0 && (
           <span
-            className="ml-auto flex min-w-0 items-center gap-2 text-[12px] whitespace-nowrap text-muted-ink"
+            className="ml-auto shrink-0 text-[12px] whitespace-nowrap text-muted-ink tabular-nums"
             title={`${viewedCount} of ${changes.length} files viewed`}
           >
-            <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-surface-strong">
-              <span
-                className="block h-full rounded-full bg-accent-3 transition-[width] duration-300"
-                style={{width: `${(viewedCount / changes.length) * 100}%`}}
-              />
-            </span>
-            <span className="truncate">
-              {viewedCount} / {changes.length} viewed
-            </span>
+            {viewedCount} / {changes.length}
+            <span className="hidden @3xl/toolbar:inline"> viewed</span>
           </span>
         )}
         <Button
@@ -183,6 +174,7 @@ export function ChangesPage({
             <ChevronsDownUpIcon size={14} />
           )}
         </Button>
+        <AgentReview review={review} disabled={changes.length === 0} />
         <CommitMenu git={git} running={running} onAskAgent={onAskAgent} />
         <ReviewMenu count={comments.length} running={running} onSend={onSend} />
       </div>
@@ -203,17 +195,7 @@ export function ChangesPage({
               </span>
             </div>
           )}
-          {mode === 'review' && changes.length > 0 ? (
-            <ReviewBody
-              review={review}
-              paths={changes.map(c => c.path)}
-              renderFile={path => {
-                const change = changes.find(c => c.path === path);
-
-                return change ? fileCard(change, false, true) : null;
-              }}
-            />
-          ) : mode === 'guide' && changes.length > 0 ? (
+          {mode === 'guide' && changes.length > 0 ? (
             <GuideBody
               review={review}
               paths={changes.map(c => c.path)}
@@ -240,10 +222,10 @@ export function ChangesPage({
   );
 
   /**
-   * A file's card. In the guide, the draft on its lines can also ask about them, and questions show under them; in
-   * the review, the findings show under theirs.
+   * A file's card, with the agent review's findings under the lines they're about. In the guide, the draft on its
+   * lines can also ask about them, and questions show under them.
    */
-  function fileCard(change: FileChange, asking: boolean, findings = false) {
+  function fileCard(change: FileChange, asking: boolean) {
     const path = change.path;
     const asks = asking
       ? review.asks.filter(a => a.path === path && a.startLine !== undefined)
@@ -280,7 +262,7 @@ export function ChangesPage({
             : undefined
         }
         notes={[
-          ...(findings ? findingNotes(review, path) : []),
+          ...findingNotes(review, path),
           ...asks.map(a => ({
             key: a.id,
             side: a.side ?? 'new',

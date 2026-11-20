@@ -68,7 +68,7 @@ import {
 } from './inputs.ts';
 import type {invokeChannels, pushChannels} from './ipc-channels.ts';
 import {
-  type ReviewFindings,
+  type AgentReviewRun,
   type ReviewGuide,
   ReviewQuestion,
   ReviewState,
@@ -291,10 +291,15 @@ export const invokes = {
   generateReviewGuide: returns<ReviewGuide>()(
     z.tuple([Id, Paths.min(1), z.string().min(1).max(200)]),
   ),
-  /** Reviews these changed files with the thread's model for bugs and risks, and saves it under the fingerprint. */
-  reviewChanges: returns<ReviewFindings>()(
+  /**
+   * Starts an agent review of these changed files in a hidden thread of its own, replacing the last one's findings.
+   * Returns at once; the run and its findings are saved in the thread's review as they come.
+   */
+  startAgentReview: returns<AgentReviewRun>()(
     z.tuple([Id, Paths.min(1), z.string().min(1).max(200)]),
   ),
+  /** Stops the thread's running agent review, keeping what it found so far. */
+  stopAgentReview: returns()(z.tuple([Id])),
   /** Answers a question about the thread's change on the side, without touching the conversation. */
   askReview: returns<string>()(z.tuple([Id, ReviewQuestion])),
   /** Artifacts the project's other recent threads showed, newest thread first; `except` is left out. */
@@ -674,6 +679,8 @@ export interface Pushes {
   workspaceChanged: Workspace;
   /** A thread's queued messages changed. */
   queueChanged: {threadId: string; queued: QueuedMessage[]};
+  /** The host changed a thread's review: an agent review started, found something, or ended. */
+  reviewChanged: {threadId: string; review: ReviewState};
   /** A queued git job ran (or failed): its result, to show like any git action's. */
   gitJobFinished: GitJobOutcome;
   /** Settings changed, from any client or the agent. */

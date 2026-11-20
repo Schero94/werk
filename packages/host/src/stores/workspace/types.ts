@@ -76,6 +76,8 @@ export interface ThreadMeta {
   automationId?: string;
   /** The thread whose agent started it, when one did. */
   startedBy?: string;
+  /** The thread whose changes it reviews, when it's an agent review: hidden from lists, opened from that thread. */
+  reviewOf?: string;
   /**
    * What it may do without asking, kept from the app's when it started (or an automation's), so a change in Settings
    * doesn't reach it. Absent on threads from before this was kept, which follow the app's.
@@ -103,6 +105,7 @@ export type ThreadRunOptions = Pick<
   ThreadMeta,
   | 'automationId'
   | 'startedBy'
+  | 'reviewOf'
   | 'policy'
   | 'mcpServers'
   | 'effort'

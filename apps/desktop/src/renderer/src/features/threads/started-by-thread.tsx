@@ -9,10 +9,13 @@ export function StartedByThread({
   parentId,
   threads,
   onOpen,
+  verb = 'Started by',
 }: {
   parentId: string;
   threads: readonly ThreadSummary[];
   onOpen: (threadId: string) => void;
+  /** How it came from the parent, e.g. "Review of" for an agent review. */
+  verb?: string;
 }) {
   const parent = threads.find(t => t.id === parentId);
 
@@ -27,9 +30,7 @@ export function StartedByThread({
       >
         <MessagesSquareIcon size={12} />
         <span className="min-w-0 truncate">
-          {parent
-            ? `Started by ${parent.title}`
-            : 'Started by a deleted thread'}
+          {parent ? `${verb} ${parent.title}` : `${verb} a deleted thread`}
         </span>
         {parent && <ChevronRightIcon size={11} />}
       </Button>

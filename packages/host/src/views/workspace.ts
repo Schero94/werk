@@ -25,6 +25,8 @@ export function workspaceView(
   return {
     projects: store.projects.map(p => store.toPublicProject(p)),
     threads: store.threads
+      // Agent reviews stay out of every list; one is sent only while it's open, from its thread's Files view.
+      .filter(t => !t.reviewOf || t.id === store.activeThreadId)
       .map(t => ({
         ...t,
         status: ctx.threads.status(t.id),

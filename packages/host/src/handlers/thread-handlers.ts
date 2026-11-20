@@ -118,6 +118,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       const meta = store.thread(id);
       if (!meta) return;
       const wasActive = store.activeThreadId === id;
+      ctx.agentReviews.removeReviewers(id);
       ctx.threads.discard(id);
       ctx.queue.clear(id);
       store.deleteThread(id);

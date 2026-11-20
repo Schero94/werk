@@ -41,6 +41,7 @@ import {sandboxMounts, type StoredWorktree} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
+import {AgentReviews} from './threads/agent-review';
 import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
 import {ThreadAttention} from './threads/thread-attention';
 import {ThreadRegistry} from './threads/thread-registry';
@@ -112,6 +113,8 @@ export class AppContext {
   readonly themeChoices: ThemeChoices;
   /** Which threads have news the user hasn't seen. */
   readonly attention: ThreadAttention;
+  /** Agent reviews of threads' changes, each run in a hidden thread of its own. */
+  readonly agentReviews: AgentReviews = new AgentReviews(this);
   /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */
   readonly settingsHost: SettingsHost = {
     view: () => this.settings.toPublic(this.catalog),
@@ -202,6 +205,13 @@ export class AppContext {
         this.queue.onEvent(event);
       },
       onThreadEvent: (threadId, event) => {
+        // A reviewer's work is followed by its review, and isn't the user's to remember.
+        if (store.thread(threadId)?.reviewOf) {
+          this.agentReviews.onThreadEvent(threadId, event);
+
+          return;
+        }
+
         this.memoryWatch.onEvent(threadId, event);
         this.skillWatch.onEvent(threadId, event);
         this.automations.onThreadEvent(threadId, event);
@@ -217,10 +227,11 @@ export class AppContext {
           cloud.setupThreadId === threadId
         )
           store.updateCloud(meta.projectId, {state: 'ready'});
-        // The status change that follows pushes the workspace.
-        this.attention.markUnread(threadId);
+        // The status change that follows pushes the workspace. A review's news shows in its thread's Files view.
+        if (!meta?.reviewOf) this.attention.markUnread(threadId);
       },
       onAttention: threadId => {
+        if (store.thread(threadId)?.reviewOf) return;
         if (this.attention.markUnread(threadId)) this.broadcastWorkspace();
       },
       // Several threads changing at once (or a turn ending, then being marked unread) go out as one workspace push.

@@ -51,7 +51,7 @@ export function usePlace(
     }
 
     const open = workspace.threads.find(t => t.id === activeThreadId);
-    if (!open || open.archivedAt || open.automationId) return;
+    if (!open || open.archivedAt || open.automationId || open.reviewOf) return;
 
     rememberPlaceView(
       {

@@ -63,15 +63,27 @@ test('a saved review reads back, and a missing or broken one reads as empty', as
         },
       ],
     },
+    agentReview: {
+      reviewThreadId: 't-review',
+      fingerprint: '1-abc',
+      paths: ['src/a.ts'],
+      startedAt: 1,
+      status: 'done' as const,
+      activity: ['Read src/a.ts'],
+    },
   };
 
   await writeReview(dir, state);
   assert.deepEqual(await readReview(dir), state);
 
   // Saved before reviews had findings.
-  const {findings: _, ...older} = state;
+  const {findings: _, agentReview: __, ...older} = state;
   await writeFile(join(dir, 'review.json'), JSON.stringify(older));
-  assert.deepEqual(await readReview(dir), {...older, findings: null});
+  assert.deepEqual(await readReview(dir), {
+    ...older,
+    findings: null,
+    agentReview: null,
+  });
 
   await writeFile(join(dir, 'review.json'), '{not json');
   assert.deepEqual(await readReview(dir), EMPTY_REVIEW);

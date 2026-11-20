@@ -22,6 +22,7 @@ import {
   FileView,
   PickFileView,
   ProjectTree,
+  useDirtyPaths,
   versionAt,
 } from '@/features/artifacts';
 import {
@@ -44,7 +45,6 @@ import {
   fileStatus,
   GuideNav,
   type ReviewMode,
-  ReviewNav,
   SourceControl,
   useFileDiffs,
   useGitState,
@@ -503,6 +503,20 @@ export function App() {
     fileChanges,
   );
 
+  // Open files check whether they changed under them each time the agent edits a file, and when a turn ends (a
+  // command may have changed one too).
+  const fileEdits = useItemsDerived(
+    transcript.items,
+    touchesFiles,
+    e => e.length,
+  );
+
+  const filePulse = fileEdits * 2 + (transcript.running ? 1 : 0);
+
+  // Files with unsaved edits, and the one whose tab asks whether to save them before it closes.
+  const unsavedPaths = useDirtyPaths(explorerKey);
+  const [askingClose, setAskingClose] = useState<string | null>(null);
+
   const warnShared = Boolean(currentProject?.warnSharedCommits);
   const git = useGitState(
     session?.threadId ?? null,
@@ -813,6 +827,7 @@ export function App() {
           t =>
             !t.archivedAt &&
             !t.automationId &&
+            !t.reviewOf &&
             samePlace(
               {
                 projectId: t.projectId,
@@ -1245,6 +1260,7 @@ export function App() {
       title: t.title,
       kind: t.pick ? 'explorer' : 'file',
       ...(slash > 0 && {hint: t.path.slice(0, slash)}),
+      ...(!t.pick && unsavedPaths.has(t.path) && {unsaved: true}),
     });
   }
 
@@ -1269,8 +1285,20 @@ export function App() {
   });
 
   // A browser page the agent still works in folds back into the chat's peek rather than closing out from under it.
-  const closeStripTab = (id: string) =>
-    id === tabs.peekBrowser?.id ? toChat() : closeTab(id);
+  // A file with unsaved edits comes to the front and asks whether to save them first.
+  const closeStripTab = (id: string) => {
+    if (id === tabs.peekBrowser?.id) return toChat();
+    const file = fileTabs.tabs.find(t => t.id === id);
+
+    if (file && !file.pick && unsavedPaths.has(file.path)) {
+      selectTab(id);
+      setAskingClose(id);
+
+      return;
+    }
+
+    closeTab(id);
+  };
 
   // The strip from left to right, for the keys that move along it: the chat, the tabs, then an open page.
   const stops = [
@@ -1527,20 +1555,7 @@ export function App() {
                       ),
                       onClose: () => closePage('changes'),
                     }
-                  : showingChanges &&
-                      reviewMode === 'review' &&
-                      reviewState.findings
-                    ? {
-                        files: (
-                          <ReviewNav
-                            review={reviewState}
-                            paths={changes.map(c => c.path)}
-                            onSelect={scrollToFile}
-                          />
-                        ),
-                        onClose: () => closePage('changes'),
-                      }
-                    : null
+                  : null
               }
               contextView={
                 showingContextPage
@@ -1814,8 +1829,16 @@ export function App() {
                           ) : (
                             <FileView
                               tab={t}
+                              scope={explorerKey ?? ''}
                               active={isActive}
+                              pulse={filePulse}
+                              askClose={askingClose === t.id}
                               onBack={toChat}
+                              onClose={() => {
+                                setAskingClose(null);
+                                closeTab(t.id);
+                              }}
+                              onCancelClose={() => setAskingClose(null)}
                             />
                           )}
                         </div>

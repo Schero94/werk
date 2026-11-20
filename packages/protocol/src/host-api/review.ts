@@ -65,6 +65,24 @@ export const ReviewFindings = z.object({
 });
 export type ReviewFindings = z.infer<typeof ReviewFindings>;
 
+/**
+ * The agent review: a full agent in a hidden thread of its own (`reviewThreadId`) reads the change, may run commands, and
+ * reports findings on lines as it goes. The findings land in `ReviewState.findings`.
+ */
+export const AgentReviewRun = z.object({
+  reviewThreadId: z.string().max(100),
+  /** Of the diffs it was started on; another means the files changed since. */
+  fingerprint: z.string().max(200),
+  /** The changed files it was asked to review; findings only go on these. */
+  paths: z.array(z.string().max(4096)).max(10_000),
+  startedAt: z.number(),
+  status: z.enum(['running', 'done', 'failed', 'stopped']),
+  error: z.string().max(4000).optional(),
+  /** What it did so far, a line per step ("Read packages/host/src/app.ts", "Ran pnpm test"), newest last. */
+  activity: z.array(z.string().max(300)).max(40).default([]),
+});
+export type AgentReviewRun = z.infer<typeof AgentReviewRun>;
+
 /** A follow-up question in a question's thread, and its answer. */
 export const ReviewAskReply = z.object({
   question: z.string().min(1).max(10_000),
@@ -101,6 +119,8 @@ export const ReviewState = z.object({
   asks: z.array(ReviewAsk).max(1000),
   /** Reviews saved before findings existed have none. */
   findings: ReviewFindings.nullable().default(null),
+  /** The latest agent review, running or finished; the host's to change. */
+  agentReview: AgentReviewRun.nullable().default(null),
 });
 export type ReviewState = z.infer<typeof ReviewState>;
 
@@ -110,6 +130,7 @@ export const EMPTY_REVIEW: ReviewState = {
   guide: null,
   asks: [],
   findings: null,
+  agentReview: null,
 };
 
 /** What a question is about, for the model answering it. */

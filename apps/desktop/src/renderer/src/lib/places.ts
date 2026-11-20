@@ -41,7 +41,7 @@ export function latestThreadIn(
   let latest: ThreadSummary | null = null;
 
   for (const t of threads) {
-    if (t.archivedAt || t.automationId) continue;
+    if (t.archivedAt || t.automationId || t.reviewOf) continue;
     if (
       !samePlace(
         {

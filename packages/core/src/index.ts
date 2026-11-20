@@ -107,6 +107,8 @@ export {
 } from './intelligence/memory/index.ts';
 export {type Middleware, tokenBudget} from './control/loop/middleware.ts';
 export {Session, type SessionOptions} from './control/loop/session.ts';
+export type {AgentRole} from './intelligence/context/system-prompt.ts';
+export type {AskApproval} from './control/policy/approval-flow.ts';
 export type {Checkpoint} from './control/loop/types.ts';
 export {
   type ExtraTools,

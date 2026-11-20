@@ -510,7 +510,8 @@ export function NewThread({
                 t =>
                   t.projectId === project.id &&
                   t.archivedAt === null &&
-                  !t.automationId,
+                  !t.automationId &&
+                  !t.reviewOf,
               );
 
               return {

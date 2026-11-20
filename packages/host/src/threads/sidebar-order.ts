@@ -30,13 +30,14 @@ function listedWith(
   threads: readonly ThreadMeta[],
   thread: ThreadMeta,
 ): ThreadMeta[] {
-  if (thread.automationId) return [];
+  if (thread.automationId || thread.reviewOf) return [];
 
   return threads.filter(
     t =>
       t.id !== thread.id &&
       !t.archivedAt &&
       !t.automationId &&
+      !t.reviewOf &&
       t.projectId === thread.projectId &&
       t.worktreeId === thread.worktreeId &&
       t.placement === thread.placement,
