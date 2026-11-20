@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import {useState} from 'react';
 
-import {ComposeIcon, PlusIcon} from '@/components/icons';
+import {ComposeIcon} from '@/components/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,7 +51,6 @@ export function TabPath({
   covered,
   onConversation,
   conflicts,
-  onNewArtifact,
 }: {
   /** The thread's id, which the menu copies. Absent for a new thread. */
   threadId?: string;
@@ -68,8 +67,6 @@ export function TabPath({
   onConversation: () => void;
   /** The checkout is mid-merge or has conflicts, and the page to resolve them isn't open: a step that opens it. */
   conflicts?: {count: number; open: () => void} | null;
-  /** Opens the page to start a terminal or open any of the thread's artifacts. */
-  onNewArtifact: () => void;
 }) {
   return (
     <>
@@ -81,7 +78,6 @@ export function TabPath({
         onConversation={onConversation}
         onOpenThread={onOpenThread}
         onNewThread={onNewThread}
-        onNewArtifact={onNewArtifact}
         onArchive={onArchive}
       />
       {conflicts && <Separator />}
@@ -144,7 +140,6 @@ function ThreadStep({
   onConversation,
   onOpenThread,
   onNewThread,
-  onNewArtifact,
   onArchive,
 }: {
   title: string;
@@ -154,7 +149,6 @@ function ThreadStep({
   onConversation: () => void;
   onOpenThread: (id: string) => void;
   onNewThread: () => void;
-  onNewArtifact: () => void;
   onArchive?: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
@@ -242,10 +236,6 @@ function ThreadStep({
         <DropdownMenuItem onClick={onNewThread}>
           <ComposeIcon size={14} />
           New thread
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={onNewArtifact}>
-          <PlusIcon size={14} />
-          New artefact
         </DropdownMenuItem>
         {threads.length > 0 && (
           <>

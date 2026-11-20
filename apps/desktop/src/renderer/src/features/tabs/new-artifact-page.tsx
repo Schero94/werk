@@ -5,7 +5,7 @@ import {
 import {SearchIcon} from 'lucide-react';
 import {type KeyboardEvent, type ReactNode, useState} from 'react';
 
-import {TerminalIcon} from '@/components/icons';
+import {ComposeIcon, TerminalIcon} from '@/components/icons';
 import {ArtifactIcon} from '@/features/artifacts';
 
 /** One of the thread's artifacts, as the page lists it. */
@@ -36,6 +36,7 @@ const ROW =
 export function NewArtifactPage({
   openTabs,
   onOpenTab,
+  onNewThread,
   folders,
   artifacts,
   onNewTerminal,
@@ -45,6 +46,8 @@ export function NewArtifactPage({
 }: {
   openTabs: OpenTabChoice[];
   onOpenTab: (id: string) => void;
+  /** Starts a new thread beside this one. Absent outside a project. */
+  onNewThread?: () => void;
   folders: string[];
   artifacts: ArtifactChoice[];
   /** Absent when the host can't run terminals. */
@@ -61,16 +64,29 @@ export function NewArtifactPage({
   const q = query.trim().toLowerCase();
   const matches = (s: string) => s.toLowerCase().includes(q);
 
+  const create: Item[] = onNewThread
+    ? [
+        {
+          key: 'thread',
+          icon: <ComposeIcon size={16} />,
+          title: 'New thread',
+          note: '',
+          run: onNewThread,
+        },
+      ]
+    : [];
+
   // Folders are addressed by position, and names can repeat.
-  const create: Item[] = onNewTerminal
-    ? (folders.length <= 1 ? [null] : folders).map((name, i) => ({
+  if (onNewTerminal)
+    create.push(
+      ...(folders.length <= 1 ? [null] : folders).map((name, i) => ({
         key: `terminal:${i}`,
         icon: <TerminalIcon size={16} />,
         title: name ? `New terminal in ${name}` : 'New terminal',
         note: '',
         run: () => onNewTerminal(i),
-      }))
-    : [];
+      })),
+    );
 
   if (onNewBrowser)
     create.push({

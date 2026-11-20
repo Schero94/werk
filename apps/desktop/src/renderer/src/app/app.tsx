@@ -1370,7 +1370,6 @@ export function App() {
                         }
                       : null
                   }
-                  onNewArtifact={() => openPage({kind: 'new-artifact'})}
                 />
               )
             }
@@ -1639,6 +1638,7 @@ export function App() {
                             uncover: kind => dispatch({type: 'uncover', kind}),
                             openPage,
                             closePage,
+                            newThread: project ? newThread : undefined,
                             showFiles: () => showFiles(),
                             showTab: setActiveTabId,
                             onAgentCommitAsked: () => setAgentCommitAsked(true),

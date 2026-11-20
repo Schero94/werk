@@ -138,6 +138,8 @@ interface Props {
     uncover(kind: Cover['kind']): void;
     openPage(page: ThreadPage): void;
     closePage(kind: ThreadPage['kind']): void;
+    /** Starts a new thread where the open one works; absent without a project. */
+    newThread?: () => void;
     showFiles(): void;
     /** Brings a tab to the front without making it the one Ctrl+` returns to. */
     showTab(id: string): void;
@@ -426,6 +428,7 @@ function NewArtifact({
     <NewArtifactPage
       openTabs={openTabs}
       onOpenTab={leaving((id: string) => showTab(id))}
+      onNewThread={nav.newThread && leaving(nav.newThread)}
       folders={
         project?.sources.filter(a => a.kind === 'folder').map(a => a.name) ?? []
       }
