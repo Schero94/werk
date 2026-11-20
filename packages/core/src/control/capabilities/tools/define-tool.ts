@@ -39,6 +39,8 @@ export interface RunContext {
   approved?: PendingAction;
   /** The thread's background commands; absent where commands can't outlive their call (subagents, cloud sandboxes). */
   jobs?: Jobs;
+  /** Whether the user steered the turn with a message the agent hasn't read yet. */
+  steered?: () => boolean;
 }
 
 /**

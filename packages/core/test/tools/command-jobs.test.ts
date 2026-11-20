@@ -132,6 +132,37 @@ test('a wait returns early when the user sends a message', async () => {
   jobs.stopAll();
 });
 
+test('a foreground command moves to the background when the user steers, so the agent reads the message now', async () => {
+  const {jobs, ctx} = setup();
+  setTimeout(() => jobs.wake(), 300);
+  const at = Date.now();
+  const r = await run({command: 'sleep 30', timeout_ms: 60_000}, ctx());
+
+  assert.ok(Date.now() - at < 5000);
+  assert.ok(r.ok);
+  assert.match(
+    r.output,
+    /The user sent a message while it ran, so it keeps running as job/,
+  );
+
+  assert.ok(jobs.get(jobId(r.output))?.running);
+  jobs.stopAll();
+});
+
+test('a foreground command started with a message already waiting gets only a moment before moving to the background', async () => {
+  const {jobs, ctx} = setup();
+  const steered = {...ctx(), steered: () => true};
+
+  const quick = await run({command: 'echo hi'}, steered);
+  assert.match(quick.output, /^hi\n+\[exit code 0\]$/);
+
+  const at = Date.now();
+  const slow = await run({command: 'sleep 30', timeout_ms: 60_000}, steered);
+  assert.ok(Date.now() - at < 5000);
+  assert.match(slow.output, /The user sent a message while it ran/);
+  jobs.stopAll();
+});
+
 test('a job the user stopped is reported once, at the next turn', async () => {
   const {jobs, ctx} = setup();
   const id = jobId(

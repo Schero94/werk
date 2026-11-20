@@ -153,6 +153,8 @@ export type Item =
       at?: number;
       /** Long-term memory entries brought up for the agent during the turn, in the order they were. */
       recalled?: RecalledEntry[];
+      /** The user stopped it: it has no closing reply, so its work stays in view rather than folding away. */
+      stopped?: boolean;
     };
 
 /** Answers an approval; `revised` carries the action as the user changed it, for actions that allow it. */
@@ -784,6 +786,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         steps: state.turnSteps,
         at,
         ...(state.turnRecalled?.length && {recalled: state.turnRecalled}),
+        ...(e.status === 'cancelled' && {stopped: true}),
       });
 
       return {

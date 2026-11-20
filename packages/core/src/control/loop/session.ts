@@ -178,6 +178,7 @@ export class Session {
       approvals: this.approvals,
       tools: () => this.tools,
       jobs: () => this.jobs,
+      steered: () => this.steers.length > 0,
       emit,
       checkpoint: pending => this.checkpoint(pending),
       spawn: child => this.spawn(child),
@@ -558,6 +559,9 @@ export class Session {
         mcp: prompt.mcp + (toolParts.mcp ?? 0),
       };
 
+      /** The last step came back empty and was made again. */
+      let retriedEmpty = false;
+
       for (let step = 0; step < this.opts.maxSteps; step++) {
         if (step > 0) await this.memory.keepFitting(turnStart);
         const over = this.budget.overLimit();
@@ -565,12 +569,14 @@ export class Session {
           return finish('context-full', this.budget.contextFullMessage(over));
         let calls: PendingCall[] = [];
         let answered = false;
+        let empty = false;
+        let finishReason: string | undefined;
         await chain(
           this.opts.middleware ?? [],
           m => m.model,
           {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
           async () => {
-            ({calls, answered} = await this.modelStep(
+            ({calls, answered, empty, finishReason} = await this.modelStep(
               abort.signal,
               usage,
               step,
@@ -579,6 +585,22 @@ export class Session {
         );
 
         this.checkpoint();
+
+        // The model ended its reply without a word or a call (some models do when a call fails to come out): ending the
+        // turn there would leave the user with nothing. A message the user sent meanwhile is something to answer;
+        // otherwise the step is made again once, then the turn fails with the reason, so the user sees it and can retry.
+        if (empty) {
+          if (await this.takeSteers()) continue;
+
+          if (!retriedEmpty) {
+            retriedEmpty = true;
+            continue;
+          }
+
+          return finish('failed', emptyReplyMessage(finishReason));
+        }
+
+        retriedEmpty = false;
         // The SDK answered the model's invalid calls itself (e.g. malformed JSON): let the model see the errors and retry.
         if (calls.length === 0 && answered) continue;
 
@@ -878,7 +900,14 @@ export class Session {
     usage: Usage,
     step: number,
     retried = false,
-  ): Promise<{calls: PendingCall[]; answered: boolean}> {
+  ): Promise<{
+    calls: PendingCall[];
+    answered: boolean;
+    /** Neither text nor calls came back; nothing of it was added to the history. */
+    empty: boolean;
+    /** Why the model stopped, as its provider said it. */
+    finishReason?: string;
+  }> {
     const {params, names} = await this.request(step);
     const callStart = Date.now();
     const result = streamText({...params, abortSignal: signal});
@@ -889,6 +918,7 @@ export class Session {
     let written = '';
     // When the reply last moved, so a failed call can say whether the model ever answered.
     let lastPartAt: number | undefined;
+    let finishReason: string | undefined;
 
     try {
       for await (const part of result.fullStream) {
@@ -921,6 +951,7 @@ export class Session {
             break;
 
           case 'finish': {
+            finishReason = part.rawFinishReason ?? part.finishReason;
             const input = part.totalUsage.inputTokens ?? 0;
             const output = part.totalUsage.outputTokens ?? 0;
             usage.inputTokens += input;
@@ -990,6 +1021,10 @@ export class Session {
     }
 
     const responseMessages = await result.responseMessages;
+
+    // Only hidden thinking, if anything: kept out of the history, so the step can be made again as it was.
+    if (!written.trim() && calls.length === 0)
+      return {calls, answered: false, empty: true, finishReason};
     this.messages.push(...responseMessages);
     if (this.budget.contextTokens > 0)
       this.budget.measuredAt = this.messages.length;
@@ -1008,6 +1043,15 @@ export class Session {
     return {
       calls: calls.filter(c => !answered.has(c.toolCallId)),
       answered: answered.size > 0,
+      empty: false,
+      finishReason,
     };
   }
+}
+
+/** Why a turn failed when the model kept ending its reply with nothing in it. */
+function emptyReplyMessage(finishReason: string | undefined): string {
+  return `The model ended its reply twice without writing anything or calling a tool${
+    finishReason ? ` (finish reason: ${finishReason})` : ''
+  }.`;
 }

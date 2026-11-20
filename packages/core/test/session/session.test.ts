@@ -307,6 +307,62 @@ test('a turn stopped while a steered message waits leaves the message untaken', 
   assert.ok(!session.history.some(m => isSteered(m)));
 });
 
+/** A reply with only hidden thinking: no text, no calls. */
+function emptyStep() {
+  const chunks: LanguageModelV4StreamPart[] = [
+    {type: 'reasoning-start', id: 'r'},
+    {type: 'reasoning-delta', id: 'r', delta: 'Let me write the skill'},
+    {type: 'reasoning-end', id: 'r'},
+    {
+      type: 'finish',
+      usage,
+      finishReason: {unified: 'other', raw: 'MALFORMED_FUNCTION_CALL'},
+    },
+  ];
+
+  return {stream: simulateReadableStream({chunks})};
+}
+
+test('an empty reply is asked for again once, and the turn goes on when the second one answers', async () => {
+  const {model, events, session} = setup(
+    [emptyStep(), textStep('Done.')],
+    'approve',
+  );
+
+  await session.handle({type: 'session.message', text: 'write the skill'});
+
+  assert.equal(model.doStreamCalls.length, 2);
+  const finished = events.at(-1);
+  assert.equal(
+    finished?.type === 'turn.finished' && finished.status,
+    'completed',
+  );
+
+  // The empty reply left nothing in the history: the retry saw the conversation as it was.
+  assert.deepEqual(
+    session.history.map(m => m.role),
+    ['user', 'assistant'],
+  );
+});
+
+test('a turn whose replies stay empty fails with the reason, instead of finishing silently', async () => {
+  const {model, events, session} = setup(
+    [emptyStep(), emptyStep(), textStep('never asked for')],
+    'approve',
+  );
+
+  await session.handle({type: 'session.message', text: 'write the skill'});
+
+  assert.equal(model.doStreamCalls.length, 2);
+  const finished = events.at(-1);
+  assert.ok(finished?.type === 'turn.finished');
+  assert.equal(finished.status, 'failed');
+  assert.match(
+    finished.error ?? '',
+    /without writing anything or calling a tool \(finish reason: MALFORMED_FUNCTION_CALL\)/,
+  );
+});
+
 test('steering during the final reply makes the agent answer it before the turn finishes', async () => {
   const {model, events, session} = setup(
     [textStep('Done.'), textStep('Also done.')],

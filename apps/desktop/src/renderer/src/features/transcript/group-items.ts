@@ -139,6 +139,8 @@ function foldTurn(
   end: Extract<Item, {kind: 'turn-end'}>,
   turnsAfter: number,
 ): Grouped[] {
+  // A stopped turn has no reply to sum it up: folding would hide what it did, and any message that steered it.
+  if (end.stopped) return groupActivity(turn);
   const lastReply = turn.findLastIndex(i => i.kind === 'assistant');
   const before =
     lastReply === -1

@@ -50,6 +50,8 @@ export interface ToolRunnerHost {
   readonly approvals: ApprovalFlow;
   tools(): Tools;
   jobs(): Jobs | undefined;
+  /** Whether the user steered the turn with a message the agent hasn't read yet. */
+  steered(): boolean;
   emit(event: CoreEventInput): void;
   checkpoint(pending: readonly ToolResultPart[]): void;
   spawn(opts: ChildOptions): ChildRun;
@@ -175,6 +177,7 @@ export class ToolRunner {
       signal,
       callId: toolCallId,
       ...(jobs && {jobs}),
+      steered: () => this.host.steered(),
       onOutput: chunk => emit({type: 'tool.output', callId: toolCallId, chunk}),
       spawn: child => this.host.spawn(child),
       onAgent: event => {

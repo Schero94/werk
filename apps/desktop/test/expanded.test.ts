@@ -52,6 +52,31 @@ const worked = (items: Item[]): Worked => {
   return found;
 };
 
+test('a stopped turn stays in view, with the message that steered it', () => {
+  const steer: Item = {...user, id: 's', text: 'Merge them', steered: true};
+  const notice: Item = {
+    kind: 'notice',
+    id: 'n',
+    tone: 'info',
+    text: 'Stopped.',
+  };
+
+  const stopped: Item = {...end, stopped: true} as Item;
+  const grouped = groupItems([
+    user,
+    tool('a'),
+    steer,
+    tool('b'),
+    notice,
+    stopped,
+  ]);
+
+  assert.ok(!grouped.some(g => g.kind === 'worked'));
+  assert.ok(grouped.some(g => g.kind === 'user' && g.id === 's'));
+  assert.ok(grouped.some(g => g.kind === 'notice'));
+  assert.equal(activities(grouped).length, 2);
+});
+
 test('the fold stays closed when nothing was opened', () => {
   assert.equal(workedOpen(newExpanded(), worked([...live, end])), false);
 });
