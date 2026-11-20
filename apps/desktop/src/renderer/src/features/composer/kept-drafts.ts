@@ -1,4 +1,4 @@
-import type {Segment} from './composer-input';
+import type {Segment} from './segments';
 
 /** Where unsent text is kept between runs of the app. */
 const KEY = 'rokura.drafts';
