@@ -287,7 +287,7 @@ function FileConflict({
               <Button
                 variant="outline"
                 size="sm"
-                className="aria-pressed:bg-muted"
+                className="aria-pressed:bg-selected"
                 aria-pressed={editing}
                 disabled={locked}
                 onClick={() => setEditing(e => !e)}

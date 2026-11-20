@@ -96,7 +96,7 @@ export function AttachmentChip({
           type="button"
           onClick={onLabel}
           aria-label={`Open ${name}`}
-          className="flex h-full min-w-0 items-center gap-2.5 pr-3.5 pl-2 transition-colors hover:bg-surface"
+          className="flex h-full min-w-0 items-center gap-2.5 pr-3.5 pl-2 transition-colors hover:bg-floor-hover"
         >
           {label}
         </button>
@@ -182,7 +182,7 @@ function FileViewer({
           <button
             type="button"
             onClick={onOpenExternal}
-            className="flex h-7 items-center gap-1.5 rounded-md px-2 type-small text-muted-ink hover:bg-surface hover:text-ink"
+            className="flex h-7 items-center gap-1.5 rounded-md px-2 type-small text-muted-ink hover:bg-floor-hover hover:text-ink"
           >
             <ExternalLinkIcon size={13} />
             {view.kind === 'page' ? 'Open in browser' : 'Open in default app'}
@@ -191,7 +191,7 @@ function FileViewer({
         {onOpenExternal && <div className="mx-1 h-4 w-px bg-hairline" />}
         <DialogClose
           aria-label="Close"
-          className="flex size-7 items-center justify-center rounded-md text-muted-ink hover:bg-surface hover:text-ink"
+          className="flex size-7 items-center justify-center rounded-md text-muted-ink hover:bg-floor-hover hover:text-ink"
         >
           <XIcon size={15} />
         </DialogClose>

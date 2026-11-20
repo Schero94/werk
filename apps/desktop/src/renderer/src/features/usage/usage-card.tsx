@@ -44,7 +44,8 @@ export function UsageCard({
         'flex h-8 w-full cursor-pointer items-center gap-2 rounded-(--radius-sm) px-2 text-left type-small font-medium text-body-strong',
         'transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out)',
         'hover:bg-floor-hover hover:text-ink focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid [&_svg]:text-muted-ink hover:[&_svg]:text-ink',
-        active && 'bg-surface text-ink hover:bg-surface [&_svg]:text-ink',
+        active &&
+          'selected bg-selected text-ink hover:bg-selected [&_svg]:text-ink',
       )}
     >
       <DollarIcon size={14} className="shrink-0" />

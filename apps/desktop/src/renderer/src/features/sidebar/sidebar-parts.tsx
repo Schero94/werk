@@ -56,7 +56,7 @@ function SidebarNav({
       className={cn(
         'flex w-full cursor-pointer justify-start gap-2 rounded-(--radius-sm) border-0 px-2 text-left type-small font-medium text-body-strong transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink aria-expanded:bg-transparent aria-expanded:text-body-strong [&_svg]:text-muted-ink hover:[&_svg]:text-ink',
         active &&
-          'selected bg-surface text-ink hover:bg-surface hover:text-ink [&_svg]:text-ink hover:[&_svg]:text-ink',
+          'selected bg-selected text-ink hover:bg-selected hover:text-ink [&_svg]:text-ink hover:[&_svg]:text-ink',
         className,
       )}
       {...props}
@@ -116,8 +116,8 @@ function SidebarRow({
       className={cn(
         'group/row relative flex h-[30px] items-center rounded-(--radius-sm) text-body-strong transition-[background-color] duration-(--duration-fast) ease-(--ease-out)',
         !header &&
-          'hover:bg-floor-hover has-data-popup-open:bg-floor-hover data-active:has-data-popup-open:bg-surface',
-        active && 'selected bg-surface text-ink hover:bg-surface',
+          'hover:bg-floor-hover has-data-popup-open:bg-floor-hover data-active:has-data-popup-open:bg-selected',
+        active && 'selected bg-selected text-ink hover:bg-selected',
         className,
       )}
       {...props}

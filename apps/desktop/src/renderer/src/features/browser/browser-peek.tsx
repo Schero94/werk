@@ -49,7 +49,7 @@ export function BrowserPeek({
           onClick={() => setMinimized(m => !m)}
           aria-label={minimized ? 'Maximize' : 'Minimize'}
           title={minimized ? 'Maximize' : 'Minimize'}
-          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-soft hover:bg-muted hover:text-ink"
+          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-soft hover:bg-floor-hover hover:text-ink"
         >
           <ToggleIcon size={13} />
         </button>
@@ -58,7 +58,7 @@ export function BrowserPeek({
           onClick={onClose}
           aria-label="Close"
           title="Close (stays open in its tab)"
-          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-soft hover:bg-muted hover:text-ink"
+          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-soft hover:bg-floor-hover hover:text-ink"
         >
           <XIcon size={13} />
         </button>
