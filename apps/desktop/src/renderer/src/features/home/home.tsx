@@ -432,7 +432,7 @@ export function NewThread({
   onOpenMcpSettings,
 }: {
   project: Project;
-  /** Every thread; the page lists this project's most recent ones. */
+  /** The threads in the place the new thread starts in; the page lists this project's most recent ones. */
   threads: ThreadSummary[];
   onOpenThread: (threadId: string) => void;
   /** Opens Settings on the MCP tab. */

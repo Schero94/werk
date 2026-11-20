@@ -351,6 +351,7 @@ export function MainPage(props: Props): ReactNode {
 
     case 'new-thread': {
       if (!project) return null;
+      const {worktreeId, placement} = props.place;
 
       return (
         <McpIconsContext.Provider value={props.mcpIcons}>
@@ -362,7 +363,12 @@ export function MainPage(props: Props): ReactNode {
             }}
             onNewProject={() => nav.openProject(null)}
             composer={props.composer}
-            threads={workspace.threads}
+            // Only the place the new thread starts in: its worktree, or the main checkout here or in the cloud.
+            threads={workspace.threads.filter(t =>
+              worktreeId
+                ? t.worktreeId === worktreeId
+                : !t.worktreeId && (t.placement ?? 'local') === placement,
+            )}
             onOpenThread={id => void host.openThread(id)}
             onOpenMcpSettings={() => nav.openSettings('mcp')}
           />
