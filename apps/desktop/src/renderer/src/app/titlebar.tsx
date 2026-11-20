@@ -1,5 +1,12 @@
 import type {Project} from '@n8n-loop/protocol/host-api/types';
-import {CalendarClockIcon, ChartColumnIcon, InboxIcon} from 'lucide-react';
+import {
+  CalendarClockIcon,
+  ChartColumnIcon,
+  CloudIcon,
+  GitBranchIcon,
+  GitForkIcon,
+  InboxIcon,
+} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
 import {BrainIcon, SettingsIcon} from '@/components/icons';
@@ -22,6 +29,7 @@ export function Titlebar({
   projectTab,
   projectSettings,
   project,
+  place,
   tabs,
   showingUsage = false,
   memory,
@@ -51,6 +59,16 @@ export function Titlebar({
   /** The project being edited, if any. */
   projectSettings: Project | undefined;
   project: Project | undefined;
+  /**
+   * Where the thread works, for a git project: Local's branch, a worktree, or Cloud. Shown after the project name in
+   * the same step, which then starts a new thread there. Absent for a project without git, so its path says nothing
+   * about branches.
+   */
+  place?: {
+    kind: 'branch' | 'worktree' | 'cloud';
+    label: string;
+    onNewThread: () => void;
+  } | null;
   /** The thread's tabs, which end the breadcrumb after the project name. */
   tabs: ReactNode;
   /** The usage page is open; the breadcrumb names it instead of the thread. */
@@ -174,17 +192,42 @@ export function Titlebar({
       ) : (
         project && (
           <Breadcrumb>
+            {/* The project and where it works are one step: both start a new thread in the same place. */}
             <button
               type="button"
-              className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
-              onClick={onNewThread}
-              title={project.sources.map(s => sourceDetail(s)).join('\n')}
+              className={cn(
+                BREADCRUMB_ITEM,
+                BREADCRUMB_LINK,
+                'group/place',
+                place && 'max-w-[320px]',
+              )}
+              onClick={place ? place.onNewThread : onNewThread}
+              title={
+                place
+                  ? `New thread in ${project.name} on ${place.label}`
+                  : project.sources.map(s => sourceDetail(s)).join('\n')
+              }
             >
               <ProjectGlyph icon={project.icon} size={14} />
               {/* Muted like the inactive tabs beside it, darkening on hover with them. */}
               <BreadcrumbText className="text-inherit">
                 {project.name}
               </BreadcrumbText>
+              {place && (
+                // Quieter than the name: it says where, not what.
+                <span className="ml-1 inline-flex min-w-0 items-center gap-1 text-muted-soft transition-colors duration-(--duration-fast) group-hover/place:text-muted-ink">
+                  {place.kind === 'cloud' ? (
+                    <CloudIcon size={14} />
+                  ) : place.kind === 'worktree' ? (
+                    <GitForkIcon size={14} />
+                  ) : (
+                    <GitBranchIcon size={14} />
+                  )}
+                  <BreadcrumbText className="max-w-[180px] text-inherit">
+                    {place.label}
+                  </BreadcrumbText>
+                </span>
+              )}
             </button>
             <BreadcrumbSeparator />
             {tabs}
