@@ -11,10 +11,19 @@ export type ThreadPlan = Omit<Proposal, 'domain' | 'reason'>;
 
 /** Where the host keeps threads; the tool starts and reads other threads only through it. */
 export interface ThreadStarterHost {
-  /** The thread a call would start; throws, saying why, when it can't. */
-  plan(input: {title: string; prompt: string; project?: string}): ThreadPlan;
-  /** Starts the thread the user approved, without opening it; returns what the agent should know after. */
-  start(proposal: Proposal): string;
+  /**
+   * The thread a call would start; throws, saying why, when it can't. With `branch`, it would start in a new worktree
+   * on that branch, cut from `from` or else from the branch this thread is on.
+   */
+  plan(input: {
+    title: string;
+    prompt: string;
+    project?: string;
+    branch?: string;
+    from?: string;
+  }): ThreadPlan | Promise<ThreadPlan>;
+  /** Starts the thread the user approved, without opening it, making its worktree first when it asks for a new one. */
+  start(proposal: Proposal): string | Promise<string>;
   /** How a thread this one started is doing, or all of them when `threadId` is absent, as text for the agent. */
   check(threadId?: string): string;
 }
@@ -41,6 +50,20 @@ const Input = z.object({
     .describe(
       "start: the project to run it in, by name; this thread's project when absent. The user can change it on the card.",
     ),
+  branch: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      "start: run it in a new worktree on this new branch, e.g. 'fix/login-timeout', made when the thread starts. Use it when the work needs its own branch, instead of the new thread moving itself. Name it from the task. On this computer only.",
+    ),
+  from: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      'start, with branch: the branch to cut it from; the branch this thread is on when absent (the default branch for another project).',
+    ),
   thread: z
     .string()
     .optional()
@@ -57,13 +80,15 @@ const Input = z.object({
 });
 
 const DESCRIPTION = `Starts a new thread that works on its own, alongside this one, as if the user had sent it a first message; and checks on the threads this one started.
-- start: proposes a new thread with title and prompt. The user approves it on a card, and may pick another project or worktree for it there, unless they chose to start threads without asking; you get the outcome once they answer. The new thread runs in the background, shows in the sidebar like any thread, and can do everything a thread can, including asking the user. It doesn't report back here.
+- start: proposes a new thread with title and prompt, in this thread's place, or with branch in a new worktree made for it. The user approves it on a card, and may pick another project or worktree for it there, unless they chose to start threads without asking; you get the outcome once they answer. The new thread runs in the background, shows in the sidebar like any thread, and can do everything a thread can, including asking the user. It doesn't report back here.
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
 Use it for work that should go on independently of this thread, e.g. separate tasks the user asked for at once, or a follow-up worth its own thread. For research whose answer you need here, use spawn_agent instead.`;
 
 export interface ThreadToolOptions {
   /** Whether the user lets new threads start without a card, where they were proposed. */
   autoApprove?: () => boolean;
+  /** Whether the user lets worktrees be made without a card; a thread proposed in a new worktree needs this too. */
+  autoApproveWorktree?: () => boolean;
 }
 
 export function threadAppTool(
@@ -74,26 +99,50 @@ export function threadAppTool(
     domain: 'thread',
     description: DESCRIPTION,
     schema: Input,
-    autoApprove: () => Boolean(opts.autoApprove?.()),
-    propose(input) {
+    autoApprove: p =>
+      Boolean(opts.autoApprove?.()) &&
+      (!p.newWorktree || Boolean(opts.autoApproveWorktree?.())),
+    async propose(input) {
       if (input.action === 'check') return null;
       const title = input.title?.trim();
       const prompt = input.prompt?.trim();
+      const branch = input.branch?.trim();
+      const from = input.from?.trim();
       if (!title || !prompt)
         throw new Error('start needs a title and a prompt.');
+      if (from && !branch)
+        throw new Error(
+          'from goes with branch, the new branch to cut from it.',
+        );
 
       return {
         domain: 'thread',
-        ...host.plan({
+        ...(await host.plan({
           title,
           prompt,
           ...(input.project && {project: input.project}),
-        }),
+          ...(branch && {branch}),
+          ...(from && {from}),
+        })),
         ...(input.reason && {reason: input.reason}),
       };
     },
     revise(proposed, revised) {
-      // The user may only move it to another of the places offered, and rename it.
+      const title = revised.title.trim().slice(0, 200) || proposed.title;
+      // The new worktree the agent proposed, as it was: its project, branch and base aren't the user's to change here.
+      if (
+        proposed.newWorktree &&
+        revised.newWorktree &&
+        revised.newWorktree.branch === proposed.newWorktree.branch &&
+        revised.newWorktree.base === proposed.newWorktree.base
+      )
+        return {...proposed, title};
+
+      if (revised.newWorktree)
+        throw new Error("That isn't a worktree this thread can start in.");
+
+      // Else only another of the places offered, which drops the new worktree.
+      const {newWorktree: _, ...rest} = proposed;
       const place = proposed.places.find(
         p =>
           p.projectId === revised.projectId &&
@@ -104,11 +153,11 @@ export function threadAppTool(
       if (!place) throw new Error("That isn't a place this thread can run.");
 
       return {
-        ...proposed,
+        ...rest,
         projectId: place.projectId,
         worktreeId: place.worktreeId,
         placement: place.placement,
-        title: revised.title.trim().slice(0, 200) || proposed.title,
+        title,
       };
     },
     async run(input, approved) {
@@ -116,7 +165,7 @@ export function threadAppTool(
         if (!approved) return ok(host.check(input.thread), 'Checked threads');
 
         return ok(
-          host.start(approved.proposal),
+          await host.start(approved.proposal),
           `Started ${approved.proposal.title}`,
         );
       } catch (err) {

@@ -46,6 +46,9 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
       ...(opts.autoApprove?.threads && {
         autoApprove: opts.autoApprove.threads,
       }),
+      ...(opts.autoApprove?.worktree && {
+        autoApproveWorktree: opts.autoApprove.worktree,
+      }),
     });
   if (!opts.mcp && !opts.settings && !opts.worktree && !opts.threads)
     return {tools};
@@ -63,7 +66,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     : '';
 
   const threads = opts.threads
-    ? `\n\nTo hand work to a new thread that runs on its own beside this one, e.g. separate tasks the user asked for at once, use ${APP_TOOLS.thread} (in the ${ROKURA_NAMESPACE} namespace). The user approves each new thread on a card, unless they chose to start threads without asking.`
+    ? `\n\nTo hand work to a new thread that runs on its own beside this one, e.g. separate tasks the user asked for at once, use ${APP_TOOLS.thread} (in the ${ROKURA_NAMESPACE} namespace). When that work needs its own branch, pass branch so the thread starts in a new worktree, rather than telling it to move itself, unless the user's current request or a saved preference calls for working directly in the existing checkout; then leave branch out. The user approves each new thread on a card, unless they chose to start threads without asking.`
     : '';
 
   // How each tool is used (the catalog of servers, where config lives) is in its own description.

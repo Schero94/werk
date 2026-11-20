@@ -86,6 +86,18 @@ export const AppProposal = z.discriminatedUnion('domain', [
     placement: z.enum(['local', 'cloud']),
     /** Every place it could run, for the card's picker. */
     places: z.array(ThreadPlace).max(500),
+    /**
+     * Make a new worktree in the project on this computer and start the thread there, instead of in one of `places`.
+     * Only the agent proposes one; the user may keep it or pick an existing place instead, which drops it.
+     */
+    newWorktree: z
+      .object({
+        /** The new branch. */
+        branch: z.string().min(1).max(200),
+        /** The branch it's cut from. */
+        base: z.string().min(1).max(200),
+      })
+      .optional(),
     /** Why the agent wants a new thread, in its words. */
     reason: z.string().max(500).optional(),
   }),
@@ -111,7 +123,10 @@ export function describeProposal(p: AppProposal): string {
     return p.action === 'create'
       ? `Move this thread to a new worktree on ${p.branch}`
       : `Move this thread to ${p.to}`;
-  if (p.domain === 'thread') return `Start a new thread: ${p.title}`;
+  if (p.domain === 'thread')
+    return p.newWorktree
+      ? `Start a new thread in a new worktree on ${p.newWorktree.branch}: ${p.title}`
+      : `Start a new thread: ${p.title}`;
 
   return describeSettings(p.request, p.subject);
 }

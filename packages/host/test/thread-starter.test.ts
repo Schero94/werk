@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {existsSync, mkdtempSync, realpathSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -7,15 +8,35 @@ import {test} from 'node:test';
 import type {CoreEvent} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../src/app-context.ts';
+import {GitLocks} from '../src/git/git-locks.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
 import {threadStarterHost} from '../src/threads/thread-starter.ts';
 
-function setup() {
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();
+
+function setup(opts: {failStart?: boolean} = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-starter-'));
   const store = new WorkspaceStore(null, dir);
+  // App's folder is a git checkout on main, with one commit.
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'a-')));
+  git(repo, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(repo, 'a.txt'), 'one\n');
+  git(repo, 'add', '.');
+  git(
+    repo,
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-qm',
+    'init',
+  );
+
   const app = store.createProject({
     name: 'App',
-    sources: [{kind: 'folder', path: mkdtempSync(path.join(tmpdir(), 'a-'))}],
+    sources: [{kind: 'folder', path: repo}],
   });
 
   // App is a git checkout; Docs is a plain folder.
@@ -40,15 +61,18 @@ function setup() {
 
   const ctx = {
     store,
-    env: {},
+    env: {dataDir: path.join(dir, 'data')},
+    gitLocks: new GitLocks(),
     settings: {modelFor: (id?: string) => ({id: id ?? 'default'})},
     placements: () => ['local'],
     runtime: () => ({}),
     gitQueue: {holds: () => false},
     queue: {add: () => null},
     broadcastWorkspace: () => {},
-    startTurn: (threadId: string, m: {text: string}) =>
-      started.push({threadId, text: m.text}),
+    startTurn: (threadId: string, m: {text: string}) => {
+      if (opts.failStart) throw new Error('No key for that model.');
+      started.push({threadId, text: m.text});
+    },
     threads: {
       status: () => 'idle',
       peekEvents: (id: string) => events.get(id) ?? [],
@@ -57,6 +81,7 @@ function setup() {
   } as unknown as AppContext;
 
   return {
+    repo,
     store,
     app,
     docs,
@@ -67,9 +92,13 @@ function setup() {
   };
 }
 
-test('a new thread runs where this one does by default, and can go to any project; checkouts go by their default branch', () => {
+test('a new thread runs where this one does by default, and can go to any project; checkouts go by their default branch', async () => {
   const {host, app, docs} = setup();
-  const plan = host.plan({title: 'Write notes', prompt: 'Draft the notes.'});
+  const plan = await host.plan({
+    title: 'Write notes',
+    prompt: 'Draft the notes.',
+  });
+
   assert.equal(plan.projectId, app.id);
   assert.equal(plan.worktreeId, null);
   assert.equal(plan.placement, 'local');
@@ -78,18 +107,22 @@ test('a new thread runs where this one does by default, and can go to any projec
     ['App/main', 'Docs/Project folder'],
   );
 
-  const elsewhere = host.plan({title: 't', prompt: 'p', project: 'docs'});
+  const elsewhere = await host.plan({title: 't', prompt: 'p', project: 'docs'});
   assert.equal(elsewhere.projectId, docs.id);
-  assert.throws(
-    () => host.plan({title: 't', prompt: 'p', project: 'Nope'}),
+  await assert.rejects(
+    async () => host.plan({title: 't', prompt: 'p', project: 'Nope'}),
     /no project called Nope/,
   );
 });
 
-test('starting a thread makes it with the planned id, links it to its parent and sends the prompt', () => {
+test('starting a thread makes it with the planned id, links it to its parent and sends the prompt', async () => {
   const {host, store, parent, started} = setup();
-  const plan = host.plan({title: 'Write notes', prompt: 'Draft the notes.'});
-  const text = host.start({domain: 'thread', ...plan});
+  const plan = await host.plan({
+    title: 'Write notes',
+    prompt: 'Draft the notes.',
+  });
+
+  const text = await host.start({domain: 'thread', ...plan});
 
   const child = store.thread(plan.threadId);
   assert.ok(child);
@@ -101,27 +134,89 @@ test('starting a thread makes it with the planned id, links it to its parent and
   ]);
 
   assert.match(text, /Started the thread "Write notes"/);
-  assert.throws(
-    () => host.start({domain: 'thread', ...plan}),
+  await assert.rejects(
+    async () => host.start({domain: 'thread', ...plan}),
     /already been started/,
   );
 });
 
-test('a place that is not offered is refused', () => {
+test('a place that is not offered is refused', async () => {
   const {host} = setup();
-  const plan = host.plan({title: 't', prompt: 'p'});
-  assert.throws(
-    () => host.start({domain: 'thread', ...plan, worktreeId: 'gone'}),
+  const plan = await host.plan({title: 't', prompt: 'p'});
+  await assert.rejects(
+    async () => host.start({domain: 'thread', ...plan, worktreeId: 'gone'}),
     /isn't there anymore/,
   );
 });
 
-test('check reports only the threads this one started, with what they last wrote', () => {
+test('with a branch, the thread starts in a new worktree cut from the branch this thread is on', async () => {
+  const {host, store, app, repo, started} = setup();
+  git(repo, 'switch', '-q', '-c', 'spike');
+
+  const plan = await host.plan({
+    title: 'Login fix',
+    prompt: 'Fix login.',
+    branch: 'fix/login',
+  });
+
+  assert.deepEqual(plan.newWorktree, {branch: 'fix/login', base: 'spike'});
+  assert.equal(plan.worktreeId, null);
+  // Nothing is made until the user approves.
+  assert.equal(store.project(app.id)!.worktrees?.length ?? 0, 0);
+
+  const text = await host.start({domain: 'thread', ...plan});
+  const [made] = store.project(app.id)!.worktrees!;
+  assert.ok(made);
+  assert.equal(made.repos[0]!.branch, 'fix/login');
+  assert.ok(existsSync(made.repos[0]!.path));
+  assert.equal(store.thread(plan.threadId)!.worktreeId, made.id);
+  assert.deepEqual(started, [{threadId: plan.threadId, text: 'Fix login.'}]);
+  assert.match(text, /a new worktree on fix\/login, cut from spike/);
+});
+
+test('with a branch, from picks the base; a taken or unknown branch is refused when planned', async () => {
+  const {host, repo} = setup();
+  git(repo, 'branch', 'taken');
+
+  const plan = await host.plan({
+    title: 't',
+    prompt: 'p',
+    branch: 'fix/a',
+    from: 'taken',
+  });
+
+  assert.equal(plan.newWorktree?.base, 'taken');
+  await assert.rejects(
+    async () => host.plan({title: 't', prompt: 'p', branch: 'taken'}),
+    /a branch called taken already/,
+  );
+
+  await assert.rejects(
+    async () =>
+      host.plan({title: 't', prompt: 'p', branch: 'fix/b', from: 'nope'}),
+    /no branch called nope/,
+  );
+});
+
+test('a new worktree goes again when its thread cannot start', async () => {
+  const {host, store, app, repo} = setup({failStart: true});
+  const plan = await host.plan({title: 't', prompt: 'p', branch: 'fix/c'});
+  await assert.rejects(
+    async () => host.start({domain: 'thread', ...plan}),
+    /No key/,
+  );
+
+  assert.equal(store.project(app.id)!.worktrees?.length ?? 0, 0);
+  assert.equal(store.thread(plan.threadId), undefined);
+  assert.equal(git(repo, 'branch', '--list', 'fix/c'), '');
+});
+
+test('check reports only the threads this one started, with what they last wrote', async () => {
   const {host, store, app, events} = setup();
   assert.equal(host.check(), "This thread hasn't started any threads.");
 
-  const plan = host.plan({title: 'Write notes', prompt: 'Draft.'});
-  host.start({domain: 'thread', ...plan});
+  const plan = await host.plan({title: 'Write notes', prompt: 'Draft.'});
+  await host.start({domain: 'thread', ...plan});
   events.set(plan.threadId, [
     {type: 'turn.started'},
     {type: 'assistant.delta', text: 'Notes are in NOTES.md.'},

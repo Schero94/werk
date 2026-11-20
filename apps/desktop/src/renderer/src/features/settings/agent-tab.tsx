@@ -240,7 +240,7 @@ export function AgentTab({
           </SettingsRow>
           <SettingsRow
             title="Start threads without asking"
-            description="The agent starts new threads without a card, in the project and worktree it picked."
+            description="The agent starts new threads without a card, in the project and worktree it picked. A thread in a new worktree also needs worktrees to be allowed."
           >
             <Switch
               checked={settings.autoThreads}

@@ -8,6 +8,10 @@ import {
 } from '@n8n-loop/protocol/host-api/automations';
 
 import type {AppContext} from '../app-context';
+import {localRepos} from '../git/git';
+import {requireRoots} from '../worktrees/place-machine';
+import {worktreePlaces} from '../worktrees/worktree-service';
+import * as wt from '../worktrees/worktrees';
 
 /** How much of a thread's last answer `check` gives the agent about one thread. */
 const ANSWER_CHARS = 4000;
@@ -15,13 +19,80 @@ const ANSWER_CHARS = 4000;
 /**
  * Lets the agent in one thread start others: a thread in a place the user picks on the card (this thread's own by
  * default), on this thread's model, whose first turn starts without opening it. The new thread remembers which one
- * started it.
+ * started it. The agent may also ask for a new worktree for it, on this computer, which is made only once the user
+ * approves, right before the thread starts there.
  */
 export function threadStarterHost(
   ctx: AppContext,
   parentId: string,
 ): ThreadStarterHost {
   const {store} = ctx;
+  const {exclusive, machineFor} = worktreePlaces(ctx);
+
+  /** The branch a new worktree for a thread in `projectId` is cut from, checked against the project's repositories. */
+  async function baseFor(
+    projectId: string,
+    branch: string,
+    from: string | undefined,
+  ): Promise<string> {
+    const roots = await requireRoots(machineFor(projectId, 'local'));
+    const first = roots[0]!;
+    const g = localRepos;
+    if (await g.branchExists(first, branch))
+      throw new Error(
+        `There's a branch called ${branch} already. Pick another name, or start the thread in an existing place.`,
+      );
+
+    if (from) {
+      if (
+        !(await g.branchExists(first, from)) &&
+        !(await g.remoteBranchExists(first, from))
+      )
+        throw new Error(`There's no branch called ${from}.`);
+
+      return from;
+    }
+
+    // The branch this thread works on, when the new one is in the same project here; else the default one.
+    const parent = own();
+    const here =
+      parent?.projectId === projectId && parent.placement === 'local'
+        ? parent.worktreeId
+          ? store
+              .project(projectId)
+              ?.worktrees?.find(w => w.id === parent.worktreeId)?.repos[0]
+              ?.branch
+          : await g.currentBranch(first)
+        : null;
+
+    const base = here ?? (await g.defaultBranch(first));
+    if (!base) throw new Error('That project has no commits to branch from.');
+
+    return base;
+  }
+
+  /** Makes the approved new worktree, under the project's git lock so handoffs side by side take turns. */
+  function makeWorktree(
+    projectId: string,
+    {branch, base}: {branch: string; base: string},
+  ) {
+    return exclusive(projectId, 'local', async () => {
+      const m = machineFor(projectId, 'local');
+      const roots = await requireRoots(m);
+      const id = randomUUID();
+      const repos = await wt.createWorktrees(
+        roots,
+        m.dirFor(id),
+        branch,
+        base,
+        m.g,
+      );
+
+      store.addWorktree(projectId, {id, createdAt: Date.now(), repos});
+
+      return {id, repos};
+    });
+  }
 
   const places = (): ThreadPlace[] => {
     const cloudReady = ctx.placements().includes('cloud');
@@ -98,7 +169,7 @@ export function threadStarterHost(
   };
 
   return {
-    plan({title, prompt, project}): ThreadPlan {
+    async plan({title, prompt, project, branch, from}): Promise<ThreadPlan> {
       const parent = own();
       if (!parent) throw new Error('This thread is gone.');
       const all = places();
@@ -133,6 +204,32 @@ export function threadStarterHost(
       if (!place)
         throw new Error('That project has nowhere to run a thread right now.');
 
+      if (branch) {
+        // A new worktree goes on this computer, next to the project's main checkout.
+        const main = all.find(
+          p =>
+            p.projectId === projectId &&
+            p.worktreeId === null &&
+            p.placement === 'local',
+        );
+
+        if (!main)
+          throw new Error(
+            "A new worktree for a thread can only be made on this computer, and this project can't run one here. Leave out branch.",
+          );
+
+        return {
+          threadId: randomUUID(),
+          title,
+          prompt,
+          projectId,
+          worktreeId: null,
+          placement: 'local',
+          places: all,
+          newWorktree: {branch, base: await baseFor(projectId, branch, from)},
+        };
+      }
+
       return {
         threadId: randomUUID(),
         title,
@@ -144,7 +241,7 @@ export function threadStarterHost(
       };
     },
 
-    start(p: Extract<AppProposal, {domain: 'thread'}>): string {
+    async start(p: Extract<AppProposal, {domain: 'thread'}>): Promise<string> {
       const parent = own();
       if (!parent) throw new Error('This thread is gone.');
       if (store.thread(p.threadId))
@@ -153,8 +250,9 @@ export function threadStarterHost(
       const place = places().find(
         x =>
           x.projectId === p.projectId &&
-          x.worktreeId === p.worktreeId &&
-          x.placement === p.placement,
+          (p.newWorktree
+            ? x.worktreeId === null && x.placement === 'local'
+            : x.worktreeId === p.worktreeId && x.placement === p.placement),
       );
 
       if (!place)
@@ -168,33 +266,58 @@ export function threadStarterHost(
       // Throws, saying why, when the project has no folder or the model has no key.
       ctx.runtime(p.projectId, null);
 
-      const thread = store.createThread(
-        p.projectId,
-        p.title,
-        model.id,
-        p.worktreeId ?? undefined,
-        p.placement,
-        {id: p.threadId, startedBy: parentId},
-      );
+      const made = p.newWorktree
+        ? await makeWorktree(p.projectId, p.newWorktree)
+        : null;
+
+      // Made just for this thread and still empty, so it goes again when the thread can't start.
+      const unmake = async () => {
+        if (!made) return;
+        store.removeWorktree(p.projectId, made.id);
+        await wt
+          .removeWorktrees(made.repos, {deleteBranch: true, force: true})
+          .catch(() => {});
+      };
+
+      let threadId: string | null = null;
 
       try {
+        const thread = store.createThread(
+          p.projectId,
+          p.title,
+          model.id,
+          made?.id ?? p.worktreeId ?? undefined,
+          p.placement,
+          {id: p.threadId, startedBy: parentId},
+        );
+
+        threadId = thread.id;
         const message = {text: p.prompt, attachments: []};
         // A git change waiting to run in its place goes first; the message waits for it.
         if (ctx.gitQueue.holds(thread.id)) ctx.queue.add(thread.id, message);
         else ctx.startTurn(thread.id, message);
       } catch (err) {
-        ctx.threads.discard(thread.id);
-        store.deleteThread(thread.id);
+        if (threadId) {
+          ctx.threads.discard(threadId);
+          store.deleteThread(threadId);
+        }
+
+        await unmake();
+        ctx.broadcastWorkspace();
         throw err;
       }
 
       ctx.broadcastWorkspace();
+      const name = p.newWorktree
+        ? `a new worktree on ${p.newWorktree.branch}, cut from ${p.newWorktree.base}`
+        : place.name;
+
       const where =
         place.projectId === parent.projectId
-          ? place.name
-          : `${place.projectName}, ${place.name}`;
+          ? name
+          : `${place.projectName}, ${name}`;
 
-      return `Started the thread "${p.title}" (id ${thread.id}) in ${where}. It works on its own and doesn't report back; check on it with action check.`;
+      return `Started the thread "${p.title}" (id ${threadId}) in ${where}. It works on its own and doesn't report back; check on it with action check.`;
     },
 
     check(threadId) {

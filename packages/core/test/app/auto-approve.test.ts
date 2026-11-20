@@ -34,7 +34,7 @@ const worktreeHost = (changes: string[]): WorktreeHost => ({
 });
 
 const threadHost: ThreadStarterHost = {
-  plan: ({title, prompt}) => ({
+  plan: ({title, prompt, branch, from}) => ({
     threadId: 't2',
     title,
     prompt,
@@ -49,7 +49,15 @@ const threadHost: ThreadStarterHost = {
         placement: 'local',
         name: 'Local',
       },
+      {
+        projectId: 'p1',
+        projectName: 'App',
+        worktreeId: 'w1',
+        placement: 'local',
+        name: 'spike',
+      },
     ],
+    ...(branch && {newWorktree: {branch, base: from ?? 'spike'}}),
   }),
   start: () => 'started',
   check: () => '',
@@ -85,6 +93,88 @@ test('new threads ask by default and start without a card when allowed', async (
   assert.equal(
     await decide(threadAppTool(threadHost, {autoApprove: () => true}), start),
     'allow',
+  );
+});
+
+test('a thread in a new worktree starts without a card only when both threads and worktrees are allowed', async () => {
+  const inWorktree = {...start, branch: 'fix/login'};
+  assert.equal(await decide(threadAppTool(threadHost), inWorktree), 'ask');
+  assert.equal(
+    await decide(
+      threadAppTool(threadHost, {autoApprove: () => true}),
+      inWorktree,
+    ),
+    'ask',
+  );
+
+  assert.equal(
+    await decide(
+      threadAppTool(threadHost, {autoApproveWorktree: () => true}),
+      inWorktree,
+    ),
+    'ask',
+  );
+
+  assert.equal(
+    await decide(
+      threadAppTool(threadHost, {
+        autoApprove: () => true,
+        autoApproveWorktree: () => true,
+      }),
+      inWorktree,
+    ),
+    'allow',
+  );
+});
+
+test('from needs a branch to cut', async () => {
+  await assert.rejects(
+    async () =>
+      threadAppTool(threadHost).policy.approval?.(
+        {...start, from: 'main'},
+        ctx,
+      ),
+    /from goes with branch/,
+  );
+});
+
+test('on the card the user keeps the new worktree, or picks an existing place, which drops it', async () => {
+  const approval = await threadAppTool(threadHost).policy.approval?.(
+    {...start, branch: 'fix/login', from: 'main'},
+    ctx,
+  );
+
+  assert.ok(approval && approval.action.kind === 'app');
+  const proposed = approval.action.proposal;
+  assert.ok(proposed.domain === 'thread');
+  assert.deepEqual(proposed.newWorktree, {branch: 'fix/login', base: 'main'});
+
+  const kept = approval.revise!({
+    kind: 'app',
+    proposal: {...proposed, title: 'Renamed'},
+  });
+
+  assert.ok(kept.kind === 'app' && kept.proposal.domain === 'thread');
+  assert.deepEqual(kept.proposal.newWorktree, proposed.newWorktree);
+  assert.equal(kept.proposal.title, 'Renamed');
+
+  const {newWorktree: _, ...existing} = proposed;
+  const moved = approval.revise!({
+    kind: 'app',
+    proposal: {...existing, worktreeId: 'w1'},
+  });
+
+  assert.ok(moved.kind === 'app' && moved.proposal.domain === 'thread');
+  assert.equal(moved.proposal.newWorktree, undefined);
+  assert.equal(moved.proposal.worktreeId, 'w1');
+
+  assert.throws(
+    () =>
+      approval.revise!({
+        kind: 'app',
+        proposal: {...proposed, newWorktree: {branch: 'other', base: 'main'}},
+      }),
+    /isn't a worktree/,
   );
 });
 
