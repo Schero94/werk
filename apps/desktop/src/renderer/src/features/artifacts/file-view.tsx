@@ -22,7 +22,7 @@ import {
 import {CompareEditor, FileEditor} from '@/features/changes/lazy-viewers';
 import {host, local as localApi} from '@/lib/host';
 
-import {changedLines, setDraft, useDraft} from './file-drafts';
+import {changedLines, getDraft, setDraft, useDraft} from './file-drafts';
 import {ArtifactIcon, IconButton} from './parts';
 import type {FileTab} from './use-file-tabs';
 
@@ -33,6 +33,18 @@ type Rendered = 'rendered' | 'source';
 /** A word in the bar about what just happened, gone after a moment. */
 type Note = 'saved' | 'updated' | null;
 
+/** What a new file's tab shows until it's on disk: an empty text file at its path ("folder-name/rest"). */
+function blankFile(path: string): FileArtifact {
+  const cut = path.indexOf('/');
+
+  return {
+    type: 'text',
+    folder: cut < 0 ? '' : path.slice(0, cut),
+    relative: path.slice(cut + 1),
+    text: '',
+  };
+}
+
 /**
  * A project file open in its own tab: Markdown rendered (or as source), an HTML page live in a sandbox like a
  * preview, an image as itself, and code (or Markdown's source) in the editor, where it can be changed and saved.
@@ -40,6 +52,9 @@ type Note = 'saved' | 'updated' | null;
  * It's read when the tab opens, when it comes to the front, on Reload and whenever the agent edits a file: a file
  * with no unsaved edits takes the agent's changes as they come. One with unsaved edits keeps them and asks which
  * version to keep, and can't be saved over the agent's until one is picked.
+ *
+ * A new file the user named has a draft marked `created` and nothing on disk: the tab opens empty in the editor and
+ * the first save creates it. If the agent makes the same file first, the user picks which version to keep.
  */
 export function FileView({
   tab,
@@ -50,6 +65,7 @@ export function FileView({
   onBack,
   onClose,
   onCancelClose,
+  onCreated,
 }: {
   tab: FileTab;
   /** The thread the tab belongs to: its unsaved edits are kept under it. */
@@ -63,10 +79,19 @@ export function FileView({
   onBack: () => void;
   onClose: () => void;
   onCancelClose: () => void;
+  /** A new file was saved for the first time: it's on disk now. */
+  onCreated?: (path: string) => void;
 }) {
-  const [file, setFile] = useState<FileArtifact | null>(null);
+  // A new file has nothing to read yet; its tab starts on an empty one, in the editor (a Markdown file's source).
+  const [file, setFile] = useState<FileArtifact | null>(() =>
+    getDraft(scope, tab.path)?.created ? blankFile(tab.path) : null,
+  );
+
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<Rendered>('rendered');
+  const [view, setView] = useState<Rendered>(() =>
+    getDraft(scope, tab.path)?.created ? 'source' : 'rendered',
+  );
+
   const [note, setNote] = useState<Note>(null);
   const [flash, setFlash] = useState<{start: number; end: number}[]>([]);
   const [comparing, setComparing] = useState(false);
@@ -77,6 +102,8 @@ export function FileView({
   // Read in effects and callbacks without re-subscribing them on every keystroke.
   const latest = useRef({file, draft});
   latest.current = {file, draft};
+  // Counts saves: a read begun before the last save may have seen the file before it, so what it got is dropped.
+  const saves = useRef(0);
 
   const local = localApi();
 
@@ -84,11 +111,25 @@ export function FileView({
   const load = useCallback(
     (quiet = false) => {
       let live = true;
+      const at = saves.current;
+      const current = () => live && at === saves.current;
       host.readFile(tab.path).then(
         f => {
-          if (!live) return;
+          if (!current()) return;
           setError(null);
           const {file: was, draft: d} = latest.current;
+
+          // A new file is on disk before the user saved it: the agent made it too. The same text, or something that
+          // can't be edited, is simply taken; otherwise the user picks which to keep.
+          if (d?.created) {
+            setFile(f);
+            if (f.type !== 'text' || f.text === d.text)
+              setDraft(scope, tab.path, null);
+            else if (f.text !== d.theirs)
+              setDraft(scope, tab.path, {...d, theirs: f.text});
+
+            return;
+          }
 
           if (f.type !== 'text' || !quiet || was?.type !== 'text') {
             setFile(f);
@@ -114,7 +155,22 @@ export function FileView({
           setFlash([lines]);
           setNote('updated');
         },
-        (err: Error) => live && setError(err.message),
+        (err: Error) => {
+          if (!current()) return;
+          const d = latest.current.draft;
+
+          if (!d?.created) {
+            setError(err.message);
+
+            return;
+          }
+
+          // A new file not on disk (yet, or again: one the agent made and removed leaves nothing to pick).
+          setError(null);
+          setFile(blankFile(tab.path));
+          if (d.theirs !== undefined)
+            setDraft(scope, tab.path, {...d, theirs: undefined});
+        },
       );
 
       return () => {
@@ -134,8 +190,10 @@ export function FileView({
     if (pulse !== was.pulse || (active && !was.active)) return load(true);
   }, [pulse, active, load]);
 
+  // Unless something in the tab has it already (a new file's editor).
   useEffect(() => {
-    if (active) root.current?.focus();
+    if (active && !root.current?.contains(document.activeElement))
+      root.current?.focus();
   }, [active]);
 
   useEffect(() => {
@@ -147,7 +205,8 @@ export function FileView({
 
   const text = file?.type === 'text' ? file.text : null;
   const shown = draft?.text ?? text;
-  const dirty = !!draft && draft.text !== draft.base;
+  const dirty = !!draft && (draft.text !== draft.base || !!draft.created);
+  const created = !!draft?.created;
   const conflict = draft?.theirs !== undefined;
   const markdown = file?.type === 'text' && isMarkdown(file.relative);
 
@@ -174,7 +233,12 @@ export function FileView({
       setBusy(true);
 
       try {
-        const result = await host.saveFile(tab.path, d.text, over ?? d.base);
+        // A new file is created, never written over one that's there by now (null: only if nothing is).
+        const result = await host.saveFile(
+          tab.path,
+          d.text,
+          over ?? (d.created ? null : d.base),
+        );
 
         if (!result.saved) {
           setDraft(scope, tab.path, {...d, theirs: result.text});
@@ -182,10 +246,12 @@ export function FileView({
           return false;
         }
 
+        saves.current++;
         setFile({...f, text: d.text});
         setDraft(scope, tab.path, null);
         setComparing(false);
         setNote('saved');
+        if (d.created) onCreated?.(tab.path);
 
         return true;
       } catch (err) {
@@ -196,7 +262,7 @@ export function FileView({
         setBusy(false);
       }
     },
-    [busy, scope, tab.path],
+    [busy, scope, tab.path, onCreated],
   );
 
   const keepMine = () => {
@@ -211,6 +277,8 @@ export function FileView({
     setDraft(scope, tab.path, null);
     setComparing(false);
     if (lines) setFlash([lines]);
+    // The agent's new file is the one kept: it's on disk.
+    if (d.created) onCreated?.(tab.path);
   };
 
   const revert = () => {
@@ -309,6 +377,7 @@ export function FileView({
           onChange={edit}
           onSave={() => void save()}
           flash={flash}
+          autoFocus={active && created}
         />
       </div>
     );
@@ -337,6 +406,11 @@ export function FileView({
           {file?.relative ?? tab.path}
         </span>
         <span className="flex-1" />
+        {created && !conflict && !note && (
+          <span className="shrink-0 type-caption text-muted-soft">
+            New file · not on disk until you save
+          </span>
+        )}
         {note && (
           <span className="shrink-0 type-caption text-muted-soft">
             {note === 'saved' ? 'Saved' : 'Updated by the agent'}
@@ -354,10 +428,13 @@ export function FileView({
         )}
         {dirty && !conflict ? (
           <>
-            <Button variant="outline" size="sm" onClick={revert}>
-              <RotateCcwIcon size={13} />
-              Revert
-            </Button>
+            {/* A new file has nothing to go back to: closing it without saving drops it. */}
+            {!created && (
+              <Button variant="outline" size="sm" onClick={revert}>
+                <RotateCcwIcon size={13} />
+                Revert
+              </Button>
+            )}
             <Button size="sm" disabled={busy} onClick={() => void save()}>
               Save
               <span className="font-normal opacity-60">⌘S</span>
@@ -396,7 +473,9 @@ export function FileView({
         <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-y border-hairline bg-surface px-4 py-1.5">
           <TriangleAlertIcon size={14} className="shrink-0 text-warning-ink" />
           <span className="min-w-0 flex-1 type-small text-muted-ink">
-            The agent changed this file while you were editing it.
+            {created
+              ? 'The agent created this file while you were writing it.'
+              : 'The agent changed this file while you were editing it.'}
           </span>
           <span className="flex flex-wrap items-center gap-1.5">
             <Button
@@ -438,8 +517,12 @@ export function FileView({
             <DialogTitle>Save changes to {tab.title}?</DialogTitle>
             <DialogDescription>
               {conflict
-                ? 'The agent changed it too. Your edits are lost if you close it now.'
-                : 'Your edits are lost if you close it without saving.'}
+                ? created
+                  ? 'The agent created it too. Your text is lost if you close it now.'
+                  : 'The agent changed it too. Your edits are lost if you close it now.'
+                : created
+                  ? "It isn't on disk yet: closing without saving leaves nothing behind."
+                  : 'Your edits are lost if you close it without saving.'}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

@@ -1,7 +1,7 @@
 import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {readdir, readFile, stat, writeFile} from 'node:fs/promises';
-import {extname, join, posix, relative} from 'node:path';
+import {mkdir, readdir, readFile, stat, writeFile} from 'node:fs/promises';
+import {dirname, extname, join, posix, relative} from 'node:path';
 
 import type {
   CodeMatch,
@@ -263,12 +263,13 @@ export function fileHandlers(
         : [];
   }
 
-  function find(path: string) {
+  /** The file in the open local project, or null; one that isn't there yet only with `missingToo`, for creating it. */
+  function find(path: string, missingToo = false) {
     const projectId = store.activeProjectId;
     if (!projectId || !store.project(projectId)) return null;
     const mounts = store.mounts(projectId, store.activeThreadId);
     const file = locateFile(mounts, path);
-    if (!file || !existsSync(file.absolute)) return null;
+    if (!file || (!missingToo && !existsSync(file.absolute))) return null;
 
     return {
       ...file,
@@ -276,8 +277,11 @@ export function fileHandlers(
     };
   }
 
-  /** The file in the open cloud thread's box, or null; undefined when the open thread isn't a cloud one. */
-  async function findInCloud(path: string) {
+  /**
+   * The file in the open cloud thread's box, or null; undefined when the open thread isn't a cloud one. A file that
+   * isn't there yet is found only with `missingToo`, for creating it; its `info` is then undefined.
+   */
+  async function findInCloud(path: string, missingToo = false) {
     const projectId = store.activeProjectId;
     const threadId = store.activeThreadId;
     if (!projectId || store.placement(threadId) !== 'cloud') return undefined;
@@ -298,7 +302,7 @@ export function fileHandlers(
     if (!mount || !threadId || store.thread(threadId)?.placement !== 'cloud')
       return null;
     const info = await box.stat(abs).catch(() => undefined);
-    if (!info) return null;
+    if (!info && !missingToo) return null;
 
     return {
       box,
@@ -342,7 +346,7 @@ export function fileHandlers(
             type: 'unsupported',
             reason: `${kind === 'pdf' ? 'PDFs' : 'Video and audio files'} in a cloud sandbox can't be shown yet.`,
           };
-        if (info.size > MAX_TEXT_BYTES)
+        if (info!.size > MAX_TEXT_BYTES)
           return {
             ...where,
             type: 'unsupported',
@@ -422,23 +426,49 @@ export function fileHandlers(
 
     async saveFile(path, text, expected) {
       const threadId = store.activeThreadId;
-      const cloud = await findInCloud(path);
+      // null: a file the user is creating, written only if nothing is there yet.
+      const creating = expected === null;
+      const cloud = await findInCloud(path, creating);
       if (cloud === null) throw new Error(`${path} isn't in this thread.`);
       let where: {folder: string; relative: string};
       let folders: number;
 
       if (cloud) {
-        const now = await cloud.box.readAbsolute(cloud.abs);
-        if (now !== expected) return {saved: false, text: now};
+        // The box can't write only-if-missing, so creating checks first; the gap is a moment, not an edit session.
+        if (!creating || cloud.info) {
+          const now = await cloud.box.readAbsolute(cloud.abs);
+          if (now !== expected) return {saved: false, text: now};
+        }
+
         await cloud.box.writeFile(cloud.abs, text);
         where = cloud.where;
         folders = cloud.box.mounts.length;
       } else {
-        const file = find(path);
+        const file = find(path, creating);
         if (!file) throw new Error(`${path} isn't in this project.`);
-        const now = await readFile(file.absolute, 'utf8');
-        if (now !== expected) return {saved: false, text: now};
-        await writeFile(file.absolute, text, 'utf8');
+
+        if (creating) {
+          await mkdir(dirname(file.absolute), {recursive: true});
+
+          try {
+            await writeFile(file.absolute, text, {
+              encoding: 'utf8',
+              flag: 'wx',
+            });
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+            if ((await stat(file.absolute)).isDirectory())
+              throw new Error(`${path} is a folder.`);
+
+            // Made by someone else (the agent, most likely) since it was named: the user picks which to keep.
+            return {saved: false, text: await readFile(file.absolute, 'utf8')};
+          }
+        } else {
+          const now = await readFile(file.absolute, 'utf8');
+          if (now !== expected) return {saved: false, text: now};
+          await writeFile(file.absolute, text, 'utf8');
+        }
+
         where = {
           folder: file.folder,
           relative: relative(file.root, file.absolute).split('\\').join('/'),
@@ -452,6 +482,7 @@ export function fileHandlers(
         ctx.userEdits?.add(
           threadId,
           folders > 1 ? `${where.folder}/${where.relative}` : where.relative,
+          creating,
         );
 
       return {saved: true};

@@ -553,12 +553,16 @@ export const invokes = {
   /**
    * Saves a text file edited in its tab, given as for readFile: the new text, then the text it was edited from. When
    * the file no longer holds that (the agent changed it meanwhile), nothing is written and what it holds comes back.
+   * null creates the file (and the folders above it), only if nothing is there yet; if something is, it comes back.
    */
   saveFile: returns<{saved: true} | {saved: false; text: string}>()(
     z.tuple([
       z.string().min(1).max(4096),
       z.string().max(5 * 1024 * 1024),
-      z.string().max(5 * 1024 * 1024),
+      z
+        .string()
+        .max(5 * 1024 * 1024)
+        .nullable(),
     ]),
   ),
   /**

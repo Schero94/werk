@@ -22,6 +22,7 @@ import {
   FileView,
   PickFileView,
   ProjectTree,
+  startNewFile,
   useDirtyPaths,
   versionAt,
 } from '@/features/artifacts';
@@ -516,6 +517,34 @@ export function App() {
   // Files with unsaved edits, and the one whose tab asks whether to save them before it closes.
   const unsavedPaths = useDirtyPaths(explorerKey);
   const [askingClose, setAskingClose] = useState<string | null>(null);
+
+  // Files the user created, which the tree reads its open folders again for, and the palette's New file, which opens
+  // the tree's name field.
+  const [filesAdded, setFilesAdded] = useState(0);
+  const [askNewFile, setAskNewFile] = useState(false);
+
+  /**
+   * Opens a new file named in the tree ("folder-name/rest") as an unsaved tab; nothing is written until it's saved.
+   * Returns why it can't be, when the name is taken.
+   */
+  const createFile = async (path: string): Promise<string | null> => {
+    const at = path.lastIndexOf('/');
+    const name = path.slice(at + 1);
+    // Its folder may not exist yet (the name made it); then nothing in it can be in the way.
+    const there = await host
+      .listDir(path.slice(0, Math.max(at, 0)))
+      .then(list => list.find(e => e.name === name))
+      .catch(() => undefined);
+
+    if (there)
+      return there.dir
+        ? `${name} is a folder there`
+        : `${name} already exists there`;
+    startNewFile(explorerKey ?? '', path);
+    setActiveTabId(openFileTab(path, 'tree'));
+
+    return null;
+  };
 
   const warnShared = Boolean(currentProject?.warnSharedCommits);
   const git = useGitState(
@@ -1122,6 +1151,11 @@ export function App() {
               show: dir => {
                 toThread();
                 showFiles(dir);
+              },
+              create: () => {
+                toThread();
+                showFiles();
+                setAskNewFile(true);
               },
             }
           : undefined,
@@ -1839,6 +1873,10 @@ export function App() {
                                 closeTab(t.id);
                               }}
                               onCancelClose={() => setAskingClose(null)}
+                              onCreated={path => {
+                                setFilesAdded(n => n + 1);
+                                tabs.revealPath(path);
+                              }}
                             />
                           )}
                         </div>
@@ -1922,6 +1960,11 @@ export function App() {
                       reveal={
                         tabs.reveal?.key === explorerKey ? tabs.reveal : null
                       }
+                      // Re-read when the user made a file, or the agent may have.
+                      refresh={filesAdded + fileEdits}
+                      askNew={askNewFile}
+                      onAskedNew={() => setAskNewFile(false)}
+                      onCreate={createFile}
                       selected={
                         showingArtifact && activeFile ? activeFile.path : null
                       }

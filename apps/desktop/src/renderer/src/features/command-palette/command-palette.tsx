@@ -113,6 +113,13 @@ export function CommandPalette({
   );
 
   const list = useRef<HTMLDivElement>(null);
+  // Whether the palette is still open, read when its search takes focus back: while it closes, a row's run may have
+  // given focus to something of its own (the file tree's name field).
+  const isOpen = useRef(open);
+  useEffect(() => {
+    isOpen.current = open;
+  }, [open]);
+
   // Where each level of the stack was left: its search, the row that was opened and how far the list was scrolled,
   // so going back lands exactly there.
   const trail = useRef<{query: string; id: string; scroll: number}[]>([]);
@@ -288,6 +295,7 @@ export function CommandPalette({
       return;
     }
 
+    isOpen.current = false;
     onOpenChange(false);
     c.run?.();
   };
@@ -382,7 +390,9 @@ export function CommandPalette({
             const input = e.currentTarget;
             const dialog = input.closest('[role="dialog"]');
             if (!dialog?.contains(e.relatedTarget as Node | null))
-              requestAnimationFrame(() => input.isConnected && input.focus());
+              requestAnimationFrame(
+                () => isOpen.current && input.isConnected && input.focus(),
+              );
           }}
           value={query}
           onChange={e => {

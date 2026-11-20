@@ -8,6 +8,8 @@ export interface FileDraft {
   text: string;
   /** What the file holds now, when the agent changed it while it had unsaved edits: one of the two has to be picked. */
   theirs?: string;
+  /** A file the user is creating: nothing is on disk until it's first saved, so it's unsaved even when empty. */
+  created?: boolean;
 }
 
 /**
@@ -24,7 +26,10 @@ export function getDraft(scope: string, path: string): FileDraft | undefined {
   return drafts.get(keyOf(scope, path));
 }
 
-/** Sets a file's draft, or drops it (null); a draft with nothing unsaved and nothing to pick is dropped too. */
+/**
+ * Sets a file's draft, or drops it (null); a draft with nothing unsaved and nothing to pick is dropped too, unless
+ * it's a new file's, which is unsaved until it's on disk.
+ */
 export function setDraft(
   scope: string,
   path: string,
@@ -32,13 +37,22 @@ export function setDraft(
 ): void {
   const key = keyOf(scope, path);
   const keep =
-    draft && (draft.text !== draft.base || draft.theirs !== undefined);
+    draft &&
+    (draft.text !== draft.base ||
+      draft.theirs !== undefined ||
+      !!draft.created);
 
   if (!keep && !drafts.has(key)) return;
   if (keep) drafts.set(key, draft);
   else drafts.delete(key);
   version++;
   for (const l of listeners) l();
+}
+
+/** Starts a new file the user named: an empty draft, with nothing on disk until it's saved. A draft it has is kept. */
+export function startNewFile(scope: string, path: string): void {
+  if (getDraft(scope, path)) return;
+  setDraft(scope, path, {base: '', text: '', created: true});
 }
 
 /** Moves one key's drafts to another, with the tabs: a new thread's page to the thread it started. */

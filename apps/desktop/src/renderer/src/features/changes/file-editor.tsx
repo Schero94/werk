@@ -39,6 +39,7 @@ export function FileEditor({
   onChange,
   onSave,
   flash,
+  autoFocus,
 }: {
   path: string;
   value: string;
@@ -46,6 +47,8 @@ export function FileEditor({
   onSave: () => void;
   /** Lines the agent just changed; a new array marks them again. */
   flash?: LineRange[];
+  /** Takes the cursor once made: a new file is there to be written. */
+  autoFocus?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -54,6 +57,7 @@ export function FileEditor({
   // The editor is made once per file; the effect below keeps its text in step with `value`.
   const initial = useRef(value);
   initial.current = value;
+  const focusFirst = useRef(autoFocus);
 
   useEffect(() => {
     const model = monaco.editor.createModel(initial.current, languageFor(path));
@@ -64,6 +68,7 @@ export function FileEditor({
     });
 
     editor.current = e;
+    if (focusFirst.current) e.focus();
     e.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () =>
       on.current.onSave(),
     );
