@@ -125,6 +125,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       mcp,
       askUserTools(),
       automationRunGuidance(() => ctx.automations.view(), threadId),
+      ctx.userEdits.guidance(threadId),
       codeGuideTools({threadDir: store.attachmentsDir(threadId)}),
       pageTools({
         threadId,

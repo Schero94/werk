@@ -1,0 +1,175 @@
+import './file-editor.css';
+import {useEffect, useRef} from 'react';
+
+import {codeEditorOptions} from './code-theme';
+import {EDITOR_OPTIONS} from './editor-options';
+import {languageFor, monaco} from './monaco';
+
+/** The read-only viewers' setup with editing on, and what an editor filling a tab needs: a cursor line, scrolling. */
+const EDITING: monaco.editor.IEditorOptions = {
+  ...EDITOR_OPTIONS,
+  readOnly: false,
+  domReadOnly: false,
+  renderLineHighlight: 'line',
+  matchBrackets: 'always',
+  contextmenu: true,
+  padding: {top: 8, bottom: 8},
+  scrollBeyondLastLine: true,
+  scrollbar: {
+    vertical: 'auto',
+    horizontal: 'auto',
+    alwaysConsumeMouseWheel: true,
+    handleMouseWheel: true,
+  },
+};
+
+/** Lines to mark as just changed, 1-based and inclusive. */
+export interface LineRange {
+  start: number;
+  end: number;
+}
+
+/**
+ * A whole file to edit, filling its box, in the Changes page's Monaco setup. ⌘S saves. A `value` that differs from
+ * what's in the editor (Revert, the agent's version) replaces it in place, keeping the cursor and undo.
+ */
+export function FileEditor({
+  path,
+  value,
+  onChange,
+  onSave,
+  flash,
+}: {
+  path: string;
+  value: string;
+  onChange: (text: string) => void;
+  onSave: () => void;
+  /** Lines the agent just changed; a new array marks them again. */
+  flash?: LineRange[];
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const on = useRef({onChange, onSave});
+  on.current = {onChange, onSave};
+  // The editor is made once per file; the effect below keeps its text in step with `value`.
+  const initial = useRef(value);
+  initial.current = value;
+
+  useEffect(() => {
+    const model = monaco.editor.createModel(initial.current, languageFor(path));
+    const e = monaco.editor.create(host.current!, {
+      ...EDITING,
+      ...codeEditorOptions(),
+      model,
+    });
+
+    editor.current = e;
+    e.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () =>
+      on.current.onSave(),
+    );
+
+    const sub = model.onDidChangeContent(() =>
+      on.current.onChange(model.getValue()),
+    );
+
+    return () => {
+      sub.dispose();
+      e.dispose();
+      model.dispose();
+      editor.current = null;
+    };
+  }, [path]);
+
+  useEffect(() => {
+    const e = editor.current;
+    const model = e?.getModel();
+    if (!e || !model || model.getValue() === value) return;
+    const view = e.saveViewState();
+    e.executeEdits('reload', [{range: model.getFullModelRange(), text: value}]);
+    if (view) e.restoreViewState(view);
+  }, [value]);
+
+  useEffect(() => {
+    const e = editor.current;
+    if (!e || !flash?.length) return;
+    const marks = e.createDecorationsCollection(
+      flash.map(f => ({
+        range: new monaco.Range(f.start, 1, f.end, 1),
+        options: {isWholeLine: true, className: 'agent-changed-line'},
+      })),
+    );
+
+    e.revealLineInCenterIfOutsideViewport(flash[0]!.start);
+    const t = setTimeout(() => marks.clear(), 4000);
+
+    return () => {
+      clearTimeout(t);
+      marks.clear();
+    };
+  }, [flash]);
+
+  return <div ref={host} className="size-full" />;
+}
+
+/**
+ * The agent's version of a file against the user's unsaved one, inline like the Changes page's diffs. The user's side
+ * stays editable, so lines can be brought over by hand before keeping it.
+ */
+export function CompareEditor({
+  path,
+  theirs,
+  mine,
+  onChange,
+  onSave,
+}: {
+  path: string;
+  theirs: string;
+  mine: string;
+  onChange: (text: string) => void;
+  onSave: () => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const on = useRef({onChange, onSave});
+  on.current = {onChange, onSave};
+  const initial = useRef({theirs, mine});
+  initial.current = {theirs, mine};
+
+  useEffect(() => {
+    const language = languageFor(path);
+    const original = monaco.editor.createModel(
+      initial.current.theirs,
+      language,
+    );
+
+    const modified = monaco.editor.createModel(initial.current.mine, language);
+    const diff = monaco.editor.createDiffEditor(host.current!, {
+      ...EDITING,
+      ...codeEditorOptions(),
+      renderSideBySide: false,
+      originalEditable: false,
+      renderOverviewRuler: false,
+      renderIndicators: true,
+      hideUnchangedRegions: {enabled: true, contextLineCount: 3},
+    });
+
+    diff.setModel({original, modified});
+    diff
+      .getModifiedEditor()
+      .addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () =>
+        on.current.onSave(),
+      );
+
+    const sub = modified.onDidChangeContent(() =>
+      on.current.onChange(modified.getValue()),
+    );
+
+    return () => {
+      sub.dispose();
+      diff.dispose();
+      original.dispose();
+      modified.dispose();
+    };
+  }, [path]);
+
+  return <div ref={host} className="size-full" />;
+}

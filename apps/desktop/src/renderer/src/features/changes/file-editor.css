@@ -1,0 +1,11 @@
+/* Lines the agent just changed in a file open in a tab: marked as added, then fading out. */
+.agent-changed-line {
+  background: var(--color-diff-insert-line);
+  animation: agent-changed-fade 2.4s ease-out 1.2s forwards;
+}
+
+@keyframes agent-changed-fade {
+  to {
+    background: transparent;
+  }
+}

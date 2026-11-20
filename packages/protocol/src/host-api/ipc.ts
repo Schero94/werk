@@ -551,6 +551,17 @@ export const invokes = {
   /** Reads a file of the open project to show in a tab, as an artifact. */
   readFile: returns<FileArtifact>()(z.tuple([z.string().min(1).max(4096)])),
   /**
+   * Saves a text file edited in its tab, given as for readFile: the new text, then the text it was edited from. When
+   * the file no longer holds that (the agent changed it meanwhile), nothing is written and what it holds comes back.
+   */
+  saveFile: returns<{saved: true} | {saved: false; text: string}>()(
+    z.tuple([
+      z.string().min(1).max(4096),
+      z.string().max(5 * 1024 * 1024),
+      z.string().max(5 * 1024 * 1024),
+    ]),
+  ),
+  /**
    * What's in a folder of the open project, for the file explorer: "" lists the project's folders, "folder-name/rest"
    * a folder inside one. Folders first, then files, each by name.
    */

@@ -125,6 +125,7 @@ export const invokeChannels = {
   findFile: 'file:find',
   openFile: 'file:open',
   readFile: 'file:read',
+  saveFile: 'file:save',
   listDir: 'file:list-dir',
   searchCode: 'file:search-code',
   searchFiles: 'file:search-files',

@@ -47,6 +47,7 @@ import {ThreadAttention} from './threads/thread-attention';
 import {ThreadRegistry} from './threads/thread-registry';
 import {ThreadSnapshots} from './threads/thread-snapshots';
 import type {LiveRepo} from './threads/turn-history';
+import {UserEdits} from './threads/user-edits';
 import {
   modelPricing,
   placements,
@@ -113,6 +114,8 @@ export class AppContext {
   readonly themeChoices: ThemeChoices;
   /** Which threads have news the user hasn't seen. */
   readonly attention: ThreadAttention;
+  /** Files the user saved in a file tab, which each thread's agent is told about. */
+  readonly userEdits = new UserEdits();
   /** Agent reviews of threads' changes, each run in a hidden thread of its own. */
   readonly agentReviews: AgentReviews = new AgentReviews(this);
   /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */

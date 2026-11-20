@@ -18,6 +18,8 @@ export interface StripItem {
   kind: ArtifactKind | 'terminal';
   /** Told apart by this when another tab has the same title, e.g. a file's folder. */
   hint?: string;
+  /** A file with unsaved edits: a dot where the close button goes, until the tab is hovered. */
+  unsaved?: boolean;
 }
 
 /** A page of the conversation that's open (Context, Code Review, …): a tab of its own until it's closed. */
@@ -141,8 +143,13 @@ export function TabStrip({
               title={i.title}
               hint={(titles.get(i.title) ?? 0) > 1 ? i.hint : undefined}
               note={
-                i.kind === 'terminal' ? 'Terminal' : ARTIFACT_KIND_LABEL[i.kind]
+                i.unsaved
+                  ? 'Unsaved changes'
+                  : i.kind === 'terminal'
+                    ? 'Terminal'
+                    : ARTIFACT_KIND_LABEL[i.kind]
               }
+              unsaved={i.unsaved}
               icon={
                 i.kind === 'terminal' ? (
                   <TerminalIcon size={14} />
@@ -194,6 +201,7 @@ function Tab({
   title,
   hint,
   note,
+  unsaved,
   icon,
   onSelect,
   onRename,
@@ -206,6 +214,7 @@ function Tab({
   title: string;
   hint?: string;
   note?: string;
+  unsaved?: boolean;
   icon: ReactNode;
   onSelect: () => void;
   onRename?: () => void;
@@ -274,10 +283,17 @@ function Tab({
           }}
           className={cn(
             'ml-0.5 grid size-5 shrink-0 cursor-pointer place-items-center rounded-(--radius-sm) text-muted-soft outline-none hover:bg-floor-hover hover:text-ink focus-visible:opacity-100',
-            !selected && 'opacity-0 group-hover/tab:opacity-100',
+            !selected && !unsaved && 'opacity-0 group-hover/tab:opacity-100',
           )}
         >
-          <XIcon size={12} />
+          {unsaved ? (
+            <>
+              <span className="size-2 rounded-full bg-current group-hover/tab:hidden" />
+              <XIcon size={12} className="hidden group-hover/tab:block" />
+            </>
+          ) : (
+            <XIcon size={12} />
+          )}
         </button>
       )}
     </div>

@@ -2,6 +2,8 @@ import {useCallback, useMemo} from 'react';
 
 import {isTabOf, useKeptByKey} from '@/lib/kept-tabs';
 
+import {adoptDrafts} from './file-drafts';
+
 /**
  * A project file the user opened from the transcript as an artifact, in its own tab. Unlike the agent's artifacts it
  * isn't part of the transcript: the tab just names the file, which is read again each time the tab opens.
@@ -111,7 +113,8 @@ export function useFileTabs(threadId: string | null) {
 
   /** Moves one key's tabs to another, ahead of any it has: a new thread's page to the thread it started. */
   const adopt = useCallback(
-    (from: string, to: string) =>
+    (from: string, to: string) => {
+      adoptDrafts(from, to);
       setByThread(prev => {
         const moving = prev.get(from);
         if (!moving?.length) return prev;
@@ -123,7 +126,8 @@ export function useFileTabs(threadId: string | null) {
           ...moving.filter(t => !kept.some(k => k.id === t.id)),
           ...kept,
         ]);
-      }),
+      });
+    },
     [setByThread],
   );
 

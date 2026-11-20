@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {readdir, readFile, stat} from 'node:fs/promises';
+import {readdir, readFile, stat, writeFile} from 'node:fs/promises';
 import {extname, join, posix, relative} from 'node:path';
 
 import type {
@@ -221,12 +221,14 @@ function pathScore(query: string, path: string): number {
  * folders, and anything outside them is refused: the transcript shows agent output, which can't be trusted.
  */
 export function fileHandlers(
-  ctx: Pick<AppContext, 'store' | 'cloud' | 'env'>,
+  ctx: Pick<AppContext, 'store' | 'cloud' | 'env'> &
+    Partial<Pick<AppContext, 'userEdits'>>,
 ): Pick<
   Handlers,
   | 'findFile'
   | 'openFile'
   | 'readFile'
+  | 'saveFile'
   | 'listDir'
   | 'searchCode'
   | 'searchFiles'
@@ -416,6 +418,43 @@ export function fileHandlers(
         return {...where, type: 'html', url: stagePendingPage(text)};
 
       return {...where, type: 'text', text};
+    },
+
+    async saveFile(path, text, expected) {
+      const threadId = store.activeThreadId;
+      const cloud = await findInCloud(path);
+      if (cloud === null) throw new Error(`${path} isn't in this thread.`);
+      let where: {folder: string; relative: string};
+      let folders: number;
+
+      if (cloud) {
+        const now = await cloud.box.readAbsolute(cloud.abs);
+        if (now !== expected) return {saved: false, text: now};
+        await cloud.box.writeFile(cloud.abs, text);
+        where = cloud.where;
+        folders = cloud.box.mounts.length;
+      } else {
+        const file = find(path);
+        if (!file) throw new Error(`${path} isn't in this project.`);
+        const now = await readFile(file.absolute, 'utf8');
+        if (now !== expected) return {saved: false, text: now};
+        await writeFile(file.absolute, text, 'utf8');
+        where = {
+          folder: file.folder,
+          relative: relative(file.root, file.absolute).split('\\').join('/'),
+        };
+
+        folders = store.mounts(store.activeProjectId!, threadId).length;
+      }
+
+      // Named as the agent names it: inside a folder, unless the workspace has several.
+      if (threadId)
+        ctx.userEdits?.add(
+          threadId,
+          folders > 1 ? `${where.folder}/${where.relative}` : where.relative,
+        );
+
+      return {saved: true};
     },
 
     async listDir(path): Promise<DirEntry[]> {
