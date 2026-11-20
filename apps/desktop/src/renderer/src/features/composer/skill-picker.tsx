@@ -11,6 +11,7 @@ import {
   commandPanelClass,
 } from '@/components/ui/command';
 import {Popover, PopoverContent} from '@/components/ui/popover';
+import {paletteItemClass} from '@/features/command-palette/command-palette';
 
 /** Names starting with the query first, then names containing it, then descriptions mentioning it. */
 export function matchSkills(skills: SkillInfo[], query: string): SkillInfo[] {
@@ -100,6 +101,8 @@ export function SkillPicker({
                 onMouseMove={() => i !== active && onActive(i)}
                 onClick={() => onPick(s)}
                 title={s.file}
+                // The same highlight as the ⌘K palette and quick open, which the faint menu tint is too quiet beside.
+                className={paletteItemClass}
               >
                 <SparklesIcon size={14} className="shrink-0 text-muted-ink" />
                 <span className="min-w-0 flex-1 truncate">{s.name}</span>
