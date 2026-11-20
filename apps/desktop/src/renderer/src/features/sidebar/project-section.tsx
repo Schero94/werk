@@ -35,7 +35,6 @@ import {ProjectThreads} from './project-threads';
 import {
   SidebarAction,
   SidebarLabel,
-  SidebarMeta,
   SidebarRow,
   SidebarRowActions,
   SidebarRowMain,
@@ -193,7 +192,6 @@ export function ProjectSection({
               <SidebarLabel>{project.name}</SidebarLabel>
               {/* Folded, the project still says what its threads need; unfolded, its places do. */}
               {!open && <NeedDot threads={own} onOpenThread={onOpenThread} />}
-              <ThreadCount threads={own} />
             </SidebarRowMain>
             {/* A project row's icons stay muted, even on a hovered action. */}
             <SidebarRowActions header>
@@ -292,7 +290,6 @@ function PlainProjectRow({
         </button>
         <span className="flex-1" />
         <NeedDot threads={threads} onOpenThread={onOpenThread} />
-        <ThreadCount threads={threads} />
       </div>
       <SidebarRowActions>
         {children}
@@ -333,19 +330,6 @@ function NeedDot({
     >
       <span className={need.dot} />
     </span>
-  );
-}
-
-/** How many threads a project has, on the right of its row. */
-function ThreadCount({threads}: {threads: ThreadSummary[]}) {
-  if (threads.length === 0) return null;
-
-  return (
-    <SidebarMeta
-      title={`${threads.length} ${threads.length === 1 ? 'thread' : 'threads'}`}
-    >
-      {threads.length}
-    </SidebarMeta>
   );
 }
 
