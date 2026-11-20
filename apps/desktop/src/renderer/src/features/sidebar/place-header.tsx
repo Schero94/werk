@@ -219,7 +219,8 @@ export function PlaceHeader({
               {!removing && need && needy && (
                 <button
                   type="button"
-                  className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
+                  data-need
+                  className="relative z-10 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
                   title={`Open ${needy.title}: ${need.text}`}
                   aria-label={`Open ${needy.title}, ${need.text}`}
                   onClick={() => {

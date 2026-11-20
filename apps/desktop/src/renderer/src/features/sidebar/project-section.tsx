@@ -310,7 +310,7 @@ function NeedDot({
       role="button"
       tabIndex={-1}
       data-need
-      className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
+      className="relative z-10 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
       title={`Open ${needy.title}: ${need.text}`}
       aria-label={`Open ${needy.title}, ${need.text}`}
       onClick={e => {

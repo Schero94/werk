@@ -148,6 +148,8 @@ function SidebarRowActions({
     <span
       className={cn(
         'absolute inset-y-0 right-1 hidden items-center gap-px pl-3',
+        // Leave room for the row's indicator dot on the right so it stays visible and clickable on hover.
+        'group-has-[[data-need]]/row:right-6',
         header
           ? 'bg-[linear-gradient(to_right,transparent,var(--color-canvas)_10px)] [&_svg]:text-muted-ink'
           : 'bg-[linear-gradient(to_right,transparent,var(--color-floor-hover)_10px),linear-gradient(to_right,transparent,var(--color-canvas)_10px)]',
