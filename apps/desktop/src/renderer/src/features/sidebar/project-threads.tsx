@@ -13,28 +13,24 @@ import {host} from '@/lib/host';
 import type {Place} from '@/lib/places';
 
 import {GitNotice} from './git-notice';
-import {
-  setShownPlaces,
-  setSwitchable,
-  toggleFolded,
-  useFolded,
-  useMachineSide,
-} from './machine-side';
+import {setSwitchable, useMachineSide} from './machine-side';
 import {NewWorktreeDialog} from './new-worktree-dialog';
 import {registerNewWorktree} from './new-worktree-request';
 import {
   CloudSetupPlace,
+  FolderPlace,
   type PlaceShared,
   PlaceTree,
-  ThreadList,
 } from './place-tree';
 import {useGitActions} from './use-git-actions';
 import {useWorktreeStatus} from './use-worktree-status';
 import {cloudMenuItems} from './worktree-menu';
 
 /**
- * A project's threads. A thread belongs to a place: Local, the project's own folders, or one of its worktrees. For a
- * git project each place gets a row with the branch it has checked out and how it stands, its threads under it.
+ * A project's places. A thread belongs to a place: Local, the project's own folders, or one of its worktrees. For a
+ * git project each place gets a row with the branch it has checked out and how it stands; a project without git gets
+ * one row, with no git in it. Threads aren't listed: a place's row counts them and shows what they need, and the
+ * title bar's thread menu lists them.
  */
 export function ProjectThreads({
   project,
@@ -79,9 +75,19 @@ export function ProjectThreads({
     t => t.projectId === project.id && !t.archivedAt && !t.automationId,
   );
 
-  const drafting = active && workspace.activeThreadId === null;
-  const draftWorktree = workspace.activeWorktreeId;
-  const draftingCloud = workspace.activePlacement === 'cloud';
+  // The place the open thread (or the new thread view) is in: 'local', 'cloud' or a worktree's id.
+  const activeThread = active
+    ? workspace.threads.find(t => t.id === workspace.activeThreadId)
+    : undefined;
+
+  const activePlace = !active
+    ? null
+    : activeThread
+      ? (activeThread.worktreeId ?? activeThread.placement ?? 'local')
+      : workspace.activeThreadId === null
+        ? (workspace.activeWorktreeId ??
+          (workspace.activePlacement === 'cloud' ? 'cloud' : 'local'))
+        : null;
 
   // Anything that changes a place's state: a turn finishing, a worktree added or removed. Running threads only count
   // once they settle, so a burst of agents starting doesn't ask git again for every one of them.
@@ -153,26 +159,6 @@ export function ProjectThreads({
     });
   }, [project.id, switchable]);
 
-  const folds = useFolded(project.id);
-  const shownSide: Placement =
-    switchable && side === 'cloud' ? 'cloud' : 'local';
-
-  // The places on show, for the project menu's fold all: the main checkout and its worktrees.
-  const placeKeys = grouped
-    ? [
-        shownSide,
-        ...(shownSide === 'local' || project.cloud?.state === 'ready'
-          ? project.worktrees
-              .filter(w => (w.placement ?? 'local') === shownSide)
-              .map(w => w.id)
-          : []),
-      ].join('\0')
-    : '';
-
-  useEffect(() => {
-    setShownPlaces(project.id, placeKeys ? placeKeys.split('\0') : []);
-  }, [project.id, placeKeys]);
-
   const newWorktree = naming && (
     <NewWorktreeDialog
       projectId={project.id}
@@ -209,20 +195,25 @@ export function ProjectThreads({
 
   const onMore = () => onEditProject(project, 'threads');
 
+  /** The project's first folder: Local's path, where its terminal opens. */
+  const folder = project.sources.find(a => a.kind === 'folder')?.path ?? null;
+
   if (!grouped) {
     return (
-      <ul className="mt-0.5">
-        <ThreadList
+      <div className="mt-0.5">
+        <FolderPlace
           project={project}
-          threads={threads}
-          worktreeId={null}
-          drafting={drafting && !draftWorktree}
-          depth={0}
-          activeThreadId={workspace.activeThreadId}
-          onOpenThread={onOpenThread}
+          folder={folder}
+          place={{
+            active: activePlace === 'local',
+            onOpenThread,
+            threads: threads.filter(t => t.placement !== 'cloud'),
+            jobs: [],
+          }}
+          openTerminal={openTerminal?.(null)}
           onMore={onMore}
         />
-      </ul>
+      </div>
     );
   }
 
@@ -230,10 +221,9 @@ export function ProjectThreads({
     project,
     threads,
     git,
-    folds,
-    foldOf: (key: string, own: ThreadSummary[]) => ({
-      folded: folds.has(key),
-      onToggleFold: () => toggleFolded(project.id, key),
+    placeOf: (key: string, own: ThreadSummary[]) => ({
+      active: activePlace === key,
+      onOpenThread,
       threads: own,
       jobs: workspace.gitJobs.filter(
         j =>
@@ -243,20 +233,9 @@ export function ProjectThreads({
             : j.worktreeId === key),
       ),
     }),
-    shown: (key: string, own: ThreadSummary[]) =>
-      folds.has(key) ? own.filter(t => t.id === workspace.activeThreadId) : own,
-    drafting,
-    draftWorktree,
-    draftingCloud,
-    activeThreadId: workspace.activeThreadId,
-    onOpenThread,
-    onMore,
     openConflicts,
     onNewWorktree: setNaming,
   };
-
-  /** The project's first folder: Local's path, where its terminal opens. */
-  const folder = project.sources.find(a => a.kind === 'folder')?.path ?? null;
 
   const tree = (pl: Placement) => (
     <PlaceTree

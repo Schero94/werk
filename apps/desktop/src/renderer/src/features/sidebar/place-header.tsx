@@ -11,13 +11,13 @@ import {
   GitForkIcon,
   GitMergeIcon,
   LaptopIcon,
+  MessageSquareIcon,
 } from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
 import {
   AlertIcon,
   CheckIcon,
-  ChevronRightIcon,
   ComposeIcon,
   MoreIcon,
   SpinnerIcon,
@@ -27,9 +27,10 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {sideNeed} from './machine-switch';
+import {neediest, sideNeed} from './machine-switch';
 import {hasConflicts} from './place-format';
 import {
   SidebarAction,
@@ -40,7 +41,9 @@ import {
 
 /**
  * A place's row: Local or a worktree, its name, the branch it has checked out and how it stands, with its actions on
- * hover. Local and worktrees look alike on purpose: both are places threads work in.
+ * hover. Local and worktrees look alike on purpose: both are places threads work in. Its threads aren't listed: the
+ * title bar's thread menu lists them. The row says how many there are and, as a dot, the most urgent thing they need;
+ * a click on the row starts a new thread there, and one on the dot opens the thread that needs you.
  */
 export function PlaceHeader({
   kind,
@@ -59,12 +62,12 @@ export function PlaceHeader({
   menu,
   onNewThread,
   onConflicts,
-  folded = false,
-  onToggleFold,
+  active = false,
+  onOpenThread,
   threads = [],
   jobs = [],
 }: {
-  kind: 'local' | 'worktree' | 'cloud';
+  kind: 'local' | 'worktree' | 'cloud' | 'folder';
   name: string;
   /** Shown in place of the name, with a branch icon: Local's branch picker when all its repositories share a branch. */
   title?: ReactNode;
@@ -86,63 +89,67 @@ export function PlaceHeader({
   menu: ReactNode;
   onNewThread: () => void;
   onConflicts?: () => void;
-  /** Only the header shows: its threads are hidden, but for the open one. */
-  folded?: boolean;
-  onToggleFold?: () => void;
-  /** The place's threads, for a folded place's count and dot. */
+  /** The open thread (or the new thread view) is in this place. */
+  active?: boolean;
+  /** Called when the dot opens one of the place's threads, after it's asked to open. */
+  onOpenThread?: () => void;
+  /** The place's threads, for its count and dot. */
   threads?: ThreadSummary[];
   /** Git changes waiting to run in the place. */
   jobs?: GitJob[];
 }): ReactNode {
   const [draft, setDraft] = useState(name);
-  const need = folded ? sideNeed(threads) : null;
+  const need = sideNeed(threads);
+  const needy = neediest(threads);
   const Icon = title
     ? GitBranchIcon
     : kind === 'local'
       ? LaptopIcon
       : kind === 'cloud'
         ? CloudIcon
-        : GitForkIcon;
+        : kind === 'folder'
+          ? MessageSquareIcon
+          : GitForkIcon;
 
   const trouble = problem ?? (status?.missing ? 'Folder missing' : null);
   // The branch gets its own line, so neither it nor the name squeezes the other. Renaming keeps the row one line.
-  const twoLines = !!removing || (!!branch && !renaming && !folded);
+  const twoLines = !!removing || (!!branch && !renaming);
 
   return (
-    <SidebarRow header className={cn(twoLines && 'h-auto min-h-[42px]')}>
+    <SidebarRow
+      active={active}
+      className={cn('mb-px', twoLines && 'h-auto min-h-[42px]')}
+    >
+      {/* A click on the row starts a new thread in the place; its own controls (fold, branch picker, badges) keep
+      theirs. The keyboard reaches the same through the compose action. */}
       <div
+        role="presentation"
         className={cn(
           'flex h-full min-w-0 flex-1 gap-1.5 pr-2 pl-[4px] type-small text-body-strong',
           twoLines ? 'items-start py-[3px]' : 'items-center',
+          !renaming && !removing && 'cursor-pointer',
         )}
+        title={renaming || removing ? undefined : `New thread in ${name}`}
+        onClick={e => {
+          // A double-click renames a worktree; it shouldn't also start two threads.
+          if (renaming || removing || e.detail > 1) return;
+          const control = (e.target as Element).closest(
+            'button:not([data-place-name]), input, a, [role=button], [role=combobox], [aria-haspopup]',
+          );
+
+          if (control && e.currentTarget.contains(control)) return;
+          onNewThread();
+        }}
       >
-        {onToggleFold ? (
-          // The place's icon turns into a chevron on hover: a click folds or unfolds its threads.
-          <button
-            type="button"
-            className="group/fold flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-hairline-soft hover:text-ink"
-            title={folded ? `Show ${name}'s threads` : `Fold ${name}'s threads`}
-            aria-label={folded ? `Unfold ${name}` : `Fold ${name}`}
-            aria-expanded={!folded}
-            onClick={onToggleFold}
-          >
-            <Icon size={12} className="group-hover/row:hidden" />
-            <ChevronRightIcon
-              size={11}
-              className={cn(
-                'hidden transition-[rotate] duration-(--duration-fast) group-hover/row:block',
-                !folded && 'rotate-90',
-              )}
-            />
-          </button>
-        ) : (
-          <span
-            className="flex size-5 shrink-0 items-center justify-center text-muted-ink"
-            title={tooltip}
-          >
-            <Icon size={12} />
-          </span>
-        )}
+        <span
+          className={cn(
+            'flex size-5 shrink-0 items-center justify-center',
+            active ? 'text-ink' : 'text-muted-ink',
+          )}
+          title={tooltip}
+        >
+          <Icon size={12} />
+        </span>
         {renaming ? (
           <input
             className="mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border border-hairline-strong bg-surface px-1 type-small text-ink outline-3 outline-focus-ring outline-solid"
@@ -174,43 +181,52 @@ export function PlaceHeader({
               ) : onStartRename ? (
                 <button
                   type="button"
-                  className="min-w-0 shrink cursor-default truncate text-left font-medium"
+                  data-place-name
+                  className="min-w-0 shrink cursor-pointer truncate text-left font-medium"
                   title={`${tooltip}\nDouble-click to rename.`}
                   onDoubleClick={onStartRename}
                 >
                   {name}
                 </button>
               ) : (
-                <span
-                  className="min-w-0 shrink truncate font-medium"
+                // A button so the keyboard reaches the row's click too; the row starts the thread.
+                <button
+                  type="button"
+                  data-place-name
+                  className="min-w-0 shrink cursor-pointer truncate text-left font-medium"
                   title={tooltip}
                 >
                   {name}
-                </span>
+                </button>
+              )}
+              {/* By the name, so the row's actions never cover it: a click opens the thread that needs you. */}
+              {!removing && need && needy && (
+                <button
+                  type="button"
+                  className="-mx-1 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
+                  title={`Open ${needy.title}: ${need.text}`}
+                  aria-label={`Open ${needy.title}, ${need.text}`}
+                  onClick={() => {
+                    onOpenThread?.();
+                    void host.openThread(needy.id);
+                  }}
+                >
+                  <span className={cn('size-1.5 rounded-full', need.dot)} />
+                </button>
               )}
               {!removing && <QueuedMark jobs={jobs} />}
               <span className="flex-1" />
               {removing ? null : trouble ? (
                 <ProblemMark text={trouble} />
-              ) : folded ? (
-                <>
-                  {need && (
-                    <span
-                      className={cn('size-1.5 shrink-0 rounded-full', need.dot)}
-                      title={need.text}
-                    />
-                  )}
-                  {threads.length > 0 && (
-                    <span
-                      className="shrink-0 type-caption font-normal text-muted-soft tabular-nums"
-                      title={`${threads.length} ${threads.length === 1 ? 'thread' : 'threads'}`}
-                    >
-                      {threads.length}
-                    </span>
-                  )}
-                </>
               ) : (
                 status && <Badges status={status} base={base} merged={merged} />
+              )}
+              {!removing && threads.length > 0 && (
+                <SidebarMeta
+                  title={`${threads.length} ${threads.length === 1 ? 'thread' : 'threads'}`}
+                >
+                  {threads.length}
+                </SidebarMeta>
               )}
               {!removing && (
                 <ConflictBadge
@@ -220,13 +236,13 @@ export function PlaceHeader({
                 />
               )}
             </div>
-            {removing || (!folded && branch)}
+            {removing || branch}
           </div>
         )}
       </div>
       {/* Beside the name only, so a place with a line per repository keeps those lines readable on hover. */}
       {!renaming && !removing && (
-        <SidebarRowActions header className="inset-y-auto top-[3px] h-5">
+        <SidebarRowActions className="inset-y-auto top-[3px] h-5">
           <DropdownMenu>
             <DropdownMenuTrigger
               render={

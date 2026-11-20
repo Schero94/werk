@@ -4,14 +4,13 @@ import type {
   Project,
   RepoBranchStatus,
   ThreadSummary,
-  Workspace,
   Worktree,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {CloudIcon, GitBranchIcon} from 'lucide-react';
+import {CloudIcon, GitBranchIcon, ListIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
-import {ChevronRightIcon, SpinnerIcon} from '@/components/icons';
+import {ComposeIcon, SpinnerIcon, TerminalIcon} from '@/components/icons';
 import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
@@ -22,7 +21,6 @@ import {cn} from '@/lib/utils';
 import {BranchPicker} from './branch-picker';
 import {
   BRANCH_LINE,
-  THREAD_LIMIT,
   branchesOf,
   displayPath,
   hasConflicts,
@@ -30,14 +28,13 @@ import {
   repoName,
 } from './place-format';
 import {PlaceHeader} from './place-header';
-import {ThreadRow} from './thread-row';
 import type {GitActions} from './use-git-actions';
 import {mainMenu, worktreeMenu} from './worktree-menu';
 
-/** A place's fold, for its header, and the git changes waiting there. */
-export interface FoldProps {
-  folded: boolean;
-  onToggleFold: () => void;
+/** What a place's row shows of its threads, and the git changes waiting there. */
+export interface PlaceProps {
+  active: boolean;
+  onOpenThread?: () => void;
   threads: ThreadSummary[];
   jobs: GitJob[];
 }
@@ -48,18 +45,8 @@ export interface PlaceShared {
   /** The project's threads, as the sidebar lists them. */
   threads: ThreadSummary[];
   git: GitActions;
-  folds: ReadonlySet<string>;
-  foldOf: (key: string, own: ThreadSummary[]) => FoldProps;
-  /** A place's threads as listed: a folded place still lists the open thread. */
-  shown: (key: string, own: ThreadSummary[]) => ThreadSummary[];
-  /** The new thread view is open in this project. */
-  drafting: boolean;
-  draftWorktree: Workspace['activeWorktreeId'];
-  draftingCloud: boolean;
-  activeThreadId: string | null;
-  onOpenThread?: () => void;
-  /** Opens the project's settings at its threads. */
-  onMore: () => void;
+  /** A place's row props, by its key: 'local', 'cloud' or a worktree's id. */
+  placeOf: (key: string, own: ThreadSummary[]) => PlaceProps;
   /** Opens the conflicts page for a main checkout (null) or a worktree, when the app offers one. */
   openConflicts?: (worktreeId: string | null, placement?: Placement) => void;
   onNewWorktree: (placement: Placement) => void;
@@ -97,7 +84,7 @@ export function PlaceTree({
   removing: string | null;
   onRemoving: (worktreeId: string | null) => void;
 }): ReactNode {
-  const {project, threads, git, folds, foldOf, shown, openConflicts} = shared;
+  const {project, threads, git, placeOf, openConflicts} = shared;
   const {busy, run} = git;
   const main = pl === 'cloud' ? 'Cloud' : 'Local';
   const defaultBranch = status?.defaultBranch ?? null;
@@ -127,13 +114,6 @@ export function PlaceTree({
   const mainThreads = threads.filter(
     t => t.worktreeId === null && t.placement === pl,
   );
-
-  const listProps = {
-    project,
-    activeThreadId: shared.activeThreadId,
-    onOpenThread: shared.onOpenThread,
-    onMore: shared.onMore,
-  };
 
   const repos = status?.current.repos ?? [];
   const split = new Set(repos.map(r => r.branch)).size > 1;
@@ -204,7 +184,7 @@ export function PlaceTree({
             </div>
           )
         }
-        {...foldOf(pl, mainThreads)}
+        {...placeOf(pl, mainThreads)}
         status={status?.current}
         base={localBase}
         merged={false}
@@ -228,20 +208,6 @@ export function PlaceTree({
           onPull: branch => void git.pullLocal(branch, pl),
         })}
       />
-      <ul>
-        <ThreadList
-          {...listProps}
-          threads={shown(pl, mainThreads)}
-          worktreeId={null}
-          emptyHint={!folds.has(pl)}
-          drafting={
-            shared.drafting &&
-            !shared.draftWorktree &&
-            shared.draftingCloud === (pl === 'cloud')
-          }
-          depth={1}
-        />
-      </ul>
     </div>
   );
 
@@ -308,7 +274,7 @@ export function PlaceTree({
                 .catch(err => git.setNotice({error: ipcErrorMessage(err)}));
             }}
             onStartRename={() => onRenaming(w.id)}
-            {...foldOf(w.id, own)}
+            {...placeOf(w.id, own)}
             status={ws}
             base={base}
             merged={merged}
@@ -347,20 +313,6 @@ export function PlaceTree({
               onRun={() => void run(() => host.swapWithLocal(project.id, w.id))}
             />
           )}
-          <ul
-            // Its threads are on their way to the archive.
-            className={cn(going && 'pointer-events-none opacity-50')}
-            aria-hidden={going || undefined}
-          >
-            <ThreadList
-              {...listProps}
-              threads={shown(w.id, own)}
-              worktreeId={w.id}
-              emptyHint={!folds.has(w.id)}
-              drafting={shared.drafting && shared.draftWorktree === w.id}
-              depth={1}
-            />
-          </ul>
         </div>
       );
     });
@@ -387,7 +339,7 @@ export function CloudSetupPlace({
   cloudAvailable: boolean;
   onOpenCloudSettings?: () => void;
 }): ReactNode {
-  const {project, threads, foldOf, shown} = shared;
+  const {project, threads, placeOf} = shared;
   const cloudState = project.cloud?.state ?? null;
   // While it's being set up, the setup thread is the one to watch.
   const cloudNewThread = () =>
@@ -424,7 +376,7 @@ export function CloudSetupPlace({
             </span>
           </span>
         }
-        {...foldOf('cloud', cloudMain)}
+        {...placeOf('cloud', cloudMain)}
         base={null}
         merged={false}
         onNewThread={cloudNewThread}
@@ -438,20 +390,6 @@ export function CloudSetupPlace({
           </DropdownMenuItem>
         }
       />
-      <ul>
-        <ThreadList
-          project={project}
-          threads={shown('cloud', cloudMain)}
-          worktreeId={null}
-          drafting={
-            shared.drafting && !shared.draftWorktree && shared.draftingCloud
-          }
-          depth={1}
-          activeThreadId={shared.activeThreadId}
-          onOpenThread={shared.onOpenThread}
-          onMore={shared.onMore}
-        />
-      </ul>
     </div>
   );
 }
@@ -587,93 +525,57 @@ function RepairCard({
   );
 }
 
-/** A place's threads, newest first, with "N more" past the limit, or what to show when it has none. */
-export function ThreadList({
+/**
+ * A project without git has one place, its folders. It gets a row like a git project's places, without any git: a
+ * click starts a thread there, and the title bar's thread menu lists its threads.
+ */
+export function FolderPlace({
   project,
-  threads,
-  worktreeId,
-  drafting,
-  depth,
-  emptyHint = false,
-  activeThreadId,
-  onOpenThread,
+  folder,
+  place,
+  openTerminal,
   onMore,
 }: {
   project: Project;
-  threads: ThreadSummary[];
-  worktreeId: string | null;
-  drafting: boolean;
-  depth: 0 | 1;
-  /** Under an unfolded place's row: a quiet line saying it has no threads yet, so the place doesn't look cut off. */
-  emptyHint?: boolean;
-  activeThreadId: string | null;
-  onOpenThread?: () => void;
+  folder: string | null;
+  place: PlaceProps;
+  openTerminal?: () => void;
+  /** Opens the project's settings at its threads. */
   onMore: () => void;
 }): ReactNode {
-  // Indented by margin, like ThreadRow, so a fill starts just before the text rather than under the header's icon.
-  const indent = depth ? 'ml-[22px]' : undefined;
-  const pad = depth ? 'pl-2' : 'pl-[11px]';
-  // Newest first by creation, so a thread keeps its place when it gets new activity.
-  const ordered = [...threads].sort((a, b) => b.createdAt - a.createdAt);
+  const newThread = () => void host.newThread(project.id);
 
   return (
-    <>
-      {ordered.slice(0, THREAD_LIMIT).map(thread => (
-        <ThreadRow
-          key={thread.id}
-          thread={thread}
-          active={activeThreadId === thread.id}
-          onOpen={onOpenThread}
-          depth={depth}
-        />
-      ))}
-      {threads.length > THREAD_LIMIT && (
-        <li className={indent}>
-          <button
-            type="button"
-            className={cn(
-              'flex h-6 w-full cursor-pointer items-center gap-1 rounded-(--radius-sm) pr-2 text-left type-caption text-muted-soft hover:bg-surface-card hover:text-ink',
-              pad,
-            )}
-            title="See all threads in project settings"
-            onClick={onMore}
-          >
-            {threads.length - THREAD_LIMIT} more
-            <ChevronRightIcon size={9} />
-          </button>
-        </li>
-      )}
-      {/* Under a place's row, its compose button starts a thread; only an ungrouped project needs a row for it. */}
-      {threads.length === 0 && !drafting && depth === 0 && (
-        <li>
-          <button
-            type="button"
-            className={cn(
-              'h-7 w-full cursor-pointer rounded-(--radius-sm) pr-2 text-left type-small text-muted-ink hover:bg-surface-card hover:text-ink',
-              pad,
-            )}
-            onClick={() =>
-              void host.newThread(project.id, worktreeId ?? undefined)
-            }
-          >
-            Start a thread
-          </button>
-        </li>
-      )}
-      {/* While the new thread view is open, "Start a thread" would point at the page already shown: say it's empty instead. */}
-      {threads.length === 0 &&
-        ((!drafting && depth === 1 && emptyHint) ||
-          (drafting && depth === 0)) && (
-          <li
-            className={cn(
-              'flex h-6 items-center pr-2 type-caption text-muted-soft select-none',
-              indent,
-              pad,
-            )}
-          >
-            No threads yet
-          </li>
-        )}
-    </>
+    <PlaceHeader
+      kind="folder"
+      name="Threads"
+      tooltip={[
+        `Threads · ${folder ? displayPath(folder) : "the project's folders"}`,
+        'Click to start a new thread. Switch between threads from the title bar.',
+      ].join('\n')}
+      branch={null}
+      {...place}
+      base={null}
+      merged={false}
+      onNewThread={newThread}
+      menu={
+        <>
+          <DropdownMenuItem onClick={newThread}>
+            <ComposeIcon size={13} />
+            New thread
+          </DropdownMenuItem>
+          {openTerminal && (
+            <DropdownMenuItem onClick={openTerminal}>
+              <TerminalIcon size={13} />
+              Open terminal
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onClick={onMore}>
+            <ListIcon size={13} />
+            All threads
+          </DropdownMenuItem>
+        </>
+      }
+    />
   );
 }

@@ -31,6 +31,17 @@ export function sideNeed(threads: ThreadSummary[]) {
   return null;
 }
 
+/** The thread behind sideNeed's dot: the one to open when it's clicked. */
+export function neediest(threads: ThreadSummary[]): ThreadSummary | null {
+  return (
+    threads.find(t => t.status === 'waiting') ??
+    threads.find(t => t.status === 'running') ??
+    threads.find(t => t.interrupted) ??
+    threads.find(t => t.unread) ??
+    null
+  );
+}
+
 /**
  * Switches a project between this computer's places and Cloud's: two icons in the project's row, the one shown in
  * ink. It sits at the row's right edge; the row's hover actions appear to its left.

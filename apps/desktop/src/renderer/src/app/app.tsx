@@ -120,6 +120,7 @@ import {useAppShortcuts} from './use-app-shortcuts';
 import {useAppState} from './use-app-state';
 import {useCloudProgress} from './use-cloud-progress';
 import {useItemsDerived} from './use-items-derived';
+import {useLocalGit} from './use-local-git';
 import {isHubPage, type NavLocation, useNavHistory} from './use-nav-history';
 import {usePlace} from './use-place';
 import {useScrollFade} from './use-scroll-fade';
@@ -345,6 +346,13 @@ export function App() {
   const place: Place | null = currentProject
     ? {projectId: currentProject.id, worktreeId: placeWorktreeId, placement}
     : null;
+
+  // The path names the branch only for a git checkout; worktrees and Cloud always are one.
+  const localGit = useLocalGit(
+    currentProject?.id ?? null,
+    !!currentProject && placeWorktreeId === null && placement === 'local',
+    `${currentProject?.worktrees.map(w => w.id).join()}|${transcript.running}`,
+  );
 
   const tabs = useThreadTabs({
     threadId,
@@ -703,8 +711,43 @@ export function App() {
   const newThread = () => {
     dispatch({type: 'uncover', kind: 'usage'});
     // On the branch or worktree the user is on now: the open thread's checkout, or the draft's.
-    if (project) void host.newThread(project.id, placeWorktreeId ?? undefined);
+    if (project)
+      void host.newThread(project.id, placeWorktreeId ?? undefined, placement);
   };
+
+  // The threads the path's thread menu lists: this place's, as the sidebar lists them, newest first.
+  const placeThreads = place
+    ? workspace.threads
+        .filter(
+          t =>
+            !t.archivedAt &&
+            !t.automationId &&
+            samePlace(
+              {
+                projectId: t.projectId,
+                worktreeId: t.worktreeId ?? null,
+                placement: t.placement,
+              },
+              place,
+            ),
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+    : [];
+
+  // The path's place step, for a git checkout only: a project without git never reads of branches.
+  const placeWorktree = placeWorktreeId
+    ? project?.worktrees.find(w => w.id === placeWorktreeId)
+    : undefined;
+
+  const placeStep = !place
+    ? null
+    : placeWorktree
+      ? {kind: 'worktree' as const, label: placeWorktree.name}
+      : placement === 'cloud'
+        ? {kind: 'cloud' as const, label: 'Cloud'}
+        : localGit?.git && localGit.branch
+          ? {kind: 'branch' as const, label: localGit.branch}
+          : null;
 
   const openProject = (next: Project | null, tab: ProjectTabId = 'general') =>
     dispatch({
@@ -1072,10 +1115,19 @@ export function App() {
             projectTab={editingProject ? projectTab : null}
             projectSettings={editingProject ?? undefined}
             project={project}
+            place={placeStep && {...placeStep, onNewThread: newThread}}
             tabs={
               place && (
                 <TabPath
                   threadId={thread?.id}
+                  threads={placeThreads}
+                  onOpenThread={id => void host.openThread(id)}
+                  onNewThread={newThread}
+                  onArchive={
+                    thread
+                      ? () => void host.archiveThreads([thread.id], true)
+                      : undefined
+                  }
                   threadTitle={(() => {
                     // A run is named for its automation, which the path already shows, so it reads as its number.
                     const n =

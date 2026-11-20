@@ -3,11 +3,7 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {
-  ArchiveIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
-} from 'lucide-react';
+import {ArchiveIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {useMemo, useState} from 'react';
 
@@ -25,7 +21,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
@@ -38,7 +33,6 @@ import {host} from '@/lib/host';
 import type {Place} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
-import {toggleFoldAll, useAllFolded} from './machine-side';
 import {ProjectThreads} from './project-threads';
 import {
   SidebarAction,
@@ -395,11 +389,7 @@ export function Sidebar({
                 >
                   <SidebarRowMain
                     className="font-medium text-ink"
-                    // ⌥-click folds or unfolds the project's places, keeping the project open.
-                    onClick={e => {
-                      if (e.altKey && open) toggleFoldAll(project.id);
-                      else toggle(project.id);
-                    }}
+                    onClick={() => toggle(project.id)}
                     aria-expanded={open}
                   >
                     <ChevronRightIcon
@@ -426,7 +416,6 @@ export function Sidebar({
                     <ProjectMenu
                       project={project}
                       threadIds={threads.map(t => t.id)}
-                      open={open}
                       onEdit={() => onEditProject(project)}
                       onNewThread={() => {
                         if (!open) toggle(project.id);
@@ -480,19 +469,15 @@ export function Sidebar({
 function ProjectMenu({
   project,
   threadIds,
-  open,
   onEdit,
   onNewThread,
 }: {
   project: Project;
   /** The project's threads that aren't archived yet. */
   threadIds: string[];
-  open: boolean;
   onEdit: () => void;
   onNewThread: () => void;
 }) {
-  const allFolded = useAllFolded(project.id);
-
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -514,17 +499,6 @@ function ProjectMenu({
           <PencilIcon size={13} />
           Edit project
         </DropdownMenuItem>
-        {open && allFolded !== null && (
-          <DropdownMenuItem onClick={() => toggleFoldAll(project.id)}>
-            {allFolded ? (
-              <ChevronsUpDownIcon size={13} />
-            ) : (
-              <ChevronsDownUpIcon size={13} />
-            )}
-            {allFolded ? 'Expand all' : 'Collapse all'}
-            <DropdownMenuShortcut>⌥ Click</DropdownMenuShortcut>
-          </DropdownMenuItem>
-        )}
         <DropdownMenuItem
           disabled={threadIds.length === 0}
           onClick={() => {
