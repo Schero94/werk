@@ -224,7 +224,7 @@ function StartingPoints({
 }) {
   if (threads.length > 0)
     return (
-      <ListSection label="Recent threads">
+      <ListSection label="Needs attention">
         {threads.map(t => (
           <ListRow key={t.id} onClick={() => onOpenThread(t.id)}>
             <span className="flex-1 truncate text-ink">
@@ -236,6 +236,11 @@ function StartingPoints({
             </span>
           </ListRow>
         ))}
+        {onShowThreads && (
+          <ListRow muted onClick={onShowThreads}>
+            View all threads →
+          </ListRow>
+        )}
       </ListSection>
     );
 
@@ -244,7 +249,7 @@ function StartingPoints({
       onShowThreads && (
         <div className="flex flex-col text-left">
           <ListRow muted onClick={onShowThreads}>
-            View threads →
+            View all threads →
           </ListRow>
         </div>
       )

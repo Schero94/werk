@@ -8,10 +8,6 @@ interface EmptyStateText {
   detail: ReactNode;
 }
 
-interface EmptyStateParts extends EmptyStateText {
-  icon: ReactNode;
-}
-
 const emptyStateClass =
   'flex w-full items-center gap-3 p-4 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out)';
 
@@ -41,31 +37,4 @@ function EmptyState({
   );
 }
 
-/** An EmptyState that starts the first add: a dashed tile with the add icon instead of the mascot. */
-function EmptyStateButton({
-  icon,
-  title,
-  detail,
-  className,
-  type = 'button',
-  ...props
-}: EmptyStateParts & Omit<ComponentProps<'button'>, 'title'>) {
-  return (
-    <button
-      type={type}
-      className={cn(
-        emptyStateClass,
-        'cursor-pointer hover:bg-surface',
-        className,
-      )}
-      {...props}
-    >
-      <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-dashed border-muted-soft text-ink">
-        {icon}
-      </span>
-      <EmptyStateText title={title} detail={detail} />
-    </button>
-  );
-}
-
-export {EmptyState, EmptyStateButton};
+export {EmptyState};

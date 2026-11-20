@@ -1,7 +1,6 @@
 import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
 
-import {EmptyStateButton} from '@/components/empty-state';
 import {ComposeIcon} from '@/components/icons';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
@@ -68,27 +67,38 @@ export function PanelThreads({
 
   return (
     <>
-      <div className="flex shrink-0 items-center pr-3">
-        <SidebarSection className="mx-2 flex-1">
+      {/* Laid out like the Changes tab's section headings: a 32px row, the count after the label, the action on the right. */}
+      <div className="mt-1 flex h-8 shrink-0 items-center gap-0.5 px-2">
+        <h2 className="flex min-w-0 flex-1 items-center gap-1.5 px-2 type-caption font-medium tracking-wide text-muted-soft uppercase">
           {active.length ? 'Active' : 'Threads'}
-        </SidebarSection>
+          {threads.length > 0 && (
+            <span className="tabular-nums">
+              {active.length || threads.length}
+            </span>
+          )}
+        </h2>
         <SidebarAction
           aria-label="New thread"
           title="New thread"
+          className="size-7"
           onClick={onNewThread}
         >
-          <ComposeIcon size={13} />
+          <ComposeIcon className="size-4" />
         </SidebarAction>
       </div>
       <SidebarScroll aria-label="Threads">
         {threads.length === 0 && (
-          <EmptyStateButton
-            className="rounded-(--radius-control) px-2"
-            icon={<ComposeIcon size={15} />}
-            title="Threads working here"
-            detail="Every thread on this branch shows up here, with what it needs from you. Start one."
-            onClick={onNewThread}
-          />
+          <div className="flex flex-col gap-1 px-2 py-1">
+            <p className="type-small text-muted-ink">No threads here yet.</p>
+            <button
+              type="button"
+              onClick={onNewThread}
+              className="-mx-2 flex cursor-pointer items-center gap-2 rounded-(--radius-control) px-2 py-1.5 text-left type-small text-ink outline-none hover:bg-hairline-soft focus-visible:bg-hairline-soft"
+            >
+              <ComposeIcon className="size-3.5 text-muted-ink" />
+              Start a thread
+            </button>
+          </div>
         )}
         {active.length > 0 && list(active)}
         {active.length > 0 && recent.length > 0 && (
