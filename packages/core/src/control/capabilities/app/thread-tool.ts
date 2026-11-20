@@ -57,15 +57,24 @@ const Input = z.object({
 });
 
 const DESCRIPTION = `Starts a new thread that works on its own, alongside this one, as if the user had sent it a first message; and checks on the threads this one started.
-- start: proposes a new thread with title and prompt. The user approves it on a card, and may pick another project or worktree for it there; you get the outcome once they answer. The new thread runs in the background, shows in the sidebar like any thread, and can do everything a thread can, including asking the user. It doesn't report back here.
+- start: proposes a new thread with title and prompt. The user approves it on a card, and may pick another project or worktree for it there, unless they chose to start threads without asking; you get the outcome once they answer. The new thread runs in the background, shows in the sidebar like any thread, and can do everything a thread can, including asking the user. It doesn't report back here.
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
 Use it for work that should go on independently of this thread, e.g. separate tasks the user asked for at once, or a follow-up worth its own thread. For research whose answer you need here, use spawn_agent instead.`;
 
-export function threadAppTool(host: ThreadStarterHost) {
+export interface ThreadToolOptions {
+  /** Whether the user lets new threads start without a card, where they were proposed. */
+  autoApprove?: () => boolean;
+}
+
+export function threadAppTool(
+  host: ThreadStarterHost,
+  opts: ThreadToolOptions = {},
+) {
   return appTool({
     domain: 'thread',
     description: DESCRIPTION,
     schema: Input,
+    autoApprove: () => Boolean(opts.autoApprove?.()),
     propose(input) {
       if (input.action === 'check') return null;
       const title = input.title?.trim();

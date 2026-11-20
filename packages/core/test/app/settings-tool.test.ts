@@ -167,6 +167,8 @@ function memoryHost() {
     pushSnapshots: false,
     messageWhileRunning: 'steer',
     memoryAskFirst: false,
+    autoWorktrees: false,
+    autoThreads: false,
     turnHistoryMB: 50,
     maxSteps: 200,
     daytona: {hasApiKey: false, apiUrl: null, hasGitToken: false},

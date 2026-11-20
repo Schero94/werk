@@ -90,6 +90,10 @@ interface StoredSettings {
   messageWhileRunning?: MessageWhileRunning;
   /** Memory changes wait for the user's approval; saved at once when absent. */
   memoryAskFirst?: boolean;
+  /** The agent moves its thread into worktrees without a card; off when absent. */
+  autoWorktrees?: boolean;
+  /** The agent starts new threads without a card; off when absent. */
+  autoThreads?: boolean;
   /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
   memoryWatch?: 'on' | 'shadow' | 'off';
   /** MB of per-turn changes kept per thread; 50 when absent. */
@@ -304,6 +308,14 @@ export class SettingsStore {
     return this.data.memoryAskFirst ?? false;
   }
 
+  get autoWorktrees(): boolean {
+    return this.data.autoWorktrees ?? false;
+  }
+
+  get autoThreads(): boolean {
+    return this.data.autoThreads ?? false;
+  }
+
   get memoryWatch(): 'on' | 'shadow' | 'off' {
     return this.data.memoryWatch ?? 'on';
   }
@@ -428,6 +440,9 @@ export class SettingsStore {
       this.data.subagentMaxConcurrent = u.subagentMaxConcurrent;
     if (u.memoryAskFirst !== undefined)
       this.data.memoryAskFirst = u.memoryAskFirst;
+    if (u.autoWorktrees !== undefined)
+      this.data.autoWorktrees = u.autoWorktrees;
+    if (u.autoThreads !== undefined) this.data.autoThreads = u.autoThreads;
     if (u.turnHistoryMB !== undefined)
       this.data.turnHistoryMB = u.turnHistoryMB;
     if (u.maxSteps !== undefined) this.data.maxSteps = u.maxSteps;
@@ -841,6 +856,8 @@ export class SettingsStore {
       pushSnapshots: this.pushSnapshots,
       messageWhileRunning: this.messageWhileRunning,
       memoryAskFirst: this.memoryAskFirst,
+      autoWorktrees: this.autoWorktrees,
+      autoThreads: this.autoThreads,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
       maxSteps: this.maxSteps,
       daytona: {

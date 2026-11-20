@@ -154,6 +154,13 @@ export const SettingsView = z.object({
   messageWhileRunning: MessageWhileRunning,
   /** Memory changes wait in Memory for the user's approval; off saves them at once. */
   memoryAskFirst: z.boolean(),
+  /**
+   * The agent moves its thread into a worktree (or between them) without a card, unless there are uncommitted
+   * changes, whose fate stays the user's call. Off by default.
+   */
+  autoWorktrees: z.boolean(),
+  /** The agent starts new threads without a card, where it proposed them. Off by default. */
+  autoThreads: z.boolean(),
   /** How much of each thread's per-turn changes is kept to rebuild it elsewhere, in MB; 0 keeps none. */
   turnHistoryMB: z.number(),
   /** The most model calls the agent makes in one turn before it stops. */

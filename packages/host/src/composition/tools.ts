@@ -123,6 +123,11 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           worktree: threadWorktreeHost(ctx, threadId),
         }),
         threads: threadStarterHost(ctx, threadId),
+        // Read on each call, so a change applies at once.
+        autoApprove: {
+          worktree: () => settings.autoWorktrees,
+          threads: () => settings.autoThreads,
+        },
       }),
       ...(memory ? [memory] : []),
     );

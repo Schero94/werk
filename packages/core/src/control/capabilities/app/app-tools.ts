@@ -21,6 +21,8 @@ export interface AppToolsOptions {
   worktree?: WorktreeHost;
   /** Starting other threads; only for hosts that keep threads. */
   threads?: ThreadStarterHost;
+  /** Which of these changes the user lets run without a card; each asks when absent or false. */
+  autoApprove?: {worktree?: () => boolean; threads?: () => boolean};
 }
 
 /**
@@ -34,8 +36,17 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   if (opts.settings)
     deferred[APP_TOOLS.settings] = settingsAppTool(opts.settings);
   if (opts.worktree)
-    deferred[APP_TOOLS.worktree] = worktreeAppTool(opts.worktree);
-  if (opts.threads) deferred[APP_TOOLS.thread] = threadAppTool(opts.threads);
+    deferred[APP_TOOLS.worktree] = worktreeAppTool(opts.worktree, {
+      ...(opts.autoApprove?.worktree && {
+        autoApprove: opts.autoApprove.worktree,
+      }),
+    });
+  if (opts.threads)
+    deferred[APP_TOOLS.thread] = threadAppTool(opts.threads, {
+      ...(opts.autoApprove?.threads && {
+        autoApprove: opts.autoApprove.threads,
+      }),
+    });
   if (!opts.mcp && !opts.settings && !opts.worktree && !opts.threads)
     return {tools};
   const where = [
@@ -48,11 +59,11 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   ];
 
   const worktree = opts.worktree
-    ? `\n\nWhen work needs its own branch, e.g. a ticket, use a worktree by default unless the user asks for a different Git workflow or has a saved preference. Follow the user's current request first, then their saved preference: if either calls for working directly in the existing checkout, use git switch or git checkout there instead of creating a worktree. Check the checkout's status first and preserve uncommitted work; don't force a switch or discard changes. When using a worktree, move this thread with ${APP_TOOLS.worktree} (in the ${ROKURA_NAMESPACE} namespace) instead of running git worktree add yourself. Name the branch from what you know about the task. The user approves the worktree move on a card.`
+    ? `\n\nWhen work needs its own branch, e.g. a ticket, use a worktree by default unless the user asks for a different Git workflow or has a saved preference. Follow the user's current request first, then their saved preference: if either calls for working directly in the existing checkout, use git switch or git checkout there instead of creating a worktree. Check the checkout's status first and preserve uncommitted work; don't force a switch or discard changes. When using a worktree, move this thread with ${APP_TOOLS.worktree} (in the ${ROKURA_NAMESPACE} namespace) instead of running git worktree add yourself. Name the branch from what you know about the task. The user approves the worktree move on a card, unless they chose to allow moves without asking.`
     : '';
 
   const threads = opts.threads
-    ? `\n\nTo hand work to a new thread that runs on its own beside this one, e.g. separate tasks the user asked for at once, use ${APP_TOOLS.thread} (in the ${ROKURA_NAMESPACE} namespace). The user approves each new thread on a card.`
+    ? `\n\nTo hand work to a new thread that runs on its own beside this one, e.g. separate tasks the user asked for at once, use ${APP_TOOLS.thread} (in the ${ROKURA_NAMESPACE} namespace). The user approves each new thread on a card, unless they chose to start threads without asking.`
     : '';
 
   // How each tool is used (the catalog of servers, where config lives) is in its own description.

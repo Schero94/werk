@@ -63,15 +63,24 @@ const DESCRIPTION = `Moves this thread into a git worktree, so its work happens 
 - show: where this thread works now, its branch, and the project's worktrees. Runs right away.
 - create: makes a worktree on a new branch (or an existing one with existing) and moves this thread into it.
 - switch: moves this thread to another worktree, or back to the main checkout with to: 'main'.
-create and switch are shown to the user as a card; you get the outcome once they answer. If there are uncommitted changes, the card asks the user whether to bring them; don't decide that for them.
+create and switch are shown to the user as a card, unless they chose to allow moves without asking; you get the outcome once they answer. If there are uncommitted changes, the card always asks the user whether to bring them; don't decide that for them.
 After a move, every path and command in this thread is in the new folder, right away and in later turns. Paths you used before the move into the old folder are refused; use the new ones the result gives.`;
 
-export function worktreeAppTool(host: WorktreeHost) {
+export interface WorktreeToolOptions {
+  /** Whether the user lets moves run without a card. Moves that would leave uncommitted changes behind always ask. */
+  autoApprove?: () => boolean;
+}
+
+export function worktreeAppTool(
+  host: WorktreeHost,
+  opts: WorktreeToolOptions = {},
+) {
   return appActionTool({
     domain: 'worktree',
     needs: {switch: [{field: 'to', as: "to: a worktree, or 'main'"}]},
     description: DESCRIPTION,
     schema: Input,
+    autoApprove: p => p.changes.length === 0 && Boolean(opts.autoApprove?.()),
     async propose(input) {
       if (input.action === 'show') return null;
       if (input.existing && !input.branch)
