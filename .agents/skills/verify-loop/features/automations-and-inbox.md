@@ -41,3 +41,5 @@ End state on the automation page: heading "Proof brief", "Every weekday at 8:00 
 - Load the model script before "Run now": the run starts at once.
 - The Inbox shows `Done` for a finished run whatever its message says; the verdict lives in the summary text.
 - Scheduled runs aren't waited for; use "Run now".
+- The sidebar's Recent shows one row per automation (its latest run, button named after the automation); archiving
+  that run brings the previous one back. All runs stay in the Inbox and the Runs list.

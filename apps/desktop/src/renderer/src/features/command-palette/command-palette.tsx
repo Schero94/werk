@@ -42,6 +42,11 @@ export interface PaletteCommand {
   emptyHint?: string;
   /** Hidden until something is typed: rows also reachable through a group, like each thread under "Threads". */
   searchOnly?: boolean;
+  /**
+   * Matches only when what's typed appears whole in the label or keywords, not letter by letter: for rows with long
+   * keyword lists (each settings tab), which a scattered-letters match would find for almost anything.
+   */
+  wholeWords?: boolean;
   /** A second, quieter line under the label, e.g. where a code match is. */
   detail?: ReactNode;
   /** More to show under the row when it's expanded (Tab, or its chevron), e.g. the code around a match. */
@@ -62,14 +67,18 @@ export const paletteItemClass =
 
 export const paletteFooterClass = 'bg-black/[0.03] dark:bg-white/[0.03]';
 
-/** Subsequence match, scored so prefix and word-start hits rank first. Returns -1 for no match. */
-function score(query: string, text: string): number {
+/**
+ * Subsequence match, scored so prefix and word-start hits rank first. Returns -1 for no match. `whole` drops the
+ * subsequence fallback: only a match of what's typed as one piece counts.
+ */
+function score(query: string, text: string, whole = false): number {
   const q = query.toLowerCase().trim();
   if (!q) return 0;
   const t = text.toLowerCase();
   const at = t.indexOf(q);
   if (at === 0) return 1000;
   if (at > 0) return (/\s|\//.test(t[at - 1]!) ? 800 : 500) - at;
+  if (whole) return -1;
   let i = 0;
   let s = 0;
 
@@ -207,7 +216,10 @@ export function CommandPalette({
     if (!term) return source.filter(c => !c.searchOnly);
 
     const ranked = source
-      .map(c => ({c, s: score(term, `${c.label} ${c.keywords ?? ''}`)}))
+      .map(c => ({
+        c,
+        s: score(term, `${c.label} ${c.keywords ?? ''}`, c.wholeWords),
+      }))
       .filter(x => x.s >= 0)
       .sort((a, b) => b.s - a.s)
       .map(x => x.c);

@@ -502,6 +502,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     keywords: `settings ${tab.keywords}`,
     meta: 'Settings',
     searchOnly: true,
+    wholeWords: true,
     run: () => a.openSettings(tab.id),
   }));
 
