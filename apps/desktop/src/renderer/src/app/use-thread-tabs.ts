@@ -1,5 +1,5 @@
 import type {LocalApi} from '@n8n-loop/protocol/host-api/ipc';
-import {useCallback, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {
   type Artifacts,
@@ -15,6 +15,27 @@ import {agentAsk, browsingNow} from '@/features/browser/agent-panel';
 import {isBrowserTabId, useBrowserTabs} from '@/features/browser/browser-view';
 import {usePlaceTabs} from '@/features/tabs';
 import {commandInput, commandState, type Item} from '@/features/transcript';
+import {useKeptByKey} from '@/lib/kept-tabs';
+
+const isString = (v: unknown): v is string => typeof v === 'string';
+
+/**
+ * The tabs in the order they were opened: `kept` as last seen, then any new ones. A file picked in the file tree takes
+ * the place of the file tab it replaced, so it stays where that tab was. Other tabs missing from `ids` keep their
+ * place, since terminals and artifacts arrive a moment after the thread does; closing a tab forgets it.
+ */
+export function arrange(kept: readonly string[], ids: readonly string[]) {
+  const now = new Set(ids);
+  const fresh = ids.filter(id => !kept.includes(id));
+  const placed = kept.flatMap(id => {
+    if (now.has(id) || !isFileTabId(id)) return [id];
+    const at = fresh.findIndex(isFileTabId);
+
+    return at === -1 ? [] : fresh.splice(at, 1);
+  });
+
+  return [...placed, ...fresh];
+}
 
 interface Options {
   threadId: string | null;
@@ -128,6 +149,54 @@ export function useThreadTabs({
       browserTabs.tabs.at(-1))
     : undefined;
 
+  // The order the tab strip lists them in: as they were opened, kept per thread like the tabs themselves.
+  const [orderBy, setOrderBy] = useKeptByKey('rokura.tabOrder', isString);
+  const ids = [
+    ...artifactTabs.tabs,
+    ...fileTabs.tabs,
+    ...commandTabs.tabs,
+    ...browserTabs.tabs,
+    ...toolTabs,
+  ].map(t => t.id);
+
+  const idsKey = ids.join('\n');
+  const arranged = useMemo(
+    () => arrange(explorerKey ? (orderBy.get(explorerKey) ?? []) : [], ids),
+    // ids is read through its key, so a new array of the same tabs doesn't re-arrange.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [orderBy, explorerKey, idsKey],
+  );
+
+  const order = useMemo(() => {
+    const now = new Set(idsKey.split('\n'));
+
+    return arranged.filter(id => now.has(id));
+  }, [arranged, idsKey]);
+
+  useEffect(() => {
+    if (!explorerKey) return;
+    setOrderBy(prev =>
+      (prev.get(explorerKey) ?? []).join('\n') === arranged.join('\n')
+        ? prev
+        : new Map(prev).set(explorerKey, arranged),
+    );
+  }, [explorerKey, arranged, setOrderBy]);
+
+  /** Drops a closed tab from the kept order, so opening it again puts it at the end. */
+  const forget = (id: string) => {
+    if (!explorerKey) return;
+    setOrderBy(prev => {
+      const kept = prev.get(explorerKey);
+
+      return kept?.includes(id)
+        ? new Map(prev).set(
+            explorerKey,
+            kept.filter(k => k !== id),
+          )
+        : prev;
+    });
+  };
+
   /** Whether a tab of the current thread is still open; another thread's tabs are checked once it's shown. */
   const tabOpen = (tab: string) =>
     browserTabs.tabs.some(t => t.id === tab) ||
@@ -166,17 +235,8 @@ export function useThreadTabs({
 
   const closeTab = (id: string) => {
     // The neighbour to the left takes its place, or the conversation when it was the first.
-    if (id === activeTabId) {
-      const order = [
-        ...artifactTabs.tabs.map(t => t.id),
-        ...fileTabs.tabs.map(t => t.id),
-        ...commandTabs.tabs.map(t => t.id),
-        ...browserTabs.tabs.map(t => t.id),
-        ...toolTabs.map(t => t.id),
-      ];
-
-      selectTab(order[order.indexOf(id) - 1] ?? null);
-    }
+    if (id === activeTabId) selectTab(order[order.indexOf(id) - 1] ?? null);
+    forget(id);
 
     if (isBrowserTabId(id)) browserTabs.close(id);
     else if (isArtifactTabId(id)) artifactTabs.close(id);
@@ -191,6 +251,19 @@ export function useThreadTabs({
   /** Hands what was open under one key (a new thread's page) to another (the thread it started): files and terminals. */
   const adopt = (from: string, to: string) => {
     fileTabs.adopt(from, to);
+    setOrderBy(prev => {
+      const moving = prev.get(from);
+      if (!moving?.length) return prev;
+      const next = new Map(prev);
+      next.delete(from);
+      const kept = prev.get(to) ?? [];
+
+      return next.set(to, [
+        ...moving.filter(id => !kept.includes(id)),
+        ...kept,
+      ]);
+    });
+
     if (place && local)
       void local
         .adoptTabs(place, from, to)
@@ -215,6 +288,8 @@ export function useThreadTabs({
     openTerminalTab,
     showTerminal,
     closeTab,
+    /** Every open tab's id, in the order the tab strip lists them. */
+    order,
     /** The tab in front, by what it shows. */
     active: {
       tool: toolTabs.find(t => t.id === activeTabId),

@@ -1,4 +1,6 @@
-import {useCallback, useMemo, useState} from 'react';
+import {useCallback, useMemo} from 'react';
+
+import {isTabOf, useKeptByKey} from '@/lib/kept-tabs';
 
 /**
  * A project file the user opened from the transcript as an artifact, in its own tab. Unlike the agent's artifacts it
@@ -22,11 +24,12 @@ export const isFileTabId = (id: string): boolean => id.startsWith(PREFIX);
 /** The tab waiting for a file to be picked in the file tree; no file's path is empty, so it can't clash. */
 const PICK_ID = fileTabId('');
 
-/** The file tabs open in each thread, kept while the app runs, like artifact tabs. */
+const isFileTab = (v: unknown): v is FileTab =>
+  isTabOf('file')(v) && typeof (v as FileTab).path === 'string';
+
+/** The file tabs open in each thread, kept across restarts, like artifact tabs. */
 export function useFileTabs(threadId: string | null) {
-  const [byThread, setByThread] = useState<ReadonlyMap<string, FileTab[]>>(
-    new Map(),
-  );
+  const [byThread, setByThread] = useKeptByKey('rokura.fileTabs', isFileTab);
 
   const update = useCallback(
     (fn: (tabs: FileTab[]) => FileTab[]) => {
@@ -35,7 +38,7 @@ export function useFileTabs(threadId: string | null) {
         new Map(prev).set(threadId, fn(prev.get(threadId) ?? [])),
       );
     },
-    [threadId],
+    [threadId, setByThread],
   );
 
   const tabs = useMemo(
@@ -121,7 +124,7 @@ export function useFileTabs(threadId: string | null) {
           ...kept,
         ]);
       }),
-    [],
+    [setByThread],
   );
 
   return {tabs, open, openPicker, close, adopt};

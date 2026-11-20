@@ -2,9 +2,8 @@ import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
 } from '@n8n-loop/protocol/host-api/artifacts';
-import type {ToolTab} from '@n8n-loop/protocol/host-api/types';
 import {MessageSquareIcon} from 'lucide-react';
-import {type ReactNode, useState} from 'react';
+import {type ReactNode, useEffect, useRef, useState} from 'react';
 
 import {PlusIcon, TerminalIcon, XIcon} from '@/components/icons';
 import {ArtifactIcon} from '@/features/artifacts';
@@ -12,129 +11,161 @@ import {cn} from '@/lib/utils';
 
 import {RenameField} from './tab-path';
 
-/** A thread's artifact open in a tab. */
-export interface ArtifactTabItem {
+/** Something the thread has open in a tab: an artifact, file, command, browser page or terminal. */
+export interface StripItem {
   id: string;
   title: string;
-  kind: ArtifactKind;
+  kind: ArtifactKind | 'terminal';
+  /** Told apart by this when another tab has the same title, e.g. a file's folder. */
+  hint?: string;
 }
 
-interface StripTab {
-  id: string;
-  title: string;
+/** A page of the conversation that's open (Context, Code Review, …): a tab of its own until it's closed. */
+export interface StripPage {
+  label: string;
   icon: ReactNode;
-  note: string;
-  /** Tool tabs can be renamed; artifacts take their title from the thread. */
-  renamable: boolean;
+  /** In front, rather than kept behind the chat or another tab. */
+  shown: boolean;
+  show: () => void;
+  close: () => void;
 }
 
 /** The strip's bottom line, drawn by everything but the tab in front, which stays open to the page below. */
 const LINE = 'shadow-[inset_0_-1px_0_var(--color-hairline-soft)]';
 
 const TAB =
-  'group/tab relative flex h-full max-w-[200px] min-w-0 shrink-0 cursor-pointer items-center gap-1.5 border-r border-hairline-soft px-3 type-small outline-none transition-colors duration-(--duration-fast) ease-(--ease-out) focus-visible:text-ink [&_svg]:shrink-0';
+  'group/tab relative flex h-full max-w-[220px] min-w-0 shrink-0 cursor-pointer items-center gap-1.5 border-r border-hairline-soft px-3 type-small outline-none transition-colors duration-(--duration-fast) ease-(--ease-out) focus-visible:text-ink [&_svg]:shrink-0';
+
+/** How much of a long title's end stays in view when it's cut, so `component-with-a-long-name.tsx` keeps `name.tsx`. */
+const TAIL = 8;
 
 /**
- * What the thread has open, as tabs along the top of the page: the chat first, then its artifacts, files,
- * commands, pages and terminals, and a page of the conversation (Context, Code Review, …) while one shows. The title
- * bar says where you are; this says what you're looking at.
+ * What the thread has open, as tabs along the top of the page: the chat first, then everything else in the order it
+ * was opened, and a page of the conversation (Context, Code Review, …) while one is open. Chat and + stay in view
+ * however many tabs there are; the tabs between them scroll.
  */
 export function TabStrip({
-  artifacts,
-  tabs,
+  items,
   activeId,
-  subpage,
+  page,
+  onChat,
   onSelect,
   onNewArtifact,
   onRename,
   onClose,
 }: {
-  artifacts: ArtifactTabItem[];
-  tabs: ToolTab[];
-  /** The artifact or tool tab in front, or null for the conversation. */
+  items: StripItem[];
+  /** The tab in front, or null for the chat or the page. */
   activeId: string | null;
-  /** A page of the conversation that's open, e.g. Context; it shows as a tab of its own until closed. */
-  subpage: {label: string; icon: ReactNode; close: () => void} | null;
-  onSelect: (id: string | null) => void;
+  page: StripPage | null;
+  onChat: () => void;
+  onSelect: (id: string) => void;
   onNewArtifact: () => void;
   onRename: (id: string, title: string) => void;
   onClose: (id: string) => void;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
-  const items: StripTab[] = [
-    ...artifacts.map(a => ({
-      id: a.id,
-      title: a.title,
-      note: ARTIFACT_KIND_LABEL[a.kind],
-      icon: <ArtifactIcon kind={a.kind} size={14} />,
-      renamable: false,
-    })),
-    ...tabs.map(t => ({
-      id: t.id,
-      title: t.title,
-      note: 'Terminal',
-      icon: <TerminalIcon size={14} />,
-      renamable: true,
-    })),
-  ];
-
+  const scroller = useRef<HTMLDivElement>(null);
   const active = items.find(i => i.id === activeId) ?? null;
-  const onConversation = !active && !subpage;
+  const pageInFront = !active && !!page?.shown;
+  const chatInFront = !active && !pageInFront;
 
-  /** Back to the conversation, from whatever covers it. */
-  const toConversation = () => {
-    if (active) onSelect(null);
-    subpage?.close();
-  };
+  // Tabs that share a title show what tells them apart.
+  const titles = new Map<string, number>();
+  for (const i of items) titles.set(i.title, (titles.get(i.title) ?? 0) + 1);
+
+  // The tab in front scrolls into view, e.g. one just opened past the strip's end.
+  // Also when the tabs change (another thread) or the strip narrows.
+  const frontKey = active?.id ?? (pageInFront ? 'page' : null);
+  const order = items.map(i => i.id).join('\n');
+  useEffect(() => {
+    const box = scroller.current;
+    if (!frontKey || !box) return;
+
+    const reveal = () => {
+      const tab = box.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!tab) return;
+      const t = tab.getBoundingClientRect();
+      const b = box.getBoundingClientRect();
+      if (t.left < b.left) box.scrollLeft -= b.left - t.left;
+      else if (t.right > b.right) box.scrollLeft += t.right - b.right;
+    };
+
+    reveal();
+    const seen = new ResizeObserver(reveal);
+    seen.observe(box);
+
+    return () => seen.disconnect();
+  }, [frontKey, order]);
 
   return (
     <div
       role="tablist"
       aria-label="Open in this thread"
-      className="flex h-9 shrink-0 items-stretch overflow-x-auto [scrollbar-width:none] [background:var(--color-canvas)]"
+      className="flex h-9 shrink-0 items-stretch [background:var(--color-canvas)]"
     >
       <Tab
-        selected={onConversation}
+        selected={chatInFront}
         title="Chat"
         icon={<MessageSquareIcon size={14} />}
-        onSelect={toConversation}
+        onSelect={onChat}
       />
-      {items.map(i =>
-        renaming === i.id ? (
-          <div key={i.id} className={cn(TAB, 'px-1.5')}>
-            <RenameField
-              initial={i.title}
-              onDone={title => {
-                setRenaming(null);
-                if (title && title !== i.title) onRename(i.id, title);
-              }}
+      <div
+        ref={scroller}
+        // A mouse wheel scrolls the tabs sideways.
+        onWheel={e => {
+          if (e.deltaX === 0 && scroller.current)
+            scroller.current.scrollLeft += e.deltaY;
+        }}
+        className="flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none]"
+      >
+        {items.map(i =>
+          renaming === i.id ? (
+            <div key={i.id} className={cn(TAB, 'px-1.5', LINE)}>
+              <RenameField
+                initial={i.title}
+                onDone={title => {
+                  setRenaming(null);
+                  if (title && title !== i.title) onRename(i.id, title);
+                }}
+              />
+            </div>
+          ) : (
+            <Tab
+              key={i.id}
+              shrinks
+              selected={i === active}
+              title={i.title}
+              hint={(titles.get(i.title) ?? 0) > 1 ? i.hint : undefined}
+              note={
+                i.kind === 'terminal' ? 'Terminal' : ARTIFACT_KIND_LABEL[i.kind]
+              }
+              icon={
+                i.kind === 'terminal' ? (
+                  <TerminalIcon size={14} />
+                ) : (
+                  <ArtifactIcon kind={i.kind} size={14} />
+                )
+              }
+              onSelect={() => onSelect(i.id)}
+              onRename={
+                i.kind === 'terminal' ? () => setRenaming(i.id) : undefined
+              }
+              onClose={() => onClose(i.id)}
             />
-          </div>
-        ) : (
+          ),
+        )}
+        {page && (
           <Tab
-            key={i.id}
-            selected={i === active}
-            title={i.title}
-            note={i.note}
-            icon={i.icon}
-            onSelect={() => {
-              subpage?.close();
-              onSelect(i.id);
-            }}
-            onRename={i.renamable ? () => setRenaming(i.id) : undefined}
-            onClose={() => onClose(i.id)}
+            shrinks
+            selected={pageInFront}
+            title={page.label}
+            icon={page.icon}
+            onSelect={page.show}
+            onClose={page.close}
           />
-        ),
-      )}
-      {subpage && (
-        <Tab
-          selected={!active}
-          title={subpage.label}
-          icon={subpage.icon}
-          onSelect={() => active && onSelect(null)}
-          onClose={subpage.close}
-        />
-      )}
+        )}
+      </div>
       <button
         type="button"
         aria-label="New artefact"
@@ -147,29 +178,39 @@ export function TabStrip({
       >
         <PlusIcon size={14} />
       </button>
-      <div className={cn('flex-1', LINE)} />
+      <div className={cn('min-w-0 flex-1', LINE)} />
     </div>
   );
 }
 
 /** One tab: in front it joins the page below it; behind it, the close button shows on hover. */
 function Tab({
+  shrinks,
   selected,
   title,
+  hint,
   note,
   icon,
   onSelect,
   onRename,
   onClose,
 }: {
+  /** Narrows, like a browser's tabs, before the strip has to scroll. */
+  shrinks?: boolean;
   selected: boolean;
   title: string;
+  hint?: string;
   note?: string;
   icon: ReactNode;
   onSelect: () => void;
   onRename?: () => void;
   onClose?: () => void;
 }) {
+  // A long title is cut in the middle, keeping its end (a file's extension, a terminal's number).
+  const cut = title.length > TAIL * 2;
+  const head = cut ? title.slice(0, -TAIL) : title;
+  const tail = cut ? title.slice(-TAIL) : '';
+
   return (
     <div
       role="tab"
@@ -177,7 +218,7 @@ function Tab({
       aria-selected={selected}
       aria-label={title}
       title={[
-        note ? `${title} · ${note}` : title,
+        [title, hint, note].filter(Boolean).join(' · '),
         onRename && 'Double-click to rename.',
       ]
         .filter(Boolean)
@@ -199,6 +240,7 @@ function Tab({
       }}
       className={cn(
         TAB,
+        shrinks && 'shrink min-w-[96px]',
         onClose && 'pr-1.5',
         selected
           ? 'font-medium text-ink [background:var(--color-surface)]'
@@ -206,7 +248,15 @@ function Tab({
       )}
     >
       {icon}
-      <span className="truncate">{title}</span>
+      <span className="flex min-w-0 whitespace-pre">
+        <span className="truncate">{head}</span>
+        {tail && <span className="shrink-0">{tail}</span>}
+      </span>
+      {hint && (
+        <span className="max-w-[80px] min-w-0 shrink truncate font-normal text-muted-soft">
+          {hint}
+        </span>
+      )}
       {onClose && (
         <button
           type="button"

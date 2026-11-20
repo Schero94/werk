@@ -17,7 +17,7 @@ import {
   useState,
 } from 'react';
 
-import {ArtifactIcon, IconButton, KindTag} from '@/features/artifacts/parts';
+import {IconButton} from '@/features/artifacts/parts';
 import {local as localApi} from '@/lib/host';
 
 export const isBrowserTabId = (id: string): boolean =>
@@ -25,9 +25,13 @@ export const isBrowserTabId = (id: string): boolean =>
 
 /** What a browser tab is called in the path and its header. */
 export const browserTitle = (t: BrowserTab): string =>
-  t.title || hostOf(t.url) || 'New browser';
+  (isBlank(t.url) ? '' : t.title || hostOf(t.url)) || 'New tab';
 
-const hostOf = (url: string) => {
+/** A page with nothing loaded yet, which Chromium titles with its URL. */
+const isBlank = (url: string) => !url || url === 'about:blank';
+
+/** The site a browser tab shows, which tells apart tabs of the same title. */
+export const hostOf = (url: string) => {
   try {
     return url ? new URL(url).host : '';
   } catch {
@@ -141,7 +145,6 @@ export function BrowserView({
   active,
   aside,
   onBack,
-  onClose,
 }: {
   tab: BrowserTab;
   active: boolean;
@@ -149,7 +152,6 @@ export function BrowserView({
   aside?: ReactNode;
   /** Brings the conversation to the front, leaving the tab open. */
   onBack: () => void;
-  onClose: () => void;
 }) {
   const local = localApi();
   const root = useRef<HTMLDivElement>(null);
@@ -244,12 +246,8 @@ export function BrowserView({
       }}
       className="absolute inset-0 flex flex-col bg-surface-soft outline-none"
     >
+      {/* The tab names the page and closes it; this bar moves around in it. */}
       <div className="flex items-center gap-3 px-4 py-2">
-        <ArtifactIcon kind="browser" className="text-muted-ink" />
-        <span className="min-w-0 max-w-[30%] shrink-0 truncate type-small font-medium text-ink">
-          {browserTitle(tab)}
-        </span>
-        <KindTag kind="browser" />
         <form
           className="flex min-w-0 flex-1 items-center gap-1"
           onSubmit={e => {
@@ -313,9 +311,6 @@ export function BrowserView({
             <ExternalLinkIcon size={14} />
           </IconButton>
         )}
-        <IconButton label="Close tab" onClick={onClose} className="size-7">
-          <XIcon size={15} />
-        </IconButton>
       </div>
 
       {/* The same frame as an artifact's page. */}

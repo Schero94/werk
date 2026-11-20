@@ -1,4 +1,6 @@
-import {useCallback, useMemo, useState} from 'react';
+import {useCallback, useMemo} from 'react';
+
+import {isTabOf, useKeptByKey} from '@/lib/kept-tabs';
 
 import {
   type ArtifactAt,
@@ -7,13 +9,17 @@ import {
   artifactTabId,
 } from './model';
 
+const isArtifactTab = (v: unknown): v is ArtifactTab =>
+  isTabOf('artifact')(v) && typeof (v as ArtifactTab).group === 'string';
+
 /**
- * The artifact tabs open in each thread, kept while the app runs so going to another thread and back finds them as
+ * The artifact tabs open in each thread, kept across restarts so going to another thread and back finds them as
  * they were. Tabs whose artifact the transcript no longer has (e.g. not loaded yet) are left out.
  */
 export function useArtifactTabs(threadId: string | null, artifacts: Artifacts) {
-  const [byThread, setByThread] = useState<ReadonlyMap<string, ArtifactTab[]>>(
-    new Map(),
+  const [byThread, setByThread] = useKeptByKey(
+    'rokura.artifactTabs',
+    isArtifactTab,
   );
 
   const update = useCallback(

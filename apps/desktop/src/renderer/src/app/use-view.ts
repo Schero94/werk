@@ -33,6 +33,8 @@ export interface View {
   page: ThreadPage;
   covers: Cover[];
   tab: string | null;
+  /** The page stays open, as a tab of its own, while the conversation shows in front of it. */
+  behind?: boolean;
 }
 
 /** Covers stack in this order: settings opens over a project page, a project page over the Inbox. */
@@ -56,8 +58,12 @@ export type ViewAction =
   | {type: 'open-page'; page: ThreadPage}
   | {type: 'close-page'; kind: ThreadPage['kind']}
   /** Another thread was shown: its conversation comes to the front; covers stay only when `keepCovers`. */
-  | {type: 'thread-shown'; keepCovers: boolean}
+  | {type: 'thread-shown'; keepCovers: boolean; tab?: string | null}
   | {type: 'tab'; tab: string | null}
+  /** The conversation to the front, keeping its page open behind it. */
+  | {type: 'chat'}
+  /** The open page to the front, over the conversation and any tab. */
+  | {type: 'show-page'}
   | {type: 'restore'; view: View};
 
 export function viewReducer(view: View, action: ViewAction): View {
@@ -85,30 +91,40 @@ export function viewReducer(view: View, action: ViewAction): View {
       return {
         ...view,
         covers: view.covers.filter(c => c.kind === 'hub'),
-        page:
-          view.page.kind === 'changes' || view.page.kind === 'context'
-            ? CONVERSATION
-            : view.page,
+        ...((view.page.kind === 'changes' || view.page.kind === 'context') && {
+          page: CONVERSATION,
+          behind: false,
+        }),
       };
 
     case 'open-page':
       // A page of the conversation brings it to the front, over any tab.
-      return {...view, page: action.page, tab: null};
+      return {...view, page: action.page, tab: null, behind: false};
 
     case 'close-page':
       return view.page.kind === action.kind
-        ? {...view, page: CONVERSATION}
+        ? {...view, page: CONVERSATION, behind: false}
         : view;
 
     case 'thread-shown':
       return {
         page: CONVERSATION,
         covers: action.keepCovers ? view.covers : [],
-        tab: null,
+        tab: action.tab ?? null,
       };
 
     case 'tab':
       return view.tab === action.tab ? view : {...view, tab: action.tab};
+
+    case 'chat':
+      return {
+        ...view,
+        tab: null,
+        behind: view.page.kind !== 'conversation',
+      };
+
+    case 'show-page':
+      return {...view, tab: null, behind: false};
 
     // Back and Forward. History keeps code review and context; the conflicts page isn't a place to go back to, and
     // the new-artefact page stays open under whatever comes back, unless one of those takes its place.
@@ -121,7 +137,11 @@ export function viewReducer(view: View, action: ViewAction): View {
             ? view.page
             : CONVERSATION;
 
-      return {...action.view, page};
+      return {
+        ...action.view,
+        page,
+        behind: page.kind !== 'conversation' && !!action.view.behind,
+      };
     }
   }
 }

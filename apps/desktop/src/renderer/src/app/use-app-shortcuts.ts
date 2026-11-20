@@ -10,8 +10,12 @@ interface Options {
   canQuickOpen: boolean;
   /** Ctrl+`: between the conversation and a terminal. */
   onToggleTerminal(): void;
-  /** Cmd+W: leaves what sits over the thread, or closes the window. */
+  /** Cmd+W: closes the tab in front, or the window when the chat is. */
   onCloseKey(): void;
+  /** Ctrl+Tab and Ctrl+Shift+Tab: the next or previous tab of the strip. */
+  onCycleTab(step: 1 | -1): void;
+  /** Cmd+1 to Cmd+8: that tab of the strip, the chat being the first; Cmd+9: the last. */
+  onPickTab(n: number | 'last'): void;
 }
 
 const isMac = () => navigator.platform.startsWith('Mac');
@@ -35,6 +39,8 @@ export function useAppShortcuts({
   canQuickOpen,
   onToggleTerminal,
   onCloseKey,
+  onCycleTab,
+  onPickTab,
 }: Options) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -54,6 +60,24 @@ export function useAppShortcuts({
     () => local?.onCloseKey(() => closeKey.current()),
     [local, closeKey],
   );
+
+  // Ctrl+Tab moves along the tab strip and Cmd+1…9 jumps to a tab, as in a browser.
+  useCaptureKey(e => {
+    if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab') {
+      e.preventDefault();
+      e.stopPropagation();
+      onCycleTab(e.shiftKey ? -1 : 1);
+
+      return;
+    }
+
+    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (!mod || e.altKey || e.shiftKey || !/^Digit[1-9]$/.test(e.code)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const n = Number(e.code.slice(5));
+    onPickTab(n === 9 ? 'last' : n);
+  });
 
   // Cmd+K (Ctrl+K elsewhere) opens the command palette.
   useCaptureKey(e => {

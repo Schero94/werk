@@ -16,11 +16,11 @@ export interface ArtifactChoice {
   versions: number;
 }
 
-/** A browser or file tab open in the thread. */
+/** A tab open in the thread: a browser page, file, command's output or terminal. */
 export interface OpenTabChoice {
   id: string;
   title: string;
-  kind: ArtifactKind;
+  kind: ArtifactKind | 'terminal';
 }
 
 /** Kinds that are coming: listed so the palette shows where it's going, but not selectable yet. */
@@ -52,7 +52,7 @@ export function NewArtifactPage({
   /** Absent when the host has no built-in browser, or the thread isn't saved yet. */
   onNewBrowser?: () => void;
   onOpenArtifact: (group: string) => void;
-  /** Absent when the thread isn't saved yet. */
+  /** Absent where the project's files aren't at hand, as in the cloud. */
   onOpenExplorer?: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -90,9 +90,14 @@ export function NewArtifactPage({
     });
   const tabs: Item[] = openTabs.map(t => ({
     key: t.id,
-    icon: <ArtifactIcon kind={t.kind} size={16} />,
+    icon:
+      t.kind === 'terminal' ? (
+        <TerminalIcon size={16} />
+      ) : (
+        <ArtifactIcon kind={t.kind} size={16} />
+      ),
     title: t.title,
-    note: `${ARTIFACT_KIND_LABEL[t.kind]} · open`,
+    note: `${t.kind === 'terminal' ? 'Terminal' : ARTIFACT_KIND_LABEL[t.kind]} · open`,
     run: () => onOpenTab(t.id),
   }));
 
@@ -174,7 +179,7 @@ export function NewArtifactPage({
             render(shownExisting, shownCreate.length)
           ) : (
             <p className="px-3 py-2 text-muted-soft">
-              No previews, canvases or tabs in this thread yet.
+              Nothing open in this thread yet.
             </p>
           )}
         </Section>

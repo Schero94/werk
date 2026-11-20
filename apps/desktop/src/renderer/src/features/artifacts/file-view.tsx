@@ -1,13 +1,13 @@
 import type {FileArtifact} from '@n8n-loop/protocol/host-api/artifacts';
 import {cn} from 'cn';
-import {ExternalLinkIcon, RotateCwIcon, XIcon} from 'lucide-react';
+import {ExternalLinkIcon, RotateCwIcon} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {Markdown} from '@/components/markdown';
 import {CodeViewer} from '@/features/changes/lazy-viewers';
 import {host, local as localApi} from '@/lib/host';
 
-import {ArtifactIcon, IconButton, KindTag} from './parts';
+import {ArtifactIcon, IconButton} from './parts';
 import type {FileTab} from './use-file-tabs';
 
 const isMarkdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path);
@@ -22,14 +22,11 @@ export function FileView({
   tab,
   active,
   onBack,
-  onClose,
 }: {
   tab: FileTab;
   active: boolean;
   /** Brings the conversation to the front, leaving the tab open. */
   onBack: () => void;
-  /** Absent when the file is shown inside another tab, such as the explorer. */
-  onClose?: () => void;
 }) {
   const [file, setFile] = useState<FileArtifact | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -151,15 +148,14 @@ export function FileView({
       }}
       className="absolute inset-0 flex flex-col bg-surface-soft outline-none"
     >
+      {/* The tab names the file and closes it; this bar says where it lives and what can be done with it. */}
       <div className="flex items-center gap-3 px-4 py-2">
-        <ArtifactIcon kind="file" className="text-muted-ink" />
         <span
-          className="min-w-0 truncate type-small font-medium text-ink"
+          className="min-w-0 truncate type-small text-muted-ink"
           title={file ? `${file.folder}/${file.relative}` : undefined}
         >
           {file?.relative ?? tab.path}
         </span>
-        <KindTag kind="file" />
         <span className="flex-1" />
         {markdown && (
           <div className="grid grid-cols-2 rounded-(--radius-sm) bg-surface-card p-0.5">
@@ -195,11 +191,6 @@ export function FileView({
             className="size-7"
           >
             <ExternalLinkIcon size={14} />
-          </IconButton>
-        )}
-        {onClose && (
-          <IconButton label="Close tab" onClick={onClose} className="size-7">
-            <XIcon size={15} />
           </IconButton>
         )}
       </div>

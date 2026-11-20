@@ -7,7 +7,7 @@ import {
   LayersIcon,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import type {CSSProperties} from 'react';
+import type {CSSProperties, ReactNode} from 'react';
 
 import {PaperclipIcon, SpinnerIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
@@ -34,7 +34,11 @@ import {
 } from '@/features/automations';
 import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserPeek} from '@/features/browser/browser-peek';
-import {browserTitle, BrowserView} from '@/features/browser/browser-view';
+import {
+  browserTitle,
+  BrowserView,
+  hostOf,
+} from '@/features/browser/browser-view';
 import {
   anchor,
   ChangesBar,
@@ -87,7 +91,8 @@ import {
 } from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
 import {
-  type ArtifactTabItem,
+  type StripItem,
+  type StripPage,
   TabPath,
   TabStrip,
   ToolView,
@@ -208,6 +213,8 @@ export function App() {
   // The project the sidebar asked to open the artefacts page in: it opens once that project's thread is shown,
   // since showing another thread closes the conversation's pages.
   const artifactsAfterSwitch = useRef<string | null>(null);
+  // The tab each thread had in front, so coming back to a thread shows it again.
+  const lastTab = useRef(new Map<string, string>());
 
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
   const sidebarWidth = useSidebarWidth();
@@ -275,7 +282,12 @@ export function App() {
       // A session refresh (settings, a running turn) stays on this page. Opening another thread leaves it, except
       // that archiving or deleting the open thread from a list (the project page, the inbox) keeps that list in view.
       if (!navigated) return;
-      dispatch({type: 'thread-shown', keepCovers: replaced});
+      dispatch({
+        type: 'thread-shown',
+        keepCovers: replaced,
+        tab: info.threadId ? lastTab.current.get(info.threadId) : null,
+      });
+
       setContextOpen(false);
       setReviewMode('files');
 
@@ -375,6 +387,13 @@ export function App() {
     !!currentProject && placeWorktreeId === null && placement === 'local',
     `${currentProject?.worktrees.map(w => w.id).join()}|${transcript.running}`,
   );
+
+  // Kept as the user moves between tabs, for onSessionShown above.
+  useEffect(() => {
+    if (!threadId) return;
+    if (activeTabId) lastTab.current.set(threadId, activeTabId);
+    else lastTab.current.delete(threadId);
+  }, [threadId, activeTabId]);
 
   const tabs = useThreadTabs({
     threadId,
@@ -558,13 +577,26 @@ export function App() {
     Boolean(explorerKey) && !cloudThread && placement !== 'cloud';
 
   // Read by the shortcuts once they're set up below; assigned each render with what's on screen then.
-  const keys = useRef({toggleTerminal: () => {}, close: () => window.close()});
+  const keys = useRef<{
+    toggleTerminal(): void;
+    close(): void;
+    cycleTab(step: 1 | -1): void;
+    pickTab(n: number | 'last'): void;
+  }>({
+    toggleTerminal: () => {},
+    close: () => window.close(),
+    cycleTab: () => {},
+    pickTab: () => {},
+  });
+
   const {paletteOpen, setPaletteOpen, quickOpen, setQuickOpen} =
     useAppShortcuts({
       local,
       canQuickOpen,
       onToggleTerminal: () => keys.current.toggleTerminal(),
       onCloseKey: () => keys.current.close(),
+      onCycleTab: step => keys.current.cycleTab(step),
+      onPickTab: n => keys.current.pickTab(n),
     });
 
   // Cmd+F finds in the window, as in Chrome; an open search follows the window to whatever it shows next.
@@ -634,22 +666,28 @@ export function App() {
       : workspace;
 
   // The conflicts page belongs to one checkout, and shows while that checkout is in view.
-  const showingConflicts =
+  const conflictsOpen =
     showingThreadArea &&
     view.page.kind === 'conflicts' &&
     view.page.place === where.key;
 
-  const showingNewArtifact =
+  const newArtifactOpen =
     showingThreadArea && view.page.kind === 'new-artifact';
 
-  const showingContextPage =
+  const contextPageOpen =
     showingThreadArea && showContext && Boolean(session.threadId);
 
-  const showingChanges =
+  const changesOpen =
     showingThreadArea &&
     showChanges &&
     changes.length > 0 &&
     Boolean(session.threadId);
+
+  // An open page shows unless the chat was brought in front of it; it stays a tab either way.
+  const showingConflicts = conflictsOpen && !view.behind;
+  const showingNewArtifact = newArtifactOpen && !view.behind;
+  const showingContextPage = contextPageOpen && !view.behind;
+  const showingChanges = changesOpen && !view.behind;
 
   const {active} = tabs;
   const showingTool = showingThreadArea && Boolean(active.tool);
@@ -831,11 +869,21 @@ export function App() {
       if (showingTool) selectTab(null);
       else tabs.showTerminal();
     },
+    // As in a browser, Cmd+W closes the tab in front; with the chat in front it closes the window.
     close: () => {
-      if (showingTab) selectTab(null);
-      else if (showingNewArtifact) closePage('new-artifact');
-      else if (showingChanges) closePage('changes');
+      if (showingTab && activeTabId) closeStripTab(activeTabId);
+      else if (threadSubpage?.shown) threadSubpage.close();
       else window.close();
+    },
+    cycleTab: step => {
+      if (!showingStrip) return;
+      const at = Math.max(0, stops.indexOf(frontStop));
+      goToStop(stops[(at + step + stops.length) % stops.length]!);
+    },
+    pickTab: n => {
+      if (!showingStrip) return;
+      const stop = n === 'last' ? stops.at(-1) : stops[n - 1];
+      if (stop) goToStop(stop);
     },
   };
 
@@ -1078,63 +1126,115 @@ export function App() {
   const scrollToFile = (path: string) =>
     document.getElementById(anchor(path))?.scrollIntoView({block: 'start'});
 
-  // A page of the conversation that covers it, which the tab strip shows as a tab of its own.
-  const threadSubpage = showingConflicts
-    ? {
-        label: 'Conflicts',
-        icon: <GitMergeIcon size={14} className="shrink-0" />,
-        close: () => closePage('conflicts'),
-      }
-    : showingNewArtifact
-      ? {
-          label: 'New artefact',
-          icon: <LayersIcon size={14} className="shrink-0" />,
-          close: () => closePage('new-artifact'),
-        }
-      : showingContextPage
-        ? {
-            label: 'Context',
-            icon: <GaugeIcon size={14} className="shrink-0" />,
-            close: () => closePage('context'),
-          }
-        : showingChanges
-          ? {
-              label: 'Code Review',
-              icon: <FileDiffIcon size={14} className="shrink-0" />,
-              close: () => closePage('changes'),
-            }
+  /** The chat to the front; an open page stays open behind it, as a tab. */
+  const toChat = () => dispatch({type: 'chat'});
+
+  // A page of the conversation (Context, Code Review, …), a tab of its own until it's closed.
+  const pageTab = (
+    label: string,
+    icon: ReactNode,
+    kind: ThreadPage['kind'],
+    shown: boolean,
+  ): StripPage => ({
+    label,
+    icon: <span className="contents [&_svg]:shrink-0">{icon}</span>,
+    shown: shown && !showingTab,
+    show: () => dispatch({type: 'show-page'}),
+    close: () => closePage(kind),
+  });
+
+  const threadSubpage: StripPage | null = conflictsOpen
+    ? pageTab(
+        'Conflicts',
+        <GitMergeIcon size={14} />,
+        'conflicts',
+        showingConflicts,
+      )
+    : newArtifactOpen
+      ? pageTab(
+          'New artefact',
+          <LayersIcon size={14} />,
+          'new-artifact',
+          showingNewArtifact,
+        )
+      : contextPageOpen
+        ? pageTab(
+            'Context',
+            <GaugeIcon size={14} />,
+            'context',
+            showingContextPage,
+          )
+        : changesOpen
+          ? pageTab(
+              'Code Review',
+              <FileDiffIcon size={14} />,
+              'changes',
+              showingChanges,
+            )
           : null;
 
-  // What the thread has open besides the conversation, in the order the tab strip lists it.
-  const openArtifacts: ArtifactTabItem[] = [
-    ...artifactTabs.tabs.flatMap(t => {
-      const a = artifacts.byGroup.get(t.group);
-      if (!a) return [];
-      const v = versionAt(a, t.n);
+  // What the thread has open besides the conversation, by id, listed in the order it was opened.
+  const stripItems = new Map<string, StripItem>();
 
-      return [{id: t.id, title: v.title, kind: v.kind}];
-    }),
-    ...fileTabs.tabs.map(t => ({
+  for (const t of artifactTabs.tabs) {
+    const a = artifacts.byGroup.get(t.group);
+    if (!a) continue;
+    const v = versionAt(a, t.n);
+    stripItems.set(t.id, {id: t.id, title: v.title, kind: v.kind});
+  }
+
+  for (const t of fileTabs.tabs) {
+    const slash = t.path.lastIndexOf('/');
+    stripItems.set(t.id, {
       id: t.id,
       title: t.title,
-      kind: t.pick ? ('explorer' as const) : ('file' as const),
-    })),
-    ...commandTabs.tabs.map(t => ({
-      id: t.id,
-      title: t.title,
-      kind: 'command' as const,
-    })),
-    ...browserTabs.tabs.map(t => ({
+      kind: t.pick ? 'explorer' : 'file',
+      ...(slash > 0 && {hint: t.path.slice(0, slash)}),
+    });
+  }
+
+  for (const t of commandTabs.tabs)
+    stripItems.set(t.id, {id: t.id, title: t.title, kind: 'command'});
+
+  for (const t of browserTabs.tabs)
+    stripItems.set(t.id, {
       id: t.id,
       title: browserTitle(t),
-      kind: 'browser' as const,
-    })),
+      kind: 'browser',
+      hint: hostOf(t.url) || undefined,
+    });
+
+  for (const t of toolTabs)
+    stripItems.set(t.id, {id: t.id, title: t.title, kind: 'terminal'});
+
+  const openItems = tabs.order.flatMap(id => {
+    const item = stripItems.get(id);
+
+    return item ? [item] : [];
+  });
+
+  // A browser page the agent still works in folds back into the chat's peek rather than closing out from under it.
+  const closeStripTab = (id: string) =>
+    id === tabs.peekBrowser?.id ? toChat() : closeTab(id);
+
+  // The strip from left to right, for the keys that move along it: the chat, the tabs, then an open page.
+  const stops = [
+    'chat',
+    ...openItems.map(i => i.id),
+    ...(threadSubpage ? ['page'] : []),
   ];
 
-  /** Back to the conversation, from whatever covers it. */
-  const toConversation = () => {
-    if (showingTab) selectTab(null);
-    threadSubpage?.close();
+  const frontStop =
+    showingTab && activeTabId
+      ? activeTabId
+      : threadSubpage?.shown
+        ? 'page'
+        : 'chat';
+
+  const goToStop = (stop: string) => {
+    if (stop === 'chat') toChat();
+    else if (stop === 'page') threadSubpage?.show();
+    else selectTab(stop);
   };
 
   // The strip shows in every thread, with just Chat and + until something else opens.
@@ -1252,7 +1352,7 @@ export function App() {
                     return title && title !== 'New thread' ? title : 'New';
                   })()}
                   covered={showingTab || !!threadSubpage}
-                  onConversation={toConversation}
+                  onConversation={toChat}
                   conflicts={
                     conflicts.active && !showingConflicts
                       ? {
@@ -1442,10 +1542,10 @@ export function App() {
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {showingStrip && place && (
                 <TabStrip
-                  artifacts={openArtifacts}
-                  tabs={toolTabs}
+                  items={openItems}
                   activeId={showingTab ? activeTabId : null}
-                  subpage={threadSubpage}
+                  page={threadSubpage}
+                  onChat={toChat}
                   onSelect={selectTab}
                   onNewArtifact={() => openPage({kind: 'new-artifact'})}
                   onRename={(id, title) =>
@@ -1453,7 +1553,7 @@ export function App() {
                       ?.renameTab(place, id, title)
                       .catch((err: unknown) => console.error(err))
                   }
-                  onClose={closeTab}
+                  onClose={closeStripTab}
                 />
               )}
               <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -1630,7 +1730,7 @@ export function App() {
                                 sidebarOpen ? artifactSidebarHost : null
                               }
                               onMove={openArtifactTab}
-                              onBack={() => selectTab(null)}
+                              onBack={toChat}
                               onClose={() => closeTab(t.id)}
                             />
                           </div>
@@ -1649,16 +1749,12 @@ export function App() {
                           )}
                         >
                           {t.pick ? (
-                            <PickFileView
-                              active={isActive}
-                              onBack={() => selectTab(null)}
-                            />
+                            <PickFileView active={isActive} onBack={toChat} />
                           ) : (
                             <FileView
                               tab={t}
                               active={isActive}
-                              onBack={() => selectTab(null)}
-                              onClose={() => closeTab(t.id)}
+                              onBack={toChat}
                             />
                           )}
                         </div>
@@ -1679,7 +1775,7 @@ export function App() {
                             tab={t}
                             call={tabs.commandCalls.get(t.callId)}
                             active={isActive}
-                            onBack={() => selectTab(null)}
+                            onBack={toChat}
                             onClose={() => closeTab(t.id)}
                           />
                         </div>
@@ -1708,7 +1804,7 @@ export function App() {
                                 <AgentPanel
                                   ask={tabs.browserAsk}
                                   onAnswer={answer}
-                                  onOpenChat={() => selectTab(null)}
+                                  onOpenChat={toChat}
                                   onDismiss={() =>
                                     tabs.browserAsk?.kind === 'done' &&
                                     setHiddenAsk(tabs.browserAsk.id)
@@ -1716,14 +1812,7 @@ export function App() {
                                 />
                               )
                             }
-                            onBack={() => selectTab(null)}
-                            // Opened from the peek while the agent still works there, X folds it back into the
-                            // peek rather than closing the page out from under the agent.
-                            onClose={() =>
-                              t.id === tabs.peekBrowser?.id
-                                ? selectTab(null)
-                                : closeTab(t.id)
-                            }
+                            onBack={toChat}
                           />
                         </div>
                       );

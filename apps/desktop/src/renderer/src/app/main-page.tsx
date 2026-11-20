@@ -24,7 +24,7 @@ import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
 import {ProjectPage, type ProjectTabId} from '@/features/projects';
 import {SettingsPage, type SettingsTabId} from '@/features/settings';
-import {NewArtifactPage} from '@/features/tabs';
+import {NewArtifactPage, type OpenTabChoice} from '@/features/tabs';
 import {ImportedBanner} from '@/features/thread-bundle';
 import {StartedByThread} from '@/features/threads/started-by-thread';
 import type {Answer} from '@/features/transcript';
@@ -391,8 +391,28 @@ function NewArtifact({
   nav,
 }: Props) {
   const threadId = session.threadId ?? null;
-  const {artifactTabs, fileTabs, commandTabs, browserTabs} = tabs;
+  const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
   const showTab = nav.showTab;
+
+  // Every tab open in the thread, as the tab strip lists them; artifacts are listed below, open or not.
+  const open = new Map<string, OpenTabChoice>();
+  for (const t of browserTabs.tabs)
+    open.set(t.id, {id: t.id, title: browserTitle(t), kind: 'browser'});
+  for (const t of fileTabs.tabs)
+    open.set(t.id, {
+      id: t.id,
+      title: t.title,
+      kind: t.pick ? 'explorer' : 'file',
+    });
+  for (const t of commandTabs.tabs)
+    open.set(t.id, {id: t.id, title: t.title, kind: 'command'});
+  for (const t of toolTabs)
+    open.set(t.id, {id: t.id, title: t.title, kind: 'terminal'});
+  const openTabs = tabs.order.flatMap(id => {
+    const t = open.get(id);
+
+    return t ? [t] : [];
+  });
 
   // Leaves the page for what it opened.
   const leaving =
@@ -404,23 +424,7 @@ function NewArtifact({
 
   return (
     <NewArtifactPage
-      openTabs={[
-        ...browserTabs.tabs.map(t => ({
-          id: t.id,
-          title: browserTitle(t),
-          kind: 'browser' as const,
-        })),
-        ...fileTabs.tabs.map(t => ({
-          id: t.id,
-          title: t.title,
-          kind: t.pick ? ('explorer' as const) : ('file' as const),
-        })),
-        ...commandTabs.tabs.map(t => ({
-          id: t.id,
-          title: t.title,
-          kind: 'command' as const,
-        })),
-      ]}
+      openTabs={openTabs}
       onOpenTab={leaving((id: string) => showTab(id))}
       folders={
         project?.sources.filter(a => a.kind === 'folder').map(a => a.name) ?? []
@@ -451,8 +455,9 @@ function NewArtifact({
             )
           : undefined
       }
+      // Files open on a new thread's page too, and go with the thread when it starts.
       onOpenExplorer={
-        threadId && place.placement !== 'cloud'
+        place.placement !== 'cloud'
           ? leaving(() => {
               // A tab that says to pick a file opens in front; the file picked takes its place.
               showTab(fileTabs.openPicker());

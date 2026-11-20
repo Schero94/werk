@@ -1,4 +1,6 @@
-import {useCallback, useMemo, useState} from 'react';
+import {useCallback, useMemo} from 'react';
+
+import {isTabOf, useKeptByKey} from '@/lib/kept-tabs';
 
 /**
  * A run_command call's output opened full size in its own tab. Like a file tab it isn't part of the transcript: the
@@ -17,10 +19,14 @@ const PREFIX = 'command:';
 const commandTabId = (callId: string): string => PREFIX + callId;
 export const isCommandTabId = (id: string): boolean => id.startsWith(PREFIX);
 
-/** The command tabs open in each thread, kept while the app runs, like file tabs. */
+const isCommandTab = (v: unknown): v is CommandTab =>
+  isTabOf('command')(v) && typeof (v as CommandTab).callId === 'string';
+
+/** The command tabs open in each thread, kept across restarts, like file tabs. */
 export function useCommandTabs(threadId: string | null) {
-  const [byThread, setByThread] = useState<ReadonlyMap<string, CommandTab[]>>(
-    new Map(),
+  const [byThread, setByThread] = useKeptByKey(
+    'rokura.commandTabs',
+    isCommandTab,
   );
 
   const update = useCallback(
