@@ -124,14 +124,14 @@ export function PlaceHeader({
   return (
     <SidebarRow
       active={active}
-      className={cn('mb-px', twoLines && 'h-auto min-h-[42px]')}
+      className={cn('mb-px h-7', twoLines && 'h-auto min-h-[42px]')}
     >
       {/* A click on the row goes to the place, or starts a new thread in the open one; its own controls (fold, branch
       picker, badges) keep theirs. The keyboard reaches the same through the name's button and the compose action. */}
       <div
         role="presentation"
         className={cn(
-          'flex h-full min-w-0 flex-1 gap-1.5 pr-2 pl-[4px] type-small text-body-strong',
+          'flex h-full min-w-0 flex-1 gap-1 pr-2 pl-[4px] type-small text-body-strong',
           twoLines ? 'items-start py-[3px]' : 'items-center',
           !renaming && !removing && 'cursor-pointer',
         )}
@@ -196,7 +196,7 @@ export function PlaceHeader({
                 <button
                   type="button"
                   data-place-name
-                  className="min-w-0 shrink cursor-pointer truncate text-left font-medium"
+                  className="min-w-0 shrink cursor-pointer truncate text-left"
                   title={`${tooltip}\nDouble-click to rename.`}
                   onDoubleClick={onStartRename}
                 >
@@ -207,17 +207,19 @@ export function PlaceHeader({
                 <button
                   type="button"
                   data-place-name
-                  className="min-w-0 shrink cursor-pointer truncate text-left font-medium"
+                  className="min-w-0 shrink cursor-pointer truncate text-left"
                   title={tooltip}
                 >
                   {name}
                 </button>
               )}
-              {/* By the name, so the row's actions never cover it: a click opens the thread that needs you. */}
+              {!removing && <QueuedMark jobs={jobs} />}
+              <span className="flex-1" />
+              {/* On the right, like a project's: a click opens the thread that needs you. */}
               {!removing && need && needy && (
                 <button
                   type="button"
-                  className="-mx-1 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
+                  className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
                   title={`Open ${needy.title}: ${need.text}`}
                   aria-label={`Open ${needy.title}, ${need.text}`}
                   onClick={() => {
@@ -228,8 +230,6 @@ export function PlaceHeader({
                   <span className={need.dot} />
                 </button>
               )}
-              {!removing && <QueuedMark jobs={jobs} />}
-              <span className="flex-1" />
               {removing ? null : trouble ? (
                 <ProblemMark text={trouble} />
               ) : (

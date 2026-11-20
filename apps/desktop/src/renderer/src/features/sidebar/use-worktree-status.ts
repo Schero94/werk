@@ -8,11 +8,12 @@ import {host} from '@/lib/host';
 
 /**
  * A project's git state on one machine: its main checkout and worktrees. Read again when `signature` changes (after a
- * pause, as changes come in bursts) and when the window regains focus.
+ * pause, as changes come in bursts) and when the window regains focus. `enabled` may depend on the state last read,
+ * e.g. to keep reading a project that has no git yet.
  */
 export function useWorktreeStatus(
   projectId: string,
-  enabled: boolean,
+  enabledWhen: boolean | ((status: WorktreeStatus | null) => boolean),
   signature: string,
   placement: Placement,
 ): readonly [WorktreeStatus | null, () => Promise<void>] {
@@ -32,6 +33,9 @@ export function useWorktreeStatus(
       return null;
     }
   });
+
+  const enabled =
+    typeof enabledWhen === 'function' ? enabledWhen(status) : enabledWhen;
 
   const latest = useRef(0);
   const load = useCallback(async () => {

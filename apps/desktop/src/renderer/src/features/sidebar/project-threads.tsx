@@ -3,12 +3,12 @@ import type {
   Project,
   ThreadSummary,
   Workspace,
+  WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useEffect, useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
-import type {ProjectTabId} from '@/features/projects';
 import {host} from '@/lib/host';
 import type {Place} from '@/lib/places';
 
@@ -16,27 +16,23 @@ import {GitNotice} from './git-notice';
 import {setSwitchable, useMachineSide} from './machine-side';
 import {NewWorktreeDialog} from './new-worktree-dialog';
 import {registerNewWorktree} from './new-worktree-request';
-import {
-  CloudSetupPlace,
-  FolderPlace,
-  type PlaceShared,
-  PlaceTree,
-} from './place-tree';
+import {CloudSetupPlace, type PlaceShared, PlaceTree} from './place-tree';
+import {placesSignature, sidebarThreads} from './project-places';
 import {useGitActions} from './use-git-actions';
 import {useWorktreeStatus} from './use-worktree-status';
 import {cloudMenuItems} from './worktree-menu';
 
 /**
- * A project's places. A thread belongs to a place: Local, the project's own folders, or one of its worktrees. For a
- * git project each place gets a row with the branch it has checked out and how it stands; a project without git gets
- * one row, with no git in it. Threads aren't listed: a place's row counts them and shows what they need, and the
- * title bar's thread menu lists them.
+ * A git project's places. A thread belongs to a place: Local, the project's own folders, or one of its worktrees; each
+ * gets a row with the branch it has checked out and how it stands. A project without git has no places: its own row in
+ * the sidebar stands for its folders. Threads aren't listed: a place's row counts them and shows what they need, and
+ * the title bar's thread menu lists them.
  */
 export function ProjectThreads({
   project,
   workspace,
   open,
-  onEditProject,
+  local,
   onOpenThread,
   onOpenConflicts,
   onOpenTerminal,
@@ -45,7 +41,8 @@ export function ProjectThreads({
   project: Project;
   workspace: Workspace;
   open: boolean;
-  onEditProject: (project: Project, tab?: ProjectTabId) => void;
+  /** Local's git state and a way to read it again, read by the project's row so it knows whether there's git. */
+  local: readonly [WorktreeStatus | null, () => Promise<void>];
   onOpenThread?: () => void;
   onOpenConflicts?: (place: Place) => void;
   /** Goes to a place and brings a terminal tab there to the front. */
@@ -70,10 +67,7 @@ export function ProjectThreads({
     : undefined;
 
   const active = workspace.activeProjectId === project.id;
-  // Automation runs live in the Inbox and on their automation's page; a fork of one is a thread of its own and shows.
-  const threads = workspace.threads.filter(
-    t => t.projectId === project.id && !t.archivedAt && !t.automationId,
-  );
+  const threads = sidebarThreads(workspace, project.id);
 
   // The place the open thread (or the new thread view) is in: 'local', 'cloud' or a worktree's id.
   const activeThread = active
@@ -89,21 +83,8 @@ export function ProjectThreads({
           (workspace.activePlacement === 'cloud' ? 'cloud' : 'local'))
         : null;
 
-  // Anything that changes a place's state: a turn finishing, a worktree added or removed. Running threads only count
-  // once they settle, so a burst of agents starting doesn't ask git again for every one of them.
-  const signature = [
-    project.worktrees.map(w => w.id).join(),
-    ...threads
-      .filter(t => t.status !== 'running')
-      .map(t => `${t.id}${t.status}${t.updatedAt}`),
-  ].join('|');
-
-  const [localStatus, reloadLocal] = useWorktreeStatus(
-    project.id,
-    open,
-    signature,
-    'local',
-  );
+  const signature = placesSignature(project, threads);
+  const [localStatus, reloadLocal] = local;
 
   // Cloud's state is read from the project's machine, so only once Cloud is set up.
   const [cloudStatus, reloadCloud] = useWorktreeStatus(
@@ -140,7 +121,6 @@ export function ProjectThreads({
     if (activeSide) setSide(activeSide === 'cloud' ? 'cloud' : 'local');
   }, [activeSide, workspace.activeThreadId, setSide]);
 
-  const grouped = localStatus?.git === true || project.worktrees.length > 0;
   // Cloud works on a clone of the project's git repository, so only a git project has a side to switch to.
   const switchable = localStatus?.git === true;
 
@@ -193,29 +173,8 @@ export function ProjectThreads({
   // A folded project still opens its dialog when the palette asks for it.
   if (!open) return newWorktree;
 
-  const onMore = () => onEditProject(project, 'threads');
-
   /** The project's first folder: Local's path, where its terminal opens. */
   const folder = project.sources.find(a => a.kind === 'folder')?.path ?? null;
-
-  if (!grouped) {
-    return (
-      <div className="mt-0.5">
-        <FolderPlace
-          project={project}
-          folder={folder}
-          place={{
-            active: activePlace === 'local',
-            onOpenThread,
-            threads: threads.filter(t => t.placement !== 'cloud'),
-            jobs: [],
-          }}
-          openTerminal={openTerminal?.(null)}
-          onMore={onMore}
-        />
-      </div>
-    );
-  }
 
   const shared: PlaceShared = {
     project,
@@ -277,8 +236,8 @@ export function ProjectThreads({
   const nodes = !switchable || side === 'local' ? tree('local') : cloudNodes;
 
   return (
-    <div className="mt-0.5 space-y-1">
-      <div className="space-y-1" aria-busy={busy}>
+    <div className="space-y-1">
+      <div aria-busy={busy}>
         {nodes}
         {/* A worktree being removed says so on its own row. */}
         {busy && !removing && (

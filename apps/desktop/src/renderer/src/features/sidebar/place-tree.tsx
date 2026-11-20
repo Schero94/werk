@@ -7,10 +7,10 @@ import type {
   Worktree,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {CloudIcon, ListIcon} from 'lucide-react';
+import {CloudIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
-import {ComposeIcon, SpinnerIcon, TerminalIcon} from '@/components/icons';
+import {SpinnerIcon} from '@/components/icons';
 import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
@@ -508,60 +508,5 @@ function RepairCard({
         {action}
       </button>
     </div>
-  );
-}
-
-/**
- * A project without git has one place, its folders. It gets a row like a git project's places, without any git: a
- * click starts a thread there, and the title bar's thread menu lists its threads.
- */
-export function FolderPlace({
-  project,
-  folder,
-  place,
-  openTerminal,
-  onMore,
-}: {
-  project: Project;
-  folder: string | null;
-  place: PlaceProps;
-  openTerminal?: () => void;
-  /** Opens the project's settings at its threads. */
-  onMore: () => void;
-}): ReactNode {
-  const newThread = () => void host.newThread(project.id);
-
-  return (
-    <PlaceHeader
-      kind="folder"
-      name="Threads"
-      tooltip={[
-        `Threads · ${folder ? displayPath(folder) : "the project's folders"}`,
-        'Click to start a new thread. Switch between threads from the title bar.',
-      ].join('\n')}
-      branch={null}
-      {...place}
-      base={null}
-      merged={false}
-      onNewThread={newThread}
-      menu={
-        <>
-          <DropdownMenuItem onClick={newThread}>
-            <ComposeIcon size={13} />
-            New thread
-          </DropdownMenuItem>
-          {openTerminal && (
-            <DropdownMenuItem onClick={openTerminal}>
-              <TerminalIcon size={13} />
-              Open terminal
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem onClick={onMore}>
-            <ListIcon size={13} />
-            All threads
-          </DropdownMenuItem>
-        </>
-      }
-    />
   );
 }

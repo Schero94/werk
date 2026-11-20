@@ -3,37 +3,17 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {ArchiveIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {useMemo, useState} from 'react';
 
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  ComposeIcon,
-  MoreIcon,
-  PencilIcon,
-  PlusIcon,
-  TrashIcon,
-} from '@/components/icons';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
-  PROJECT_TABS,
-  ProjectGlyph,
-  type ProjectTabId,
-} from '@/features/projects';
+import {ChevronLeftIcon, PlusIcon} from '@/components/icons';
+import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
 import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {host} from '@/lib/host';
 import type {Place} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
-import {ProjectThreads} from './project-threads';
+import {ProjectSection} from './project-section';
 import {
   SidebarAction,
   SidebarFrame,
@@ -41,23 +21,14 @@ import {
   SidebarMeta,
   SidebarNav,
   SidebarRow,
-  SidebarRowActions,
   SidebarRowMain,
   SidebarScroll,
   SidebarSection,
   SidebarTop,
 } from './sidebar-parts';
-
-const NO_THREADS: ThreadSummary[] = [];
 import {useProjectSort} from './use-project-sort';
 
-/**
- * The right end of a project's row: its actions on hover.
- * The Local / Cloud switch (MachineSwitch) is hidden for now; opening a thread still brings its side into view.
- */
-function ProjectRowTail({children}: {children: ReactNode}) {
-  return <SidebarRowActions header>{children}</SidebarRowActions>;
-}
+const NO_THREADS: ThreadSummary[] = [];
 
 const moveProject = (id: string, index: number) =>
   void host.moveProject(id, index);
@@ -98,7 +69,7 @@ export function Sidebar({
   workspace: Workspace;
   creatingProject: boolean;
   onNewProject: () => void;
-  onEditProject: (project: Project) => void;
+  onEditProject: (project: Project, tab?: ProjectTabId) => void;
   /** Non-null while settings is open; the sidebar then shows settings navigation. */
   settingsTab: SettingsTabId | null;
   onSettingsTab: (tab: SettingsTabId) => void;
@@ -331,13 +302,10 @@ export function Sidebar({
       <SidebarTop />
       <SidebarScroll>
         {hubNav}
-        <div className="group/projects mt-3 mb-1 flex items-center justify-between pr-1">
+        <div className="mt-4 mb-1 flex items-center justify-between pr-1">
           <SidebarSection className="m-0">Projects</SidebarSection>
           <SidebarAction
-            className={cn(
-              'opacity-0 transition-opacity duration-(--duration-fast) group-hover/projects:opacity-100 focus-visible:opacity-100',
-              creatingProject && 'bg-hairline-soft text-ink opacity-100',
-            )}
+            className={cn(creatingProject && 'bg-hairline-soft text-ink')}
             onClick={onNewProject}
             title="New project"
             aria-label="New project"
@@ -350,190 +318,28 @@ export function Sidebar({
             Your projects will show up here.
           </p>
         )}
-        {projects.map(project => {
-          // A dragged project folds to its header, like Linear's, so the gap it opens is easy to aim for.
-          const open =
-            !collapsed.has(project.id) && sort.dragging !== project.id;
-
-          const active = workspace.activeProjectId === project.id;
-          const threads = threadsByProject.get(project.id) ?? NO_THREADS;
-
-          return (
-            <section
-              key={project.id}
-              ref={sort.ref(project.id)}
-              style={sort.styleFor(project.id)}
-              className={cn(
-                'relative rounded-(--radius-sm) transition-[background-color,box-shadow] duration-(--duration-fast) [&+&]:mt-4',
-                sort.dragging === project.id &&
-                  'bg-surface shadow-lg ring-1 ring-hairline-soft',
-                sort.dragging && '[&_*]:pointer-events-none',
-              )}
-            >
-              {/* A header row, with no fill: the chevron darkening on hover says it folds. Pressing and moving it
-                  reorders the projects. */}
-              <div
-                onPointerDown={e => sort.onPointerDown(project.id, e)}
-                onKeyDown={e => {
-                  if (!e.altKey || !e.shiftKey) return;
-
-                  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    sort.moveBy(project.id, e.key === 'ArrowUp' ? -1 : 1);
-                  }
-                }}
-              >
-                <SidebarRow
-                  header
-                  className="[&:has([data-machine-switch])>button]:pr-[52px]"
-                >
-                  <SidebarRowMain
-                    className="font-medium text-ink"
-                    onClick={() => toggle(project.id)}
-                    aria-expanded={open}
-                  >
-                    <ChevronRightIcon
-                      size={11}
-                      className={cn(
-                        'shrink-0 text-muted-ink transition-[rotate,color] duration-(--duration-fast) ease-(--ease-out) group-hover/row:text-ink',
-                        open && 'rotate-90',
-                      )}
-                    />
-                    <ProjectGlyph
-                      icon={project.icon}
-                      size={14}
-                      className={active ? 'text-ink' : 'text-muted-ink'}
-                    />
-                    <SidebarLabel>{project.name}</SidebarLabel>
-                    {project.sources.length > 1 && (
-                      <SidebarMeta title={`${project.sources.length} sources`}>
-                        {project.sources.length}
-                      </SidebarMeta>
-                    )}
-                  </SidebarRowMain>
-                  {/* A project row's icons stay muted, even on a hovered action. */}
-                  <ProjectRowTail>
-                    <ProjectMenu
-                      project={project}
-                      threadIds={threads.map(t => t.id)}
-                      onEdit={() => onEditProject(project)}
-                      onNewThread={() => {
-                        if (!open) toggle(project.id);
-                        void host.newThread(project.id);
-                      }}
-                    />
-                    <SidebarAction
-                      onClick={() => {
-                        if (!open) toggle(project.id);
-                        void host.newThread(project.id);
-                      }}
-                      title="New thread"
-                      aria-label="New thread"
-                    >
-                      <ComposeIcon size={14} />
-                    </SidebarAction>
-                  </ProjectRowTail>
-                </SidebarRow>
-              </div>
-              <div className="relative pl-[18px]">
-                <ProjectThreads
-                  project={project}
-                  workspace={workspace}
-                  open={open}
-                  onEditProject={onEditProject}
-                  onOpenThread={onOpenThread}
-                  onOpenConflicts={onOpenConflicts}
-                  onOpenTerminal={onOpenTerminal}
-                  onOpenCloudSettings={onOpenCloudSettings}
-                />
-                {/* A guide under the project's chevron, down past its last thread, so a long project reads as one
-                    section. The branch icons sit under the project's icon, so it runs to their left, and the rows
-                    start to its right so a selected or hovered row doesn't cross it. */}
-                {open && (
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute top-0.5 bottom-0.5 left-[13px] w-px bg-hairline-soft"
-                  />
-                )}
-              </div>
-            </section>
-          );
-        })}
-      </SidebarScroll>
-      {usage && <div className="shrink-0 p-2">{usage}</div>}
-    </SidebarFrame>
-  );
-}
-
-/** The project row's menu: everything you can do with it, including opening the edit page. */
-function ProjectMenu({
-  project,
-  threadIds,
-  onEdit,
-  onNewThread,
-}: {
-  project: Project;
-  /** The project's threads that aren't archived yet. */
-  threadIds: string[];
-  onEdit: () => void;
-  onNewThread: () => void;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <SidebarAction
-            title="Project actions"
-            aria-label={`Actions for ${project.name}`}
+        {projects.map(project => (
+          <ProjectSection
+            key={project.id}
+            project={project}
+            workspace={workspace}
+            threads={threadsByProject.get(project.id) ?? NO_THREADS}
+            folded={collapsed.has(project.id)}
+            onToggle={() => toggle(project.id)}
+            sort={sort}
+            onEditProject={onEditProject}
+            onOpenThread={onOpenThread}
+            onOpenConflicts={onOpenConflicts}
+            onOpenTerminal={onOpenTerminal}
+            onOpenCloudSettings={onOpenCloudSettings}
           />
-        }
-      >
-        <MoreIcon size={14} />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={6} className="min-w-48">
-        <DropdownMenuItem onClick={onNewThread}>
-          <ComposeIcon size={13} />
-          New thread
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={onEdit}>
-          <PencilIcon size={13} />
-          Edit project
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={threadIds.length === 0}
-          onClick={() => {
-            const n = threadIds.length;
-            const what = n === 1 ? 'its thread' : `all ${n} threads`;
-
-            if (
-              confirm(
-                `Archive ${what} in "${project.name}"? Running threads are stopped.`,
-              )
-            ) {
-              void host.archiveThreads(threadIds, true);
-            }
-          }}
-        >
-          <ArchiveIcon size={13} />
-          Archive all threads
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          variant="destructive"
-          onClick={() => {
-            if (
-              confirm(
-                `Delete "${project.name}" and all of its threads? Nothing on disk is touched.`,
-              )
-            ) {
-              void host.deleteProject(project.id);
-            }
-          }}
-        >
-          <TrashIcon size={13} />
-          Delete project
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        ))}
+      </SidebarScroll>
+      {usage && (
+        <div className="shrink-0 border-t border-hairline-soft p-2">
+          {usage}
+        </div>
+      )}
+    </SidebarFrame>
   );
 }

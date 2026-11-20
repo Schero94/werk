@@ -225,7 +225,7 @@ export function BranchPicker({
         title={repo ? `${repo}'s branches` : 'Branches'}
         className={cn(
           asTitle
-            ? 'flex h-5 min-w-0 items-center gap-1 font-medium text-body-strong'
+            ? 'group/picker flex h-5 min-w-0 items-center gap-1 text-body-strong'
             : cn(BRANCH_LINE, 'text-muted-ink'),
           '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
         )}
@@ -236,7 +236,15 @@ export function BranchPicker({
         {repoCount > 1 && (
           <span className="shrink-0 text-muted-soft">· {repoCount} repos</span>
         )}
-        <ChevronDownIcon size={10} className="shrink-0" />
+        {/* As a place's name, the caret shows only on hover, so the row reads as just its branch. */}
+        <ChevronDownIcon
+          size={10}
+          className={cn(
+            'shrink-0',
+            asTitle &&
+              'hidden group-hover/picker:block group-data-popup-open/picker:block',
+          )}
+        />
       </PopoverTrigger>
       <PopoverContent
         align="start"
