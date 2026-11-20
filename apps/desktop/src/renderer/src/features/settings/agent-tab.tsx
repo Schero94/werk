@@ -86,6 +86,31 @@ const stepOptions = (current: number) =>
       label: n === 200 ? `${n} (default)` : String(n),
     }));
 
+/** Minutes a subagent run may take to choose from; 10 is the default. */
+const SUBAGENT_MINUTES = [5, 10, 20, 30, 60, 120, 240];
+
+const minutes = (n: number) =>
+  n % 60 === 0 ? `${n / 60} hour${n === 60 ? '' : 's'}` : `${n} min`;
+
+const minuteOptions = (current: number) =>
+  [...new Set([...SUBAGENT_MINUTES, current])]
+    .sort((a, b) => a - b)
+    .map(n => ({
+      value: String(n),
+      label: n === 10 ? `${minutes(n)} (default)` : minutes(n),
+    }));
+
+/** Subagents one thread runs at once to choose from; 4 is the default. */
+const CONCURRENT = [2, 4, 8, 16, 32, 64];
+
+const concurrentOptions = (current: number) =>
+  [...new Set([...CONCURRENT, current])]
+    .sort((a, b) => a - b)
+    .map(n => ({
+      value: String(n),
+      label: n === 4 ? `${n} (default)` : String(n),
+    }));
+
 const removeRule = (rule: PermissionRule) =>
   host.settings({type: 'settings.removeRule', rule});
 
@@ -190,6 +215,51 @@ export function AgentTab({
                     <ReadOnlyIcon size={12} />
                   ),
               }))}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Subagent steps"
+            description="The most model calls one subagent makes before it stops. Its progress is kept, and the agent can resume it."
+          >
+            <SettingsSelect
+              title="Subagent steps"
+              label={String(settings.subagentMaxSteps)}
+              value={String(settings.subagentMaxSteps)}
+              aria-label="Subagent steps"
+              onValueChange={value =>
+                void onSave({subagentMaxSteps: Number(value)})
+              }
+              options={stepOptions(settings.subagentMaxSteps)}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Subagent time limit"
+            description="How long one subagent works before it stops. Its progress is kept, and the agent can resume it."
+          >
+            <SettingsSelect
+              title="Subagent time limit"
+              label={minutes(settings.subagentTimeoutMinutes)}
+              value={String(settings.subagentTimeoutMinutes)}
+              aria-label="Subagent time limit"
+              onValueChange={value =>
+                void onSave({subagentTimeoutMinutes: Number(value)})
+              }
+              options={minuteOptions(settings.subagentTimeoutMinutes)}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Subagents at once"
+            description="How many subagents one thread runs at the same time. More wait for a free slot."
+          >
+            <SettingsSelect
+              title="Subagents at once"
+              label={String(settings.subagentMaxConcurrent)}
+              value={String(settings.subagentMaxConcurrent)}
+              aria-label="Subagents at once"
+              onValueChange={value =>
+                void onSave({subagentMaxConcurrent: Number(value)})
+              }
+              options={concurrentOptions(settings.subagentMaxConcurrent)}
             />
           </SettingsRow>
           <SettingsRow

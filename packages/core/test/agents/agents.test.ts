@@ -25,6 +25,7 @@ function setup(
   steps: ReturnType<typeof textStep>[],
   store = new MemoryAgentStore(),
   services?: ToolNamespace[],
+  extra: {maxSteps?: number; timeoutMs?: number; maxConcurrent?: number} = {},
 ) {
   const {dir, sandbox} = tempSandbox();
   writeFileSync(path.join(dir, 'auth.ts'), 'export function login() {}\n');
@@ -43,6 +44,7 @@ function setup(
         store,
         parentId: 'thread-1',
         ...(services ? {services} : {}),
+        ...extra,
       }),
     onEvent: e => events.push(e),
   });
@@ -210,6 +212,96 @@ test('a subagent that runs out of steps says how to resume it', async () => {
   assert.match(parentPrompt, /it used all its steps/);
   assert.match(parentPrompt, /resume: \\"call-1\\"/);
   assert.equal(store.load('call-1')?.status, 'step-limit');
+});
+
+test('the step limit set for subagents replaces their own', async () => {
+  const store = new MemoryAgentStore();
+  const {model, session} = setup(
+    [
+      spawn('call-1', {task: 'Look around'}),
+      ...Array.from({length: 3}, (_, i) =>
+        callsStep(['list_files', {}, `sub-${i}`]),
+      ),
+      textStep('Done.'),
+    ],
+    store,
+    undefined,
+    {maxSteps: 3},
+  );
+
+  await session.handle({type: 'session.message', text: 'explore'});
+
+  // The parent's call, three for the subagent, and the parent's reply after it.
+  assert.equal(model.doStreamCalls.length, 5);
+  assert.match(
+    JSON.stringify(model.doStreamCalls.at(-1)!.prompt),
+    /it used all its steps/,
+  );
+
+  assert.equal(store.load('call-1')?.status, 'step-limit');
+});
+
+test('a subagent that runs past its time limit stops and says how to resume it', async () => {
+  const store = new MemoryAgentStore();
+  const {model, session} = setup(
+    [spawn('call-1', {task: 'Look around'}), textStep('Done.')],
+    store,
+    undefined,
+    {timeoutMs: 1},
+  );
+
+  // The subagent's first model call outlasts the limit, so it ends aborted.
+  const doStream = model.doStream.bind(model);
+  let calls = 0;
+
+  model.doStream = async opts => {
+    const signal = opts.abortSignal;
+    if (++calls === 2 && signal)
+      await new Promise((_, reject) => {
+        if (signal.aborted) reject(signal.reason);
+        signal.addEventListener('abort', () => reject(signal.reason));
+      });
+
+    return doStream(opts);
+  };
+
+  await session.handle({type: 'session.message', text: 'explore'});
+
+  assert.match(
+    JSON.stringify(model.doStreamCalls.at(-1)!.prompt),
+    /it ran out of time/,
+  );
+});
+
+test('subagents past the limit at once wait for a free slot', async () => {
+  const {events, session} = setup(
+    [
+      callsStep(
+        ['spawn_agent', {description: 'One', task: 'First'}, 'call-1'],
+        ['spawn_agent', {description: 'Two', task: 'Second'}, 'call-2'],
+      ),
+      textStep('First done.'),
+      textStep('Second done.'),
+      textStep('Both done.'),
+    ],
+    undefined,
+    undefined,
+    {maxConcurrent: 1},
+  );
+
+  await session.handle({type: 'session.message', text: 'two things'});
+
+  // The second starts only once the first has finished.
+  const order = events
+    .filter(e => e.type === 'agent.started' || e.type === 'agent.finished')
+    .map(e => `${e.type}:${'callId' in e ? e.callId : ''}`);
+
+  assert.deepEqual(order, [
+    'agent.started:call-1',
+    'agent.finished:call-1',
+    'agent.started:call-2',
+    'agent.finished:call-2',
+  ]);
 });
 
 /** A connected service's tool as an MCP server gives it: asked about unless the policy lets it through. */

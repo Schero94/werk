@@ -50,6 +50,10 @@ export const SettingsUpdate = z.strictObject({
   smallModelId: Id.nullable().optional(),
   subagentModelId: Id.nullable().optional(),
   subagentAccess: SubagentAccess.optional(),
+  subagentMaxSteps: z.number().int().min(10).max(10_000).optional(),
+  /** Up to a day. */
+  subagentTimeoutMinutes: z.number().int().min(1).max(1440).optional(),
+  subagentMaxConcurrent: z.number().int().min(1).max(64).optional(),
   observerModelId: Id.nullable().optional(),
   pushSnapshots: z.boolean().optional(),
   messageWhileRunning: MessageWhileRunning.optional(),

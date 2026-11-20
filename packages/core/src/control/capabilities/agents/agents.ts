@@ -175,7 +175,9 @@ export interface AgentToolsOptions {
   parentId: string;
   /** Subagents running at once; more wait for a free slot. */
   maxConcurrent?: number;
-  /** How long one run may take before it stops, to be resumed if needed. */
+  /** Model calls one run may make before it stops, to be resumed if needed; each type's own `maxSteps` by default. */
+  maxSteps?: number;
+  /** How long one run may take before it stops, to be resumed if needed; 10 minutes by default. */
   timeoutMs?: number;
 }
 
@@ -379,7 +381,7 @@ async function runAgent(
     ...(opts.modelHarness ? {modelHarness: opts.modelHarness} : {}),
     ...(opts.sandbox ? {sandbox: opts.sandbox} : {}),
     policy: type.policy ?? 'read-only',
-    maxSteps: type.maxSteps,
+    maxSteps: opts.maxSteps ?? type.maxSteps,
     tools: type.tools,
     ...servicesFor(type, opts),
     role: type.role,

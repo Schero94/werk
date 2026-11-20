@@ -88,6 +88,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         services: mcp.deferred ?? [],
         // A change rebuilds the session, so it applies from the thread's next message.
         fullAgents: settings.subagentAccess === 'thread',
+        maxSteps: settings.subagentMaxSteps,
+        timeoutMs: settings.subagentTimeoutMinutes * 60_000,
+        maxConcurrent: settings.subagentMaxConcurrent,
         store: store.agentStore(threadId),
         parentId: threadId,
       }),

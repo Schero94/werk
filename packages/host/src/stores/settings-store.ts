@@ -77,6 +77,12 @@ interface StoredSettings {
   subagentModelId?: string | null;
   /** What subagents may do; `read-only` when absent. */
   subagentAccess?: SubagentAccess;
+  /** Model calls one subagent run may make; 200 when absent. */
+  subagentMaxSteps?: number;
+  /** Minutes one subagent run may take; 10 when absent. */
+  subagentTimeoutMinutes?: number;
+  /** Subagents one thread runs at once; 4 when absent. */
+  subagentMaxConcurrent?: number;
   observerModelId?: string | null;
   /** Push thread snapshots to origin; off when absent. */
   pushSnapshots?: boolean;
@@ -282,6 +288,18 @@ export class SettingsStore {
     return this.data.subagentAccess ?? 'read-only';
   }
 
+  get subagentMaxSteps(): number {
+    return this.data.subagentMaxSteps ?? 200;
+  }
+
+  get subagentTimeoutMinutes(): number {
+    return this.data.subagentTimeoutMinutes ?? 10;
+  }
+
+  get subagentMaxConcurrent(): number {
+    return this.data.subagentMaxConcurrent ?? 4;
+  }
+
   get memoryAskFirst(): boolean {
     return this.data.memoryAskFirst ?? false;
   }
@@ -402,6 +420,12 @@ export class SettingsStore {
       this.data.pushSnapshots = u.pushSnapshots;
     if (u.subagentAccess !== undefined)
       this.data.subagentAccess = u.subagentAccess;
+    if (u.subagentMaxSteps !== undefined)
+      this.data.subagentMaxSteps = u.subagentMaxSteps;
+    if (u.subagentTimeoutMinutes !== undefined)
+      this.data.subagentTimeoutMinutes = u.subagentTimeoutMinutes;
+    if (u.subagentMaxConcurrent !== undefined)
+      this.data.subagentMaxConcurrent = u.subagentMaxConcurrent;
     if (u.memoryAskFirst !== undefined)
       this.data.memoryAskFirst = u.memoryAskFirst;
     if (u.turnHistoryMB !== undefined)
@@ -810,6 +834,9 @@ export class SettingsStore {
       smallModelId: this.smallModel?.id ?? null,
       subagentModelId: this.subagentModel?.id ?? null,
       subagentAccess: this.subagentAccess,
+      subagentMaxSteps: this.subagentMaxSteps,
+      subagentTimeoutMinutes: this.subagentTimeoutMinutes,
+      subagentMaxConcurrent: this.subagentMaxConcurrent,
       observerModelId: this.observerModel?.id ?? null,
       pushSnapshots: this.pushSnapshots,
       messageWhileRunning: this.messageWhileRunning,

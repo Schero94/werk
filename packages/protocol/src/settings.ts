@@ -140,6 +140,12 @@ export const SettingsView = z.object({
   subagentModelId: z.string().nullable(),
   /** What subagents may do. */
   subagentAccess: SubagentAccess,
+  /** The most model calls one subagent run makes before it stops, to be resumed if needed. */
+  subagentMaxSteps: z.number(),
+  /** How long one subagent run may take before it stops, to be resumed if needed, in minutes. */
+  subagentTimeoutMinutes: z.number(),
+  /** How many subagents one thread runs at the same time; more wait for a free slot. */
+  subagentMaxConcurrent: z.number(),
   /** The model observational memory's Observer and Reflector run on; null uses the small model. */
   observerModelId: z.string().nullable(),
   /** Push worktree threads' snapshots (`refs/rokura/<thread>`) to the repository's origin after each turn. */
