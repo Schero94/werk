@@ -26,6 +26,7 @@ const LOCAL_ONLY_INVOKES = [
   'restartTab',
   'renameTab',
   'closeTab',
+  'adoptTabs',
   'terminalSnapshot',
   'terminalWrite',
   'terminalResize',

@@ -20,6 +20,7 @@ import {
   shapesArtifacts,
   CommandView,
   FileView,
+  PickFileView,
   ProjectTree,
   versionAt,
 } from '@/features/artifacts';
@@ -85,7 +86,12 @@ import {
   useSidebarWidth,
 } from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
-import {TabPath, ToolView} from '@/features/tabs';
+import {
+  type ArtifactTabItem,
+  TabPath,
+  TabStrip,
+  ToolView,
+} from '@/features/tabs';
 import {
   canExport,
   ExportDialog,
@@ -255,7 +261,7 @@ export function App() {
     restored,
     clearRestored,
     draft,
-    send,
+    send: sendMessage,
     queue,
     actOnQueued,
     answer,
@@ -282,6 +288,22 @@ export function App() {
       }
     },
   });
+
+  // A message sent from a new thread's page starts a thread, which takes what was open on that page (files,
+  // terminals): the page's key and when it was sent, so only a thread started then takes them.
+  const startedFrom = useRef<{key: string; at: number} | null>(null);
+  const send: typeof sendMessage = useCallback(
+    (...args) => {
+      if (session?.projectId && !session.threadId)
+        startedFrom.current = {
+          key: `new:${session.projectId}`,
+          at: Date.now(),
+        };
+
+      return sendMessage(...args);
+    },
+    [session, sendMessage],
+  );
 
   // Each thread keeps its own unsent text and files; a blank thread keeps one per project.
   const draftKey = session?.threadId ?? `new:${session?.projectId ?? ''}`;
@@ -380,6 +402,24 @@ export function App() {
   } = tabs;
 
   const openArtifactTab = artifactTabs.open;
+
+  // The thread a new thread's page started takes what was open there; any other thread shown leaves it be.
+  const adoptTabs = tabs.adopt;
+  useEffect(() => {
+    const started = startedFrom.current;
+    if (!started || !threadId) return;
+    startedFrom.current = null;
+    const thread = workspace?.threads.find(t => t.id === threadId);
+    if (
+      thread &&
+      started.key === `new:${thread.projectId}` &&
+      thread.createdAt >= started.at - 1000
+    )
+      adoptTabs(started.key, threadId);
+    // Once per thread shown; the tabs are read as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadId]);
+
   const openFileTab = fileTabs.open;
   const openCommandTab = commandTabs.open;
 
@@ -1038,6 +1078,72 @@ export function App() {
   const scrollToFile = (path: string) =>
     document.getElementById(anchor(path))?.scrollIntoView({block: 'start'});
 
+  // A page of the conversation that covers it, which the tab strip shows as a tab of its own.
+  const threadSubpage = showingConflicts
+    ? {
+        label: 'Conflicts',
+        icon: <GitMergeIcon size={14} className="shrink-0" />,
+        close: () => closePage('conflicts'),
+      }
+    : showingNewArtifact
+      ? {
+          label: 'New artefact',
+          icon: <LayersIcon size={14} className="shrink-0" />,
+          close: () => closePage('new-artifact'),
+        }
+      : showingContextPage
+        ? {
+            label: 'Context',
+            icon: <GaugeIcon size={14} className="shrink-0" />,
+            close: () => closePage('context'),
+          }
+        : showingChanges
+          ? {
+              label: 'Code Review',
+              icon: <FileDiffIcon size={14} className="shrink-0" />,
+              close: () => closePage('changes'),
+            }
+          : null;
+
+  // What the thread has open besides the conversation, in the order the tab strip lists it.
+  const openArtifacts: ArtifactTabItem[] = [
+    ...artifactTabs.tabs.flatMap(t => {
+      const a = artifacts.byGroup.get(t.group);
+      if (!a) return [];
+      const v = versionAt(a, t.n);
+
+      return [{id: t.id, title: v.title, kind: v.kind}];
+    }),
+    ...fileTabs.tabs.map(t => ({
+      id: t.id,
+      title: t.title,
+      kind: t.pick ? ('explorer' as const) : ('file' as const),
+    })),
+    ...commandTabs.tabs.map(t => ({
+      id: t.id,
+      title: t.title,
+      kind: 'command' as const,
+    })),
+    ...browserTabs.tabs.map(t => ({
+      id: t.id,
+      title: browserTitle(t),
+      kind: 'browser' as const,
+    })),
+  ];
+
+  /** Back to the conversation, from whatever covers it. */
+  const toConversation = () => {
+    if (showingTab) selectTab(null);
+    threadSubpage?.close();
+  };
+
+  // The strip shows in every thread, with just Chat and + until something else opens.
+  const showingStrip =
+    Boolean(place) &&
+    showingThreadArea &&
+    !showSettings &&
+    editingProject === undefined;
+
   return (
     // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
     <ArtifactsContext.Provider value={artifactsContext}>
@@ -1139,42 +1245,14 @@ export function App() {
                           )
                         : null;
 
-                    return n ? `Run #${n}` : (thread?.title ?? 'New thread');
+                    if (n) return `Run #${n}`;
+                    // An untitled thread is stored as 'New thread'; the path reads it as just 'New'.
+                    const title = thread?.title;
+
+                    return title && title !== 'New thread' ? title : 'New';
                   })()}
-                  subpage={
-                    showingConflicts
-                      ? {
-                          label: 'Conflicts',
-                          icon: <GitMergeIcon size={14} className="shrink-0" />,
-                          close: () => closePage('conflicts'),
-                        }
-                      : showingNewArtifact
-                        ? {
-                            label: 'New artefact',
-                            icon: <LayersIcon size={14} className="shrink-0" />,
-                            close: () => closePage('new-artifact'),
-                          }
-                        : showingContextPage
-                          ? {
-                              label: 'Context',
-                              icon: (
-                                <GaugeIcon size={14} className="shrink-0" />
-                              ),
-                              close: () => closePage('context'),
-                            }
-                          : showingChanges
-                            ? {
-                                label: 'Code Review',
-                                icon: (
-                                  <FileDiffIcon
-                                    size={14}
-                                    className="shrink-0"
-                                  />
-                                ),
-                                close: () => closePage('changes'),
-                              }
-                            : null
-                  }
+                  covered={showingTab || !!threadSubpage}
+                  onConversation={toConversation}
                   conflicts={
                     conflicts.active && !showingConflicts
                       ? {
@@ -1183,40 +1261,7 @@ export function App() {
                         }
                       : null
                   }
-                  artifacts={[
-                    ...artifactTabs.tabs.flatMap(t => {
-                      const a = artifacts.byGroup.get(t.group);
-                      if (!a) return [];
-                      const v = versionAt(a, t.n);
-
-                      return [{id: t.id, title: v.title, kind: v.kind}];
-                    }),
-                    ...fileTabs.tabs.map(t => ({
-                      id: t.id,
-                      title: t.title,
-                      kind: 'file' as const,
-                    })),
-                    ...commandTabs.tabs.map(t => ({
-                      id: t.id,
-                      title: t.title,
-                      kind: 'command' as const,
-                    })),
-                    ...browserTabs.tabs.map(t => ({
-                      id: t.id,
-                      title: browserTitle(t),
-                      kind: 'browser' as const,
-                    })),
-                  ]}
-                  tabs={toolTabs}
-                  activeId={showingTab ? activeTabId : null}
-                  onSelect={selectTab}
                   onNewArtifact={() => openPage({kind: 'new-artifact'})}
-                  onRename={(id, title) =>
-                    void local
-                      ?.renameTab(place, id, title)
-                      .catch((err: unknown) => console.error(err))
-                  }
-                  onClose={closeTab}
                 />
               )
             }
@@ -1394,165 +1439,208 @@ export function App() {
               </div>
             )}
 
-            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-              {/* The conversation stays laid out under a tool tab, so it comes back exactly where it was. */}
-              <div
-                className={cn(
-                  'flex min-h-0 flex-1 flex-col',
-                  showingTab && 'invisible',
-                )}
-                inert={showingTab}
-              >
-                <div className="relative flex min-h-0 flex-1 flex-col">
-                  <div
-                    ref={setBackdropHost}
-                    aria-hidden
-                    className="pointer-events-none absolute inset-0"
-                  />
-                  <BackdropHostContext.Provider value={backdropHost}>
-                    <main
-                      ref={pageRef}
-                      style={pageFade}
-                      className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
-                    >
-                      <MainPage
-                        kind={mainKind}
-                        workspace={workspace}
-                        settings={settings}
-                        setSettings={setSettings}
-                        session={session}
-                        project={project}
-                        thread={thread}
-                        editingProject={editingProject}
-                        projectTab={projectTab}
-                        settingsTab={settingsTab}
-                        settingsProvider={settingsProvider}
-                        onSettingsProvider={setSettingsProvider}
-                        memory={memory}
-                        memoryView={memoryView}
-                        onMemoryView={setMemoryView}
-                        usage={usage}
-                        automations={automations}
-                        hub={hubPage}
-                        mcpIcons={mcpIcons}
-                        place={where}
-                        tabs={tabs}
-                        artifacts={artifacts}
-                        review={{
-                          diffs,
-                          changes,
-                          state: reviewState,
-                          git,
-                          mode: reviewMode,
-                          onMode: setReviewMode,
-                        }}
-                        threadContext={threadContext}
-                        running={transcript.running}
-                        transcriptStore={transcriptStore}
-                        hasItems={hasItems}
-                        keyFix={keyFix}
-                        sessionKeyFix={sessionKeyFix}
-                        composer={mainKind === 'new-thread' && composer(true)}
-                        local={Boolean(local)}
-                        send={send}
-                        answer={answer}
-                        fork={fork}
-                        nav={{
-                          openHub,
-                          openRunThread,
-                          openMemory,
-                          openSettings,
-                          openProject,
-                          closeProject,
-                          editProject,
-                          uncover: kind => dispatch({type: 'uncover', kind}),
-                          openPage,
-                          closePage,
-                          showFiles: () => showFiles(),
-                          showTab: setActiveTabId,
-                          onAgentCommitAsked: () => setAgentCommitAsked(true),
-                        }}
-                      />
-                    </main>
-                  </BackdropHostContext.Provider>
-
-                  {tabs.peekBrowser &&
-                    !showingProjectPage &&
-                    project &&
-                    hasItems && (
-                      // Lined up with the composer's right edge, just above it.
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden [scrollbar-gutter:stable]">
-                        <div className="mx-auto flex w-full max-w-(--content-width) justify-end px-6 pt-4 pb-2">
-                          <BrowserPeek
-                            tab={tabs.peekBrowser}
-                            onOpen={() => selectTab(tabs.peekBrowser!.id)}
-                          />
-                        </div>
-                      </div>
-                    )}
-                </div>
-
-                {!showingProjectPage &&
-                  project &&
-                  session.error &&
-                  hasItems && (
-                    <ComposerDock>
-                      {session.errorSource === 'settings' &&
-                      isAuthError(session.error) ? (
-                        <KeyFixContext.Provider value={sessionKeyFix}>
-                          <KeyErrorCard
-                            text={session.error}
-                            offer
-                            resends={false}
-                          />
-                        </KeyFixContext.Provider>
-                      ) : (
-                        <Alert variant="destructive">
-                          <CircleAlertIcon />
-                          <AlertDescription>{session.error}</AlertDescription>
-                        </Alert>
-                      )}
-                    </ComposerDock>
-                  )}
-
-                {!showingProjectPage &&
-                  project &&
-                  !session.error &&
-                  hasItems &&
-                  composer(true)}
-              </div>
-
-              {project && place && toolTabs.length > 0 && (
-                <ToolView
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {showingStrip && place && (
+                <TabStrip
+                  artifacts={openArtifacts}
                   tabs={toolTabs}
-                  activeId={active.tool?.id ?? null}
-                  className={cn('absolute inset-0', !showingTool && 'hidden')}
-                  onRestart={id =>
+                  activeId={showingTab ? activeTabId : null}
+                  subpage={threadSubpage}
+                  onSelect={selectTab}
+                  onNewArtifact={() => openPage({kind: 'new-artifact'})}
+                  onRename={(id, title) =>
                     void local
-                      ?.restartTab(place, id)
+                      ?.renameTab(place, id, title)
                       .catch((err: unknown) => console.error(err))
                   }
+                  onClose={closeTab}
                 />
               )}
-
-              {/* Every open artifact stays mounted, like tool tabs, so its page keeps its state between visits. */}
-              {artifactTabs.tabs.length +
-                fileTabs.tabs.length +
-                commandTabs.tabs.length +
-                browserTabs.tabs.length >
-                0 && (
+              <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+                {/* The conversation stays laid out under a tool tab, so it comes back exactly where it was. */}
                 <div
                   className={cn(
-                    'absolute inset-0 overflow-hidden',
-                    !showingArtifact && 'hidden',
+                    'flex min-h-0 flex-1 flex-col',
+                    showingTab && 'invisible',
                   )}
+                  inert={showingTab}
                 >
-                  {artifactTabs.tabs.map(t => {
-                    const a = artifacts.byGroup.get(t.group);
-                    const isActive = showingArtifact && t.id === activeTabId;
+                  <div className="relative flex min-h-0 flex-1 flex-col">
+                    <div
+                      ref={setBackdropHost}
+                      aria-hidden
+                      className="pointer-events-none absolute inset-0"
+                    />
+                    <BackdropHostContext.Provider value={backdropHost}>
+                      <main
+                        ref={pageRef}
+                        style={pageFade}
+                        className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
+                      >
+                        <MainPage
+                          kind={mainKind}
+                          workspace={workspace}
+                          settings={settings}
+                          setSettings={setSettings}
+                          session={session}
+                          project={project}
+                          thread={thread}
+                          editingProject={editingProject}
+                          projectTab={projectTab}
+                          settingsTab={settingsTab}
+                          settingsProvider={settingsProvider}
+                          onSettingsProvider={setSettingsProvider}
+                          memory={memory}
+                          memoryView={memoryView}
+                          onMemoryView={setMemoryView}
+                          usage={usage}
+                          automations={automations}
+                          hub={hubPage}
+                          mcpIcons={mcpIcons}
+                          place={where}
+                          tabs={tabs}
+                          artifacts={artifacts}
+                          review={{
+                            diffs,
+                            changes,
+                            state: reviewState,
+                            git,
+                            mode: reviewMode,
+                            onMode: setReviewMode,
+                          }}
+                          threadContext={threadContext}
+                          running={transcript.running}
+                          transcriptStore={transcriptStore}
+                          hasItems={hasItems}
+                          keyFix={keyFix}
+                          sessionKeyFix={sessionKeyFix}
+                          composer={mainKind === 'new-thread' && composer(true)}
+                          local={Boolean(local)}
+                          send={send}
+                          answer={answer}
+                          fork={fork}
+                          nav={{
+                            openHub,
+                            openRunThread,
+                            openMemory,
+                            openSettings,
+                            openProject,
+                            closeProject,
+                            editProject,
+                            uncover: kind => dispatch({type: 'uncover', kind}),
+                            openPage,
+                            closePage,
+                            showFiles: () => showFiles(),
+                            showTab: setActiveTabId,
+                            onAgentCommitAsked: () => setAgentCommitAsked(true),
+                          }}
+                        />
+                      </main>
+                    </BackdropHostContext.Provider>
 
-                    return (
-                      a && (
+                    {tabs.peekBrowser &&
+                      !showingProjectPage &&
+                      project &&
+                      hasItems && (
+                        // Lined up with the composer's right edge, just above it.
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden [scrollbar-gutter:stable]">
+                          <div className="mx-auto flex w-full max-w-(--content-width) justify-end px-6 pt-4 pb-2">
+                            <BrowserPeek
+                              tab={tabs.peekBrowser}
+                              onOpen={() => selectTab(tabs.peekBrowser!.id)}
+                            />
+                          </div>
+                        </div>
+                      )}
+                  </div>
+
+                  {!showingProjectPage &&
+                    project &&
+                    session.error &&
+                    hasItems && (
+                      <ComposerDock>
+                        {session.errorSource === 'settings' &&
+                        isAuthError(session.error) ? (
+                          <KeyFixContext.Provider value={sessionKeyFix}>
+                            <KeyErrorCard
+                              text={session.error}
+                              offer
+                              resends={false}
+                            />
+                          </KeyFixContext.Provider>
+                        ) : (
+                          <Alert variant="destructive">
+                            <CircleAlertIcon />
+                            <AlertDescription>{session.error}</AlertDescription>
+                          </Alert>
+                        )}
+                      </ComposerDock>
+                    )}
+
+                  {!showingProjectPage &&
+                    project &&
+                    !session.error &&
+                    hasItems &&
+                    composer(true)}
+                </div>
+
+                {project && place && toolTabs.length > 0 && (
+                  <ToolView
+                    tabs={toolTabs}
+                    activeId={active.tool?.id ?? null}
+                    className={cn('absolute inset-0', !showingTool && 'hidden')}
+                    onRestart={id =>
+                      void local
+                        ?.restartTab(place, id)
+                        .catch((err: unknown) => console.error(err))
+                    }
+                  />
+                )}
+
+                {/* Every open artifact stays mounted, like tool tabs, so its page keeps its state between visits. */}
+                {artifactTabs.tabs.length +
+                  fileTabs.tabs.length +
+                  commandTabs.tabs.length +
+                  browserTabs.tabs.length >
+                  0 && (
+                  <div
+                    className={cn(
+                      'absolute inset-0 overflow-hidden',
+                      !showingArtifact && 'hidden',
+                    )}
+                  >
+                    {artifactTabs.tabs.map(t => {
+                      const a = artifacts.byGroup.get(t.group);
+                      const isActive = showingArtifact && t.id === activeTabId;
+
+                      return (
+                        a && (
+                          <div
+                            key={t.id}
+                            className={cn(
+                              'absolute inset-0',
+                              !isActive && 'hidden',
+                            )}
+                          >
+                            <ArtifactView
+                              artifact={a}
+                              at={t}
+                              active={isActive}
+                              sidebarHost={
+                                sidebarOpen ? artifactSidebarHost : null
+                              }
+                              onMove={openArtifactTab}
+                              onBack={() => selectTab(null)}
+                              onClose={() => closeTab(t.id)}
+                            />
+                          </div>
+                        )
+                      );
+                    })}
+                    {fileTabs.tabs.map(t => {
+                      const isActive = showingArtifact && t.id === activeTabId;
+
+                      return (
                         <div
                           key={t.id}
                           className={cn(
@@ -1560,107 +1648,89 @@ export function App() {
                             !isActive && 'hidden',
                           )}
                         >
-                          <ArtifactView
-                            artifact={a}
-                            at={t}
+                          {t.pick ? (
+                            <PickFileView
+                              active={isActive}
+                              onBack={() => selectTab(null)}
+                            />
+                          ) : (
+                            <FileView
+                              tab={t}
+                              active={isActive}
+                              onBack={() => selectTab(null)}
+                              onClose={() => closeTab(t.id)}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                    {commandTabs.tabs.map(t => {
+                      const isActive = showingArtifact && t.id === activeTabId;
+
+                      return (
+                        <div
+                          key={t.id}
+                          className={cn(
+                            'absolute inset-0',
+                            !isActive && 'hidden',
+                          )}
+                        >
+                          <CommandView
+                            tab={t}
+                            call={tabs.commandCalls.get(t.callId)}
                             active={isActive}
-                            sidebarHost={
-                              sidebarOpen ? artifactSidebarHost : null
-                            }
-                            onMove={openArtifactTab}
                             onBack={() => selectTab(null)}
                             onClose={() => closeTab(t.id)}
                           />
                         </div>
-                      )
-                    );
-                  })}
-                  {fileTabs.tabs.map(t => {
-                    const isActive = showingArtifact && t.id === activeTabId;
+                      );
+                    })}
+                    {browserTabs.tabs.map(t => {
+                      const isActive = showingArtifact && t.id === activeTabId;
 
-                    return (
-                      <div
-                        key={t.id}
-                        className={cn(
-                          'absolute inset-0',
-                          !isActive && 'hidden',
-                        )}
-                      >
-                        <FileView
-                          tab={t}
-                          active={isActive}
-                          onBack={() => selectTab(null)}
-                          onClose={() => closeTab(t.id)}
-                        />
-                      </div>
-                    );
-                  })}
-                  {commandTabs.tabs.map(t => {
-                    const isActive = showingArtifact && t.id === activeTabId;
-
-                    return (
-                      <div
-                        key={t.id}
-                        className={cn(
-                          'absolute inset-0',
-                          !isActive && 'hidden',
-                        )}
-                      >
-                        <CommandView
-                          tab={t}
-                          call={tabs.commandCalls.get(t.callId)}
-                          active={isActive}
-                          onBack={() => selectTab(null)}
-                          onClose={() => closeTab(t.id)}
-                        />
-                      </div>
-                    );
-                  })}
-                  {browserTabs.tabs.map(t => {
-                    const isActive = showingArtifact && t.id === activeTabId;
-
-                    return (
-                      <div
-                        key={t.id}
-                        className={cn(
-                          'absolute inset-0',
-                          !isActive && 'hidden',
-                        )}
-                      >
-                        <BrowserView
-                          tab={t}
-                          active={isActive}
-                          aside={
-                            tabs.browserAsk &&
-                            !(
-                              tabs.browserAsk.kind === 'done' &&
-                              tabs.browserAsk.id === hiddenAsk
-                            ) && (
-                              <AgentPanel
-                                ask={tabs.browserAsk}
-                                onAnswer={answer}
-                                onOpenChat={() => selectTab(null)}
-                                onDismiss={() =>
-                                  tabs.browserAsk?.kind === 'done' &&
-                                  setHiddenAsk(tabs.browserAsk.id)
-                                }
-                              />
-                            )
-                          }
-                          onBack={() => selectTab(null)}
-                          // Opened from the peek while the agent still works there, X folds it back into the
-                          // peek rather than closing the page out from under the agent.
-                          onClose={() =>
-                            t.id === tabs.peekBrowser?.id
-                              ? selectTab(null)
-                              : closeTab(t.id)
-                          }
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                      return (
+                        <div
+                          key={t.id}
+                          className={cn(
+                            'absolute inset-0',
+                            !isActive && 'hidden',
+                          )}
+                        >
+                          <BrowserView
+                            tab={t}
+                            active={isActive}
+                            aside={
+                              tabs.browserAsk &&
+                              !(
+                                tabs.browserAsk.kind === 'done' &&
+                                tabs.browserAsk.id === hiddenAsk
+                              ) && (
+                                <AgentPanel
+                                  ask={tabs.browserAsk}
+                                  onAnswer={answer}
+                                  onOpenChat={() => selectTab(null)}
+                                  onDismiss={() =>
+                                    tabs.browserAsk?.kind === 'done' &&
+                                    setHiddenAsk(tabs.browserAsk.id)
+                                  }
+                                />
+                              )
+                            }
+                            onBack={() => selectTab(null)}
+                            // Opened from the peek while the agent still works there, X folds it back into the
+                            // peek rather than closing the page out from under the agent.
+                            onClose={() =>
+                              t.id === tabs.peekBrowser?.id
+                                ? selectTab(null)
+                                : closeTab(t.id)
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
             {panelOpen && showingThreadArea && (
               <RightPanel
@@ -1682,7 +1752,9 @@ export function App() {
                       selected={
                         showingArtifact && activeFile ? activeFile.path : null
                       }
-                      onSelect={path => setActiveTabId(openFileTab(path))}
+                      onSelect={path =>
+                        setActiveTabId(openFileTab(path, 'tree'))
+                      }
                     />
                   )
                 }
@@ -1718,7 +1790,7 @@ export function App() {
       <QuickOpen
         open={quickOpen && canQuickOpen}
         onOpenChange={setQuickOpen}
-        recent={fileTabs.tabs.map(t => t.path)}
+        recent={fileTabs.tabs.flatMap(t => (t.pick ? [] : [t.path]))}
         projects={workspace.projects}
         currentProjectId={project?.id ?? null}
         onSwitchProject={id => {

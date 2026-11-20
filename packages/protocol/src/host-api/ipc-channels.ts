@@ -132,6 +132,7 @@ export const invokeChannels = {
   restartTab: 'tabs:restart',
   renameTab: 'tabs:rename',
   closeTab: 'tabs:close',
+  adoptTabs: 'tabs:adopt',
   terminalSnapshot: 'terminal:snapshot',
   terminalWrite: 'terminal:write',
   terminalResize: 'terminal:resize',

@@ -629,14 +629,16 @@ export interface QueuedMessage {
 }
 
 /**
- * A tab beside a thread's conversation. Tabs belong to a checkout, the main one or a worktree, and every thread working
- * there shares them. Each kind is one case of the union; a browser tab would be the next.
+ * A tab beside a thread's conversation. Tabs are kept per checkout, the main one or a worktree, and each belongs to the
+ * thread it was opened in. Each kind is one case of the union; a browser tab would be the next.
  */
 export type ToolTab = TerminalTab;
 
 export interface TerminalTab {
   kind: 'terminal';
   id: string;
+  /** The thread it belongs to: its id, or `new:<projectId>` while opened on a new thread's page. */
+  owner: string;
   title: string;
   /** The project folder it started in, as the checkout has it. */
   folder: {name: string; path: string};

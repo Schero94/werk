@@ -17,8 +17,8 @@ interface Folder {
 const key = (p: Place) => `${p.projectId}\0${p.worktreeId ?? ''}`;
 
 /**
- * The tabs beside threads, kept per checkout so every thread working there sees the same ones. They live in memory:
- * a shell can't outlast the app, so its tab doesn't either. Every change is pushed with `onChange`.
+ * The tabs beside threads, kept per checkout; each belongs to the thread it was opened in, which alone shows it. They
+ * live in memory: a shell can't outlast the app, so its tab doesn't either. Every change is pushed with `onChange`.
  */
 export class Tabs {
   private readonly places = new Map<string, {place: Place; tabs: ToolTab[]}>();
@@ -32,16 +32,20 @@ export class Tabs {
     return this.places.get(key(place))?.tabs ?? [];
   }
 
-  /** A new terminal tab with a shell started in `folder`. */
-  openTerminal(place: Place, folder: Folder): TerminalTab {
+  /** A new terminal tab for `owner`'s thread, with a shell started in `folder`. */
+  openTerminal(place: Place, folder: Folder, owner: string): TerminalTab {
     const tabs = this.list(place);
     const same = tabs.filter(
-      t => t.kind === 'terminal' && t.folder.path === folder.path,
+      t =>
+        t.kind === 'terminal' &&
+        t.owner === owner &&
+        t.folder.path === folder.path,
     ).length;
 
     const tab: TerminalTab = {
       kind: 'terminal',
       id: randomUUID(),
+      owner,
       title: same ? `${folder.name} ${same + 1}` : folder.name,
       folder,
       terminalId: this.terminals.start(folder.path),
@@ -87,6 +91,16 @@ export class Tabs {
     this.set(
       place,
       this.list(place).filter(t => t.id !== id),
+    );
+  }
+
+  /** Gives `from`'s tabs to `to`, e.g. those opened on a new thread's page to the thread its first message started. */
+  adopt(place: Place, from: string, to: string): void {
+    const tabs = this.list(place);
+    if (!tabs.some(t => t.owner === from)) return;
+    this.set(
+      place,
+      tabs.map(t => (t.owner === from ? {...t, owner: to} : t)),
     );
   }
 

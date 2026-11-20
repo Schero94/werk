@@ -413,7 +413,7 @@ function NewArtifact({
         ...fileTabs.tabs.map(t => ({
           id: t.id,
           title: t.title,
-          kind: 'file' as const,
+          kind: t.pick ? ('explorer' as const) : ('file' as const),
         })),
         ...commandTabs.tabs.map(t => ({
           id: t.id,
@@ -453,7 +453,11 @@ function NewArtifact({
       }
       onOpenExplorer={
         threadId && place.placement !== 'cloud'
-          ? leaving(() => nav.showFiles())
+          ? leaving(() => {
+              // A tab that says to pick a file opens in front; the file picked takes its place.
+              showTab(fileTabs.openPicker());
+              nav.showFiles();
+            })
           : undefined
       }
       onOpenArtifact={leaving((group: string) => {

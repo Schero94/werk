@@ -15,6 +15,7 @@ type TabHandlers = Pick<
   | 'restartTab'
   | 'renameTab'
   | 'closeTab'
+  | 'adoptTabs'
   | 'terminalSnapshot'
   | 'terminalWrite'
   | 'terminalResize'
@@ -47,12 +48,12 @@ export function terminalHandlers(
       return tabs.list(place);
     },
 
-    openTerminalTab(place, index = 0) {
+    openTerminalTab(place, owner, index = 0) {
       const folder = folders(place)[index];
       if (!folder)
         throw new Error("That folder isn't in this project anymore.");
 
-      return tabs.openTerminal(place, folder);
+      return tabs.openTerminal(place, folder, owner);
     },
 
     restartTab(place, id) {
@@ -65,6 +66,10 @@ export function terminalHandlers(
 
     closeTab(place, id) {
       tabs.close(place, id);
+    },
+
+    adoptTabs(place, from, to) {
+      tabs.adopt(place, from, to);
     },
 
     terminalSnapshot(id) {

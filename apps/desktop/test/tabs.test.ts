@@ -32,9 +32,9 @@ test('each checkout has its own tabs, and several terminals can share a folder',
   const pushes: PlaceTabs[] = [];
   const tabs = new Tabs(terminals, t => pushes.push(t));
 
-  const a = tabs.openTerminal(main, roku);
-  const b = tabs.openTerminal(main, roku);
-  tabs.openTerminal(worktree, {name: 'roku', path: '/wt/roku'});
+  const a = tabs.openTerminal(main, roku, 't1');
+  const b = tabs.openTerminal(main, roku, 't1');
+  tabs.openTerminal(worktree, {name: 'roku', path: '/wt/roku'}, 't1');
 
   assert.deepEqual(
     tabs.list(main).map(t => t.title),
@@ -47,12 +47,37 @@ test('each checkout has its own tabs, and several terminals can share a folder',
   assert.deepEqual(pushes.at(-1), {...worktree, tabs: tabs.list(worktree)});
 });
 
+test('each tab belongs to the thread that opened it, and a new thread page hands its tabs to the thread it starts', () => {
+  const {terminals} = fakeTerminals();
+  const pushes: PlaceTabs[] = [];
+  const tabs = new Tabs(terminals, t => pushes.push(t));
+  tabs.openTerminal(main, roku, 't1');
+  const page = tabs.openTerminal(main, roku, 'new:p');
+
+  // Numbered within its own thread: another thread's terminal in the same folder doesn't count.
+  assert.equal(page.title, 'roku');
+  assert.equal(page.owner, 'new:p');
+
+  tabs.adopt(main, 'new:p', 't2');
+  assert.deepEqual(
+    tabs.list(main).map(t => t.owner),
+    ['t1', 't2'],
+  );
+
+  assert.equal(pushes.at(-1)?.tabs[1]?.owner, 't2');
+
+  // Nothing to hand over: nothing changes, nothing is pushed.
+  const before = pushes.length;
+  tabs.adopt(main, 'new:p', 't3');
+  assert.equal(pushes.length, before);
+});
+
 test('closing a tab ends its shell; closing a checkout ends them all', () => {
   const {terminals, closed} = fakeTerminals();
   const tabs = new Tabs(terminals, () => undefined);
-  const a = tabs.openTerminal(main, roku);
-  const b = tabs.openTerminal(worktree, roku);
-  const c = tabs.openTerminal(worktree, roku);
+  const a = tabs.openTerminal(main, roku, 't1');
+  const b = tabs.openTerminal(worktree, roku, 't1');
+  const c = tabs.openTerminal(worktree, roku, 't2');
 
   tabs.close(main, a.id);
   assert.deepEqual(closed, [a.terminalId]);
@@ -66,7 +91,7 @@ test('closing a tab ends its shell; closing a checkout ends them all', () => {
 test('a shell that ends marks its tab, and a restart gives it a fresh shell in the same folder', () => {
   const {terminals, started, closed} = fakeTerminals();
   const tabs = new Tabs(terminals, () => undefined);
-  const tab = tabs.openTerminal(main, roku);
+  const tab = tabs.openTerminal(main, roku, 't1');
   tabs.rename(main, tab.id, 'server');
 
   tabs.terminalExited(tab.terminalId);

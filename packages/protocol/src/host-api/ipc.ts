@@ -559,15 +559,26 @@ export const invokes = {
   getUsage: returns<UsageReport>()(none),
   /** The tabs beside the threads of a checkout: the project's main one, or a worktree. */
   getTabs: returns<ToolTab[]>()(z.tuple([Place])),
-  /** A new terminal tab in a checkout, in its folder at this index of the project's folders (default: the first). */
+  /**
+   * A new terminal tab in a checkout for one thread (its id, or `new:<projectId>` on a new thread's page), in its
+   * folder at this index of the project's folders (default: the first).
+   */
   openTerminalTab: returns<TerminalTab>()(
-    z.tuple([Place, z.number().int().min(0).max(10_000).optional()]),
+    z.tuple([
+      Place,
+      z.string().min(1).max(200),
+      z.number().int().min(0).max(10_000).optional(),
+    ]),
   ),
   /** Starts a fresh shell for a terminal tab whose shell ended. */
   restartTab: returns<ToolTab>()(z.tuple([Place, Id])),
   renameTab: returns()(z.tuple([Place, Id, z.string().trim().min(1).max(100)])),
   /** Closes a tab, ending its shell. */
   closeTab: returns()(z.tuple([Place, Id])),
+  /** Hands a checkout's tabs from one owner to another: a new thread's page to the thread its first message started. */
+  adoptTabs: returns()(
+    z.tuple([Place, z.string().min(1).max(200), z.string().min(1).max(200)]),
+  ),
   /** What a shell has printed so far, or null once its tab is closed. */
   terminalSnapshot: returns<TerminalSnapshot | null>()(z.tuple([Id])),
   /** Keystrokes and pastes for a shell. */

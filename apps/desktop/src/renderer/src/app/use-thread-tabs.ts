@@ -18,7 +18,7 @@ import {commandInput, commandState, type Item} from '@/features/transcript';
 
 interface Options {
   threadId: string | null;
-  /** What the file tree and file tabs are kept by: the thread, or the project on a new thread's page. */
+  /** What the file tree, file tabs and terminals are kept by: the thread, or the project on a new thread's page. */
   explorerKey: string | null;
   place: {projectId: string; worktreeId: string | null} | null;
   projectId: string | null;
@@ -34,7 +34,7 @@ interface Options {
 
 /**
  * The tabs over the thread: its artifacts, project files, commands' output and browser pages, and the tool tabs
- * (terminals) of its checkout. Which one is in front lives with the rest of the view.
+ * (terminals) it opened in its checkout. Which one is in front lives with the rest of the view.
  */
 export function useThreadTabs({
   threadId,
@@ -57,7 +57,12 @@ export function useThreadTabs({
   const commandTabs = useCommandTabs(threadId);
   // The tool tab last in front, which Ctrl+` returns to.
   const lastToolTab = useRef<string | null>(null);
-  const toolTabs = usePlaceTabs(projectId, worktreeId);
+  // The checkout's tabs are kept by the host for every thread there; this thread shows the ones it opened.
+  const placeTabs = usePlaceTabs(projectId, worktreeId);
+  const toolTabs = useMemo(
+    () => placeTabs.filter(t => t.owner === explorerKey),
+    [placeTabs, explorerKey],
+  );
 
   // What each open command tab shows: its call as the transcript has it now, live while it runs.
   const commandCalls = useMemo(() => {
@@ -140,7 +145,10 @@ export function useThreadTabs({
     if (!place || !local) return;
 
     try {
-      selectTab((await local.openTerminalTab(place, folderIndex)).id);
+      if (!explorerKey) return;
+      selectTab(
+        (await local.openTerminalTab(place, explorerKey, folderIndex)).id,
+      );
     } catch (err) {
       console.error(err);
     }
@@ -180,7 +188,17 @@ export function useThreadTabs({
         .catch((err: unknown) => console.error(err));
   };
 
+  /** Hands what was open under one key (a new thread's page) to another (the thread it started): files and terminals. */
+  const adopt = (from: string, to: string) => {
+    fileTabs.adopt(from, to);
+    if (place && local)
+      void local
+        .adoptTabs(place, from, to)
+        .catch((err: unknown) => console.error(err));
+  };
+
   return {
+    adopt,
     artifactTabs,
     fileTabs,
     commandTabs,

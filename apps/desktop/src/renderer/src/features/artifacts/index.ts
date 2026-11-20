@@ -7,7 +7,7 @@ export {
   type ArtifactsContextValue,
   useArtifacts,
 } from './context';
-export {FileView} from './file-view';
+export {FileView, PickFileView} from './file-view';
 export {
   type Artifacts,
   collectArtifacts,

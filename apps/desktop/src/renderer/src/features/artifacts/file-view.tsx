@@ -208,6 +208,42 @@ export function FileView({
   );
 }
 
+/** The tab the file explorer opens before a file is picked: it says what to do, and the picked file takes its place. */
+export function PickFileView({
+  active,
+  onBack,
+}: {
+  active: boolean;
+  /** Brings the conversation to the front, leaving the tab open. */
+  onBack: () => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (active) root.current?.focus();
+  }, [active]);
+
+  return (
+    <div
+      ref={root}
+      tabIndex={-1}
+      role="tabpanel"
+      aria-label="Pick a file"
+      onKeyDown={e => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        onBack();
+      }}
+      className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-surface-soft p-6 text-center outline-none"
+    >
+      <ArtifactIcon kind="explorer" size={20} className="text-muted-soft" />
+      <p className="type-small font-medium text-ink">
+        Pick a file in the explorer
+      </p>
+      <p className="type-caption text-muted-ink">It opens here.</p>
+    </div>
+  );
+}
+
 function Notice({children}: {children: React.ReactNode}) {
   return (
     <div className="flex size-full items-center justify-center p-6 text-center type-small text-muted-ink">
