@@ -29,7 +29,7 @@ export interface Notice {
 
 /** A merge or update that can be run again with the go-ahead a blocked result asked for. */
 export interface Again {
-  verb: 'merge' | 'update';
+  verb: 'merge' | 'update' | 'rebase';
   run: (blocked: MergeBlocked) => Promise<WorktreeResult>;
 }
 

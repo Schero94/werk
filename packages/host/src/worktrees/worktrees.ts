@@ -377,7 +377,8 @@ export class MergeBlockedError extends Error {
 }
 
 /**
- * Merges each worktree's branch into the repository's default branch, in the main checkout. Everything is checked
+ * Merges each worktree's branch into the branch it was made from (a stacked branch lands on its parent), or the
+ * repository's default branch when that's gone or was never recorded, in the main checkout. Everything is checked
  * before anything changes. Uncommitted work in a worktree, or a main checkout on another branch, stops it with a
  * `MergeBlockedError` unless `commit` / `switchMain` say the user agreed to fix that. A conflict is left in the main
  * checkout to resolve.
@@ -406,7 +407,7 @@ export async function mergeWorktrees(
   let switchTo: string | null = null;
 
   for (const r of repos) {
-    const target = await g.defaultBranch(r.repoRoot);
+    const target = await mergeTarget(r, g);
     if (!target)
       throw new Error(
         `${name(r.repoRoot)} has no default branch to merge into.`,
@@ -483,6 +484,24 @@ export async function mergeWorktrees(
   }
 
   return report;
+}
+
+/**
+ * Where a worktree's branch merges: its base, while that's still a local branch other than its own (a remote base
+ * like `origin/x` can't take a merge), else the default branch.
+ */
+export async function mergeTarget(
+  r: WorktreeRepo,
+  g: Git = localRepos,
+): Promise<string | null> {
+  if (
+    r.baseBranch &&
+    r.baseBranch !== r.branch &&
+    (await g.branchExists(r.repoRoot, r.baseBranch))
+  )
+    return r.baseBranch;
+
+  return g.defaultBranch(r.repoRoot);
 }
 
 /**

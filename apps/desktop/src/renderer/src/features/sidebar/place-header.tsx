@@ -52,7 +52,7 @@ export function PlaceHeader({
   title,
   tooltip,
   branch,
-  removing,
+  pending: removing,
   renaming,
   onRename,
   onStartRename,
@@ -68,16 +68,17 @@ export function PlaceHeader({
   onOpenThread,
   threads = [],
   jobs = [],
+  actions,
 }: {
   kind: 'local' | 'worktree' | 'cloud' | 'folder';
   name: string;
-  /** Shown in place of the name, with a branch icon: Local's branch picker when all its repositories share a branch. */
+  /** Shown in place of the name, with a branch icon: Local's branch when all its repositories share one. */
   title?: ReactNode;
   tooltip: string;
   /** The branch, on a line under the name: Local's picker, or a worktree's label. */
   branch: ReactNode;
-  /** It's being removed: shown in place of the branch (folded or not), and its badges and actions step aside. */
-  removing?: ReactNode;
+  /** It's being made or removed: shown in place of the branch, and its badges, actions and clicks step aside. */
+  pending?: ReactNode;
   /** The name is being edited in place. */
   renaming?: boolean;
   /** The new name, or null when editing was cancelled. */
@@ -101,6 +102,8 @@ export function PlaceHeader({
   threads?: ThreadSummary[];
   /** Git changes waiting to run in the place. */
   jobs?: GitJob[];
+  /** More hover actions, before the menu: Local's branch picker. */
+  actions?: ReactNode;
 }): ReactNode {
   const [draft, setDraft] = useState(name);
   const need = sideNeed(threads);
@@ -190,9 +193,7 @@ export function PlaceHeader({
                 removing && 'text-muted-ink',
               )}
             >
-              {title ? (
-                title
-              ) : onStartRename ? (
+              {onStartRename ? (
                 <button
                   type="button"
                   data-place-name
@@ -210,7 +211,7 @@ export function PlaceHeader({
                   className="min-w-0 shrink cursor-pointer truncate text-left"
                   title={tooltip}
                 >
-                  {name}
+                  {title ?? name}
                 </button>
               )}
               {!removing && <QueuedMark jobs={jobs} />}
@@ -259,6 +260,7 @@ export function PlaceHeader({
       {/* Beside the name only, so a place with a line per repository keeps those lines readable on hover. */}
       {!renaming && !removing && (
         <SidebarRowActions className="inset-y-auto top-[3px] h-5">
+          {actions}
           <DropdownMenu>
             <DropdownMenuTrigger
               render={

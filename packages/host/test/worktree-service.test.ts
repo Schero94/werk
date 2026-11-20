@@ -110,6 +110,35 @@ test('merging a worktree lands its branch on main, removes it and moves its thre
   host.dispose();
 });
 
+test('a worktree made from another branch merges into that branch, not the default one', async () => {
+  const {h, projectId, work, worktree, host} = await setup();
+  git(work, 'switch', '-q', '-c', 'stack');
+  commit(work, 'base.txt', 'stack\n');
+  // Made while Local is on stack, so stack is its base.
+  const {id, path} = await worktree('child');
+  commit(path, 'child.txt', 'child\n');
+  git(work, 'switch', '-q', 'main');
+
+  const blocked = await h.mergeWorktree(projectId, id, {
+    commit: false,
+    switchMain: false,
+  });
+
+  assert.equal(blocked.blocked?.switchTo, 'stack');
+
+  const merged = await h.mergeWorktree(projectId, id, {
+    commit: false,
+    switchMain: true,
+  });
+
+  assert.match(merged.message, /Merged into stack/);
+  assert.equal(git(work, 'branch', '--show-current'), 'stack');
+  assert.equal(readFileSync(join(work, 'child.txt'), 'utf8'), 'child\n');
+  assert.equal(git(work, 'log', '-1', '--format=%s', 'main'), 'init');
+
+  host.dispose();
+});
+
 test('merging with uncommitted work is blocked until the user says to commit it', async () => {
   const {h, projectId, work, worktree, host} = await setup();
   const {id, path} = await worktree('feat');

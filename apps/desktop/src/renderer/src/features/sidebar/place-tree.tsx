@@ -1,3 +1,4 @@
+import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   GitJob,
   Placement,
@@ -20,6 +21,8 @@ import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
 import {BranchPicker} from './branch-picker';
+import {mainActions, worktreeActions} from './place-actions';
+import {PlaceActionsPicker} from './place-actions-picker';
 import {
   BRANCH_LINE,
   branchesOf,
@@ -51,6 +54,22 @@ export interface PlaceShared {
   /** Opens the conflicts page for a main checkout (null) or a worktree, when the app offers one. */
   openConflicts?: (worktreeId: string | null, placement?: Placement) => void;
   onNewWorktree: (placement: Placement) => void;
+  /** The worktree being made, if any. */
+  creating: Creating | null;
+  /** Makes a worktree behind the scenes, with its row and a notice saying so. */
+  onCreateWorktree: (input: CreateWorktreeInput) => void;
+}
+
+/** A worktree being made: what its row shows until it lands. */
+export interface Creating {
+  placement: Placement;
+  name: string;
+  /** Its branch, when known. */
+  branch: string | null;
+  /** The branch a new one is cut from. */
+  from: string | null;
+  /** When it started: a worktree made since is this one, so the stand-in steps aside for it. */
+  since: number;
 }
 
 /**
@@ -113,13 +132,26 @@ export function PlaceTree({
     t => t.worktreeId === null && t.placement === pl,
   );
 
+  /** Local's git actions, in its branch picker (or their own picker when its repositories are on different branches). */
+  const localActions = mainActions({
+    project,
+    placement: pl,
+    status: status?.current,
+    branch: localBranch,
+    base: localBase,
+    busy,
+    run,
+    mergeBlocked: worktrees.some(stuck),
+    onPull: branch => void git.pullLocal(branch, pl),
+  });
+
   const repos = status?.current.repos ?? [];
   const split = new Set(repos.map(r => r.branch)).size > 1;
   /** Local's branch picker: for one repository when they're on different branches, else for all of them. */
-  const picker = (repo?: RepoBranchStatus, asTitle = false) => (
+  const picker = (repo?: RepoBranchStatus, asAction = false) => (
     <BranchPicker
       key={repo?.name ?? ''}
-      asTitle={asTitle}
+      asAction={asAction}
       projectId={project.id}
       placement={pl}
       repo={repo?.name}
@@ -132,23 +164,15 @@ export function PlaceTree({
       }
       onAgent={text => void git.askAgentHere(pl, text)}
       onWorktree={branch =>
-        void run(
-          () =>
-            host.createWorktree(project.id, {
-              existing: branch,
-              placement: pl,
-            }),
-          null,
-          false,
-          undefined,
-          pl,
-        )
+        shared.onCreateWorktree({existing: branch, placement: pl})
       }
       onGoTo={name => {
         const w = worktrees.find(x => x.name === name);
         if (w) void git.goTo(w.id);
       }}
       onNewWorktree={() => shared.onNewWorktree(pl)}
+      // Pulling, updating and merging act on every repository at once, so only the picker for all of them offers them.
+      actions={repo ? undefined : localActions}
     />
   );
 
@@ -157,8 +181,26 @@ export function PlaceTree({
       <PlaceHeader
         kind={pl}
         name={main}
-        // One branch for all repositories: the branch, with its picker, stands in for the name, like a worktree's.
-        title={split ? undefined : picker(undefined, true)}
+        // One branch for all repositories: the branch stands in for the name, like a worktree's, and its picker is a
+        // hover action, so a click on the name goes to the place as it does on a worktree's row.
+        title={
+          split ? undefined : (
+            <>
+              {localBranch ?? 'detached HEAD'}
+              {repos.length > 1 && (
+                <span className="text-muted-soft"> · {repos.length} repos</span>
+              )}
+            </>
+          )
+        }
+        actions={
+          split ? (
+            // No picker for all repositories to hold them, so the actions get their own.
+            <PlaceActionsPicker name={main} actions={localActions} />
+          ) : (
+            picker(undefined, true)
+          )
+        }
         tooltip={[
           pl === 'cloud'
             ? "Cloud · the project's cloud machine"
@@ -199,17 +241,12 @@ export function PlaceTree({
           project,
           placement: pl,
           status,
-          branch: localBranch,
-          base: localBase,
           busy,
-          run,
-          mergeBlocked: worktrees.some(stuck),
           folder,
           cloudItems,
           openConflicts: openConflicts && (() => openConflicts(null, pl)),
           onNewThread: localNewThread,
           onNewWorktree: () => shared.onNewWorktree(pl),
-          onPull: branch => void git.pullLocal(branch, pl),
         })}
       />
     </div>
@@ -236,6 +273,19 @@ export function PlaceTree({
       const blocked = stuck(w);
       const last = Math.max(0, ...own.map(t => t.updatedAt));
       const going = removing === w.id;
+      /** Its git actions, in its row's actions picker. */
+      const actions = worktreeActions({
+        project,
+        worktree: w,
+        branch,
+        base,
+        defaultBranch,
+        busy,
+        ws,
+        run,
+        blocked,
+        placement: pl,
+      });
 
       return (
         <div key={w.id}>
@@ -258,7 +308,7 @@ export function PlaceTree({
                 : 'No threads yet',
             ].join('\n')}
             branch={worktreeBranch(w)}
-            removing={
+            pending={
               going && (
                 <RemovingLine
                   name={w.name}
@@ -289,6 +339,7 @@ export function PlaceTree({
                 : null)
             }
             onConflicts={openConflicts && (() => openConflicts(w.id, pl))}
+            actions={<PlaceActionsPicker name={w.name} actions={actions} />}
             onNewThread={() => void host.newThread(project.id, w.id)}
             onOpen={() =>
               void returnToPlace(threads, {
@@ -300,14 +351,11 @@ export function PlaceTree({
               project,
               worktree: w,
               branch,
-              base,
-              defaultBranch,
               busy,
               ws,
               run,
               own,
               merged,
-              blocked,
               placement: pl,
               onRename: () => onRenaming(w.id),
               onRemoving,
@@ -326,10 +374,31 @@ export function PlaceTree({
       );
     });
 
+  // The worktree being made stands where it will appear, last, until it's in the list.
+  const creating = shared.creating;
+  const pending = creating &&
+    creating.placement === pl &&
+    !worktrees.some(w => w.createdAt >= creating.since) && (
+      <div key="creating">
+        <PlaceHeader
+          kind="worktree"
+          name={creating.name}
+          tooltip={`${creating.name} · worktree, being made`}
+          branch={null}
+          pending={<CreatingLine creating={creating} />}
+          base={null}
+          merged={false}
+          menu={null}
+          onNewThread={() => {}}
+        />
+      </div>
+    );
+
   return (
     <>
       {localGroup}
       {worktreeGroups}
+      {pending}
     </>
   );
 }
@@ -425,6 +494,49 @@ function worktreeBranch(w: Worktree): ReactNode {
     );
 
   return null;
+}
+
+/** A worktree being made, in place of its branch line: a spinner, with what's happening on hover. */
+function CreatingLine({creating}: {creating: Creating}) {
+  const {name, branch, from, placement} = creating;
+  let checkout = 'Cutting a new branch';
+  if (branch)
+    checkout = from
+      ? `Cutting ${branch} from ${from}`
+      : `Checking out ${branch}`;
+
+  const steps = [
+    checkout,
+    `Making its folder${placement === 'cloud' ? ' on Cloud' : ''}`,
+  ];
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="status"
+            className={cn(BRANCH_LINE, 'cursor-default text-muted-soft')}
+          />
+        }
+      >
+        <SpinnerIcon size={10} className="shrink-0" />
+        <span className="min-w-0 truncate">Creating…</span>
+      </TooltipTrigger>
+      <TooltipContent
+        side="right"
+        className="flex-col items-start gap-0.5 py-2"
+      >
+        <span className="font-medium">Creating {name}</span>
+        {steps.map(step => (
+          <span key={step}>{step}</span>
+        ))}
+        <span className="opacity-70">
+          A big checkout can take a little while.
+        </span>
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 /** A worktree being removed, in place of its branch line: a spinner, with what's happening on hover. */

@@ -1,3 +1,4 @@
+import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   Placement,
   Project,
@@ -10,13 +11,20 @@ import {type ReactNode, useEffect, useState} from 'react';
 import {SpinnerIcon} from '@/components/icons';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
 import {host} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+import {dismissNotice, showNotice} from '@/lib/notify';
 import type {Place} from '@/lib/places';
 
 import {GitNotice} from './git-notice';
 import {setSwitchable, useMachineSide} from './machine-side';
 import {NewWorktreeDialog} from './new-worktree-dialog';
 import {registerNewWorktree} from './new-worktree-request';
-import {CloudSetupPlace, type PlaceShared, PlaceTree} from './place-tree';
+import {
+  CloudSetupPlace,
+  type Creating,
+  type PlaceShared,
+  PlaceTree,
+} from './place-tree';
 import {placesSignature, sidebarThreads} from './project-places';
 import {useGitActions} from './use-git-actions';
 import {useWorktreeStatus} from './use-worktree-status';
@@ -97,6 +105,8 @@ export function ProjectThreads({
   const [renaming, setRenaming] = useState<string | null>(null);
   /** The worktree being removed: its row says so until it's gone (or the removal failed). */
   const [removing, setRemoving] = useState<string | null>(null);
+  /** The worktree being made: a row says so where it will appear, until it does (or making it failed). */
+  const [creating, setCreating] = useState<Creating | null>(null);
   /** The machine whose places show: this computer's or Cloud's. */
   const [side, setSide] = useMachineSide(project.id);
 
@@ -130,6 +140,64 @@ export function ProjectThreads({
     });
   }, [project.id, switchable]);
 
+  /**
+   * Makes a worktree behind the scenes. Its row appears where it will land, saying it's being made, and a notice says
+   * so too, as the sidebar may be folded or hidden (from the palette): checking out a big repository takes a while.
+   * Refreshing every place's git status can take longer still (Cloud's especially), so it carries on behind, holding
+   * the git actions that would race it. `after`: a new thread opens in it once it's made.
+   */
+  const createWorktree = (input: CreateWorktreeInput, after = false) => {
+    const placement = input.placement ?? 'local';
+    const branch = (input.branch ?? input.existing ?? '').replace(
+      /^origin\//,
+      '',
+    );
+
+    const name = input.name ?? (branch || 'New worktree');
+
+    setCreating({
+      placement,
+      name,
+      branch: branch || null,
+      from: input.existing ? null : (input.from ?? null),
+      since: Date.now(),
+    });
+
+    const progress = showNotice({
+      tone: 'busy',
+      title:
+        placement === 'cloud' ? 'Creating cloud worktree' : 'Creating worktree',
+      lines: [
+        branch
+          ? `${branch} · this might take a few seconds`
+          : 'This might take a few seconds',
+      ],
+      sticky: true,
+    });
+
+    setBusy(true);
+    void host
+      .createWorktree(project.id, input)
+      .then(result => {
+        setNotice({result});
+        // From the palette, the user goes on in the new worktree, as the sidebar may be folded or hidden.
+        if (after && result.worktreeId)
+          void host.newThread(project.id, result.worktreeId);
+      })
+      .catch(err =>
+        showNotice({
+          tone: 'error',
+          title: "Couldn't create the worktree",
+          lines: [ipcErrorMessage(err)],
+        }),
+      )
+      .finally(() => {
+        dismissNotice(progress);
+        setCreating(null);
+        void reload().finally(() => setBusy(false));
+      });
+  };
+
   const newWorktree = naming && (
     <NewWorktreeDialog
       projectId={project.id}
@@ -139,25 +207,7 @@ export function ProjectThreads({
         setNaming(null);
         setGoAfter(false);
       }}
-      onCreate={async input => {
-        // Errors stay in the dialog, so the user can fix the name or pick another branch.
-        // The dialog closes once the worktree exists; refreshing every place's git status can take a while
-        // longer (Cloud's especially), so it carries on behind, still holding the git actions that would race it.
-        setBusy(true);
-
-        const refresh = () => void reload().finally(() => setBusy(false));
-
-        try {
-          const result = await host.createWorktree(project.id, input);
-          setNotice({result});
-
-          // From the palette, the user goes on in the new worktree, as the sidebar may be folded or hidden.
-          if (goAfter && result.worktreeId)
-            void host.newThread(project.id, result.worktreeId);
-        } finally {
-          refresh();
-        }
-      }}
+      onCreate={input => createWorktree(input, goAfter)}
     />
   );
 
@@ -185,6 +235,8 @@ export function ProjectThreads({
     }),
     openConflicts,
     onNewWorktree: setNaming,
+    creating,
+    onCreateWorktree: input => createWorktree(input),
   };
 
   const tree = (pl: Placement) => (
@@ -229,8 +281,8 @@ export function ProjectThreads({
     <div className="space-y-1">
       <div aria-busy={busy}>
         {nodes}
-        {/* A worktree being removed says so on its own row. */}
-        {busy && !removing && (
+        {/* A worktree being made or removed says so on its own row. */}
+        {busy && !removing && !creating && (
           <div
             role="status"
             className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-ink"

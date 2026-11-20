@@ -15,16 +15,20 @@ import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
+import type {PlaceAction} from './place-actions';
+import {ActionRows} from './place-actions-picker';
 import {BRANCH_LINE} from './place-format';
+import {SidebarAction} from './sidebar-parts';
 
 /**
  * Local's branch, as a command-menu popover: type to filter or name a new branch, arrows to move, Enter to switch
  * (or create), ⌘Enter to open the highlighted branch in a new worktree instead. When switching isn't clean (uncommitted
  * changes, or a worktree has the branch) it asks what should happen, and hands anything past a plain checkout to the
- * agent. Branches are loaded each time it opens.
+ * agent. Below the branches come the place's git actions (pull, merge from, rebase onto and merge into its base) and New worktree. Branches are loaded each time it
+ * opens.
  */
 export function BranchPicker({
-  asTitle = false,
+  asAction = false,
   projectId,
   placement,
   repo,
@@ -37,9 +41,10 @@ export function BranchPicker({
   onGoTo,
   onAgent,
   onNewWorktree,
+  actions = [],
 }: {
-  /** Drawn as the place's name rather than a line under it: no icon of its own, in the name's type. */
-  asTitle?: boolean;
+  /** Drawn as one of the place row's hover actions, a branch icon, rather than as a line under its name. */
+  asAction?: boolean;
   projectId: string;
   /** Whose branches: Local's, or Cloud's on the project's machine. */
   placement: Placement;
@@ -60,6 +65,8 @@ export function BranchPicker({
   /** Asks the agent, in a new thread in this checkout, to do a git job. */
   onAgent: (text: string) => void;
   onNewWorktree: () => void;
+  /** The place's git actions, listed above New worktree. */
+  actions?: PlaceAction[];
 }): ReactNode {
   const [open, setOpen] = useState(false);
   const [branches, setBranches] = useState<LocalBranch[] | null>(null);
@@ -146,10 +153,11 @@ export function BranchPicker({
     ];
   };
 
-  // Every row the arrows walk, top to bottom: Create, the branches, New worktree; or what to do first.
+  // Every row the arrows walk, top to bottom: Create, the branches, the git actions, New worktree; or what to do first.
   type Item =
     | {kind: 'create'}
     | {kind: 'branch'; branch: LocalBranch}
+    | {kind: 'action'; action: PlaceAction}
     | {kind: 'worktree'}
     | {kind: 'choice'; choice: Choice};
   const choices = pending ? choicesFor(pending) : null;
@@ -158,6 +166,7 @@ export function BranchPicker({
     : [
         ...(canCreate ? [{kind: 'create'} as const] : []),
         ...(ordered ?? []).map(branch => ({kind: 'branch', branch}) as const),
+        ...actions.map(action => ({kind: 'action', action}) as const),
         {kind: 'worktree'},
       ];
 
@@ -181,6 +190,13 @@ export function BranchPicker({
 
     if (item.kind === 'create') return then(() => onSwitch(q, true))();
     if (item.kind === 'worktree') return then(onNewWorktree)();
+
+    if (item.kind === 'action') {
+      if (item.action.blocked) return;
+
+      return then(item.action.act)();
+    }
+
     const b = item.branch;
     if (b.name === current) return;
     if (alt && !b.heldBy) return then(() => onWorktree(b.name))();
@@ -220,32 +236,38 @@ export function BranchPicker({
           .catch(() => setBranches([]));
       }}
     >
-      <PopoverTrigger
-        disabled={disabled}
-        title={repo ? `${repo}'s branches` : 'Branches'}
-        className={cn(
-          asTitle
-            ? 'group/picker flex h-5 min-w-0 items-center gap-1 text-body-strong'
-            : cn(BRANCH_LINE, 'text-muted-ink'),
-          '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
-        )}
-      >
-        {!asTitle && <GitBranchIcon size={10} className="shrink-0" />}
-        {repo && <span className="shrink-0 text-muted-soft">{repo}</span>}
-        <span className="truncate">{current ?? 'detached HEAD'}</span>
-        {repoCount > 1 && (
-          <span className="shrink-0 text-muted-soft">· {repoCount} repos</span>
-        )}
-        {/* As a place's name, the caret shows only on hover, so the row reads as just its branch. */}
-        <ChevronDownIcon
-          size={10}
+      {asAction ? (
+        <PopoverTrigger
+          disabled={disabled}
+          render={
+            <SidebarAction
+              title={repo ? `Switch ${repo}'s branch` : 'Switch branch'}
+              aria-label={repo ? `Switch ${repo}'s branch` : 'Switch branch'}
+            />
+          }
+        >
+          <GitBranchIcon size={14} />
+        </PopoverTrigger>
+      ) : (
+        <PopoverTrigger
+          disabled={disabled}
+          title={repo ? `${repo}'s branches` : 'Branches'}
           className={cn(
-            'shrink-0',
-            asTitle &&
-              'hidden group-hover/picker:block group-data-popup-open/picker:block',
+            BRANCH_LINE,
+            '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 text-muted-ink hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
           )}
-        />
-      </PopoverTrigger>
+        >
+          <GitBranchIcon size={10} className="shrink-0" />
+          {repo && <span className="shrink-0 text-muted-soft">{repo}</span>}
+          <span className="truncate">{current ?? 'detached HEAD'}</span>
+          {repoCount > 1 && (
+            <span className="shrink-0 text-muted-soft">
+              · {repoCount} repos
+            </span>
+          )}
+          <ChevronDownIcon size={10} className="shrink-0" />
+        </PopoverTrigger>
+      )}
       <PopoverContent
         align="start"
         sideOffset={4}
@@ -393,7 +415,14 @@ export function BranchPicker({
           </div>
           {!pending && (
             <>
-              <CommandLabel>Worktree</CommandLabel>
+              <CommandLabel>Actions</CommandLabel>
+              <ActionRows
+                actions={actions}
+                at={at}
+                first={items.length - 1 - actions.length}
+                onHover={setActive}
+                onRun={a => run({kind: 'action', action: a})}
+              />
               <button
                 type="button"
                 {...hover(items.length - 1)}
