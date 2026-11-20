@@ -44,7 +44,9 @@ function TooltipContent({
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
-        className="isolate z-50"
+        // A tooltip only shows text: clicks go through it, so while it slides in over its own small trigger
+        // (an icon button) a quick click still reaches the button instead of the tooltip's arrow.
+        className="pointer-events-none isolate z-50"
       >
         <TooltipPrimitive.Popup
           data-slot="tooltip-content"

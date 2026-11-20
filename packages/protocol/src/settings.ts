@@ -241,7 +241,10 @@ export const SettingsRequest = z.discriminatedUnion('type', [
   z.object({type: z.literal('settings.setPolicy'), policy: ApprovalPolicy}),
   z.object({type: z.literal('settings.addRule'), rule: PermissionRule}),
   z.object({type: z.literal('settings.removeRule'), rule: PermissionRule}),
-  /** Runs the thread on the model, at `effort` when given, and makes it the default for new threads. */
+  /**
+   * Runs the thread on the model and makes it the default for new threads. In a thread, the thread takes the model's
+   * effort and context window as they are now, or `effort` when given; without one, `effort` becomes the model's.
+   */
   z.object({
     type: z.literal('settings.selectModel'),
     modelId: Id,
@@ -270,14 +273,15 @@ export const SettingsRequest = z.discriminatedUnion('type', [
     effort: text(40).nullable(),
   }),
   /**
-   * Changes the approval policy or network of a thread that has its own (an automation's run), in place of the app's.
-   * The policy applies from the agent's next action, even mid-turn; the network from the next message.
+   * Changes the approval policy, network or reasoning effort of one thread, which keeps its own from when it started.
+   * The policy applies from the agent's next action, even mid-turn; the network and effort from the next message.
    */
   z.object({
     type: z.literal('settings.setThreadAccess'),
     threadId: Id,
     policy: ApprovalPolicy.optional(),
     network: NetworkAccess.optional(),
+    effort: text(40).optional(),
   }),
   z.object({
     type: z.literal('settings.addModels'),

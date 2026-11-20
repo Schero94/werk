@@ -91,6 +91,7 @@ export class ThreadIndex {
       ...(run?.mcpServers && {mcpServers: run.mcpServers}),
       ...(run?.effort && {effort: run.effort}),
       ...(run?.network && {network: run.network}),
+      ...(run?.contextLimit && {contextLimit: run.contextLimit}),
     };
 
     this.file.data.threads.push(thread);
@@ -117,6 +118,11 @@ export class ThreadIndex {
       createdAt: now,
       updatedAt: now,
       modelId: source.modelId,
+      // It runs as the thread it came from does, whatever Settings say now.
+      ...(source.policy && {policy: source.policy}),
+      ...(source.network && {network: source.network}),
+      ...(source.effort && {effort: source.effort}),
+      ...(source.contextLimit && {contextLimit: source.contextLimit}),
       forkedFrom: source.id,
       inheritedTurns: turns,
       // A fork of an import still starts with their turns, so it keeps where they came from.

@@ -26,29 +26,44 @@ export function ComposerControls({
   onSettings: (settings: AppSettings) => void;
   onAddModel: () => void;
 }) {
-  const selectModel = async (model: ModelInfo, effort?: string) => {
+  // In a thread the choice is that thread's alone; before the first message there's no thread yet, so it sets the
+  // defaults the next thread starts with.
+  const threadId = session.threadId;
+
+  const selectModel = async (model: ModelInfo, effort: string | null) => {
+    if (threadId) {
+      // The picker gives null for the model's own level; the thread keeps that level, not "whatever the model says".
+      const level = effort ?? model.effort;
+      onSettings(
+        await host.settings({
+          type: 'settings.selectModel',
+          modelId: model.id,
+          threadId,
+          ...(level && {effort: level}),
+        }),
+      );
+
+      return;
+    }
+
     let next = await host.selectModel(model.id);
     if (effort && effort !== model.effort)
       next = await host.updateModel(model.id, {effort});
     onSettings(next);
   };
 
-  // In a thread the choice is that thread's; before the first message there's no thread yet, so it sets the model's.
-  const threadId = session.threadId;
-  // An automation's run keeps its own approvals and network: show those, and change them on the thread alone.
-  const policyThread = session.threadPolicy ? threadId : null;
-  const networkThread = session.threadNetwork ? threadId : null;
-  const policy = (policyThread && session.threadPolicy) || settings.policy;
-  const network = (networkThread && session.threadNetwork) || settings.network;
+  // Older threads follow the app's until changed here, which gives them their own.
+  const policy = (threadId && session.threadPolicy) || settings.policy;
+  const network = (threadId && session.threadNetwork) || settings.network;
 
   const setContext = async (m: ModelInfo, value: string) => {
     const n = Number(value);
-    // Picking the model's own setting drops the thread's override, so later changes in Settings still apply.
+    // Kept as a number even at the model's setting, so a later change to the model in Settings doesn't reach it.
     const next = threadId
       ? await host.settings({
           type: 'settings.setThreadContext',
           threadId,
-          contextLimit: n === (m.contextLimit ?? m.contextWindow) ? null : n,
+          contextLimit: n,
         })
       : await host.updateModel(m.id, {
           contextLimit: n >= m.contextWindow ? null : n,
@@ -90,10 +105,10 @@ export function ComposerControls({
           models={settings.models}
           defaultModelId={null}
           modelId={session.modelId ?? null}
-          effort={null}
+          effort={threadId ? session.threadEffort : null}
           onChange={({modelId, effort}) => {
             const m = settings.models.find(x => x.id === modelId);
-            if (m) void selectModel(m, effort ?? undefined);
+            if (m) void selectModel(m, effort);
           }}
           extra={(m, selected) => (selected ? contextMenu(m) : null)}
           footer={
@@ -107,10 +122,10 @@ export function ComposerControls({
         onChange={async value => {
           if (!value) return;
           onSettings(
-            policyThread
+            threadId
               ? await host.settings({
                   type: 'settings.setThreadAccess',
-                  threadId: policyThread,
+                  threadId,
                   policy: value,
                 })
               : await host.updateSettings({policy: value}),
@@ -123,10 +138,10 @@ export function ComposerControls({
         onChange={async value => {
           if (!value) return;
           onSettings(
-            networkThread
+            threadId
               ? await host.settings({
                   type: 'settings.setThreadAccess',
-                  threadId: networkThread,
+                  threadId,
                   network: value,
                 })
               : await host.updateSettings({network: value}),

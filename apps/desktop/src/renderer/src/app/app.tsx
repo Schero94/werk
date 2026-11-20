@@ -1071,6 +1071,7 @@ export function App() {
     appCommands({
       settings,
       modelId: session.modelId,
+      threadEffort: openThreadId ? session.threadEffort : null,
       threads: workspace?.threads ?? [],
       currentThreadId: session.threadId ?? null,
       projectName: id => workspace?.projects.find(p => p.id === id)?.name,
@@ -1140,8 +1141,17 @@ export function App() {
       openSettings,
       threadSubagentModelId: session.threadSubagentModelId,
       selectModel: id => void host.selectModel(id).then(setSettings),
+      // In a thread, that thread's effort alone; otherwise the model's, which new threads start with.
       setEffort: (id, effort) =>
-        void host.updateModel(id, {effort}).then(setSettings),
+        void (
+          openThreadId
+            ? host.settings({
+                type: 'settings.setThreadAccess',
+                threadId: openThreadId,
+                effort,
+              })
+            : host.updateModel(id, {effort})
+        ).then(setSettings),
       setSubagentModel: openThreadId
         ? modelId =>
             void host

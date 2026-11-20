@@ -176,11 +176,14 @@ function memoryHost() {
 
   const keys = new Map<string, string>();
   const threads = new Map<string, string>();
+  const policies = new Map<string, ApprovalPolicy>();
   const handled: SettingsRequest[] = [];
   const host: SettingsHost = {
     view: () => structuredClone(view),
     modelFor: threadId =>
       (threadId ? threads.get(threadId) : undefined) ?? view.defaultModelId,
+    policyFor: threadId =>
+      (threadId ? policies.get(threadId) : undefined) ?? view.policy,
     catalog: () => catalog,
     handle(req) {
       handled.push(req);
@@ -188,6 +191,11 @@ function memoryHost() {
       switch (req.type) {
         case 'settings.setPolicy':
           view.policy = req.policy;
+
+          return;
+
+        case 'settings.setThreadAccess':
+          if (req.policy) policies.set(req.threadId, req.policy);
 
           return;
 
@@ -249,7 +257,7 @@ function memoryHost() {
     },
   };
 
-  return {host, view, keys, threads, handled};
+  return {host, view, keys, threads, policies, handled};
 }
 
 type Answer = (
@@ -322,7 +330,7 @@ test("reads run without asking and show the thread's model, the policy and the k
   await session.handle({type: 'session.message', text: 'what model am I on?'});
   assert.equal(approvals(events).length, 0);
   const output = finished(events)[0]?.output ?? '';
-  assert.match(output, /Approval policy: Ask first/);
+  assert.match(output, /This thread's approval policy: Ask first/);
   assert.match(output, /This thread runs on: Claude Sonnet 5\.5/);
   assert.match(output, /Claude Opus 4\.5 · Anthropic .* no API key/);
   // Deferred: not in the tool list, but in the catalog, and the call shows as the tool it ran.
@@ -401,7 +409,7 @@ test('switching model is a proposal for this thread; approving switches it there
 });
 
 test('approval policy changes always ask, even when the agent may otherwise act alone', async () => {
-  const {session, events, view} = setup(
+  const {session, events, policies} = setup(
     [call({action: 'set_approval_policy', policy: 'read-only'}), done()],
     () => ({decision: 'approve'}),
     'auto',
@@ -409,8 +417,52 @@ test('approval policy changes always ask, even when the agent may otherwise act 
 
   await session.handle({type: 'session.message', text: 'make it read only'});
   assert.equal(approvals(events).length, 1);
-  assert.equal(view.policy, 'read-only');
+  assert.equal(policies.get('t1'), 'read-only');
   assert.match(finished(events)[0]?.output ?? '', /now Read only/);
+});
+
+test('asked from a thread, the approval policy changes that thread alone, whatever thread the card sent', async () => {
+  const {session, events, view, policies, handled} = setup(
+    [
+      call({action: 'set_approval_policy', policy: 'yolo'}, 'c1'),
+      call({action: 'show'}, 'c2'),
+      done(),
+    ],
+    action => {
+      const proposal = settingsProposal(action);
+      const request = {
+        ...proposal.request,
+        threadId: 'someone-elses',
+      } as SettingsRequest;
+
+      return {
+        decision: 'approve',
+        revised: {kind: 'app', proposal: {...proposal, request}},
+      };
+    },
+  );
+
+  await session.handle({
+    type: 'session.message',
+    text: 'switch to full access',
+  });
+  assert.deepEqual(handled, [
+    {type: 'settings.setThreadAccess', threadId: 't1', policy: 'yolo'},
+  ]);
+
+  assert.equal(policies.get('t1'), 'yolo');
+  assert.equal(view.policy, 'ask');
+  const [changed, shown] = finished(events);
+  assert.match(
+    changed?.output ?? '',
+    /This thread's approval policy is now Full access/,
+  );
+  assert.match(changed?.output ?? '', /New threads still start with Ask first/);
+  assert.match(
+    shown?.output ?? '',
+    /This thread's approval policy: Full access/,
+  );
+  assert.match(shown?.output ?? '', /New threads start with: Ask first/);
 });
 
 test('a declined change leaves settings alone, and impossible calls fail without asking', async () => {

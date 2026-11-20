@@ -7,6 +7,7 @@ import {
 import type {SettingsRequest} from '@n8n-loop/protocol';
 
 import type {AppContext} from './app-context';
+import {modelOwnSettings} from './threads/thread-defaults';
 
 /** What changing settings touches: the stores, the live threads that pick changes up, and the views pushed out. */
 export type SettingsDeps = Pick<
@@ -30,8 +31,9 @@ export function applySettings(ctx: SettingsDeps, req: SettingsRequest): void {
 
   switch (req.type) {
     case 'settings.setPolicy':
+      // What new threads start with, Read-only included: a thread keeps its own, changed in its composer. Only older
+      // threads that never had one of their own follow it, from their next action.
       settings.update({policy: req.policy});
-      // Threads that follow the app's policy switch from their next action, even mid-turn.
       threads.applyPolicy();
       break;
 
@@ -46,14 +48,7 @@ export function applySettings(ctx: SettingsDeps, req: SettingsRequest): void {
       settings.removeRule(req.rule);
       break;
     case 'settings.selectModel':
-      if (!settings.model(req.modelId)) throw new Error('Model not found.');
-      if (req.threadId && !store.thread(req.threadId))
-        throw new Error('Thread not found.');
-      if (req.effort !== undefined)
-        settings.updateModel(req.modelId, {effort: req.effort});
-      settings.update({defaultModelId: req.modelId});
-      if (req.threadId)
-        store.updateThread(req.threadId, {modelId: req.modelId});
+      selectModel(ctx, req);
       break;
 
     case 'settings.setThreadContext': {
@@ -114,8 +109,8 @@ export function applySettings(ctx: SettingsDeps, req: SettingsRequest): void {
       break;
   }
 
-  // Picking a model only changes the thread's; a new effort applies wherever the model runs.
-  if (req.type === 'settings.selectModel' && req.effort === undefined) {
+  // In a thread, a model and its effort are that thread's; outside one, a new effort is the model's, for new threads.
+  if (req.type === 'settings.selectModel' && (req.threadId || !req.effort)) {
     if (req.threadId) threads.invalidate(req.threadId);
   } else if (
     req.type === 'settings.setThreadContext' ||
@@ -136,7 +131,37 @@ export function applySettings(ctx: SettingsDeps, req: SettingsRequest): void {
   ctx.broadcastSettings();
 }
 
-/** An automation's run keeps its own policy and network; the composer changes them on the thread alone. */
+/**
+ * Runs a thread on the model, or sets the model new threads start on. A thread that switches model takes the new one's
+ * effort and context window as they are now, since its own were for the old model; `effort`, when given, is the
+ * thread's, or else the model's.
+ */
+function selectModel(
+  {settings, store}: Pick<SettingsDeps, 'settings' | 'store'>,
+  req: Extract<SettingsRequest, {type: 'settings.selectModel'}>,
+): void {
+  const model = settings.model(req.modelId);
+  if (!model) throw new Error('Model not found.');
+  const thread = req.threadId ? store.thread(req.threadId) : undefined;
+  if (req.threadId && !thread) throw new Error('Thread not found.');
+  settings.update({defaultModelId: req.modelId});
+
+  if (!thread) {
+    if (req.effort !== undefined)
+      settings.updateModel(req.modelId, {effort: req.effort});
+
+    return;
+  }
+
+  const switched = settings.modelFor(thread.modelId)?.id !== model.id;
+  store.updateThread(thread.id, {
+    modelId: req.modelId,
+    ...(switched && modelOwnSettings(model)),
+    ...(req.effort !== undefined && {effort: req.effort}),
+  });
+}
+
+/** Each thread keeps its own policy, network and effort; the composer changes them on the thread alone. */
 function setThreadAccess(
   {store, threads}: Pick<SettingsDeps, 'store' | 'threads'>,
   req: Extract<SettingsRequest, {type: 'settings.setThreadAccess'}>,
@@ -145,6 +170,7 @@ function setThreadAccess(
   store.updateThread(req.threadId, {
     ...(req.policy && {policy: req.policy}),
     ...(req.network && {network: req.network}),
+    ...(req.effort && {effort: req.effort}),
   });
 
   // The policy reaches the live session at once, so a waiting turn's next action follows it.

@@ -211,7 +211,9 @@ function describeSettings(
     case 'settings.setThreadAccess':
       return r.policy
         ? `Change this thread's approval policy to ${APPROVAL_POLICIES[r.policy].label}`
-        : "Change this thread's internet access";
+        : r.network
+          ? "Change this thread's internet access"
+          : `Run this thread at ${r.effort} effort`;
     case 'settings.removeModel':
       return `Remove ${subject ?? r.modelId}`;
     case 'settings.addCredential':

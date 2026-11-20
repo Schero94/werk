@@ -12,6 +12,7 @@ import {localRepos} from '../git/git';
 import {requireRoots} from '../worktrees/place-machine';
 import {worktreePlaces} from '../worktrees/worktree-service';
 import * as wt from '../worktrees/worktrees';
+import {threadOwnSettings} from './thread-defaults';
 
 /** How much of a thread's last answer `check` gives the agent about one thread. */
 const ANSWER_CHARS = 4000;
@@ -288,7 +289,12 @@ export function threadStarterHost(
           model.id,
           made?.id ?? p.worktreeId ?? undefined,
           p.placement,
-          {id: p.threadId, startedBy: parentId},
+          // It runs as the thread that started it does: same access, and the same effort on the same model.
+          {
+            ...threadOwnSettings(ctx.settings, model.id, parent),
+            id: p.threadId,
+            startedBy: parentId,
+          },
         );
 
         threadId = thread.id;

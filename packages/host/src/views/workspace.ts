@@ -64,9 +64,10 @@ export function sessionView(
       : (settings.modelFor(null)?.id ?? null),
     contextWindow: null,
     threadContextLimit: null,
-    // An automation's run keeps its own; the composer shows and changes those rather than the app's.
+    // A thread keeps its own from when it started; the composer shows and changes those rather than the app's.
     threadPolicy: own?.policy ?? null,
     threadNetwork: own?.network ?? null,
+    threadEffort: null,
     threadSubagentModelId: settings.model(own?.subagentModelId)?.id ?? null,
     threadSubagentEffort: own?.subagentEffort ?? null,
     pricing: threadPricing(ctx, threadId),
@@ -81,16 +82,16 @@ export function sessionView(
   if (!projectId) return info;
 
   try {
-    const {label, contextWindow, threadContextLimit, sandbox} = ctx.runtime(
-      projectId,
-      threadId,
-    );
+    const {label, contextWindow, threadContextLimit, effort, sandbox} =
+      ctx.runtime(projectId, threadId);
 
     return {
       ...info,
       modelLabel: label,
       contextWindow,
       threadContextLimit,
+      // What it runs at: its own effort, unless its model doesn't offer that level.
+      threadEffort: own?.effort ? effort : null,
       sandbox: sandbox.description,
     };
   } catch (err) {

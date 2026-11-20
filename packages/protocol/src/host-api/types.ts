@@ -589,10 +589,12 @@ export interface SessionInfo {
   contextWindow: number | null;
   /** This thread's own cap, or null when it uses the model's setting. */
   threadContextLimit: number | null;
-  /** This thread's own approval policy (an automation's run keeps one), or null when it follows the app's. */
+  /** This thread's own approval policy, kept from when it started, or null when it follows the app's (older threads). */
   threadPolicy: ApprovalPolicy | null;
-  /** This thread's own internet access for commands, or null when it follows the app's. */
+  /** This thread's own internet access for commands, kept like its policy, or null when it follows the app's. */
   threadNetwork: NetworkAccess | null;
+  /** The reasoning effort this thread runs at when it has its own, or null when it follows its model's setting. */
+  threadEffort: string | null;
   /** The model this thread's subagents run on, or null when it follows the app's subagent model. */
   threadSubagentModelId: string | null;
   /** The reasoning effort this thread's subagents run at, or null when they use their model's setting. */

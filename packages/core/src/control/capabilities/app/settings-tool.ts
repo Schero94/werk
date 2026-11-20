@@ -29,6 +29,8 @@ export interface SettingsHost {
   view(): SettingsView;
   /** The model a thread runs on, or the one new threads start with when null. */
   modelFor(threadId: string | null): string | null;
+  /** The approval policy a thread runs with, or the one new threads start with when null. */
+  policyFor(threadId: string | null): ApprovalPolicy;
   /** The providers and models that can be added. */
   catalog(): Catalog;
   /** Applies a change: the same request the host's own settings UI sends. */
@@ -133,7 +135,7 @@ const DESCRIPTION = `Manages n8n Loop's settings, the app you run in, the way th
 - set_model, set_effort, set_approval_policy, add_model, remove_model, set_key, remove_key: shown to the user as a card they approve or decline. You get the outcome once they answer.
 set_model switches this thread, and new threads, to an enabled model; a model from the catalog needs add_model first. add_model with model_id adds a custom model for an endpoint saved with set_key.
 API keys: never ask the user to paste a key into the chat, and never put one in a call. set_key shows a card where the user types it; it's saved encrypted on this computer and you only learn that it was saved.
-Model and policy changes take effect from the user's next message.`;
+Each thread keeps the model, effort and approval policy it started with. set_model, set_approval_policy, and set_effort for this thread's model, change this thread alone; set_effort for another model changes what new threads start with, and so does set_approval_policy when there's no thread. The user sets what new threads start with in Settings.`;
 
 type Proposal = ProposalOf<'settings'>;
 
@@ -296,6 +298,14 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
 
         if (!m) throw new Error('No model is enabled yet.');
         const effort = level(m, input.effort!);
+
+        // This thread's own model: the effort is this thread's, which keeps its own apart from the model's.
+        if (threadId && m.id === currentModel(view)?.id)
+          return proposal(
+            {type: 'settings.selectModel', modelId: m.id, threadId, effort},
+            m.name,
+          );
+
         if (effort === m.effort)
           throw new Error(`${m.name} already uses ${effort} effort.`);
 
@@ -308,14 +318,17 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
       case 'set_approval_policy': {
         const policy = input.policy!;
 
-        if (policy === view.policy) {
+        if (policy === host.policyFor(threadId)) {
           throw new Error(
-            `The approval policy is already ${APPROVAL_POLICIES[policy].label}.`,
+            `${threadId ? "This thread's" : 'The'} approval policy is already ${APPROVAL_POLICIES[policy].label}.`,
           );
         }
 
+        // In a thread, the policy is that thread's own; the default for new threads stays as the user set it.
         return proposal(
-          {type: 'settings.setPolicy', policy},
+          threadId
+            ? {type: 'settings.setThreadAccess', threadId, policy}
+            : {type: 'settings.setPolicy', policy},
           APPROVAL_POLICIES[policy].label,
         );
       }
@@ -520,6 +533,12 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
       request = threadId ? {...select, threadId} : select;
     }
 
+    // Likewise, the agent may only change its own thread's access.
+    if (req.type === 'settings.setThreadAccess') {
+      if (!threadId) return fail('There is no thread to change.');
+      request = {...req, threadId};
+    }
+
     await host.handle(request);
     const view = host.view();
     const model = (id: string) => view.models.find(m => m.id === id);
@@ -533,7 +552,7 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
         const {label, detail} = APPROVAL_POLICIES[request.policy];
 
         return ok(
-          `The approval policy is now ${label}: ${detail} It applies from the user's next message.${note}`,
+          `New threads now start with the approval policy ${label}: ${detail} Threads already started keep their own; the user changes a thread's in its composer.${note}`,
           `Approval policy: ${label}`,
         );
       }
@@ -542,8 +561,10 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
         const m = model(request.modelId);
         const name = m?.name ?? request.modelId;
 
+        const effort = (threadId && request.effort) || m?.effort;
+
         return ok(
-          `${threadId ? 'This thread now runs' : 'New threads now start'} on ${name}${m?.effort ? ` at ${m.effort} effort` : ''}, from the user's next message.${note}${keyNote(m)}`,
+          `${threadId ? 'This thread now runs' : 'New threads now start'} on ${name}${effort ? ` at ${effort} effort` : ''}, from the user's next message.${note}${keyNote(m)}`,
           `Switched to ${name}`,
         );
       }
@@ -575,10 +596,12 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
 
       case 'settings.setThreadAccess':
         return ok(
-          `This thread's ${request.policy ? `approval policy is now ${APPROVAL_POLICIES[request.policy].label}` : 'internet access changed'}.${note}`,
+          `This thread's ${request.policy ? `approval policy is now ${APPROVAL_POLICIES[request.policy].label}, from your next action: ${APPROVAL_POLICIES[request.policy].detail.replace(/\.$/, '')}` : request.network ? 'internet access changed' : `reasoning effort is now ${request.effort}, from the user's next message`}. New threads still start with ${APPROVAL_POLICIES[host.view().policy].label}.${note}`,
           request.policy
             ? `Approval policy: ${APPROVAL_POLICIES[request.policy].label}`
-            : 'Internet access changed',
+            : request.network
+              ? 'Internet access changed'
+              : `Effort: ${request.effort}`,
         );
 
       case 'settings.updateModel': {
@@ -588,12 +611,12 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
           request.update.contextLimit !== undefined
         )
           return ok(
-            `${m?.name} now uses ${m?.contextLimit ?? m?.contextWindow} tokens of context, from the user's next message.${note}`,
+            `${m?.name} now uses ${m?.contextLimit ?? m?.contextWindow} tokens of context in new threads; threads already started keep their own.${note}`,
             `${m?.name}: context window`,
           );
 
         return ok(
-          `${m?.name} now uses ${m?.effort} effort, from the user's next message.${note}`,
+          `New threads on ${m?.name} now start at ${m?.effort} effort; threads already started keep their own.${note}`,
           `${m?.name}: ${m?.effort}`,
         );
       }
@@ -694,7 +717,11 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
         );
 
       return ok(
-        formatView(view, currentModel(view), threadId !== null),
+        formatView(
+          view,
+          currentModel(view),
+          threadId !== null ? host.policyFor(threadId) : null,
+        ),
         'Checked settings',
       );
     },
@@ -711,13 +738,21 @@ function keyLabel(m: ModelSummary, view: SettingsView): string {
 function formatView(
   view: SettingsView,
   current: ModelSummary | undefined,
-  inThread: boolean,
+  /** The thread's own policy, or null outside a thread. */
+  threadPolicy: ApprovalPolicy | null,
 ): string {
-  const policy = APPROVAL_POLICIES[view.policy];
+  const inThread = threadPolicy !== null;
+  const shown = threadPolicy ?? view.policy;
+  const policy = APPROVAL_POLICIES[shown];
   const lines = [
-    `Approval policy: ${policy.label} (${view.policy}). ${policy.detail}`,
+    `${inThread ? "This thread's approval policy" : 'Approval policy'}: ${policy.label} (${shown}). ${policy.detail}`,
+    ...(inThread
+      ? [
+          `New threads start with: ${APPROVAL_POLICIES[view.policy].label} (${view.policy}).`,
+        ]
+      : []),
     `Other policies: ${ApprovalPolicy.options
-      .filter(p => p !== view.policy)
+      .filter(p => p !== shown)
       .map(p => `${APPROVAL_POLICIES[p].label} (${p})`)
       .join(', ')}.`,
   ];

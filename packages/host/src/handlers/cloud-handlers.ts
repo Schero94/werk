@@ -19,6 +19,7 @@ import {
 import type {Handlers} from '../dispatcher';
 import {localRepos} from '../git/git';
 import type {StoredProject} from '../stores/workspace-store';
+import {threadOwnSettings} from '../threads/thread-defaults';
 import * as wt from '../worktrees/worktrees';
 
 type CloudHandlers = Pick<
@@ -134,12 +135,14 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
       if (!folderOf(p) && !p.sources.some(s => s.kind === 'repo'))
         throw new Error('Cloud needs a git repository with a remote.');
       store.updateCloud(projectId, {state: 'setting-up', secretFiles});
+      const modelId = ctx.settings.modelFor(null)?.id;
       const thread = store.createThread(
         projectId,
         'Set up cloud',
-        ctx.settings.modelFor(null)?.id,
+        modelId,
         undefined,
         'cloud',
+        threadOwnSettings(ctx.settings, modelId),
       );
 
       store.updateCloud(projectId, {setupThreadId: thread.id});

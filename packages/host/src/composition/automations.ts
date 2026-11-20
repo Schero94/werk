@@ -6,6 +6,7 @@ import type {Automation} from '@n8n-loop/protocol/host-api/automations';
 import type {AppContext} from '../app-context';
 import {AutomationScheduler} from '../automations/automations';
 import {saveAttachment} from '../threads/attachments';
+import {threadOwnSettings} from '../threads/thread-defaults';
 
 /** The scheduler for saved prompts, each run in a thread of its own. Started by the caller. */
 export function composeAutomations(ctx: AppContext): AutomationScheduler {
@@ -67,6 +68,8 @@ function startAutomationRun(ctx: AppContext, automation: Automation): string {
     undefined,
     placement,
     {
+      // What the automation leaves unset is kept from Settings as they are now, as for any thread.
+      ...threadOwnSettings(settings, model.id),
       automationId: automation.id,
       policy: automation.policy,
       ...(automation.mcpServers && {mcpServers: automation.mcpServers}),

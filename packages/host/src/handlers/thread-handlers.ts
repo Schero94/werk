@@ -35,6 +35,7 @@ import {
 } from '../threads/attachments';
 import {forkThreadData} from '../threads/fork';
 import {threadAfter, threadBefore} from '../threads/sidebar-order';
+import {threadOwnSettings} from '../threads/thread-defaults';
 
 type ThreadHandlers = Pick<
   Handlers,
@@ -213,12 +214,15 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
             .map(a => ('path' in a ? basename(a.path) : a.name))
             .join(', ');
 
+        const modelId = settings.modelFor(null)?.id;
+        // It keeps the settings it starts with, so changing them later in Settings only reaches new threads.
         threadId = store.createThread(
           projectId,
           title,
-          settings.modelFor(null)?.id,
+          modelId,
           store.draftWorktreeId ?? undefined,
           store.draftPlacement,
+          threadOwnSettings(settings, modelId),
         ).id;
       }
 

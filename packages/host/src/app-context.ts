@@ -119,6 +119,9 @@ export class AppContext {
       this.settings.modelFor(
         threadId ? this.store.thread(threadId)?.modelId : undefined,
       )?.id ?? null,
+    policyFor: threadId =>
+      (threadId ? this.store.thread(threadId)?.policy : undefined) ??
+      this.settings.policy,
     catalog: () => this.catalog,
     handle: req => applySettings(this, req),
   };

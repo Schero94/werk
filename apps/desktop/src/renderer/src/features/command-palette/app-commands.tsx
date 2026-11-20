@@ -20,6 +20,10 @@ import {
   TerminalIcon,
 } from 'lucide-react';
 
+import {
+  SETTINGS_TABS,
+  type SettingsTabId,
+} from '@/features/settings/settings-tabs';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {capitalize} from '@/lib/model-format';
 
@@ -72,6 +76,8 @@ type ModelInfo = AppSettings['models'][number];
 export interface AppCommandsInput {
   settings: AppSettings | null | undefined;
   modelId: string | null | undefined;
+  /** The effort the open thread runs at when it has its own, in place of its model's. */
+  threadEffort?: string | null;
   /** The open thread's own subagent model, if it has one. */
   threadSubagentModelId?: string | null;
   /** The open thread's own subagent effort, if it has one. */
@@ -98,7 +104,7 @@ export interface AppCommandsInput {
   openThread: (id: string) => void;
   toggleSidebar: () => void;
   openMemory: () => void;
-  openSettings: (tab?: 'mcp') => void;
+  openSettings: (tab?: SettingsTabId) => void;
   selectModel: (id: string) => void;
   setEffort: (modelId: string, effort: string) => void;
   /** Set when a thread is open: null goes back to the app's subagent model. */
@@ -117,9 +123,12 @@ function effortCommand(
   label: string,
   model: ModelInfo | undefined,
   setEffort: (modelId: string, effort: string) => void,
+  /** The level in use when it isn't the model's own, e.g. the thread's. */
+  own?: string | null,
 ): PaletteCommand[] {
   const levels = model?.reasoning?.levels ?? [];
   if (!model || !levels.length) return [];
+  const current = own && levels.includes(own) ? own : model.effort;
 
   return [
     {
@@ -128,14 +137,14 @@ function effortCommand(
       label,
       icon: <BrainIcon />,
       keywords: 'thinking',
-      meta: capitalize(model.effort ?? ''),
+      meta: capitalize(current ?? ''),
       placeholder: 'Pick an effort…',
       items: () =>
         levels.map(l => ({
           id: l,
           group: 'Effort',
           label: capitalize(l),
-          meta: l === model.effort ? 'Current' : undefined,
+          meta: l === current ? 'Current' : undefined,
           back: true,
           run: () => setEffort(model.id, l),
         })),
@@ -231,7 +240,13 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
         })),
     });
   thread.push(
-    ...effortCommand('effort', 'Change reasoning effort', model, a.setEffort),
+    ...effortCommand(
+      'effort',
+      'Change reasoning effort',
+      model,
+      a.setEffort,
+      a.threadEffort,
+    ),
   );
 
   if (a.setSubagentModel && a.settings?.models.length) {
@@ -478,12 +493,25 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     },
   ];
 
+  // Each settings tab, found by what someone wants to change ("slack", "dark mode", "api key") once they type.
+  const settingsTabs = SETTINGS_TABS.map((tab): PaletteCommand => ({
+    id: `settings:${tab.id}`,
+    group: 'Settings',
+    label: tab.label,
+    icon: <tab.icon />,
+    keywords: `settings ${tab.keywords}`,
+    meta: 'Settings',
+    searchOnly: true,
+    run: () => a.openSettings(tab.id),
+  }));
+
   return [
     ...(a.files ? explorerCommands(a.files) : []),
     ...actions,
     ...thread,
     ...pages,
     ...projects,
+    ...settingsTabs,
     ...threadMatches,
   ];
 }

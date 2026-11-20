@@ -205,6 +205,15 @@ function pending(
         action: 'Change',
       };
 
+    case 'settings.setThreadAccess':
+      if (!r.policy) break;
+
+      return {
+        tile: policyTile,
+        detail: APPROVAL_POLICIES[r.policy].detail,
+        action: 'Change',
+      };
+
     case 'settings.selectModel': {
       const m = model(r.modelId);
 
@@ -298,8 +307,10 @@ function pending(
     }
 
     default:
-      return {tile: null, action: 'Approve'};
+      break;
   }
+
+  return {tile: null, action: 'Approve'};
 }
 
 function PendingChange({
@@ -595,15 +606,31 @@ function Applied({
       );
     }
 
+    case 'settings.setThreadAccess':
+      if (!r.policy) return done(describeProposal(proposal));
+
+      return (
+        <SettingsCard>
+          <AppliedRow
+            tile={policyTile}
+            name={`Approval policy: ${APPROVAL_POLICIES[r.policy].label}`}
+            tone="good"
+            label="This thread, from its next action"
+          />
+        </SettingsCard>
+      );
+
     case 'settings.selectModel': {
       const m = model(r.modelId);
       if (!m) return gone(proposal.subject ?? 'That model');
+      // In a thread, the effort asked for is the thread's own and the model's stays as it was.
+      const effort = (r.threadId && r.effort) || m.effort;
 
       return (
         <SettingsCard>
           <ModelRow
             model={m}
-            label={`Now using${m.effort ? ` · ${capitalize(m.effort)} effort` : ''}`}
+            label={`Now using${effort ? ` · ${capitalize(effort)} effort` : ''}`}
           />
         </SettingsCard>
       );

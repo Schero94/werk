@@ -166,7 +166,8 @@ export function AgentTab({
           <div className="flex flex-col gap-0.5">
             <SettingsGroupTitle>Permissions</SettingsGroupTitle>
             <SettingsGroupHint>
-              Applies to every project and takes effect immediately.
+              What new threads start with, in every project. A thread keeps its
+              own, changed in its composer.
             </SettingsGroupHint>
           </div>
         </SettingsGroupHead>
