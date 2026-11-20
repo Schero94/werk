@@ -1,5 +1,5 @@
 import {CopyIcon, DownloadIcon} from 'lucide-react';
-import type {ReactElement} from 'react';
+import {useEffect, type ReactElement} from 'react';
 
 import {
   ContextMenu,
@@ -7,9 +7,13 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+
+const MAC = navigator.platform.startsWith('Mac');
+const MOD = MAC ? '⌘' : 'Ctrl+';
 
 const EXTENSIONS: Record<string, string> = {
   'image/png': 'png',
@@ -21,7 +25,8 @@ const EXTENSIONS: Record<string, string> = {
 
 /**
  * Right-clicking `children` (an image the user is viewing) opens a menu to copy the image to the clipboard or save it
- * as a file. Save shows only when the host is on the user's own machine, since it opens a native dialog.
+ * as a file, and while it's shown Cmd+C and Cmd+S (Ctrl elsewhere) do the same. Save is there only when the host is on
+ * the user's own machine, since it opens a native dialog.
  */
 export function ImageMenu({
   name,
@@ -32,6 +37,40 @@ export function ImageMenu({
   src: string;
   children: ReactElement;
 }): ReactElement {
+  const {copy, save} = useImageActions(name, src);
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger render={children} />
+      <ContextMenuContent>
+        <ContextMenuItem onClick={() => void copy()}>
+          <CopyIcon />
+          Copy image
+          <Shortcut keys="C" />
+        </ContextMenuItem>
+        {save && (
+          <ContextMenuItem onClick={() => void save()}>
+            <DownloadIcon />
+            Save image as…
+            <Shortcut keys="S" />
+          </ContextMenuItem>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+function Shortcut({keys}: {keys: string}) {
+  return (
+    <span className="ml-auto pl-4 text-xs tracking-widest text-muted-ink">
+      {MOD}
+      {keys}
+    </span>
+  );
+}
+
+/** Copy and Save for the image, and their keys while the component using it is mounted. */
+function useImageActions(name: string, src: string) {
   const api = local();
 
   const copy = async () => {
@@ -61,23 +100,32 @@ export function ImageMenu({
     }
   };
 
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger render={children} />
-      <ContextMenuContent>
-        <ContextMenuItem onClick={() => void copy()}>
-          <CopyIcon />
-          Copy image
-        </ContextMenuItem>
-        {api && (
-          <ContextMenuItem onClick={() => void save()}>
-            <DownloadIcon />
-            Save image as…
-          </ContextMenuItem>
-        )}
-      </ContextMenuContent>
-    </ContextMenu>
-  );
+  const keys = useLatest({copy, save, canSave: Boolean(api)});
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (!mod || e.altKey || e.shiftKey) return;
+
+      if (e.code === 'KeyC') {
+        // Selected text (the image's name) copies as text, as usual.
+        if (window.getSelection()?.toString()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void keys.current.copy();
+      } else if (e.code === 'KeyS' && keys.current.canSave) {
+        e.preventDefault();
+        e.stopPropagation();
+        void keys.current.save();
+      }
+    };
+
+    // Captured, so the viewer gets them before the app's own keys.
+    window.addEventListener('keydown', onKey, true);
+
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [keys]);
+
+  return {copy, save: api ? save : undefined};
 }
 
 /** The image's bytes, from a data URL or the host's preview scheme (both allowed by the page's connect-src). */

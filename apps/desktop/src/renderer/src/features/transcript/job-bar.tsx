@@ -62,14 +62,14 @@ export function JobBar({
               </span>
               {job.description ? (
                 <span
-                  className="max-w-[60%] shrink-0 truncate py-1 text-[12.5px] font-medium"
+                  className="max-w-[60%] min-w-0 truncate py-1 text-[12.5px] font-medium"
                   title={job.command}
                 >
                   {job.description}
                 </span>
               ) : (
                 <span
-                  className="shrink-0 py-1 font-mono text-[11.5px] font-medium"
+                  className="min-w-0 truncate py-1 font-mono text-[11.5px] font-medium"
                   title={job.command}
                 >
                   {shortCommand(job.command)}
@@ -82,7 +82,7 @@ export function JobBar({
                 {job.latest}
               </span>
               {job.waiting && (
-                <span className="shrink-0 pl-1 text-muted-ink">
+                <span className="shrink-0 pl-1 whitespace-nowrap text-muted-ink">
                   agent is waiting
                 </span>
               )}
