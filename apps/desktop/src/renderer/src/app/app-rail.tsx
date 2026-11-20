@@ -28,7 +28,7 @@ export function AppRail({
       <RailButton
         active={view === 'chat'}
         onClick={onChat}
-        label="Chat"
+        label="Agents"
         icon={<BotIcon size={17} />}
       />
       <RailButton
