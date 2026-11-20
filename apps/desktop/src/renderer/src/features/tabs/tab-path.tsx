@@ -1,6 +1,17 @@
-import {GitMergeIcon} from 'lucide-react';
+import {
+  ArchiveIcon,
+  ChevronDownIcon,
+  CopyIcon,
+  GitMergeIcon,
+} from 'lucide-react';
 import {useState} from 'react';
 
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -70,7 +81,10 @@ export function TabPath({
   );
 }
 
-/** The thread's step: its title, which brings the conversation to the front. Double-click renames it. */
+/**
+ * The thread's step: its title, which brings the conversation to the front. Double-click renames it. A saved thread
+ * gets a menu next to it, to copy its id or archive it.
+ */
 function ThreadStep({
   title,
   threadId,
@@ -95,7 +109,7 @@ function ThreadStep({
       />
     );
 
-  return (
+  const step = (
     <button
       type="button"
       className={cn(
@@ -116,6 +130,37 @@ function ThreadStep({
     >
       <span className="truncate">{title}</span>
     </button>
+  );
+
+  if (!threadId) return step;
+
+  return (
+    <>
+      {step}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          className={cn(ITEM, LINK, '-ml-1.5 px-1')}
+          title="Thread actions"
+          aria-label="Thread actions"
+        >
+          <ChevronDownIcon size={14} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" sideOffset={6} className="min-w-48">
+          <DropdownMenuItem
+            onClick={() => void navigator.clipboard.writeText(threadId)}
+          >
+            <CopyIcon size={13} />
+            Copy thread ID
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onClick={() => void host.archiveThreads([threadId], true)}
+          >
+            <ArchiveIcon size={13} />
+            Archive
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
   );
 }
 
