@@ -118,13 +118,18 @@ export function FileLink({
 
   return (
     <DropdownMenu>
+      {/*
+        A span, not a <button>: Chromium lays a button out as an inline-block box, so a path longer than the rest of
+        the line drops below the sentence as a centred block. A span wraps with the text around it; Base UI still gives
+        it the button role, focus and Enter/Space.
+      */}
       <DropdownMenuTrigger
+        nativeButton={false}
         render={
-          <button
-            type="button"
+          <span
             title={`${found.folder}/${found.relative}`}
             className={cn(
-              'cursor-pointer underline decoration-link-underline/40 decoration-dotted underline-offset-3 hover:decoration-current hover:decoration-solid data-popup-open:decoration-current',
+              'cursor-pointer wrap-anywhere underline decoration-link-underline/40 decoration-dotted underline-offset-3 hover:decoration-current hover:decoration-solid data-popup-open:decoration-current',
               className,
             )}
           />
