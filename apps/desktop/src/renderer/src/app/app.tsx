@@ -989,6 +989,7 @@ export function App() {
             onAskAgent={({text, intent}) => void send(text, [], intent)}
             agentCommitAsked={agentCommitAsked}
             onAgentCommitSeen={() => setAgentCommitAsked(false)}
+            threadId={session.threadId}
           />
           {contextOpen && session.contextWindow ? (
             <ContextPanel

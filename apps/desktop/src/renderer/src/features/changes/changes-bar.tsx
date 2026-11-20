@@ -1,5 +1,6 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
 import {
+  ArchiveIcon,
   ArrowUpIcon,
   CheckIcon,
   ClockIcon,
@@ -16,6 +17,7 @@ import {
   TAB_ICON_ACTION_LAST,
   TabIconAction,
 } from '@/components/composer-tab';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {CommitWarning} from './commit-flow';
@@ -40,6 +42,7 @@ export function ChangesBar({
   onAskAgent,
   agentCommitAsked = false,
   onAgentCommitSeen,
+  threadId,
 }: {
   changes: FileChange[];
   diffs: Map<string, LoadedDiff>;
@@ -52,6 +55,8 @@ export function ChangesBar({
   /** The agent was asked to commit from elsewhere (the review page), so the bar shows it committing; cleared via `onAgentCommitSeen`. */
   agentCommitAsked?: boolean;
   onAgentCommitSeen?: () => void;
+  /** The thread, which Archive puts away once everything is committed; none hides Archive. */
+  threadId?: string | null;
 }) {
   const [message, setMessage] = useState<string | null>(null);
   // Set once the agent's been asked to commit, until the run doing it ends; the bar then only shows that it's committing.
@@ -187,6 +192,16 @@ export function ChangesBar({
             onClick={() => setMessage('')}
           >
             <GitCommitHorizontalIcon size={13} />
+          </TabIconAction>
+        )}
+        {changes.length === 0 && threadId && (
+          // The work is done and committed: pushing is optional, so the thread can be put away from here.
+          <TabIconAction
+            label="Archive thread"
+            disabled={running || busy !== null}
+            onClick={() => void host.archiveThreads([threadId], true)}
+          >
+            <ArchiveIcon size={13} />
           </TabIconAction>
         )}
         {canPush && (
