@@ -96,17 +96,14 @@ export function ProjectSection({
   const open = !plain && !folded && !dragging;
   const active = workspace.activeProjectId === project.id;
 
-  const newThread = () => {
-    if (folded && !plain) onToggle();
-    void host.newThread(project.id);
-  };
+  const newThread = () => void host.newThread(project.id);
 
   const menu = (
     <ProjectMenu
       project={project}
-      threadIds={threads.map(t => t.id)}
+      threadIds={plain ? threads.map(t => t.id) : undefined}
       onEdit={() => onEditProject(project)}
-      onNewThread={newThread}
+      onNewThread={plain ? newThread : undefined}
       extra={
         plain && (
           <>
@@ -194,10 +191,7 @@ export function ProjectSection({
               {!open && <NeedDot threads={own} onOpenThread={onOpenThread} />}
             </SidebarRowMain>
             {/* A project row's icons stay muted, even on a hovered action. */}
-            <SidebarRowActions header>
-              {menu}
-              <NewThreadAction onClick={newThread} />
-            </SidebarRowActions>
+            <SidebarRowActions header>{menu}</SidebarRowActions>
           </SidebarRow>
         )}
       </div>
@@ -350,10 +344,11 @@ function ProjectMenu({
   extra,
 }: {
   project: Project;
-  /** The project's threads that aren't archived yet. */
-  threadIds: string[];
+  /** The project's threads that aren't archived yet; omitted for git projects, whose threads live under their places. */
+  threadIds?: string[];
   onEdit: () => void;
-  onNewThread: () => void;
+  /** Starts a new thread in a plain project; git projects start threads from their branch or worktree rows. */
+  onNewThread?: () => void;
   /** Items after New thread: a project without git has the ones its folder row had. */
   extra?: ReactNode;
 }) {
@@ -370,33 +365,37 @@ function ProjectMenu({
         <MoreIcon size={14} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6} className="min-w-48">
-        <DropdownMenuItem onClick={onNewThread}>
-          <ComposeIcon size={13} />
-          New thread
-        </DropdownMenuItem>
+        {onNewThread && (
+          <DropdownMenuItem onClick={onNewThread}>
+            <ComposeIcon size={13} />
+            New thread
+          </DropdownMenuItem>
+        )}
         {extra}
         <DropdownMenuItem onClick={onEdit}>
           <PencilIcon size={13} />
           Edit project
         </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={threadIds.length === 0}
-          onClick={() => {
-            const n = threadIds.length;
-            const what = n === 1 ? 'its thread' : `all ${n} threads`;
+        {threadIds && (
+          <DropdownMenuItem
+            disabled={threadIds.length === 0}
+            onClick={() => {
+              const n = threadIds.length;
+              const what = n === 1 ? 'its thread' : `all ${n} threads`;
 
-            if (
-              confirm(
-                `Archive ${what} in "${project.name}"? Running threads are stopped.`,
-              )
-            ) {
-              void host.archiveThreads(threadIds, true);
-            }
-          }}
-        >
-          <ArchiveIcon size={13} />
-          Archive all threads
-        </DropdownMenuItem>
+              if (
+                confirm(
+                  `Archive ${what} in "${project.name}"? Running threads are stopped.`,
+                )
+              ) {
+                void host.archiveThreads(threadIds, true);
+              }
+            }}
+          >
+            <ArchiveIcon size={13} />
+            Archive all threads
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           variant="destructive"
