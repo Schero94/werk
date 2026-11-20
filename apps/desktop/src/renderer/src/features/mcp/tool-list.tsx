@@ -100,7 +100,7 @@ export function ToolList({
                 </span>
                 <button
                   type="button"
-                  className="-mr-1 inline-flex size-5 items-center justify-center rounded-full text-muted-ink hover:bg-surface-card hover:text-ink"
+                  className="-mr-1 inline-flex size-5 items-center justify-center rounded-full text-muted-ink hover:bg-floor-hover hover:text-ink"
                   aria-label="Clear search"
                   onClick={() => setQuery('')}
                 >

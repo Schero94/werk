@@ -124,7 +124,7 @@ export function SettingsSelect({
         'focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50',
         variant === 'filled'
           ? 'bg-surface-card hover:bg-surface-strong data-popup-open:bg-surface-strong'
-          : 'hover:bg-surface-card data-popup-open:bg-surface-card',
+          : 'hover:bg-floor-hover data-popup-open:bg-selected',
         small
           ? 'h-7 pr-2 pl-1.5 type-caption'
           : 'h-8 pr-2.5 pl-2 type-small font-medium',

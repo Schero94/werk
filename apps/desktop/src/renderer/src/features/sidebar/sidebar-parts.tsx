@@ -54,7 +54,7 @@ function SidebarNav({
     <Button
       variant="ghost"
       className={cn(
-        'flex w-full cursor-pointer justify-start gap-2 rounded-(--radius-sm) border-0 px-2 text-left type-small font-medium text-body-strong transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink aria-expanded:bg-transparent aria-expanded:text-body-strong [&_svg]:text-muted-ink hover:[&_svg]:text-ink',
+        'flex w-full cursor-pointer justify-start gap-2 rounded-(--radius-sm) border-0 px-2 text-left type-small font-medium text-body-strong transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink aria-expanded:bg-transparent aria-expanded:text-body-strong [&_svg]:text-muted-ink hover:[&_svg]:text-ink',
         active &&
           'selected bg-surface text-ink hover:bg-surface hover:text-ink [&_svg]:text-ink hover:[&_svg]:text-ink',
         className,
@@ -116,7 +116,7 @@ function SidebarRow({
       className={cn(
         'group/row relative flex h-[30px] items-center rounded-(--radius-sm) text-body-strong transition-[background-color] duration-(--duration-fast) ease-(--ease-out)',
         !header &&
-          'hover:bg-surface-card has-data-popup-open:bg-surface-card data-active:has-data-popup-open:bg-surface',
+          'hover:bg-floor-hover has-data-popup-open:bg-floor-hover data-active:has-data-popup-open:bg-surface',
         active && 'selected bg-surface text-ink hover:bg-surface',
         className,
       )}
@@ -150,7 +150,7 @@ function SidebarRowActions({
         'absolute inset-y-0 right-1 hidden items-center gap-px pl-3',
         header
           ? 'bg-[linear-gradient(to_right,transparent,var(--color-canvas)_10px)] [&_svg]:text-muted-ink'
-          : 'bg-[linear-gradient(to_right,transparent,var(--color-surface-card)_10px)]',
+          : 'bg-[linear-gradient(to_right,transparent,var(--color-floor-hover)_10px),linear-gradient(to_right,transparent,var(--color-canvas)_10px)]',
         // Keyboard focus shows them; a click doesn't, so a thread just opened doesn't keep its actions up.
         'group-has-[:focus-visible]/row:flex group-hover/row:flex has-data-popup-open:flex',
         // The selected fill is see-through in some themes, so the fade lays it over the sidebar's own colour; on its

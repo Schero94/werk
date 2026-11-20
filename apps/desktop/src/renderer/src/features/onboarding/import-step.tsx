@@ -230,7 +230,7 @@ export function ImportStep({
                 key={item.id}
                 className={cn(
                   'flex items-center gap-3 px-3.5 py-2.5',
-                  !item.existing && 'cursor-pointer hover:bg-surface-soft',
+                  !item.existing && 'cursor-pointer hover:bg-floor-hover',
                 )}
               >
                 {editing === 'connections' && (
@@ -334,7 +334,7 @@ export function ImportStep({
                 className={cn(
                   'flex h-8 items-center gap-1.5 rounded-full border px-3 type-small transition-colors duration-(--duration-fast) focus-visible:outline-2 focus-visible:outline-ring',
                   on
-                    ? 'border-ink bg-surface-soft text-ink'
+                    ? 'border-ink bg-selected text-ink'
                     : 'border-hairline text-muted-ink hover:border-hairline-strong',
                 )}
               >

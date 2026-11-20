@@ -710,9 +710,9 @@ function AnsweredRow({
           onClick={() => setOpen(o => !o)}
           className={cn(
             row,
-            'group/answer rounded-(--radius-control) outline-none transition-colors duration-(--duration-fast) focus-visible:bg-surface-soft',
+            'group/answer rounded-(--radius-control) outline-none transition-colors duration-(--duration-fast) focus-visible:bg-floor-hover',
             // Open, the prompt and answer read as one block, so the prompt alone doesn't get a tint.
-            !open && 'hover:bg-surface-soft',
+            !open && 'hover:bg-floor-hover',
           )}
         >
           {line}

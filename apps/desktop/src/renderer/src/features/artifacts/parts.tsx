@@ -75,9 +75,9 @@ export function KindTag({
 }
 
 export const pillClass =
-  'shrink-0 cursor-pointer rounded-full border border-hairline-soft bg-surface px-2 type-caption leading-5 text-ink transition-colors hover:bg-surface-soft';
+  'shrink-0 cursor-pointer rounded-full border border-hairline-soft bg-surface px-2 type-caption leading-5 text-ink transition-colors hover:bg-[linear-gradient(var(--color-floor-hover),var(--color-floor-hover))]';
 const iconButtonClass =
-  'inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-ink hover:bg-surface-soft hover:text-ink';
+  'inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-ink hover:bg-floor-hover hover:text-ink';
 
 export function IconButton({
   label,

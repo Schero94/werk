@@ -130,7 +130,7 @@ function DropdownMenuSubTrigger({
       data-inset={inset}
       className={cn(
         menuItemClass,
-        "data-inset:pl-8 data-popup-open:bg-surface-card",
+        "data-inset:pl-8 data-popup-open:bg-selected",
         className
       )}
       {...props}

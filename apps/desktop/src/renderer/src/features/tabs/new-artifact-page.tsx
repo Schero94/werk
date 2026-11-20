@@ -239,7 +239,7 @@ function Row({
     <button
       type="button"
       tabIndex={-1}
-      className={`${ROW} ${active ? 'bg-surface-soft' : ''}`}
+      className={`${ROW} ${active ? 'bg-floor-hover' : ''}`}
       onMouseMove={onHover}
       onClick={item.run}
     >

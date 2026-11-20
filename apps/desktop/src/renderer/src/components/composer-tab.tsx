@@ -3,7 +3,7 @@ import {cn} from '@/lib/utils';
 
 /** A small button in a composer tab's row, e.g. Commit or Send now. */
 export const TAB_ACTION =
-  'inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-muted-ink transition-colors hover:bg-surface-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-50';
 
 /** The filled variant of `TAB_ACTION`, for the row's main action. */
 export const TAB_ACTION_PRIMARY =

@@ -82,10 +82,10 @@ export function ProviderCard({
           className={cn(
             'flex h-full w-full flex-col gap-3 rounded-(--radius-card) border p-3.5 text-left transition-colors duration-(--duration-fast) focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default',
             selected
-              ? 'border-ink bg-surface-soft'
+              ? 'border-ink bg-selected'
               : cn(
                   recommended ? 'border-hairline-strong' : 'border-hairline',
-                  'hover:border-hairline-strong hover:bg-surface-soft disabled:opacity-50',
+                  'hover:border-hairline-strong hover:bg-floor-hover disabled:opacity-50',
                 ),
           )}
         >

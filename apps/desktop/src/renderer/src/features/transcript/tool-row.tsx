@@ -145,7 +145,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
         if (e.currentTarget.open) setOpened(true);
       }}
     >
-      <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft [&::-webkit-details-marker]:hidden">
+      <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover [&::-webkit-details-marker]:hidden">
         {status === 'error' && (
           <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-warning-soft text-warning-ink">
             <XIcon size={12} />

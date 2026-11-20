@@ -573,7 +573,7 @@ function SliceList<S extends Slice>({
               type="button"
               title={`${s.label}: ${calls}. Open the thread.`}
               onClick={() => onOpen(s.id)}
-              className={cn(ROW, 'cursor-pointer hover:bg-surface-soft')}
+              className={cn(ROW, 'cursor-pointer hover:bg-floor-hover')}
             >
               {body}
             </button>
@@ -604,7 +604,7 @@ function Pager({
   onNext?: () => void;
 }) {
   const arrow =
-    'grid size-6 cursor-pointer place-items-center rounded-(--radius-sm) text-muted-ink transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft hover:text-ink disabled:cursor-default disabled:text-muted-soft/50 disabled:hover:bg-transparent';
+    'grid size-6 cursor-pointer place-items-center rounded-(--radius-sm) text-muted-ink transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink disabled:cursor-default disabled:text-muted-soft/50 disabled:hover:bg-transparent';
 
   return (
     <div className="flex items-center gap-1">

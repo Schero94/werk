@@ -158,8 +158,8 @@ export function ProjectTree({
         onClick={() => (e.dir ? toggle(path) : onSelect(path))}
         style={{paddingLeft: 8 + depth * 12}}
         className={cn(
-          'flex h-full w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) pr-2 text-left type-small text-body-strong transition-colors duration-(--duration-fast) hover:bg-surface-card',
-          path === selected && 'bg-surface text-ink hover:bg-surface',
+          'flex h-full w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) pr-2 text-left type-small text-body-strong transition-colors duration-(--duration-fast) hover:bg-floor-hover',
+          path === selected && 'bg-selected text-ink hover:bg-selected',
         )}
       >
         {e.dir ? (

@@ -123,8 +123,8 @@ export function PredefinedTab({
                 <button
                   type="button"
                   className={cn(
-                    'flex w-full cursor-pointer items-start gap-3 border-hairline-soft px-3 py-2 text-left enabled:hover:bg-surface-soft disabled:cursor-default disabled:opacity-60 [li+li>&]:border-t',
-                    checked && 'enabled:bg-surface-soft',
+                    'flex w-full cursor-pointer items-start gap-3 border-hairline-soft px-3 py-2 text-left enabled:hover:bg-floor-hover disabled:cursor-default disabled:opacity-60 [li+li>&]:border-t',
+                    checked && 'enabled:bg-selected',
                   )}
                   disabled={added}
                   onClick={() => toggle(key)}

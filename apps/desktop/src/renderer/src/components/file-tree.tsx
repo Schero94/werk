@@ -91,7 +91,7 @@ function Entries({
             <summary
               className={cn(
                 ROW,
-                'cursor-pointer list-none text-ink hover:bg-surface-card [&::-webkit-details-marker]:hidden',
+                'cursor-pointer list-none text-ink hover:bg-floor-hover [&::-webkit-details-marker]:hidden',
               )}
             >
               <ChevronRightIcon

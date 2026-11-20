@@ -110,7 +110,7 @@ export function SourceControl({
     const seen = viewed.has(path);
 
     return (
-      <div className="group/file flex h-full items-center gap-1.5 rounded-(--radius-sm) pr-2 pl-2 transition-colors duration-(--duration-fast) hover:bg-surface-card">
+      <div className="group/file flex h-full items-center gap-1.5 rounded-(--radius-sm) pr-2 pl-2 transition-colors duration-(--duration-fast) hover:bg-floor-hover">
         <button
           type="button"
           onClick={() => onOpen(path)}

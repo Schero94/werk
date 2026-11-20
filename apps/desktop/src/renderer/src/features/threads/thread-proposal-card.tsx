@@ -378,7 +378,7 @@ function Details({proposal}: {proposal: ThreadProposal}) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(o => !o)}
-        className="group/details flex min-h-7 min-w-0 items-center gap-1.5 rounded-(--radius-control) px-1.5 text-left type-small text-muted-ink outline-none transition-colors duration-(--duration-fast) hover:text-ink focus-visible:bg-surface-soft"
+        className="group/details flex min-h-7 min-w-0 items-center gap-1.5 rounded-(--radius-control) px-1.5 text-left type-small text-muted-ink outline-none transition-colors duration-(--duration-fast) hover:text-ink focus-visible:bg-floor-hover"
       >
         <ChevronRightIcon
           size={12}

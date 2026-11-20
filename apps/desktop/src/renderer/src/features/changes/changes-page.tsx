@@ -434,7 +434,7 @@ function FileCard({
         >
           <button
             type="button"
-            className="shrink-0 cursor-pointer rounded p-1 text-muted-ink hover:bg-surface-card hover:text-ink"
+            className="shrink-0 cursor-pointer rounded p-1 text-muted-ink hover:bg-floor-hover hover:text-ink"
             onClick={() => keepInView(onToggleOpen)}
             title={open ? 'Collapse file' : 'Expand file'}
             aria-expanded={open}
@@ -575,7 +575,7 @@ function ViewedToggle({
   return (
     <label
       className={cn(
-        'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-control) px-2 text-[12px] select-none hover:bg-surface-card hover:text-ink has-focus-visible:shadow-[0_0_0_3px_var(--color-focus-ring)]',
+        'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-control) px-2 text-[12px] select-none hover:bg-floor-hover hover:text-ink has-focus-visible:shadow-[0_0_0_3px_var(--color-focus-ring)]',
         viewed ? 'text-ink' : 'text-muted-ink',
       )}
     >
@@ -608,7 +608,7 @@ function OpenFileButton({path}: {path: string}) {
           <button
             type="button"
             aria-label="View whole file"
-            className="shrink-0 cursor-pointer rounded p-1 text-muted-ink opacity-0 transition-opacity group-hover/header:opacity-100 hover:bg-surface-card hover:text-ink focus-visible:opacity-100"
+            className="shrink-0 cursor-pointer rounded p-1 text-muted-ink opacity-0 transition-opacity group-hover/header:opacity-100 hover:bg-floor-hover hover:text-ink focus-visible:opacity-100"
             onClick={() => openFile(path)}
           />
         }

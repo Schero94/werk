@@ -26,7 +26,7 @@ export function usePage<T>(items: readonly T[], size: number) {
 }
 
 const ARROW =
-  'cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink disabled:cursor-default';
+  'cursor-pointer transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink disabled:cursor-default';
 
 /**
  * "1–10 of 15" with previous and next arrows. Nothing when everything fits on one page, unless `always`: then it shows

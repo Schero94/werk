@@ -227,7 +227,7 @@ function AgentRow({agent: a, model}: {agent: AgentView; model?: string}) {
           setOpen(!open);
         }}
         className={cn(
-          'group flex w-full cursor-pointer gap-2.5 px-3 py-2.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft/60',
+          'group flex w-full cursor-pointer gap-2.5 px-3 py-2.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover',
           subtitle ? 'items-start' : 'items-center',
         )}
       >

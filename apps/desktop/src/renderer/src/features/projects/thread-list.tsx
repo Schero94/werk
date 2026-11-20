@@ -67,8 +67,8 @@ export function ThreadList({
               className={cn(
                 'flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 type-small transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out)',
                 filter === f.value
-                  ? 'bg-surface-card text-ink'
-                  : 'text-muted-ink hover:bg-surface-card hover:text-ink',
+                  ? 'bg-selected text-ink'
+                  : 'text-muted-ink hover:bg-floor-hover hover:text-ink',
               )}
             >
               {f.label}
@@ -153,7 +153,7 @@ function ThreadItem({
         if (e.key === 'Enter') onOpen();
       }}
       title={`Started ${started}`}
-      className="group -mx-3 flex cursor-pointer items-center gap-3 rounded-(--radius-control) px-3 py-2.5 transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card focus-visible:bg-surface-card focus-visible:outline-none"
+      className="group -mx-3 flex cursor-pointer items-center gap-3 rounded-(--radius-control) px-3 py-2.5 transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover focus-visible:bg-floor-hover focus-visible:outline-none"
     >
       <span className="flex w-4 shrink-0 justify-center text-muted-ink">
         {thread.status === 'running' ? (

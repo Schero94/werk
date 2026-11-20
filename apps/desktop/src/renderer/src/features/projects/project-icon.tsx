@@ -456,8 +456,8 @@ export function ProjectIconPicker({
                 aria-label={`${id} icon`}
                 aria-pressed={selected}
                 className={cn(
-                  'flex size-8 cursor-pointer items-center justify-center rounded-(--radius-sm) text-muted-ink hover:bg-surface-card',
-                  selected && 'bg-surface-card',
+                  'flex size-8 cursor-pointer items-center justify-center rounded-(--radius-sm) text-muted-ink hover:bg-floor-hover',
+                  selected && 'bg-selected',
                 )}
                 onClick={() => onChange({glyph: id, color, background})}
               >
