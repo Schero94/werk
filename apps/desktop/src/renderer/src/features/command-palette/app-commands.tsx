@@ -20,10 +20,35 @@ import {
   TerminalIcon,
 } from 'lucide-react';
 
+import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {capitalize} from '@/lib/model-format';
 
 import type {PaletteCommand} from './command-palette';
 import {explorerCommands, type ProjectFiles} from './explorer-commands';
+
+/** What a thread needs, so typing "waiting" or "running" finds it; empty once it's settled and read. */
+function statusWords(t: ThreadSummary) {
+  if (t.status === 'waiting') return 'waiting';
+  if (t.status === 'running') return 'running working';
+  if (t.interrupted) return 'interrupted';
+  if (t.unread) return 'unread';
+
+  return '';
+}
+
+/**
+ * A thread's row icon: its status mark, as the Threads tab shows it, when it's working or needs you, so the one waiting
+ * on you stands out from the finished ones; the plain thread icon otherwise. The mark sits in an icon-sized box, so
+ * titles line up whichever a row has.
+ */
+const threadIcon = (t: ThreadSummary) =>
+  statusWords(t) ? (
+    <span className="flex size-3.5 shrink-0 items-center justify-center">
+      <ThreadStatusMark thread={t} />
+    </span>
+  ) : (
+    <MessageSquareIcon />
+  );
 
 const ago = (t: number) => {
   const m = Math.round((Date.now() - t) / 60_000);
@@ -38,6 +63,9 @@ const ago = (t: number) => {
 export const THREADS_PAGE = 'threads';
 
 const THREADS_KEY = navigator.platform.startsWith('Mac') ? '⌘E' : 'Ctrl+E';
+
+/** Threads listed under each project before the rest fold into a "more" row. */
+const THREADS_PER_PROJECT = 4;
 
 type ModelInfo = AppSettings['models'][number];
 
@@ -325,32 +353,84 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     run: a.toggleSidebar,
   });
 
-  const threads = a.threads
-    .filter(t => !t.archivedAt && t.id !== a.currentThreadId)
-    .sort((x, y) => y.updatedAt - x.updatedAt)
-    .map((t): PaletteCommand => {
-      const project = a.projectName(t.projectId);
-      // Where it works, so two threads with the same title in different worktrees can be told apart.
-      const place = a.placeName?.(t);
-      const where = [project, place].filter(Boolean).join(' / ');
+  // Threads under their project: the open project first, then the others by their newest thread.
+  const open = a.threads.filter(
+    t => !t.archivedAt && t.id !== a.currentThreadId,
+  );
 
-      return {
-        id: `thread:${t.id}`,
-        group: 'Threads',
-        label: t.title || 'Untitled thread',
-        keywords: where,
-        icon: <MessageSquareIcon />,
-        meta: [where, ago(t.updatedAt)].filter(Boolean).join(' · '),
-        run: () => a.openThread(t.id),
-      };
+  const newest = new Map<string, number>();
+
+  for (const t of open)
+    newest.set(
+      t.projectId,
+      Math.max(newest.get(t.projectId) ?? 0, t.updatedAt),
+    );
+
+  const rank = (id: string) =>
+    id === a.currentProjectId ? Infinity : (newest.get(id) ?? 0);
+
+  const sorted = open.sort(
+    (x, y) =>
+      rank(y.projectId) - rank(x.projectId) ||
+      x.projectId.localeCompare(y.projectId) ||
+      y.updatedAt - x.updatedAt,
+  );
+
+  const byProject = new Map<string, PaletteCommand[]>();
+
+  for (const t of sorted) {
+    const project = a.projectName(t.projectId) ?? 'Threads';
+    // Where it works, so two threads with the same title in different worktrees can be told apart. The project is
+    // the group's heading, so only a search, which drops the headings, needs it on the row.
+    const place = a.placeName?.(t);
+    const age = ago(t.updatedAt);
+    const where = [project, place].filter(Boolean).join(' / ');
+    const rows = byProject.get(t.projectId) ?? [];
+    byProject.set(t.projectId, rows);
+    rows.push({
+      id: `thread:${t.id}`,
+      group: project,
+      label: t.title || 'Untitled thread',
+      keywords: [where, statusWords(t)].filter(Boolean).join(' '),
+      icon: threadIcon(t),
+      meta: [place, age].filter(Boolean).join(' · '),
+      searchMeta: [where, age].filter(Boolean).join(' · '),
+      run: () => a.openThread(t.id),
     });
+  }
+
+  // A few of each project, so every project shows without scrolling past the open one; the rest are found by typing,
+  // or in the project's own list from its last row.
+  const threads: PaletteCommand[] = [];
+
+  for (const [projectId, rows] of byProject) {
+    threads.push(
+      ...rows.map((r, i) =>
+        i < THREADS_PER_PROJECT ? r : {...r, searchOnly: true},
+      ),
+    );
+
+    const project = rows[0]?.group;
+
+    if (project && rows.length > THREADS_PER_PROJECT)
+      threads.push({
+        id: `threads:${projectId}`,
+        group: project,
+        label: `${rows.length - THREADS_PER_PROJECT} more in ${project}…`,
+        icon: <MessagesSquareIcon />,
+        placeholder: `Search threads in ${project}…`,
+        items: () => rows,
+      });
+  }
 
   // Each thread, also found from the top level once something is typed, without opening "Threads…" first.
-  const threadMatches = threads.map((t): PaletteCommand => ({
-    ...t,
-    id: `find-${t.id}`,
-    searchOnly: true,
-  }));
+  const threadMatches = [...byProject.values()]
+    .flat()
+    .map((t): PaletteCommand => ({
+      ...t,
+      id: `find-${t.id}`,
+      searchOnly: true,
+    }));
 
   const pages: PaletteCommand[] = [
     {

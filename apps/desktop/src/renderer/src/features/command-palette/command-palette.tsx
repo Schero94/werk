@@ -21,6 +21,11 @@ export interface PaletteCommand {
   icon?: ReactNode;
   /** Shown on the right: a shortcut, a project name, the current value. */
   meta?: ReactNode;
+  /**
+   * Shown instead of `meta` while something is typed. Matches are ranked across groups without their headings, so a
+   * row whose group says where it is (a thread under its project) can say it here instead.
+   */
+  searchMeta?: ReactNode;
   keywords?: string;
   run?: () => void;
   /** In a nested list: after `run`, go back to the list above instead of closing the palette. */
@@ -390,6 +395,7 @@ export function CommandPalette({
                 : undefined;
 
             lastGroup = c.group;
+            const meta = term ? (c.searchMeta ?? c.meta) : c.meta;
 
             return (
               <div key={c.id}>
@@ -419,7 +425,7 @@ export function CommandPalette({
                         </span>
                       )}
                     </span>
-                    {c.meta && <CommandMeta>{c.meta}</CommandMeta>}
+                    {meta && <CommandMeta>{meta}</CommandMeta>}
                     {c.items && (
                       <ChevronRightIcon className="size-3.5 text-muted-ink" />
                     )}

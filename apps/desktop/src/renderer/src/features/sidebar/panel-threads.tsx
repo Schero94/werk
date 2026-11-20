@@ -38,9 +38,18 @@ function activeRank(t: ThreadSummary) {
   return null;
 }
 
+/** The Threads tab's sections, in order: one per state a thread can be in, then the settled ones. */
+const SECTIONS = [
+  {label: 'Waiting for you', rank: 0},
+  {label: 'Interrupted', rank: 1},
+  {label: 'Working', rank: 2},
+  {label: 'Recent', rank: null},
+] as const;
+
 /**
- * The right panel's Threads tab: the place's threads, those running or needing you under Active, the rest under
- * Recent. `threads` comes newest first.
+ * The right panel's Threads tab: the place's threads under a heading per state (waiting for you, interrupted, working),
+ * so what each needs reads from its heading rather than its mark's colour, then the rest under Recent. `threads` comes
+ * newest first.
  */
 export function PanelThreads({
   threads,
@@ -51,11 +60,10 @@ export function PanelThreads({
   currentId: string | null;
   onNewThread: () => void;
 }): React.JSX.Element {
-  const active = threads
-    .filter(t => activeRank(t) !== null)
-    .sort((a, b) => (activeRank(a) ?? 0) - (activeRank(b) ?? 0));
-
-  const recent = threads.filter(t => activeRank(t) === null);
+  const sections = SECTIONS.map(s => ({
+    label: s.label,
+    rows: threads.filter(t => activeRank(t) === s.rank),
+  })).filter(s => s.rows.length > 0);
 
   const list = (rows: ThreadSummary[]) => (
     <ul className="flex flex-col gap-px">
@@ -70,11 +78,9 @@ export function PanelThreads({
       {/* Laid out like the Changes tab's section headings: a 32px row, the count after the label, the action on the right. */}
       <div className="mt-1 flex h-8 shrink-0 items-center gap-0.5 px-2">
         <h2 className="flex min-w-0 flex-1 items-center gap-1.5 px-2 type-caption font-medium tracking-wide text-muted-soft uppercase">
-          {active.length ? 'Active' : 'Threads'}
+          Threads
           {threads.length > 0 && (
-            <span className="tabular-nums">
-              {active.length || threads.length}
-            </span>
+            <span className="tabular-nums">{threads.length}</span>
           )}
         </h2>
         <SidebarAction
@@ -100,11 +106,20 @@ export function PanelThreads({
             </button>
           </div>
         )}
-        {active.length > 0 && list(active)}
-        {active.length > 0 && recent.length > 0 && (
-          <SidebarSection className="mt-5">Recent</SidebarSection>
-        )}
-        {recent.length > 0 && list(recent)}
+        {sections.map((s, i) => (
+          <section key={s.label} aria-label={s.label}>
+            <SidebarSection
+              className={cn(
+                'flex items-center gap-1.5',
+                i === 0 ? 'mt-1' : 'mt-4',
+              )}
+            >
+              {s.label}
+              <span className="tabular-nums">{s.rows.length}</span>
+            </SidebarSection>
+            {list(s.rows)}
+          </section>
+        ))}
       </SidebarScroll>
     </>
   );

@@ -18,3 +18,4 @@ export {ThreadStatusMark} from './thread-row';
 export {useSidebarOpen} from './use-sidebar-open';
 export {SidebarResizeHandle} from './sidebar-resize-handle';
 export {useSidebarWidth} from './use-sidebar-width';
+export {cachedWorktreeStatus} from './use-worktree-status';

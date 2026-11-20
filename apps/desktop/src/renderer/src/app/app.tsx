@@ -79,6 +79,7 @@ import {Onboarding} from '@/features/onboarding';
 import type {ProjectTabId} from '@/features/projects';
 import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {
+  cachedWorktreeStatus,
   canNewWorktree,
   PanelThreads,
   requestNewWorktree,
@@ -1076,7 +1077,13 @@ export function App() {
         if (t.placement === 'cloud') return 'Cloud';
 
         // Local only needs saying when the project has somewhere else to be.
-        return p.worktrees.length || p.cloud ? 'Local' : undefined;
+        if (!p.worktrees.length && !p.cloud) return undefined;
+
+        // Named as the sidebar names it: by its branch, unless its repositories are on different ones.
+        const status = cachedWorktreeStatus(p.id, 'local');
+        const branches = new Set(status?.current.repos?.map(r => r.branch));
+
+        return (branches.size < 2 && status?.branch) || 'Local';
       },
       projects: workspace?.projects,
       currentProjectId: project?.id ?? null,
