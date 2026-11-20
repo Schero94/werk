@@ -1,4 +1,5 @@
 export {canNewWorktree, requestNewWorktree} from './new-worktree-request';
+export {PanelThreads} from './panel-threads';
 export {Sidebar} from './sidebar';
 export {
   SidebarAction,

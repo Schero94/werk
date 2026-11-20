@@ -175,21 +175,30 @@ export const NEED_DOT = {
     'size-1.5 rounded-full bg-unread shadow-[0_0_0_2px_var(--color-unread-ring)]',
 } as const;
 
-export function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
+/** `untitled` drops the marks' own titles, for a caller that explains the mark in a tooltip of its own. */
+export function ThreadStatusMark({
+  thread,
+  untitled = false,
+}: {
+  thread: ThreadSummary;
+  untitled?: boolean;
+}) {
+  const title = (text: string) => (untitled ? undefined : text);
+
   if (thread.status === 'running')
     return <SpinnerIcon size={12} className="shrink-0 text-muted-ink" />;
   if (thread.status === 'waiting')
     return (
       <span
         className={cn('shrink-0', NEED_DOT.waiting)}
-        title="Needs approval"
+        title={title('Needs approval')}
       />
     );
   if (thread.interrupted)
     return (
       <span
         className="flex shrink-0 text-danger"
-        title="Interrupted when n8n Loop closed. Open it to continue"
+        title={title('Interrupted when n8n Loop closed. Open it to continue')}
       >
         <CircleAlertIcon size={12} />
       </span>
@@ -198,7 +207,7 @@ export function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
     return (
       <span
         className={cn('shrink-0', NEED_DOT.unread)}
-        title="Done, not read yet"
+        title={title('Done, not read yet')}
       />
     );
 

@@ -1060,6 +1060,12 @@ export function App() {
     if (dir) tabs.revealPath(dir);
   };
 
+  /** Opens the right panel on the place's threads. */
+  const showThreads = () => {
+    setPanelOpen(true);
+    setPanelTab('threads');
+  };
+
   // Leaves overlays and pages so whatever the palette opens is what's in front.
   const toThread = () => dispatch({type: 'to-thread'});
 
@@ -1666,6 +1672,7 @@ export function App() {
                             closePage,
                             newThread: project ? newThread : undefined,
                             showFiles: () => showFiles(),
+                            showThreads,
                             showTab: setActiveTabId,
                             onAgentCommitAsked: () => setAgentCommitAsked(true),
                           }}
