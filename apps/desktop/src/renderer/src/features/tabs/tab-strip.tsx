@@ -104,7 +104,10 @@ export function TabStrip({
       aria-label="Open in this thread"
       className="flex h-9 shrink-0 items-stretch [background:var(--color-canvas)]"
     >
+      {/* Padded so its icon lines up with the project's icon in the breadcrumb above (the bar's 8px inset, its 2px gap
+          and the crumb's 8px padding). */}
       <Tab
+        className="px-4.5"
         selected={chatInFront}
         title="Chat"
         icon={<MessageSquareIcon size={14} />}
@@ -185,6 +188,7 @@ export function TabStrip({
 
 /** One tab: in front it joins the page below it; behind it, the close button shows on hover. */
 function Tab({
+  className,
   shrinks,
   selected,
   title,
@@ -195,6 +199,7 @@ function Tab({
   onRename,
   onClose,
 }: {
+  className?: string;
   /** Narrows, like a browser's tabs, before the strip has to scroll. */
   shrinks?: boolean;
   selected: boolean;
@@ -245,6 +250,7 @@ function Tab({
         selected
           ? 'font-medium text-ink [background:var(--color-surface)]'
           : cn('text-muted-ink hover:bg-floor-hover hover:text-ink', LINE),
+        className,
       )}
     >
       {icon}
