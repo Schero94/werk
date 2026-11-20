@@ -384,14 +384,17 @@ export class AppContext {
     );
   }
 
-  /** The project's folders, where its skills folders live. */
-  mcpProject(projectId: string): McpProject | undefined {
+  /** The project's folders, where its skills folders live; in a thread's worktree when given one. */
+  mcpProject(projectId: string, threadId?: string): McpProject | undefined {
     const project = this.store.project(projectId);
+    const worktree = threadId
+      ? this.store.worktreeOf(projectId, threadId)
+      : undefined;
 
     return (
       project && {
         id: project.id,
-        dirs: sandboxMounts(project.sources).map(m => m.path),
+        dirs: sandboxMounts(project.sources, worktree).map(m => m.path),
       }
     );
   }

@@ -29,7 +29,11 @@ export function sessionTools(ctx: AppContext): ExtraTools {
   const {store, settings, env} = ctx;
 
   return async (projectId, threadId, sessionSandbox, opts) => {
-    const project = ctx.mcpProject(projectId) ?? {id: projectId, dirs: []};
+    const project = ctx.mcpProject(projectId, threadId) ?? {
+      id: projectId,
+      dirs: [],
+    };
+
     // Every session is rebuilt, so they pick up the changed tools with their next message. MCP servers are shared by
     // every project.
     const onChanged = () => ctx.threads.invalidateAll();

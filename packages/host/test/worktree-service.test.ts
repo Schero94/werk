@@ -12,6 +12,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
+import {sessionTools} from '../src/composition/tools.ts';
 import {createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
 
@@ -305,4 +306,66 @@ test('aborting conflicts puts the checkout back as it was', async () => {
   assert.equal(readFileSync(join(path, 'a.txt'), 'utf8'), 'feature\n');
 
   host.dispose();
+});
+
+test('a thread in a worktree sees skills from its worktree, not the main checkout', async () => {
+  const {ctx, projectId, work, worktree, thread, host} = await setup();
+
+  try {
+    const credentialId = ctx.settings.addCredential(
+      {
+        name: 'Test',
+        providerId: 'custom',
+        adapter: 'anthropic',
+        baseURL: 'https://provider.test/v1',
+        apiKey: 'test-key',
+      },
+      [],
+    );
+
+    ctx.settings.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'Test',
+          modelId: 'test-model',
+          credentialId,
+          contextWindow: 8000,
+          reasoning: [],
+        },
+      ],
+      {},
+    );
+
+    const {id: wtId, path: wtPath} = await worktree('feat');
+
+    const writeSkill = (root: string, name: string, desc: string) => {
+      const dir = join(root, '.agents', 'skills', name);
+      mkdirSync(dir, {recursive: true});
+      writeFileSync(
+        join(dir, 'SKILL.md'),
+        `---\nname: ${name}\ndescription: ${desc}\n---\nBody of ${name}.\n`,
+      );
+    };
+
+    writeSkill(work, 'main-only', 'Only on main.');
+    writeSkill(wtPath, 'wt-only', 'Only in the worktree.');
+
+    const skillsOf = async (threadId: string) => {
+      const provider = await sessionTools(ctx)(projectId, threadId);
+      const section = provider.sections?.find(s => s.slot === 'skills');
+
+      return section?.context ?? '';
+    };
+
+    const wtSkills = await skillsOf(thread('in worktree', wtId));
+    assert.match(wtSkills, /wt-only: Only in the worktree\./);
+    assert.doesNotMatch(wtSkills, /main-only/);
+
+    const localSkills = await skillsOf(thread('on main'));
+    assert.match(localSkills, /main-only: Only on main\./);
+    assert.doesNotMatch(localSkills, /wt-only/);
+  } finally {
+    host.dispose();
+  }
 });
