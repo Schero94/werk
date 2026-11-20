@@ -1,4 +1,3 @@
-import {GitMergeIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
 import {
@@ -11,7 +10,7 @@ import {
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 
 import type {PlaceAction} from './place-actions';
-import {SidebarAction} from './sidebar-parts';
+import {PLACE_ICON_BUTTON} from './place-format';
 
 /** A place's actions as popover rows, for a command picker; `at` is the keyboard-highlighted one, if any. */
 export function ActionRows({
@@ -51,19 +50,22 @@ export function ActionRows({
 }
 
 /**
- * A place's git actions, as a hover action on its row that opens a small command picker, like Local's branch picker:
- * arrows to move, Enter to run. Nothing to show without actions.
+ * A place's git actions, opened from the row's own icon as a small command picker, like Local's branch picker: arrows
+ * to move, Enter to run. Without actions, just the icon.
  */
 export function PlaceActionsPicker({
   name,
   actions,
+  icon,
 }: {
   name: string;
   actions: PlaceAction[];
+  /** The row's icon, drawn as the picker's trigger. */
+  icon: ReactNode;
 }): ReactNode {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  if (actions.length === 0) return null;
+  if (actions.length === 0) return icon;
   const at = Math.min(active, actions.length - 1);
 
   const run = (a: PlaceAction | undefined) => {
@@ -88,14 +90,11 @@ export function PlaceActionsPicker({
       }}
     >
       <PopoverTrigger
-        render={
-          <SidebarAction
-            title={`Git actions for ${name}`}
-            aria-label={`Git actions for ${name}`}
-          />
-        }
+        className={PLACE_ICON_BUTTON}
+        title={`Git actions for ${name}`}
+        aria-label={`Git actions for ${name}`}
       >
-        <GitMergeIcon size={14} />
+        {icon}
       </PopoverTrigger>
       <PopoverContent
         align="start"

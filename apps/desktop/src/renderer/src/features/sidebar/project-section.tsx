@@ -172,20 +172,23 @@ export function ProjectSection({
               onClick={onToggle}
               aria-expanded={open}
             >
-              <span className="flex w-3 shrink-0 justify-center">
+              {/* The icon turns into the fold chevron on hover or focus, in the same column as every row's icon. */}
+              <span className="relative flex w-4 shrink-0 justify-center">
+                <span className="flex transition-opacity duration-(--duration-fast) group-hover/row:opacity-0 group-has-[:focus-visible]/row:opacity-0">
+                  <ProjectGlyph
+                    icon={project.icon}
+                    size={14}
+                    className={active ? 'text-ink' : 'text-muted-ink'}
+                  />
+                </span>
                 <ChevronRightIcon
-                  size={11}
+                  size={12}
                   className={cn(
-                    'text-muted-ink transition-[rotate,color] duration-(--duration-fast) ease-(--ease-out) group-hover/row:text-ink',
+                    'absolute inset-0 m-auto text-ink opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100',
                     open && 'rotate-90',
                   )}
                 />
               </span>
-              <ProjectGlyph
-                icon={project.icon}
-                size={14}
-                className={active ? 'text-ink' : 'text-muted-ink'}
-              />
               <SidebarLabel>{project.name}</SidebarLabel>
               {/* Folded, the project still says what its threads need; unfolded, its places do. */}
               {!open && <NeedDot threads={own} onOpenThread={onOpenThread} />}
@@ -195,7 +198,8 @@ export function ProjectSection({
           </SidebarRow>
         )}
       </div>
-      <div className="pl-[18px]">
+      {/* Places indent so their icon sits under the project's name. */}
+      <div className="pl-5">
         <ProjectThreads
           project={project}
           workspace={workspace}
@@ -256,7 +260,7 @@ function PlainProjectRow({
           than one inside the other. A click anywhere else on the row does what the name does. */}
       <div
         role="presentation"
-        className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 type-small font-medium text-ink"
+        className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 type-small font-medium text-ink"
         onClick={e => {
           // The dot is a control of its own; anything else on the row does what the name does.
           if (e.detail > 1 || (e.target as Element).closest('[data-need]'))
@@ -264,13 +268,13 @@ function PlainProjectRow({
           go();
         }}
       >
-        {/* Where a git project's chevron is, so names line up. */}
-        <span aria-hidden className="w-3 shrink-0" />
-        <ProjectGlyph
-          icon={project.icon}
-          size={14}
-          className={cn('shrink-0', here ? 'text-ink' : 'text-muted-ink')}
-        />
+        <span className="flex w-4 shrink-0 justify-center">
+          <ProjectGlyph
+            icon={project.icon}
+            size={14}
+            className={cn('shrink-0', here ? 'text-ink' : 'text-muted-ink')}
+          />
+        </span>
         {/* A button so the keyboard reaches the row's click too; the click itself is the row's. */}
         <button
           type="button"

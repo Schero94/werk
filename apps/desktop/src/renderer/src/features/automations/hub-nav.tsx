@@ -34,13 +34,15 @@ export function HubNav({
             title={`${unread} unread${waiting ? `, ${waiting} waiting for you` : ''}`}
           >
             {unread > 0 && <SidebarMeta>{unread}</SidebarMeta>}
-            <ThreadStatusMark
-              thread={
-                (waiting > 0
-                  ? {status: 'waiting'}
-                  : {status: 'idle', unread: true}) as ThreadSummary
-              }
-            />
+            <span className="flex w-4 justify-center">
+              <ThreadStatusMark
+                thread={
+                  (waiting > 0
+                    ? {status: 'waiting'}
+                    : {status: 'idle', unread: true}) as ThreadSummary
+                }
+              />
+            </span>
           </span>
         )}
       </SidebarNav>

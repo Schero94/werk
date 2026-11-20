@@ -95,8 +95,8 @@ function RecentRow({
             void host.openThread(thread.id);
           }}
         >
-          <span className="flex w-3.5 shrink-0 justify-center">
-            <ProjectGlyph icon={project?.icon} size={13} />
+          <span className="flex w-4 shrink-0 justify-center">
+            <ProjectGlyph icon={project?.icon} size={14} />
           </span>
           <SidebarLabel
             className={cn(thread.unread && !active && 'font-medium text-ink')}
@@ -104,7 +104,10 @@ function RecentRow({
             {thread.title}
           </SidebarLabel>
           {hasMark(thread) ? (
-            <ThreadStatusMark thread={thread} />
+            // Centred in the same 16px column as the other rows' marks, so they line up down the sidebar.
+            <span className="flex w-4 shrink-0 justify-center">
+              <ThreadStatusMark thread={thread} />
+            </span>
           ) : (
             <SidebarMeta>{relativeTime(thread.updatedAt)}</SidebarMeta>
           )}

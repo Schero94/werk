@@ -172,10 +172,10 @@ export function PlaceTree({
   const repos = status?.current.repos ?? [];
   const split = new Set(repos.map(r => r.branch)).size > 1;
   /** Local's branch picker: for one repository when they're on different branches, else for all of them. */
-  const picker = (repo?: RepoBranchStatus, asAction = false) => (
+  const picker = (repo?: RepoBranchStatus, icon?: ReactNode) => (
     <BranchPicker
       key={repo?.name ?? ''}
-      asAction={asAction}
+      icon={icon}
       projectId={project.id}
       placement={pl}
       repo={repo?.name}
@@ -205,8 +205,8 @@ export function PlaceTree({
       <PlaceHeader
         kind={pl}
         name={main}
-        // One branch for all repositories: the branch stands in for the name, like a worktree's, and its picker is a
-        // hover action, so a click on the name goes to the place as it does on a worktree's row.
+        // One branch for all repositories: the branch stands in for the name, like a worktree's, and the row's icon
+        // opens its picker, so a click on the name goes to the place as it does on a worktree's row.
         title={
           split ? undefined : (
             <>
@@ -217,12 +217,16 @@ export function PlaceTree({
             </>
           )
         }
-        actions={
+        iconPicker={icon =>
           split ? (
             // No picker for all repositories to hold them, so the actions get their own.
-            <PlaceActionsPicker name={main} actions={localActions} />
+            <PlaceActionsPicker
+              name={main}
+              actions={localActions}
+              icon={icon}
+            />
           ) : (
-            picker(undefined, true)
+            picker(undefined, icon)
           )
         }
         tooltip={[
@@ -363,7 +367,9 @@ export function PlaceTree({
                 : null)
             }
             onConflicts={openConflicts && (() => openConflicts(w.id, pl))}
-            actions={<PlaceActionsPicker name={w.name} actions={actions} />}
+            iconPicker={icon => (
+              <PlaceActionsPicker name={w.name} actions={actions} icon={icon} />
+            )}
             onNewThread={() => void host.newThread(project.id, w.id)}
             onOpen={() =>
               void returnToPlace(threads, {

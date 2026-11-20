@@ -54,7 +54,7 @@ function SidebarNav({
     <Button
       variant="ghost"
       className={cn(
-        'flex w-full cursor-pointer justify-start gap-2 rounded-(--radius-sm) border-0 px-2 text-left type-small font-medium text-body-strong transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink aria-expanded:bg-transparent aria-expanded:text-body-strong [&_svg]:text-muted-ink hover:[&_svg]:text-ink',
+        'flex h-[30px] w-full cursor-pointer justify-start gap-2 rounded-(--radius-sm) border-0 px-2 text-left type-small font-medium text-body-strong transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink aria-expanded:bg-transparent aria-expanded:text-body-strong [&_svg]:text-muted-ink hover:[&_svg]:text-ink',
         active &&
           'selected bg-selected text-ink hover:bg-selected hover:text-ink [&_svg]:text-ink hover:[&_svg]:text-ink',
         className,
@@ -130,7 +130,7 @@ function SidebarRowMain({className, ...props}: ComponentProps<'button'>) {
     <button
       type="button"
       className={cn(
-        'flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left type-small',
+        'flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 text-left type-small',
         className,
       )}
       {...props}
@@ -148,8 +148,9 @@ function SidebarRowActions({
     <span
       className={cn(
         'absolute inset-y-0 right-1 hidden items-center gap-px pl-3',
-        // Leave room for the row's indicator dot on the right so it stays visible and clickable on hover.
-        'group-has-[[data-need]]/row:right-6',
+        // Leave room for the row's indicator dot on the right so it stays visible and clickable on hover: its 16px
+        // slot and the row's 8px padding, plus 4px so 8px lies between the dot and the last action's box.
+        'group-has-[[data-need]]/row:right-7',
         header
           ? 'bg-[linear-gradient(to_right,transparent,var(--color-canvas)_10px)] [&_svg]:text-muted-ink'
           : 'bg-[linear-gradient(to_right,transparent,var(--color-floor-hover)_10px),linear-gradient(to_right,transparent,var(--color-canvas)_10px)]',

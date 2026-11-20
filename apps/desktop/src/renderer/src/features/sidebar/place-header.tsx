@@ -68,7 +68,7 @@ export function PlaceHeader({
   onOpenThread,
   threads = [],
   jobs = [],
-  actions,
+  iconPicker,
 }: {
   kind: 'local' | 'worktree' | 'cloud' | 'folder';
   name: string;
@@ -102,8 +102,11 @@ export function PlaceHeader({
   threads?: ThreadSummary[];
   /** Git changes waiting to run in the place. */
   jobs?: GitJob[];
-  /** More hover actions, before the menu: Local's branch picker. */
-  actions?: ReactNode;
+  /**
+   * Turns the row's icon into a button: Local's branch picker, or a place's git actions. Given the icon, it returns the
+   * picker drawn with it as its trigger.
+   */
+  iconPicker?: (icon: ReactNode) => ReactNode;
 }): ReactNode {
   const [draft, setDraft] = useState(name);
   const need = sideNeed(threads);
@@ -127,14 +130,14 @@ export function PlaceHeader({
   return (
     <SidebarRow
       active={active}
-      className={cn('mb-px h-7', twoLines && 'h-auto min-h-[42px]')}
+      className={cn('mb-px h-[30px]', twoLines && 'h-auto min-h-[42px]')}
     >
       {/* A click on the row goes to the place, or starts a new thread in the open one; its own controls (fold, branch
       picker, badges) keep theirs. The keyboard reaches the same through the name's button and the compose action. */}
       <div
         role="presentation"
         className={cn(
-          'flex h-full min-w-0 flex-1 gap-1 pr-2 pl-[4px] type-small text-body-strong',
+          'flex h-full min-w-0 flex-1 gap-2 px-2 type-small text-body-strong',
           twoLines ? 'items-start py-[3px]' : 'items-center',
           !renaming && !removing && 'cursor-pointer',
         )}
@@ -160,12 +163,16 @@ export function PlaceHeader({
       >
         <span
           className={cn(
-            'flex size-5 shrink-0 items-center justify-center',
+            'flex h-5 w-4 shrink-0 items-center justify-center',
             active ? 'text-ink' : 'text-muted-ink',
           )}
           title={tooltip}
         >
-          <Icon size={12} />
+          {iconPicker && !renaming && !removing ? (
+            iconPicker(<Icon size={14} />)
+          ) : (
+            <Icon size={14} />
+          )}
         </span>
         {renaming ? (
           <input
@@ -259,8 +266,10 @@ export function PlaceHeader({
       </div>
       {/* Beside the name only, so a place with a line per repository keeps those lines readable on hover. */}
       {!renaming && !removing && (
-        <SidebarRowActions className="inset-y-auto top-[3px] h-5">
-          {actions}
+        // The buttons are 24px: centred in a one-line row, and on the name's line (3px pad + 20px line) in a two-line one.
+        <SidebarRowActions
+          className={cn(twoLines && 'inset-y-auto top-px h-6')}
+        >
           <DropdownMenu>
             <DropdownMenuTrigger
               render={

@@ -17,8 +17,7 @@ import {cn} from '@/lib/utils';
 
 import type {PlaceAction} from './place-actions';
 import {ActionRows} from './place-actions-picker';
-import {BRANCH_LINE} from './place-format';
-import {SidebarAction} from './sidebar-parts';
+import {BRANCH_LINE, PLACE_ICON_BUTTON} from './place-format';
 
 /** Why a branch can't be switched to right now. */
 const WAITING =
@@ -32,7 +31,7 @@ const WAITING =
  * opens.
  */
 export function BranchPicker({
-  asAction = false,
+  icon,
   projectId,
   placement,
   repo,
@@ -47,8 +46,8 @@ export function BranchPicker({
   onNewWorktree,
   actions = [],
 }: {
-  /** Drawn as one of the place row's hover actions, a branch icon, rather than as a line under its name. */
-  asAction?: boolean;
+  /** Drawn as the place row's own icon, made a button, rather than as a line under its name. */
+  icon?: ReactNode;
   projectId: string;
   /** Whose branches: Local's, or Cloud's on the project's machine. */
   placement: Placement;
@@ -243,16 +242,13 @@ export function BranchPicker({
           .catch(() => setBranches([]));
       }}
     >
-      {asAction ? (
+      {icon ? (
         <PopoverTrigger
-          render={
-            <SidebarAction
-              title={repo ? `Switch ${repo}'s branch` : 'Switch branch'}
-              aria-label={repo ? `Switch ${repo}'s branch` : 'Switch branch'}
-            />
-          }
+          className={PLACE_ICON_BUTTON}
+          title={repo ? `Switch ${repo}'s branch` : 'Switch branch'}
+          aria-label={repo ? `Switch ${repo}'s branch` : 'Switch branch'}
         >
-          <GitBranchIcon size={14} />
+          {icon}
         </PopoverTrigger>
       ) : (
         <PopoverTrigger
