@@ -16,7 +16,6 @@ import {
   GlobeIcon,
   KeyRoundIcon,
   LaptopIcon,
-  LayersIcon,
   RefreshCwIcon,
 } from 'lucide-react';
 import type {ReactNode} from 'react';
@@ -50,7 +49,6 @@ export function worktreeMenu({
   onRename,
   onRemoving,
   openConflicts,
-  openTerminal,
 }: {
   project: Project;
   worktree: Worktree;
@@ -72,8 +70,6 @@ export function worktreeMenu({
   /** Marks the worktree as being removed (its id), and unmarks it (null) once that's over. */
   onRemoving: (worktreeId: string | null) => void;
   openConflicts?: () => void;
-  /** Goes to the worktree and brings a terminal tab there to the front. */
-  openTerminal?: () => void;
 }): ReactNode {
   const usable = !busy && !worktree.problem;
   const target = defaultBranch ?? 'the default branch';
@@ -159,12 +155,7 @@ export function worktreeMenu({
         Rename
       </DropdownMenuItem>
       {placement === 'local' &&
-        placeItems(
-          project.id,
-          worktree.id,
-          worktree.repos[0]?.path ?? null,
-          openTerminal,
-        )}
+        placeItems(project.id, worktree.id, worktree.repos[0]?.path ?? null)}
       <DropdownMenuSeparator />
       {move}
       {move && <DropdownMenuSeparator />}
@@ -264,7 +255,6 @@ export function mainMenu({
   run,
   mergeBlocked,
   folder,
-  openTerminal,
   cloudItems,
   openConflicts,
   onNewThread,
@@ -284,7 +274,6 @@ export function mainMenu({
   mergeBlocked: boolean;
   /** Local's folder, for its folder items. */
   folder: string | null;
-  openTerminal?: () => void;
   /** Cloud's own items, in place of Local's folder items. */
   cloudItems: ReactNode;
   openConflicts?: () => void;
@@ -311,7 +300,7 @@ export function mainMenu({
           Pull {branch}
         </DropdownMenuItem>
       )}
-      {pl === 'local' && placeItems(project.id, null, folder, openTerminal)}
+      {pl === 'local' && placeItems(project.id, null, folder)}
       {pl === 'cloud' && cloudItems}
       {openConflicts && status && hasConflicts(status.current) && (
         <>
@@ -448,12 +437,11 @@ export function cloudMenuItems({
   );
 }
 
-/** A place's folder: a terminal tab in it, shown in the file manager, or its path to paste somewhere. */
+/** A place's folder: shown in the file manager, or its path to paste somewhere. */
 function placeItems(
   projectId: string,
   worktreeId: string | null,
   path: string | null,
-  openTerminal?: () => void,
 ) {
   const local = localApi();
   const reveal = () =>
@@ -466,12 +454,6 @@ function placeItems(
   return (
     <>
       <DropdownMenuSeparator />
-      {openTerminal && (
-        <DropdownMenuItem onClick={openTerminal}>
-          <LayersIcon size={13} />
-          Open Artefacts
-        </DropdownMenuItem>
-      )}
       {local && (
         <DropdownMenuItem onClick={reveal}>
           <FolderOpenIcon size={13} />

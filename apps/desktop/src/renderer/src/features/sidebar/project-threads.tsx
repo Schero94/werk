@@ -35,7 +35,6 @@ export function ProjectThreads({
   local,
   onOpenThread,
   onOpenConflicts,
-  onOpenTerminal,
   onOpenCloudSettings,
 }: {
   project: Project;
@@ -45,8 +44,6 @@ export function ProjectThreads({
   local: readonly [WorktreeStatus | null, () => Promise<void>];
   onOpenThread?: () => void;
   onOpenConflicts?: (place: Place) => void;
-  /** Goes to a place and brings a terminal tab there to the front. */
-  onOpenTerminal?: (place: Place) => void;
   /** Opens Settings → Cloud, where the cloud sandbox is set up. */
   onOpenCloudSettings?: () => void;
 }): ReactNode {
@@ -58,12 +55,6 @@ export function ProjectThreads({
           worktreeId,
           ...(placement === 'cloud' && {placement}),
         })
-    : undefined;
-
-  /** Opens a terminal tab in Local (null) or a worktree, when the app offers them. */
-  const openTerminal = onOpenTerminal
-    ? (worktreeId: string | null) => () =>
-        onOpenTerminal({projectId: project.id, worktreeId})
     : undefined;
 
   const active = workspace.activeProjectId === project.id;
@@ -203,7 +194,6 @@ export function ProjectThreads({
       placement={pl}
       status={pl === 'local' ? localStatus : cloudStatus}
       folder={folder}
-      openTerminal={openTerminal}
       cloudItems={cloudMenuItems({
         project,
         busy,

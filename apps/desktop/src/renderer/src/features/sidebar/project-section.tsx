@@ -203,7 +203,6 @@ export function ProjectSection({
           local={local}
           onOpenThread={onOpenThread}
           onOpenConflicts={onOpenConflicts}
-          onOpenTerminal={onOpenTerminal}
           onOpenCloudSettings={onOpenCloudSettings}
         />
       </div>

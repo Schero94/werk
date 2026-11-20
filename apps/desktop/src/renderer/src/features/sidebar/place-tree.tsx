@@ -62,7 +62,6 @@ export function PlaceTree({
   placement: pl,
   status,
   folder,
-  openTerminal,
   cloudItems,
   renaming,
   onRenaming,
@@ -74,8 +73,6 @@ export function PlaceTree({
   status: WorktreeStatus | null;
   /** The project's first folder: Local's path, where its terminal opens. */
   folder: string | null;
-  /** Opens a terminal tab in Local (null) or a worktree, when the app offers them. */
-  openTerminal?: (worktreeId: string | null) => () => void;
   /** Cloud's own menu items. */
   cloudItems: ReactNode;
   /** The worktree whose name is being edited in place. */
@@ -208,7 +205,6 @@ export function PlaceTree({
           run,
           mergeBlocked: worktrees.some(stuck),
           folder,
-          openTerminal: openTerminal?.(null),
           cloudItems,
           openConflicts: openConflicts && (() => openConflicts(null, pl)),
           onNewThread: localNewThread,
@@ -316,7 +312,6 @@ export function PlaceTree({
               onRename: () => onRenaming(w.id),
               onRemoving,
               openConflicts: openConflicts && (() => openConflicts(w.id, pl)),
-              openTerminal: pl === 'local' ? openTerminal?.(w.id) : undefined,
             })}
           />
           {blocked && localBranch && (
