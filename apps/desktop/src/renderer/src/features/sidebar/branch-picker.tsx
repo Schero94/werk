@@ -20,6 +20,10 @@ import {ActionRows} from './place-actions-picker';
 import {BRANCH_LINE} from './place-format';
 import {SidebarAction} from './sidebar-parts';
 
+/** Why a branch can't be switched to right now. */
+const WAITING =
+  'Switching waits for the git change under way. ⌘↵ still opens it in a new worktree.';
+
 /**
  * Local's branch, as a command-menu popover: type to filter or name a new branch, arrows to move, Enter to switch
  * (or create), ⌘Enter to open the highlighted branch in a new worktree instead. When switching isn't clean (uncommitted
@@ -56,6 +60,7 @@ export function BranchPicker({
   current: string | null;
   /** Local's uncommitted files, which come along when it switches. */
   dirty: number;
+  /** A git change is under way: switching waits for it, but the picker still opens to make a worktree. */
   disabled: boolean;
   /** Checks a branch out in Local; with `create`, cuts it as a new branch first. */
   onSwitch: (branch: string, create?: boolean) => void;
@@ -188,8 +193,10 @@ export function BranchPicker({
       return then(item.choice.act)();
     }
 
-    if (item.kind === 'create') return then(() => onSwitch(q, true))();
     if (item.kind === 'worktree') return then(onNewWorktree)();
+    // A worktree for a branch (⌘) still goes ahead: the host makes it once the change under way is done.
+    if (disabled && !(item.kind === 'branch' && alt)) return;
+    if (item.kind === 'create') return then(() => onSwitch(q, true))();
 
     if (item.kind === 'action') {
       if (item.action.blocked) return;
@@ -238,7 +245,6 @@ export function BranchPicker({
     >
       {asAction ? (
         <PopoverTrigger
-          disabled={disabled}
           render={
             <SidebarAction
               title={repo ? `Switch ${repo}'s branch` : 'Switch branch'}
@@ -250,7 +256,6 @@ export function BranchPicker({
         </PopoverTrigger>
       ) : (
         <PopoverTrigger
-          disabled={disabled}
           title={repo ? `${repo}'s branches` : 'Branches'}
           className={cn(
             BRANCH_LINE,
@@ -330,8 +335,12 @@ export function BranchPicker({
                   type="button"
                   {...hover(0)}
                   onClick={() => run(items[0])}
-                  title={`Create ${q} from ${current ?? 'HEAD'} and switch ${place} to it`}
-                  className={row}
+                  title={
+                    disabled
+                      ? WAITING
+                      : `Create ${q} from ${current ?? 'HEAD'} and switch ${place} to it`
+                  }
+                  className={cn(row, disabled && 'opacity-50')}
                 >
                   <PlusIcon size={14} className="shrink-0 text-muted-ink" />
                   <span className="min-w-0 flex-1 truncate">
@@ -378,9 +387,15 @@ export function BranchPicker({
                         ? `${place} is on ${b.name}`
                         : b.heldBy
                           ? `In the ${b.heldBy} worktree`
-                          : `Check out ${b.name} in ${place}`
+                          : disabled
+                            ? WAITING
+                            : `Check out ${b.name} in ${place}`
                     }
-                    className={cn('group/branch', row)}
+                    className={cn(
+                      'group/branch',
+                      row,
+                      disabled && !isCurrent && 'text-muted-ink',
+                    )}
                   >
                     {b.heldBy ? (
                       <GitForkIcon

@@ -24,11 +24,16 @@ import {
   type Creating,
   type PlaceShared,
   PlaceTree,
+  type Removing,
 } from './place-tree';
 import {placesSignature, sidebarThreads} from './project-places';
 import {useGitActions} from './use-git-actions';
 import {useWorktreeStatus} from './use-worktree-status';
 import {cloudMenuItems} from './worktree-menu';
+
+let turns = 0;
+/** The order worktrees were asked to be made or removed in, which is the order the host gets to them. */
+const nextTurn = () => ++turns;
 
 /**
  * A git project's places. A thread belongs to a place: Local, the project's own folders, or one of its worktrees; each
@@ -94,7 +99,7 @@ export function ProjectThreads({
   );
 
   const git = useGitActions(project, threads, reloadLocal, reloadCloud);
-  const {busy, setBusy, notice, setNotice, run, reload} = git;
+  const {busy, notice, setNotice, run, reload} = git;
   /** The machine a new worktree is being named for, or null. */
   const [naming, setNaming] = useState<Placement | null>(null);
   /** The dialog was opened from outside the sidebar (the palette): a new thread opens in the worktree it makes. */
@@ -103,10 +108,10 @@ export function ProjectThreads({
   const [openingPreview, setOpeningPreview] = useState(false);
   /** The worktree whose name is being edited in place. */
   const [renaming, setRenaming] = useState<string | null>(null);
-  /** The worktree being removed: its row says so until it's gone (or the removal failed). */
-  const [removing, setRemoving] = useState<string | null>(null);
-  /** The worktree being made: a row says so where it will appear, until it does (or making it failed). */
-  const [creating, setCreating] = useState<Creating | null>(null);
+  /** The worktrees being removed: each row says so until it's gone (or the removal failed). */
+  const [removing, setRemoving] = useState<Removing[]>([]);
+  /** The worktrees being made: a row each says so where it will appear, until it does (or making it failed). */
+  const [creating, setCreating] = useState<Creating[]>([]);
   /** The machine whose places show: this computer's or Cloud's. */
   const [side, setSide] = useMachineSide(project.id);
 
@@ -143,8 +148,8 @@ export function ProjectThreads({
   /**
    * Makes a worktree behind the scenes. Its row appears where it will land, saying it's being made, and a notice says
    * so too, as the sidebar may be folded or hidden (from the palette): checking out a big repository takes a while.
-   * Refreshing every place's git status can take longer still (Cloud's especially), so it carries on behind, holding
-   * the git actions that would race it. `after`: a new thread opens in it once it's made.
+   * Nothing waits for it to be allowed: while another worktree is being made or removed the host lines it up behind,
+   * and its row says it's waiting. `after`: a new thread opens in it once it's made.
    */
   const createWorktree = (input: CreateWorktreeInput, after = false) => {
     const placement = input.placement ?? 'local';
@@ -154,14 +159,16 @@ export function ProjectThreads({
     );
 
     const name = input.name ?? (branch || 'New worktree');
-
-    setCreating({
+    const entry: Creating = {
       placement,
       name,
       branch: branch || null,
       from: input.existing ? null : (input.from ?? null),
       since: Date.now(),
-    });
+      turn: nextTurn(),
+    };
+
+    setCreating(all => [...all, entry]);
 
     const progress = showNotice({
       tone: 'busy',
@@ -175,7 +182,6 @@ export function ProjectThreads({
       sticky: true,
     });
 
-    setBusy(true);
     void host
       .createWorktree(project.id, input)
       .then(result => {
@@ -193,8 +199,40 @@ export function ProjectThreads({
       )
       .finally(() => {
         dismissNotice(progress);
-        setCreating(null);
-        void reload().finally(() => setBusy(false));
+        setCreating(all => all.filter(c => c !== entry));
+        void reload();
+      });
+  };
+
+  /**
+   * Removes a worktree behind the scenes, its row saying so until the sidebar has read git again (so it never looks idle
+   * while it's still listed). Like making one, it lines up behind any other worktree being made or removed.
+   */
+  const removeWorktree = (
+    worktreeId: string,
+    placement: Placement,
+    force: boolean,
+  ) => {
+    // Removing deletes the folder and its branch, which can take a while on a big checkout.
+    const progress = showNotice({
+      tone: 'busy',
+      title: 'Removing worktree',
+      lines: ['This might take a few seconds'],
+      sticky: true,
+    });
+
+    const entry: Removing = {worktreeId, placement, turn: nextTurn()};
+    setRemoving(all => [...all, entry]);
+
+    void host
+      .removeWorktree(project.id, worktreeId, {threads: 'archive', force})
+      .then(result => setNotice({result}))
+      .catch(err => setNotice({error: ipcErrorMessage(err)}))
+      .finally(() => {
+        dismissNotice(progress);
+        void reload().finally(() =>
+          setRemoving(all => all.filter(r => r !== entry)),
+        );
       });
   };
 
@@ -220,7 +258,8 @@ export function ProjectThreads({
   const shared: PlaceShared = {
     project,
     threads,
-    git,
+    // A worktree being made or removed holds the project's other git changes, which the host would refuse meanwhile.
+    git: {...git, busy: busy || creating.length > 0 || removing.length > 0},
     placeOf: (key: string, own: ThreadSummary[]) => ({
       active: activePlace === key,
       onOpenThread,
@@ -236,7 +275,9 @@ export function ProjectThreads({
     openConflicts,
     onNewWorktree: setNaming,
     creating,
+    removing,
     onCreateWorktree: input => createWorktree(input),
+    onRemoveWorktree: removeWorktree,
   };
 
   const tree = (pl: Placement) => (
@@ -256,8 +297,6 @@ export function ProjectThreads({
       })}
       renaming={renaming}
       onRenaming={setRenaming}
-      removing={removing}
-      onRemoving={setRemoving}
     />
   );
 
@@ -282,7 +321,7 @@ export function ProjectThreads({
       <div aria-busy={busy}>
         {nodes}
         {/* A worktree being made or removed says so on its own row. */}
-        {busy && !removing && !creating && (
+        {busy && (
           <div
             role="status"
             className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-ink"

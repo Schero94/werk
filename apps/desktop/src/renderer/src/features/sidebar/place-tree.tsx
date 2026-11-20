@@ -54,10 +54,18 @@ export interface PlaceShared {
   /** Opens the conflicts page for a main checkout (null) or a worktree, when the app offers one. */
   openConflicts?: (worktreeId: string | null, placement?: Placement) => void;
   onNewWorktree: (placement: Placement) => void;
-  /** The worktree being made, if any. */
-  creating: Creating | null;
+  /** The worktrees being made. */
+  creating: Creating[];
+  /** The worktrees being removed. */
+  removing: Removing[];
   /** Makes a worktree behind the scenes, with its row and a notice saying so. */
   onCreateWorktree: (input: CreateWorktreeInput) => void;
+  /** Removes a worktree behind the scenes, with its row and a notice saying so. */
+  onRemoveWorktree: (
+    worktreeId: string,
+    placement: Placement,
+    force: boolean,
+  ) => void;
 }
 
 /** A worktree being made: what its row shows until it lands. */
@@ -68,8 +76,29 @@ export interface Creating {
   branch: string | null;
   /** The branch a new one is cut from. */
   from: string | null;
-  /** When it started: a worktree made since is this one, so the stand-in steps aside for it. */
+  /** When it started: a worktree made since, by its name, is this one, so the stand-in steps aside for it. */
   since: number;
+  /** Its place in line among worktrees being made or removed on the machine. */
+  turn: number;
+}
+
+/** A worktree being removed. */
+export interface Removing {
+  worktreeId: string;
+  placement: Placement;
+  /** Its place in line among worktrees being made or removed on the machine. */
+  turn: number;
+}
+
+/** Whether a worktree operation waits for an earlier one on the same machine: the host does one at a time. */
+function waits(
+  shared: PlaceShared,
+  placement: Placement,
+  turn: number,
+): boolean {
+  return [...shared.creating, ...shared.removing].some(
+    o => o.placement === placement && o.turn < turn,
+  );
 }
 
 /**
@@ -84,8 +113,6 @@ export function PlaceTree({
   cloudItems,
   renaming,
   onRenaming,
-  removing,
-  onRemoving,
 }: {
   shared: PlaceShared;
   placement: Placement;
@@ -97,9 +124,6 @@ export function PlaceTree({
   /** The worktree whose name is being edited in place. */
   renaming: string | null;
   onRenaming: (worktreeId: string | null) => void;
-  /** The worktree being removed: its row says so until it's gone (or the removal failed). */
-  removing: string | null;
-  onRemoving: (worktreeId: string | null) => void;
 }): ReactNode {
   const {project, threads, git, placeOf, openConflicts} = shared;
   const {busy, run} = git;
@@ -241,7 +265,6 @@ export function PlaceTree({
           project,
           placement: pl,
           status,
-          busy,
           folder,
           cloudItems,
           openConflicts: openConflicts && (() => openConflicts(null, pl)),
@@ -272,7 +295,7 @@ export function PlaceTree({
 
       const blocked = stuck(w);
       const last = Math.max(0, ...own.map(t => t.updatedAt));
-      const going = removing === w.id;
+      const going = shared.removing.find(r => r.worktreeId === w.id);
       /** Its git actions, in its row's actions picker. */
       const actions = worktreeActions({
         project,
@@ -316,6 +339,7 @@ export function PlaceTree({
                   folders={w.repos.length}
                   threads={own.length}
                   cloud={pl === 'cloud'}
+                  waiting={waits(shared, pl, going.turn)}
                 />
               )
             }
@@ -358,7 +382,7 @@ export function PlaceTree({
               merged,
               placement: pl,
               onRename: () => onRenaming(w.id),
-              onRemoving,
+              onRemove: force => shared.onRemoveWorktree(w.id, pl, force),
               openConflicts: openConflicts && (() => openConflicts(w.id, pl)),
             })}
           />
@@ -374,25 +398,30 @@ export function PlaceTree({
       );
     });
 
-  // The worktree being made stands where it will appear, last, until it's in the list.
-  const creating = shared.creating;
-  const pending = creating &&
-    creating.placement === pl &&
-    !worktrees.some(w => w.createdAt >= creating.since) && (
-      <div key="creating">
+  // Worktrees being made stand where they will appear, last, until they're in the list.
+  const pending = shared.creating
+    .filter(
+      c =>
+        c.placement === pl &&
+        !worktrees.some(w => w.createdAt >= c.since && w.name === c.name),
+    )
+    .map(c => (
+      <div key={`creating-${c.turn}`}>
         <PlaceHeader
           kind="worktree"
-          name={creating.name}
-          tooltip={`${creating.name} · worktree, being made`}
+          name={c.name}
+          tooltip={`${c.name} · worktree, being made`}
           branch={null}
-          pending={<CreatingLine creating={creating} />}
+          pending={
+            <CreatingLine creating={c} waiting={waits(shared, pl, c.turn)} />
+          }
           base={null}
           merged={false}
           menu={null}
           onNewThread={() => {}}
         />
       </div>
-    );
+    ));
 
   return (
     <>
@@ -496,8 +525,18 @@ function worktreeBranch(w: Worktree): ReactNode {
   return null;
 }
 
+/** What a worktree being made or removed says while another goes first. */
+const WAITING_LINE = 'Starts once the worktree before it is done';
+
 /** A worktree being made, in place of its branch line: a spinner, with what's happening on hover. */
-function CreatingLine({creating}: {creating: Creating}) {
+function CreatingLine({
+  creating,
+  waiting,
+}: {
+  creating: Creating;
+  /** Another worktree is being made or removed first. */
+  waiting: boolean;
+}) {
   const {name, branch, from, placement} = creating;
   let checkout = 'Cutting a new branch';
   if (branch)
@@ -521,13 +560,16 @@ function CreatingLine({creating}: {creating: Creating}) {
         }
       >
         <SpinnerIcon size={10} className="shrink-0" />
-        <span className="min-w-0 truncate">Creating…</span>
+        <span className="min-w-0 truncate">
+          {waiting ? 'Waiting…' : 'Creating…'}
+        </span>
       </TooltipTrigger>
       <TooltipContent
         side="right"
         className="flex-col items-start gap-0.5 py-2"
       >
         <span className="font-medium">Creating {name}</span>
+        {waiting && <span>{WAITING_LINE}</span>}
         {steps.map(step => (
           <span key={step}>{step}</span>
         ))}
@@ -546,12 +588,15 @@ function RemovingLine({
   folders,
   threads,
   cloud,
+  waiting,
 }: {
   name: string;
   branch: string;
   folders: number;
   threads: number;
   cloud: boolean;
+  /** Another worktree is being made or removed first. */
+  waiting: boolean;
 }) {
   const steps = [
     `Deleting its ${folders > 1 ? `${folders} folders` : 'folder'}${cloud ? ' from Cloud' : ''}`,
@@ -572,7 +617,9 @@ function RemovingLine({
         }
       >
         <SpinnerIcon size={10} className="shrink-0" />
-        <span className="min-w-0 truncate">Removing…</span>
+        <span className="min-w-0 truncate">
+          {waiting ? 'Waiting…' : 'Removing…'}
+        </span>
       </TooltipTrigger>
       <TooltipContent
         // Centred on the line: the shared tooltip pins a side arrow to the popup's middle.
@@ -580,6 +627,7 @@ function RemovingLine({
         className="flex-col items-start gap-0.5 py-2"
       >
         <span className="font-medium">Removing {name}</span>
+        {waiting && <span>{WAITING_LINE}</span>}
         {steps.map(step => (
           <span key={step}>{step}</span>
         ))}

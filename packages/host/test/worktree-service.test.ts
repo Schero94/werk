@@ -139,6 +139,37 @@ test('a worktree made from another branch merges into that branch, not the defau
   host.dispose();
 });
 
+test('a worktree asked for while another is being removed is made once the removal is done', async () => {
+  const {h, projectId, worktree, stored, host} = await setup();
+  const {id: old, path} = await worktree('old');
+
+  // Both asked for at once: the second waits its turn rather than being refused.
+  const [removed, made] = await Promise.all([
+    h.removeWorktree(projectId, old, {threads: 'archive', force: false}),
+    h.createWorktree(projectId, {branch: 'new'}),
+  ]);
+
+  assert.match(removed.message, /Removed the worktree/);
+  assert.equal(stored(old), undefined);
+  assert.ok(!existsSync(path));
+  assert.equal(stored(made.worktreeId!)!.repos[0]!.branch, 'new');
+
+  // And the other way round, a removal asked for while one is being made.
+  const [again, gone] = await Promise.all([
+    h.createWorktree(projectId, {branch: 'newer'}),
+    h.removeWorktree(projectId, made.worktreeId!, {
+      threads: 'archive',
+      force: false,
+    }),
+  ]);
+
+  assert.equal(stored(made.worktreeId!), undefined);
+  assert.match(gone.message, /Removed the worktree/);
+  assert.equal(stored(again.worktreeId!)!.repos[0]!.branch, 'newer');
+
+  host.dispose();
+});
+
 test('merging with uncommitted work is blocked until the user says to commit it', async () => {
   const {h, projectId, work, worktree, host} = await setup();
   const {id, path} = await worktree('feat');

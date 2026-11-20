@@ -73,16 +73,17 @@ export class GitLocks {
   }
 
   /**
-   * A worktree operation: refused while another runs on the same project and machine, then held over the project and
-   * the keys of every repository folder it may touch (resolved by `repos`, while the project is already marked busy),
-   * so commits there wait for it and it waits for ones already under way.
+   * A worktree operation: refused while another runs on the same project and machine (or, with `wait`, run after it),
+   * then held over the project and the keys of every repository folder it may touch (resolved by `repos`, while the
+   * project is already marked busy), so commits there wait for it and it waits for ones already under way.
    */
   async exclusive<T>(
     projectKey: string,
     repos: () => Promise<readonly string[]>,
     work: () => Promise<T>,
+    wait = false,
   ): Promise<T> {
-    if (this.busy(projectKey))
+    if (!wait && this.busy(projectKey))
       throw new Error(
         'Another worktree operation on this project is still running.',
       );

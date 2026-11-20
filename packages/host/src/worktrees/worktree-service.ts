@@ -171,12 +171,15 @@ export function worktreePlaces(ctx: AppContext) {
 
   /**
    * One git change at a time per machine of a project: Local's and Cloud's run independently. It also holds every
-   * checkout of the project on that machine, so a commit there waits for it rather than racing it.
+   * checkout of the project on that machine, so a commit there waits for it rather than racing it. Another one already
+   * running refuses it, unless `wait`: making and removing worktrees line up behind each other instead, as starting
+   * one while another is still being made or removed is ordinary, and neither depends on how the other turns out.
    */
   function exclusive<T>(
     projectId: string,
     placement: Placement,
     fn: () => Promise<T>,
+    wait = false,
   ): Promise<T> {
     return ctx.gitLocks.exclusive(
       GitLocks.project(projectId, placement),
@@ -203,6 +206,7 @@ export function worktreePlaces(ctx: AppContext) {
         );
       },
       fn,
+      wait,
     );
   }
 
@@ -664,46 +668,51 @@ export function worktreeService(ctx: AppContext) {
   const create: Handlers['createWorktree'] = (projectId, input) => {
     const placement = input.placement ?? 'local';
 
-    return exclusive(projectId, placement, async () => {
-      const m = machineFor(projectId, placement);
-      const roots = await requireRoots(m);
-      const id = randomUUID();
-      const branch = input.branch ?? `rokura/${id.slice(0, 8)}`;
-      const repos = input.existing
-        ? await wt.existingBranchWorktrees(
-            roots,
-            m.dirFor(id),
-            input.existing,
-            m.g,
-          )
-        : await wt.createWorktrees(
-            roots,
-            m.dirFor(id),
-            branch,
-            input.from,
-            m.g,
-          );
+    return exclusive(
+      projectId,
+      placement,
+      async () => {
+        const m = machineFor(projectId, placement);
+        const roots = await requireRoots(m);
+        const id = randomUUID();
+        const branch = input.branch ?? `rokura/${id.slice(0, 8)}`;
+        const repos = input.existing
+          ? await wt.existingBranchWorktrees(
+              roots,
+              m.dirFor(id),
+              input.existing,
+              m.g,
+            )
+          : await wt.createWorktrees(
+              roots,
+              m.dirFor(id),
+              branch,
+              input.from,
+              m.g,
+            );
 
-      const on = repos[0]?.branch ?? branch;
-      const name = input.name && input.name !== on ? input.name : undefined;
-      store.addWorktree(projectId, {
-        id,
-        ...(name && {name}),
-        createdAt: Date.now(),
-        repos,
-        ...(placement === 'cloud' && {placement: 'cloud' as const}),
-      });
+        const on = repos[0]?.branch ?? branch;
+        const name = input.name && input.name !== on ? input.name : undefined;
+        store.addWorktree(projectId, {
+          id,
+          ...(name && {name}),
+          createdAt: Date.now(),
+          repos,
+          ...(placement === 'cloud' && {placement: 'cloud' as const}),
+        });
 
-      ctx.activate(projectId, null, id, placement);
-      const tracking =
-        input.existing && on !== input.existing
-          ? `, tracking ${input.existing}`
-          : '';
+        ctx.activate(projectId, null, id, placement);
+        const tracking =
+          input.existing && on !== input.existing
+            ? `, tracking ${input.existing}`
+            : '';
 
-      return result(`Created ${name ?? 'a worktree'} on ${on}${tracking}.`, {
-        worktreeId: id,
-      });
-    });
+        return result(`Created ${name ?? 'a worktree'} on ${on}${tracking}.`, {
+          worktreeId: id,
+        });
+      },
+      true,
+    );
   };
 
   const fetch: Handlers['fetchBranches'] = async (
@@ -989,19 +998,24 @@ export function worktreeService(ctx: AppContext) {
     const w = worktree(project(projectId), worktreeId);
     const placement = placementOf(w);
 
-    return exclusive(projectId, placement, async () => {
-      const removed = await closeWorktree(projectId, worktreeId, input);
-      const main = placement === 'cloud' ? 'Cloud' : 'Local';
+    return exclusive(
+      projectId,
+      placement,
+      async () => {
+        const removed = await closeWorktree(projectId, worktreeId, input);
+        const main = placement === 'cloud' ? 'Cloud' : 'Local';
 
-      return result(
-        input.threads === 'local'
-          ? `Removed the worktree; its threads moved to ${main}.`
-          : input.threads === 'archive'
-            ? 'Removed the worktree and archived its threads.'
-            : 'Removed the worktree.',
-        removed,
-      );
-    });
+        return result(
+          input.threads === 'local'
+            ? `Removed the worktree; its threads moved to ${main}.`
+            : input.threads === 'archive'
+              ? 'Removed the worktree and archived its threads.'
+              : 'Removed the worktree.',
+          removed,
+        );
+      },
+      true,
+    );
   };
 
   const resolveConflict: Handlers['resolveConflict'] = (place, input) =>

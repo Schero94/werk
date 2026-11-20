@@ -23,7 +23,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {host, local as localApi} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
-import {dismissNotice, showNotice} from '@/lib/notify';
 
 import {hasConflicts} from './place-format';
 import type {Run} from './use-git-actions';
@@ -43,7 +42,7 @@ export function worktreeMenu({
   merged,
   placement,
   onRename,
-  onRemoving,
+  onRemove,
   openConflicts,
 }: {
   project: Project;
@@ -59,8 +58,11 @@ export function worktreeMenu({
   /** The machine it's on. */
   placement: Placement;
   onRename: () => void;
-  /** Marks the worktree as being removed (its id), and unmarks it (null) once that's over. */
-  onRemoving: (worktreeId: string | null) => void;
+  /**
+   * Removes it behind the scenes, its row saying so. Never held back by other git work: the host removes it once that's
+   * done.
+   */
+  onRemove: (force: boolean) => void;
   openConflicts?: () => void;
 }): ReactNode {
   const usable = !busy && !worktree.problem;
@@ -83,7 +85,6 @@ export function worktreeMenu({
   const remove = (
     <DropdownMenuItem
       variant="destructive"
-      disabled={busy}
       onClick={() => {
         const dirty = ws?.dirty ?? 0;
         const threads =
@@ -105,25 +106,7 @@ export function worktreeMenu({
           )
         )
           return;
-        // Removing deletes the folder and its branch, which can take a while on a big checkout.
-        const progress = showNotice({
-          tone: 'busy',
-          title: 'Removing worktree',
-          lines: ['This might take a few seconds'],
-          sticky: true,
-        });
-
-        onRemoving(worktree.id);
-
-        // The row stays marked until the sidebar has reloaded, so it never looks idle while it's still listed.
-        void run(() =>
-          host
-            .removeWorktree(project.id, worktree.id, {
-              threads: 'archive',
-              force,
-            })
-            .finally(() => dismissNotice(progress)),
-        ).finally(() => onRemoving(null));
+        onRemove(force);
       }}
     >
       <TrashIcon size={13} />
@@ -178,7 +161,6 @@ export function mainMenu({
   project,
   placement,
   status,
-  busy,
   folder,
   cloudItems,
   openConflicts,
@@ -188,7 +170,6 @@ export function mainMenu({
   project: Project;
   placement: Placement;
   status: WorktreeStatus | null;
-  busy: boolean;
   /** Local's folder, for its folder items. */
   folder: string | null;
   /** Cloud's own items, in place of Local's folder items. */
@@ -207,7 +188,7 @@ export function mainMenu({
             <ComposeIcon size={13} />
             New thread
           </DropdownMenuItem>
-          <DropdownMenuItem disabled={busy} onClick={onNewWorktree}>
+          <DropdownMenuItem onClick={onNewWorktree}>
             <PlusIcon size={13} />
             New worktree…
           </DropdownMenuItem>

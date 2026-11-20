@@ -103,6 +103,28 @@ test('a second worktree operation on a project is refused; another machine or pr
   assert.equal(await running, 'first');
 });
 
+test('a worktree operation that waits runs after the one before it instead of being refused', async () => {
+  const locks = new GitLocks();
+  const log: string[] = [];
+  const first = step(log, 'first');
+  const second = step(log, 'second');
+  const key = GitLocks.project('p', 'local');
+  const running = locks.exclusive(key, async () => [], first.work);
+  const waiting = locks.exclusive(key, async () => [], second.work, true);
+
+  await tick();
+  assert.deepEqual(log, ['first start'], 'it waits for the first to finish');
+  first.finish();
+  second.finish();
+  assert.deepEqual(await Promise.all([running, waiting]), ['first', 'second']);
+  assert.deepEqual(log, [
+    'first start',
+    'first end',
+    'second start',
+    'second end',
+  ]);
+});
+
 test('a failed hold lets go, and two spellings of a folder share its lock', async () => {
   const locks = new GitLocks();
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-locks-')));
