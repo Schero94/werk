@@ -268,6 +268,45 @@ test('a steered message joins the running turn after the current calls, without 
   );
 });
 
+test('a turn stopped while a steered message waits leaves the message untaken', async () => {
+  // A command returns its output when the turn stops it, rather than failing, so the step ends normally.
+  const {events, session} = setup(
+    [
+      toolCallStep('run_command', {command: 'echo started; sleep 5'}),
+      textStep('Using tabs.'),
+    ],
+    'approve',
+  );
+
+  const push = events.push.bind(events);
+  let stopped = false;
+
+  events.push = (...e: CoreEvent[]) => {
+    for (const x of e)
+      if (x.type === 'tool.output' && !stopped) {
+        stopped = true;
+        // "Send now" on a steering message: it steers, then the turn is stopped to send it as the next one.
+        session.steer('use tabs');
+        session.cancel();
+      }
+
+    return push(...e);
+  };
+
+  await session.handle({type: 'session.message', text: 'format it'});
+
+  assert.ok(stopped);
+  const types = events.map(e => e.type);
+  assert.ok(!types.includes('turn.steered'));
+  const finished = events.at(-1);
+  assert.equal(
+    finished?.type === 'turn.finished' && finished.status,
+    'cancelled',
+  );
+
+  assert.ok(!session.history.some(m => isSteered(m)));
+});
+
 test('steering during the final reply makes the agent answer it before the turn finishes', async () => {
   const {model, events, session} = setup(
     [textStep('Done.'), textStep('Also done.')],

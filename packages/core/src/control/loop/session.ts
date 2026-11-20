@@ -763,9 +763,13 @@ export class Session {
     ]).collect(moment, toldIn(this.messages), step, subject, whole);
   }
 
-  /** Adds the messages the user steered with to the conversation, between two steps. False when there were none. */
+  /**
+   * Adds the messages the user steered with to the conversation, between two steps. False when there were none, or the
+   * turn is being stopped: a stopped turn never reads them, so they go back to the user's queue (or out as the next
+   * turn, when the stop was to send one now) rather than vanishing into a turn that ends before answering.
+   */
   private async takeSteers(): Promise<boolean> {
-    if (this.steers.length === 0) return false;
+    if (this.steers.length === 0 || this.abort?.signal.aborted) return false;
     const read = this.opts.readAttachment;
     const inputs = this.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
 
