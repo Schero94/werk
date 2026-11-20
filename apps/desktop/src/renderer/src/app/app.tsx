@@ -83,6 +83,7 @@ import type {ProjectTabId} from '@/features/projects';
 import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {
   canNewWorktree,
+  PanelThreads,
   requestNewWorktree,
   Sidebar,
   SidebarResizeHandle,
@@ -91,6 +92,7 @@ import {
 } from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
 import {
+  othersNeeding,
   type StripItem,
   type StripPage,
   TabPath,
@@ -233,7 +235,7 @@ export function App() {
 
   const [panelTab, setPanelTab] = useStoredState<PanelTab>(
     'rokura.panel.tab',
-    'files',
+    'threads',
     oneOf(PANEL_TABS),
   );
 
@@ -808,6 +810,29 @@ export function App() {
       void host.newThread(project.id, placeWorktreeId ?? undefined, placement);
   };
 
+  // The threads the path's thread menu lists: this place's, as the sidebar lists them, newest first.
+  const placeThreads = place
+    ? workspace.threads
+        .filter(
+          t =>
+            !t.archivedAt &&
+            !t.automationId &&
+            samePlace(
+              {
+                projectId: t.projectId,
+                worktreeId: t.worktreeId ?? null,
+                placement: t.placement,
+              },
+              place,
+            ),
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+    : [];
+
+  // The other threads here needing you: the panel's Threads tab shows them, and its toggle does while it's closed.
+  const others = othersNeeding(placeThreads, thread?.id);
+
+  // The path's place step, for a git checkout only: a project without git never reads of branches.
   const placeWorktree = placeWorktreeId
     ? project?.worktrees.find(w => w.id === placeWorktreeId)
     : undefined;
@@ -1283,7 +1308,14 @@ export function App() {
           onTogglePanel={
             showingThreadArea ? () => setPanelOpen(open => !open) : undefined
           }
-          panelTabs={<PanelTabs tab={panelTab} onTab={setPanelTab} />}
+          panelTabs={
+            <PanelTabs tab={panelTab} onTab={setPanelTab} need={others} />
+          }
+          panelNeed={
+            others.tone
+              ? {count: others.needing.length, dot: others.tone.dot}
+              : null
+          }
         >
           <Titlebar
             settingsTab={showSettings && !showingMemory ? settingsTab : null}
@@ -1868,6 +1900,13 @@ export function App() {
                       requestAnimationFrame(() => scrollToFile(path));
                     }}
                     onViewAll={openChanges}
+                  />
+                }
+                threads={
+                  <PanelThreads
+                    threads={placeThreads}
+                    currentId={thread?.id ?? null}
+                    onNewThread={newThread}
                   />
                 }
               />

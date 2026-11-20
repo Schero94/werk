@@ -22,6 +22,7 @@ export function WindowBar({
   panelOpen,
   onTogglePanel,
   panelTabs,
+  panelNeed,
   children,
 }: {
   sidebarOpen: boolean;
@@ -35,9 +36,23 @@ export function WindowBar({
   onTogglePanel?: () => void;
   /** The open panel's tabs, drawn above it. */
   panelTabs?: ReactNode;
+  /**
+   * The dot of the most urgent other thread needing you (waiting, interrupted, or finished and unread), and how many
+   * do. With the panel closed its toggle wears the dot, so the Threads tab's signal isn't hidden with it.
+   */
+  panelNeed?: {count: number; dot: string} | null;
   /** Where you are: the breadcrumb and the thread's tabs. */
   children?: ReactNode;
 }) {
+  const need =
+    !panelOpen && onTogglePanel && panelNeed?.count ? panelNeed : null;
+
+  const toggleLabel = panelOpen
+    ? 'Hide right panel'
+    : need
+      ? `Show right panel, ${need.count} ${need.count === 1 ? 'thread needs' : 'threads need'} you`
+      : 'Show right panel';
+
   return (
     // The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome].
     <header
@@ -86,11 +101,25 @@ export function WindowBar({
         <BarButton
           onClick={onTogglePanel}
           disabled={!onTogglePanel}
-          title={panelOpen ? 'Hide right panel' : 'Show right panel'}
-          aria-label={panelOpen ? 'Hide right panel' : 'Show right panel'}
+          title={toggleLabel}
+          aria-label={toggleLabel}
           aria-pressed={panelOpen}
         >
-          <SidebarIcon size={15} className="-scale-x-100" />
+          {/* As on the Threads tab: the dot sits in a notch cut from the icon. The icon is mirrored, so the mask is
+              drawn at the top left to land top right. */}
+          <span className="relative flex">
+            <SidebarIcon
+              size={15}
+              className={cn(
+                '-scale-x-100',
+                need &&
+                  '[mask-image:radial-gradient(circle_at_1px_1px,transparent_6px,black_6.5px)]',
+              )}
+            />
+            {need && (
+              <span className={cn('absolute -top-0.5 -right-0.5', need.dot)} />
+            )}
+          </span>
         </BarButton>
       </div>
     </header>
