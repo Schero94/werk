@@ -40,12 +40,17 @@ export const SkillsView = z.object({
 });
 export type SkillsView = z.infer<typeof SkillsView>;
 
-export const SkillsQuery = z.object({projectId: z.string().optional()});
+/** A project's skills; with `worktreeId`, its folders' skills are read from that worktree's copies. */
+export const SkillsQuery = z.object({
+  projectId: z.string().optional(),
+  worktreeId: z.string().optional(),
+});
 export type SkillsQuery = z.infer<typeof SkillsQuery>;
 
 /** Opens a skill's `SKILL.md` in its default app, or shows it in the file manager. Only listed skills qualify. */
 export const SkillOpen = z.object({
   projectId: z.string().optional(),
+  worktreeId: z.string().optional(),
   file: z.string().min(1),
   action: z.enum(['open', 'reveal']),
 });

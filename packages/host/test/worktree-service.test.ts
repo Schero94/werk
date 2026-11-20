@@ -369,3 +369,45 @@ test('a thread in a worktree sees skills from its worktree, not the main checkou
     host.dispose();
   }
 });
+
+test("the skills listing for a worktree shows the worktree's skills, as its threads see them", async () => {
+  const {h, projectId, work, worktree, host} = await setup();
+
+  try {
+    const {id: wtId, path: wtPath} = await worktree('feat');
+
+    const writeSkill = (root: string, name: string) => {
+      const dir = join(root, '.agents', 'skills', name);
+      mkdirSync(dir, {recursive: true});
+      writeFileSync(
+        join(dir, 'SKILL.md'),
+        `---\nname: ${name}\ndescription: ${name} skill.\n---\nBody.\n`,
+      );
+    };
+
+    writeSkill(work, 'main-only');
+    writeSkill(wtPath, 'wt-only');
+
+    const projectSkills = async (worktreeId?: string) =>
+      (await h.skills({projectId, worktreeId})).skills
+        .filter(s => s.scope === 'project')
+        .map(s => s.name);
+
+    assert.deepEqual(await projectSkills(wtId), ['wt-only']);
+    assert.deepEqual(await projectSkills(), ['main-only']);
+    // An unknown worktree falls back to the main checkout rather than failing.
+    assert.deepEqual(await projectSkills('missing'), ['main-only']);
+
+    // Opening checks the same listing: a worktree's skill can only be opened from that worktree.
+    const wtFile = (await h.skills({projectId, worktreeId: wtId})).skills.find(
+      s => s.name === 'wt-only',
+    )!.file;
+
+    await assert.rejects(
+      async () => h.openSkill({projectId, file: wtFile, action: 'open'}),
+      /Skill not found/,
+    );
+  } finally {
+    host.dispose();
+  }
+});

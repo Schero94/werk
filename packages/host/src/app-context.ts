@@ -37,7 +37,7 @@ import {
 import type {SkillWatch} from './memory/skill-watch';
 import {resolveRuntime} from './runtime';
 import {applySettings} from './settings-apply';
-import {sandboxMounts} from './sources';
+import {sandboxMounts, type StoredWorktree} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
@@ -386,10 +386,26 @@ export class AppContext {
 
   /** The project's folders, where its skills folders live; in a thread's worktree when given one. */
   mcpProject(projectId: string, threadId?: string): McpProject | undefined {
-    const project = this.store.project(projectId);
     const worktree = threadId
       ? this.store.worktreeOf(projectId, threadId)
       : undefined;
+
+    return this.projectIn(projectId, worktree);
+  }
+
+  /** The project's folders as seen from one of its worktrees, by id; its main checkout without one. */
+  projectAt(projectId: string, worktreeId?: string): McpProject | undefined {
+    return this.projectIn(
+      projectId,
+      this.store.projectRepo.worktree(projectId, worktreeId ?? null),
+    );
+  }
+
+  private projectIn(
+    projectId: string,
+    worktree: StoredWorktree | undefined,
+  ): McpProject | undefined {
+    const project = this.store.project(projectId);
 
     return (
       project && {

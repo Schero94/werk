@@ -326,7 +326,12 @@ export function App() {
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
   const mcpIcons = useMcpIcons();
-  const {view: skillsView} = useSkills(session?.projectId ?? null);
+  // The skills the open thread's agent sees: in a worktree, the project's skills folders are the worktree's copies.
+  const {view: skillsView} = useSkills(
+    session?.projectId ?? null,
+    placeWorktreeId,
+  );
+
   const usage = useUsage(workspace);
   const automations = useAutomations();
   const memory = useMemory();
