@@ -51,6 +51,12 @@ const textLength = (node: HastNode): number =>
   (node.value?.length ?? 0) +
   (node.children ?? []).reduce((sum, child) => sum + textLength(child), 0);
 
+const textOf = (node: HastNode): string =>
+  (node.value ?? '') + (node.children ?? []).map(textOf).join('');
+
+/** A bold phrase that ends like a title or label ("For engineers:", "Split Settings."), not mid-sentence. */
+const LEAD_END = /[.:!?)。：！？]\s*$/;
+
 /** A list with a point over this many characters (about 1.5 lines) is a list of findings, not a short list. */
 const LONG_POINT = 100;
 
@@ -187,10 +193,18 @@ const components: Components = {
     'list-disc [li>&]:list-[circle] [&.contains-task-list]:list-none',
   ),
   ol: list('ol', 'list-decimal'),
-  // In a roomy list (see `list`), a point opening with a bold phrase gets it as a line of its own.
+  // In a roomy list (see `list`), a point opening with a bold title gets it as a line of its own.
   li: ({node, className, ...props}) => {
     const first = node?.children.find(c => c.type !== 'text' || c.value.trim());
-    const lead = first?.type === 'element' && first.tagName === 'strong';
+    // Only a lead that ends its own thought: one that runs on ("**Add a button**, and…") stays inline, else the
+    // sentence is split across lines and its rest reads as a stray fragment.
+    // A title the author put on its own line ("**Missing auth check**\nThe route…") is one too.
+    const after = first && node?.children[node.children.indexOf(first) + 1];
+    const lead =
+      first?.type === 'element' &&
+      first.tagName === 'strong' &&
+      (LEAD_END.test(textOf(first)) ||
+        (after?.type === 'text' && after.value.startsWith('\n')));
 
     return (
       <li
