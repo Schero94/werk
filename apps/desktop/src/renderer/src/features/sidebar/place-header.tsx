@@ -233,9 +233,10 @@ export function PlaceHeader({
               {removing ? null : trouble ? (
                 <ProblemMark text={trouble} />
               ) : (
+                SHOW_COUNTS &&
                 status && <Badges status={status} base={base} merged={merged} />
               )}
-              {!removing && threads.length > 0 && (
+              {SHOW_COUNTS && !removing && threads.length > 0 && (
                 <SidebarMeta
                   title={`${threads.length} ${threads.length === 1 ? 'thread' : 'threads'}`}
                 >
@@ -333,6 +334,9 @@ function ConflictBadge({
     </button>
   );
 }
+
+/** Temporarily off: the uncommitted-files badge and thread count on the right of each place's header. */
+const SHOW_COUNTS = false;
 
 /**
  * Beside a place's name: a clock while git changes wait for its threads (with their count when there are several), or

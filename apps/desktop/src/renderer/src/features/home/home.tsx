@@ -207,13 +207,19 @@ const RECENT_LIMIT = 5;
 const TOOLS_LIMIT = 5;
 const SUGGESTED_LIMIT = 3;
 
-/** Recent threads when the project has some, else the MCP tools the agent can use. */
+/**
+ * The project's threads that need you or just finished, if any; nothing when it has threads but none of those; and the
+ * MCP tools the agent can use when it has no threads yet.
+ */
 function StartingPoints({
   threads,
+  hasThreads,
   onOpenThread,
   onOpenMcpSettings,
 }: {
   threads: ThreadSummary[];
+  /** The project has threads, even if none are listed. */
+  hasThreads: boolean;
   onOpenThread: (threadId: string) => void;
   onOpenMcpSettings: () => void;
 }) {
@@ -233,6 +239,8 @@ function StartingPoints({
         ))}
       </ListSection>
     );
+
+  if (hasThreads) return null;
 
   return <Tools onOpenMcpSettings={onOpenMcpSettings} />;
 }
@@ -487,15 +495,29 @@ export function NewThread({
       <div className="w-full overflow-hidden [scrollbar-gutter:stable]">
         <div className="mx-auto w-full max-w-(--content-width) px-8 pb-4">
           <StartingPoints
-            threads={threads
-              .filter(
+            {...(() => {
+              const own = threads.filter(
                 t =>
                   t.projectId === project.id &&
                   t.archivedAt === null &&
                   !t.automationId,
-              )
-              .sort((a, b) => b.updatedAt - a.updatedAt)
-              .slice(0, RECENT_LIMIT)}
+              );
+
+              return {
+                hasThreads: own.length > 0,
+                // Only what needs you or just finished: running, waiting, interrupted, or done and not yet read.
+                threads: own
+                  .filter(
+                    t =>
+                      t.status === 'running' ||
+                      t.status === 'waiting' ||
+                      t.interrupted ||
+                      t.unread,
+                  )
+                  .sort((a, b) => b.updatedAt - a.updatedAt)
+                  .slice(0, RECENT_LIMIT),
+              };
+            })()}
             onOpenThread={onOpenThread}
             onOpenMcpSettings={onOpenMcpSettings}
           />

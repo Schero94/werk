@@ -808,26 +808,6 @@ export function App() {
       void host.newThread(project.id, placeWorktreeId ?? undefined, placement);
   };
 
-  // The threads the path's thread menu lists: this place's, as the sidebar lists them, newest first.
-  const placeThreads = place
-    ? workspace.threads
-        .filter(
-          t =>
-            !t.archivedAt &&
-            !t.automationId &&
-            samePlace(
-              {
-                projectId: t.projectId,
-                worktreeId: t.worktreeId ?? null,
-                placement: t.placement,
-              },
-              place,
-            ),
-        )
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-    : [];
-
-  // The path's place step, for a git checkout only: a project without git never reads of branches.
   const placeWorktree = placeWorktreeId
     ? project?.worktrees.find(w => w.id === placeWorktreeId)
     : undefined;
@@ -1357,14 +1337,6 @@ export function App() {
               place && (
                 <TabPath
                   threadId={thread?.id}
-                  threads={placeThreads}
-                  onOpenThread={id => void host.openThread(id)}
-                  onNewThread={newThread}
-                  onArchive={
-                    thread
-                      ? () => void host.archiveThreads([thread.id], true)
-                      : undefined
-                  }
                   threadTitle={(() => {
                     // A run is named for its automation, which the path already shows, so it reads as its number.
                     const n =
