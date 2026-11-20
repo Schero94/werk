@@ -195,73 +195,6 @@ export function AgentTab({
               }))}
             />
           </SettingsRow>
-          <SettingsRow title="Subagents" description={subagents?.detail}>
-            <SettingsSelect
-              title="Subagents"
-              label={subagents?.label ?? settings.subagentAccess}
-              value={settings.subagentAccess}
-              aria-label="Subagents"
-              onValueChange={value =>
-                void onSave({subagentAccess: value as SubagentAccess})
-              }
-              options={SUBAGENT_ACCESS.map(a => ({
-                value: a.value,
-                label: a.label,
-                description: a.detail,
-                icon:
-                  a.value === 'thread' ? (
-                    <ThreadIcon size={12} />
-                  ) : (
-                    <ReadOnlyIcon size={12} />
-                  ),
-              }))}
-            />
-          </SettingsRow>
-          <SettingsRow
-            title="Subagent steps"
-            description="The most model calls one subagent makes before it stops. Its progress is kept, and the agent can resume it."
-          >
-            <SettingsSelect
-              title="Subagent steps"
-              label={String(settings.subagentMaxSteps)}
-              value={String(settings.subagentMaxSteps)}
-              aria-label="Subagent steps"
-              onValueChange={value =>
-                void onSave({subagentMaxSteps: Number(value)})
-              }
-              options={stepOptions(settings.subagentMaxSteps)}
-            />
-          </SettingsRow>
-          <SettingsRow
-            title="Subagent time limit"
-            description="How long one subagent works before it stops. Its progress is kept, and the agent can resume it."
-          >
-            <SettingsSelect
-              title="Subagent time limit"
-              label={minutes(settings.subagentTimeoutMinutes)}
-              value={String(settings.subagentTimeoutMinutes)}
-              aria-label="Subagent time limit"
-              onValueChange={value =>
-                void onSave({subagentTimeoutMinutes: Number(value)})
-              }
-              options={minuteOptions(settings.subagentTimeoutMinutes)}
-            />
-          </SettingsRow>
-          <SettingsRow
-            title="Subagents at once"
-            description="How many subagents one thread runs at the same time. More wait for a free slot."
-          >
-            <SettingsSelect
-              title="Subagents at once"
-              label={String(settings.subagentMaxConcurrent)}
-              value={String(settings.subagentMaxConcurrent)}
-              aria-label="Subagents at once"
-              onValueChange={value =>
-                void onSave({subagentMaxConcurrent: Number(value)})
-              }
-              options={concurrentOptions(settings.subagentMaxConcurrent)}
-            />
-          </SettingsRow>
           <SettingsRow
             title="Network for commands"
             description={NETWORK_ACCESS[settings.network].detail}
@@ -281,6 +214,63 @@ export function AgentTab({
               }))}
             />
           </SettingsRow>
+        </SettingsCard>
+      </SettingsGroup>
+
+      <SettingsGroup>
+        <SettingsGroupHead>
+          <div className="flex flex-col gap-0.5">
+            <SettingsGroupTitle>Worktrees and threads</SettingsGroupTitle>
+            <SettingsGroupHint>
+              When the agent moves to its own branch or hands work to a new
+              thread.
+            </SettingsGroupHint>
+          </div>
+        </SettingsGroupHead>
+        <SettingsCard>
+          <SettingsRow
+            title="Create worktrees without asking"
+            description="The agent moves its thread into a new or existing worktree without a card. It still asks when there are uncommitted changes."
+          >
+            <Switch
+              checked={settings.autoWorktrees}
+              aria-label="Create worktrees without asking"
+              onCheckedChange={on => void onSave({autoWorktrees: on})}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Start threads without asking"
+            description="The agent starts new threads without a card, in the project and worktree it picked."
+          >
+            <Switch
+              checked={settings.autoThreads}
+              aria-label="Start threads without asking"
+              onCheckedChange={on => void onSave({autoThreads: on})}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Push thread snapshots"
+            description="After each turn, worktree threads save their files to refs/rokura/… in the repository. When on, those refs are also pushed to origin."
+          >
+            <Switch
+              checked={settings.pushSnapshots}
+              aria-label="Push thread snapshots"
+              onCheckedChange={on => void onSave({pushSnapshots: on})}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsGroup>
+
+      <SettingsGroup>
+        <SettingsGroupHead>
+          <div className="flex flex-col gap-0.5">
+            <SettingsGroupTitle>Turns</SettingsGroupTitle>
+            <SettingsGroupHint>
+              How the agent handles each message you send.
+            </SettingsGroupHint>
+          </div>
+        </SettingsGroupHead>
+        <SettingsCard>
           <SettingsRow
             title="Message while the agent is working"
             description={
@@ -321,14 +311,84 @@ export function AgentTab({
               options={stepOptions(settings.maxSteps)}
             />
           </SettingsRow>
+        </SettingsCard>
+      </SettingsGroup>
+
+      <SettingsGroup>
+        <SettingsGroupHead>
+          <div className="flex flex-col gap-0.5">
+            <SettingsGroupTitle>Subagents</SettingsGroupTitle>
+            <SettingsGroupHint>
+              Helpers the agent sends off to look things up or work in parallel.
+            </SettingsGroupHint>
+          </div>
+        </SettingsGroupHead>
+        <SettingsCard>
+          <SettingsRow title="Access" description={subagents?.detail}>
+            <SettingsSelect
+              title="Subagents"
+              label={subagents?.label ?? settings.subagentAccess}
+              value={settings.subagentAccess}
+              aria-label="Subagents"
+              onValueChange={value =>
+                void onSave({subagentAccess: value as SubagentAccess})
+              }
+              options={SUBAGENT_ACCESS.map(a => ({
+                value: a.value,
+                label: a.label,
+                description: a.detail,
+                icon:
+                  a.value === 'thread' ? (
+                    <ThreadIcon size={12} />
+                  ) : (
+                    <ReadOnlyIcon size={12} />
+                  ),
+              }))}
+            />
+          </SettingsRow>
           <SettingsRow
-            title="Push thread snapshots"
-            description="After each turn, worktree threads save their files to refs/rokura/… in the repository. When on, those refs are also pushed to origin."
+            title="Steps"
+            description="The most model calls one subagent makes before it stops. Its progress is kept, and the agent can resume it."
           >
-            <Switch
-              checked={settings.pushSnapshots}
-              aria-label="Push thread snapshots"
-              onCheckedChange={on => void onSave({pushSnapshots: on})}
+            <SettingsSelect
+              title="Subagent steps"
+              label={String(settings.subagentMaxSteps)}
+              value={String(settings.subagentMaxSteps)}
+              aria-label="Subagent steps"
+              onValueChange={value =>
+                void onSave({subagentMaxSteps: Number(value)})
+              }
+              options={stepOptions(settings.subagentMaxSteps)}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Time limit"
+            description="How long one subagent works before it stops. Its progress is kept, and the agent can resume it."
+          >
+            <SettingsSelect
+              title="Subagent time limit"
+              label={minutes(settings.subagentTimeoutMinutes)}
+              value={String(settings.subagentTimeoutMinutes)}
+              aria-label="Subagent time limit"
+              onValueChange={value =>
+                void onSave({subagentTimeoutMinutes: Number(value)})
+              }
+              options={minuteOptions(settings.subagentTimeoutMinutes)}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Running at once"
+            description="How many subagents one thread runs at the same time. More wait for a free slot."
+          >
+            <SettingsSelect
+              title="Subagents at once"
+              label={String(settings.subagentMaxConcurrent)}
+              value={String(settings.subagentMaxConcurrent)}
+              aria-label="Subagents at once"
+              onValueChange={value =>
+                void onSave({subagentMaxConcurrent: Number(value)})
+              }
+              options={concurrentOptions(settings.subagentMaxConcurrent)}
             />
           </SettingsRow>
         </SettingsCard>

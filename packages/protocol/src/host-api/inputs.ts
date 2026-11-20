@@ -58,6 +58,8 @@ export const SettingsUpdate = z.strictObject({
   pushSnapshots: z.boolean().optional(),
   messageWhileRunning: MessageWhileRunning.optional(),
   memoryAskFirst: z.boolean().optional(),
+  autoWorktrees: z.boolean().optional(),
+  autoThreads: z.boolean().optional(),
   turnHistoryMB: z.number().int().min(0).max(1000).optional(),
   maxSteps: z.number().int().min(10).max(10_000).optional(),
   /** Empty or null clears the saved value. */
