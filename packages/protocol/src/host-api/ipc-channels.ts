@@ -178,6 +178,7 @@ export const pushChannels = {
   fullscreenChanged: 'window:fullscreen-changed',
   frameEscape: 'window:frame-escape',
   closeKey: 'window:close-key',
+  newKey: 'window:new-key',
   browserChanged: 'browser:changed',
   findShow: 'find:show',
   findResult: 'find:result',

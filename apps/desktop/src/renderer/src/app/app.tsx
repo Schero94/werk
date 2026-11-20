@@ -580,11 +580,13 @@ export function App() {
   const keys = useRef<{
     toggleTerminal(): void;
     close(): void;
+    newTab(): void;
     cycleTab(step: 1 | -1): void;
     pickTab(n: number | 'last'): void;
   }>({
     toggleTerminal: () => {},
     close: () => window.close(),
+    newTab: () => {},
     cycleTab: () => {},
     pickTab: () => {},
   });
@@ -595,6 +597,7 @@ export function App() {
       canQuickOpen,
       onToggleTerminal: () => keys.current.toggleTerminal(),
       onCloseKey: () => keys.current.close(),
+      onNewKey: () => keys.current.newTab(),
       onCycleTab: step => keys.current.cycleTab(step),
       onPickTab: n => keys.current.pickTab(n),
     });
@@ -869,11 +872,17 @@ export function App() {
       if (showingTool) selectTab(null);
       else tabs.showTerminal();
     },
-    // As in a browser, Cmd+W closes the tab in front; with the chat in front it closes the window.
+    // As in a browser, Cmd+W closes the tab in front. With a thread's chat in front it goes to a new thread in the
+    // project; on a new thread's page, with nothing left to leave, it closes the window.
     close: () => {
       if (showingTab && activeTabId) closeStripTab(activeTabId);
       else if (threadSubpage?.shown) threadSubpage.close();
+      else if (showingStrip && session.threadId && project) newThread();
       else window.close();
+    },
+    // Cmd+N opens the new-artefact tab, from the chat or any other tab.
+    newTab: () => {
+      if (showingStrip) openPage({kind: 'new-artifact'});
     },
     cycleTab: step => {
       if (!showingStrip) return;

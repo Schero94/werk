@@ -61,6 +61,7 @@ const LOCAL_ONLY_PUSHES = [
   'fullscreenChanged',
   'frameEscape',
   'closeKey',
+  'newKey',
   'browserChanged',
   'findShow',
   'findResult',

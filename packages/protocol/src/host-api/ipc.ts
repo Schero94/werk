@@ -691,10 +691,12 @@ export interface Pushes {
    */
   frameEscape: null;
   /**
-   * Cmd+W (Ctrl+W elsewhere) was pressed anywhere in the window; the page goes back to the thread from whatever sits
-   * over it, or closes the window.
+   * Cmd+W (Ctrl+W elsewhere) was pressed anywhere in the window; the page closes the tab in front, or with the chat in
+   * front goes to a new thread in the project.
    */
   closeKey: null;
+  /** Cmd+N (Ctrl+N elsewhere) was pressed anywhere in the window; the page opens the new-artefact tab. */
+  newKey: null;
   /**
    * A browser tab opened, changed or (`closed`) went away; `reveal` when the agent opened something the user should
    * see; `touched` when the user clicked, typed or scrolled in the page themselves.

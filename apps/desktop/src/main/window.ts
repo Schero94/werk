@@ -147,7 +147,7 @@ export class MainWindow {
         inPdfViewer(win.webContents.focusedFrame)
       )
         this.push('frameEscape', null);
-      this.takeCloseKey(e, input);
+      this.takeTabKeys(e, input);
     });
 
     if (process.env.ELECTRON_RENDERER_URL)
@@ -167,17 +167,18 @@ export class MainWindow {
   }
 
   /**
-   * Cmd+W (Ctrl+W elsewhere) goes to the app's page instead of the menu, which would close the window: the page leaves
-   * whatever sits over the thread first, and closes the window itself when nothing does. Taken here, in main, because
-   * a focused frame or browser tab keeps its keys from the page.
+   * Cmd+W and Cmd+N (Ctrl+ elsewhere) go to the app's page instead of the menu, which would close the window: the page
+   * closes or opens a tab of the thread. Taken here, in main, because a focused frame or browser tab keeps its keys
+   * from the page.
    */
-  takeCloseKey(e: Electron.Event, input: Electron.Input): void {
+  takeTabKeys(e: Electron.Event, input: Electron.Input): void {
     const mod = process.platform === 'darwin' ? input.meta : input.control;
     const other = process.platform === 'darwin' ? input.control : input.meta;
+    const key = input.key.toLowerCase();
 
     if (
       input.type !== 'keyDown' ||
-      input.key.toLowerCase() !== 'w' ||
+      (key !== 'w' && key !== 'n') ||
       !mod ||
       other ||
       input.alt ||
@@ -185,7 +186,8 @@ export class MainWindow {
     )
       return;
     e.preventDefault();
-    if (!input.isAutoRepeat) this.push('closeKey', null);
+    if (!input.isAutoRepeat)
+      this.push(key === 'w' ? 'closeKey' : 'newKey', null);
   }
 
   push<K extends keyof Pushes>(name: K, payload: Pushes[K]): void {
