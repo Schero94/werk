@@ -109,6 +109,14 @@ function ThreadStep({
       />
     );
 
+  // A new thread's step does nothing while the conversation is in front: it can't be renamed yet, so it's plain text.
+  if (!threadId && !covered)
+    return (
+      <span className={cn(ITEM, 'max-w-[340px] text-ink')} title={title}>
+        <span className="truncate">{title}</span>
+      </span>
+    );
+
   const step = (
     <button
       type="button"
