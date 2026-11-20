@@ -141,6 +141,8 @@ interface Props {
     /** Starts a new thread where the open one works; absent without a project. */
     newThread?: () => void;
     showFiles(): void;
+    /** Opens the right panel on its threads; absent while the panel is open on them. */
+    showThreads?: () => void;
     /** Brings a tab to the front without making it the one Ctrl+` returns to. */
     showTab(id: string): void;
     /** An agent commit was asked for from the review page. */
@@ -373,6 +375,7 @@ export function MainPage(props: Props): ReactNode {
             )}
             onOpenThread={id => void host.openThread(id)}
             onOpenMcpSettings={() => nav.openSettings('mcp')}
+            onShowThreads={nav.showThreads}
           />
         </McpIconsContext.Provider>
       );

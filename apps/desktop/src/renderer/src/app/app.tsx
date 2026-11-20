@@ -1672,7 +1672,11 @@ export function App() {
                             closePage,
                             newThread: project ? newThread : undefined,
                             showFiles: () => showFiles(),
-                            showThreads,
+                            // Not while the panel already shows the threads, so the empty home page doesn't link to what's on screen.
+                            showThreads:
+                              panelOpen && panelTab === 'threads'
+                                ? undefined
+                                : showThreads,
                             showTab: setActiveTabId,
                             onAgentCommitAsked: () => setAgentCommitAsked(true),
                           }}
