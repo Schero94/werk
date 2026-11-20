@@ -9,7 +9,8 @@ import {
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
-import {scrollRowIntoView, VirtualRows} from '@/components/virtual-rows';
+import {scrollRowIntoView} from '@/components/scroll-row-into-view';
+import {VirtualRows} from '@/components/virtual-rows';
 import {SidebarAction, SidebarScroll, SidebarSection} from '@/features/sidebar';
 import {host} from '@/lib/host';
 

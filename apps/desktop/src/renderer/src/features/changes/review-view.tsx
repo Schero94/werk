@@ -21,8 +21,8 @@ import {
 } from '@/features/sidebar/sidebar-parts';
 import {cn} from '@/lib/utils';
 
+import {findingAnchor} from './anchors';
 import {Inline} from './ask-card';
-import type {DiffNote} from './diff-viewer';
 import {lineLabel} from './review';
 import type {ReviewApi} from './use-review';
 
@@ -57,8 +57,6 @@ const SEVERITY: Record<
 };
 
 const ORDER: FindingSeverity[] = ['must', 'should', 'nit', 'good'];
-
-export const findingAnchor = (id: string) => `finding-${id}`;
 
 /** Findings that ask for a decision: everything but what was done well. */
 const actionable = (fs: ReviewFinding[]) =>
@@ -98,7 +96,7 @@ function Pill({severity}: {severity: FindingSeverity}) {
 }
 
 /** A finding under its lines, in the same box as a question or a comment. */
-function FindingNote({
+export function FindingNote({
   finding: f,
   onDecide,
 }: {
@@ -188,23 +186,6 @@ function FindingNote({
       )}
     </div>
   );
-}
-
-/** The findings on a file, as notes under the lines they're about. */
-export function findingNotes(review: ReviewApi, path: string): DiffNote[] {
-  return (review.findings?.findings ?? [])
-    .filter(f => f.path === path)
-    .map(f => ({
-      key: findingAnchor(f.id),
-      side: 'new' as const,
-      line: f.endLine,
-      node: (
-        <FindingNote
-          finding={f}
-          onDecide={d => review.decideFinding(f.id, d)}
-        />
-      ),
-    }));
 }
 
 /**

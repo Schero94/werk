@@ -17,7 +17,8 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 
 import {ServerDialog, type ServerEntry} from './server-dialog';
-import {ServerRow, serverRowActions} from './server-row';
+import {ServerRow} from './server-row';
+import {serverRowActions} from './server-status';
 import {useMcpView} from './use-mcp-view';
 
 /** The MCP servers every project uses, and the secrets their configs refer to. */

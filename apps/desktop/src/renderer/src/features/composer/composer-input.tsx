@@ -11,7 +11,7 @@ import {
   linkChipClass,
   linkLabel,
   useChipSelection,
-} from '@/components/link-chip';
+} from '@/components/link-chips';
 import {cn} from '@/lib/utils';
 
 import {
@@ -20,86 +20,20 @@ import {
   readCaret,
   type Snapshot,
 } from './composer-history';
-import {matchSkills, SkillPicker} from './skill-picker';
-
-/**
- * What the message box holds: plain text runs, link chips, which stand for their full URL, and image chips, which
- * stand for an attached image by its attachment key.
- */
-export type Segment = string | {url: string} | {image: string};
-
-/** An attached image a chip in the box can point at; chips are numbered by its place in this list. */
-export interface ImageRef {
-  key: string;
-  preview?: string;
-}
-
-/** How an image chip reads in text, e.g. `[Image 2]`, from its place among the attached images. */
-export function imageLabel(images: readonly ImageRef[], key: string): string {
-  const at = images.findIndex(i => i.key === key);
-
-  return at < 0 ? '' : `[Image ${at + 1}]`;
-}
-
-/** The message as sent and stored: each link chip becomes its full URL again, each image chip its `[Image n]`. */
-export function segmentsToText(
-  segments: Segment[],
-  images: readonly ImageRef[] = [],
-): string {
-  return segments
-    .map(s => {
-      if (typeof s === 'string') return s;
-
-      return 'url' in s ? s.url : imageLabel(images, s.image);
-    })
-    .join('');
-}
-
-/** The `[Image n]` written for each image chip, read back into chips for the given image keys, in order. */
-export function imageTokensToSegments(
-  text: string,
-  keys: readonly string[],
-): Segment[] {
-  const out: Segment[] = [];
-  let at = 0;
-
-  for (const m of text.matchAll(/\[Image (\d+)\]/g)) {
-    const key = keys[Number(m[1]) - 1];
-    if (!key) continue;
-    if (m.index > at) out.push(text.slice(at, m.index));
-    out.push({image: key});
-    at = m.index + m[0].length;
-  }
-
-  if (at < text.length) out.push(text.slice(at));
-
-  return out;
-}
+import {
+  type ImageRef,
+  imageLabel,
+  type Segment,
+  segmentsToText,
+} from './segments';
+import {SkillPicker} from './skill-picker';
+import {matchSkills} from './skill-search';
 
 /** Clipboard type holding the copied segments, so image chips paste back as chips in the composer. */
 const SEGMENTS_MIME = 'application/x-n8n-loop-segments';
 
 /** A paste that is a single URL and nothing else becomes a chip; anything more stays plain text. */
 const LONE_URL_RE = /^https?:\/\/[^\s<>"'`]+$/;
-
-/** A URL standing on its own between spaces or line breaks, as a chip leaves it in the text. */
-const STANDALONE_URL_RE = /(?<=^|\s)https?:\/\/[^\s<>"'`]+(?=\s|$)/g;
-
-/** Saved text back into segments: each URL standing on its own becomes a chip again. */
-export function textToSegments(text: string): Segment[] {
-  const out: Segment[] = [];
-  let at = 0;
-
-  for (const m of text.matchAll(STANDALONE_URL_RE)) {
-    if (m.index > at) out.push(text.slice(at, m.index));
-    out.push({url: m[0]});
-    at = m.index + m[0].length;
-  }
-
-  if (at < text.length) out.push(text.slice(at));
-
-  return out;
-}
 
 const LINK_ICON_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';

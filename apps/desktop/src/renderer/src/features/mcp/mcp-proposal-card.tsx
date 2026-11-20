@@ -25,9 +25,11 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
-import {type SecretAsk, SecretFields, saveSecrets} from './secret-fields';
+import {SecretFields} from './secret-fields';
+import {type SecretAsk, saveSecrets} from './secrets';
 import {ServerDialog, type ServerEntry} from './server-dialog';
-import {ServerRow, ServerTile, serverRowActions} from './server-row';
+import {ServerRow, ServerTile} from './server-row';
+import {serverRowActions} from './server-status';
 import {useMcpCatalog} from './use-mcp-catalog';
 import {useMcpView} from './use-mcp-view';
 

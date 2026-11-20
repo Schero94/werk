@@ -18,8 +18,9 @@ import {
 } from '@/components/composer-tab';
 import {cn} from '@/lib/utils';
 
-import {CommitWarning, useCommitFlow} from './commit-flow';
+import {CommitWarning} from './commit-flow';
 import type {FileChange} from './file-changes';
+import {useCommitFlow} from './use-commit-flow';
 import {type LoadedDiff, totalStats} from './use-file-diffs';
 import type {GitActions} from './use-git-state';
 

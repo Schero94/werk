@@ -19,11 +19,11 @@ import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {ProviderCard} from '@/features/settings/provider-card';
 import {
-  ProviderCard,
   quietOthers,
   RECOMMENDED_PROVIDER,
-} from '@/features/settings/provider-card';
+} from '@/features/settings/recommended-provider';
 import {host, local} from '@/lib/host';
 import {type ColorMode, getColorMode, setThemePreference} from '@/lib/theme';
 import {cn} from '@/lib/utils';

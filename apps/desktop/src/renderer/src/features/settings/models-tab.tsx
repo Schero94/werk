@@ -33,8 +33,9 @@ import {AddCredentialDialog} from './add-credential-dialog';
 import type {Save} from './agent-tab';
 import {CredentialStatusDot} from './credential-status';
 import {ModelControls} from './model-controls';
-import {ProviderCard, quietOthers, RECOMMENDED_PROVIDER} from './provider-card';
+import {ProviderCard} from './provider-card';
 import {ProviderPage} from './provider-page';
+import {quietOthers, RECOMMENDED_PROVIDER} from './recommended-provider';
 import {TaskModels} from './task-models';
 
 export interface CredentialActions {

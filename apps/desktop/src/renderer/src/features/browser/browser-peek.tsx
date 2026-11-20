@@ -4,7 +4,7 @@ import {useEffect, useState} from 'react';
 
 import {local as localApi} from '@/lib/host';
 
-import {browserTitle} from './browser-view';
+import {browserTitle} from './browser-tabs';
 
 /** How often the picture of the page refreshes while the peek shows. */
 const REFRESH_MS = 1500;

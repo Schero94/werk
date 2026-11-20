@@ -1,6 +1,7 @@
 import {MessageSquareIcon} from 'lucide-react';
 
-import {CodeBlock, languageFor} from '@/components/code-block';
+import {CodeBlock} from '@/components/code-block';
+import {languageFor} from '@/components/code-languages';
 import type {ReviewMessage} from '@/lib/review-message';
 
 export function ReviewMessageCard({review}: {review: ReviewMessage}) {

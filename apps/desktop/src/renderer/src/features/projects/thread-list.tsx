@@ -4,8 +4,9 @@ import {useState} from 'react';
 
 import {EmptyState} from '@/components/empty-state';
 import {ComposeIcon, SpinnerIcon, TrashIcon} from '@/components/icons';
-import {Pager, usePage} from '@/components/pager';
+import {Pager} from '@/components/pager';
 import {Button} from '@/components/ui/button';
+import {usePage} from '@/components/use-page';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';

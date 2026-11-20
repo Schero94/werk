@@ -11,9 +11,11 @@ import remarkGfm from 'remark-gfm';
 
 import {cn} from '@/lib/utils';
 
-import {CodeBlock, languageFor} from './code-block';
+import {CodeBlock} from './code-block';
+import {languageFor} from './code-languages';
 import {CopyButton} from './copy-button';
-import {FileLink, hrefPath, looksLikePath} from './file-link';
+import {FileLink} from './file-link';
+import {hrefPath, looksLikePath} from './file-paths';
 import {endsInOpenFence, markdownBlocks} from './markdown-blocks';
 import {remarkFileLinks} from './remark-file-links';
 

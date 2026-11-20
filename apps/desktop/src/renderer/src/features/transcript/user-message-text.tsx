@@ -7,7 +7,8 @@ import {
   useState,
 } from 'react';
 
-import {copyWithUrls, LinkChip, useChipSelection} from '@/components/link-chip';
+import {LinkChip} from '@/components/link-chip';
+import {copyWithUrls, useChipSelection} from '@/components/link-chips';
 import {cn} from '@/lib/utils';
 
 /** Height a user message is cut to before it fades out behind "Show more" (about 10 lines). */

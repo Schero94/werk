@@ -15,7 +15,7 @@ import {
   StartedBy,
   type useAutomations,
 } from '@/features/automations';
-import {browserTitle} from '@/features/browser/browser-view';
+import {browserTitle} from '@/features/browser/browser-tabs';
 import {ChangesPage, formatReview, type ReviewMode} from '@/features/changes';
 import {ConflictsPage} from '@/features/conflicts';
 import {ContextPage, type useThreadContext} from '@/features/context-meter';
@@ -28,11 +28,8 @@ import {NewArtifactPage, type OpenTabChoice} from '@/features/tabs';
 import {ImportedBanner} from '@/features/thread-bundle';
 import {StartedByThread} from '@/features/threads/started-by-thread';
 import type {Answer} from '@/features/transcript';
-import {
-  KeyErrorCard,
-  KeyFixContext,
-  type KeyFix,
-} from '@/features/transcript/key-error-card';
+import {KeyErrorCard} from '@/features/transcript/key-error-card';
+import {type KeyFix, KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsagePage, type useUsage} from '@/features/usage';
 import {host} from '@/lib/host';

@@ -30,7 +30,6 @@ import {
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {neediest, sideNeed} from './machine-switch';
 import {hasConflicts} from './place-format';
 import {
   SidebarAction,
@@ -38,6 +37,7 @@ import {
   SidebarRow,
   SidebarRowActions,
 } from './sidebar-parts';
+import {neediest, sideNeed} from './thread-needs';
 
 /**
  * A place's row: Local or a worktree, its name, the branch it has checked out and how it stands, with its actions on

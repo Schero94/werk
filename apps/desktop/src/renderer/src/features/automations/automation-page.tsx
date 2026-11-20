@@ -24,7 +24,7 @@ import {
   ItemText,
 } from '@/components/item-row';
 import {Page, PageBody} from '@/components/page';
-import {Pager, usePage} from '@/components/pager';
+import {Pager} from '@/components/pager';
 import {
   SettingsCard,
   SettingsGroup,
@@ -43,22 +43,20 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Switch} from '@/components/ui/switch';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {usePage} from '@/components/use-page';
 import {cn} from '@/lib/utils';
 
+import {Meta, ProjectMeta, RunBadge, ServerStack} from './parts';
 import {
   duration,
-  Meta,
   modelName,
   policyOf,
-  ProjectMeta,
   RUN_STATE,
-  RunBadge,
   runLine,
   runState,
-  ServerStack,
   upcoming,
   when,
-} from './parts';
+} from './run-format';
 
 const RUNS_PER_PAGE = 10;
 

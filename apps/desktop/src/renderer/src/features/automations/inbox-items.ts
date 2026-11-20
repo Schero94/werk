@@ -6,7 +6,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/automations';
 import type {ThreadSummary, Workspace} from '@n8n-loop/protocol/host-api/types';
 
-import {type RunState, runLine, runState} from './parts';
+import {type RunState, runLine, runState} from './run-format';
 
 interface InboxBase {
   /** The run's id, `thread:<id>` for a thread of the user's own, or `memory`. */

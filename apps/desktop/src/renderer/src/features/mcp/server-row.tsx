@@ -1,8 +1,4 @@
-import type {
-  McpRequest,
-  McpServerConfig,
-  McpServerStatus,
-} from '@n8n-loop/protocol';
+import type {McpServerConfig, McpServerStatus} from '@n8n-loop/protocol';
 import {EllipsisIcon, GlobeIcon, LogOutIcon, RotateCwIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
@@ -15,7 +11,7 @@ import {
   ItemRow,
   ItemText,
 } from '@/components/item-row';
-import {StatusDot, type StatusTone} from '@/components/status-dot';
+import {StatusDot} from '@/components/status-dot';
 import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -26,42 +22,15 @@ import {
 import {Switch} from '@/components/ui/switch';
 import {cn} from '@/lib/utils';
 
-import {SecretFields, saveSecrets} from './secret-fields';
+import {SecretFields} from './secret-fields';
+import {saveSecrets} from './secrets';
+import {
+  DOT_TONE,
+  describe,
+  type ServerRowActions,
+  type Tone,
+} from './server-status';
 import {ToolList} from './tool-list';
-
-export interface ServerRowActions {
-  restart: () => void;
-  signIn: () => void;
-  signOut: () => void;
-  toggle: () => void;
-  edit: () => void;
-  remove: () => void;
-}
-
-/** What the user can do with a server. */
-export function serverRowActions(
-  s: McpServerStatus,
-  run: (req: McpRequest) => unknown,
-  edit: (s: McpServerStatus) => void,
-): ServerRowActions {
-  const ref = {name: s.name};
-
-  return {
-    restart: () => void run({type: 'mcp.restart', ...ref}),
-    signIn: () => void run({type: 'mcp.signIn', ...ref}),
-    signOut: () => void run({type: 'mcp.signOut', ...ref}),
-    toggle: () =>
-      void run({
-        type: 'mcp.setDisabled',
-        ...ref,
-        disabled: s.state !== 'disabled',
-      }),
-    edit: () => edit(s),
-    remove: () =>
-      confirm(`Remove the MCP server "${s.name}"?`) &&
-      void run({type: 'mcp.remove', ...ref}),
-  };
-}
 
 /** Whether the "More" menu would show anything; an empty one opens as a blank sliver. */
 function hasMenuItems(s: McpServerStatus, actions: ServerRowActions) {
@@ -75,52 +44,6 @@ function hasMenuItems(s: McpServerStatus, actions: ServerRowActions) {
 
 const LINK =
   'cursor-pointer underline decoration-dotted underline-offset-2 hover:text-ink';
-
-export type Tone = 'good' | 'attention' | 'bad' | 'quiet';
-
-/** The same dot colours the provider cards use. */
-export const DOT_TONE: Record<Tone, StatusTone> = {
-  good: 'good',
-  attention: 'warn',
-  bad: 'bad',
-  quiet: 'idle',
-};
-
-/** What a server is doing, in words for someone who doesn't know what MCP is. */
-export function describe(s: McpServerStatus): {
-  tone: Tone;
-  label: string;
-  hint?: string;
-} {
-  switch (s.state) {
-    case 'connected':
-      return {tone: 'good', label: 'Connected'};
-    case 'starting':
-      return {tone: 'quiet', label: 'Connecting…'};
-    case 'idle':
-      return {
-        tone: 'quiet',
-        label: 'Ready',
-        hint: 'Connects when you send a message',
-      };
-    case 'disabled':
-      return {tone: 'quiet', label: 'Off'};
-    case 'needs-auth':
-      return {
-        tone: s.error ? 'bad' : 'attention',
-        label: s.error ? "Sign-in didn't finish" : 'Sign in to connect',
-        hint: s.error ?? `n8n Loop needs your permission to use ${s.name}`,
-      };
-    case 'authorizing':
-      return {tone: 'attention', label: 'Finish signing in in your browser'};
-    case 'error':
-      return {
-        tone: 'bad',
-        label: "Couldn't connect",
-        hint: 'Check the address or command is right, then try again.',
-      };
-  }
-}
 
 /** The server's logo when the host found one, else what kind of server it is. */
 function ServerIcon({

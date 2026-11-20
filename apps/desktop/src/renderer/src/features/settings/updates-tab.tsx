@@ -16,7 +16,7 @@ import {local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 /** The app's update state, kept current by main's pushes; null where the host can't update (the web client). */
-export function useUpdateState(): UpdateState | null {
+function useUpdateState(): UpdateState | null {
   const local = localApi();
   const [state, setState] = useState<UpdateState | null>(null);
 

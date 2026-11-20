@@ -13,6 +13,8 @@ export {
   SidebarSection,
   SidebarTop,
 } from './sidebar-parts';
-export {NEED_DOT, ThreadStatusMark} from './thread-row';
+export {NEED_DOT} from './thread-needs';
+export {ThreadStatusMark} from './thread-row';
 export {useSidebarOpen} from './use-sidebar-open';
-export {SidebarResizeHandle, useSidebarWidth} from './use-sidebar-width';
+export {SidebarResizeHandle} from './sidebar-resize-handle';
+export {useSidebarWidth} from './use-sidebar-width';

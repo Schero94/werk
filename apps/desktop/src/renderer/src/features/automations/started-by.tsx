@@ -4,7 +4,7 @@ import {CalendarClockIcon} from 'lucide-react';
 import {ChevronRightIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 
-import {when} from './parts';
+import {when} from './run-format';
 
 /** The one thing a run's thread adds over any other thread: where it came from, linking back to the automation. */
 export function StartedBy({

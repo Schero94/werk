@@ -14,10 +14,11 @@ import {dismissNotice, notify, showNotice} from '@/lib/notify';
 
 import {AutomationPage} from './automation-page';
 import {AutomationsPage} from './automations-page';
-import {EditPage, newAutomation} from './edit-page';
+import {EditPage} from './edit-page';
 import type {HubView} from './hub-view';
 import {inboxItems} from './inbox-items';
 import {InboxPage} from './inbox-page';
+import {newAutomation} from './new-automation';
 
 /** The Inbox and Automations pages, whichever `hub` says; they talk to the host themselves. */
 export function HubPages({

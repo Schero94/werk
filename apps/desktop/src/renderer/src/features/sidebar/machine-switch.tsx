@@ -5,44 +5,7 @@ import type {ReactNode} from 'react';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 
-import {NEED_DOT} from './thread-row';
-
-/** The most urgent thing a hidden machine's threads need, as a dot, so switching away never hides a waiting thread. */
-export function sideNeed(threads: ThreadSummary[]) {
-  if (threads.some(t => t.status === 'waiting'))
-    return {
-      dot: NEED_DOT.waiting,
-      text: 'a thread needs approval',
-    };
-  if (threads.some(t => t.status === 'running'))
-    return {
-      dot: NEED_DOT.running,
-      text: 'a thread is running',
-    };
-  if (threads.some(t => t.interrupted))
-    return {
-      dot: NEED_DOT.interrupted,
-      text: 'a thread was interrupted',
-    };
-  if (threads.some(t => t.unread))
-    return {
-      dot: NEED_DOT.unread,
-      text: 'a thread finished, not read yet',
-    };
-
-  return null;
-}
-
-/** The thread behind sideNeed's dot: the one to open when it's clicked. */
-export function neediest(threads: ThreadSummary[]): ThreadSummary | null {
-  return (
-    threads.find(t => t.status === 'waiting') ??
-    threads.find(t => t.status === 'running') ??
-    threads.find(t => t.interrupted) ??
-    threads.find(t => t.unread) ??
-    null
-  );
-}
+import {sideNeed} from './thread-needs';
 
 /**
  * Switches a project between this computer's places and Cloud's: two icons in the project's row, the one shown in

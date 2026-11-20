@@ -1,5 +1,6 @@
 export {ChangesBar} from './changes-bar';
-export {anchor, ChangesPage, ERROR_BANNER} from './changes-page';
+export {anchor} from './anchors';
+export {ChangesPage, ERROR_BANNER} from './changes-page';
 export {fileChanges, touchesFiles} from './file-changes';
 export {GuideNav, type ReviewMode} from './guide-view';
 export {ReviewNav} from './review-view';

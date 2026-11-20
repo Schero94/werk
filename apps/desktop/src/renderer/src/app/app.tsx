@@ -34,11 +34,8 @@ import {
 } from '@/features/automations';
 import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserPeek} from '@/features/browser/browser-peek';
-import {
-  browserTitle,
-  BrowserView,
-  hostOf,
-} from '@/features/browser/browser-view';
+import {browserTitle, hostOf} from '@/features/browser/browser-tabs';
+import {BrowserView} from '@/features/browser/browser-view';
 import {
   anchor,
   ChangesBar,
@@ -107,10 +104,8 @@ import {
   openImport,
 } from '@/features/thread-bundle';
 import {awaitingUser, JobBar} from '@/features/transcript';
-import {
-  KeyErrorCard,
-  KeyFixContext,
-} from '@/features/transcript/key-error-card';
+import {KeyErrorCard} from '@/features/transcript/key-error-card';
+import {KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsageCard, useUsage} from '@/features/usage';
 import {totalCost} from '@/lib/cost';
@@ -127,13 +122,8 @@ import {cn} from '@/lib/utils';
 import {AppLoading} from './app-loading';
 import {AppRail} from './app-rail';
 import {MainPage, type MainPageKind} from './main-page';
-import {
-  PANEL_TABS,
-  type PanelTab,
-  PanelTabs,
-  RightPanel,
-  usePanelWidth,
-} from './right-panel';
+import {PANEL_TABS, type PanelTab, usePanelWidth} from './panel-state';
+import {PanelTabs, RightPanel} from './right-panel';
 import {Titlebar} from './titlebar';
 import {useAppShortcuts} from './use-app-shortcuts';
 import {useAppState} from './use-app-state';

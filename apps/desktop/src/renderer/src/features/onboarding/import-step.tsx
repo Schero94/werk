@@ -21,7 +21,8 @@ import {
 
 import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
-import {McpIconsContext, McpLogo, useMcpIcons} from '@/features/mcp/mcp-icons';
+import {McpLogo} from '@/features/mcp/mcp-icons';
+import {McpIconsContext, useMcpIcons} from '@/features/mcp/use-mcp-icons';
 import {local} from '@/lib/host';
 import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';

@@ -43,7 +43,7 @@ import {
   XIcon,
 } from '@/components/icons';
 import {Page, PageBody} from '@/components/page';
-import {Pager, usePage} from '@/components/pager';
+import {Pager} from '@/components/pager';
 import {
   SettingsCard,
   SettingsCount,
@@ -65,6 +65,7 @@ import {
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {usePage} from '@/components/use-page';
 import {ProjectGlyph} from '@/features/projects';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';

@@ -50,11 +50,11 @@ import {cn} from '@/lib/utils';
 
 import {ProjectIconPicker} from './project-icon';
 import {PROJECT_TABS, type ProjectTabId} from './project-tabs';
+import {SourceIcon} from './source-icon';
 import {
   addableKinds,
   draftName,
   repoInput,
-  SourceIcon,
   sourceDetail,
   sourceInput,
   sourceKey,

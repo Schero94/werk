@@ -11,8 +11,8 @@ import {
   useCommandTabs,
   useFileTabs,
 } from '@/features/artifacts';
-import {agentAsk, browsingNow} from '@/features/browser/agent-panel';
-import {isBrowserTabId, useBrowserTabs} from '@/features/browser/browser-view';
+import {agentAsk, browsingNow} from '@/features/browser/agent-ask';
+import {isBrowserTabId, useBrowserTabs} from '@/features/browser/browser-tabs';
 import {usePlaceTabs} from '@/features/tabs';
 import {commandInput, commandState, type Item} from '@/features/transcript';
 import {useKeptByKey} from '@/lib/kept-tabs';

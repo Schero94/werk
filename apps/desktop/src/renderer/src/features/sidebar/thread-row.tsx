@@ -26,6 +26,7 @@ import {
   SidebarRowActions,
   SidebarRowMain,
 } from './sidebar-parts';
+import {NEED_DOT} from './thread-needs';
 
 /**
  * A thread in the sidebar. `depth` indents it under a group header. Memoized on the thread object (kept stable across
@@ -162,18 +163,6 @@ function ThreadRowInner({
     </li>
   );
 }
-
-/** The haloed dot every thread state uses, wherever it shows: thread rows, place headers, the title bar's switcher. */
-export const NEED_DOT = {
-  waiting:
-    'size-1.5 rounded-full bg-attention shadow-[0_0_0_2px_var(--color-attention-ring)]',
-  running:
-    'size-1.5 rounded-full bg-muted-ink shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-muted-ink)_45%,transparent)]',
-  interrupted:
-    'size-1.5 rounded-full bg-danger shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-danger)_45%,transparent)]',
-  unread:
-    'size-1.5 rounded-full bg-unread shadow-[0_0_0_2px_var(--color-unread-ring)]',
-} as const;
 
 /** `untitled` drops the marks' own titles, for a caller that explains the mark in a tooltip of its own. */
 export function ThreadStatusMark({

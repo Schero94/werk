@@ -29,17 +29,20 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
 import {cn} from '@/lib/utils';
 
-import {AskCard, askAsComment} from './ask-card';
+import {anchor} from './anchors';
+import {AskCard} from './ask-card';
 import {OpenablePath} from './change-card';
-import {CommitWarning, useCommitFlow} from './commit-flow';
+import {CommitWarning} from './commit-flow';
 import {DiffStat, FilePath} from './diff-stat';
 import type {Draft} from './diff-viewer';
 import type {FileChange} from './file-changes';
 import {buildTree, treeOrder} from './file-tree';
+import {findingNotes} from './finding-notes';
 import {GuideBody, ModeTabs, type ReviewMode} from './guide-view';
 import {DiffViewer} from './lazy-viewers';
-import type {ReviewComment} from './review';
-import {findingNotes, ReviewBody} from './review-view';
+import {askAsComment, type ReviewComment} from './review';
+import {ReviewBody} from './review-view';
+import {useCommitFlow} from './use-commit-flow';
 import {
   fileStatus,
   type LoadedDiff,
@@ -348,8 +351,6 @@ function placeholderHeight(change: FileChange, diff: LoadedDiff): number {
 
   return Math.min(additions + deletions + 7, 400) * 19;
 }
-
-export const anchor = (path: string) => `diff-${path.replace(/[^\w-]/g, '_')}`;
 
 function FileCard({
   diff,

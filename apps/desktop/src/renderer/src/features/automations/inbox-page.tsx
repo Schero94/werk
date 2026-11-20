@@ -55,17 +55,15 @@ import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import type {InboxItem} from './inbox-items';
+import {Meta, ProjectMeta, ServerStack} from './parts';
 import {
   dayGroup,
   duration,
-  Meta,
   modelName,
-  ProjectMeta,
   RUN_STATE,
-  ServerStack,
   shortWhen,
   when,
-} from './parts';
+} from './run-format';
 
 type Filter = 'all' | 'unread' | 'waiting';
 

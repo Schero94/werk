@@ -1,12 +1,6 @@
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {ArrowRightIcon, PlugIcon} from 'lucide-react';
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useRef,
-  type ReactNode,
-} from 'react';
+import {useContext, useEffect, useRef, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 
 import {
@@ -50,7 +44,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {McpLogo} from '@/features/mcp';
-import {DOT_TONE, describe} from '@/features/mcp/server-row';
+import {DOT_TONE, describe} from '@/features/mcp/server-status';
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
 import {ProjectGlyph} from '@/features/projects';
@@ -58,6 +52,8 @@ import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {local} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
+
+import {BackdropHostContext} from './backdrop-host';
 
 interface Step {
   title: string;
@@ -367,12 +363,6 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(
 /** Grid pitch and dot size, in CSS pixels. */
 const CELL = 5;
 const DOT = 2;
-
-/**
- * A layer behind the scrolling page, edge to edge with the card. PixelDither draws there when it's given one, as
- * the page itself stops short of the card's right edge by the scrollbar gutter it reserves.
- */
-export const BackdropHostContext = createContext<HTMLElement | null>(null);
 
 /**
  * A pixelated, dithered dot grid behind the empty thread: dense and bright in the bottom-right corner,

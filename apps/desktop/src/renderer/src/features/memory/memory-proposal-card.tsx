@@ -25,7 +25,7 @@ import {Textarea} from '@/components/ui/textarea';
 
 type MemoryProposal = Extract<AppProposal, {domain: 'memory'}>;
 
-export const scopeLabel = (scope: MemoryScope) =>
+const scopeLabel = (scope: MemoryScope) =>
   scope.kind === 'user'
     ? 'Your memory'
     : scope.kind === 'repo'

@@ -11,14 +11,9 @@ import {Button} from '@/components/ui/button';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {
-  ComposerInput,
-  type ComposerInputHandle,
-  imageTokensToSegments,
-  type Segment,
-  segmentsToText,
-} from './composer-input';
+import {ComposerInput, type ComposerInputHandle} from './composer-input';
 import {keptDrafts} from './kept-drafts';
+import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
 import type {Attachments, PendingAttachment} from './use-attachments';
 
 /** The strip under the transcript that holds the composer, or an error in its place. */

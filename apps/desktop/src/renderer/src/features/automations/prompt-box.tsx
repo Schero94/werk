@@ -10,10 +10,7 @@ import {useRef} from 'react';
 import {ApprovalsPicker, NetworkPicker} from '@/components/access-pickers';
 import {AttachmentChip} from '@/components/attachment-chip';
 import {PaperclipIcon} from '@/components/icons';
-import {
-  effectiveEffort,
-  ModelEffortPicker,
-} from '@/components/model-effort-picker';
+import {ModelEffortPicker} from '@/components/model-effort-picker';
 import {Button} from '@/components/ui/button';
 import {
   ComposerInput,
@@ -24,7 +21,7 @@ import {
 } from '@/features/composer';
 import {cn} from '@/lib/utils';
 
-import {modelName} from './parts';
+import {modelName} from './run-format';
 
 /** What the box's controls set on the automation. */
 export interface PromptSettings {
@@ -33,8 +30,6 @@ export interface PromptSettings {
   policy: ApprovalPolicy;
   network: NetworkAccess | null;
 }
-
-export {effectiveEffort};
 
 /**
  * The automation's instructions, in the new thread box: link chips, `/` for skills, files, and the model, effort,

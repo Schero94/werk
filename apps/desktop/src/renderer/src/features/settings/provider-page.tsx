@@ -32,7 +32,8 @@ import {host} from '@/lib/host';
 import {formatTokens} from '@/lib/model-format';
 
 import {AddModelDialog} from './add-model-dialog';
-import {credentialStatus, CredentialStatusDot} from './credential-status';
+import {credentialStatus} from './credential-state';
+import {CredentialStatusDot} from './credential-status';
 import {EditModelDialog} from './edit-model-dialog';
 import {ModelControls} from './model-controls';
 import type {CredentialActions, ModelActions, Run} from './models-tab';

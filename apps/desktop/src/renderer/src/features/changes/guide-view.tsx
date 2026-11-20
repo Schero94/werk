@@ -22,7 +22,7 @@ import type {ReviewApi} from './use-review';
 
 export type ReviewMode = 'files' | 'guide' | 'review';
 
-export const stepAnchor = (id: string) => `guide-${id}`;
+const stepAnchor = (id: string) => `guide-${id}`;
 
 /** The toolbar's left end: which view of the same changes. */
 export function ModeTabs({

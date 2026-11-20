@@ -47,11 +47,8 @@ import {
 import {ActivityGroup, Dot} from './activity-group';
 import {AgentsCard} from './agent-row';
 import {ApprovalCard} from './approval-card';
-import {
-  type CommitOutcome,
-  CommitRequestCard,
-  commitOutcomes,
-} from './commit-request';
+import {type CommitOutcome, commitOutcomes} from './commit-outcomes';
+import {CommitRequestCard} from './commit-request';
 import {
   type Expanded,
   ExpandedContext,
@@ -67,14 +64,17 @@ import {
   groupItemsCached,
 } from './group-items';
 import {jobIndex, JobIndexContext, sameJobIndex} from './job-refs';
-import {KeyErrorCard, type KeyFix, KeyFixContext} from './key-error-card';
-import {MemoryMarks, useLearned} from './memory-marks';
+import {KeyErrorCard} from './key-error-card';
+import {type KeyFix, KeyFixContext} from './key-fix';
+import {LiveProposals, liveProposalIds} from './live-proposals';
+import {MemoryMarks} from './memory-marks';
 import {learnedByTurn} from './memory-turns';
-import {LiveProposals, liveProposalIds, ProposalCard} from './proposal-card';
+import {ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
 import {ReviewMessageCard} from './review-message';
 import {TranscriptNotice} from './transcript-notice';
 import {type Answer, awaitingUser, type Item} from './transcript-reducer';
+import {useLearned} from './use-learned';
 import {UserMessageText} from './user-message-text';
 
 /** What the working row says while the agent runs, rotated so a long turn feels alive. */

@@ -1,9 +1,4 @@
-import type {
-  ApprovalPolicy,
-  Attachment,
-  ModelSummary,
-  NetworkAccess,
-} from '@n8n-loop/protocol';
+import type {Attachment, ModelSummary, NetworkAccess} from '@n8n-loop/protocol';
 import {
   type Automation,
   type AutomationInput,
@@ -36,8 +31,9 @@ import {ServerRow, serverRowActions, useMcpView} from '@/features/mcp';
 import {ProjectGlyph} from '@/features/projects';
 import {useSkills} from '@/features/skills';
 
-import {IDEAS, upcoming} from './parts';
+import type {Initial} from './new-automation';
 import {PromptBox} from './prompt-box';
+import {upcoming} from './run-format';
 
 type Freq = AutomationSchedule['kind'];
 
@@ -74,10 +70,6 @@ interface Draft extends Omit<
 }
 
 /** What the page starts from: a new automation's fields, or a saved one with its files. */
-type Initial = Omit<AutomationInput, 'attachments'> & {
-  attachments?: Attachment[];
-};
-
 function toDraft({attachments, ...a}: Initial): Draft {
   const s = a.schedule;
 
@@ -130,29 +122,6 @@ function toInput(d: Draft): AutomationInput {
     enabled,
     notify,
     schedule: scheduleOf(d),
-  };
-}
-
-/** A new automation: blank, or filled from an idea, in the project the user is in, starting from the app's approval policy like a new thread does. */
-export function newAutomation(
-  projectId: string,
-  idea: number | undefined,
-  policy: ApprovalPolicy,
-): Initial {
-  const from = idea === undefined ? undefined : IDEAS[idea];
-
-  return {
-    name: from?.name ?? '',
-    prompt: from?.prompt ?? '',
-    projectId,
-    modelId: null,
-    effort: null,
-    policy,
-    network: null,
-    mcpServers: from ? from.mcpServers : null,
-    schedule: from?.schedule ?? {kind: 'weekdays', time: '08:00'},
-    enabled: true,
-    notify: true,
   };
 }
 

@@ -11,16 +11,14 @@ import {useRef, useState} from 'react';
 
 import {CodeGuideCard} from './code-guide-card';
 import {useArtifacts} from './context';
-import {type ArtifactVersion, latest, supersededInTurn} from './model';
-import {useColorMode, usePageMessages} from './page-frame';
 import {
-  ArtifactIcon,
+  type ArtifactVersion,
   choiceText,
-  IconButton,
-  KindTag,
-  pillClass,
-  Thumb,
-} from './parts';
+  latest,
+  supersededInTurn,
+} from './model';
+import {useColorMode, usePageMessages} from './page-frame';
+import {ArtifactIcon, IconButton, KindTag, pillClass, Thumb} from './parts';
 
 /** How tall a page's thumbnail is in the transcript, when it has siblings and when it's the only one. */
 const THUMB_HEIGHT = 130;

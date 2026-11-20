@@ -19,7 +19,7 @@ import {
   ItemText,
 } from '@/components/item-row';
 import {Page, PageBody} from '@/components/page';
-import {Pager, usePage} from '@/components/pager';
+import {Pager} from '@/components/pager';
 import {
   SettingsCard,
   SettingsGroup,
@@ -30,17 +30,12 @@ import {
 import {StatusDot} from '@/components/status-dot';
 import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
+import {usePage} from '@/components/use-page';
 import {ProjectGlyph} from '@/features/projects';
 import {cn} from '@/lib/utils';
 
-import {
-  Meta,
-  ProjectMeta,
-  RUN_STATE,
-  runState,
-  ServerStack,
-  upcoming,
-} from './parts';
+import {Meta, ProjectMeta, ServerStack} from './parts';
+import {RUN_STATE, runState, upcoming} from './run-format';
 
 const PAGE_SIZE = 10;
 

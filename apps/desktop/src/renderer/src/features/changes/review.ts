@@ -1,3 +1,5 @@
+import type {ReviewAsk} from '@n8n-loop/protocol/host-api/review';
+
 import {formatReviewMessage} from '@/lib/review-message';
 
 /** A comment on lines of a file, waiting to be sent to the agent with the rest of the review. */
@@ -45,4 +47,14 @@ export function formatReview(
       text: c.text,
     })),
   });
+}
+
+/** A question's whole thread as a review comment's text, for the agent to act on. */
+export function askAsComment(ask: ReviewAsk): string {
+  const turns = [ask, ...(ask.replies ?? [])];
+  const log = turns
+    .map(t => `Q: ${t.question}\nA: ${t.answer ?? '(no answer)'}`)
+    .join('\n\n');
+
+  return `${turns.at(-1)!.question}\n\n(What I asked while reviewing, and the answers I got:\n${log})`;
 }

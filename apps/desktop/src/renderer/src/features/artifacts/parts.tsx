@@ -5,7 +5,6 @@ import {
 import {
   DESKTOP_HEIGHT,
   DESKTOP_WIDTH,
-  type PreviewPage,
 } from '@n8n-loop/protocol/host-api/preview';
 import {cn} from 'cn';
 import {
@@ -19,8 +18,6 @@ import {
 import {type ReactNode, useState} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-
-import type {ArtifactVersion} from './model';
 
 /** A page the agent showed (a canvas or a built prototype), a project file the user opened, a browser tab or a command's output. */
 export function ArtifactIcon({
@@ -107,15 +104,6 @@ export function IconButton({
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   );
-}
-
-/** The message Choose puts in the composer. */
-export function choiceText(
-  page: PreviewPage,
-  v: ArtifactVersion,
-  versions: number,
-): string {
-  return `Let's go with "${page.label}" from "${v.title}"${versions > 1 ? ` (v${v.n})` : ''}.`;
 }
 
 /** A page as it first renders, captured once; a quiet placeholder while it's made or if it can't be. */

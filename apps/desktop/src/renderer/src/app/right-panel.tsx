@@ -2,18 +2,10 @@ import {FilesIcon, GitBranchIcon, MessagesSquareIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
-import {SidebarResizeHandle, useSidebarWidth} from '@/features/sidebar';
+import {SidebarResizeHandle} from '@/features/sidebar';
 import {cn} from '@/lib/utils';
 
-export const PANEL_TABS = ['threads', 'files', 'changes'] as const;
-export type PanelTab = (typeof PANEL_TABS)[number];
-
-const MIN_WIDTH = 280;
-const MAX_WIDTH = 640;
-
-/** The panel's width, kept across launches. The app holds it so the window bar can line the panel's tabs up above it. */
-export const usePanelWidth = () =>
-  useSidebarWidth({key: 'rokura.panel.width', min: MIN_WIDTH, max: MAX_WIDTH});
+import type {PanelTab, usePanelWidth} from './panel-state';
 
 /** The panel's tabs as icons, for the window bar above the panel. */
 export function PanelTabs({
@@ -91,8 +83,6 @@ export function RightPanel({
       <SidebarResizeHandle
         edge="left"
         label="Resize right panel"
-        min={MIN_WIDTH}
-        max={MAX_WIDTH}
         width={size.width}
         onWidth={size.setWidth}
         onResizing={size.setResizing}

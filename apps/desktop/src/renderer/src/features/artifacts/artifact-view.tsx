@@ -49,11 +49,12 @@ import {
   type Artifact,
   type ArtifactAt,
   type ArtifactVersion,
+  choiceText,
   latest,
   versionAt,
 } from './model';
 import {useColorMode, usePageMessages} from './page-frame';
-import {ArtifactIcon, choiceText, IconButton, KindTag, Thumb} from './parts';
+import {ArtifactIcon, IconButton, KindTag, Thumb} from './parts';
 
 /** Which artifact a frame shows, for naming it in a fix. */
 interface FrameOf {
