@@ -715,9 +715,10 @@ export function App() {
   // Tabs and the thread's pages sit in the thread area; any cover hides them.
   const showingThreadArea = Boolean(project) && !front;
 
-  // While a page covers the thread (Inbox, Automations, Usage), the sidebar shows no thread or project as open.
+  // While a page covers the thread (Inbox, Automations, Usage, the new project form), the sidebar shows no thread or
+  // project as open.
   const sidebarWorkspace =
-    hubPage || showingUsage
+    hubPage || showingUsage || editingProject === null
       ? {...workspace, activeProjectId: null, activeThreadId: null}
       : workspace;
 
@@ -1443,6 +1444,7 @@ export function App() {
                 : null;
             })()}
             projectTab={editingProject ? projectTab : null}
+            creatingProject={editingProject === null}
             projectSettings={editingProject ?? undefined}
             project={project}
             place={placeStep && {...placeStep, onNewThread: newThread}}
@@ -1569,6 +1571,7 @@ export function App() {
               }
               onOpenThread={() => {
                 dispatch({type: 'uncover', kind: 'usage'});
+                dispatch({type: 'uncover', kind: 'project'});
                 dispatch({type: 'uncover', kind: 'hub'});
               }}
               onOpenConflicts={openConflicts}

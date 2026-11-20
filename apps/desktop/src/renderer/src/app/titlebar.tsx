@@ -3,6 +3,7 @@ import {
   CalendarClockIcon,
   ChartColumnIcon,
   CloudIcon,
+  FolderPlusIcon,
   GitBranchIcon,
   GitForkIcon,
   InboxIcon,
@@ -28,6 +29,7 @@ export function Titlebar({
   onSettingsTab,
   projectTab,
   projectSettings,
+  creatingProject = false,
   project,
   place,
   tabs,
@@ -58,6 +60,8 @@ export function Titlebar({
   projectTab: ProjectTabId | null;
   /** The project being edited, if any. */
   projectSettings: Project | undefined;
+  /** The new-project form is open; the breadcrumb names it instead of the thread. */
+  creatingProject?: boolean;
   project: Project | undefined;
   /**
    * Where the thread works, for a git project: Local's branch, a worktree, or Cloud. Shown after the project name in
@@ -163,6 +167,13 @@ export function Titlebar({
           <BreadcrumbCurrent>
             {PROJECT_TABS.find(t => t.id === projectTab)?.label}
           </BreadcrumbCurrent>
+        </Breadcrumb>
+      ) : creatingProject ? (
+        <Breadcrumb>
+          <span className={BREADCRUMB_ITEM}>
+            <FolderPlusIcon size={14} />
+            <BreadcrumbText className="text-ink">New project</BreadcrumbText>
+          </span>
         </Breadcrumb>
       ) : automation ? (
         <Breadcrumb>
