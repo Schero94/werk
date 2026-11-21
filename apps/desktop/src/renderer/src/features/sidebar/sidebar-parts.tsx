@@ -1,9 +1,6 @@
-import type {ComponentProps} from 'react';
+import type {ComponentProps, ReactNode} from 'react';
 
-import {Logo} from '@/components/logo';
-import {ShareLogo} from '@/components/share-logo';
 import {Button} from '@/components/ui/button';
-import {useBranding} from '@/lib/branding';
 import {cn} from '@/lib/utils';
 
 /** The sidebar column. It keeps its width while the app's shell animates around it, and slides out when hidden. */
@@ -22,24 +19,34 @@ function SidebarFrame({className, ...props}: ComponentProps<'aside'>) {
 }
 
 /**
- * The app's logo and name, above the sidebar's content. The window controls live in the top bar.
- * The dev build can switch it to the old Roku bunny for sharing (see `lib/branding`).
+ * The column's header: what it shows (Home, a project, Settings), with an optional icon before the name and actions at
+ * the end. The app's logo sits on the rail, so the column names its subject instead.
  */
-function SidebarTop({className, ...props}: ComponentProps<'div'>) {
-  const share = useBranding() === 'share';
-
+function SidebarTop({
+  title,
+  icon,
+  actions,
+  className,
+  ...props
+}: Omit<ComponentProps<'div'>, 'title'> & {
+  title: ReactNode;
+  icon?: ReactNode;
+  actions?: ReactNode;
+}) {
   return (
     <div
       className={cn(
-        'flex shrink-0 items-center gap-2 px-4 pt-4 pb-6 select-none',
+        // 16px in from each side: the icon and title line up with the rows' icons and text, the actions with theirs.
+        'flex h-12 shrink-0 items-center gap-2 pr-3 pl-4 select-none',
         className,
       )}
       {...props}
     >
-      {share ? <ShareLogo size={28} /> : <Logo size={28} />}
-      <span className="truncate type-body font-semibold text-ink">
-        {share ? 'Roku' : 'Loop'}
-      </span>
+      {icon}
+      <h1 className="min-w-0 flex-1 truncate type-body font-medium text-ink">
+        {title}
+      </h1>
+      {actions && <span className="flex items-center gap-px">{actions}</span>}
     </div>
   );
 }
@@ -79,24 +86,51 @@ function SidebarAction({className, ...props}: ComponentProps<typeof Button>) {
   );
 }
 
+/**
+ * The column's scrolling body. Its scrollbar's 8px track always stands in for the right padding, so the rows sit 8px
+ * from each side whether or not the list is long enough to scroll.
+ */
 function SidebarScroll({className, ...props}: ComponentProps<'nav'>) {
   return (
     <nav
-      className={cn('flex-1 overflow-y-auto px-2 pb-4', className)}
+      className={cn(
+        'flex-1 overflow-y-auto pb-4 pl-2 [scrollbar-gutter:stable] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:border-2',
+        className,
+      )}
       {...props}
     />
   );
 }
 
-function SidebarSection({className, ...props}: ComponentProps<'h2'>) {
-  return (
+/** A section's caption; `action` sits at its right end, e.g. a + that adds to the section. */
+function SidebarSection({
+  className,
+  action,
+  ...props
+}: ComponentProps<'h2'> & {action?: ReactNode}) {
+  const caption = (
     <h2
       className={cn(
         'mt-3 mb-1 px-2 type-caption font-medium uppercase tracking-wide text-muted-soft',
-        className,
+        action && 'm-0',
+        !action && className,
       )}
       {...props}
     />
+  );
+
+  if (!action) return caption;
+
+  return (
+    <div
+      className={cn(
+        'mt-3 mb-1 flex h-6 items-center justify-between pr-1',
+        className,
+      )}
+    >
+      {caption}
+      {action}
+    </div>
   );
 }
 

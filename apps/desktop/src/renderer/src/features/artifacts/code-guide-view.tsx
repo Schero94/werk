@@ -271,7 +271,7 @@ function CodeGuideContent({
         active &&
         createPortal(
           <SidebarFrame>
-            <SidebarTop />
+            <SidebarTop title={guide.title} />
             {navigator}
           </SidebarFrame>,
           sidebarHost,

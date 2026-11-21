@@ -204,23 +204,20 @@ const TOOLS_LIMIT = 5;
 const SUGGESTED_LIMIT = 3;
 
 /**
- * The project's threads that need you or just finished, if any; a way to all of them when it has threads but none of
- * those; and the MCP tools the agent can use when it has no threads yet.
+ * The project's threads that need you or just finished, if any; nothing when it has threads but none of those (the
+ * sidebar lists them); and the MCP tools the agent can use when it has no threads yet.
  */
 function StartingPoints({
   threads,
   hasThreads,
   onOpenThread,
   onOpenMcpSettings,
-  onShowThreads,
 }: {
   threads: ThreadSummary[];
   /** The project has threads, even if none are listed. */
   hasThreads: boolean;
   onOpenThread: (threadId: string) => void;
   onOpenMcpSettings: () => void;
-  /** Opens the right panel on the threads; absent while the panel is open on them, and then no link shows. */
-  onShowThreads?: () => void;
 }) {
   if (threads.length > 0)
     return (
@@ -236,24 +233,10 @@ function StartingPoints({
             </span>
           </ListRow>
         ))}
-        {onShowThreads && (
-          <ListRow muted onClick={onShowThreads}>
-            View all threads →
-          </ListRow>
-        )}
       </ListSection>
     );
 
-  if (hasThreads)
-    return (
-      onShowThreads && (
-        <div className="flex flex-col text-left">
-          <ListRow muted onClick={onShowThreads}>
-            View all threads →
-          </ListRow>
-        </div>
-      )
-    );
+  if (hasThreads) return null;
 
   return <Tools onOpenMcpSettings={onOpenMcpSettings} />;
 }
@@ -445,7 +428,6 @@ export function NewThread({
   threads,
   onOpenThread,
   onOpenMcpSettings,
-  onShowThreads,
 }: {
   project: Project;
   /** The threads in the place the new thread starts in; the page lists this project's most recent ones. */
@@ -453,8 +435,6 @@ export function NewThread({
   onOpenThread: (threadId: string) => void;
   /** Opens Settings on the MCP tab. */
   onOpenMcpSettings: () => void;
-  /** Opens the right panel on the threads; absent while the panel is open on them. */
-  onShowThreads?: () => void;
   /** Projects the thread could start in instead; picking one starts it there. */
   projects: Project[];
   onProject: (projectId: string) => void;
@@ -531,7 +511,6 @@ export function NewThread({
             })()}
             onOpenThread={onOpenThread}
             onOpenMcpSettings={onOpenMcpSettings}
-            onShowThreads={onShowThreads}
           />
         </div>
       </div>

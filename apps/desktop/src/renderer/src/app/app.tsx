@@ -1,4 +1,4 @@
-import type {Project} from '@n8n-loop/protocol/host-api/types';
+import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FileDiffIcon,
@@ -27,7 +27,6 @@ import {
   versionAt,
 } from '@/features/artifacts';
 import {
-  HubNav,
   type HubView,
   inboxCounts,
   inboxItems,
@@ -82,16 +81,15 @@ import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {
   cachedWorktreeStatus,
   canNewWorktree,
-  PanelThreads,
   requestNewWorktree,
   Sidebar,
   SidebarResizeHandle,
   useSidebarOpen,
+  useSidebarSection,
   useSidebarWidth,
 } from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
 import {
-  othersNeeding,
   type StripItem,
   type StripPage,
   TabPath,
@@ -122,7 +120,7 @@ import {
 import {cn} from '@/lib/utils';
 
 import {AppLoading} from './app-loading';
-import {AppRail} from './app-rail';
+import {AppRail, type RailView} from './app-rail';
 import {MainPage, type MainPageKind} from './main-page';
 import {PANEL_TABS, type PanelTab, usePanelWidth} from './panel-state';
 import {PanelTabs, RightPanel} from './right-panel';
@@ -227,7 +225,7 @@ export function App() {
 
   const [panelTab, setPanelTab] = useStoredState<PanelTab>(
     'rokura.panel.tab',
-    'threads',
+    'files',
     oneOf(PANEL_TABS),
   );
 
@@ -306,6 +304,8 @@ export function App() {
   const startedFrom = useRef<{key: string; at: number} | null>(null);
   const where = usePlace(workspace, session, transcript.running);
   const {worktreeId: placeWorktreeId, placement, cloudThread} = where;
+  // What the rail picked for the project column: Home, or a project.
+  const column = useSidebarSection(workspace);
 
   /** A new thread's page, one per place, so what's typed or opened in one worktree's page stays there. */
   const blankKey = session?.projectId
@@ -791,6 +791,35 @@ export function App() {
 
   const inbox = inboxCounts(inboxItems(automations, workspace, memory.pending));
 
+  // Each project's threads, for the dot on its rail icon. Reviews live inside the thread they review.
+  const threadsByProject = new Map<string, ThreadSummary[]>();
+
+  for (const t of workspace.threads) {
+    if (t.archivedAt || t.reviewOf) continue;
+    const list = threadsByProject.get(t.projectId);
+    if (list) list.push(t);
+    else threadsByProject.set(t.projectId, [t]);
+  }
+
+  // What the rail marks: the page in front, else what the column lists. An automation's run thread belongs under
+  // Automations.
+  const railView: RailView = showingMemory
+    ? {kind: 'memory'}
+    : showSettings
+      ? {kind: 'settings'}
+      : hubPage?.page === 'inbox'
+        ? {kind: 'inbox'}
+        : hubPage ||
+            (thread?.automationId &&
+              !showingUsage &&
+              editingProject === undefined)
+          ? {kind: 'automations'}
+          : showingUsage || editingProject !== undefined
+            ? {kind: 'none'}
+            : column.section.kind === 'home'
+              ? {kind: 'home'}
+              : {kind: 'project', projectId: column.section.projectId};
+
   const openHub = (next: HubView) =>
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
 
@@ -849,29 +878,6 @@ export function App() {
     if (project)
       void host.newThread(project.id, placeWorktreeId ?? undefined, placement);
   };
-
-  // The threads the path's thread menu lists: this place's, as the sidebar lists them, newest first.
-  const placeThreads = place
-    ? workspace.threads
-        .filter(
-          t =>
-            !t.archivedAt &&
-            !t.automationId &&
-            !t.reviewOf &&
-            samePlace(
-              {
-                projectId: t.projectId,
-                worktreeId: t.worktreeId ?? null,
-                placement: t.placement,
-              },
-              place,
-            ),
-        )
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-    : [];
-
-  // The other threads here needing you: the panel's Threads tab shows them, and its toggle does while it's closed.
-  const others = othersNeeding(placeThreads, thread?.id);
 
   // The path's place step, for a git checkout only: a project without git never reads of branches.
   const placeWorktree = placeWorktreeId
@@ -1098,12 +1104,6 @@ export function App() {
     setPanelOpen(true);
     setPanelTab('files');
     if (dir) tabs.revealPath(dir);
-  };
-
-  /** Opens the right panel on the place's threads. */
-  const showThreads = () => {
-    setPanelOpen(true);
-    setPanelTab('threads');
   };
 
   // Leaves overlays and pages so whatever the palette opens is what's in front.
@@ -1388,14 +1388,7 @@ export function App() {
           onTogglePanel={
             showingThreadArea ? () => setPanelOpen(open => !open) : undefined
           }
-          panelTabs={
-            <PanelTabs tab={panelTab} onTab={setPanelTab} need={others} />
-          }
-          panelNeed={
-            others.tone
-              ? {count: others.needing.length, dot: others.tone.dot}
-              : null
-          }
+          panelTabs={<PanelTabs tab={panelTab} onTab={setPanelTab} />}
         >
           <Titlebar
             settingsTab={showSettings && !showingMemory ? settingsTab : null}
@@ -1489,9 +1482,23 @@ export function App() {
         half has the card's edge shadow, clipped off on the side where they meet so the seam doesn't stack three lines. */}
         <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
           <AppRail
-            view={rail ? rail.page : 'chat'}
-            // Back to the conversation from any page shown over it.
-            onChat={() => dispatch({type: 'leave'})}
+            view={railView}
+            projects={workspace.projects}
+            threadsByProject={threadsByProject}
+            inbox={inbox}
+            creatingProject={editingProject === null}
+            onHome={() => {
+              column.openHome();
+              dispatch({type: 'leave'});
+            }}
+            onProject={id => {
+              column.openProject(id);
+              dispatch({type: 'leave'});
+            }}
+            onInbox={() => openHub({page: 'inbox'})}
+            onFind={() => setPaletteOpen(true)}
+            onNewProject={() => openProject(null)}
+            onAutomations={() => openHub({page: 'automations'})}
             onMemory={openMemory}
             onSettings={() => openSettings()}
           />
@@ -1511,8 +1518,9 @@ export function App() {
             />
             <Sidebar
               workspace={sidebarWorkspace}
-              creatingProject={editingProject === null}
-              onNewProject={() => openProject(null)}
+              section={column.section}
+              currentProjectId={workspace.activeProjectId}
+              onNewThread={newThread}
               onEditProject={openProject}
               onOpenCloudSettings={() => openSettings('cloud')}
               settingsTab={showSettings && !showingMemory ? settingsTab : null}
@@ -1545,26 +1553,6 @@ export function App() {
                         : {type: 'cover', cover: {kind: 'usage'}},
                     )
                   }
-                />
-              }
-              hubNav={
-                <HubNav
-                  page={
-                    hubPage?.page === 'inbox'
-                      ? 'inbox'
-                      : hubPage ||
-                          // An automation's run thread belongs under Automations.
-                          (thread?.automationId &&
-                            !showingUsage &&
-                            !showSettings &&
-                            editingProject === undefined)
-                        ? 'automations'
-                        : null
-                  }
-                  unread={inbox.unread}
-                  waiting={inbox.waiting}
-                  onInbox={() => openHub({page: 'inbox'})}
-                  onAutomations={() => openHub({page: 'automations'})}
                 />
               }
               onOpenThread={() => {
@@ -1736,11 +1724,6 @@ export function App() {
                             closePage,
                             newThread: project ? newThread : undefined,
                             showFiles: () => showFiles(),
-                            // Not while the panel already shows the threads, so the empty home page doesn't link to what's on screen.
-                            showThreads:
-                              panelOpen && panelTab === 'threads'
-                                ? undefined
-                                : showThreads,
                             showTab: setActiveTabId,
                             onAgentCommitAsked: () => setAgentCommitAsked(true),
                           }}
@@ -1992,13 +1975,6 @@ export function App() {
                       requestAnimationFrame(() => scrollToFile(path));
                     }}
                     onViewAll={openChanges}
-                  />
-                }
-                threads={
-                  <PanelThreads
-                    threads={placeThreads}
-                    currentId={thread?.id ?? null}
-                    onNewThread={newThread}
                   />
                 }
               />

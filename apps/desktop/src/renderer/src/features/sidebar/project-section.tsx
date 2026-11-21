@@ -339,7 +339,7 @@ function NewThreadAction({onClick}: {onClick: () => void}) {
 }
 
 /** The project row's menu: everything you can do with it, including opening the edit page. */
-function ProjectMenu({
+export function ProjectMenu({
   project,
   threadIds,
   onEdit,

@@ -15,13 +15,7 @@ import {
 } from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
-import {
-  AlertIcon,
-  CheckIcon,
-  ComposeIcon,
-  MoreIcon,
-  SpinnerIcon,
-} from '@/components/icons';
+import {AlertIcon, CheckIcon, MoreIcon, SpinnerIcon} from '@/components/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,8 +37,7 @@ import {neediest, sideNeed} from './thread-needs';
  * A place's row: Local or a worktree, its name, the branch it has checked out and how it stands, with its actions on
  * hover. Local and worktrees look alike on purpose: both are places threads work in. Its threads aren't listed: the
  * title bar's thread menu lists them. The row says how many there are and, as a dot, the most urgent thing they need.
- * A click on another place's row goes back to it as it was left (`onOpen`); on the open place's row, or with no
- * `onOpen`, it starts a new thread there. A click on the dot opens the thread that needs you.
+ * A click on the row starts a new thread there; a click on the dot opens the thread that needs you.
  */
 export function PlaceHeader({
   kind,
@@ -62,7 +55,6 @@ export function PlaceHeader({
   problem,
   menu,
   onNewThread,
-  onOpen,
   onConflicts,
   active = false,
   onOpenThread,
@@ -90,11 +82,10 @@ export function PlaceHeader({
   merged: boolean;
   problem?: string | null;
   menu: ReactNode;
+  /** What a click on the row does: starts a new thread in the place. */
   onNewThread: () => void;
-  /** Goes back to the place as it was left: the thread last open there, or its new thread view. */
-  onOpen?: () => void;
   onConflicts?: () => void;
-  /** The open thread (or the new thread view) is in this place. */
+  /** The new thread view is open in this place. */
   active?: boolean;
   /** Called when the dot opens one of the place's threads, after it's asked to open. */
   onOpenThread?: () => void;
@@ -122,8 +113,6 @@ export function PlaceHeader({
           : GitForkIcon;
 
   const trouble = problem ?? (status?.missing ? 'Folder missing' : null);
-  /** What a click on the row does: go back to the place, or start a thread in the one already open. */
-  const goes = !active && !!onOpen;
   // The branch gets its own line, so neither it nor the name squeezes the other. Renaming keeps the row one line.
   const twoLines = !!removing || (!!branch && !renaming);
 
@@ -132,8 +121,8 @@ export function PlaceHeader({
       active={active}
       className={cn('mb-px h-[30px]', twoLines && 'h-auto min-h-[42px]')}
     >
-      {/* A click on the row goes to the place, or starts a new thread in the open one; its own controls (fold, branch
-      picker, badges) keep theirs. The keyboard reaches the same through the name's button and the compose action. */}
+      {/* A click on the row starts a new thread in the place; its own controls (branch picker, badges) keep theirs.
+      The keyboard reaches the same through the name's button. */}
       <div
         role="presentation"
         className={cn(
@@ -141,11 +130,7 @@ export function PlaceHeader({
           twoLines ? 'items-start py-[3px]' : 'items-center',
           !renaming && !removing && 'cursor-pointer',
         )}
-        title={
-          renaming || removing
-            ? undefined
-            : `${goes ? 'Go to' : 'New thread in'} ${name}`
-        }
+        title={renaming || removing ? undefined : `New thread in ${name}`}
         onClick={e => {
           // A double-click renames a worktree; it shouldn't also start two threads.
           if (renaming || removing || e.detail > 1) return;
@@ -155,10 +140,7 @@ export function PlaceHeader({
 
           if (control && e.currentTarget.contains(control)) return;
 
-          if (goes) {
-            onOpenThread?.();
-            onOpen?.();
-          } else onNewThread();
+          onNewThread();
         }}
       >
         <span
@@ -289,13 +271,6 @@ export function PlaceHeader({
               {menu}
             </DropdownMenuContent>
           </DropdownMenu>
-          <SidebarAction
-            onClick={onNewThread}
-            title={`New thread in ${name}`}
-            aria-label={`New thread in ${name}`}
-          >
-            <ComposeIcon size={14} />
-          </SidebarAction>
         </SidebarRowActions>
       )}
     </SidebarRow>

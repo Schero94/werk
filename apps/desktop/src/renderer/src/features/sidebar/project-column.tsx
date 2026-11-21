@@ -1,0 +1,386 @@
+import type {
+  Project,
+  ThreadSummary,
+  Workspace,
+} from '@n8n-loop/protocol/host-api/types';
+import {ListIcon, PlusIcon} from 'lucide-react';
+import {type ReactNode, useMemo, useState} from 'react';
+
+import {ComposeIcon, TerminalIcon} from '@/components/icons';
+import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
+import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
+import {host} from '@/lib/host';
+import type {Place} from '@/lib/places';
+
+import {requestNewWorktree} from './new-worktree-request';
+import {
+  isPlainProject,
+  placesSignature,
+  sidebarThreads,
+} from './project-places';
+import {ProjectMenu} from './project-section';
+import {ProjectThreads} from './project-threads';
+import {
+  SidebarAction,
+  SidebarNav,
+  SidebarScroll,
+  SidebarSection,
+  SidebarTop,
+} from './sidebar-parts';
+import {ThreadItem} from './thread-item';
+import {cachedWorktreeStatus, useWorktreeStatus} from './use-worktree-status';
+
+/**
+ * What Local threads go by in Home, from the git state last read for the project (Home doesn't ask git for every
+ * project): the branch Local had checked out, Local itself when unknown, nothing in a project without git.
+ */
+function localBranchOf(project: Project): string | null {
+  const status = cachedWorktreeStatus(project.id, 'local');
+  if (status) return status.git ? (status.branch ?? 'Local') : null;
+
+  return project.worktrees.length || project.cloud ? 'Local' : null;
+}
+
+/** How many threads a list shows before "Show N more". */
+const LIMIT = 12;
+
+const byRecent = (a: ThreadSummary, b: ThreadSummary) =>
+  b.updatedAt - a.updatedAt;
+
+/**
+ * The project column for one project: its name and menu, then a git project's worktrees (+ makes one), with the branch
+ * actions they always had (switching and making branches, new worktrees, terminals, merging back), then its threads
+ * (the compose button starts one), newest first, each saying where it works.
+ */
+export function ProjectColumn({
+  project,
+  workspace,
+  footer,
+  onEditProject,
+  onOpenThread,
+  onOpenConflicts,
+  onOpenTerminal,
+  onOpenCloudSettings,
+}: {
+  project: Project;
+  workspace: Workspace;
+  /** Pinned under the list: the usage card. */
+  footer?: ReactNode;
+  onEditProject: (project: Project, tab?: ProjectTabId) => void;
+  onOpenThread?: () => void;
+  onOpenConflicts?: (place: Place) => void;
+  onOpenTerminal?: (place: Place) => void;
+  onOpenCloudSettings?: () => void;
+}): ReactNode {
+  const own = useMemo(
+    () => sidebarThreads(workspace, project.id).sort(byRecent),
+    [workspace, project.id],
+  );
+
+  const local = useWorktreeStatus(
+    project.id,
+    true,
+    placesSignature(project, own),
+    'local',
+  );
+
+  const plain = isPlainProject(local[0], project);
+  // Local threads go by the branch Local has checked out now (Local itself when detached or not yet read).
+  const localBranch = local[0]?.git
+    ? (local[0].branch ?? 'Local')
+    : project.worktrees.length || project.cloud
+      ? 'Local'
+      : null;
+
+  const [showAll, setShowAll] = useState(false);
+  const shown = showAll ? own : own.slice(0, LIMIT);
+
+  // A new thread starts where the user is in this project: the open thread's checkout, or the draft's.
+  const newThread = () => {
+    onOpenThread?.();
+    if (workspace.activeProjectId !== project.id)
+      return void host.newThread(project.id);
+    const open = workspace.threads.find(t => t.id === workspace.activeThreadId);
+    const worktreeId = open
+      ? (open.worktreeId ?? undefined)
+      : (workspace.activeWorktreeId ?? undefined);
+
+    const placement = open
+      ? (open.placement ?? 'local')
+      : (workspace.activePlacement ?? 'local');
+
+    void host.newThread(project.id, worktreeId, placement);
+  };
+
+  // The new thread view, open in this project, fills the New thread row the way an open thread fills its own.
+  const drafting =
+    workspace.activeProjectId === project.id &&
+    workspace.activeThreadId === null;
+
+  const allIds = sidebarThreads(workspace, project.id).map(t => t.id);
+
+  return (
+    <>
+      <SidebarTop
+        title={project.name}
+        icon={
+          <button
+            type="button"
+            title="Change icon"
+            aria-label={`Change ${project.name}'s icon`}
+            onClick={() => onEditProject(project)}
+            // 24px to hover, but it takes the 16px of a row's icon, so the name lines up with the rows' text.
+            className="-mx-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) hover:bg-hairline-soft"
+          >
+            <ProjectGlyph icon={project.icon} size={16} />
+          </button>
+        }
+        actions={
+          <ProjectMenu
+            project={project}
+            threadIds={plain ? allIds : undefined}
+            onEdit={() => onEditProject(project)}
+            extra={
+              plain && (
+                <>
+                  {onOpenTerminal && (
+                    <DropdownMenuItem
+                      onClick={() =>
+                        onOpenTerminal({
+                          projectId: project.id,
+                          worktreeId: null,
+                        })
+                      }
+                    >
+                      <TerminalIcon size={13} />
+                      Open terminal
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    onClick={() => onEditProject(project, 'threads')}
+                  >
+                    <ListIcon size={13} />
+                    All threads
+                  </DropdownMenuItem>
+                </>
+              )
+            }
+          />
+        }
+      />
+      <SidebarScroll className="pt-0.5">
+        {!plain && (
+          <>
+            <SidebarSection
+              className="mt-2"
+              action={
+                // The worktrees below register their dialog once they've read git.
+                <SidebarAction
+                  aria-label="New worktree"
+                  title="New worktree"
+                  onClick={() => requestNewWorktree(project.id)}
+                >
+                  <PlusIcon size={14} />
+                </SidebarAction>
+              }
+            >
+              Worktrees
+            </SidebarSection>
+            <ProjectThreads
+              project={project}
+              workspace={workspace}
+              open
+              local={local}
+              onOpenThread={onOpenThread}
+              onOpenConflicts={onOpenConflicts}
+              onOpenCloudSettings={onOpenCloudSettings}
+            />
+          </>
+        )}
+        <SidebarSection
+          className={plain ? 'mt-2' : 'mt-5'}
+          action={
+            <SidebarAction
+              aria-label="New thread"
+              title="New thread"
+              aria-pressed={drafting}
+              onClick={newThread}
+              className={drafting ? 'text-ink' : undefined}
+            >
+              <ComposeIcon size={14} />
+            </SidebarAction>
+          }
+        >
+          Threads
+        </SidebarSection>
+        {own.length === 0 ? (
+          <p className="px-2 py-1 type-small text-muted-ink">No threads yet.</p>
+        ) : (
+          <ul className="flex flex-col gap-px">
+            {shown.map(t => (
+              <ThreadItem
+                key={t.id}
+                thread={t}
+                active={t.id === workspace.activeThreadId}
+                project={project}
+                localBranch={localBranch}
+                onOpen={onOpenThread}
+              />
+            ))}
+          </ul>
+        )}
+        {own.length > LIMIT && (
+          <button
+            type="button"
+            onClick={() => setShowAll(v => !v)}
+            className="mt-px w-full cursor-pointer rounded-(--radius-sm) px-2 py-1.5 text-left type-small text-muted-ink hover:bg-floor-hover hover:text-body-strong"
+          >
+            {showAll ? 'Show fewer' : `Show ${own.length - LIMIT} more`}
+          </button>
+        )}
+      </SidebarScroll>
+      {footer}
+    </>
+  );
+}
+
+/**
+ * Home: New thread, then the most recently active threads across every project, each with its project's icon and
+ * where it works. An automation's runs fold into its latest, so a daily automation can't push other threads out; earlier runs
+ * are in the Inbox and on the automation's page.
+ */
+export function HomeColumn({
+  workspace,
+  projectById,
+  threads,
+  footer,
+  onNewThread,
+  onOpenThread,
+}: {
+  workspace: Workspace;
+  projectById: ReadonlyMap<string, Project>;
+  /** The live (unarchived) threads. */
+  threads: ThreadSummary[];
+  footer?: ReactNode;
+  onNewThread?: () => void;
+  onOpenThread?: () => void;
+}): ReactNode {
+  const [showAll, setShowAll] = useState(false);
+
+  const recent = useMemo(() => {
+    const automations = new Set<string>();
+
+    return [...threads].sort(byRecent).filter(t => {
+      // An agent review is opened from its thread's Files view, never listed.
+      if (t.reviewOf) return false;
+      if (!t.automationId) return true;
+      if (automations.has(t.automationId)) return false;
+      automations.add(t.automationId);
+
+      return true;
+    });
+  }, [threads]);
+
+  const shown = showAll ? recent : recent.slice(0, LIMIT);
+  /** The list has scrolled under New thread. */
+  const [scrolled, setScrolled] = useState(false);
+
+  return (
+    <>
+      <SidebarTop title="Home" />
+      {/* New thread stays put above the list as it scrolls; once rows pass under it, a hairline sets it apart, like
+          the one above the usage card. */}
+      {onNewThread && (
+        <div
+          data-scrolled={scrolled || undefined}
+          className="shrink-0 border-b border-transparent px-2 pt-0.5 pb-2 transition-colors duration-200 data-scrolled:border-hairline-soft"
+        >
+          {/* The new thread view fills the row the way an open thread fills its own. */}
+          <SidebarNav
+            active={
+              workspace.activeProjectId !== null &&
+              workspace.activeThreadId === null
+            }
+            onClick={onNewThread}
+          >
+            <ComposeIcon size={14} />
+            New thread
+          </SidebarNav>
+        </div>
+      )}
+      <SidebarScroll onScroll={e => setScrolled(e.currentTarget.scrollTop > 0)}>
+        <SidebarSection className="mt-3">Recent</SidebarSection>
+        {recent.length === 0 ? (
+          <p className="px-2 py-1 type-small text-muted-ink">
+            Your threads will show up here.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-px">
+            {shown.map(t => {
+              const project = projectById.get(t.projectId);
+
+              return (
+                <ThreadItem
+                  key={t.id}
+                  thread={t}
+                  active={t.id === workspace.activeThreadId}
+                  project={project}
+                  showProject
+                  localBranch={project ? localBranchOf(project) : null}
+                  onOpen={onOpenThread}
+                />
+              );
+            })}
+          </ul>
+        )}
+        {recent.length > LIMIT && (
+          <button
+            type="button"
+            onClick={() => setShowAll(v => !v)}
+            className="mt-px w-full cursor-pointer rounded-(--radius-sm) px-2 py-1.5 text-left type-small text-muted-ink hover:bg-floor-hover hover:text-body-strong"
+          >
+            {showAll ? 'Show fewer' : `Show ${recent.length - LIMIT} more`}
+          </button>
+        )}
+      </SidebarScroll>
+      {footer}
+    </>
+  );
+}
+
+/**
+ * The open project's worktrees, mounted out of sight while Home shows, so what they offer outside the sidebar (the
+ * palette's New worktree, which opens their dialog) keeps working.
+ */
+export function HiddenPlaces({
+  project,
+  workspace,
+}: {
+  project: Project;
+  workspace: Workspace;
+}): ReactNode {
+  const own = useMemo(
+    () => sidebarThreads(workspace, project.id),
+    [workspace, project.id],
+  );
+
+  const local = useWorktreeStatus(
+    project.id,
+    true,
+    placesSignature(project, own),
+    'local',
+  );
+
+  if (isPlainProject(local[0], project)) return null;
+
+  return (
+    <div hidden>
+      <ProjectThreads
+        project={project}
+        workspace={workspace}
+        open
+        local={local}
+      />
+    </div>
+  );
+}

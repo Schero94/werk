@@ -1,5 +1,4 @@
 export {canNewWorktree, requestNewWorktree} from './new-worktree-request';
-export {PanelThreads} from './panel-threads';
 export {Sidebar} from './sidebar';
 export {
   SidebarAction,
@@ -13,7 +12,9 @@ export {
   SidebarSection,
   SidebarTop,
 } from './sidebar-parts';
-export {NEED_DOT} from './thread-needs';
+export {NEED_DOT, sideNeed} from './thread-needs';
+export {useProjectSort} from './use-project-sort';
+export {type ColumnSection, useSidebarSection} from './use-sidebar-section';
 export {ThreadStatusMark} from './thread-row';
 export {useSidebarOpen} from './use-sidebar-open';
 export {SidebarResizeHandle} from './sidebar-resize-handle';

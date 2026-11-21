@@ -698,7 +698,7 @@ function PageArtifactView({
         active &&
         createPortal(
           <SidebarFrame className="animate-in duration-150 fade-in-0">
-            <SidebarTop />
+            <SidebarTop title={v.title} />
             {panel}
           </SidebarFrame>,
           sidebarHost,

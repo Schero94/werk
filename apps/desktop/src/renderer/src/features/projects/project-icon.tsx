@@ -165,6 +165,64 @@ export function ProjectGlyph({
   return <GlyphMark icon={icon} size={size} />;
 }
 
+/**
+ * A project's icon on a soft tile tinted with its color, for the app rail and the project column's header. An uploaded
+ * image fills the tile instead; a project with no icon gets the muted stack on a grey tint.
+ */
+export function ProjectTile({
+  icon,
+  size = 26,
+  className,
+}: {
+  icon: ProjectIcon | undefined;
+  size?: number;
+  className?: string;
+}) {
+  const color = colorOf(icon?.color);
+  const style = {
+    width: size,
+    height: size,
+    borderRadius: Math.round(size * 0.27),
+  };
+
+  if (icon?.image)
+    return (
+      <span
+        aria-hidden="true"
+        className={cn('inline-flex shrink-0 overflow-hidden', className)}
+        style={style}
+      >
+        <img
+          src={icon.image}
+          alt=""
+          draggable={false}
+          className="size-full object-cover"
+        />
+      </span>
+    );
+
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center',
+        className,
+      )}
+      style={{
+        ...style,
+        backgroundColor: `color-mix(in srgb, ${color} 17%, transparent)`,
+        color,
+      }}
+    >
+      {icon ? (
+        <GlyphMark icon={icon} size={Math.round(size * 0.58)} />
+      ) : (
+        <StackIcon size={Math.round(size * 0.58)} className="shrink-0" />
+      )}
+    </span>
+  );
+}
+
 /** The image, glyph or emoji alone; on a tile, glyphs contrast with the tile so they read on the color. */
 function GlyphMark({
   icon,

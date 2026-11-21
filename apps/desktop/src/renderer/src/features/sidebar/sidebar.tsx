@@ -1,22 +1,14 @@
-import type {
-  Project,
-  ThreadSummary,
-  Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+import type {Project, Workspace} from '@n8n-loop/protocol/host-api/types';
 import type {ReactNode} from 'react';
-import {useMemo, useState} from 'react';
+import {useMemo} from 'react';
 
-import {ChevronLeftIcon, PlusIcon} from '@/components/icons';
+import {ChevronLeftIcon} from '@/components/icons';
 import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
 import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
-import {host} from '@/lib/host';
 import type {Place} from '@/lib/places';
-import {cn} from '@/lib/utils';
 
-import {ProjectSection} from './project-section';
-import {RecentThreads} from './recent-threads';
+import {HiddenPlaces, HomeColumn, ProjectColumn} from './project-column';
 import {
-  SidebarAction,
   SidebarFrame,
   SidebarLabel,
   SidebarMeta,
@@ -27,27 +19,18 @@ import {
   SidebarSection,
   SidebarTop,
 } from './sidebar-parts';
-import {useProjectSort} from './use-project-sort';
+import type {ColumnSection} from './use-sidebar-section';
 
-const NO_THREADS: ThreadSummary[] = [];
-
-const moveProject = (id: string, index: number) =>
-  void host.moveProject(id, index);
-
-const COLLAPSED_KEY = 'rokura.collapsedProjects';
-
-function loadCollapsed(): Set<string> {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]'));
-  } catch {
-    return new Set();
-  }
-}
-
+/**
+ * The project column, the second layer right of the app rail. It lists what the rail picked (Home's recent threads,
+ * or one project's threads and worktrees) unless a page takes it over with its own navigation: Settings, Memory, a
+ * project's settings, the context details or a code review.
+ */
 export function Sidebar({
   workspace,
-  creatingProject,
-  onNewProject,
+  section,
+  currentProjectId,
+  onNewThread,
   onEditProject,
   settingsTab,
   onSettingsTab,
@@ -59,17 +42,19 @@ export function Sidebar({
   contextView,
   changesView,
   usage,
-  hubNav,
   onOpenThread,
   onOpenConflicts,
   onOpenTerminal,
   onOpenCloudSettings,
 }: {
-  /** The Inbox and Automations rows, above Projects. */
-  hubNav?: ReactNode;
+  /** What the rail picked: Home or a project. */
+  section: ColumnSection;
+  /** The workspace as the column shows it: no thread or project marked open while a page covers the thread. */
   workspace: Workspace;
-  creatingProject: boolean;
-  onNewProject: () => void;
+  /** The project the app is in, which Home's New thread starts in and whose worktrees stay mounted under Home. */
+  currentProjectId: string | null;
+  /** Home's New thread: a thread in the current project, where the user is in it. */
+  onNewThread?: () => void;
   onEditProject: (project: Project, tab?: ProjectTabId) => void;
   /** Non-null while settings is open; the sidebar then shows settings navigation. */
   settingsTab: SettingsTabId | null;
@@ -102,7 +87,7 @@ export function Sidebar({
   } | null;
   /** Non-null while the code review is open; the sidebar then shows the changed files. */
   changesView: {files: ReactNode; onClose: () => void} | null;
-  /** The spend-at-a-glance card, pinned to the bottom below the projects. */
+  /** The spend-at-a-glance card, pinned to the bottom below the threads. */
   usage?: ReactNode;
   /** A thread was clicked, even the one already open, e.g. to leave a page shown over it. */
   onOpenThread?: () => void;
@@ -113,49 +98,18 @@ export function Sidebar({
   /** Opens Settings → Cloud, from a project's Cloud place. */
   onOpenCloudSettings?: () => void;
 }) {
-  const [collapsed, setCollapsed] = useState(loadCollapsed);
-
-  const toggle = (id: string) => {
-    const next = new Set(collapsed);
-    if (!next.delete(id)) next.add(id);
-    setCollapsed(next);
-    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
-  };
-
-  // Reordering projects: drag a header, or Alt+Shift+Up/Down on a focused header.
-  const sort = useProjectSort(
-    workspace.projects.map(p => p.id),
-    moveProject,
-  );
-
-  // Projects by id and each project's live threads, worked out once per workspace rather than per project per render.
-  const {projectById, threadsByProject, liveThreads} = useMemo(() => {
-    const threadsByProject = new Map<string, ThreadSummary[]>();
-    const liveThreads: ThreadSummary[] = [];
-
-    for (const t of workspace.threads) {
-      if (t.archivedAt) continue;
-      liveThreads.push(t);
-      const list = threadsByProject.get(t.projectId);
-      if (list) list.push(t);
-      else threadsByProject.set(t.projectId, [t]);
-    }
-
-    return {
+  const {projectById, liveThreads} = useMemo(
+    () => ({
       projectById: new Map(workspace.projects.map(p => [p.id, p])),
-      threadsByProject,
-      liveThreads,
-    };
-  }, [workspace.projects, workspace.threads]);
-
-  const projects = sort.order
-    .map(id => projectById.get(id))
-    .filter(p => p !== undefined);
+      liveThreads: workspace.threads.filter(t => !t.archivedAt),
+    }),
+    [workspace.projects, workspace.threads],
+  );
 
   if (changesView) {
     return (
       <SidebarFrame>
-        <SidebarTop />
+        <SidebarTop title="Review" />
         <div className="shrink-0 px-2 pb-2">
           <SidebarNav onClick={changesView.onClose}>
             <ChevronLeftIcon size={14} />
@@ -170,7 +124,7 @@ export function Sidebar({
   if (contextView) {
     return (
       <SidebarFrame>
-        <SidebarTop />
+        <SidebarTop title="Context" />
         <div className="shrink-0 px-2 pb-2">
           <SidebarNav onClick={contextView.onClose}>
             <ChevronLeftIcon size={14} />
@@ -241,7 +195,7 @@ export function Sidebar({
   if (memoryNav) {
     return (
       <SidebarFrame>
-        <SidebarTop />
+        <SidebarTop title="Memory" />
         <SidebarScroll>{memoryNav}</SidebarScroll>
       </SidebarFrame>
     );
@@ -250,9 +204,8 @@ export function Sidebar({
   if (settingsTab) {
     return (
       <SidebarFrame>
-        <SidebarTop />
-        <SidebarScroll>
-          <SidebarSection>Settings</SidebarSection>
+        <SidebarTop title="Settings" />
+        <SidebarScroll className="pt-0.5">
           <div className="flex flex-col gap-0.5">
             {SETTINGS_TABS.map(t => (
               <SidebarNav
@@ -274,7 +227,7 @@ export function Sidebar({
   if (projectTab) {
     return (
       <SidebarFrame>
-        <SidebarTop />
+        <SidebarTop title={projectName} />
         <div className="shrink-0 px-2 pb-2">
           <SidebarNav onClick={onCloseProject}>
             <ChevronLeftIcon size={14} />
@@ -282,7 +235,6 @@ export function Sidebar({
           </SidebarNav>
         </div>
         <SidebarScroll>
-          <SidebarSection className="truncate">{projectName}</SidebarSection>
           <div className="flex flex-col gap-0.5">
             {PROJECT_TABS.map(t => (
               <SidebarNav
@@ -301,54 +253,49 @@ export function Sidebar({
     );
   }
 
+  const footer = usage && (
+    <div className="shrink-0 border-t border-hairline-soft p-2">{usage}</div>
+  );
+
+  const shownProject =
+    section.kind === 'project' ? projectById.get(section.projectId) : undefined;
+
+  const currentProject = currentProjectId
+    ? projectById.get(currentProjectId)
+    : undefined;
+
   return (
     <SidebarFrame>
-      <SidebarTop />
-      <SidebarScroll>
-        {hubNav}
-        <RecentThreads
-          threads={liveThreads}
-          projectById={projectById}
-          activeId={workspace.activeThreadId}
+      {shownProject ? (
+        <ProjectColumn
+          key={shownProject.id}
+          project={shownProject}
+          workspace={workspace}
+          footer={footer}
+          onEditProject={onEditProject}
           onOpenThread={onOpenThread}
+          onOpenConflicts={onOpenConflicts}
+          onOpenTerminal={onOpenTerminal}
+          onOpenCloudSettings={onOpenCloudSettings}
         />
-        <div className="mt-4 mb-1 flex items-center justify-between pr-1">
-          <SidebarSection className="m-0">Projects</SidebarSection>
-          <SidebarAction
-            className={cn(creatingProject && 'bg-hairline-soft text-ink')}
-            onClick={onNewProject}
-            title="New project"
-            aria-label="New project"
-          >
-            <PlusIcon size={14} />
-          </SidebarAction>
-        </div>
-        {workspace.projects.length === 0 && (
-          <p className="px-2 py-1 type-small text-muted-ink">
-            Your projects will show up here.
-          </p>
-        )}
-        {projects.map(project => (
-          <ProjectSection
-            key={project.id}
-            project={project}
+      ) : (
+        <>
+          <HomeColumn
             workspace={workspace}
-            threads={threadsByProject.get(project.id) ?? NO_THREADS}
-            folded={collapsed.has(project.id)}
-            onToggle={() => toggle(project.id)}
-            sort={sort}
-            onEditProject={onEditProject}
+            projectById={projectById}
+            threads={liveThreads}
+            footer={footer}
+            onNewThread={currentProject ? onNewThread : undefined}
             onOpenThread={onOpenThread}
-            onOpenConflicts={onOpenConflicts}
-            onOpenTerminal={onOpenTerminal}
-            onOpenCloudSettings={onOpenCloudSettings}
           />
-        ))}
-      </SidebarScroll>
-      {usage && (
-        <div className="shrink-0 border-t border-hairline-soft p-2">
-          {usage}
-        </div>
+          {currentProject && (
+            <HiddenPlaces
+              key={currentProject.id}
+              project={currentProject}
+              workspace={workspace}
+            />
+          )}
+        </>
       )}
     </SidebarFrame>
   );

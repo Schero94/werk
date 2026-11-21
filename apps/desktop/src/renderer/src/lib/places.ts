@@ -92,17 +92,58 @@ const lastViews: Record<string, string | null> = (() => {
   }
 })();
 
+const PROJECT_PLACES_KEY = 'rokura.projectPlaces';
+
+/** The place each project was last in, so going back to a project lands in its checkout as it was left. */
+const lastPlaces: Record<string, Place> = (() => {
+  try {
+    const saved = localStorage.getItem(PROJECT_PLACES_KEY);
+
+    return saved ? (JSON.parse(saved) as Record<string, Place>) : {};
+  } catch {
+    return {};
+  }
+})();
+
 /** Notes what a place shows now (a thread, or null for its new thread view), so going back to it returns there. */
 export function rememberPlaceView(place: Place, threadId: string | null): void {
   const key = viewKey(place);
-  if (key in lastViews && lastViews[key] === threadId) return;
+  const prev = lastPlaces[place.projectId];
+  const samePlaceAsBefore = prev !== undefined && samePlace(prev, place);
+  if (key in lastViews && lastViews[key] === threadId && samePlaceAsBefore)
+    return;
   lastViews[key] = threadId;
+  lastPlaces[place.projectId] = place;
 
   try {
     localStorage.setItem(VIEWS_KEY, JSON.stringify(lastViews));
+    localStorage.setItem(PROJECT_PLACES_KEY, JSON.stringify(lastPlaces));
   } catch {
     // Remembering is a convenience; without storage the place opens its latest thread instead.
   }
+}
+
+/**
+ * Goes back to a project as it was left: the place it was last in, as that place was left. A project never visited
+ * opens its latest thread anywhere, or a new thread on Local when it has none.
+ */
+export async function returnToProject(
+  threads: readonly ThreadSummary[],
+  projectId: string,
+): Promise<void> {
+  const last = lastPlaces[projectId];
+  if (last) return returnToPlace(threads, last);
+
+  let latest: ThreadSummary | null = null;
+
+  for (const t of threads) {
+    if (t.projectId !== projectId) continue;
+    if (t.archivedAt || t.automationId || t.reviewOf) continue;
+    if (!latest || t.updatedAt > latest.updatedAt) latest = t;
+  }
+
+  if (latest) await host.openThread(latest.id);
+  else await host.newThread(projectId);
 }
 
 /**

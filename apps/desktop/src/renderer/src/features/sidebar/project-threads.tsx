@@ -73,19 +73,13 @@ export function ProjectThreads({
   const active = workspace.activeProjectId === project.id;
   const threads = sidebarThreads(workspace, project.id);
 
-  // The place the open thread (or the new thread view) is in: 'local', 'cloud' or a worktree's id.
-  const activeThread = active
-    ? workspace.threads.find(t => t.id === workspace.activeThreadId)
-    : undefined;
-
-  const activePlace = !active
-    ? null
-    : activeThread
-      ? (activeThread.worktreeId ?? activeThread.placement ?? 'local')
-      : workspace.activeThreadId === null
-        ? (workspace.activeWorktreeId ??
-          (workspace.activePlacement === 'cloud' ? 'cloud' : 'local'))
-        : null;
+  // The place a new thread is being started in: 'local', 'cloud' or a worktree's id. While a thread is open, its own
+  // row is the lit one, so no place is.
+  const activePlace =
+    active && workspace.activeThreadId === null
+      ? (workspace.activeWorktreeId ??
+        (workspace.activePlacement === 'cloud' ? 'cloud' : 'local'))
+      : null;
 
   const signature = placesSignature(project, threads);
   const [localStatus, reloadLocal] = local;
