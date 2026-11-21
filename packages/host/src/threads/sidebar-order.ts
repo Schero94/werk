@@ -1,55 +1,29 @@
 import type {ThreadMeta} from '../stores/workspace-store';
 
 /**
- * The thread listed before `thread` in the sidebar (newest first): the next newer one in the same place (project,
- * worktree and machine), not archived. Automation runs aren't listed there, so archiving one has nothing to move on to.
+ * What opens when `thread` is archived while open, as its project's column lists them (most recently active first):
+ * the thread below it, the one above when it was the last, or none when it was the only one. Automation runs and agent
+ * reviews aren't listed there, so archiving one has nothing to move on to. The sidebar passes its own pick when the
+ * thread is archived from a list; this is for the rest (the tab's menu, the changes bar).
  */
-export function threadBefore(
+export function threadAfterArchive(
   threads: readonly ThreadMeta[],
   thread: ThreadMeta,
 ): ThreadMeta | undefined {
-  return closest(
-    listedWith(threads, thread).filter(t => t.createdAt > thread.createdAt),
-    (a, b) => a.createdAt < b.createdAt,
-  );
-}
+  if (thread.automationId || thread.reviewOf) return undefined;
+  const list = threads
+    .filter(
+      t =>
+        t.id === thread.id ||
+        (!t.archivedAt &&
+          !t.automationId &&
+          !t.reviewOf &&
+          t.projectId === thread.projectId),
+    )
+    .toSorted((a, b) => b.updatedAt - a.updatedAt);
 
-/** The thread listed after `thread` in the sidebar: the next older one in the same place. */
-export function threadAfter(
-  threads: readonly ThreadMeta[],
-  thread: ThreadMeta,
-): ThreadMeta | undefined {
-  return closest(
-    listedWith(threads, thread).filter(t => t.createdAt < thread.createdAt),
-    (a, b) => a.createdAt > b.createdAt,
-  );
-}
+  const i = list.findIndex(t => t.id === thread.id);
+  if (i === -1) return undefined;
 
-/** The other threads the sidebar lists alongside `thread`; none for an automation run, which isn't listed. */
-function listedWith(
-  threads: readonly ThreadMeta[],
-  thread: ThreadMeta,
-): ThreadMeta[] {
-  if (thread.automationId || thread.reviewOf) return [];
-
-  return threads.filter(
-    t =>
-      t.id !== thread.id &&
-      !t.archivedAt &&
-      !t.automationId &&
-      !t.reviewOf &&
-      t.projectId === thread.projectId &&
-      t.worktreeId === thread.worktreeId &&
-      t.placement === thread.placement,
-  );
-}
-
-function closest(
-  threads: ThreadMeta[],
-  nearer: (a: ThreadMeta, b: ThreadMeta) => boolean,
-): ThreadMeta | undefined {
-  return threads.reduce<ThreadMeta | undefined>(
-    (best, t) => (!best || nearer(t, best) ? t : best),
-    undefined,
-  );
+  return list[i + 1] ?? list[i - 1];
 }

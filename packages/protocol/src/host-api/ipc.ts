@@ -198,8 +198,14 @@ export const invokes = {
   /** Adds a read export to a project as a new thread and opens it. */
   importThread: returns()(z.tuple([Id, Id])),
   discardThreadImport: returns()(z.tuple([Id])),
-  /** Archives the threads, stopping any that are running, or brings them back with `false`. */
-  archiveThreads: returns()(z.tuple([z.array(Id).max(10_000), z.boolean()])),
+  /**
+   * Archives the threads, stopping any that are running, or brings them back with `false`. When the open one is
+   * archived, `next` opens in its place: the row below it in the list it was archived from. Without it, the host picks
+   * the one below in the thread's project.
+   */
+  archiveThreads: returns()(
+    z.tuple([z.array(Id).max(10_000), z.boolean(), Id.nullable().optional()]),
+  ),
   getSession: returns<SessionInfo>()(none),
   /**
    * A thread's events after `seq` (-1 for all), as the host holds them: a client that missed pushes (a reload, a dropped

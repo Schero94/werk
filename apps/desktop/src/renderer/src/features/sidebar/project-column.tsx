@@ -47,6 +47,10 @@ const LIMIT = 12;
 const byRecent = (a: ThreadSummary, b: ThreadSummary) =>
   b.updatedAt - a.updatedAt;
 
+/** The thread that opens when the one at `i` is archived while open: the row below it, or above when it's last. */
+const nextIn = (list: readonly ThreadSummary[], i: number): string | null =>
+  (list[i + 1] ?? list[i - 1])?.id ?? null;
+
 /**
  * The project column for one project: its name and menu, then a git project's worktrees (+ makes one), with the branch
  * actions they always had (switching and making branches, new worktrees, terminals, merging back), then its threads
@@ -217,13 +221,14 @@ export function ProjectColumn({
           <p className="px-2 py-1 type-small text-muted-ink">No threads yet.</p>
         ) : (
           <ul className="flex flex-col gap-px">
-            {shown.map(t => (
+            {shown.map((t, i) => (
               <ThreadItem
                 key={t.id}
                 thread={t}
                 active={t.id === workspace.activeThreadId}
                 project={project}
                 localBranch={localBranch}
+                next={nextIn(own, i)}
                 onOpen={onOpenThread}
               />
             ))}
@@ -316,7 +321,7 @@ export function HomeColumn({
           </p>
         ) : (
           <ul className="flex flex-col gap-px">
-            {shown.map(t => {
+            {shown.map((t, i) => {
               const project = projectById.get(t.projectId);
 
               return (
@@ -327,6 +332,7 @@ export function HomeColumn({
                   project={project}
                   showProject
                   localBranch={project ? localBranchOf(project) : null}
+                  next={nextIn(recent, i)}
                   onOpen={onOpenThread}
                 />
               );

@@ -2,54 +2,58 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import type {ThreadMeta} from '../src/stores/workspace-store.ts';
-import {threadAfter, threadBefore} from '../src/threads/sidebar-order.ts';
+import {threadAfterArchive} from '../src/threads/sidebar-order.ts';
 
 const thread = (
   id: string,
-  createdAt: number,
+  updatedAt: number,
   extra: Partial<ThreadMeta> = {},
 ): ThreadMeta => ({
   id,
   projectId: 'p',
   title: id,
-  createdAt,
-  updatedAt: createdAt,
+  createdAt: 0,
+  updatedAt,
   worktreeId: null,
   placement: 'local',
   ...extra,
 });
 
 const skipped = [
-  thread('other-worktree', 2.5, {worktreeId: 'w'}),
-  thread('cloud', 2.4, {placement: 'cloud'}),
+  thread('other-project', 2.5, {projectId: 'q'}),
   thread('archived', 2.2, {archivedAt: 1}),
   thread('run', 2.1, {automationId: 'a'}),
+  thread('review', 2.05, {reviewOf: 'x'}),
 ];
 
-test('the thread before is the next newer one in the same place', () => {
-  const open = thread('open', 2);
-  const threads = [thread('newest', 4), thread('prev', 3), ...skipped, open];
-
-  assert.equal(threadBefore(threads, open)?.id, 'prev');
-});
-
-test('the thread after is the next older one in the same place', () => {
+test('the thread below opens: the next less recently active one in the project', () => {
   const open = thread('open', 3);
-  const threads = [open, ...skipped, thread('next', 2), thread('older', 1)];
+  const threads = [
+    thread('above', 4),
+    open,
+    ...skipped,
+    thread('below', 2),
+    thread('older', 1),
+  ];
 
-  assert.equal(threadAfter(threads, open)?.id, 'next');
+  assert.equal(threadAfterArchive(threads, open)?.id, 'below');
 });
 
-test('the top thread has nothing before it, the last nothing after', () => {
+test('worktree and cloud threads are in the same list', () => {
+  const open = thread('open', 3);
+  const threads = [open, thread('cloud', 2, {placement: 'cloud'})];
+  assert.equal(threadAfterArchive(threads, open)?.id, 'cloud');
+});
+
+test('the last thread falls back to the one above, the only one to none', () => {
   const top = thread('top', 2);
   const last = thread('last', 1);
-  assert.equal(threadBefore([top, last], top), undefined);
-  assert.equal(threadAfter([top, last], last), undefined);
+  assert.equal(threadAfterArchive([top, last], last)?.id, 'top');
+  assert.equal(threadAfterArchive([top], top), undefined);
 });
 
 test('an automation run has no neighbours', () => {
   const run = thread('run', 2, {automationId: 'a'});
   const threads = [thread('newer', 3), run, thread('older', 1)];
-  assert.equal(threadBefore(threads, run), undefined);
-  assert.equal(threadAfter(threads, run), undefined);
+  assert.equal(threadAfterArchive(threads, run), undefined);
 });

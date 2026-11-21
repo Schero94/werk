@@ -34,7 +34,7 @@ import {
   saveImage,
 } from '../threads/attachments';
 import {forkThreadData} from '../threads/fork';
-import {threadAfter, threadBefore} from '../threads/sidebar-order';
+import {threadAfterArchive} from '../threads/sidebar-order';
 import {threadOwnSettings} from '../threads/thread-defaults';
 
 type ThreadHandlers = Pick<
@@ -143,7 +143,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       ctx.activate(fork.projectId, fork.id);
     },
 
-    archiveThreads(ids, archived) {
+    archiveThreads(ids, archived, next) {
       const now = Date.now();
       let leftActive: ThreadMeta | null = null;
 
@@ -161,14 +161,16 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         store.updateThread(id, {archivedAt: archived ? now : undefined});
       }
 
-      // An archived thread doesn't stay open: the one above it in its place's list opens instead, the one below when it
-      // was at the top, or a blank thread there when it was the only one.
+      // An archived thread doesn't stay open: the list it was archived from names the one to open (the row below it),
+      // else the one below it in its project's list does, or a blank thread there when it was the only one.
       if (leftActive) {
-        const next =
-          threadBefore(store.threads, leftActive) ??
-          threadAfter(store.threads, leftActive);
+        const named = next ? store.thread(next) : undefined;
+        const open =
+          named && !named.archivedAt
+            ? named
+            : threadAfterArchive(store.threads, leftActive);
 
-        if (next) ctx.activate(next.projectId, next.id);
+        if (open) ctx.activate(open.projectId, open.id);
         else
           ctx.activate(
             leftActive.projectId,
