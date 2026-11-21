@@ -654,7 +654,7 @@ function AnsweredRow({
       >
         <span
           aria-hidden
-          className="mt-px inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-card text-muted-ink"
+          className="mt-px inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-ink/10 text-ink"
         >
           {answer ? <CheckIcon size={12} /> : <XIcon size={11} />}
         </span>

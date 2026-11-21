@@ -117,7 +117,7 @@ function ResolvedApproval({item}: {item: Extract<Item, {kind: 'approval'}>}) {
           className={cn(
             'inline-flex size-5 shrink-0 items-center justify-center rounded-full',
             item.status === 'approved'
-              ? 'bg-surface-card text-muted-ink'
+              ? 'bg-ink/10 text-ink'
               : 'bg-warning-soft text-warning-ink',
           )}
         >

@@ -307,9 +307,7 @@ function StatusDot({status}: {status: Status}) {
     <span
       className={cn(
         'mt-px inline-flex size-5 shrink-0 items-center justify-center rounded-full',
-        stopped
-          ? 'bg-warning-soft text-warning-ink'
-          : 'bg-surface-card text-muted-ink',
+        stopped ? 'bg-warning-soft text-warning-ink' : 'bg-ink/10 text-ink',
       )}
     >
       {status === 'running' ? (
