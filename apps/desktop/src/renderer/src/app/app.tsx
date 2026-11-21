@@ -212,7 +212,7 @@ export function App() {
   const [hiddenAsk, setHiddenAsk] = useState<string | null>(null);
   // An agent commit asked for from the review page, for the changes bar to show once it's back.
   const [agentCommitAsked, setAgentCommitAsked] = useState(false);
-  const [pageRef, pageFade] = useScrollFade<HTMLElement>();
+  const [pageRef, pageFade, pageEl] = useScrollFade<HTMLElement>();
   // An artifact's tab puts its versions over the sidebar while it's in front.
   const [artifactSidebarHost, setArtifactSidebarHost] =
     useState<HTMLDivElement | null>(null);
@@ -1749,6 +1749,7 @@ export function App() {
                       >
                         <MainPage
                           kind={mainKind}
+                          scroller={pageEl}
                           workspace={workspace}
                           settings={settings}
                           setSettings={setSettings}

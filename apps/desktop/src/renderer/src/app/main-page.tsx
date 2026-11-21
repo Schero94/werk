@@ -6,7 +6,7 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import type {ComponentProps, ReactNode} from 'react';
+import {type ComponentProps, type ReactNode, useLayoutEffect} from 'react';
 
 import {type Artifacts, versionAt} from '@/features/artifacts';
 import {
@@ -83,6 +83,8 @@ type Send = (
 
 interface Props {
   kind: MainPageKind;
+  /** The element the page scrolls in, shared by every kind. */
+  scroller: HTMLElement | null;
   workspace: Workspace;
   settings: AppSettings;
   setSettings(settings: AppSettings): void;
@@ -152,6 +154,14 @@ interface Props {
 export function MainPage(props: Props): ReactNode {
   const {kind, workspace, settings, setSettings, session, nav, project} = props;
   const error = session.error;
+  const {scroller} = props;
+
+  // Every kind scrolls in the same element, so a page opened over the transcript would start wherever the transcript
+  // was scrolled to. Each page, and the same page in another thread, starts at its top; the transcript puts itself
+  // at its end.
+  useLayoutEffect(() => {
+    if (scroller && kind !== 'transcript') scroller.scrollTop = 0;
+  }, [scroller, kind, session.threadId]);
 
   const save = async (update: Parameters<typeof host.updateSettings>[0]) => {
     setSettings(await host.updateSettings(update));

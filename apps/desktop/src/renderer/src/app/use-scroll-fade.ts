@@ -52,5 +52,5 @@ export function useScrollFade<T extends HTMLElement>() {
   const mask = `linear-gradient(to bottom, black calc(100% - ${bottom}px), transparent)`;
   const style: CSSProperties = {maskImage: mask, WebkitMaskImage: mask};
 
-  return [ref, style] as const;
+  return [ref, style, el] as const;
 }
