@@ -89,8 +89,11 @@ export function ChangesPage({
   onSend,
   git,
   onAskAgent,
+  onCommitted,
 }: {
   git: GitActions;
+  /** A commit made from the page went through, or the agent was asked to make it. */
+  onCommitted?: () => void;
   /** The thread's saved review: comments, viewed files, guide and questions. */
   review: ReviewApi;
   mode: ReviewMode;
@@ -198,7 +201,12 @@ export function ChangesPage({
             className={cn(IN_GROUP, GROUP_START)}
           />
           <GroupSeparator />
-          <CommitMenu git={git} running={running} onAskAgent={onAskAgent} />
+          <CommitMenu
+            git={git}
+            running={running}
+            onAskAgent={onAskAgent}
+            onCommitted={onCommitted}
+          />
           <GroupSeparator />
           <ReviewMenu
             count={comments.length}
@@ -679,16 +687,19 @@ function CommitMenu({
   git,
   running,
   onAskAgent,
+  onCommitted,
 }: {
   git: GitActions;
   running: boolean;
   onAskAgent: (message: {text: string; intent: MessageIntent}) => void;
+  onCommitted?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState('');
   const flow = useCommitFlow(git, onAskAgent, () => {
     setMessage('');
     setOpen(false);
+    onCommitted?.();
   });
 
   const {state, busy} = git;

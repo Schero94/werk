@@ -261,6 +261,7 @@ export function MainPage(props: Props): ReactNode {
           onMode={review.onMode}
           running={props.running}
           git={review.git}
+          onCommitted={() => nav.closePage('changes')}
           onAskAgent={({text, intent}) => {
             void props.send(text, [], intent);
             if (intent.kind === 'commit') nav.onAgentCommitAsked();

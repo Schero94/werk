@@ -42,6 +42,7 @@ export function ChangesBar({
   onAskAgent,
   agentCommitAsked = false,
   onAgentCommitSeen,
+  onCommitted,
   threadId,
 }: {
   changes: FileChange[];
@@ -55,6 +56,8 @@ export function ChangesBar({
   /** The agent was asked to commit from elsewhere (the review page), so the bar shows it committing; cleared via `onAgentCommitSeen`. */
   agentCommitAsked?: boolean;
   onAgentCommitSeen?: () => void;
+  /** A commit went through, or the agent was asked to make it. */
+  onCommitted?: () => void;
   /** The thread, which Archive puts away once everything is committed; none hides Archive. */
   threadId?: string | null;
 }) {
@@ -77,7 +80,10 @@ export function ChangesBar({
       setAgentCommitting(true);
       onAskAgent(request);
     },
-    () => setMessage(null),
+    () => {
+      setMessage(null);
+      onCommitted?.();
+    },
   );
 
   const {state, busy} = git;

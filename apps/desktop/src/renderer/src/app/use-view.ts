@@ -35,6 +35,11 @@ export interface View {
   tab: string | null;
   /** The page stays open, as a tab of its own, while the conversation shows in front of it. */
   behind?: boolean;
+  /**
+   * A second page kept open, as a tab of its own, behind `page`. Code review stays open while another page (a new
+   * artefact, context, conflicts) opens over it, so one of the two is always code review.
+   */
+  under?: ThreadPage;
 }
 
 /** Covers stack in this order: settings opens over a project page, a project page over the Inbox. */
@@ -57,14 +62,80 @@ export type ViewAction =
   | {type: 'to-thread'}
   | {type: 'open-page'; page: ThreadPage}
   | {type: 'close-page'; kind: ThreadPage['kind']}
-  /** Another thread was shown: its conversation comes to the front; covers stay only when `keepCovers`. */
-  | {type: 'thread-shown'; keepCovers: boolean; tab?: string | null}
+  /**
+   * Another thread was shown: its conversation comes to the front, or `page` when the thread had one open (code review
+   * stays open until it's closed, so coming back shows it as it was left). Covers stay only when `keepCovers`.
+   */
+  | {
+      type: 'thread-shown';
+      keepCovers: boolean;
+      tab?: string | null;
+      page?: ThreadPage;
+      behind?: boolean;
+    }
   | {type: 'tab'; tab: string | null}
   /** The conversation to the front, keeping its page open behind it. */
   | {type: 'chat'}
-  /** The open page to the front, over the conversation and any tab. */
-  | {type: 'show-page'}
+  /** The open page to the front, over the conversation and any tab; `kind` picks the page kept under it. */
+  | {type: 'show-page'; kind?: ThreadPage['kind']}
   | {type: 'restore'; view: View};
+
+const isOpen = (p: ThreadPage | undefined): p is ThreadPage =>
+  p !== undefined && p.kind !== 'conversation';
+
+/** Opens `page` in front. Code review stays open under any other page, and the page in front stays under it. */
+function openPage(view: View, page: ThreadPage): View {
+  const others = [view.page, view.under].filter(
+    (p): p is ThreadPage => isOpen(p) && p.kind !== page.kind,
+  );
+
+  const under =
+    page.kind === 'changes'
+      ? others[0]
+      : others.find(p => p.kind === 'changes');
+
+  return {...view, page, under, tab: null, behind: false};
+}
+
+/** Closes a page; when it was the one in front, the page under it takes its place, where it was. */
+function closePage(view: View, kind: ThreadPage['kind']): View {
+  if (view.under?.kind === kind) return {...view, under: undefined};
+  if (view.page.kind !== kind) return view;
+  const page = view.under ?? CONVERSATION;
+
+  return {
+    ...view,
+    page,
+    under: undefined,
+    behind: isOpen(page) && !!view.behind,
+  };
+}
+
+/**
+ * Back and Forward. History keeps code review and context; the conflicts page isn't a place to go back to, and the
+ * new-artefact page stays open under whatever comes back, unless one of those takes its place.
+ */
+function restoreView(view: View, back: View): View {
+  const kept = (p: ThreadPage | undefined) =>
+    p?.kind === 'changes' || p?.kind === 'context' ? p : undefined;
+
+  const page: ThreadPage =
+    kept(back.page) ??
+    (view.page.kind === 'new-artifact' ? view.page : CONVERSATION);
+
+  const under = kept(back.under);
+
+  // Code review kept under a page history doesn't keep comes back on its own, behind the conversation.
+  if (under && page.kind === 'conversation')
+    return {...back, page: under, under: undefined, behind: true};
+
+  return {
+    ...back,
+    page,
+    under: under?.kind === page.kind ? undefined : under,
+    behind: page.kind !== 'conversation' && !!back.behind,
+  };
+}
 
 export function viewReducer(view: View, action: ViewAction): View {
   switch (action.type) {
@@ -86,32 +157,37 @@ export function viewReducer(view: View, action: ViewAction): View {
       return view.covers.length ? {...view, covers: []} : view;
 
     // Back to the thread from the palette or the sidebar's checkout actions. The Inbox and Automations stay, as they
-    // did; opening another thread closes them anyway.
-    case 'to-thread':
-      return {
-        ...view,
-        covers: view.covers.filter(c => c.kind === 'hub'),
-        ...((view.page.kind === 'changes' || view.page.kind === 'context') && {
-          page: CONVERSATION,
-          behind: false,
-        }),
-      };
+    // did; opening another thread closes them anyway. Context closes; code review stays open: it's left only by
+    // closing it, committing or sending the review.
+    case 'to-thread': {
+      const left = closePage(
+        {...view, covers: view.covers.filter(c => c.kind === 'hub')},
+        'context',
+      );
+
+      // Code review that was under the context page stays open behind the conversation the user went back to.
+      return view.page.kind === 'context' && isOpen(left.page)
+        ? {...left, behind: true}
+        : left;
+    }
 
     case 'open-page':
       // A page of the conversation brings it to the front, over any tab.
-      return {...view, page: action.page, tab: null, behind: false};
+      return openPage(view, action.page);
 
     case 'close-page':
-      return view.page.kind === action.kind
-        ? {...view, page: CONVERSATION, behind: false}
-        : view;
+      return closePage(view, action.kind);
 
-    case 'thread-shown':
+    case 'thread-shown': {
+      const page = action.page ?? CONVERSATION;
+
       return {
-        page: CONVERSATION,
+        page,
         covers: action.keepCovers ? view.covers : [],
         tab: action.tab ?? null,
+        behind: page.kind !== 'conversation' && !!action.behind,
       };
+    }
 
     case 'tab':
       return view.tab === action.tab ? view : {...view, tab: action.tab};
@@ -124,25 +200,12 @@ export function viewReducer(view: View, action: ViewAction): View {
       };
 
     case 'show-page':
-      return {...view, tab: null, behind: false};
+      return view.under && action.kind === view.under.kind
+        ? openPage(view, view.under)
+        : {...view, tab: null, behind: false};
 
-    // Back and Forward. History keeps code review and context; the conflicts page isn't a place to go back to, and
-    // the new-artefact page stays open under whatever comes back, unless one of those takes its place.
-    case 'restore': {
-      const kind = action.view.page.kind;
-      const page: ThreadPage =
-        kind === 'changes' || kind === 'context'
-          ? action.view.page
-          : view.page.kind === 'new-artifact'
-            ? view.page
-            : CONVERSATION;
-
-      return {
-        ...action.view,
-        page,
-        behind: page.kind !== 'conversation' && !!action.view.behind,
-      };
-    }
+    case 'restore':
+      return restoreView(view, action.view);
   }
 }
 
@@ -262,7 +325,9 @@ function readView(): View {
 }
 
 function writeView(view: View) {
-  const page = isStoredPage(view.page) ? view.page : CONVERSATION;
+  // Code review under a page that isn't kept is kept on its own.
+  const under = view.under?.kind === 'changes' ? view.under : CONVERSATION;
+  const page = isStoredPage(view.page) ? view.page : under;
 
   if (page.kind === 'conversation' && view.covers.length === 0)
     localStorage.removeItem(KEY);

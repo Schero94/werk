@@ -24,6 +24,7 @@ export interface StripItem {
 
 /** A page of the conversation that's open (Context, Code Review, …): a tab of its own until it's closed. */
 export interface StripPage {
+  id: string;
   label: string;
   icon: ReactNode;
   /** In front, rather than kept behind the chat or another tab. */
@@ -43,13 +44,13 @@ const TAIL = 8;
 
 /**
  * What the thread has open, as tabs along the top of the page: the chat first, then everything else in the order it
- * was opened, and a page of the conversation (Context, Code Review, …) while one is open. Chat and + stay in view
+ * was opened, and the pages of the conversation (Context, Code Review, …) that are open. Chat and + stay in view
  * however many tabs there are; the tabs between them scroll.
  */
 export function TabStrip({
   items,
   activeId,
-  page,
+  pages,
   onChat,
   onSelect,
   onNewArtifact,
@@ -59,7 +60,7 @@ export function TabStrip({
   items: StripItem[];
   /** The tab in front, or null for the chat or the page. */
   activeId: string | null;
-  page: StripPage | null;
+  pages: StripPage[];
   onChat: () => void;
   onSelect: (id: string) => void;
   onNewArtifact: () => void;
@@ -69,7 +70,7 @@ export function TabStrip({
   const [renaming, setRenaming] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const active = items.find(i => i.id === activeId) ?? null;
-  const pageInFront = !active && !!page?.shown;
+  const pageInFront = active ? undefined : pages.find(p => p.shown);
   const chatInFront = !active && !pageInFront;
 
   // Tabs that share a title show what tells them apart.
@@ -78,7 +79,7 @@ export function TabStrip({
 
   // The tab in front scrolls into view, e.g. one just opened past the strip's end.
   // Also when the tabs change (another thread) or the strip narrows.
-  const frontKey = active?.id ?? (pageInFront ? 'page' : null);
+  const frontKey = active?.id ?? pageInFront?.id ?? null;
   const order = items.map(i => i.id).join('\n');
   useEffect(() => {
     const box = scroller.current;
@@ -165,16 +166,17 @@ export function TabStrip({
             />
           ),
         )}
-        {page && (
+        {pages.map(p => (
           <Tab
+            key={p.id}
             shrinks
-            selected={pageInFront}
-            title={page.label}
-            icon={page.icon}
-            onSelect={page.show}
-            onClose={page.close}
+            selected={p === pageInFront}
+            title={p.label}
+            icon={p.icon}
+            onSelect={p.show}
+            onClose={p.close}
           />
-        )}
+        ))}
       </div>
       <button
         type="button"
