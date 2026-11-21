@@ -3,7 +3,6 @@ import {type KeyboardEvent, useEffect, useRef, useState} from 'react';
 
 import {
   AlertIcon,
-  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   SpinnerIcon,
@@ -15,8 +14,9 @@ import {
   ProposalNote,
 } from '@/components/proposal-card';
 import {Mark} from '@/features/transcript/question-card';
-import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
+
+import {StartedThreadsCard} from './started-card';
 
 type ThreadProposal = Extract<AppProposal, {domain: 'thread'}>;
 
@@ -53,7 +53,8 @@ interface Row {
  * The agent wants to start another thread. Asked like the question card, one step at a time: start it at all, then
  * which project, then which branch or worktree; a step with only one answer is skipped. When the agent asked for a new
  * worktree, it's the first place, picked already, in its project. What the thread will be told stays folded under its
- * title until the user opens it.
+ * title until the user opens it. Once started, it's a StartedThreadsCard that follows the thread live (the transcript puts threads
+ * started one after another in one card).
  */
 export function ThreadProposalCard({
   proposal,
@@ -76,35 +77,10 @@ export function ThreadProposalCard({
         </ProposalNote>
       );
 
-    if (result?.status === 'running')
-      return (
-        <ProposalNote icon={<SpinnerIcon size={12} />}>
-          Starting {proposal.title}…
-        </ProposalNote>
-      );
-
-    const chosen = proposal.places.find(p => keyOf(p) === keyOf(proposal));
-    const where = proposal.newWorktree
-      ? `a new worktree on ${proposal.newWorktree.branch}`
-      : chosen && placeName(chosen);
-
     return (
-      <div className="flex items-center gap-1.5 px-1.5 py-[3px] type-small text-muted-soft">
-        <span className="flex size-3 shrink-0 items-center justify-center">
-          <CheckIcon size={12} />
-        </span>
-        <span className="min-w-0 truncate">
-          Started{' '}
-          <button
-            type="button"
-            onClick={() => void host.openThread(proposal.threadId)}
-            className="text-muted-ink underline decoration-hairline-strong underline-offset-2 hover:text-ink"
-          >
-            {proposal.title}
-          </button>
-          {chosen && where && ` in ${chosen.projectName} · ${where}`}
-        </span>
-      </div>
+      <StartedThreadsCard
+        started={[{proposal, starting: result?.status === 'running'}]}
+      />
     );
   }
 
@@ -403,11 +379,6 @@ function Details({proposal}: {proposal: ThreadProposal}) {
       )}
     </div>
   );
-}
-
-/** A place's name, with "cloud" when it's on the project's cloud machine. */
-function placeName(p: ThreadPlace): string {
-  return p.placement === 'cloud' ? `${p.name} (cloud)` : p.name;
 }
 
 /** What a place is, at the end of its row: the main checkout or a worktree, and where, when the project has both. */

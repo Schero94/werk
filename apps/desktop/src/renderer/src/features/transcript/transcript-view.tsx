@@ -34,6 +34,7 @@ import {Dialog} from '@/components/ui/dialog';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactCard} from '@/features/artifacts';
+import {StartedThreadsCard} from '@/features/threads/started-card';
 import {totalCost} from '@/lib/cost';
 import {host, local} from '@/lib/host';
 import {parseReviewMessage} from '@/lib/review-message';
@@ -912,6 +913,7 @@ const GROUP_KINDS = new Set([
   'worked',
   'activity',
   'agents',
+  'threads',
   'proposal',
   'question',
   'preview',
@@ -1011,7 +1013,10 @@ function useKeepPlace(
       for (const row of rows) {
         const box = row.getBoundingClientRect();
         if (box.bottom <= top) continue;
-        places.set(id, {turn: Number(row.dataset.turn), offset: box.top - top});
+        places.set(id, {
+          turn: Number(row.dataset.turn),
+          offset: box.top - top,
+        });
 
         return;
       }
@@ -1093,7 +1098,9 @@ function useFollowEnd(
     };
 
     target.addEventListener('scroll', onScroll, {passive: true});
-    target.addEventListener('wheel', onWheel as EventListener, {passive: true});
+    target.addEventListener('wheel', onWheel as EventListener, {
+      passive: true,
+    });
 
     return () => {
       target.removeEventListener('scroll', onScroll);
@@ -1289,6 +1296,22 @@ function GroupedItemBody({
       );
     case 'approval':
       return <ApprovalCard item={item} onAnswer={onAnswer} />;
+    case 'threads':
+      return (
+        <StartedThreadsCard
+          started={item.items.flatMap(i =>
+            i.approval.action.kind === 'app' &&
+            i.approval.action.proposal.domain === 'thread'
+              ? [
+                  {
+                    proposal: i.approval.action.proposal,
+                    starting: i.call?.status === 'running',
+                  },
+                ]
+              : [],
+          )}
+        />
+      );
     case 'proposal':
       return (
         <ProposalCard

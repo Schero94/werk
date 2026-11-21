@@ -28,6 +28,7 @@ import {SettingsPage, type SettingsTabId} from '@/features/settings';
 import {NewArtifactPage, type OpenTabChoice} from '@/features/tabs';
 import {ImportedBanner} from '@/features/thread-bundle';
 import {StartedByThread} from '@/features/threads/started-by-thread';
+import {ThreadsContext} from '@/features/threads/threads-context';
 import type {Answer} from '@/features/transcript';
 import {KeyErrorCard} from '@/features/transcript/key-error-card';
 import {type KeyFix, KeyFixContext} from '@/features/transcript/key-fix';
@@ -509,68 +510,70 @@ function Transcript({
 }: Props) {
   return (
     <McpIconsContext.Provider value={mcpIcons}>
-      <LiveTranscriptView
-        store={transcriptStore}
-        threadId={session.threadId}
-        pricing={session.pricing}
-        onShowCost={turnsAfter => {
-          threadContext.selectFromEnd(turnsAfter);
-          nav.openPage({kind: 'context'});
-        }}
-        onFork={session.threadId ? turns => void fork(turns) : undefined}
-        onResume={() => void send(RESUME_MESSAGE, [], {kind: 'resume'})}
-        onContinue={() =>
-          void send(CONTINUE_MESSAGE, [], {kind: 'resume', after: 'stopped'})
-        }
-        onRetry={() =>
-          void send(RETRY_MESSAGE, [], {kind: 'resume', after: 'failed'})
-        }
-        onCondense={() =>
-          void send(CONDENSE_MESSAGE, [], {
-            kind: 'resume',
-            after: 'context-full',
-          })
-        }
-        onRetryMemory={
-          session.threadId
-            ? () => void host.send({type: 'memory.retry'})
-            : undefined
-        }
-        keyFix={keyFix}
-        onEditWorkingWords={() => nav.openSettings('editor')}
-        onAnswer={answer}
-        header={
-          session.threadId && thread?.automationId ? (
-            <StartedBy
-              threadId={session.threadId}
-              automationId={thread.automationId}
-              view={automations}
-              onOpen={id => nav.openHub({page: 'automation', id})}
-            />
-          ) : session.threadId && thread?.reviewOf ? (
-            <StartedByThread
-              parentId={thread.reviewOf}
-              threads={workspace.threads}
-              verb="Review of"
-              onOpen={id => void host.openThread(id)}
-            />
-          ) : session.threadId && thread?.startedBy ? (
-            <StartedByThread
-              parentId={thread.startedBy}
-              threads={workspace.threads}
-              onOpen={id => void host.openThread(id)}
-            />
-          ) : session.threadId && thread?.imported ? (
-            <ImportedBanner
-              key={session.threadId}
-              threadId={session.threadId}
-              imported={thread.imported}
-              settings={settings}
-              modelId={session.modelId}
-            />
-          ) : undefined
-        }
-      />
+      <ThreadsContext.Provider value={workspace.threads}>
+        <LiveTranscriptView
+          store={transcriptStore}
+          threadId={session.threadId}
+          pricing={session.pricing}
+          onShowCost={turnsAfter => {
+            threadContext.selectFromEnd(turnsAfter);
+            nav.openPage({kind: 'context'});
+          }}
+          onFork={session.threadId ? turns => void fork(turns) : undefined}
+          onResume={() => void send(RESUME_MESSAGE, [], {kind: 'resume'})}
+          onContinue={() =>
+            void send(CONTINUE_MESSAGE, [], {kind: 'resume', after: 'stopped'})
+          }
+          onRetry={() =>
+            void send(RETRY_MESSAGE, [], {kind: 'resume', after: 'failed'})
+          }
+          onCondense={() =>
+            void send(CONDENSE_MESSAGE, [], {
+              kind: 'resume',
+              after: 'context-full',
+            })
+          }
+          onRetryMemory={
+            session.threadId
+              ? () => void host.send({type: 'memory.retry'})
+              : undefined
+          }
+          keyFix={keyFix}
+          onEditWorkingWords={() => nav.openSettings('editor')}
+          onAnswer={answer}
+          header={
+            session.threadId && thread?.automationId ? (
+              <StartedBy
+                threadId={session.threadId}
+                automationId={thread.automationId}
+                view={automations}
+                onOpen={id => nav.openHub({page: 'automation', id})}
+              />
+            ) : session.threadId && thread?.reviewOf ? (
+              <StartedByThread
+                parentId={thread.reviewOf}
+                threads={workspace.threads}
+                verb="Review of"
+                onOpen={id => void host.openThread(id)}
+              />
+            ) : session.threadId && thread?.startedBy ? (
+              <StartedByThread
+                parentId={thread.startedBy}
+                threads={workspace.threads}
+                onOpen={id => void host.openThread(id)}
+              />
+            ) : session.threadId && thread?.imported ? (
+              <ImportedBanner
+                key={session.threadId}
+                threadId={session.threadId}
+                imported={thread.imported}
+                settings={settings}
+                modelId={session.modelId}
+              />
+            ) : undefined
+          }
+        />
+      </ThreadsContext.Provider>
     </McpIconsContext.Provider>
   );
 }

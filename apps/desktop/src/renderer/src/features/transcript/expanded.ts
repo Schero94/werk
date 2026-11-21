@@ -74,6 +74,8 @@ function keysOf(item: Grouped): string[] {
       return item.calls.map(c => toolKey(c.id));
     case 'proposal':
       return item.call ? [toolKey(item.call.id)] : [];
+    case 'threads':
+      return item.items.flatMap(i => (i.call ? [toolKey(i.call.id)] : []));
     default:
       return [];
   }

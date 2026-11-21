@@ -153,10 +153,12 @@ function foldTurn(
       ? turn.filter(i => i.kind !== 'notice')
       : turn.slice(0, lastReply);
 
-  const previews = before.filter(isPreview);
-  const body = before.filter(i => !isPreview(i));
+  // Previews, and threads started or moved (they go on after the turn), stay in view with the calls drawing them.
+  const kept = keptInView(before);
+  const inView = before.filter(i => kept.has(i));
+  const body = before.filter(i => !kept.has(i));
   const tail = [
-    ...previews,
+    ...inView,
     ...(lastReply === -1
       ? turn.filter(i => i.kind === 'notice')
       : turn.slice(lastReply)),
@@ -176,6 +178,35 @@ function foldTurn(
     },
     ...groupActivity(tail),
   ];
+}
+
+/**
+ * What a finished turn leaves out of its "Worked for…" block: previews it showed, and threads it started or moved into
+ * another checkout, each with the tool call applying it. One that was declined or failed folds like any other work.
+ */
+function keptInView(items: Item[]): Set<Item> {
+  const calls = new Map(
+    items.flatMap(i => (i.kind === 'tool' ? [[i.id, i] as const] : [])),
+  );
+
+  const kept = new Set<Item>(items.filter(isPreview));
+
+  for (const i of items) {
+    if (
+      i.kind !== 'approval' ||
+      i.status !== 'approved' ||
+      i.action.kind !== 'app' ||
+      (i.action.proposal.domain !== 'thread' &&
+        i.action.proposal.domain !== 'worktree')
+    )
+      continue;
+    const call = i.callId ? calls.get(i.callId) : undefined;
+    if (call?.status === 'error') continue;
+    kept.add(i);
+    if (call) kept.add(call);
+  }
+
+  return kept;
 }
 
 /** A preview that was shown; one that failed stays a tool row, with the reason. */

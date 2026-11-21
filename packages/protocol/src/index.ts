@@ -478,6 +478,17 @@ export const CoreEvent = z.discriminatedUnion('type', [
     /** The action that was approved, when the user changed it from the one requested. */
     action: PendingAction.optional(),
   }),
+  /**
+   * A change to Rokura's own setup ran without a card, because the user lets it (an auto-approve setting or a saved
+   * rule). Clients can still show what it did, as they show one the user approved.
+   */
+  z.object({
+    ...base,
+    type: z.literal('approval.granted'),
+    /** The tool call it let run. */
+    callId: z.string(),
+    action: PendingAction,
+  }),
   z.object({
     ...base,
     type: z.literal('turn.finished'),

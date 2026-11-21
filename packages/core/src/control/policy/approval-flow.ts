@@ -214,9 +214,17 @@ export class ApprovalFlow {
 
     // Tools that run only what the user approved (Rokura settings changes) take a rule's or the user's standing
     // approval (e.g. memory's auto-approve setting) as the user's.
-    return gate && (gate !== gated || gate.decision === 'allow')
-      ? {approved: gate.action}
-      : {};
+    if (!gate || (gate === gated && gate.decision !== 'allow')) return {};
+
+    // Said, so the transcript can show the change as it shows one approved on a card.
+    if (gate.action.kind === 'app')
+      this.host.emit({
+        type: 'approval.granted',
+        callId: info.callId,
+        action: gate.action,
+      });
+
+    return {approved: gate.action};
   }
 
   /** The paths a call reaches outside the workspace and the folders it allowed so far, with the folder each needs. */

@@ -1,0 +1,5 @@
+import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import {createContext} from 'react';
+
+/** The workspace's threads, live, for transcript cards that follow another thread (one this thread started). */
+export const ThreadsContext = createContext<readonly ThreadSummary[]>([]);

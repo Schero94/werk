@@ -605,6 +605,26 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         ],
       };
 
+    // Only threads and worktrees it made get their card; other changes that ran without asking stay tool calls.
+    case 'approval.granted':
+      return e.action.kind === 'app' &&
+        (e.action.proposal.domain === 'thread' ||
+          e.action.proposal.domain === 'worktree')
+        ? {
+            ...state,
+            items: [
+              ...state.items,
+              {
+                kind: 'approval',
+                id: `granted-${e.callId}`,
+                callId: e.callId,
+                action: e.action,
+                status: 'approved',
+              },
+            ],
+          }
+        : state;
+
     case 'approval.resolved':
       return update(state, e.requestId, item =>
         item.kind === 'approval'

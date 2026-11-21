@@ -1,12 +1,14 @@
 import type {AppProposal} from '@n8n-loop/protocol';
+import {GitBranchIcon, GitForkIcon} from 'lucide-react';
 import {type KeyboardEvent, useEffect, useRef, useState} from 'react';
 
-import {AlertIcon, CheckIcon, SpinnerIcon, XIcon} from '@/components/icons';
+import {AlertIcon, SpinnerIcon, XIcon} from '@/components/icons';
 import {
   Kbd,
   type ProposalCardProps,
   ProposalNote,
 } from '@/components/proposal-card';
+import {BranchLine, RunCard, RunMark} from '@/features/threads/started-card';
 import {cn} from '@/lib/utils';
 
 type WorktreeProposal = Extract<AppProposal, {domain: 'worktree'}>;
@@ -33,6 +35,7 @@ interface Choice {
 export function WorktreeProposalCard({
   proposal,
   status,
+  live = true,
   result,
   onAnswer,
 }: ProposalCardProps<WorktreeProposal>) {
@@ -60,19 +63,11 @@ export function WorktreeProposalCard({
       );
 
     return (
-      <ProposalNote
-        icon={
-          result?.status === 'running' ? (
-            <SpinnerIcon size={12} />
-          ) : (
-            <CheckIcon size={12} />
-          )
-        }
-      >
-        {result?.status === 'running'
-          ? `Moving to ${proposal.to}…`
-          : `Working in ${proposal.to} on ${proposal.branch}${proposal.carry ? ', with your edits' : ''}`}
-      </ProposalNote>
+      <MovedCard
+        proposal={proposal}
+        moving={result?.status === 'running'}
+        live={live}
+      />
     );
   }
 
@@ -192,5 +187,72 @@ export function WorktreeProposalCard({
         </span>
       </div>
     </div>
+  );
+}
+
+/**
+ * The move, once approved: the subagent card's frame with one row for where the thread works now, its branch, and
+ * whether the uncommitted edits came along. `live`: the thread's newest move, the one the workspace bar undoes.
+ */
+function MovedCard({
+  proposal,
+  moving,
+  live,
+}: {
+  proposal: WorktreeProposal;
+  moving: boolean;
+  live: boolean;
+}) {
+  const {changes, carry} = proposal;
+  const files = `${changes.length} uncommitted ${changes.length === 1 ? 'file' : 'files'}`;
+  const made =
+    proposal.action === 'create' && !proposal.existing && proposal.base
+      ? `new worktree from ${proposal.base}`
+      : undefined;
+
+  // Into a worktree, or back to the main checkout (a switch with no worktree).
+  const kind =
+    proposal.action === 'create' || proposal.worktreeId ? 'worktree' : 'branch';
+
+  const edits = moving ? (
+    <span className="truncate animate-thinking">Moving…</span>
+  ) : !changes.length ? null : carry ? (
+    <span className="truncate">{files} came along</span>
+  ) : (
+    <span className="truncate">Your {files} stayed behind</span>
+  );
+
+  return (
+    <RunCard
+      icon={
+        kind === 'worktree' ? (
+          <GitForkIcon size={14} />
+        ) : (
+          <GitBranchIcon size={14} />
+        )
+      }
+      label="Moved this thread"
+      progress={moving ? 'moving' : undefined}
+    >
+      <div className="flex items-start gap-2.5 px-3 py-2.5">
+        <RunMark state={moving ? 'running' : 'done'} />
+        <span className="flex min-w-0 flex-1 flex-col gap-px">
+          <span className="truncate type-small font-medium text-ink">
+            {proposal.to}
+          </span>
+          {edits && (
+            <span className="flex min-w-0 type-caption text-muted-ink">
+              {edits}
+            </span>
+          )}
+          <BranchLine branch={proposal.branch} kind={kind} note={made} />
+        </span>
+      </div>
+      {live && !moving && (
+        <div className="border-t border-hairline-soft px-3 py-1.5 type-caption text-muted-soft">
+          You can move back from the workspace bar
+        </div>
+      )}
+    </RunCard>
   );
 }
