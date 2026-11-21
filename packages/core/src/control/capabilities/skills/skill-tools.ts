@@ -14,6 +14,7 @@ import type {LearnedSkills} from '../../../skills/learned.ts';
 import {frontmatter, listSkills, skillRoots} from '../../../skills/skills.ts';
 import type {ToolProvider} from '../providers.ts';
 import {clip, toolFromDef, fail, ok, type Tool} from '../tools/define-tool.ts';
+import {resolveSkill} from './resolve-skill.ts';
 import {skillWriteTool} from './skill-write-tool.ts';
 
 const MAX_FILE_CHARS = 100_000;
@@ -75,14 +76,14 @@ export async function skillsForSession(
           "A file in the skill's folder, relative to it, e.g. scripts/deploy.sh",
         ),
     }),
-    async run({name, file}) {
+    async run({name: asked, file}) {
       // A skill saved after the session started isn't in the map yet: look again before giving up.
-      if (!byName.has(name)) byName = await scan();
-      const skill = byName.get(name);
-      if (!skill)
-        return fail(
-          `No skill named "${name}". Skills: ${[...byName.keys()].sort().join(', ') || '(none)'}`,
-        );
+      if (!byName.has(asked)) byName = await scan();
+      const found = resolveSkill(byName, asked);
+      if ('error' in found) return fail(found.error);
+      const {skill} = found;
+      // As listed, so notes and the state folder are the same whichever way the agent named it.
+      const name = skill.name;
       const dir = await realpath(path.dirname(skill.file));
 
       if (file) {
@@ -112,6 +113,8 @@ export async function skillsForSession(
         : '';
 
       const output = [
+        // The name as listed, which may differ from the folder's (`n8n:create-pr` in `create-pr/`): name it so later.
+        `Skill: ${name}`,
         `Skill folder: ${dir}`,
         // Only a learned skill has a state folder; other skills may have names no folder can take.
         ...(learned && skill.scope === 'learned'
