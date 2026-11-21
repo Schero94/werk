@@ -60,6 +60,8 @@ export const canSpawn = (ctx: RunContext): ctx is SpawnContext =>
 export interface Gate {
   decision: Decision;
   action: PendingAction;
+  /** With a "deny" decision: why the policy refuses it, told to the model in place of the generic reason. */
+  refusal?: string;
   /** Accepts a version of `action` the user changed before approving, or throws why it can't be used. Without it, changes are ignored. */
   revise?: (revised: PendingAction) => PendingAction;
 }

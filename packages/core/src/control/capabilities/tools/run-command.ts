@@ -8,6 +8,7 @@ import {
 import {
   decideExec,
   decideOutsideSandbox,
+  execRefusal,
 } from '../../policy/approval-policy.ts';
 import {toolFromDef} from './define-tool.ts';
 
@@ -119,9 +120,12 @@ export const runCommand = toolFromDef({
       };
     }
 
+    const decision = decideExec(policy, command);
+
     return {
-      decision: decideExec(policy, command),
+      decision,
       action: {kind: 'exec', command},
+      ...(decision === 'deny' && {refusal: execRefusal(command)}),
     };
   },
   paths: ({cwd}) => (cwd ? [cwd] : []),

@@ -23,6 +23,11 @@ const DANGEROUS_COMMANDS = [
 
 // Shell features that could turn a "safe" command into something else: redirects, substitution, subshells, background.
 const UNSAFE_SHELL = /[><`$()]|(?<!&)&(?!&)/;
+// Redirects that only discard or merge output, e.g. `2>/dev/null` or `2>&1`: they write nothing, so they're dropped
+// before the check above.
+const HARMLESS_REDIRECTS =
+  /\s*(?:(?:[12]|&)?>>?\s*\/dev\/null(?![\w./-])|[12]>&[12](?!\d))/g;
+
 // Ways to chain commands; a chain is safe when every command in it is.
 const CHAIN_SPLIT = /\s*(?:&&|\|\||;|\|)\s*/;
 // Options that make an otherwise read-only command write or run something.
@@ -110,9 +115,24 @@ function isSafe(cmd: string): boolean {
  * substitution, subshells, background jobs) that could hide another command.
  */
 export function commandParts(cmd: string): string[] | null {
-  if (UNSAFE_SHELL.test(cmd)) return null;
+  const bare = cmd.replace(HARMLESS_REDIRECTS, '');
+  if (UNSAFE_SHELL.test(bare)) return null;
 
-  return chainParts(cmd);
+  return chainParts(bare);
+}
+
+/** Why the "read-only" policy refuses `cmd`, told to the model so it can change the command rather than give up. */
+export function execRefusal(command: string): string {
+  const cmd = command.trim();
+  const parts = commandParts(cmd);
+
+  if (!parts) {
+    return 'The "read-only" policy runs no command with redirects, substitution, subshells or background jobs (> < ` $ ( ) &). Run it without them; discarding output with 2>/dev/null or >/dev/null is allowed.';
+  }
+
+  const refused = parts.filter(part => !isSafeOne(part));
+
+  return `The "read-only" policy runs only commands that read: cd, ls, cat, head, tail, wc, rg, grep, find, git status/diff/log/show and the like. Not allowed here: ${refused.map(p => `\`${p}\``).join(', ')}. Use read_file, list_files and search for anything else.`;
 }
 
 /** The commands in a chain, split on `&&`, `||`, `;` and `|` whatever else the text holds. */

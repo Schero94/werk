@@ -198,7 +198,8 @@ export class ApprovalFlow {
             : 'Blocked by read-only policy',
           reason: byRule
             ? "The user's saved permission rules don't allow this action."
-            : `The "${opts.policy}" approval policy does not allow this action.`,
+            : (gate.refusal ??
+              `The "${opts.policy}" approval policy does not allow this action.`),
         },
       };
     }
