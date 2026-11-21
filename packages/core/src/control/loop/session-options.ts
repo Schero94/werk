@@ -7,6 +7,7 @@ import type {
   AttachmentReader,
   ModelInputs,
 } from '../../intelligence/attachments.ts';
+import type {NoteSource} from '../../intelligence/context/notes.ts';
 import type {AgentRole} from '../../intelligence/context/system-prompt.ts';
 import type {MemoryEvent} from '../../intelligence/memory/index.ts';
 import type {ModelHarness} from '../../intelligence/models/harness/harness.ts';
@@ -83,6 +84,8 @@ export interface SessionOptions {
    * expires. On by default for sessions with extra tools (the main agent's), off for subagents.
    */
   memory?: boolean | MemoryOptions;
+  /** Sources of notes beyond the session's own, asked alongside them; e.g. a subagent's time limit. */
+  notes?: readonly NoteSource[];
   /** What the memory did and what it cost, e.g. for logging. */
   onMemory?: (event: MemoryEvent) => void;
   /** Wraps model calls, tool runs and approval decisions, first one outermost. Subagents get the same. */

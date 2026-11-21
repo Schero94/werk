@@ -201,6 +201,7 @@ export class Session {
       })),
       stepBudgetNotes(this.opts.maxSteps),
       ...(this.jobs ? [jobNotes(this.jobs)] : []),
+      ...(this.opts.notes ?? []),
     ];
 
     // Job events outside a turn (output, an ending) go out as this session's, continuing its numbering.
@@ -348,6 +349,7 @@ export class Session {
       permissions: this.opts.permissions,
       history: opts.history,
       firstSeq: opts.firstSeq,
+      ...(opts.notes && {notes: opts.notes}),
       onEvent: opts.onEvent,
       onCheckpoint: opts.onCheckpoint,
       // The top thread's policy, so nested subagents ask exactly when the thread the user sees would.

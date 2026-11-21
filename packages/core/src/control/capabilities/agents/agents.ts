@@ -13,6 +13,7 @@ import type {LanguageModel, ModelMessage, ToolResultPart} from 'ai';
 import {z} from 'zod';
 
 import type {Sandbox} from '../../../execution/sandbox.ts';
+import type {NoteSource} from '../../../intelligence/context/notes.ts';
 import type {AgentRole} from '../../../intelligence/context/system-prompt.ts';
 import type {ModelHarness} from '../../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../../intelligence/models/model-config.ts';
@@ -126,6 +127,8 @@ export interface AgentRecord {
   /** Its final message, once it finished. */
   report?: string;
   error?: string;
+  /** Times it was continued because the main agent asked for the same work again, rather than by its id. */
+  autoResumes?: number;
   /** Tokens over all its runs. */
   usage: Usage;
   startedAt: number;
@@ -187,6 +190,141 @@ const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 const RESUME_MESSAGE =
   'You were interrupted before you finished. Carry on with the task from where you left off, then give your final report.';
 
+/** Times a stopped subagent is continued automatically before asking for the same work again is refused. */
+const MAX_AUTO_RESUMES = 2;
+
+/** Share of a run's time limit after which the subagent is told to stop and write its report. */
+const TIME_WARNING = 0.8;
+/** How a run ended that leaves work worth resuming rather than starting over: out of steps, out of time, or stopped. */
+const STOPPED: ReadonlySet<string> = new Set(['step-limit', 'cancelled']);
+
+/** What a stopped subagent is recognised by when the main agent asks for the same work again. */
+interface StoppedRun {
+  agent: string;
+  description: string;
+  task: string;
+}
+
+/**
+ * Subagents that stopped before finishing, by the thread that started them, oldest first. Kept for as long as the
+ * process runs rather than with one `agentTools`, which is built again whenever the thread's tools reload; the store
+ * is checked before one is resumed, so an entry it no longer backs is ignored.
+ */
+const stoppedRuns = new Map<string, Map<string, StoppedRun>>();
+
+/** Text compared loosely: case, spacing and trailing punctuation don't count. */
+const normalize = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[\s.!?:;,]+$/, '')
+    .trim();
+
+/** The same kind of subagent on the same work: the same description, or the same task once normalized. */
+const sameWork = (a: StoppedRun, b: StoppedRun) =>
+  a.agent === b.agent &&
+  (normalize(a.description) === normalize(b.description) ||
+    normalize(a.task) === normalize(b.task));
+
+/** Notes `id` as stopped (so asking again resumes it), or as no longer resumable; says whether it was listed before. */
+function markStopped(
+  parentId: string,
+  id: string,
+  run: StoppedRun | undefined,
+): boolean {
+  const runs = stoppedRuns.get(parentId) ?? new Map<string, StoppedRun>();
+  const listed = runs.delete(id);
+  if (run) runs.set(id, run);
+  if (runs.size) stoppedRuns.set(parentId, runs);
+  else stoppedRuns.delete(parentId);
+
+  return listed;
+}
+
+/**
+ * The newest stopped subagent of this thread doing the same work as `input`, taken off the list so a call made at the
+ * same time can't take it too.
+ */
+function takeStopped(
+  opts: AgentToolsOptions,
+  input: StoppedRun,
+  active: ReadonlySet<string>,
+): AgentRecord | undefined {
+  const runs = stoppedRuns.get(opts.parentId);
+  if (!runs) return undefined;
+
+  for (const [id, run] of [...runs].reverse()) {
+    if (active.has(id) || !sameWork(run, input)) continue;
+    const record = opts.store.load(id);
+    markStopped(opts.parentId, id, undefined);
+    if (record && STOPPED.has(record.status) && sameWork(record, input))
+      return record;
+  }
+
+  return undefined;
+}
+
+/**
+ * Lists `record` as stopped when it ended with work worth resuming, and off the list otherwise. One the user stopped
+ * isn't listed: it carries on only when the main agent names it with `resume`.
+ */
+function noteOutcome(
+  parentId: string,
+  record: AgentRecord,
+  resumable = STOPPED.has(record.status),
+): void {
+  const {agent, description, task} = record;
+  markStopped(
+    parentId,
+    record.id,
+    resumable ? {agent, description, task} : undefined,
+  );
+}
+
+/** What the main agent is told when it asks yet again for work a subagent keeps stopping partway through. */
+function tooManyResumes(record: AgentRecord): string {
+  return `Subagent ${record.id} already stopped partway through this work and was continued ${record.autoResumes ?? 0} times; it won't be continued or started over again. Use the notes it gave when it stopped. If something is still missing, start a subagent with a narrower brief and a new description covering only that, or do the rest yourself.`;
+}
+
+/** What a resumed subagent is told; asked again with a different brief, it reads what the main agent wants now. */
+function resumeMessage(saved: AgentRecord, task: string): string {
+  if (normalize(task) === normalize(saved.task)) return RESUME_MESSAGE;
+
+  return `${RESUME_MESSAGE}\n\nThe main agent sent the task again, now as:\n\n${task}`;
+}
+
+/** "about 2 minutes", "about 40 seconds". */
+function roughly(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  if (s < 90) return `about ${s} second${s === 1 ? '' : 's'}`;
+
+  return `about ${Math.round(s / 60)} minutes`;
+}
+
+/**
+ * Tells the subagent, between steps, once most of this run's time is gone: stop exploring and write the report, which
+ * is all the main agent gets. The hard stop at the limit stays as the backstop. Keyed by the run, so a resumed run is
+ * warned again.
+ */
+function timeLimitNotes(startedAt: number, timeoutMs: number): NoteSource {
+  const warnAt = startedAt + timeoutMs * TIME_WARNING;
+  const key = String(startedAt);
+
+  return {
+    id: 'subagent-time',
+    at: ['step'],
+    check({last}) {
+      const now = Date.now();
+      if (now < warnAt || last === key) return undefined;
+
+      return {
+        key,
+        text: `Your time on this task is nearly up: ${roughly(startedAt + timeoutMs - now)} left before you are stopped mid-step, and the main agent gets only your final message. Stop exploring now. Make no more calls unless one is needed to finish; write your final report with what you have found so far, and say what you didn't get to.`,
+      };
+    },
+  };
+}
+
 /** What subagents may change, as the section tells the main agent: nothing, or with full agents offered, what `general` may. */
 const READ_ONLY_LINE = `- Don't use it for what one read or search answers, when you already know where to look, or for anything that changes files or a service: subagents are read-only (of a service's tools they have only the ones its server marks as reading), and you make the changes.`;
 const FULL_AGENT_LINES = `- Don't use it for what one read or search answers, or when you already know where to look.
@@ -244,11 +382,30 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
         ),
     }),
     async run(input, ctx) {
-      const saved = input.resume ? opts.store.load(input.resume) : undefined;
+      // Asked again for work a subagent stopped partway through: it carries on rather than a new one redoing its reading.
+      const match =
+        input.resume === undefined
+          ? takeStopped(opts, input, active)
+          : undefined;
+
+      const saved = input.resume ? opts.store.load(input.resume) : match;
       if (input.resume && !saved)
         return fail(
           `There's no saved subagent "${input.resume}". Start a new one instead.`,
         );
+      // Off the list while it runs, and back on if it never gets to.
+      const wasListed =
+        match !== undefined ||
+        (input.resume !== undefined &&
+          markStopped(opts.parentId, input.resume, undefined));
+
+      if (match && (match.autoResumes ?? 0) >= MAX_AUTO_RESUMES) {
+        // Kept on the list, so asking yet again gets this answer too rather than a new subagent starting over.
+        noteOutcome(opts.parentId, match);
+
+        return fail(tooManyResumes(match));
+      }
+
       // A resumed subagent goes on as the kind it started as, if that's still offered.
       const kind = saved?.agent ?? input.agent;
       const type = Object.hasOwn(offered, kind) ? offered[kind] : undefined;
@@ -296,12 +453,31 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
         await limit.acquire(ctx.signal);
       } catch {
         active.delete(id);
+        // Never ran: it's still there to resume.
+        if (saved && wasListed) noteOutcome(opts.parentId, saved);
 
         return fail('Cancelled before the subagent started.');
       }
 
+      if (match) match.autoResumes = (match.autoResumes ?? 0) + 1;
+
       try {
-        return await runAgent(opts, type, input, saved, id, ctx, report);
+        const result = await runAgent(
+          opts,
+          type,
+          input,
+          saved,
+          id,
+          ctx,
+          report,
+        );
+
+        if (!match) return result;
+
+        return {
+          ...result,
+          output: `This continued subagent ${id}, which had stopped partway through the same work; it kept what it had already done.\n\n${result.output}`,
+        };
       } finally {
         limit.release();
         active.delete(id);
@@ -375,6 +551,8 @@ async function runAgent(
   const history = [...record.history];
   if (record.pending.length)
     history.push({role: 'tool', content: record.pending});
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const runStartedAt = Date.now();
   const child = ctx.spawn({
     id,
     ...(opts.model ? {model: opts.model} : {}),
@@ -389,6 +567,7 @@ async function runAgent(
     cacheKey: `${opts.parentId}:${record.agent}`,
     history,
     firstSeq: (record.events.at(-1)?.seq ?? -1) + 1,
+    notes: [timeLimitNotes(runStartedAt, timeoutMs)],
     onEvent: e => {
       record.events.push(e);
       forward(e);
@@ -443,11 +622,14 @@ async function runAgent(
     ...(record.model ? {model: record.model} : {}),
   });
 
-  const timeout = AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  // Warned at TIME_WARNING of this (see timeLimitNotes), stopped at all of it.
+  const timeout = AbortSignal.timeout(timeoutMs);
   // Its calls are the thread's spend, kept apart as the subagent's.
   const result = await withUsage({feature: 'subagent', agentId: id}, () =>
     child.run(
-      saved ? RESUME_MESSAGE : record.task,
+      // Stopped before it said or did anything, it kept nothing, not even its brief (the turn was taken back): resumed,
+      // it's given the brief again rather than told to carry on with a task it never saw.
+      saved && history.length ? resumeMessage(saved, input.task) : input.task,
       AbortSignal.any([ctx.signal, timeout]),
     ),
   );
@@ -462,6 +644,13 @@ async function runAgent(
   if (result.status === 'completed') record.report = result.text;
   if (result.error) record.error = result.error;
   save();
+  // Stopped by the user (the turn was cancelled), not by its limits: continued only when named with `resume`.
+  noteOutcome(
+    opts.parentId,
+    record,
+    STOPPED.has(record.status) && !ctx.signal.aborted,
+  );
+
   report({
     type: 'agent.finished',
     agentId: id,
@@ -491,7 +680,7 @@ async function runAgent(
   return {
     ok: false,
     output: [
-      `The subagent stopped before finishing: ${why}. Its progress was saved; call ${SPAWN_AGENT} with resume: "${id}" to let it continue.`,
+      `The subagent stopped before finishing: ${why}. Everything it read and did so far was saved. If its notes below don't already answer what you need, call ${SPAWN_AGENT} with resume: "${id}" to let it continue from there. Don't start a new subagent on this work: it would begin from nothing and redo all of this one's reading.`,
       `Its last notes:\n${result.text ? clip(result.text, MAX_REPORT_CHARS) : '(none)'}`,
     ].join('\n\n'),
     summary: `${record.description}: stopped, ${why}`,
