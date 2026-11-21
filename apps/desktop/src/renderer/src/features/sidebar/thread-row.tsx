@@ -179,30 +179,22 @@ function ThreadRowInner({
   );
 }
 
-/** `untitled` drops the marks' own titles, for a caller that explains the mark in a tooltip of its own. */
-export function ThreadStatusMark({
-  thread,
-  untitled = false,
-}: {
-  thread: ThreadSummary;
-  untitled?: boolean;
-}) {
-  const title = (text: string) => (untitled ? undefined : text);
-
+/** What a thread is doing or needs from you, as a spinner or haloed dot with a title saying so; nothing once settled. */
+export function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
   if (thread.status === 'running')
     return <SpinnerIcon size={12} className="shrink-0 text-muted-ink" />;
   if (thread.status === 'waiting')
     return (
       <span
         className={cn('shrink-0', NEED_DOT.waiting)}
-        title={title('Needs approval')}
+        title="Needs approval"
       />
     );
   if (thread.interrupted)
     return (
       <span
         className="flex shrink-0 text-danger"
-        title={title('Interrupted when n8n Loop closed. Open it to continue')}
+        title="Interrupted when n8n Loop closed. Open it to continue"
       >
         <CircleAlertIcon size={12} />
       </span>
@@ -211,7 +203,7 @@ export function ThreadStatusMark({
     return (
       <span
         className={cn('shrink-0', NEED_DOT.unread)}
-        title={title('Done, not read yet')}
+        title="Done, not read yet"
       />
     );
 

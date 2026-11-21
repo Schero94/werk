@@ -148,30 +148,39 @@ function SidebarRowActions({
   className,
   ...props
 }: ComponentProps<'span'> & {header?: boolean; inline?: boolean}) {
-  if (inline)
-    return (
-      <span
-        className={cn(
-          'mr-1 hidden shrink-0 items-center gap-px',
-          'group-has-[:focus-visible]/row:flex group-hover/row:flex has-data-popup-open:flex',
-          className,
-        )}
-        {...props}
-      />
-    );
+  return (
+    // Hover, keyboard focus or an open menu shows them; a click doesn't, so a thread just opened doesn't keep its
+    // actions up. Out of sight they're visually hidden rather than display:none, so they stay focusable: Tab blurs the
+    // row before it focuses the row's first action, and in that instant nothing in the row has focus, so an action
+    // hidden then can't take focus and it fell to the page instead.
+    <span className="sr-only flex shrink-0 group-hover/row:not-sr-only group-has-[:focus-visible]/row:not-sr-only has-data-popup-open:not-sr-only">
+      {inline ? (
+        <span
+          className={cn('mr-1 flex items-center gap-px', className)}
+          {...props}
+        />
+      ) : (
+        <OverlayActions header={header} className={className} {...props} />
+      )}
+    </span>
+  );
+}
 
+function OverlayActions({
+  header,
+  className,
+  ...props
+}: ComponentProps<'span'> & {header?: boolean}) {
   return (
     <span
       className={cn(
-        'absolute inset-y-0 right-1 hidden items-center gap-px pl-3',
+        'absolute inset-y-0 right-1 flex items-center gap-px pl-3',
         // Leave room for the row's indicator dot on the right so it stays visible and clickable on hover: its 16px
         // slot and the row's 8px padding, plus 4px so 8px lies between the dot and the last action's box.
         'group-has-[[data-need]]/row:right-7',
         header
           ? 'bg-[linear-gradient(to_right,transparent,var(--color-canvas)_10px)] [&_svg]:text-muted-ink'
           : 'bg-[linear-gradient(to_right,transparent,var(--color-floor-hover)_10px),linear-gradient(to_right,transparent,var(--color-canvas)_10px)]',
-        // Keyboard focus shows them; a click doesn't, so a thread just opened doesn't keep its actions up.
-        'group-has-[:focus-visible]/row:flex group-hover/row:flex has-data-popup-open:flex',
         // The selected fill is see-through in some themes, so the fade lays it over the sidebar's own colour; on its
         // own, the title would show through under the actions.
         'group-data-active/row:bg-[linear-gradient(to_right,transparent,var(--color-surface)_10px),linear-gradient(to_right,transparent,var(--color-canvas)_10px)]',

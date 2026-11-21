@@ -1,0 +1,85 @@
+import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import {ArchiveIcon} from 'lucide-react';
+import type {ReactNode} from 'react';
+
+import {host} from '@/lib/host';
+import {relativeTime} from '@/lib/relative-time';
+import {cn} from '@/lib/utils';
+
+import {
+  SidebarAction,
+  SidebarLabel,
+  SidebarMeta,
+  SidebarRow,
+  SidebarRowActions,
+  SidebarRowMain,
+} from './sidebar-parts';
+import {hasMark} from './thread-needs';
+import {ThreadStatusMark} from './thread-row';
+
+/**
+ * A thread in a list (the sidebar's Recent, the right panel's Threads): an optional `icon` before its title, then its
+ * status mark, or its age when it has none, at the end, where it stays in view beside the archive action on hover.
+ * `title` is the row's tooltip, the thread's title by default.
+ */
+export function ThreadListRow({
+  thread,
+  active,
+  icon,
+  title = thread.title,
+  onOpen,
+}: {
+  thread: ThreadSummary;
+  active: boolean;
+  icon?: ReactNode;
+  title?: string;
+  onOpen?: () => void;
+}): React.JSX.Element {
+  const open = () => {
+    onOpen?.();
+    void host.openThread(thread.id);
+  };
+
+  return (
+    <li>
+      <SidebarRow active={active}>
+        <SidebarRowMain className="gap-2 pr-1" title={title} onClick={open}>
+          {icon && (
+            <span className="flex w-4 shrink-0 justify-center">{icon}</span>
+          )}
+          <SidebarLabel
+            className={cn(thread.unread && !active && 'font-medium text-ink')}
+          >
+            {thread.title}
+          </SidebarLabel>
+        </SidebarRowMain>
+        <SidebarRowActions inline>
+          <SidebarAction
+            onClick={() => void host.archiveThreads([thread.id], true)}
+            title="Archive"
+            aria-label="Archive thread"
+          >
+            <ArchiveIcon size={12} />
+          </SidebarAction>
+        </SidebarRowActions>
+        {/* After the actions, so the status mark or age stays in view on hover; a click on it opens the thread. A mark
+            sits centred in a 16px column, 4px from the actions, like the project rows' dots, so they line up down the
+            sidebar; an age, which has no column around it, keeps 8px. */}
+        <span
+          role="presentation"
+          className={cn(
+            'flex h-full shrink-0 cursor-pointer items-center pr-2',
+            hasMark(thread) ? 'w-6 justify-center' : 'pl-1',
+          )}
+          onClick={open}
+        >
+          {hasMark(thread) ? (
+            <ThreadStatusMark thread={thread} />
+          ) : (
+            <SidebarMeta>{relativeTime(thread.updatedAt)}</SidebarMeta>
+          )}
+        </span>
+      </SidebarRow>
+    </li>
+  );
+}

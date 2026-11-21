@@ -1,33 +1,10 @@
 import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {ArchiveIcon} from 'lucide-react';
 
 import {ComposeIcon} from '@/components/icons';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {host} from '@/lib/host';
-import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
-import {
-  SidebarAction,
-  SidebarLabel,
-  SidebarMeta,
-  SidebarRow,
-  SidebarRowActions,
-  SidebarRowMain,
-  SidebarScroll,
-  SidebarSection,
-} from './sidebar-parts';
-import {ThreadStatusMark} from './thread-row';
-
-/** What a thread is doing or needs from you, for its status mark's tooltip; null when it's settled and read. */
-function statusOf(t: ThreadSummary) {
-  if (t.status === 'waiting') return 'Waiting for you';
-  if (t.status === 'running') return 'Working';
-  if (t.interrupted) return 'Interrupted';
-  if (t.unread) return 'Done, not read';
-
-  return null;
-}
+import {SidebarAction, SidebarScroll, SidebarSection} from './sidebar-parts';
+import {ThreadListRow} from './thread-list-row';
 
 /** Waiting first, then interrupted, then running; null for a thread that's settled. */
 function activeRank(t: ThreadSummary) {
@@ -48,8 +25,8 @@ const SECTIONS = [
 
 /**
  * The right panel's Threads tab: the place's threads under a heading per state (waiting for you, interrupted, working),
- * so what each needs reads from its heading rather than its mark's colour, then the rest under Recent. `threads` comes
- * newest first.
+ * so what each needs reads from its heading rather than its mark's colour, then the rest under Recent. Its rows are the
+ * sidebar's Recent rows without the project icon, which is the same for them all here. `threads` comes newest first.
  */
 export function PanelThreads({
   threads,
@@ -68,7 +45,7 @@ export function PanelThreads({
   const list = (rows: ThreadSummary[]) => (
     <ul className="flex flex-col gap-px">
       {rows.map(t => (
-        <PanelThreadRow key={t.id} thread={t} current={t.id === currentId} />
+        <ThreadListRow key={t.id} thread={t} active={t.id === currentId} />
       ))}
     </ul>
   );
@@ -122,63 +99,5 @@ export function PanelThreads({
         ))}
       </SidebarScroll>
     </>
-  );
-}
-
-/** A thread on one line: its status mark (hover it for what the thread needs), title and age. */
-function PanelThreadRow({
-  thread,
-  current,
-}: {
-  thread: ThreadSummary;
-  current: boolean;
-}) {
-  const status = statusOf(thread);
-  const mark = 'flex h-full w-3.5 shrink-0 items-center justify-center';
-
-  return (
-    <li>
-      <SidebarRow active={current}>
-        <SidebarRowMain
-          className="gap-2 pr-1 pl-[7px]"
-          title={thread.title}
-          onClick={() => void host.openThread(thread.id)}
-        >
-          {status ? (
-            <Tooltip>
-              {/* An empty title keeps the row's own title from showing over the mark too. */}
-              <TooltipTrigger render={<span className={mark} title="" />}>
-                <ThreadStatusMark thread={thread} untitled />
-              </TooltipTrigger>
-              <TooltipContent side="left">{status}</TooltipContent>
-            </Tooltip>
-          ) : (
-            <span className={mark} />
-          )}
-          <SidebarLabel
-            className={cn(thread.unread && !current && 'font-medium text-ink')}
-          >
-            {thread.title}
-          </SidebarLabel>
-        </SidebarRowMain>
-        <SidebarRowActions inline>
-          <SidebarAction
-            onClick={() => void host.archiveThreads([thread.id], true)}
-            title="Archive"
-            aria-label="Archive thread"
-          >
-            <ArchiveIcon size={12} />
-          </SidebarAction>
-        </SidebarRowActions>
-        {/* After the actions, so the age stays in view on hover; a click on it opens the thread. */}
-        <span
-          role="presentation"
-          className="flex h-full shrink-0 cursor-pointer items-center pr-2 pl-1"
-          onClick={() => void host.openThread(thread.id)}
-        >
-          <SidebarMeta>{relativeTime(thread.updatedAt)}</SidebarMeta>
-        </span>
-      </SidebarRow>
-    </li>
   );
 }
