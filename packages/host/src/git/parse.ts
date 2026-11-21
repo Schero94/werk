@@ -68,3 +68,30 @@ export function lineCounts(
 
   return counted ?? {additions: 0, deletions: 0};
 }
+
+/** The two letters porcelain status gives a file left with conflicts: one for each side, ours then theirs. */
+export const UNMERGED_CODES: ReadonlySet<string> = new Set([
+  'DD',
+  'AU',
+  'UD',
+  'UA',
+  'DU',
+  'AA',
+  'UU',
+]);
+
+/**
+ * How many files `git status --porcelain` (v1, without -z) lists, and how many of those have conflicts: the same files
+ * `git diff --name-only --diff-filter=U` would name, so one status call answers both.
+ */
+export function porcelainCounts(out: string): {
+  changed: number;
+  unmerged: number;
+} {
+  const lines = out.split('\n').filter(l => l.trim());
+
+  return {
+    changed: lines.length,
+    unmerged: lines.filter(l => UNMERGED_CODES.has(l.slice(0, 2))).length,
+  };
+}

@@ -6,6 +6,7 @@ import {
   lineCounts,
   parseLog,
   parseNumstat,
+  porcelainCounts,
 } from '../src/git/parse.ts';
 
 test('parseLog reads the records LOG_FORMAT writes', () => {
@@ -61,4 +62,26 @@ test('lineCounts: new files are all additions, deleted ones all deletions', () =
     additions: 0,
     deletions: 0,
   });
+});
+
+test('porcelainCounts counts every listed file, and the conflicted ones among them', () => {
+  // A leading space is part of the code, renames are one line, and a quoted path stays on its line.
+  const out = [
+    ' M src/a.ts',
+    'M  staged.ts',
+    'R  old.ts -> new.ts',
+    '?? "with\\nnewline.txt"',
+    'UU both.ts',
+    'AA added.ts',
+    'DU deleted-by-us.ts',
+    'UD deleted-by-them.ts',
+    'DD gone.ts',
+    'AU au.ts',
+    'UA ua.ts',
+    'D  removed.ts',
+    '',
+  ].join('\n');
+
+  assert.deepEqual(porcelainCounts(out), {changed: 12, unmerged: 7});
+  assert.deepEqual(porcelainCounts(''), {changed: 0, unmerged: 0});
 });

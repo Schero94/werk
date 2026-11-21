@@ -471,3 +471,72 @@ test("the skills listing for a worktree shows the worktree's skills, as its thre
     host.dispose();
   }
 });
+
+test('status calls made together share one read, but never one from before a git change the host made', async () => {
+  const {h, ctx, projectId, work, host} = await setup();
+
+  const together = [
+    h.getWorktreeStatus(projectId),
+    h.getWorktreeStatus(projectId),
+  ];
+
+  assert.equal(together[0], together[1], 'asked at once, read once');
+  assert.notEqual(
+    h.getWorktreeStatus(projectId, 'cloud'),
+    together[0],
+    "another placement's status is its own",
+  );
+
+  await Promise.all(together);
+
+  // A read still under way when the user's own switch lands isn't shared with the reads after it.
+  const before = h.getWorktreeStatus(projectId);
+  await h.checkoutLocal(projectId, 'side', 'local', undefined, true);
+  const after = h.getWorktreeStatus(projectId);
+  assert.notEqual(after, before);
+  assert.equal((await after).branch, 'side');
+  assert.equal(git(work, 'branch', '--show-current'), 'side');
+
+  // So is one under way while locked git work runs.
+  let finish!: () => void;
+  const running = ctx.gitLocks.repo(
+    work,
+    () => new Promise<void>(r => (finish = r)),
+  );
+
+  const during = h.getWorktreeStatus(projectId);
+  assert.notEqual(h.getWorktreeStatus(projectId), during);
+  while (!finish) await new Promise(r => setTimeout(r, 5));
+  finish();
+  await Promise.all([running, during]);
+
+  host.dispose();
+});
+
+test('branch lists follow the branches and worktrees the user makes', async () => {
+  const {h, projectId, work, worktree, host} = await setup();
+  const names = async () =>
+    (await h.listBranches(projectId, '')).map(b => b.name);
+
+  assert.deepEqual(await names(), ['main', 'origin/main']);
+  git(work, 'branch', 'made-in-a-terminal');
+  assert.ok((await names()).includes('made-in-a-terminal'));
+
+  await worktree('feat');
+  const feat = (await h.listBranches(projectId, 'feat'))[0];
+  assert.equal(feat?.taken, 'has a worktree');
+  assert.equal(
+    (await h.listLocalBranches(projectId)).find(b => b.name === 'feat')?.heldBy,
+    'feat',
+  );
+
+  git(work, 'branch', '-D', 'made-in-a-terminal');
+  assert.ok(!(await names()).includes('made-in-a-terminal'));
+  assert.ok(
+    !(await h.listLocalBranches(projectId)).some(
+      b => b.name === 'made-in-a-terminal',
+    ),
+  );
+
+  host.dispose();
+});

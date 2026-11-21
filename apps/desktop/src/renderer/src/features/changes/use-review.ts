@@ -178,7 +178,14 @@ export function useReview(
   );
 
   const viewed = useMemo(() => new Set(review.viewed), [review.viewed]);
-  const fingerprint = useMemo(() => diffFingerprint(diffs), [diffs]);
+  // Hashing every diff takes tens of milliseconds in a thread that changed many files, so it's worked out only when a
+  // guide or review needs comparing or starting, not each time the diffs change, e.g. while a long thread opens.
+  const fingerprint = useMemo(() => {
+    let hash: string | undefined;
+
+    return () => (hash ??= diffFingerprint(diffs));
+  }, [diffs]);
+
   const loaded = paths.length > 0 && paths.every(p => diffs.has(p));
 
   const generateGuide = () => {
@@ -186,7 +193,7 @@ export function useReview(
     setGenerating(true);
     setGuideError(null);
     host
-      .generateReviewGuide(threadId, paths, fingerprint)
+      .generateReviewGuide(threadId, paths, fingerprint())
       .then(guide =>
         setState(prev =>
           prev.threadId === threadId
@@ -207,8 +214,9 @@ export function useReview(
     flush();
     setStarting(true);
     setStartError(null);
+    const started = fingerprint();
     host
-      .startAgentReview(threadId, paths, fingerprint)
+      .startAgentReview(threadId, paths, started)
       .then(run =>
         setState(prev =>
           prev.threadId === threadId &&
@@ -217,7 +225,11 @@ export function useReview(
                 threadId,
                 review: {
                   ...prev.review,
-                  findings: {fingerprint, summary: '', findings: []},
+                  findings: {
+                    fingerprint: started,
+                    summary: '',
+                    findings: [],
+                  },
                   agentReview: run,
                 },
               }
@@ -363,7 +375,7 @@ export function useReview(
     guideStale:
       review.guide !== null &&
       loaded &&
-      review.guide.fingerprint !== fingerprint,
+      review.guide.fingerprint !== fingerprint(),
     generating,
     guideError,
     generateGuide,
@@ -377,7 +389,7 @@ export function useReview(
     findingsStale:
       review.findings !== null &&
       loaded &&
-      review.findings.fingerprint !== fingerprint,
+      review.findings.fingerprint !== fingerprint(),
     agentReview,
     reviewing,
     reviewError:

@@ -79,17 +79,3 @@ export async function currentRepos(
     ];
   });
 }
-
-/** Uncommitted files across the repositories, for a checkout that isn't on a branch (`branchStatus` skips those). */
-export async function uncommitted(roots: string[], g: Git): Promise<number> {
-  const counts = await Promise.all(
-    roots.map(root =>
-      g.changedFiles(root).then(
-        files => files.length,
-        () => 0,
-      ),
-    ),
-  );
-
-  return counts.reduce((a, b) => a + b, 0);
-}

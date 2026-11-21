@@ -648,23 +648,16 @@ export async function branchStatus(
     unfinished: false,
   };
 
-  // Each repository's git calls side by side, and the repositories too: one after another they add up to seconds in
-  // large repositories.
+  // The repositories side by side: one after another they add up to seconds in large repositories.
   const read = await Promise.all(
     repos.map(async r => {
-      if (!(await g.exists(r.path))) return null;
-      const [dirty, conflicts, counts] = await Promise.all([
-        g.changedFiles(r.path).then(
-          files => files.length,
-          () => 0,
-        ),
-        conflictSummary([r.path], g),
-        r.baseBranch
-          ? g.aheadBehind(r.path, r.baseBranch, r.branch)
-          : {ahead: 0, behind: 0},
-      ]);
+      const one = await checkoutStatus(
+        r.path,
+        r.baseBranch ? {base: r.baseBranch, branch: r.branch} : null,
+        g,
+      );
 
-      return {r, dirty, conflicts, counts};
+      return one && {r, ...one};
     }),
   );
 
@@ -676,48 +669,132 @@ export async function branchStatus(
       continue;
     }
 
-    const {r, dirty, conflicts, counts} = one;
+    const {r, dirty, ahead} = one;
     status.dirty += dirty;
-    status.conflicts += conflicts.conflicts;
-    status.unfinished ||= conflicts.unfinished;
-    status.ahead += counts.ahead;
-    status.behind += counts.behind;
+    status.conflicts += one.conflicts;
+    status.unfinished ||= one.unfinished;
+    status.ahead += ahead;
+    status.behind += one.behind;
     each.push({
       name: name(r.repoRoot),
       branch: r.branch,
       baseBranch: r.baseBranch,
       dirty,
-      ahead: counts.ahead,
+      ahead,
     });
   }
 
   return repos.length > 1 ? {...status, repos: each} : status;
 }
 
-/** Conflicted files, and whether a merge or rebase waits to be finished, across checkouts. */
-export async function conflictSummary(
-  paths: string[],
-  g: Git = localRepos,
-): Promise<Pick<BranchStatus, 'conflicts' | 'unfinished'>> {
-  const summary = {conflicts: 0, unfinished: false};
-  const each = await Promise.all(
-    paths.map(async path => {
-      if (!(await g.exists(path))) return null;
+/** One checkout's side of `BranchStatus`. */
+interface CheckoutStatus {
+  dirty: number;
+  conflicts: number;
+  unfinished: boolean;
+  ahead: number;
+  behind: number;
+}
 
-      return Promise.all([
-        g.unmergedFiles(path),
-        g.integrationInProgress(path),
+/**
+ * A checkout's uncommitted and conflicted files, whether a merge or rebase waits to be finished, and how far its branch
+ * is from `compare.base`; null when its folder is gone. Its git calls run side by side, `git status` the slow one, so
+ * `compare` may still be on its way.
+ */
+async function checkoutStatus(
+  path: string,
+  compare:
+    | {base: string; branch: string}
+    | null
+    | Promise<{base: string; branch: string} | null>,
+  g: Git,
+): Promise<CheckoutStatus | null> {
+  if (!(await g.exists(path))) return null;
+  const [files, unfinished, counts] = await Promise.all([
+    g.changeCounts(path),
+    g.integrationInProgress(path),
+    Promise.resolve(compare).then(c =>
+      c ? g.aheadBehind(path, c.base, c.branch) : {ahead: 0, behind: 0},
+    ),
+  ]);
+
+  return {
+    dirty: files.changed,
+    conflicts: files.unmerged,
+    unfinished: unfinished !== null,
+    ...counts,
+  };
+}
+
+/**
+ * The main checkouts' git state: the first one's branch and default branch, and their status taken together. Their
+ * uncommitted changes count only on a branch, unless none is on one (mid-rebase, say); conflicts count everywhere.
+ * With several repositories each gets a line, detached ones too. Every repository is read once, its branch and
+ * `git status` side by side, as status takes about half a second in a large repository.
+ */
+export async function currentStatus(
+  roots: string[],
+  g: Git = localRepos,
+): Promise<{
+  branch: string | null;
+  defaultBranch: string | null;
+  current: BranchStatus;
+}> {
+  const read = await Promise.all(
+    roots.map(async root => {
+      const names = Promise.all([g.currentBranch(root), g.defaultBranch(root)]);
+      const [[branch, main], state] = await Promise.all([
+        names,
+        checkoutStatus(
+          root,
+          names.then(([b, d]) =>
+            b && d && d !== b ? {base: d, branch: b} : null,
+          ),
+          g,
+        ),
       ]);
+
+      return {root, branch, main, state};
     }),
   );
 
-  for (const one of each) {
-    if (!one) continue;
-    summary.conflicts += one[0].length;
-    summary.unfinished ||= one[1] !== null;
+  const current: BranchStatus = {
+    dirty: 0,
+    ahead: 0,
+    behind: 0,
+    missing: false,
+    conflicts: 0,
+    unfinished: false,
+  };
+
+  const anyOnBranch = read.some(r => r.branch);
+
+  for (const {branch, state} of read) {
+    current.conflicts += state?.conflicts ?? 0;
+    current.unfinished ||= state?.unfinished ?? false;
+    if (branch || !anyOnBranch) current.dirty += state?.dirty ?? 0;
+    if (!branch) continue;
+    if (!state) current.missing = true;
+    current.ahead += state?.ahead ?? 0;
+    current.behind += state?.behind ?? 0;
   }
 
-  return summary;
+  const repos =
+    roots.length > 1
+      ? read.map(({root, branch, main, state}) => ({
+          name: name(root),
+          branch,
+          baseBranch: branch && main && main !== branch ? main : null,
+          dirty: state?.dirty ?? 0,
+          ahead: branch ? (state?.ahead ?? 0) : 0,
+        }))
+      : undefined;
+
+  return {
+    branch: read[0]?.branch ?? null,
+    defaultBranch: read[0]?.main ?? null,
+    current: {...current, repos},
+  };
 }
 
 /**

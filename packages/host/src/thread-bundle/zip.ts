@@ -1,4 +1,11 @@
-import {unzipSync, zip, zipSync} from 'fflate';
+import {promisify} from 'node:util';
+import {crc32, deflateRaw} from 'node:zlib';
+
+import {unzipSync, Zip, type ZipInputFile, zipSync} from 'fflate';
+
+import {concat} from './pace';
+
+const deflate = promisify(deflateRaw);
 
 /** A bundle's files by their path inside it, always with forward slashes. */
 export type BundleFiles = Map<string, Uint8Array>;
@@ -10,13 +17,71 @@ export function writeZip(files: BundleFiles): Uint8Array {
   return zipSync(zipTree(files));
 }
 
-/** `writeZip` compressed off the main thread, so a big thread's export doesn't freeze the app. */
-export function writeZipAsync(files: BundleFiles): Promise<Uint8Array> {
-  const tree = zipTree(files);
+/** A file's bytes as they're stored in the zip: compressed or not, and the checksum of what they were. */
+interface Entry {
+  data: Uint8Array;
+  crc: number;
+  compression: 0 | 8;
+}
 
-  return new Promise((resolve, reject) =>
-    zip(tree, (err, data) => (err ? reject(err) : resolve(data))),
+/**
+ * Files already compressed, by their bytes: the same files are zipped once to tell the user the export's size, then
+ * again with their note to save it.
+ */
+const compressed = new WeakMap<Uint8Array, Promise<Entry>>();
+
+/**
+ * `writeZip` with its files compressed off the main thread, so a big thread's export doesn't freeze the app. Node's
+ * zlib compresses on its own threads and checksums natively; fflate's async `zip` still checksums every file, and
+ * compresses the small ones, on the main thread.
+ */
+export async function writeZipAsync(files: BundleFiles): Promise<Uint8Array> {
+  for (const path of files.keys()) checkEntryName(path);
+  const entries = await Promise.all(
+    [...files].map(async ([filename, bytes]) => ({
+      filename,
+      size: bytes.byteLength,
+      ...(await entry(filename, bytes)),
+    })),
   );
+
+  const chunks: Uint8Array[] = [];
+  let failed: Error | null = null;
+
+  const zip = new Zip((err, chunk) => {
+    if (err) failed ??= err;
+    else chunks.push(chunk);
+  });
+
+  for (const {data, ...attributes} of entries) {
+    const file: ZipInputFile = attributes;
+    zip.add(file);
+    // A bundle's files are read or encoded here, never shared memory.
+    file.ondata?.(null, data as Uint8Array<ArrayBuffer>, true);
+  }
+
+  zip.end();
+  if (failed) throw failed;
+
+  return concat(chunks);
+}
+
+function entry(path: string, bytes: Uint8Array): Promise<Entry> {
+  let done = compressed.get(bytes);
+  if (done) return done;
+  const store = STORED.test(path);
+
+  done = (store ? Promise.resolve(bytes) : deflate(bytes, {level: 6})).then(
+    data => ({
+      data,
+      crc: crc32(bytes),
+      compression: store ? 0 : 8,
+    }),
+  );
+
+  compressed.set(bytes, done);
+
+  return done;
 }
 
 function zipTree(files: BundleFiles) {

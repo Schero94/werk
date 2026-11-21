@@ -3,8 +3,11 @@
  * Synthesized with Web Audio, so there's no sound file to ship.
  */
 
-let ctx: AudioContext | null = null;
-let reverb: ConvolverNode | null = null;
+/**
+ * The chime as a WAV file's blob URL, once it has been rendered; null when it couldn't be. The pages' CSP allows blob:
+ * media for it.
+ */
+let rendered: Promise<string | null> | null = null;
 let lastPlayed = 0;
 
 /** Several threads finishing together chime once. */
@@ -17,40 +20,55 @@ const NOTES: [number, number, number, number][] = [
   [1318.51, 0.14, 0.44, 1.6], // E6
 ];
 
+const SAMPLE_RATE = 48_000;
+
+/** Long enough for the last note to ring out and the room's tail after it. */
+const SECONDS = 4;
+
+/**
+ * Plays the chime. It's rendered once, offline, and played as a file: creating a live AudioContext asks the audio
+ * device for its settings synchronously, which held the main thread for over 100ms on the first chime of each launch,
+ * a visible stutter in whatever was on screen. An offline context and an audio element do their work off it.
+ */
 export function playChime(): void {
   const now = Date.now();
   if (now - lastPlayed < MIN_GAP_MS) return;
   lastPlayed = now;
 
-  try {
-    ctx ??= new AudioContext();
-    if (ctx.state === 'suspended') void ctx.resume();
-    const t0 = ctx.currentTime + 0.02;
+  // Sound is a nicety; never let it break anything.
+  rendered ??= renderChime().catch(() => null);
+  void rendered
+    .then(url => (url ? new Audio(url).play() : undefined))
+    .catch(() => {});
+}
 
-    const master = ctx.createGain();
-    master.gain.value = 0.3;
-    // Soften the top so the high note stays round rather than piercing.
-    const tone = ctx.createBiquadFilter();
-    tone.type = 'lowpass';
-    tone.frequency.value = 5200;
-    master.connect(tone).connect(ctx.destination);
+/** Renders the chime and returns it as a WAV file's blob URL. */
+async function renderChime(): Promise<string> {
+  const ctx = new OfflineAudioContext(2, SAMPLE_RATE * SECONDS, SAMPLE_RATE);
+  const master = ctx.createGain();
+  master.gain.value = 0.3;
+  // Soften the top so the high note stays round rather than piercing.
+  const tone = ctx.createBiquadFilter();
+  tone.type = 'lowpass';
+  tone.frequency.value = 5200;
+  master.connect(tone).connect(ctx.destination);
 
-    // A big, soft room so the sweep blooms and floats after the last note.
-    reverb ??= roomReverb(ctx);
-    const wet = ctx.createGain();
-    wet.gain.value = 0.45;
-    master.connect(wet).connect(reverb).connect(ctx.destination);
+  // A big, soft room so the sweep blooms and floats after the last note.
+  const wet = ctx.createGain();
+  wet.gain.value = 0.45;
+  master.connect(wet).connect(roomReverb(ctx)).connect(ctx.destination);
 
-    for (const [freq, at, level, ring] of NOTES)
-      pluck(ctx, master, freq, t0 + at, level, ring);
-  } catch {
-    // Sound is a nicety; never let it break anything.
-  }
+  for (const [freq, at, level, ring] of NOTES)
+    pluck(ctx, master, freq, at, level, ring);
+
+  const audio = await ctx.startRendering();
+
+  return URL.createObjectURL(new Blob([wav(audio)], {type: 'audio/wav'}));
 }
 
 /** A harp-like pluck: a pure fundamental and a few harmonics that fade faster, with a quick attack. */
 function pluck(
-  ac: AudioContext,
+  ac: BaseAudioContext,
   out: AudioNode,
   freq: number,
   at: number,
@@ -79,7 +97,7 @@ function pluck(
 }
 
 /** A wide room: decaying stereo noise as the impulse response, with a long soft tail. */
-function roomReverb(ac: AudioContext): ConvolverNode {
+function roomReverb(ac: BaseAudioContext): ConvolverNode {
   const seconds = 2;
   const length = Math.floor(ac.sampleRate * seconds);
   const impulse = ac.createBuffer(2, length, ac.sampleRate);
@@ -94,4 +112,42 @@ function roomReverb(ac: AudioContext): ConvolverNode {
   node.buffer = impulse;
 
   return node;
+}
+
+/** The audio as a 16-bit PCM WAV file, clipped to full scale as the speakers would. */
+function wav(audio: AudioBuffer): ArrayBuffer {
+  const channels = audio.numberOfChannels;
+  const frames = audio.length;
+  const bytes = frames * channels * 2;
+  const view = new DataView(new ArrayBuffer(44 + bytes));
+
+  const text = (at: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(at + i, s.charCodeAt(i));
+  };
+
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + bytes, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, audio.sampleRate, true);
+  view.setUint32(28, audio.sampleRate * channels * 2, true);
+  view.setUint16(32, channels * 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, bytes, true);
+
+  const data = Array.from({length: channels}, (_, ch) =>
+    audio.getChannelData(ch),
+  );
+
+  for (let i = 0, at = 44; i < frames; i++)
+    for (let ch = 0; ch < channels; ch++, at += 2) {
+      const s = Math.max(-1, Math.min(1, data[ch]![i]!));
+      view.setInt16(at, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+
+  return view.buffer;
 }

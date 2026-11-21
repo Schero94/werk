@@ -20,6 +20,7 @@ import * as conflicts from '../git/conflicts';
 import {type Git, splitRemoteRef} from '../git/git';
 import {GitLocks} from '../git/git-locks';
 import type {GitPlace} from '../git/git-queue';
+import {byRefs} from '../git/ref-cache';
 import {mapLimit} from '../map-limit';
 import {sandboxMounts, type StoredWorktree} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
@@ -28,12 +29,17 @@ import {
   type PlaceMachine,
   placeMachine,
   requireRoots,
-  uncommitted,
 } from './place-machine';
 import * as wt from './worktrees';
 
 /** Worktrees whose status is read at once: enough to overlap git's waits, few enough not to swamp the disk. */
 const STATUS_CONCURRENCY = 6;
+
+/**
+ * How soon after a status read starts another call may share it. Callers that fire together (on focus) land within a
+ * few milliseconds; the UI's reads after a change wait 300ms or more, so they always start a read of their own.
+ */
+const SHARE_STATUS_MS = 100;
 
 const EMPTY: BranchStatus = {
   dirty: 0,
@@ -250,6 +256,17 @@ export function worktreePlaces(ctx: AppContext) {
   };
 }
 
+/**
+ * `read`'s answer from the refs of a main checkout, kept until they change when it's on this computer, whose git
+ * folders can be looked at directly; a cloud machine's are read every time.
+ */
+const refsOf = <T>(
+  m: PlaceMachine,
+  root: string,
+  what: string,
+  read: () => Promise<T>,
+): Promise<T> => (m.placement === 'local' ? byRefs(root, what, read) : read());
+
 /** What an update from the base branch says, in the place named by `where`. */
 function synced(
   report: Awaited<ReturnType<typeof wt.syncWorktrees>>,
@@ -436,10 +453,10 @@ export function worktreeService(ctx: AppContext) {
     }
   }
 
-  const status: Handlers['getWorktreeStatus'] = async (
-    projectId,
-    placement = 'local',
-  ) => {
+  const readStatus = async (
+    projectId: string,
+    placement: Placement,
+  ): Promise<WorktreeStatus> => {
     const p = project(projectId);
 
     if (placement === 'cloud') {
@@ -453,61 +470,68 @@ export function worktreeService(ctx: AppContext) {
           current: EMPTY,
           worktrees: Object.fromEntries(own.map(w => [w.id, EMPTY])),
         };
-    } else await refreshWorktreeBranches(ctx, projectId);
+    }
 
     const m = machineFor(projectId, placement);
-    const roots = await m.roots();
-    const repos = await currentRepos(roots, m.g);
-    // A few at a time rather than one after another: each runs git status, which takes about half a second in a
-    // large repository, and a project can have dozens of worktrees.
+    // The worktrees' branches are noted while the main checkouts are found: neither waits for the other.
+    const [, roots] = await Promise.all([
+      placement === 'local' && refreshWorktreeBranches(ctx, projectId),
+      m.roots(),
+    ]);
+
+    // Read after the refresh, so each worktree is measured on the branch it has now. A few at a time rather than one
+    // after another: each runs git status, which takes about half a second in a large repository, and a project can
+    // have dozens of worktrees.
     const own = (p.worktrees ?? []).filter(w => placementOf(w) === placement);
-    const first = repos.find(r => r.repoRoot === roots[0]);
-    const [current, statuses, conflicts, branch, defaultBranch, detachedDirty] =
-      await Promise.all([
-        wt.branchStatus(repos, m.g),
-        mapLimit(own, STATUS_CONCURRENCY, w => wt.branchStatus(w.repos, m.g)),
-        wt.conflictSummary(roots, m.g),
-        // currentRepos read these for a root on a branch already.
-        first ? first.branch : roots[0] ? m.g.currentBranch(roots[0]) : null,
-        roots[0] ? m.g.defaultBranch(roots[0]) : null,
-        repos.length ? 0 : uncommitted(roots, m.g),
-      ]);
+    const [main, statuses] = await Promise.all([
+      wt.currentStatus(roots, m.g),
+      mapLimit(own, STATUS_CONCURRENCY, w => wt.branchStatus(w.repos, m.g)),
+    ]);
 
     const worktrees: WorktreeStatus['worktrees'] = Object.fromEntries(
       own.map((w, i) => [w.id, statuses[i] ?? EMPTY]),
     );
 
-    // Every repository gets a line, detached ones too (branchStatus only sees those on a branch).
-    const each =
-      roots.length > 1
-        ? await Promise.all(
-            roots.map(
-              async root =>
-                current.repos?.find(r => r.name === basename(root)) ?? {
-                  name: basename(root),
-                  branch: null,
-                  baseBranch: null,
-                  dirty: await uncommitted([root], m.g),
-                  ahead: 0,
-                },
-            ),
-          )
-        : undefined;
+    return {git: roots.length > 0, ...main, worktrees};
+  };
 
-    return {
-      git: roots.length > 0,
-      branch,
-      defaultBranch,
-      // Mid-rebase a checkout is on no branch, so it isn't in `repos`; its conflicts are counted all the same.
-      // Uncommitted changes count while detached too.
-      current: {
-        ...current,
-        dirty: repos.length ? current.dirty : detachedDirty,
-        ...conflicts,
-        repos: each,
-      },
-      worktrees,
-    };
+  /** Status reads under way, by project and placement, for callers arriving together to share. */
+  const reading = new Map<
+    string,
+    {started: number; locks: number; result: Promise<WorktreeStatus>}
+  >();
+
+  /**
+   * The sidebar, title bar and composer each ask for a project's status, all at once when the window regains focus,
+   * and in a large repository each read is several `git status` runs of half a second that slow each other down. A
+   * call shares a read that started at most `SHARE_STATUS_MS` before it, as long as no git change the host made started
+   * or finished since, so it never gets an answer from before the user's own commit, switch or new worktree. Changes
+   * from elsewhere (a terminal, an agent) reach the UI through reads that wait longer than that after them.
+   */
+  const status: Handlers['getWorktreeStatus'] = (
+    projectId,
+    placement = 'local',
+  ) => {
+    const key = `${placement}:${projectId}`;
+    const now = Date.now();
+    const under = reading.get(key);
+    if (
+      under &&
+      now - under.started < SHARE_STATUS_MS &&
+      under.locks === ctx.gitLocks.version &&
+      !ctx.gitLocks.anyBusy()
+    )
+      return under.result;
+    const result = readStatus(projectId, placement);
+    const entry = {started: now, locks: ctx.gitLocks.version, result};
+    reading.set(key, entry);
+    void result
+      .catch(() => undefined)
+      .then(() => {
+        if (reading.get(key) === entry) reading.delete(key);
+      });
+
+    return result;
   };
 
   const localBranches: Handlers['listLocalBranches'] = async (
@@ -522,11 +546,17 @@ export function worktreeService(ctx: AppContext) {
     if (!root) return [];
     // git lists the main checkout first; a branch another checkout has can't be checked out in the main one too.
     const held = new Map<string, string>();
-    const [checkouts, fallback, branchNames] = await Promise.all([
-      m.g.listWorktrees(root),
-      m.g.defaultBranch(root),
-      m.g.localBranches(root, 500),
-    ]);
+    const [checkouts, fallback, branchNames] = await refsOf(
+      m,
+      root,
+      'local-branches',
+      () =>
+        Promise.all([
+          m.g.listWorktrees(root),
+          m.g.defaultBranch(root),
+          m.g.localBranches(root, 500),
+        ]),
+    );
 
     for (const c of checkouts.slice(1)) {
       if (!c.branch) continue;
@@ -741,12 +771,18 @@ export function worktreeService(ctx: AppContext) {
     const root = (await m.roots())[0];
     if (!root) return [];
     // Side by side: each is its own git process.
-    const [checkouts, main, all, remotes] = await Promise.all([
-      m.g.listWorktrees(root),
-      m.g.defaultBranch(root),
-      m.g.allBranches(root),
-      m.g.remoteNames(root),
-    ]);
+    const [checkouts, main, all, remotes] = await refsOf(
+      m,
+      root,
+      'all-branches',
+      () =>
+        Promise.all([
+          m.g.listWorktrees(root),
+          m.g.defaultBranch(root),
+          m.g.allBranches(root),
+          m.g.remoteNames(root),
+        ]),
+    );
 
     // git lists the main checkout first: its branch is the main checkout's, the others are in worktrees.
     const where = new Map(

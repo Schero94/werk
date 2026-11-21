@@ -6,6 +6,7 @@ import {
 
 import {findPersonalData} from '../pii-scan';
 import {redactSecrets} from '../secret-scan';
+import type {Pace} from './pace';
 
 /** Where the thread's own files (attachments, canvases) live in the bundle's text, wherever the host keeps them. */
 const THREAD_PLACEHOLDER = '$thread';
@@ -26,6 +27,13 @@ const BASE64 = /^(?:data:[\w/+.-]+;base64,)?[A-Za-z0-9+/=\s]+$/;
 /** A folder and what it's written as in the bundle. */
 type PathSwap = [from: string, to: string];
 
+/** What cleaning a piece of text gave: the text, how many secrets it had, and the kinds of personal data in it. */
+interface Cleaned {
+  text: string;
+  secrets: number;
+  personal: string[];
+}
+
 /**
  * Cleans text on its way into a bundle: the exporter's folders become placeholders, secrets are replaced, and personal
  * data is noted (not removed) for the user to review. Folders are matched longest first, so a project inside the home
@@ -36,6 +44,12 @@ export class Scrubber {
   readonly personal: PersonalHit[] = [];
   private personalCount = 0;
   private readonly swaps: PathSwap[];
+
+  /**
+   * Text already cleaned, by what it was. A thread repeats a lot of text (each message's context, and the Context page
+   * holds the conversation again), and scanning it for secrets is most of an export's time. Cleared by `forget`.
+   */
+  private cleaned = new Map<string, Cleaned>();
 
   constructor(
     folders: {home: string; projects: readonly string[]; thread: string},
@@ -54,15 +68,18 @@ export class Scrubber {
 
   /** One piece of text, with `where` naming it for the review list. */
   text(value: string, where: string): string {
-    // Image data and other base64 blobs hold no paths or readable secrets, and are slow to scan.
-    if (value.length > 4096 && BASE64.test(value)) return value;
-    let out = value;
-    for (const [from, to] of this.swaps) out = replacePath(out, from, to);
-    const redacted = redactSecrets(out, this.known, REDACTED_SECRET);
-    this.secrets += redacted.count;
-    this.notePersonal(redacted.text, where);
+    let cleaned = this.cleaned.get(value);
 
-    return redacted.text;
+    if (!cleaned) {
+      cleaned = this.clean(value);
+      this.cleaned.set(value, cleaned);
+    }
+
+    // Counted and listed each time it appears, as if it had been scanned again.
+    this.secrets += cleaned.secrets;
+    this.notePersonal(cleaned.text, cleaned.personal, where);
+
+    return cleaned.text;
   }
 
   /** Every string in a JSON value, cleaned one by one so the result is still valid JSON. Keys are left alone. */
@@ -70,13 +87,42 @@ export class Scrubber {
     return mapStrings(value, s => this.text(s, where)) as T;
   }
 
+  /** `json` for a big value, letting other work run between strings so the main process isn't held. */
+  async jsonPaced<T>(value: T, where: string, pace: Pace): Promise<T> {
+    return (await mapStringsPaced(value, s => this.text(s, where), pace)) as T;
+  }
+
+  /** Drops the text kept by `text`, which can be as big as the thread, once the bulk of it has been cleaned. */
+  forget(): void {
+    this.cleaned = new Map();
+  }
+
   /** Personal-data hits beyond the listed ones. */
   get morePersonal(): number {
     return this.personalCount - this.personal.length;
   }
 
-  private notePersonal(text: string, where: string): void {
-    for (const kind of findPersonalData(text)) {
+  private clean(value: string): Cleaned {
+    // Image data and other base64 blobs hold no paths or readable secrets, and are slow to scan.
+    if (value.length > 4096 && BASE64.test(value))
+      return {text: value, secrets: 0, personal: []};
+    let out = value;
+    for (const [from, to] of this.swaps) out = replacePath(out, from, to);
+    const redacted = redactSecrets(out, this.known, REDACTED_SECRET);
+
+    return {
+      text: redacted.text,
+      secrets: redacted.count,
+      personal: findPersonalData(redacted.text),
+    };
+  }
+
+  private notePersonal(
+    text: string,
+    kinds: readonly string[],
+    where: string,
+  ): void {
+    for (const kind of kinds) {
       this.personalCount++;
       if (this.personal.length >= MAX_PERSONAL) continue;
       this.personal.push({kind, where, ...snippetOf(text, kind)});
@@ -121,6 +167,78 @@ export function mapStrings(value: unknown, fn: (s: string) => string): unknown {
   return Object.fromEntries(
     Object.entries(value).map(([k, v]) => [k, mapStrings(v, fn)]),
   );
+}
+
+/** An array or object being mapped: its keys (none for an array), its values, and those mapped so far. */
+interface Open {
+  keys: string[] | null;
+  values: readonly unknown[];
+  out: unknown[];
+  next: number;
+}
+
+/** Above this length, a string can take a while to map, so the clock is checked after each one. */
+const LONG_TEXT = 4096;
+
+/**
+ * `mapStrings`, with the same result and strings mapped in the same order, but walked with a stack of its own rather
+ * than by recursion, so it can stop anywhere to let other work run.
+ */
+export async function mapStringsPaced(
+  value: unknown,
+  fn: (s: string) => string,
+  pace: Pace,
+): Promise<unknown> {
+  const isOpen = (v: unknown): v is object =>
+    v !== null && typeof v === 'object';
+
+  const open = (v: object): Open => {
+    if (Array.isArray(v)) return {keys: null, values: v, out: [], next: 0};
+    const entries = Object.entries(v);
+
+    return {
+      keys: entries.map(([k]) => k),
+      values: entries.map(([, x]) => x),
+      out: [],
+      next: 0,
+    };
+  };
+
+  const close = ({keys, out}: Open): unknown =>
+    keys ? Object.fromEntries(keys.map((k, i) => [k, out[i]])) : out;
+
+  if (!isOpen(value)) return typeof value === 'string' ? fn(value) : value;
+  const stack = [open(value)];
+  let result: unknown;
+
+  for (let top = stack.at(-1); top; top = stack.at(-1)) {
+    if (top.next === top.values.length) {
+      stack.pop();
+      const done = close(top);
+      const parent = stack.at(-1);
+      if (parent) parent.out.push(done);
+      else result = done;
+      continue;
+    }
+
+    const v = top.values[top.next++];
+
+    if (isOpen(v)) {
+      stack.push(open(v));
+      continue;
+    }
+
+    if (typeof v !== 'string') {
+      top.out.push(v);
+      continue;
+    }
+
+    top.out.push(fn(v));
+    const wait = v.length > LONG_TEXT ? pace.due() : pace.step();
+    if (wait) await wait;
+  }
+
+  return result;
 }
 
 /** Replaces `from` wherever it's a whole folder: followed by a separator, the end, or something that isn't a name. */
