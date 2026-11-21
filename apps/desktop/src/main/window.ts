@@ -167,9 +167,9 @@ export class MainWindow {
   }
 
   /**
-   * Cmd+W and Cmd+N (Ctrl+ elsewhere) go to the app's page instead of the menu, which would close the window: the page
-   * closes or opens a tab of the thread. Taken here, in main, because a focused frame or browser tab keeps its keys
-   * from the page.
+   * Cmd+W, Cmd+N and Cmd+T (Ctrl+ elsewhere) go to the app's page instead of the menu, which would close the window:
+   * the page closes a tab, starts a thread or opens a tab. Taken here, in main, because a focused frame or browser tab
+   * keeps its keys from the page.
    */
   takeTabKeys(e: Electron.Event, input: Electron.Input): void {
     const mod = process.platform === 'darwin' ? input.meta : input.control;
@@ -178,7 +178,7 @@ export class MainWindow {
 
     if (
       input.type !== 'keyDown' ||
-      (key !== 'w' && key !== 'n') ||
+      (key !== 'w' && key !== 'n' && key !== 't') ||
       !mod ||
       other ||
       input.alt ||
@@ -187,7 +187,10 @@ export class MainWindow {
       return;
     e.preventDefault();
     if (!input.isAutoRepeat)
-      this.push(key === 'w' ? 'closeKey' : 'newKey', null);
+      this.push(
+        key === 'w' ? 'closeKey' : key === 'n' ? 'newKey' : 'newTabKey',
+        null,
+      );
   }
 
   push<K extends keyof Pushes>(name: K, payload: Pushes[K]): void {

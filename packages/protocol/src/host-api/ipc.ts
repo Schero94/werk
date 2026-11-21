@@ -729,8 +729,10 @@ export interface Pushes {
    * front goes to a new thread in the project.
    */
   closeKey: null;
-  /** Cmd+N (Ctrl+N elsewhere) was pressed anywhere in the window; the page opens the new-artefact tab. */
+  /** Cmd+N (Ctrl+N elsewhere) was pressed anywhere in the window; the page starts a new thread where the open one is. */
   newKey: null;
+  /** Cmd+T (Ctrl+T elsewhere) was pressed anywhere in the window; the page opens the new-artefact tab. */
+  newTabKey: null;
   /**
    * A browser tab opened, changed or (`closed`) went away; `reveal` when the agent opened something the user should
    * see; `touched` when the user clicked, typed or scrolled in the page themselves.

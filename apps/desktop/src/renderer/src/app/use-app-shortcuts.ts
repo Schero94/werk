@@ -13,8 +13,10 @@ interface Options {
   onToggleTerminal(): void;
   /** Cmd+W: closes the tab in front, or with the chat in front goes to a new thread. */
   onCloseKey(): void;
-  /** Cmd+N: the new-artefact tab. */
+  /** Cmd+N: a new thread where the open one is. */
   onNewKey(): void;
+  /** Cmd+T: the new-artefact tab. */
+  onNewTabKey(): void;
   /** Ctrl+Tab and Ctrl+Shift+Tab: the next or previous tab of the strip. */
   onCycleTab(step: 1 | -1): void;
   /** Cmd+1 to Cmd+8: that tab of the strip, the chat being the first; Cmd+9: the last. */
@@ -43,6 +45,7 @@ export function useAppShortcuts({
   onToggleTerminal,
   onCloseKey,
   onNewKey,
+  onNewTabKey,
   onCycleTab,
   onPickTab,
 }: Options) {
@@ -52,6 +55,7 @@ export function useAppShortcuts({
   const [quickOpen, setQuickOpen] = useState(false);
   const closeKey = useLatest(onCloseKey);
   const newKey = useLatest(onNewKey);
+  const newTabKey = useLatest(onNewTabKey);
 
   // Ctrl+` flips between the conversation and a terminal, as in most editors. The shell never sees it.
   useCaptureKey(e => {
@@ -61,14 +65,19 @@ export function useAppShortcuts({
     onToggleTerminal();
   });
 
-  // Cmd+W closes the tab in front and Cmd+N opens a new one. Main sends the keys, since a focused frame or browser tab
-  // keeps them from this page.
+  // Cmd+W closes the tab in front, Cmd+N starts a new thread and Cmd+T opens a new tab. Main sends the keys, since a
+  // focused frame or browser tab keeps them from this page.
   useEffect(
     () => local?.onCloseKey(() => closeKey.current()),
     [local, closeKey],
   );
 
   useEffect(() => local?.onNewKey(() => newKey.current()), [local, newKey]);
+
+  useEffect(
+    () => local?.onNewTabKey(() => newTabKey.current()),
+    [local, newTabKey],
+  );
 
   // Ctrl+Tab moves along the tab strip and Cmd+1…9 jumps to a tab, as in a browser.
   useCaptureKey(e => {

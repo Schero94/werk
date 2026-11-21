@@ -668,12 +668,14 @@ export function App() {
   const keys = useRef<{
     toggleTerminal(): void;
     close(): void;
+    newThread(): void;
     newTab(): void;
     cycleTab(step: 1 | -1): void;
     pickTab(n: number | 'last'): void;
   }>({
     toggleTerminal: () => {},
     close: () => window.close(),
+    newThread: () => {},
     newTab: () => {},
     cycleTab: () => {},
     pickTab: () => {},
@@ -685,7 +687,8 @@ export function App() {
       canQuickOpen,
       onToggleTerminal: () => keys.current.toggleTerminal(),
       onCloseKey: () => keys.current.close(),
-      onNewKey: () => keys.current.newTab(),
+      onNewKey: () => keys.current.newThread(),
+      onNewTabKey: () => keys.current.newTab(),
       onCycleTab: step => keys.current.cycleTab(step),
       onPickTab: n => keys.current.pickTab(n),
     });
@@ -991,7 +994,11 @@ export function App() {
       else if (showingStrip && session.threadId && project) newThread();
       else window.close();
     },
-    // Cmd+N opens the new-artefact tab, from the chat or any other tab.
+    // Cmd+N starts a new thread in the open one's project, on its branch or worktree, from wherever the user is.
+    newThread: () => {
+      if (project) newThread();
+    },
+    // Cmd+T opens the new-artefact tab, from the chat or any other tab.
     newTab: () => {
       if (showingStrip) openPage({kind: 'new-artifact'});
     },
