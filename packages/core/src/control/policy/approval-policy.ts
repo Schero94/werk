@@ -1,13 +1,85 @@
 import type {ApprovalPolicy} from '@n8n-loop/protocol';
 
+import {scanCommand, shellWords} from './shell-scan.ts';
+
 export type Decision = 'allow' | 'ask' | 'deny';
 
-// Read-only commands that are safe to run without asking under the "ask" policy.
-const SAFE_COMMANDS = [
-  /^(ls|pwd|cat|head|tail|wc|file|stat|which|echo|tree|du|df)(\s|$)/,
-  /^(rg|grep|find|fd)(\s|$)/,
-  /^git (status|diff|log|show|branch|rev-parse|ls-files|blame)(\s|$)/,
-];
+// Read-only commands that are safe to run without asking under the "ask" policy, whatever their arguments (bar
+// UNSAFE_OPTIONS).
+const SAFE_COMMANDS = new Set(
+  'ls pwd cat head tail wc stat which echo du df grep find jq cut nl tr printf readlink realpath basename dirname diff cmp od true'.split(
+    ' ',
+  ),
+);
+
+// Safe whatever arguments they get, so `xargs` may hand them text read from a pipe or a file name: SAFE_COMMANDS but
+// find, whose -exec and -delete could come in that way.
+const XARGS_COMMANDS = new Set([...SAFE_COMMANDS].filter(c => c !== 'find'));
+
+// Read-only unless given one of the options that make them write a file or run a program. Long options are matched
+// by any prefix too, since getopt and git take an unambiguous one: `sort --outp=x` is `sort --output=x`.
+const CHECKED_COMMANDS: Record<string, (args: string[]) => boolean> = {
+  rg: args => !args.some(a => longOption(a, 'pre', 'hostname-bin')),
+  fd: args =>
+    !args.some(
+      a => /^-[^-]*[xX]/.test(a) || longOption(a, 'exec', 'exec-batch'),
+    ),
+  // -R writes 00Tree.html into every folder.
+  tree: args =>
+    !args.some(a => /^-[^-]*[oR]/.test(a) || longOption(a, 'output')),
+  file: args => !args.some(a => /^-[^-]*C/.test(a) || longOption(a, 'compile')),
+  sort: args =>
+    !args.some(
+      a => /^-[^-]*o/.test(a) || longOption(a, 'output', 'compress-program'),
+    ),
+  // `uniq in out` writes `out`.
+  uniq: args =>
+    operands(args, /^-[fsw]$|^--(skip-fields|skip-chars|check-chars)$/) <= 1,
+  sed: isReadOnlySed,
+  git: isReadOnlyGit,
+  xargs: isReadOnlyXargs,
+};
+
+const GIT_READ_COMMANDS = new Set(
+  'status diff log show rev-parse ls-files blame ls-tree cat-file rev-list describe shortlog merge-base check-ignore show-ref for-each-ref name-rev cherry count-objects'.split(
+    ' ',
+  ),
+);
+
+// Options of `git branch` that delete, rename, copy, force or set upstreams.
+const GIT_BRANCH_WRITES = {
+  short: /^-[^-]*[dDmMcCfut]/,
+  long: 'delete move copy force track no-track set-upstream-to set-upstream unset-upstream edit-description create-reflog recurse-submodules'.split(
+    ' ',
+  ),
+};
+
+// Options of `git tag` that create, delete, sign or verify (which runs gpg).
+const GIT_TAG_WRITES = {
+  short: /^-[^-]*[dasufmFev]/,
+  long: 'delete annotate sign no-sign local-user force message file edit no-edit verify create-reflog cleanup trailer'.split(
+    ' ',
+  ),
+};
+
+// git commands that list by default, and create, delete or change with these options.
+const GIT_LIST_WRITES = new Map([
+  ['branch', GIT_BRANCH_WRITES],
+  ['tag', GIT_TAG_WRITES],
+]);
+
+const GIT_LISTS =
+  /^-[^-]*l|^--(list|contains|no-contains|merged|no-merged|points-at)(=|$)/;
+
+const GIT_LIST_VALUED =
+  /^--(contains|no-contains|merged|no-merged|points-at|sort|format)$|^-n$/;
+
+// GNU sed's long options that neither write nor take a value.
+const SED_FLAGS = new Set(
+  '--regexp-extended --posix --separate --null-data --zero-terminated --unbuffered --sandbox --debug'.split(
+    ' ',
+  ),
+);
 
 // Always asked about under the "auto" policy; only "yolo" runs them without asking.
 const DANGEROUS_COMMANDS = [
@@ -21,18 +93,11 @@ const DANGEROUS_COMMANDS = [
   /\bmkfs\b|\bdd\s+if=/,
 ];
 
-// Shell features that could turn a "safe" command into something else: redirects, substitution, subshells, background.
-const UNSAFE_SHELL = /[><`$()]|(?<!&)&(?!&)/;
-// Redirects that only discard or merge output, e.g. `2>/dev/null` or `2>&1`: they write nothing, so they're dropped
-// before the check above.
-const HARMLESS_REDIRECTS =
-  /\s*(?:(?:[12]|&)?>>?\s*\/dev\/null(?![\w./-])|[12]>&[12](?!\d))/g;
+// Options that make an otherwise read-only command write or run something, e.g. `find -exec`, `git diff --output`.
+const UNSAFE_OPTIONS = /^-(exec|execdir|ok|okdir|delete|fls|fprint\w*)$/;
 
-// Ways to chain commands; a chain is safe when every command in it is.
-const CHAIN_SPLIT = /\s*(?:&&|\|\||;|\|)\s*/;
-// Options that make an otherwise read-only command write or run something.
-const UNSAFE_OPTIONS =
-  /\s-(exec|execdir|ok|okdir|delete|fprint\w*)\b|\s--output\b/;
+// Shell loops, which the read-only policy can't check, since what they run depends on what they loop over.
+const LOOP = /^(for|while|until|select)(\s|$)/;
 
 export function decideExec(policy: ApprovalPolicy, command: string): Decision {
   const cmd = command.trim();
@@ -107,7 +172,9 @@ export function decideApp(): Decision {
 
 /** Each command in a chain like `cd src && ls | head` is on the safe list, with no redirects or substitution. */
 function isSafe(cmd: string): boolean {
-  return commandParts(cmd)?.every(isSafeOne) ?? false;
+  const parts = commandParts(cmd)?.filter(Boolean);
+
+  return !!parts?.length && parts.every(isSafeOne);
 }
 
 /**
@@ -115,38 +182,280 @@ function isSafe(cmd: string): boolean {
  * substitution, subshells, background jobs) that could hide another command.
  */
 export function commandParts(cmd: string): string[] | null {
-  const bare = cmd.replace(HARMLESS_REDIRECTS, '');
-  if (UNSAFE_SHELL.test(bare)) return null;
+  const {parts, unsafe} = scanCommand(cmd);
 
-  return chainParts(bare);
+  return unsafe ? null : parts;
 }
 
 /** Why the "read-only" policy refuses `cmd`, told to the model so it can change the command rather than give up. */
 export function execRefusal(command: string): string {
   const cmd = command.trim();
+
+  if (chainParts(cmd).some(part => LOOP.test(part))) {
+    return 'The "read-only" policy runs no shell loops (for, while, until). Run the commands one at a time instead; rg, grep, find and search take many files in one call.';
+  }
+
   const parts = commandParts(cmd);
 
   if (!parts) {
     return 'The "read-only" policy runs no command with redirects, substitution, subshells or background jobs (> < ` $ ( ) &). Run it without them; discarding output with 2>/dev/null or >/dev/null is allowed.';
   }
 
-  const refused = parts.filter(part => !isSafeOne(part));
+  const refused = parts.filter(part => part && !isSafeOne(part));
 
-  return `The "read-only" policy runs only commands that read: cd, ls, cat, head, tail, wc, rg, grep, find, git status/diff/log/show and the like. Not allowed here: ${refused.map(p => `\`${p}\``).join(', ')}. Use read_file, list_files and search for anything else.`;
+  return `The "read-only" policy runs only commands that read: cd, ls, cat, head, tail, wc, rg, grep, find (without -exec or -delete), jq, sort, sed (without -i or w), xargs wc/ls/cat/grep, git status/diff/log/show/grep and the like. Not allowed here: ${refused.map(p => `\`${p}\``).join(', ')}. Use read_file, list_files and search for anything else.`;
 }
 
-/** The commands in a chain, split on `&&`, `||`, `;` and `|` whatever else the text holds. */
+/**
+ * The commands in a chain, split on `&&`, `||`, `;`, `|` and newlines outside quotes, whatever else the text holds.
+ * Redirects to /dev/null are left out.
+ */
 export function chainParts(cmd: string): string[] {
-  return cmd.split(CHAIN_SPLIT).map(part => part.trim().replace(/\s+/g, ' '));
+  return scanCommand(cmd).parts;
 }
 
 export const isDangerous = (cmd: string): boolean =>
   DANGEROUS_COMMANDS.some(re => re.test(cmd));
 
+/** One command (no chain) only reads: it's on the safe list, without options that write or run something. */
 export function isSafeOne(cmd: string): boolean {
-  if (/^cd(\s|$)/.test(cmd)) return true;
+  return safeWords(shellWords(cmd));
+}
 
+function safeWords([name, ...args]: string[]): boolean {
+  if (!name) return false;
+  // `--output` writes a file wherever it appears: `git diff`, `git log`, GNU `sort`.
+  if (args.some(a => longOption(a, 'output'))) return false;
+  if (name === 'cd') return true;
+  if (args.some(a => UNSAFE_OPTIONS.test(a))) return false;
+  if (SAFE_COMMANDS.has(name)) return true;
+  const check = Object.hasOwn(CHECKED_COMMANDS, name)
+    ? CHECKED_COMMANDS[name]
+    : undefined;
+
+  return check?.(args) ?? false;
+}
+
+/**
+ * `a` is one of the long options `names`, or a prefix of one (`--outp=x`, `--o`), the way getopt_long and git read
+ * them. A prefix of several counts too: the program refuses it as ambiguous, so nothing is lost.
+ */
+function longOption(a: string, ...names: string[]): boolean {
+  if (!a.startsWith('--') || a.length < 3) return false;
+  const eq = a.indexOf('=');
+  const given = a.slice(2, eq < 0 ? undefined : eq);
+
+  return given.length > 0 && names.some(n => n.startsWith(given));
+}
+
+/** One of `writes`' options, short or long (by any prefix). */
+const anyOf =
+  (writes: {short: RegExp; long: string[]}) =>
+  (a: string): boolean =>
+    writes.short.test(a) || longOption(a, ...writes.long);
+
+/**
+ * `xargs` running a command that's safe whatever arguments it gets (wc, ls, grep...): what it adds comes from its
+ * input, which the policy can't see. Not -p, which waits for an answer that never comes.
+ */
+function isReadOnlyXargs(args: string[]): boolean {
+  let i = 0;
+
+  for (; i < args.length; i++) {
+    const a = args[i] ?? '';
+
+    if (a === '--') {
+      i++;
+      break;
+    }
+
+    if (!a.startsWith('-') || a === '-') break;
+    if (a.startsWith('--')) return false;
+
+    for (let j = 1; j < a.length; j++) {
+      const flag = a[j] ?? '';
+      if ('0trxo'.includes(flag)) continue;
+      if (!'nLIJPsERSd'.includes(flag)) return false;
+      if (j === a.length - 1) i++;
+      break;
+    }
+  }
+
+  const [name, ...rest] = args.slice(i);
+
+  return !name || (XARGS_COMMANDS.has(name) && safeWords([name, ...rest]));
+}
+
+/** How many operands (not options, nor the values of `valued` options) `args` holds. */
+function operands(args: string[], valued: RegExp): number {
+  let n = 0;
+
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+
+    if (a === '--') return n + args.length - i - 1;
+    if (valued.test(a)) i++;
+    else if (!a.startsWith('-') || a === '-') n++;
+  }
+
+  return n;
+}
+
+/**
+ * `git status`, `git log` and the like; `git branch` and `git tag` only when they list, `git grep` without opening a
+ * pager.
+ */
+function isReadOnlyGit(args: string[]): boolean {
+  let i = 0;
+
+  // `-C <dir>` is a `cd`; `-c` (config) isn't allowed, since it can set a pager or hook.
+  while (
+    ['--no-pager', '-P', '--no-optional-locks', '-C'].includes(args[i] ?? '')
+  )
+    i += args[i] === '-C' ? 2 : 1;
+  const sub = args[i];
+  const rest = args.slice(i + 1);
+
+  if (!sub) return false;
+  if (GIT_READ_COMMANDS.has(sub)) return true;
+  if (sub === 'grep')
+    return !rest.some(
+      a => /^-[^-]*O/.test(a) || longOption(a, 'open-files-in-pager'),
+    );
+  const writes = GIT_LIST_WRITES.get(sub);
+
+  if (!writes || rest.some(anyOf(writes))) return false;
+
+  // A name without --list creates a branch or tag.
   return (
-    !UNSAFE_OPTIONS.test(` ${cmd}`) && SAFE_COMMANDS.some(re => re.test(cmd))
+    rest.some(a => GIT_LISTS.test(a)) || operands(rest, GIT_LIST_VALUED) === 0
   );
+}
+
+/** sed printing what it reads: no -i or script file, nor a `w`, `W` or `e` command, or `s///w` or `s///e`. */
+function isReadOnlySed(args: string[]): boolean {
+  const opts: SedOptions = {scripts: [], rest: []};
+
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    const next = () => args[++i] ?? '';
+
+    if (a === '--') {
+      opts.rest.push(...args.slice(i + 1));
+      break;
+    }
+
+    if (!a.startsWith('-') || a === '-') opts.rest.push(a);
+    else if (
+      !(a.startsWith('--') ? sedLongOption : sedShortOptions)(a, opts, next)
+    )
+      return false;
+  }
+
+  const scripts = opts.scripts.length ? opts.scripts : opts.rest.slice(0, 1);
+
+  return scripts.length > 0 && scripts.every(sedScriptReads);
+}
+
+interface SedOptions {
+  scripts: string[];
+  rest: string[];
+}
+
+/** One of sed's long options; false for one that writes (--in-place), reads a script file, or isn't known. */
+function sedLongOption(
+  a: string,
+  opts: SedOptions,
+  next: () => string,
+): boolean {
+  const eq = a.indexOf('=');
+  const name = eq < 0 ? a : a.slice(0, eq);
+  const value = eq < 0 ? undefined : a.slice(eq + 1);
+
+  if (name === '--quiet' || name === '--silent') return true;
+  if (name === '--expression') opts.scripts.push(value ?? next());
+  else if (name === '--line-length') {
+    if (value === undefined) next();
+  } else return SED_FLAGS.has(name);
+
+  return true;
+}
+
+/** A cluster of sed's short options like `-nE` or `-ne 'p'`; false for -i, -f or one that isn't known. */
+function sedShortOptions(
+  a: string,
+  opts: SedOptions,
+  next: () => string,
+): boolean {
+  for (let j = 1; j < a.length; j++) {
+    const flag = a[j] ?? '';
+
+    if (flag === 'e' || flag === 'l') {
+      const value = a.slice(j + 1) || next();
+      if (flag === 'e') opts.scripts.push(value);
+
+      return true;
+    }
+
+    if (!'nErsuz'.includes(flag)) return false;
+  }
+
+  return true;
+}
+
+/** A sed script with no command that writes a file or runs one. Anything it can't follow counts as unsafe. */
+function sedScriptReads(s: string): boolean {
+  let i = 0;
+
+  // Moves past text ending at an unescaped `delim`, `i` starting just after the opening one.
+  const past = (delim: string): boolean => {
+    while (i < s.length && s[i] !== delim) i += s[i] === '\\' ? 2 : 1;
+    if (i >= s.length) return false;
+    i++;
+
+    return true;
+  };
+
+  const toLineEnd = (also = '') => {
+    while (i < s.length && s[i] !== '\n' && !also.includes(s[i] ?? ''))
+      i += s[i] === '\\' ? 2 : 1;
+  };
+
+  while (i < s.length) {
+    const c = s[i] ?? '';
+
+    // Line numbers, ranges, braces, and commands that only print, edit the pattern or hold space, or quit.
+    if (/[\s;{}!,~+$\dpPdDnNgGhHxlLqQz=F]/.test(c)) {
+      i++;
+    } else if (c === '/' || c === '\\') {
+      // An address: /re/ or \cREc, maybe followed by I or M.
+      if (c === '\\') i++;
+      const delim = s[i++];
+      if (!delim || !past(delim)) return false;
+      while (s[i] === 'I' || s[i] === 'M') i++;
+    } else if (c === 's' || c === 'y') {
+      const delim = s[++i];
+      if (!delim || delim === '\\' || delim === '\n') return false;
+      i++;
+      if (!past(delim) || !past(delim)) return false;
+
+      // The s command's flags; `w file` writes and `e` runs the pattern space.
+      while (c === 's' && /\w/.test(s[i] ?? '')) {
+        if (s[i] === 'w' || s[i] === 'e') return false;
+        i++;
+      }
+    } else if ('aicrR#'.includes(c)) {
+      // Text, a file to read, or a comment: up to the end of the line.
+      i++;
+      toLineEnd();
+    } else if ('btT:v'.includes(c)) {
+      i++;
+      toLineEnd(';');
+    } else {
+      // w, W and e write or run something; anything else is unknown.
+      return false;
+    }
+  }
+
+  return true;
 }
