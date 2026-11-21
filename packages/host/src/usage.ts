@@ -1,5 +1,5 @@
 import type {CoreEvent, StepUsage} from '@n8n-loop/protocol';
-import type {UsageEntry} from '@n8n-loop/protocol/host-api/types';
+import type {UsageEntry, UsageSource} from '@n8n-loop/protocol/host-api/types';
 
 import {writeFileAtomic} from './stores/durable-file';
 import {readJsonFile} from './stores/json-file';
@@ -18,11 +18,18 @@ export function dayKey(ms: number): string {
  * Turns from before start times were recorded take the last known time, starting from the thread's creation;
  * the thread's last turn is the one its `updatedAt` marks.
  * A fork's copied turns are left out, as the thread they came from already counts them.
+ * A reviewer thread's calls are the review's of the thread it reviewed, and are counted there.
  */
 export function threadUsage(
   meta: Pick<
     ThreadMeta,
-    'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'inheritedTurns'
+    | 'id'
+    | 'projectId'
+    | 'createdAt'
+    | 'updatedAt'
+    | 'inheritedTurns'
+    | 'reviewOf'
+    | 'modelId'
   >,
   events: readonly CoreEvent[],
 ): UsageEntry[] {
@@ -41,27 +48,43 @@ export function threadUsage(
     }
 
     // Subagents' model calls are the thread's too, and so are observational memory's.
-    const memory = e.type === 'memory.updated';
     if (
-      (e.type !== 'context.updated' && e.type !== 'agent.step' && !memory) ||
+      (e.type !== 'context.updated' &&
+        e.type !== 'agent.step' &&
+        e.type !== 'memory.updated') ||
       !e.step
     )
       return;
     if (turn < (meta.inheritedTurns ?? 0)) return;
     const day = dayKey(when);
-    const model = memory ? e.model : undefined;
-    const key = memory ? `${day} memory ${model ?? ''}` : day;
+    const source: UsageSource = meta.reviewOf
+      ? 'review'
+      : e.type === 'memory.updated'
+        ? 'observer'
+        : e.type === 'agent.step'
+          ? 'subagent'
+          : 'agent';
+
+    // Subagents name their model since it was recorded; a reviewer's own turns are priced at its model, which can
+    // differ from the reviewed thread's.
+    const model =
+      (e.type === 'context.updated' ? undefined : e.model) ??
+      (meta.reviewOf && e.type === 'context.updated'
+        ? meta.modelId
+        : undefined);
+
+    const key = `${day} ${source} ${model ?? ''}`;
     let entry = byDay.get(key);
 
     if (!entry) {
       entry = {
         day,
-        threadId: meta.id,
+        threadId: meta.reviewOf ?? meta.id,
         projectId: meta.projectId,
         usage: emptyUsage(),
         calls: 0,
+        source,
         approximate: false,
-        ...(memory && {memory: true}),
         ...(model && {model}),
       };
 
@@ -76,7 +99,7 @@ export function threadUsage(
   return [...byDay.values()];
 }
 
-function emptyUsage(): StepUsage {
+export function emptyUsage(): StepUsage {
   return {
     inputTokens: 0,
     outputTokens: 0,
@@ -85,7 +108,7 @@ function emptyUsage(): StepUsage {
   };
 }
 
-function addUsage(into: StepUsage, u: StepUsage): void {
+export function addUsage(into: StepUsage, u: StepUsage): void {
   into.inputTokens += u.inputTokens;
   into.outputTokens += u.outputTokens;
   into.cacheReadTokens += u.cacheReadTokens;
@@ -93,7 +116,7 @@ function addUsage(into: StepUsage, u: StepUsage): void {
 }
 
 /** Bump when `threadUsage` changes what it computes, so cached results from before are recomputed. */
-const CACHE_FORMAT = 1;
+const CACHE_FORMAT = 2;
 
 interface Cached {
   key: string;

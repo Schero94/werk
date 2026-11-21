@@ -1,4 +1,8 @@
-import type {UsageEntry, UsageReport} from '@n8n-loop/protocol/host-api/types';
+import type {
+  UsageEntry,
+  UsageReport,
+  UsageSource,
+} from '@n8n-loop/protocol/host-api/types';
 
 import {type Cost, stepCost} from '@/lib/cost';
 
@@ -57,7 +61,7 @@ export interface PricedEntry extends UsageEntry {
 
 export function priceEntries(report: UsageReport): PricedEntry[] {
   return report.entries.map(e => {
-    // Memory calls may run on a smaller model than the thread's; priced at its rates.
+    // Memory, subagents, titles and reviews may run on another model than the thread's; priced at its rates.
     const pricing =
       (e.model ? report.modelPricing[e.model] : report.pricing[e.threadId]) ??
       null;
@@ -112,11 +116,11 @@ export interface Slice {
 export interface Breakdown {
   total: number;
   parts: Record<CostPart, number>;
+  /** What each kind of call cost: the agent's turns, subagents, reviews, memory's. */
+  sources: Map<UsageSource, Slice>;
   models: Slice[];
   projects: Slice[];
   threads: (Slice & {projectId: string})[];
-  /** What observational memory's Observer and Reflector cost; part of the total. */
-  memory: {cost: number; calls: number; parts: Record<CostPart, number>};
   calls: number;
   /** Calls on models without listed prices; their tokens aren't in the totals. */
   unpricedCalls: number;
@@ -126,7 +130,7 @@ export interface Breakdown {
   approximate: boolean;
 }
 
-/** Where the money went across `days`: by kind of token, model, project and thread, largest first. */
+/** Where the money went across `days`: by kind of token and of call, model, project and thread, largest first. */
 export function breakdown(
   entries: readonly PricedEntry[],
   days: ReadonlySet<string>,
@@ -135,14 +139,10 @@ export function breakdown(
   const result: Breakdown = {
     total: 0,
     parts: {input: 0, cacheRead: 0, cacheWrite: 0, output: 0},
+    sources: new Map(),
     models: [],
     projects: [],
     threads: [],
-    memory: {
-      cost: 0,
-      calls: 0,
-      parts: {input: 0, cacheRead: 0, cacheWrite: 0, output: 0},
-    },
     calls: 0,
     unpricedCalls: 0,
     estimated: false,
@@ -153,10 +153,10 @@ export function breakdown(
   const projects = new Map<string, Slice>();
   const threads = new Map<string, Slice & {projectId: string}>();
 
-  const add = <S extends Slice>(
-    map: Map<string, S>,
+  const add = <K extends string, S extends Slice>(
+    map: Map<K, S>,
     make: () => S,
-    id: string,
+    id: K,
     cost: number,
     calls: number,
   ) => {
@@ -178,12 +178,13 @@ export function breakdown(
 
     const cost = e.cost.total;
     result.total += cost;
-
-    if (e.memory) {
-      result.memory.cost += cost;
-      result.memory.calls += e.calls;
-      for (const p of COST_PARTS) result.memory.parts[p.key] += e.cost[p.key];
-    }
+    add(
+      result.sources,
+      () => ({id: e.source, label: e.source, cost: 0, calls: 0}),
+      e.source,
+      cost,
+      e.calls,
+    );
 
     result.estimated ||= e.cost.estimated;
     for (const p of COST_PARTS) result.parts[p.key] += e.cost[p.key];

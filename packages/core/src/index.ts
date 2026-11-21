@@ -49,6 +49,7 @@ export {
   generateReviewFindings,
   generateReviewGuideSteps,
 } from './intelligence/models/review-guide.ts';
+export {stepUsage} from './intelligence/models/step-usage.ts';
 export {testModelConnection} from './intelligence/models/test-connection.ts';
 export {
   generateThreadTitle,

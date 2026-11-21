@@ -414,7 +414,13 @@ export const CoreEvent = z.discriminatedUnion('type', [
     summary: z.string().optional(),
   }),
   /** One of a subagent's model calls, so its tokens count towards the thread's cost. Not part of the thread's context. */
-  z.object({...agentBase, type: z.literal('agent.step'), step: StepUsage}),
+  z.object({
+    ...agentBase,
+    type: z.literal('agent.step'),
+    step: StepUsage,
+    /** The id of the model it ran on, e.g. "anthropic/claude-sonnet-4-5", to price it; absent in older threads. */
+    model: z.string().optional(),
+  }),
   z.object({
     ...agentBase,
     type: z.literal('agent.finished'),

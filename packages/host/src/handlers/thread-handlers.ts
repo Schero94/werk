@@ -467,6 +467,14 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         model,
         providerOptions,
         message,
+        onUsage: usage =>
+          ctx.usageLog.add({
+            threadId,
+            projectId: store.thread(threadId)?.projectId ?? '',
+            source: 'title',
+            model: titleConfig.id,
+            usage,
+          }),
       });
 
       // The user may have renamed or deleted the thread while the model worked.

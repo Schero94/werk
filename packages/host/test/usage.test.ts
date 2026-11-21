@@ -119,16 +119,75 @@ test("observational memory's calls are kept apart, by the model they ran on", ()
   ]);
 
   assert.deepEqual(
-    entries.map(e => [
-      e.memory ?? false,
-      e.model,
-      e.calls,
-      e.usage.inputTokens,
-    ]),
+    entries.map(e => [e.source, e.model, e.calls, e.usage.inputTokens]),
     [
-      [false, undefined, 1, 100],
-      [true, 'anthropic/claude-haiku-4-5', 2, 1500],
-      [true, undefined, 1, 200],
+      ['agent', undefined, 1, 100],
+      ['observer', 'anthropic/claude-haiku-4-5', 2, 1500],
+      ['observer', undefined, 1, 200],
+    ],
+  );
+});
+
+const step = (
+  type: 'agent.step' | 'context.updated',
+  input: number,
+  model?: string,
+) =>
+  ({
+    ...base,
+    seq: seq++,
+    type,
+    agentId: 'a1',
+    contextTokens: input,
+    step: {
+      inputTokens: input,
+      outputTokens: 1,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
+    ...(model && {model}),
+  }) as CoreEvent;
+
+test("subagents' calls are kept apart, priced at the model they name", () => {
+  const entries = threadUsage(meta, [
+    started(day1),
+    step('context.updated', 100),
+    step('agent.step', 40, 'anthropic/claude-sonnet-4-5'),
+    step('agent.step', 60, 'anthropic/claude-sonnet-4-5'),
+    // Recorded before subagent steps named their model: priced as the thread.
+    step('agent.step', 7),
+  ]);
+
+  assert.deepEqual(
+    entries.map(e => [e.source, e.model, e.calls, e.usage.inputTokens]),
+    [
+      ['agent', undefined, 1, 100],
+      ['subagent', 'anthropic/claude-sonnet-4-5', 2, 100],
+      ['subagent', undefined, 1, 7],
+    ],
+  );
+});
+
+test("a reviewer thread's calls count as the reviewed thread's review, on the reviewer's model", () => {
+  const entries = threadUsage(
+    {
+      ...meta,
+      id: 'r1',
+      reviewOf: 't1',
+      modelId: 'anthropic/claude-opus-4-5',
+    },
+    [
+      started(day1),
+      step('context.updated', 100),
+      step('agent.step', 30, 'anthropic/claude-sonnet-4-5'),
+    ],
+  );
+
+  assert.deepEqual(
+    entries.map(e => [e.threadId, e.source, e.model, e.usage.inputTokens]),
+    [
+      ['t1', 'review', 'anthropic/claude-opus-4-5', 100],
+      ['t1', 'review', 'anthropic/claude-sonnet-4-5', 30],
     ],
   );
 });

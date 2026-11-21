@@ -233,7 +233,13 @@ export function resolveSubagentModel(
       env,
     );
 
-    return {model, modelName: config.name, providerOptions, modelHarness};
+    return {
+      model,
+      modelName: config.name,
+      modelId: config.id,
+      providerOptions,
+      modelHarness,
+    };
   } catch (err) {
     // A subagent model without a key shouldn't stop the thread itself from running.
     console.warn(

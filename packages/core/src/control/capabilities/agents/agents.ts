@@ -155,6 +155,8 @@ export interface AgentToolsOptions {
   model?: LanguageModel;
   /** `model`'s name as people know it, e.g. "Claude Sonnet 4.5", for showing which model a subagent ran on. */
   modelName?: string;
+  /** `model`'s id, e.g. "anthropic/claude-sonnet-4-5", put on each step so the usage page prices it at its rates. */
+  modelId?: string;
   providerOptions?: ProviderOptions;
   /** `model`'s harness, from `resolveModel`. */
   modelHarness?: ModelHarness;
@@ -428,7 +430,12 @@ async function runAgent(
         summary: e.summary,
       });
     } else if (e.type === 'context.updated' && e.step) {
-      report({type: 'agent.step', agentId: id, step: e.step});
+      report({
+        type: 'agent.step',
+        agentId: id,
+        step: e.step,
+        ...(opts.modelId ? {model: opts.modelId} : {}),
+      });
     }
   }
 

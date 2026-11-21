@@ -19,6 +19,7 @@ import {
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
+import {threadUsage} from '../usage';
 import {
   conversation,
   type Diffs,
@@ -328,6 +329,13 @@ export class AgentReviews {
     const {store, threads} = this.ctx;
 
     for (const t of store.threads.filter(x => x.reviewOf === parentId)) {
+      // What it cost stays on the usage page, as the parent's review, once its log is gone.
+      try {
+        this.ctx.usageLog.add(...threadUsage(t, threads.peekEvents(t.id)));
+      } catch (err) {
+        console.warn("Couldn't keep a review's usage:", err);
+      }
+
       threads.discard(t.id);
       this.ctx.queue.clear(t.id);
       store.deleteThread(t.id);

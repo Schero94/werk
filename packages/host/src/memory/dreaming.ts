@@ -21,7 +21,7 @@ import {readJsonFile} from '../stores/json-file';
 import {dayKey} from '../usage';
 
 /** Dreaming's model calls show on the usage page under this pseudo-thread. */
-const DREAM_THREAD_ID = 'memory-dreaming';
+export const DREAM_THREAD_ID = 'memory-dreaming';
 /** Days of dreaming usage kept. */
 const KEEP_USAGE_DAYS = 400;
 
@@ -136,7 +136,8 @@ export class Dreamer {
 
   /** Dreaming's model calls, a usage entry per day and model. */
   usage(): UsageEntry[] {
-    return this.read().usage ?? [];
+    // Saved before entries said what they were for.
+    return (this.read().usage ?? []).map(u => ({...u, source: 'dreaming'}));
   }
 
   private async tick(now = Date.now()): Promise<void> {
@@ -275,7 +276,7 @@ export class Dreamer {
               cacheWriteTokens: 0,
             },
             calls: 0,
-            memory: true,
+            source: 'dreaming',
             approximate: false,
             ...(model.id && {model: model.id}),
           };

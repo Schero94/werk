@@ -1,3 +1,4 @@
+import type {StepUsage} from '@n8n-loop/protocol';
 import {generateText, Output, type LanguageModel} from 'ai';
 import {z} from 'zod';
 
@@ -8,6 +9,7 @@ import {
   type ModelConfig,
   type ProviderOptions,
 } from './model-config.ts';
+import {stepUsage} from './step-usage.ts';
 
 /** The cheap, fast model each provider titles threads with. */
 const TITLE_MODELS: Record<string, string> = {
@@ -82,10 +84,12 @@ export async function generateThreadTitle(opts: {
   providerOptions?: ProviderOptions;
   message: string;
   abortSignal?: AbortSignal;
+  /** Told the call's tokens once it's back, so what titles cost shows on the usage page. */
+  onUsage?(usage: StepUsage): void;
 }): Promise<string | null> {
   // A structured reply with only a title field: as free text, a small model given a message that asks for something
   // ("open this link") tends to answer it ("I can't access external links…") instead of naming it.
-  const {output} = await generateText({
+  const {output, totalUsage} = await generateText({
     model: opts.model,
     providerOptions: opts.providerOptions,
     system: SYSTEM,
@@ -104,6 +108,8 @@ export async function generateThreadTitle(opts: {
     maxOutputTokens: 1000,
     abortSignal: withTimeout(opts.abortSignal, 30_000),
   });
+
+  opts.onUsage?.(stepUsage(totalUsage));
 
   return cleanTitle(output.title);
 }

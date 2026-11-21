@@ -1,9 +1,14 @@
+import type {StepUsage} from '@n8n-loop/protocol';
 import {generateText, Output, type LanguageModel} from 'ai';
 import {z} from 'zod';
 
 import {withTimeout} from '../../shared/signal.ts';
 import type {ProviderOptions} from './model-config.ts';
 import {ASK_SYSTEM, FINDINGS_SYSTEM, GUIDE_SYSTEM} from './review-prompts.ts';
+import {stepUsage} from './step-usage.ts';
+
+/** Told a call's tokens once it's back, so what reviews cost shows on the usage page. */
+type OnUsage = (usage: StepUsage) => void;
 
 const GuideOutput = z.object({
   steps: z.array(
@@ -25,8 +30,9 @@ export async function generateReviewGuideSteps(opts: {
   conversation: string;
   diff: string;
   paths: string[];
+  onUsage?: OnUsage;
 }): Promise<ReviewGuideSteps> {
-  const {output} = await generateText({
+  const {output, totalUsage} = await generateText({
     model: opts.model,
     providerOptions: opts.providerOptions,
     system: GUIDE_SYSTEM,
@@ -34,6 +40,8 @@ export async function generateReviewGuideSteps(opts: {
     output: Output.object({name: 'review_guide', schema: GuideOutput}),
     abortSignal: AbortSignal.timeout(180_000),
   });
+
+  opts.onUsage?.(stepUsage(totalUsage));
 
   return output.steps;
 }
@@ -63,8 +71,9 @@ export async function generateReviewFindings(opts: {
   /** Numbered hunks, as `numberedDiff` makes them. */
   diff: string;
   paths: string[];
+  onUsage?: OnUsage;
 }): Promise<ReviewFindingsOutput> {
-  const {output} = await generateText({
+  const {output, totalUsage} = await generateText({
     model: opts.model,
     providerOptions: opts.providerOptions,
     system: FINDINGS_SYSTEM,
@@ -72,6 +81,8 @@ export async function generateReviewFindings(opts: {
     output: Output.object({name: 'code_review', schema: FindingsOutput}),
     abortSignal: AbortSignal.timeout(300_000),
   });
+
+  opts.onUsage?.(stepUsage(totalUsage));
 
   return output;
 }
@@ -87,18 +98,21 @@ export async function answerReviewQuestion(opts: {
   /** Earlier questions and answers in the same thread, oldest first, for a follow-up. */
   earlier?: {question: string; answer: string}[];
   abortSignal?: AbortSignal;
+  onUsage?: OnUsage;
 }): Promise<string> {
   const earlier = opts.earlier?.length
     ? `<earlier>\n${opts.earlier.map(e => `Question: ${e.question}\nAnswer: ${e.answer}`).join('\n\n')}\n</earlier>\n\nThis is a follow-up: answer it in light of the earlier exchange, without repeating it.\n\n`
     : '';
 
-  const {text} = await generateText({
+  const {text, totalUsage} = await generateText({
     model: opts.model,
     providerOptions: opts.providerOptions,
     system: ASK_SYSTEM,
     prompt: `<conversation>\n${opts.conversation}\n</conversation>\n\n<diff>\n${opts.diff}\n</diff>\n\n<about>\n${opts.about}\n</about>\n\n${earlier}Question: ${opts.question}`,
     abortSignal: withTimeout(opts.abortSignal, 120_000),
   });
+
+  opts.onUsage?.(stepUsage(totalUsage));
 
   return text.trim();
 }

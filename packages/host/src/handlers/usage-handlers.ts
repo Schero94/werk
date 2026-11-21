@@ -17,7 +17,13 @@ const CACHE_WRITE_MS = 5000;
 export function usageHandlers(
   ctx: Pick<
     AppContext,
-    'env' | 'store' | 'threads' | 'dreamer' | 'pricing' | 'modelPricing'
+    | 'env'
+    | 'store'
+    | 'threads'
+    | 'dreamer'
+    | 'usageLog'
+    | 'pricing'
+    | 'modelPricing'
   >,
 ): Pick<Handlers, 'getUsage'> {
   const cache = new UsageCache(join(ctx.env.dataDir, 'usage-cache.json'));
@@ -54,27 +60,23 @@ export function usageHandlers(
               threads.peekEvents(meta.id),
             );
 
-        if (entries.length === 0) continue;
         report.entries.push(...entries);
-        report.pricing[meta.id] = ctx.pricing(meta.id);
-
-        for (const e of entries) {
-          if (e.model && !(e.model in report.modelPricing))
-            report.modelPricing[e.model] = ctx.modelPricing(e.model);
-        }
       }
 
-      // Dreaming isn't any thread's, so it comes from the dreamer; it always runs on the memory model.
-      const dreams = ctx.dreamer.usage();
+      // Calls outside threads' logs: titles, review guides, suggestions, deleted reviewers. Dreaming isn't any thread's,
+      // so it comes from the dreamer; it always runs on the memory model.
+      report.entries.push(...ctx.usageLog.entries(), ...ctx.dreamer.usage());
 
-      if (dreams.length) {
-        report.entries.push(...dreams);
-        report.pricing[dreams[0]!.threadId] = null;
+      // Each thread's prices, for calls on its own model; a reviewer's are counted under the thread it reviewed, and
+      // dreaming's pseudo-thread has none.
+      for (const e of report.entries) {
+        if (!(e.threadId in report.pricing))
+          report.pricing[e.threadId] = ctx.store.thread(e.threadId)
+            ? ctx.pricing(e.threadId)
+            : null;
 
-        for (const e of dreams) {
-          if (e.model && !(e.model in report.modelPricing))
-            report.modelPricing[e.model] = ctx.modelPricing(e.model);
-        }
+        if (e.model && !(e.model in report.modelPricing))
+          report.modelPricing[e.model] = ctx.modelPricing(e.model);
       }
 
       const ids = new Set(store.threads.map(t => t.id));
@@ -108,7 +110,7 @@ export function usageHandlers(
         e.type === 'memory.updated',
     );
 
-    const key = `${last}:${meta.projectId}:${meta.createdAt}:${meta.updatedAt}:${meta.inheritedTurns ?? 0}`;
+    const key = `${last}:${meta.projectId}:${meta.createdAt}:${meta.updatedAt}:${meta.inheritedTurns ?? 0}:${meta.modelId ?? ''}`;
     const mark = events[last];
     const hit = running.get(meta.id);
 

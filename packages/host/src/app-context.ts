@@ -48,6 +48,7 @@ import {ThreadRegistry} from './threads/thread-registry';
 import {ThreadSnapshots} from './threads/thread-snapshots';
 import type {LiveRepo} from './threads/turn-history';
 import {UserEdits} from './threads/user-edits';
+import {UsageLog} from './usage-log';
 import {
   modelPricing,
   placements,
@@ -106,6 +107,8 @@ export class AppContext {
   readonly memoryWatch: MemoryWatch;
   /** Every model call memory makes, for what it costs and how it fails. */
   readonly memoryCalls: MemoryCallLog;
+  /** What model calls outside threads' own logs cost (titles, review guides, suggestions), for the usage page. */
+  readonly usageLog: UsageLog;
   /** Cloud threads' sandboxes, one box each. */
   readonly cloud: CloudThreads;
   /** Saved prompts that run on a schedule, each run in a thread of its own. */
@@ -141,6 +144,7 @@ export class AppContext {
     readonly events: HostEvents,
   ) {
     const push = events.push.bind(events);
+    this.usageLog = new UsageLog(join(env.dataDir, 'usage-log.json'));
     this.themeChoices = new ThemeChoices(
       join(env.dataDir, 'canvas-themes.json'),
     );
@@ -176,6 +180,7 @@ export class AppContext {
       settings,
       store,
       events,
+      usageLog: this.usageLog,
       memoryModel: (projectId, threadId) =>
         this.runtime(projectId, threadId).memoryModel,
       skillDirs: projectId => this.mcpProject(projectId)?.dirs ?? [],

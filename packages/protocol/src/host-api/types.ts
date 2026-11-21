@@ -536,7 +536,21 @@ export interface ModelPricing {
   cacheWrite?: number;
 }
 
-/** One thread's model calls on one day, summed. */
+/**
+ * What a model call was for: the thread's own turns, its subagents, a code review of it (the reviewer thread, the
+ * review guide and questions about the change), its title, observational memory (Observer and Reflector), memory
+ * watch's suggestions from it, or the nightly memory tidy-up, which is no thread's.
+ */
+export type UsageSource =
+  | 'agent'
+  | 'subagent'
+  | 'review'
+  | 'title'
+  | 'observer'
+  | 'suggestions'
+  | 'dreaming';
+
+/** One thread's model calls of one kind on one day, summed. */
 export interface UsageEntry {
   /** The local calendar day the calls' turns started on, as YYYY-MM-DD. */
   day: string;
@@ -544,9 +558,9 @@ export interface UsageEntry {
   projectId: string;
   usage: StepUsage;
   calls: number;
-  /** Observational memory's calls rather than the agent's; kept apart so they can be shown and priced on their own. */
-  memory?: boolean;
-  /** The id of the model the calls ran on, when not the thread's (memory may run on a smaller one). */
+  /** What the calls were for. */
+  source: UsageSource;
+  /** The id of the model the calls ran on, when not the thread's (memory, subagents and titles may run on others). */
   model?: string;
   /** Some turns predate start times being recorded, so they were dated from the thread instead. */
   approximate: boolean;
