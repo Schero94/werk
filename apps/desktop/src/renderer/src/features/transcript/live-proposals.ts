@@ -9,7 +9,7 @@ import type {Item} from './transcript-reducer';
  */
 export const LiveProposals = createContext<ReadonlySet<string> | null>(null);
 
-/** The newest approved proposal for each MCP server in `items`, and the newest worktree move. */
+/** The newest approved proposal for each MCP server in `items`. */
 export function liveProposalIds(items: Item[]): Set<string> {
   const newest = new Map<string, string>();
 
@@ -17,12 +17,6 @@ export function liveProposalIds(items: Item[]): Set<string> {
     if (item.kind !== 'approval' || item.status !== 'approved') continue;
     if (item.action.kind !== 'app') continue;
     const {proposal} = item.action;
-
-    // Only the newest move is the one the workspace bar undoes.
-    if (proposal.domain === 'worktree') {
-      newest.set('\0worktree', item.id);
-      continue;
-    }
 
     if (proposal.domain !== 'mcp' || !isMcpServerRequest(proposal.request))
       continue;

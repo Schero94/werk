@@ -35,7 +35,6 @@ interface Choice {
 export function WorktreeProposalCard({
   proposal,
   status,
-  live = true,
   result,
   onAnswer,
 }: ProposalCardProps<WorktreeProposal>) {
@@ -63,11 +62,7 @@ export function WorktreeProposalCard({
       );
 
     return (
-      <MovedCard
-        proposal={proposal}
-        moving={result?.status === 'running'}
-        live={live}
-      />
+      <MovedCard proposal={proposal} moving={result?.status === 'running'} />
     );
   }
 
@@ -83,7 +78,9 @@ export function WorktreeProposalCard({
   const choices: Choice[] = [
     {
       label: 'Move',
-      description: changes.length ? `Your ${files} stay here` : undefined,
+      description: changes.length
+        ? `Your ${files} ${changes.length === 1 ? 'stays' : 'stay'} here`
+        : undefined,
       approved: true,
     },
     ...(changes.length
@@ -182,9 +179,6 @@ export function WorktreeProposalCard({
         <span className="flex items-center gap-1">
           <Kbd>↵</Kbd> Pick
         </span>
-        <span className="ml-auto">
-          You can move back from the workspace bar
-        </span>
       </div>
     </div>
   );
@@ -192,27 +186,33 @@ export function WorktreeProposalCard({
 
 /**
  * The move, once approved: the subagent card's frame with one row for where the thread works now, its branch, and
- * whether the uncommitted edits came along. `live`: the thread's newest move, the one the workspace bar undoes.
+ * whether the uncommitted edits came along.
  */
 function MovedCard({
   proposal,
   moving,
-  live,
 }: {
   proposal: WorktreeProposal;
   moving: boolean;
-  live: boolean;
 }) {
   const {changes, carry} = proposal;
   const files = `${changes.length} uncommitted ${changes.length === 1 ? 'file' : 'files'}`;
-  const made =
-    proposal.action === 'create' && !proposal.existing && proposal.base
-      ? `new worktree from ${proposal.base}`
-      : undefined;
+  const fresh = proposal.action === 'create' && !proposal.existing;
+  const made = fresh && proposal.base ? `from ${proposal.base}` : undefined;
 
   // Into a worktree, or back to the main checkout (a switch with no worktree).
   const kind =
     proposal.action === 'create' || proposal.worktreeId ? 'worktree' : 'branch';
+
+  // The branch line under it names the branch, so the title says only the place.
+  const title =
+    proposal.action === 'create'
+      ? fresh
+        ? 'New worktree'
+        : 'Worktree'
+      : kind === 'worktree'
+        ? proposal.to
+        : 'Main checkout';
 
   const edits = moving ? (
     <span className="truncate animate-thinking">Moving…</span>
@@ -238,7 +238,7 @@ function MovedCard({
         <RunMark state={moving ? 'running' : 'done'} />
         <span className="flex min-w-0 flex-1 flex-col gap-px">
           <span className="truncate type-small font-medium text-ink">
-            {proposal.to}
+            {title}
           </span>
           {edits && (
             <span className="flex min-w-0 type-caption text-muted-ink">
@@ -248,11 +248,6 @@ function MovedCard({
           <BranchLine branch={proposal.branch} kind={kind} note={made} />
         </span>
       </div>
-      {live && !moving && (
-        <div className="border-t border-hairline-soft px-3 py-1.5 type-caption text-muted-soft">
-          You can move back from the workspace bar
-        </div>
-      )}
     </RunCard>
   );
 }
