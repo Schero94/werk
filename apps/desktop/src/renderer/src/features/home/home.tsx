@@ -64,6 +64,7 @@ import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
 import {ProjectGlyph} from '@/features/projects';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
+import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
 import {host, local} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
@@ -434,6 +435,13 @@ export function PixelDither() {
 }
 
 /**
+ * The chosen place is marked by a selected row rather than a check, so no room is kept for one on the right and every
+ * row, "New worktree…" included, lines up on the same edges.
+ */
+const placeItemClass =
+  'pr-2 data-checked:bg-selected data-checked:text-ink [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden';
+
+/**
  * "on <place>" under the greeting: where the new thread starts, Local by its branch or a worktree by its name, as a
  * menu to start it elsewhere. Only shown when the project has worktrees on this machine; with just the main checkout
  * there is nothing to choose.
@@ -453,7 +461,20 @@ function PlacePicker({
 }) {
   const worktrees = project.worktrees.filter(w => w.placement === placement);
   const shown = worktrees.length > 0;
-  const [branch, setBranch] = useState<string | null>(null);
+  const key = `${project.id}:${placement}`;
+
+  // The branch git last gave for this project and placement; undefined while it hasn't answered yet.
+  const [read, setRead] = useState<{key: string; branch: string | null}>();
+
+  // Until git answers, start from what the sidebar last read, so the line opens on the branch rather than on "Local"
+  // and then jumping to it a moment later.
+  const cached =
+    read?.key === key ? null : cachedWorktreeStatus(project.id, placement);
+
+  let branch: string | null | undefined;
+
+  if (read?.key === key) branch = read.branch;
+  else if (cached) branch = cached.git ? cached.branch : null;
 
   // Local's branch can change outside the app, so it's read again when the window comes back into focus.
   useEffect(() => {
@@ -462,8 +483,8 @@ function PlacePicker({
     const load = () =>
       host
         .getWorktreeStatus(project.id, placement)
-        .then(s => live && setBranch(s.git ? s.branch : null))
-        .catch(() => live && setBranch(null));
+        .then(s => live && setRead({key, branch: s.git ? s.branch : null}))
+        .catch(() => live && setRead({key, branch: null}));
 
     load();
     window.addEventListener('focus', load);
@@ -472,7 +493,7 @@ function PlacePicker({
       live = false;
       window.removeEventListener('focus', load);
     };
-  }, [project.id, placement, shown]);
+  }, [project.id, placement, shown, key]);
 
   if (!shown) return null;
 
@@ -488,7 +509,13 @@ function PlacePicker({
   const Icon = current ? GitForkIcon : GitBranchIcon;
 
   return (
-    <p className="inline-flex max-w-56 items-center gap-1 text-[13px] text-muted-soft">
+    <p
+      className={cn(
+        'inline-flex max-w-56 items-center gap-1 text-[13px] text-muted-soft',
+        // Nothing read yet on Local: hold the line's room but leave it blank rather than flash "Local".
+        !current && branch === undefined && 'invisible',
+      )}
+    >
       <span className="shrink-0 opacity-70">on</span>
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -497,9 +524,6 @@ function PlacePicker({
         >
           <Icon size={12} className="shrink-0" />
           <span className="truncate">{name}</span>
-          {!current && branch && (
-            <span className="shrink-0 opacity-70">({localName})</span>
-          )}
           <ChevronDownIcon size={12} className="shrink-0" />
         </DropdownMenuTrigger>
         <DropdownMenuContent
@@ -516,7 +540,7 @@ function PlacePicker({
           >
             <DropdownMenuGroup>
               <DropdownMenuLabel>Start this thread in</DropdownMenuLabel>
-              <DropdownMenuRadioItem value="">
+              <DropdownMenuRadioItem value="" className={placeItemClass}>
                 <GitBranchIcon />
                 <span className="min-w-0 truncate">{localName}</span>
                 {branch && (
@@ -532,6 +556,7 @@ function PlacePicker({
                   <DropdownMenuRadioItem
                     key={w.id}
                     value={w.id}
+                    className={placeItemClass}
                     disabled={!!w.problem}
                     title={w.problem ?? w.name}
                   >
