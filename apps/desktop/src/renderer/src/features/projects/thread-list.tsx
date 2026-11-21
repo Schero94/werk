@@ -7,6 +7,7 @@ import {ComposeIcon, SpinnerIcon, TrashIcon} from '@/components/icons';
 import {Pager} from '@/components/pager';
 import {Button} from '@/components/ui/button';
 import {usePage} from '@/components/use-page';
+import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
@@ -186,7 +187,7 @@ function ThreadItem({
             aria-label={archived ? 'Unarchive thread' : 'Archive thread'}
             onClick={e => {
               e.stopPropagation();
-              void host.archiveThreads([thread.id], !archived);
+              void archiveThreads([thread.id], !archived);
             }}
           >
             {archived ? (

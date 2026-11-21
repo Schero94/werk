@@ -10,6 +10,7 @@ import {
 import {memo, type ReactNode, useRef} from 'react';
 
 import {ProjectGlyph} from '@/features/projects';
+import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
@@ -75,8 +76,7 @@ export const ThreadItem = memo(
     a.active === b.active &&
     a.project === b.project &&
     a.showProject === b.showProject &&
-    a.localBranch === b.localBranch &&
-    a.next === b.next,
+    a.localBranch === b.localBranch,
 );
 
 function ThreadItemInner({
@@ -85,7 +85,6 @@ function ThreadItemInner({
   project,
   showProject = false,
   localBranch = null,
-  next = null,
   onOpen,
 }: {
   thread: ThreadSummary;
@@ -95,8 +94,6 @@ function ThreadItemInner({
   showProject?: boolean;
   /** The branch Local has checked out, which names Local threads; null in a project without git. */
   localBranch?: string | null;
-  /** The thread that opens in its place when it's archived while open: the row below it, or above when it's last. */
-  next?: string | null;
   onOpen?: () => void;
 }) {
   const openRef = useRef(onOpen);
@@ -161,7 +158,7 @@ function ThreadItemInner({
           {/* On hover the archive action shows; the dot or age stays in view beside it. */}
           <span className="sr-only group-hover/row:not-sr-only group-has-[:focus-visible]/row:not-sr-only">
             <SidebarAction
-              onClick={() => void host.archiveThreads([thread.id], true, next)}
+              onClick={() => void archiveThreads([thread.id])}
               title="Archive"
               aria-label="Archive thread"
             >

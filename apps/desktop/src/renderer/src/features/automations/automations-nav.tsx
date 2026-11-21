@@ -23,7 +23,7 @@ import {
   SidebarTop,
   ThreadStatusMark,
 } from '@/features/sidebar';
-import {host} from '@/lib/host';
+import {archiveThreads} from '@/lib/archive';
 import {cn} from '@/lib/utils';
 
 import type {HubView} from './hub-view';
@@ -138,7 +138,7 @@ export function AutomationsNav({
                     <SidebarRowActions inline className="mr-0">
                       <SidebarAction
                         onClick={() =>
-                          void host.archiveThreads([r.threadId], !archived)
+                          void archiveThreads([r.threadId], !archived)
                         }
                         title={archived ? 'Unarchive' : 'Archive'}
                         aria-label={archived ? 'Unarchive run' : 'Archive run'}

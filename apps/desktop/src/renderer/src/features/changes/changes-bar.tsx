@@ -17,7 +17,7 @@ import {
   TAB_ICON_ACTION_LAST,
   TabIconAction,
 } from '@/components/composer-tab';
-import {host} from '@/lib/host';
+import {archiveThreads} from '@/lib/archive';
 import {cn} from '@/lib/utils';
 
 import {CommitWarning} from './commit-flow';
@@ -207,7 +207,7 @@ export function ChangesBar({
           <TabIconAction
             label="Archive thread"
             disabled={running || busy !== null}
-            onClick={() => void host.archiveThreads([threadId], true)}
+            onClick={() => void archiveThreads([threadId])}
           >
             <ArchiveIcon size={13} />
           </TabIconAction>

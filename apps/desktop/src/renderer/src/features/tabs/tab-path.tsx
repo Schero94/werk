@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {canExport, openExport} from '@/features/thread-bundle';
+import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -185,9 +186,7 @@ function ThreadStep({
               Report a problem…
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem
-            onClick={() => void host.archiveThreads([threadId], true)}
-          >
+          <DropdownMenuItem onClick={() => void archiveThreads([threadId])}>
             <ArchiveIcon size={13} />
             Archive
           </DropdownMenuItem>

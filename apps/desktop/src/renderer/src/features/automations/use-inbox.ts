@@ -1,5 +1,6 @@
 import {useState} from 'react';
 
+import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 
 import type {InboxItem} from './inbox-items';
@@ -39,7 +40,7 @@ export function useInbox(items: InboxItem[], ready: boolean) {
   /** Archives an entry's thread and opens the one that takes its place in the list. */
   const archive = (item: InboxItem) => {
     if (!item.thread) return;
-    void host.archiveThreads([item.thread.id], true);
+    void archiveThreads([item.thread.id]);
     const rest = shown.filter(i => i.id !== item.id);
     const at = shown.findIndex(i => i.id === item.id);
     setPicked(rest[Math.min(at, rest.length - 1)]?.id ?? null);

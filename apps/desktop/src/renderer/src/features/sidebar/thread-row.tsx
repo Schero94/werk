@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {canExport, openExport} from '@/features/thread-bundle';
+import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -154,7 +155,7 @@ function ThreadRowInner({
                 </DropdownMenu>
               )}
               <SidebarAction
-                onClick={() => void host.archiveThreads([thread.id], true)}
+                onClick={() => void archiveThreads([thread.id])}
                 title="Archive"
                 aria-label="Archive thread"
               >

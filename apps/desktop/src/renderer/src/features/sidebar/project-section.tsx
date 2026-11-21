@@ -22,6 +22,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
+import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {type Place, returnToPlace} from '@/lib/places';
 import {cn} from '@/lib/utils';
@@ -391,7 +392,7 @@ export function ProjectMenu({
                   `Archive ${what} in "${project.name}"? Running threads are stopped.`,
                 )
               ) {
-                void host.archiveThreads(threadIds, true);
+                void archiveThreads(threadIds);
               }
             }}
           >

@@ -2,6 +2,7 @@ import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
+import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
@@ -55,7 +56,7 @@ export function ThreadListRow({
         </SidebarRowMain>
         <SidebarRowActions inline>
           <SidebarAction
-            onClick={() => void host.archiveThreads([thread.id], true)}
+            onClick={() => void archiveThreads([thread.id])}
             title="Archive"
             aria-label="Archive thread"
           >
