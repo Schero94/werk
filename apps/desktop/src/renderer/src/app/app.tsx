@@ -111,6 +111,7 @@ import {KeyErrorCard} from '@/features/transcript/key-error-card';
 import {KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsageCard, useUsage} from '@/features/usage';
+import {useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {host, local as localApi, NEW_THREAD_EVENT} from '@/lib/host';
 import {
@@ -321,6 +322,8 @@ export function App() {
       }
     },
   });
+
+  useArchiveWorkspace(workspace);
 
   // A message sent from a new thread's page starts a thread, which takes what was open on that page (files,
   // terminals): the page's key and when it was sent, so only a thread started then takes them.
