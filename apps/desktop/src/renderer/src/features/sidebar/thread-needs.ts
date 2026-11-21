@@ -12,6 +12,10 @@ export const NEED_DOT = {
     'size-1.5 rounded-full bg-unread shadow-[0_0_0_2px_var(--color-unread-ring)]',
 } as const;
 
+/** Whether ThreadStatusMark draws anything for the thread. */
+export const hasMark = (t: ThreadSummary): boolean =>
+  t.status === 'running' || t.status === 'waiting' || t.interrupted || t.unread;
+
 /** The most urgent thing a hidden machine's threads need, as a dot, so switching away never hides a waiting thread. */
 export function sideNeed(threads: ThreadSummary[]) {
   if (threads.some(t => t.status === 'waiting'))

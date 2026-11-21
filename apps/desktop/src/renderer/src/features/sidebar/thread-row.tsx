@@ -26,7 +26,7 @@ import {
   SidebarRowActions,
   SidebarRowMain,
 } from './sidebar-parts';
-import {NEED_DOT} from './thread-needs';
+import {hasMark, NEED_DOT} from './thread-needs';
 
 /**
  * A thread in the sidebar. `depth` indents it under a group header. Memoized on the thread object (kept stable across
@@ -58,6 +58,11 @@ function ThreadRowInner({
   const startEditing = () => {
     setTitle(thread.title);
     setEditing(true);
+  };
+
+  const open = () => {
+    openRef.current?.();
+    void host.openThread(thread.id);
   };
 
   const commit = () => {
@@ -95,11 +100,11 @@ function ThreadRowInner({
         ) : (
           <>
             <SidebarRowMain
-              className={depth ? 'pl-2' : 'pl-[11px]'}
-              onClick={() => {
-                openRef.current?.();
-                void host.openThread(thread.id);
-              }}
+              className={cn(
+                depth ? 'pl-2' : 'pl-[11px]',
+                hasMark(thread) && 'pr-1',
+              )}
+              onClick={open}
               onDoubleClick={startEditing}
               title={[
                 thread.title,
@@ -122,9 +127,8 @@ function ThreadRowInner({
               >
                 {thread.title}
               </SidebarLabel>
-              <ThreadStatusMark thread={thread} />
             </SidebarRowMain>
-            <SidebarRowActions>
+            <SidebarRowActions inline>
               {canExport() && (
                 <DropdownMenu>
                   <DropdownMenuTrigger
@@ -157,6 +161,17 @@ function ThreadRowInner({
                 <ArchiveIcon size={12} />
               </SidebarAction>
             </SidebarRowActions>
+            {/* After the actions, so the status mark stays in view on hover; a click on it opens the thread. Its 16px
+                column lines it up with the project and place rows' dots, 4px from the actions like theirs. */}
+            {hasMark(thread) && (
+              <span
+                role="presentation"
+                className="flex h-full w-6 shrink-0 cursor-pointer items-center justify-center pr-2"
+                onClick={open}
+              >
+                <ThreadStatusMark thread={thread} />
+              </span>
+            )}
           </>
         )}
       </SidebarRow>

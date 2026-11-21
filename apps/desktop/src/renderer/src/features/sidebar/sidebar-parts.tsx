@@ -138,12 +138,28 @@ function SidebarRowMain({className, ...props}: ComponentProps<'button'>) {
   );
 }
 
-/** A row's actions. On a `header` row, which has no fill, they fade into the sidebar's background instead. */
+/**
+ * A row's actions. On a `header` row, which has no fill, they fade into the sidebar's background instead. `inline` ones
+ * take their place in the row instead of covering its end, so a thread's status mark or age after them stays in view.
+ */
 function SidebarRowActions({
   header,
+  inline,
   className,
   ...props
-}: ComponentProps<'span'> & {header?: boolean}) {
+}: ComponentProps<'span'> & {header?: boolean; inline?: boolean}) {
+  if (inline)
+    return (
+      <span
+        className={cn(
+          'mr-1 hidden shrink-0 items-center gap-px',
+          'group-has-[:focus-visible]/row:flex group-hover/row:flex has-data-popup-open:flex',
+          className,
+        )}
+        {...props}
+      />
+    );
+
   return (
     <span
       className={cn(

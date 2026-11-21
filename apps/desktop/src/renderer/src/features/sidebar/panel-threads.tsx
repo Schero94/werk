@@ -140,7 +140,7 @@ function PanelThreadRow({
     <li>
       <SidebarRow active={current}>
         <SidebarRowMain
-          className="gap-2 pl-[7px]"
+          className="gap-2 pr-1 pl-[7px]"
           title={thread.title}
           onClick={() => void host.openThread(thread.id)}
         >
@@ -160,9 +160,8 @@ function PanelThreadRow({
           >
             {thread.title}
           </SidebarLabel>
-          <SidebarMeta>{relativeTime(thread.updatedAt)}</SidebarMeta>
         </SidebarRowMain>
-        <SidebarRowActions>
+        <SidebarRowActions inline>
           <SidebarAction
             onClick={() => void host.archiveThreads([thread.id], true)}
             title="Archive"
@@ -171,6 +170,14 @@ function PanelThreadRow({
             <ArchiveIcon size={12} />
           </SidebarAction>
         </SidebarRowActions>
+        {/* After the actions, so the age stays in view on hover; a click on it opens the thread. */}
+        <span
+          role="presentation"
+          className="flex h-full shrink-0 cursor-pointer items-center pr-2 pl-1"
+          onClick={() => void host.openThread(thread.id)}
+        >
+          <SidebarMeta>{relativeTime(thread.updatedAt)}</SidebarMeta>
+        </span>
       </SidebarRow>
     </li>
   );
