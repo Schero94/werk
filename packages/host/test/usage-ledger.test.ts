@@ -114,6 +114,7 @@ test('stopped calls and models without prices are counted apart, not as free', (
     entries.reduce((s, e) => s + e.unreported, 0),
     1,
   );
+
   assert.ok(entries.every(e => e.cost === null));
 });
 
@@ -182,4 +183,34 @@ test("calls from before the ledger are imported once, priced at their thread's m
 
   new UsageLedger(dir, legacy).report();
   assert.equal(imports, 1);
+});
+
+test('an import over several months keeps every call, each in its own month', () => {
+  const dir = dataDir();
+  const october = new Date(2026, 9, 3, 10).getTime();
+  const records = Array.from({length: 500}, (_, i) =>
+    call({at: i % 2 ? at : october, threadId: `t${i}`}),
+  );
+
+  const ledger = new UsageLedger(dir, () => records);
+  const entries = ledger.report();
+
+  assert.deepEqual(
+    readdirSync(path.join(dir, 'usage'))
+      .filter(f => f.endsWith('.jsonl'))
+      .sort(),
+    ['2026-10.jsonl', '2026-11.jsonl'],
+  );
+
+  assert.equal(
+    entries.reduce((n, e) => n + e.calls, 0),
+    500,
+  );
+
+  assert.equal(ledger.spend('t1')!.approximate, true);
+  // Read back from disk, the same calls are there.
+  assert.equal(
+    new UsageLedger(dir).report().reduce((n, e) => n + e.calls, 0),
+    500,
+  );
 });

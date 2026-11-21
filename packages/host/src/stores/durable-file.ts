@@ -5,10 +5,19 @@ export {writeFileAtomic} from '@n8n-loop/core';
 
 /** Adds a line to a log file and flushes it to disk before returning. */
 export function appendLineDurable(path: string, line: string): void {
+  appendLinesDurable(path, [line]);
+}
+
+/**
+ * Adds lines to a log file in one write and flushes it to disk once. Each flush waits on the disk, so adding many lines
+ * one at a time can take seconds.
+ */
+export function appendLinesDurable(path: string, lines: string[]): void {
+  if (!lines.length) return;
   const fd = openSync(path, 'a', 0o600);
 
   try {
-    writeSync(fd, `${line}\n`);
+    writeSync(fd, lines.map(l => `${l}\n`).join(''));
     fsyncSync(fd);
   } finally {
     closeSync(fd);

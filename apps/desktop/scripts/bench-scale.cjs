@@ -18,7 +18,8 @@ const only = (process.env.BENCH_ONLY || '').split(',').filter(Boolean);
 const root = path.resolve(__dirname, '..');
 const realData = path.join(app.getPath('appData'), 'n8n Loop');
 const tmp = path.join(os.tmpdir(), `n8n-loop-bench-scale-${scale}`);
-// BENCH_COLD_USAGE=1 leaves the usage cache behind, so launch rereads every thread file.
+// BENCH_COLD_USAGE=1 leaves the usage cache and ledger behind, so launch rereads every thread file and imports their
+// usage into a new ledger, as the first launch after the ledger shipped did.
 const coldUsage = process.env.BENCH_COLD_USAGE === '1';
 
 // --- Data copy -----------------------------------------------------------------------------------------------------
@@ -29,9 +30,13 @@ for (const f of [
   'settings.json',
   'workspace.json',
   'models-catalog.json',
-  ...(coldUsage ? [] : ['usage-cache.json']),
+  ...(coldUsage ? [] : ['usage-cache.json', 'usage']),
   'threads',
   'memory',
+  // Saved keys and the renderer's UI state: without them the app opens on its first-run screen and renders no
+  // threads. No model is ever called with the keys; every role is pointed at the fake server first.
+  'auth.json',
+  'Local Storage',
 ]) {
   const src = path.join(realData, f);
   if (fs.existsSync(src))
@@ -59,7 +64,20 @@ if (scale > 1) {
   fs.writeFileSync(wsFile, JSON.stringify(ws));
 }
 
+// The app moves userData to the real "n8n Loop" folder unless it was given --user-data-dir (src/main/index.ts),
+// so setPath alone would run the benchmark against real data. The switch makes it keep the copy.
+app.commandLine.appendSwitch('user-data-dir', tmp);
 app.setPath('userData', tmp);
+app.once('ready', () => {
+  if (app.getPath('userData') !== tmp) {
+    console.error(
+      `[bench] refusing to run: userData is ${app.getPath('userData')}, not the copy in ${tmp}`,
+    );
+
+    app.exit(1);
+  }
+});
+
 const t0 = performance.now();
 const cpu0 = process.cpuUsage();
 
@@ -67,9 +85,11 @@ const cpu0 = process.cpuUsage();
 const bootMarks = {};
 const bootMark = name =>
   (bootMarks[name] ??= Math.round(performance.now() - t0));
+
 app.once('ready', () => bootMark('appReady'));
 
-// BENCH_PROFILE_BOOT=1: a CPU profile of the main process from here until the window loads, summarised by function.
+// BENCH_PROFILE_BOOT=1: a CPU profile of the main process from here until startup settles (including the work
+// that runs after the window loads), summarised by function.
 const profileBoot = process.env.BENCH_PROFILE_BOOT === '1';
 const inspector = profileBoot
   ? new (require('node:inspector').Session)()
@@ -99,22 +119,79 @@ function stopBootProfile() {
     );
 }
 
+// BENCH_PROFILE_STREAM=1: a renderer CPU profile around opening the large threads (7MB and up) and the streamed turn
+// in the biggest one, summarised by function, to see what the long tasks there are made of.
+const profileStream = process.env.BENCH_PROFILE_STREAM === '1';
+
+/** Runs `fn` with the renderer's CPU profiler on (when BENCH_PROFILE_STREAM is set) and summarises it as `name`. */
+async function profiled(name, fn) {
+  if (!profileStream) return fn();
+  const dbg = win.webContents.debugger;
+  if (!dbg.isAttached()) dbg.attach('1.3');
+  await dbg.sendCommand('Profiler.enable');
+  await dbg.sendCommand('Profiler.setSamplingInterval', {interval: 250});
+  await dbg.sendCommand('Profiler.start');
+
+  try {
+    return await fn();
+  } finally {
+    const {profile} = await dbg.sendCommand('Profiler.stop');
+    summarise(name, profile, 'step');
+  }
+}
+
 /** Saves a CPU profile and prints its heaviest functions, by time including what they call and by their own time. */
-function summarise(name, profile) {
+function summarise(name, profile, kind = 'boot') {
   fs.writeFileSync(
     path.join(
       __dirname,
       '..',
       'bench',
       'results',
-      `${label}-boot-${name}.cpuprofile`,
+      `${label}-${kind}-${name.replace(/[^\w.-]+/g, '_')}.cpuprofile`,
     ),
     JSON.stringify(profile),
   );
-  const self = new Map();
-  profile.samples.forEach((id, i) =>
-    self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i] ?? 0)),
+
+  const busyIn = samples => {
+    const self = new Map();
+
+    for (const i of samples) {
+      const id = profile.samples[i];
+      self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i] ?? 0));
+    }
+
+    return self;
+  };
+
+  const all = profile.samples.map((_, i) => i);
+  summariseSelf(`[${kind} profile ${name}]`, profile, busyIn(all));
+
+  if (kind !== 'step') return;
+  // The longest run of samples with no idle between them: in a step, that's the long task the bench reports.
+  const idle = new Set(
+    profile.nodes
+      .filter(n => n.callFrame.functionName === '(idle)')
+      .map(n => n.id),
   );
+
+  let best = {start: 0, end: 0};
+  let start = 0;
+
+  for (const i of all) {
+    if (idle.has(profile.samples[i])) start = i + 1;
+    else if (i + 1 - start > best.end - best.start) best = {start, end: i + 1};
+  }
+
+  summariseSelf(
+    `[${kind} profile ${name}] longest busy run`,
+    profile,
+    busyIn(all.slice(best.start, best.end)),
+  );
+}
+
+/** Prints the heaviest functions of some samples (`self`: time per profile node), inclusive and by their own time. */
+function summariseSelf(title, profile, self) {
   // Time per function including what it calls, so a slow boot step shows as the step, not as JSON.parse.
   const parent = new Map();
   for (const n of profile.nodes)
@@ -147,9 +224,10 @@ function summarise(name, profile) {
       .slice(0, n)
       .map(([k, v]) => `  ${String(Math.round(v / 1000)).padStart(6)}ms  ${k}`)
       .join('\n');
+
   const busy = [...selfFn.values()].reduce((a, b) => a + b, 0);
   console.log(
-    `[boot profile ${name}] busy ${Math.round(busy / 1000)}ms; total (inclusive)\n${top(total, 30)}\n[boot profile ${name}] self\n${top(selfFn, 20)}`,
+    `${title} busy ${Math.round(busy / 1000)}ms; total (inclusive)\n${top(total, 30)}\n${title} self\n${top(selfFn, 20)}`,
   );
 }
 
@@ -459,6 +537,7 @@ app.on('browser-window-created', (_e, w) => {
     void w.webContents.debugger.sendCommand('Profiler.setSamplingInterval', {
       interval: 500,
     });
+
     void w.webContents.debugger.sendCommand('Profiler.start');
   }
 
@@ -477,7 +556,6 @@ const want = s => !only.length || only.includes(s);
 async function run() {
   const loadMs = Math.round(performance.now() - t0);
   bootMark('windowLoaded');
-  await stopBootProfile();
   console.log(`[boot] ${JSON.stringify(bootMarks)}`);
   // The page's own timeline, from when its request started: what made it slow to load.
   console.log(
@@ -494,6 +572,7 @@ async function run() {
   const startupQuietMs = await js('window.__bench.settle(1500, 60000)');
   // Lets the requests the UI makes at launch (usage, worktree status) finish too.
   await sleep(3000);
+  await stopBootProfile();
   const startupLag = Math.round(loop.max / 1e6);
   const startupCpu = process.cpuUsage(cpu0);
   const startupCpuMs = Math.round((startupCpu.user + startupCpu.system) / 1000);
@@ -576,11 +655,14 @@ async function run() {
     result.opens = [];
 
     for (const [id, bytes] of uniq) {
-      const o = await measure(
-        `open ${r1(bytes / 1048576)}MB`,
-        `window.n8nLoop.openThread(${JSON.stringify(id)})`,
-        {quietMs: 800},
-      );
+      const name = `open ${r1(bytes / 1048576)}MB`;
+      const step = () =>
+        measure(name, `window.n8nLoop.openThread(${JSON.stringify(id)})`, {
+          quietMs: 800,
+        });
+
+      const o =
+        bytes >= 7 * 1048576 ? await profiled(name, step) : await step();
 
       const session = await js('window.n8nLoop.getSession()');
       result.opens.push({
@@ -596,10 +678,12 @@ async function run() {
     result.opens.push({
       warm: true,
       fileMB: r1(bySize.at(-1)[1] / 1048576),
-      ...(await measure(
-        'reopen biggest (warm)',
-        `window.n8nLoop.openThread(${JSON.stringify(biggest)})`,
-        {quietMs: 800},
+      ...(await profiled('reopen biggest (warm)', () =>
+        measure(
+          'reopen biggest (warm)',
+          `window.n8nLoop.openThread(${JSON.stringify(biggest)})`,
+          {quietMs: 800},
+        ),
       )),
     });
 
@@ -646,6 +730,7 @@ async function run() {
         {settle: false},
       ),
     );
+
     ops.push(
       await repeat(
         'getThreadContext(biggest)',
@@ -654,6 +739,7 @@ async function run() {
         {settle: false},
       ),
     );
+
     ops.push(
       await repeat(
         'memoryLearned(biggest)',
@@ -662,6 +748,7 @@ async function run() {
         {settle: false},
       ),
     );
+
     ops.push(
       await repeat(
         'memoryFind(user, text)',
@@ -670,6 +757,7 @@ async function run() {
         {settle: false},
       ),
     );
+
     ops.push(
       await repeat(
         'memoryFind(user, all)',
@@ -678,6 +766,7 @@ async function run() {
         {settle: false},
       ),
     );
+
     ops.push(
       await repeat(
         'prepareThreadExport(biggest)',
@@ -696,6 +785,7 @@ async function run() {
           {settle: false},
         ),
       );
+
       ops.push(
         await repeat(
           'getWorktreeStatus(Loop)',
@@ -719,6 +809,7 @@ async function run() {
           {settle: false},
         ),
       );
+
       ops.push(
         await repeat(
           'searchCode(n8n)',
@@ -727,6 +818,7 @@ async function run() {
           {settle: false},
         ),
       );
+
       ops.push(
         await repeat(
           'listBranches(n8n, "")',
@@ -735,6 +827,7 @@ async function run() {
           {settle: false},
         ),
       );
+
       ops.push(
         await repeat(
           'listBranches(n8n, "fix")',
@@ -743,6 +836,7 @@ async function run() {
           {settle: false},
         ),
       );
+
       ops.push(
         await repeat(
           'listLocalBranches(n8n)',
@@ -751,6 +845,7 @@ async function run() {
           {settle: false},
         ),
       );
+
       ops.push(
         await repeat(
           'getWorktreeStatus(n8n)',
@@ -766,11 +861,17 @@ async function run() {
   if (want('terminal') && loop_) {
     try {
       const place = JSON.stringify({projectId: loop_.id, worktreeId: null});
-      const tab = await js(`window.n8nLoop.openTerminalTab(${place})`);
+      // Owned by a new thread's page in the project, as the terminal button there opens it.
+      const owner = JSON.stringify(`new:${loop_.id}`);
+      const tab = await js(
+        `window.n8nLoop.openTerminalTab(${place}, ${owner})`,
+      );
+
       await sleep(1500);
       await js(
         `(() => { window.__termEnd = 0; window.__termChunks = 0; window.__termDone = new Promise(r => { const off = window.n8nLoop.onTerminalData(d => { if (d.id !== ${JSON.stringify(tab.id)}) return; window.__termChunks++; window.__termTail = ((window.__termTail || '') + d.data).slice(-200); if (window.__termTail.includes('BENCH_2END')) { off(); r(); } }); setTimeout(r, 60000); }); })()`,
       );
+
       const t = await measure(
         'terminal flood (seq 1 300000)',
         `window.n8nLoop.terminalWrite(${JSON.stringify(tab.id)}, 'seq 1 300000; echo BENCH_$((1+1))END\\r').then(() => window.__termDone)`,
@@ -791,21 +892,34 @@ async function run() {
       `window.n8nLoop.addCredential({name: 'Bench fake', providerId: 'custom', adapter: 'openai-compatible', baseURL: ${JSON.stringify(baseURL)}, apiKey: 'bench'})`,
     );
 
-    const cred = settings.credentials.find(c => c.name === 'Bench fake');
+    // Match on this run's address: the copied settings may hold stale 'Bench fake' entries from older runs.
+    const cred = settings.credentials.find(c => c.baseURL === baseURL);
     settings = await js(
       `window.n8nLoop.addModels([{kind: 'custom', name: 'Bench fake', modelId: 'fake', credentialId: ${JSON.stringify(cred.id)}, contextWindow: 200000, reasoning: []}])`,
     );
 
-    const model = settings.models.find(m => m.name === 'Bench fake');
+    const model = settings.models.find(m => m.credentialId === cred.id);
     const mid = JSON.stringify(model.id);
     await js(
       `window.n8nLoop.updateSettings({defaultModelId: ${mid}, smallModelId: ${mid}, subagentModelId: ${mid}, observerModelId: ${mid}, policy: 'yolo'})`,
     );
 
     const turn = async (name, open) => {
+      // With profiling on, when each step ended and the long tasks so far, on the renderer's clock.
+      const trace = async step => {
+        if (profileStream)
+          console.log(
+            `[stream] ${name} after ${step}: now ${await js('Math.round(performance.now())')} long ${await js('JSON.stringify(window.__bench.long.map(([s, d]) => [Math.round(s), Math.round(d)]))')}`,
+          );
+      };
+
+      await trace('start');
       await js(open);
+      await trace('open');
       await js('window.__bench.settle(800)');
+      await trace('settle');
       await js(`window.n8nLoop.selectModel(${mid})`);
+      await trace('selectModel');
       fake.requests = [];
       fake.streamMs = 0;
       await js(
@@ -816,6 +930,8 @@ async function run() {
         name,
         "window.n8nLoop.sendMessage({text: 'Benchmark turn: read the transcript view and explain it.', attachments: []}).then(() => window.__turnDone)",
       );
+
+      await trace('turn');
 
       const reqs = fake.requests;
       const events = await js('window.__turnEvents');
@@ -843,10 +959,13 @@ async function run() {
       ),
     );
 
+    // Profiled from the open on: a long task the open leaves behind can land in the turn's numbers.
     result.stream.push(
-      await turn(
-        'turn in biggest thread',
-        `window.n8nLoop.openThread(${JSON.stringify(biggest)})`,
+      await profiled('turn in biggest thread', () =>
+        turn(
+          'turn in biggest thread',
+          `window.n8nLoop.openThread(${JSON.stringify(biggest)})`,
+        ),
       ),
     );
 

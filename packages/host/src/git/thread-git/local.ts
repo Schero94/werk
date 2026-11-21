@@ -411,13 +411,13 @@ async function gitState(folders: Folder[], paths: string[]): Promise<GitState> {
 async function changedFiles(root: string): Promise<Set<string> | null> {
   try {
     const prefix = (await git(root, ['rev-parse', '--show-prefix'])).trim();
+    // At the repository's top no pathspec is needed, and git uses its untracked cache only without one (see
+    // Git.statusAll); below the top, status walks just that folder anyway.
     const out = await git(root, [
-      'status',
+      ...(await localRepos.statusAll(root)),
       '--porcelain',
       '-z',
-      '--untracked-files=all',
-      '--',
-      '.',
+      ...(prefix ? ['--', '.'] : []),
     ]);
 
     const files = new Set<string>();

@@ -7,6 +7,7 @@ import type {ThreadSpend, UsageEntry} from '@n8n-loop/protocol/host-api/types';
 
 import {
   appendLineDurable,
+  appendLinesDurable,
   readLines,
   writeFileAtomic,
 } from './stores/durable-file';
@@ -120,11 +121,17 @@ export class UsageLedger {
         );
       }
 
-      for (const r of records)
-        appendLineDurable(
-          this.fileFor(r.at),
-          JSON.stringify(normalized({...r, approximate: true})),
-        );
+      // Written a month's file at a time: one flush each, rather than one per record.
+      const byFile = new Map<string, string[]>();
+
+      for (const r of records) {
+        const file = this.fileFor(r.at);
+        const lines = byFile.get(file) ?? [];
+        lines.push(JSON.stringify(normalized({...r, approximate: true})));
+        byFile.set(file, lines);
+      }
+
+      for (const [file, lines] of byFile) appendLinesDurable(file, lines);
     }
 
     writeFileAtomic(

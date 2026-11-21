@@ -1,8 +1,42 @@
 import {isAbsolute, join} from 'node:path';
 
 import {type GitHost, localGit} from './git-host';
+import {porcelainCounts, UNMERGED_CODES} from './parse';
 
 export type Strategy = 'merge' | 'rebase';
+
+/**
+ * `git status` listing every untracked file, with git's untracked cache on. Finding untracked files is most of what
+ * status costs in a large repository (it opens every folder: ~400ms of ~450ms on n8n); the cache, kept in the index,
+ * remembers each folder's listing by its modified and changed times so later calls open only folders that changed
+ * (~90ms). git only uses the cache for the mode set in config, never one given as a flag, hence
+ * `status.showUntrackedFiles` rather than `--untracked-files=all`, and never with a pathspec. The first call, and
+ * the first after the user's own `git status` in another mode, builds it at the old speed; when the index is locked
+ * git just doesn't save it.
+ */
+const CACHED_STATUS = [
+  '-c',
+  'core.untrackedCache=true',
+  '-c',
+  'status.showUntrackedFiles=all',
+  'status',
+];
+
+const PLAIN_STATUS = ['status', '--untracked-files=all'];
+
+/**
+ * Whether git is 2.37 or later: the first that uses the untracked cache when every untracked file is listed (before,
+ * it's skipped, so it only costs), and well past 2.31's fix to how the cache was sized in memory.
+ */
+export function cachesUntracked(version: string): boolean {
+  const m = /(\d+)\.(\d+)/.exec(version);
+
+  return (
+    !!m && (Number(m[1]) > 2 || (Number(m[1]) === 2 && Number(m[2]) >= 37))
+  );
+}
+
+const untrackedCacheOk = new WeakMap<GitHost, Promise<boolean>>();
 
 /**
  * The git work Rokura does on a place's checkouts, on whichever machine holds them: `localRepos` for this computer, or
@@ -153,15 +187,49 @@ export class Git {
     return hasMain ? 'main' : hasMaster ? 'master' : null;
   }
 
+  /**
+   * The start of a `git status` that lists every untracked file, with the untracked cache when this git has it (see
+   * CACHED_STATUS). Add `--porcelain` and the like after it, and no pathspec when the cache should be used.
+   */
+  async statusAll(cwd: string): Promise<string[]> {
+    let ok = untrackedCacheOk.get(this.host);
+
+    if (!ok) {
+      ok = this.host
+        .gitRaw(cwd, ['--version'])
+        .then(cachesUntracked, () => false);
+
+      untrackedCacheOk.set(this.host, ok);
+    }
+
+    return [...((await ok) ? CACHED_STATUS : PLAIN_STATUS)];
+  }
+
   /** Files with uncommitted changes, untracked ones included. */
   async changedFiles(cwd: string): Promise<string[]> {
     const out = await this.git(cwd, [
-      'status',
+      ...(await this.statusAll(cwd)),
       '--porcelain',
-      '--untracked-files=all',
     ]);
 
     return out.split('\n').filter(l => l.trim());
+  }
+
+  /**
+   * How many files `changedFiles` would list, and how many of them have conflicts. Status is the slow part of reading a
+   * checkout in a large repository (it looks at every file), so the conflicts come from the same call rather than a
+   * second pass over the files. Nothing changed when git can't tell.
+   */
+  async changeCounts(
+    cwd: string,
+  ): Promise<{changed: number; unmerged: number}> {
+    try {
+      return porcelainCounts(
+        await this.git(cwd, [...(await this.statusAll(cwd)), '--porcelain']),
+      );
+    } catch {
+      return {changed: 0, unmerged: 0};
+    }
   }
 
   /** Commits on `branch` that `base` lacks (`ahead`), and the other way round (`behind`). */
@@ -452,7 +520,7 @@ export class Git {
       const code = entry.slice(0, 2);
       // Renames carry their old path as the next entry.
       if (code[0] === 'R' || code[0] === 'C') i++;
-      if (!['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'].includes(code)) continue;
+      if (!UNMERGED_CODES.has(code)) continue;
       const ours = code[0] === 'D';
       const theirs = code[1] === 'D';
       const [mine, other] =
