@@ -5,6 +5,7 @@ import {errorMessage} from '../../shared/errors.ts';
 import {wellFormed} from '../../shared/text.ts';
 import {estimateTokens as estimate} from '../../shared/units.ts';
 import type {ModelConfig} from '../models/model-config.ts';
+import {meteredSteps} from '../models/usage/meter.ts';
 import type {DurableCandidate} from './long-term.ts';
 import {
   notesShare,
@@ -245,12 +246,14 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
       let text: string;
       let totalUsage: Awaited<typeof stream.totalUsage>;
       let finishReason: Awaited<typeof stream.finishReason>;
+      let steps: Awaited<typeof stream.steps>;
 
       try {
-        [text, totalUsage, finishReason] = await Promise.all([
+        [text, totalUsage, finishReason, steps] = await Promise.all([
           stream.text,
           stream.totalUsage,
           stream.finishReason,
+          stream.steps,
         ]);
       } catch (err) {
         throw failure ?? err;
@@ -263,7 +266,7 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
           {usage: totalUsage, finishReason},
         );
 
-      return {text, totalUsage};
+      return {text, totalUsage, cost: meteredSteps(steps).cost};
     });
 
     const {
@@ -277,6 +280,15 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     usage.outputTokens += outputTokens;
     usage.cacheReadTokens += inputTokenDetails?.cacheReadTokens ?? 0;
     usage.cacheWriteTokens += inputTokenDetails?.cacheWriteTokens ?? 0;
+    if (outputTokenDetails?.reasoningTokens)
+      usage.reasoningTokens =
+        (usage.reasoningTokens ?? 0) + outputTokenDetails.reasoningTokens;
+
+    // Priced by the meter at the memory model's own rates, not the thread's.
+    if (result.cost) {
+      usage.cost = (usage.cost ?? 0) + result.cost.total;
+      if (result.cost.estimated) usage.costEstimated = true;
+    }
 
     // Only the observations join the log; the reply's other sections don't count towards its size.
     const tokens = Math.round(
@@ -440,6 +452,7 @@ async function reflect(
     .slice(done)
     .replace(/^\n+/, '')
     .split(/\n{2,}/);
+
   let head = blocks.length;
   let kept = 0;
 

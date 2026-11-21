@@ -2,15 +2,19 @@ import type {
   AdapterId,
   ApprovalPolicy,
   Attachment,
+  CallCost,
   CoreEvent,
   MessageIntent,
   ModelReasoning,
   NetworkAccess,
   SettingsView,
   StepUsage,
+  UsageFeature,
 } from '../index.ts';
 
 export type {
+  CallCost,
+  UsageFeature,
   CredentialSummary,
   ModelReasoning,
   ModelSummary,
@@ -537,32 +541,39 @@ export interface ModelPricing {
 }
 
 /**
- * What a model call was for: the thread's own turns, its subagents, a code review of it (the reviewer thread, the
- * review guide and questions about the change), its title, observational memory (Observer and Reflector), memory
- * watch's suggestions from it, or the nightly memory tidy-up, which is no thread's.
+ * Model calls from the usage ledger summed by day, thread, feature and model. Priced when each call ran, at the rates
+ * of the model that made it, so the figures don't move when a thread switches model or is forked or deleted.
  */
-export type UsageSource =
-  | 'agent'
-  | 'subagent'
-  | 'review'
-  | 'title'
-  | 'observer'
-  | 'suggestions'
-  | 'dreaming';
-
-/** One thread's model calls of one kind on one day, summed. */
 export interface UsageEntry {
-  /** The local calendar day the calls' turns started on, as YYYY-MM-DD. */
+  /** The local calendar day the calls ended on, as YYYY-MM-DD. */
   day: string;
-  threadId: string;
-  projectId: string;
+  /** Absent for work that isn't any thread's, such as dreaming or reviewing threads for memory. */
+  threadId?: string;
+  projectId?: string;
+  feature: UsageFeature;
+  modelId: string;
+  modelName: string;
   usage: StepUsage;
+  /** Null when the model has no listed prices; the calls' tokens are then left out of every total. */
+  cost: CallCost | null;
   calls: number;
-  /** What the calls were for. */
-  source: UsageSource;
-  /** The id of the model the calls ran on, when not the thread's (memory, subagents and titles may run on others). */
-  model?: string;
-  /** Some turns predate start times being recorded, so they were dated from the thread instead. */
+  /** Of `calls`, the ones stopped or failed before their provider reported usage. */
+  unreported: number;
+  /** Imported from threads' logs from before the ledger: dated by turn or thread, priced at the thread's model. */
+  approximate: boolean;
+}
+
+/** What a thread's own model calls cost so far, from the usage ledger: a fork's copied turns aren't in it. */
+export interface ThreadSpend {
+  threadId: string;
+  /** USD across the calls with prices. */
+  cost: number;
+  calls: number;
+  /** Calls on models without listed prices, not in `cost`. */
+  unpriced: number;
+  /** Some of `cost` is a lower bound (see `CallCost.estimated`). */
+  estimated: boolean;
+  /** Some of it was imported from before the ledger (see `UsageEntry.approximate`). */
   approximate: boolean;
 }
 
@@ -579,10 +590,6 @@ export interface DevDataState {
 
 export interface UsageReport {
   entries: UsageEntry[];
-  /** Prices of the model each thread runs on, by thread id; null when the catalog doesn't list them. */
-  pricing: Record<string, ModelPricing | null>;
-  /** Prices of the other models entries ran on, by model id (see `UsageEntry.model`). */
-  modelPricing: Record<string, ModelPricing | null>;
 }
 
 /**
@@ -615,8 +622,13 @@ export interface SessionInfo {
   threadSubagentModelId: string | null;
   /** The reasoning effort this thread's subagents run at, or null when they use their model's setting. */
   threadSubagentEffort: string | null;
-  /** The thread model's prices, for showing what the thread cost. Null when the catalog doesn't list them. */
+  /**
+   * The thread model's prices now. Only for pricing calls from before costs were recorded with them, which is then
+   * approximate. Null when the catalog doesn't list them.
+   */
   pricing: ModelPricing | null;
+  /** What the thread's own calls cost so far, from the usage ledger; kept current by `threadSpendChanged`. */
+  spend: ThreadSpend | null;
   sandbox: string | null;
   /** Why the agent can't run, e.g. a missing API key or source. */
   error: string | null;

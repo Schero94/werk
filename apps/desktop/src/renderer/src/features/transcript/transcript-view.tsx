@@ -1449,8 +1449,7 @@ function WorkedGroup({
   onAnswer: Answer;
   marks?: Marks;
 }) {
-  const cost =
-    pricing && item.steps.length > 0 ? totalCost(item.steps, pricing) : null;
+  const cost = item.steps.length > 0 ? totalCost(item.steps, pricing) : null;
 
   // Folds closed unless the user opened something inside while the turn ran, or chose to open or close it before.
   const expanded = useContext(ExpandedContext);

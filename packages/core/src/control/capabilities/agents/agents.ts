@@ -16,6 +16,7 @@ import type {Sandbox} from '../../../execution/sandbox.ts';
 import type {AgentRole} from '../../../intelligence/context/system-prompt.ts';
 import type {ModelHarness} from '../../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../../intelligence/models/model-config.ts';
+import {withUsage} from '../../../intelligence/models/usage/meter.ts';
 import {
   EDIT_FILE,
   LIST_FILES,
@@ -155,8 +156,6 @@ export interface AgentToolsOptions {
   model?: LanguageModel;
   /** `model`'s name as people know it, e.g. "Claude Sonnet 4.5", for showing which model a subagent ran on. */
   modelName?: string;
-  /** `model`'s id, e.g. "anthropic/claude-sonnet-4-5", put on each step so the usage page prices it at its rates. */
-  modelId?: string;
   providerOptions?: ProviderOptions;
   /** `model`'s harness, from `resolveModel`. */
   modelHarness?: ModelHarness;
@@ -430,12 +429,7 @@ async function runAgent(
         summary: e.summary,
       });
     } else if (e.type === 'context.updated' && e.step) {
-      report({
-        type: 'agent.step',
-        agentId: id,
-        step: e.step,
-        ...(opts.modelId ? {model: opts.modelId} : {}),
-      });
+      report({type: 'agent.step', agentId: id, step: e.step});
     }
   }
 
@@ -450,9 +444,12 @@ async function runAgent(
   });
 
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  const result = await child.run(
-    saved ? RESUME_MESSAGE : record.task,
-    AbortSignal.any([ctx.signal, timeout]),
+  // Its calls are the thread's spend, kept apart as the subagent's.
+  const result = await withUsage({feature: 'subagent', agentId: id}, () =>
+    child.run(
+      saved ? RESUME_MESSAGE : record.task,
+      AbortSignal.any([ctx.signal, timeout]),
+    ),
   );
 
   const timedOut = timeout.aborted && !ctx.signal.aborted;

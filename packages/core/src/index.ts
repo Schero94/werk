@@ -28,6 +28,7 @@ export {
   type Catalog,
   listProviders,
   loadCatalog,
+  parsePrice,
   snapshotCatalog,
   validEffort,
 } from './intelligence/models/catalog.ts';
@@ -45,11 +46,28 @@ export {
 } from './intelligence/models/model-config.ts';
 export {resolveModel} from './intelligence/models/resolve-model.ts';
 export {
+  metered,
+  meteredSteps,
+  meteringMiddleware,
+  setUsageMeter,
+  type UsageMeter,
+  type UsageTags,
+  usageTags,
+  withUsage,
+} from './intelligence/models/usage/meter.ts';
+export {
+  addCallUsage,
+  addCosts,
+  callUsage,
+  priceCall,
+  ratesFor,
+  stepUsage,
+} from './intelligence/models/usage/price.ts';
+export {
   answerReviewQuestion,
   generateReviewFindings,
   generateReviewGuideSteps,
 } from './intelligence/models/review-guide.ts';
-export {stepUsage} from './intelligence/models/step-usage.ts';
 export {testModelConnection} from './intelligence/models/test-connection.ts';
 export {
   generateThreadTitle,

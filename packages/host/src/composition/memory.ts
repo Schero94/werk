@@ -1,4 +1,4 @@
-import {type MemoryModel, scanSkills} from '@n8n-loop/core';
+import {scanSkills} from '@n8n-loop/core';
 import {memoryScopeKey} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../app-context';
@@ -7,7 +7,7 @@ import type {HostEvents} from '../events';
 import {MemoryWatch} from '../memory-watch';
 import {MemoryCallLog} from '../memory-watch/call-log';
 import {eventsTranscript} from '../memory-watch/transcript';
-import {DREAM_THREAD_ID, Dreamer} from '../memory/dreaming';
+import {Dreamer} from '../memory/dreaming';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {importLegacyMemory} from '../memory/memory-import';
 import {goneFromCode, readMemorySource} from '../memory/memory-source';
@@ -16,7 +16,6 @@ import {JsonMemoryStore} from '../stores/memory-store';
 import type {SettingsStore} from '../stores/settings-store';
 import {SkillStores} from '../stores/skill-store';
 import type {WorkspaceStore} from '../stores/workspace-store';
-import type {UsageLog} from '../usage-log';
 
 /** Recent threads read once to start the counts of everyday words in messages and commands. */
 const WORD_COUNT_THREADS = 150;
@@ -27,8 +26,6 @@ export interface MemoryDeps {
   settings: SettingsStore;
   store: WorkspaceStore;
   events: HostEvents;
-  /** Where memory watch's calls are counted, as each thread's suggestions. */
-  usageLog: UsageLog;
   /** The model memory runs on for a thread; throws when the project can't run. */
   memoryModel(
     projectId: string,
@@ -83,12 +80,7 @@ export function composeMemory(deps: MemoryDeps): MemoryParts {
     agentSavesFreely: () => !settings.memoryAskFirst,
     model: (projectId, threadId) => {
       try {
-        const model = deps.memoryModel(projectId, threadId);
-
-        return (
-          model &&
-          countedAsSuggestions(model, deps.usageLog, projectId, threadId)
-        );
+        return deps.memoryModel(projectId, threadId);
       } catch {
         return undefined;
       }
@@ -174,39 +166,6 @@ export function composeMemory(deps: MemoryDeps): MemoryParts {
   importLegacy(deps, memory, memoryWatch);
 
   return {memory, memoryCalls, learnedSkills, skillWatch, dreamer, memoryWatch};
-}
-
-/**
- * The memory model as memory watch uses it, its calls counted for the usage page: from a thread, as that thread's
- * suggestions; a cleanup the user asked for, with no thread, as tidying memory.
- */
-function countedAsSuggestions(
-  model: MemoryModel,
-  usageLog: UsageLog,
-  projectId: string,
-  threadId: string | null,
-): MemoryModel {
-  const before = model.onCall;
-
-  return {
-    ...model,
-    onCall: call => {
-      before?.(call);
-      if (!call.inputTokens && !call.outputTokens) return;
-      usageLog.add({
-        threadId: threadId ?? DREAM_THREAD_ID,
-        projectId,
-        source: threadId ? 'suggestions' : 'dreaming',
-        ...(call.model && {model: call.model}),
-        usage: {
-          inputTokens: call.inputTokens,
-          outputTokens: call.outputTokens,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-        },
-      });
-    },
-  };
 }
 
 /** Fills the counts of everyday words from recent threads, once, a thread at a time so the app stays responsive. */

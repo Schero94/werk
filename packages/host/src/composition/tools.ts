@@ -78,7 +78,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // Subagents run on the model and effort picked for them, else the thread's, and save their progress with the
     // thread so they can be resumed.
     const runtime = ctx.runtime(projectId, threadId);
-    const {model, modelName, modelId, providerOptions, modelHarness} =
+    const {model, modelName, providerOptions, modelHarness} =
       resolveSubagentModel(settings, store.thread(threadId)) ?? runtime;
 
     // One sandbox per thread: subagents and pages see the folders the session sees, including after it
@@ -88,7 +88,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const subagents = agentTools({
       model,
       modelName,
-      modelId,
       providerOptions,
       modelHarness,
       sandbox,

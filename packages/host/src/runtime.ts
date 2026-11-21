@@ -9,6 +9,7 @@ import {
   modelInputs,
   resolveModel,
   titleModelConfig,
+  type UsageTags,
 } from '@n8n-loop/core';
 import {allowedFolders} from '@n8n-loop/protocol';
 import type {Sandbox, SandboxFactory} from '@n8n-loop/sandbox';
@@ -71,7 +72,18 @@ export function resolveRuntime(
   if (!config) throw new Error('No models are enabled. Add one in Settings.');
   const {config: connected, keys, env} = settings.connection(config.id)!;
   const effort = threadEffort(connected, thread?.effort);
-  const resolved = resolveModel({...connected, effort}, keys, env);
+  // Calls on it are the thread's in the usage ledger: the agent's unless a scope says otherwise (subagents, memory).
+  const tags = threadId ? {threadId, projectId} : {projectId};
+  const resolved = resolveModel(
+    {...connected, effort},
+    keys,
+    env,
+    {},
+    {
+      feature: 'agent',
+      ...tags,
+    },
+  );
 
   return {
     ...resolved,
@@ -86,11 +98,12 @@ export function resolveRuntime(
     inputs: modelInputs(catalog, config),
     placement,
     sandbox,
-    memoryModel: resolveMemoryModel(settings, catalog, {
-      config: connected,
-      keys,
-      env,
-    }),
+    memoryModel: resolveMemoryModel(
+      settings,
+      catalog,
+      {config: connected, keys, env},
+      tags,
+    ),
   };
 }
 
@@ -162,6 +175,7 @@ function resolveMemoryModel(
   settings: SettingsStore,
   catalog: Catalog,
   thread: {config: ModelConfig; keys?: ModelKeys; env?: NodeJS.ProcessEnv},
+  tags: UsageTags,
 ): MemoryModel | undefined {
   const ready = (
     config: ModelConfig,
@@ -169,9 +183,13 @@ function resolveMemoryModel(
     env?: NodeJS.ProcessEnv,
   ): MemoryModel => {
     // Each Observer and Reflector request is read once, so none of it is cached.
-    const {model, providerOptions} = resolveModel(config, keys, env, {
-      oneShot: true,
-    });
+    const {model, providerOptions} = resolveModel(
+      config,
+      keys,
+      env,
+      {oneShot: true},
+      tags,
+    );
 
     // Its own window, not the thread's cap: that limits what the agent is sent, not what the Observer can read.
     return {
@@ -216,7 +234,10 @@ function resolveMemoryModel(
  */
 export function resolveSubagentModel(
   settings: SettingsStore,
-  thread?: Pick<ThreadMeta, 'modelId' | 'subagentModelId' | 'subagentEffort'>,
+  thread?: Pick<
+    ThreadMeta,
+    'id' | 'projectId' | 'modelId' | 'subagentModelId' | 'subagentEffort'
+  >,
 ) {
   const config =
     settings.subagentModelFor(thread?.subagentModelId) ??
@@ -231,15 +252,14 @@ export function resolveSubagentModel(
       {...connected, effort},
       keys,
       env,
+      {},
+      {
+        feature: 'subagent',
+        ...(thread ? {threadId: thread.id, projectId: thread.projectId} : {}),
+      },
     );
 
-    return {
-      model,
-      modelName: config.name,
-      modelId: config.id,
-      providerOptions,
-      modelHarness,
-    };
+    return {model, modelName: config.name, providerOptions, modelHarness};
   } catch (err) {
     // A subagent model without a key shouldn't stop the thread itself from running.
     console.warn(

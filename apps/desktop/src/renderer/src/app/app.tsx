@@ -110,7 +110,7 @@ import {KeyErrorCard} from '@/features/transcript/key-error-card';
 import {KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsageCard, useUsage} from '@/features/usage';
-import {totalCost} from '@/lib/cost';
+import {threadCost} from '@/lib/cost';
 import {host, local as localApi, NEW_THREAD_EVENT} from '@/lib/host';
 import {
   newThreadKey,
@@ -1080,11 +1080,9 @@ export function App() {
             onOpenTerminal={
               local && placement === 'local' ? tabs.showTerminal : undefined
             }
-            cost={
-              session.pricing && transcript.steps.length > 0
-                ? totalCost(transcript.steps, session.pricing)
-                : undefined
-            }
+            // The thread's own calls from the usage ledger: the figure the usage page shows, whatever model it runs on
+            // now. A fork's copied turns are its source's spend, not this thread's.
+            cost={threadCost(session.spend)}
             onShowCost={() => {
               threadContext.selectFromEnd(0);
               openPage({kind: 'context'});

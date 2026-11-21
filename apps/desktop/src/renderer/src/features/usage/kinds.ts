@@ -1,6 +1,7 @@
-import type {UsageSource} from '@n8n-loop/protocol/host-api/types';
+import type {UsageFeature} from '@n8n-loop/protocol/host-api/types';
 import {
   BotIcon,
+  CircleDashedIcon,
   EyeIcon,
   GitPullRequestIcon,
   type LucideIcon,
@@ -10,8 +11,36 @@ import {
   TypeIcon,
 } from 'lucide-react';
 
+/** The kinds of model call the usage page tells apart: the ledger's features, some grouped. */
+export type UsageKind =
+  | 'agent'
+  | 'subagent'
+  | 'review'
+  | 'title'
+  | 'other'
+  | 'observer'
+  | 'suggestions'
+  | 'dreaming';
+
+const KIND_OF: Record<UsageFeature, UsageKind> = {
+  agent: 'agent',
+  subagent: 'subagent',
+  'review-guide': 'review',
+  title: 'title',
+  'connection-test': 'other',
+  other: 'other',
+  'memory.observer': 'observer',
+  'memory.reflector': 'observer',
+  'memory.review': 'suggestions',
+  'memory.classify': 'suggestions',
+  'memory.dream': 'dreaming',
+  skills: 'dreaming',
+};
+
+export const kindOf = (f: UsageFeature): UsageKind => KIND_OF[f] ?? 'other';
+
 export interface KindInfo {
-  id: UsageSource;
+  id: UsageKind;
   label: string;
   /** What it is, in a line, for the row's tooltip and the scope's header. */
   about: string;
@@ -42,7 +71,7 @@ export const KINDS: readonly KindInfo[] = [
   {
     id: 'review',
     label: 'Reviews',
-    about: 'Code reviews, review guides and questions about them',
+    about: 'Review guides and questions about them',
     icon: GitPullRequestIcon,
     group: 'work',
     color: 'bg-[#d98a3d]',
@@ -54,6 +83,14 @@ export const KINDS: readonly KindInfo[] = [
     icon: TypeIcon,
     group: 'work',
     color: 'bg-[#a39d93]',
+  },
+  {
+    id: 'other',
+    label: 'Other',
+    about: 'Testing model connections, and calls not tagged otherwise',
+    icon: CircleDashedIcon,
+    group: 'work',
+    color: 'bg-[#c9c4bb]',
   },
   {
     id: 'observer',
@@ -81,5 +118,5 @@ export const KINDS: readonly KindInfo[] = [
   },
 ];
 
-export const kindInfo = (k: UsageSource): KindInfo =>
+export const kindInfo = (k: UsageKind): KindInfo =>
   KINDS.find(x => x.id === k) ?? KINDS[0]!;

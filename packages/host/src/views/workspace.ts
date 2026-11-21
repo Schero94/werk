@@ -49,7 +49,7 @@ export function workspaceView(
 export function sessionView(
   ctx: Pick<
     AppContext,
-    'settings' | 'store' | 'threads' | 'queue' | 'runtime' | 'catalog'
+    'settings' | 'store' | 'threads' | 'queue' | 'runtime' | 'catalog' | 'usage'
   >,
   withEvents = true,
 ): SessionInfo {
@@ -73,6 +73,7 @@ export function sessionView(
     threadSubagentModelId: settings.model(own?.subagentModelId)?.id ?? null,
     threadSubagentEffort: own?.subagentEffort ?? null,
     pricing: threadPricing(ctx, threadId),
+    spend: threadId ? ctx.usage.spend(threadId) : null,
     sandbox: null,
     error: null,
     errorSource: null,

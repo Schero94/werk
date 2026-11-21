@@ -1,4 +1,4 @@
-import type {UsageSource, Workspace} from '@n8n-loop/protocol/host-api/types';
+import type {Workspace} from '@n8n-loop/protocol/host-api/types';
 import {CpuIcon, LayersIcon, XIcon} from 'lucide-react';
 import {type ReactNode, useMemo, useState} from 'react';
 
@@ -19,11 +19,11 @@ import {
   lastDays,
   type PricedEntry,
 } from './aggregate';
-import {KINDS, kindInfo} from './kinds';
+import {KINDS, kindInfo, kindOf, type UsageKind} from './kinds';
 import {SpendChart} from './spend-chart';
 
-/** Dreaming's calls are no thread's or project's (see host/src/memory/dreaming.ts). */
-const DREAM_THREAD_ID = 'memory-dreaming';
+/** The threads row for calls no thread made: dreaming, and memory reviewing threads. */
+const NO_THREAD = '';
 
 const RANGES = ['7', '30', '90'] as const;
 type Range = (typeof RANGES)[number];
@@ -71,7 +71,7 @@ function Explorer({
 }: Omit<UsageProps, 'entries' | 'error'> & {entries: PricedEntry[]}) {
   const [range, setRange] = useState<Range>('30');
   const [scope, setScope] = useState<Scope>({kind: 'all'});
-  const [kind, setKind] = useState<UsageSource | null>(null);
+  const [kind, setKind] = useState<UsageKind | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const days = useMemo(() => lastDays(Number(range)), [range]);
   const span = useMemo(
@@ -85,18 +85,20 @@ function Explorer({
     // Each thread's main model: the one its own turns ran on.
     const models = new Map<string, string>();
     for (const e of entries)
-      if (e.source === 'agent' && e.modelName)
+      if (e.feature === 'agent' && e.threadId && e.modelName)
         models.set(e.threadId, e.modelName);
 
     return {
       project: (id: string) => projects.get(id),
+      // A deleted thread's spend stays in the ledger, under its old id.
       names: {
-        project: (id: string) =>
-          id === '' ? 'Memory' : (projects.get(id)?.name ?? 'Deleted project'),
-        thread: (id: string) =>
-          id === DREAM_THREAD_ID
-            ? 'Memory tidy-up'
-            : (threads.get(id)?.title ?? 'Untitled thread'),
+        project: (id: string) => projects.get(id)?.name ?? 'Deleted project',
+        thread: (id: string) => {
+          if (id === NO_THREAD) return 'Memory upkeep';
+          const t = threads.get(id);
+
+          return t ? (t.title ?? 'Untitled thread') : 'Deleted thread';
+        },
       },
       model: (threadId: string) => models.get(threadId),
     };
@@ -115,7 +117,7 @@ function Explorer({
   );
 
   const picked = useMemo(
-    () => (kind ? scoped.filter(e => e.source === kind) : scoped),
+    () => (kind ? scoped.filter(e => kindOf(e.feature) === kind) : scoped),
     [scoped, kind],
   );
 
@@ -138,7 +140,7 @@ function Explorer({
   const totals = useMemo(() => dailyTotals(picked, days), [picked, days]);
   const {visible, pager, reset} = usePage(b.threads, 8);
 
-  const go = (s: Scope, k: UsageSource | null) => {
+  const go = (s: Scope, k: UsageKind | null) => {
     setScope(s);
     setKind(k);
     setSelected(null);
@@ -178,14 +180,17 @@ function Explorer({
   );
 
   const kindRows = (group: 'work' | 'memory') =>
-    KINDS.filter(x => x.group === group).map(x =>
+    KINDS.filter(
+      // Other only shows once something lands there.
+      x => x.group === group && (x.id !== 'other' || all.kinds.has(x.id)),
+    ).map(x =>
       nav(
         x.id,
         scope.kind === 'all' && kind === x.id,
         () => go({kind: 'all'}, x.id),
         <x.icon size={14} />,
         x.label,
-        all.sources.get(x.id)?.cost ?? 0,
+        all.kinds.get(x.id)?.cost ?? 0,
         x.about,
       ),
     );
@@ -193,10 +198,12 @@ function Explorer({
   const notes = [
     b.unpricedCalls > 0 &&
       `${plural(b.unpricedCalls, 'call')} ran on models without listed prices and aren't counted.`,
+    b.unreportedCalls > 0 &&
+      `${b.unreportedCalls} ${b.unreportedCalls === 1 ? 'call was' : 'calls were'} stopped or failed before the provider said what ${b.unreportedCalls === 1 ? 'it' : 'they'} used, so ${b.unreportedCalls === 1 ? "it isn't" : "they aren't"} priced.`,
     b.estimated &&
-      "Some models don't list cache prices, so their cached tokens are counted at the input rate.",
+      'Some tokens have no listed price (cache tokens on some models, hour-long cache writes), so they’re counted at the nearest rate and the total is a lower bound.',
     b.approximate &&
-      "Some messages were sent before n8n Loop recorded when, so they're dated by their thread instead.",
+      'Calls from before n8n Loop recorded each one are priced at their thread’s model now, and may be dated by their thread.',
   ].filter(Boolean) as string[];
 
   const DreamIcon = kindInfo('dreaming').icon;
@@ -217,25 +224,20 @@ function Explorer({
         <div className="flex flex-col gap-0.5">{kindRows('work')}</div>
         <SidebarSection className="mt-5">Memory</SidebarSection>
         <div className="flex flex-col gap-0.5">{kindRows('memory')}</div>
-        {all.projects.some(p => p.id !== '') && (
+        {all.projects.length > 0 && (
           <>
             <SidebarSection className="mt-5">Projects</SidebarSection>
             <div className="flex flex-col gap-0.5">
-              {all.projects
-                .filter(p => p.id !== '')
-                .map(p =>
-                  nav(
-                    p.id,
-                    scope.kind === 'project' && scope.id === p.id,
-                    () => go({kind: 'project', id: p.id}, null),
-                    <ProjectGlyph
-                      icon={lookup.project(p.id)?.icon}
-                      size={14}
-                    />,
-                    p.label,
-                    p.cost,
-                  ),
-                )}
+              {all.projects.map(p =>
+                nav(
+                  p.id,
+                  scope.kind === 'project' && scope.id === p.id,
+                  () => go({kind: 'project', id: p.id}, null),
+                  <ProjectGlyph icon={lookup.project(p.id)?.icon} size={14} />,
+                  p.label,
+                  p.cost,
+                ),
+              )}
             </div>
           </>
         )}
@@ -328,7 +330,7 @@ function Explorer({
         {/* The scope split by kind; picking one narrows the page to it. Hidden once a kind is the whole scope. */}
         {!(scope.kind === 'all' && kind) && here.total > 0 && (
           <KindSplit
-            costs={here.sources}
+            costs={here.kinds}
             total={here.total}
             picked={kind}
             onPick={id => {
@@ -357,7 +359,7 @@ function Explorer({
               {visible.map(t => {
                 const p = lookup.project(t.projectId);
                 const share = b.total > 0 ? t.cost / b.total : 0;
-                const dreaming = t.id === DREAM_THREAD_ID;
+                const dreaming = t.id === NO_THREAD;
                 const detail = dreaming
                   ? 'every project'
                   : scope.kind === 'model'
@@ -429,12 +431,12 @@ function KindSplit({
   picked,
   onPick,
 }: {
-  costs: ReadonlyMap<UsageSource, {cost: number}>;
+  costs: ReadonlyMap<UsageKind, {cost: number}>;
   total: number;
-  picked: UsageSource | null;
-  onPick: (k: UsageSource) => void;
+  picked: UsageKind | null;
+  onPick: (k: UsageKind) => void;
 }) {
-  const cost = (id: UsageSource) => costs.get(id)?.cost ?? 0;
+  const cost = (id: UsageKind) => costs.get(id)?.cost ?? 0;
   const kinds = KINDS.filter(x => cost(x.id) > 0).sort(
     (a, b) => cost(b.id) - cost(a.id),
   );

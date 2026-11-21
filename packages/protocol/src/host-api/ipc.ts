@@ -95,6 +95,7 @@ import type {
   QueuedMessage,
   SecretFileChoice,
   SessionInfo,
+  ThreadSpend,
   SharedFile,
   ThreadEventsSince,
   TerminalSnapshot,
@@ -694,6 +695,8 @@ export interface Pushes {
   workspaceChanged: Workspace;
   /** A thread's queued messages changed. */
   queueChanged: {threadId: string; queued: QueuedMessage[]};
+  /** A model call for a thread was recorded in the usage ledger: what the thread has cost so far. */
+  threadSpendChanged: ThreadSpend;
   /** The host changed a thread's review: an agent review started, found something, or ended. */
   reviewChanged: {threadId: string; review: ReviewState};
   /** A queued git job ran (or failed): its result, to show like any git action's. */

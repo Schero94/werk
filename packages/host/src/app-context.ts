@@ -21,6 +21,7 @@ import {CloudThreads} from './cloud/cloud';
 import {composeAutomations} from './composition/automations';
 import {composeMemory} from './composition/memory';
 import {sessionTools} from './composition/tools';
+import {composeUsage} from './composition/usage';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {GitLocks} from './git/git-locks';
@@ -48,7 +49,7 @@ import {ThreadRegistry} from './threads/thread-registry';
 import {ThreadSnapshots} from './threads/thread-snapshots';
 import type {LiveRepo} from './threads/turn-history';
 import {UserEdits} from './threads/user-edits';
-import {UsageLog} from './usage-log';
+import type {UsageLedger} from './usage-ledger';
 import {
   modelPricing,
   placements,
@@ -107,8 +108,8 @@ export class AppContext {
   readonly memoryWatch: MemoryWatch;
   /** Every model call memory makes, for what it costs and how it fails. */
   readonly memoryCalls: MemoryCallLog;
-  /** What model calls outside threads' own logs cost (titles, review guides, suggestions), for the usage page. */
-  readonly usageLog: UsageLog;
+  /** Every model call the app makes, priced when it ends; the usage page and threads' spend read from here. */
+  readonly usage: UsageLedger;
   /** Cloud threads' sandboxes, one box each. */
   readonly cloud: CloudThreads;
   /** Saved prompts that run on a schedule, each run in a thread of its own. */
@@ -144,7 +145,8 @@ export class AppContext {
     readonly events: HostEvents,
   ) {
     const push = events.push.bind(events);
-    this.usageLog = new UsageLog(join(env.dataDir, 'usage-log.json'));
+    // First, so every model call from here on is recorded.
+    this.usage = composeUsage(this, () => this);
     this.themeChoices = new ThemeChoices(
       join(env.dataDir, 'canvas-themes.json'),
     );
@@ -180,7 +182,6 @@ export class AppContext {
       settings,
       store,
       events,
-      usageLog: this.usageLog,
       memoryModel: (projectId, threadId) =>
         this.runtime(projectId, threadId).memoryModel,
       skillDirs: projectId => this.mcpProject(projectId)?.dirs ?? [],

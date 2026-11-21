@@ -6,7 +6,6 @@ import {
   generateReviewGuideSteps,
   resolveModel,
 } from '@n8n-loop/core';
-import type {StepUsage} from '@n8n-loop/protocol';
 import {
   EMPTY_REVIEW,
   type ReviewFindings,
@@ -285,18 +284,13 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
     if (!connection)
       throw new Error('There is no model to use. Add one in Settings.');
 
-    return {
-      ...resolveModel(connection.config, connection.keys, connection.env),
-      // Counts its calls on the usage page, as the thread's review.
-      onUsage: (usage: StepUsage) =>
-        ctx.usageLog.add({
-          threadId,
-          projectId: store.thread(threadId)?.projectId ?? '',
-          source: 'review',
-          model: config.id,
-          usage,
-        }),
-    };
+    return resolveModel(
+      connection.config,
+      connection.keys,
+      connection.env,
+      {},
+      {threadId, projectId: store.thread(threadId)?.projectId},
+    );
   }
 
   const save = (threadId: string, change: (s: ReviewState) => ReviewState) =>
@@ -332,11 +326,10 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
       fingerprint: string,
     ): Promise<ReviewGuide> {
       const loaded = await diffs(threadId, paths);
-      const {model: m, providerOptions, onUsage} = model(threadId, false);
+      const {model: m, providerOptions} = model(threadId, false);
       const proposed = await generateReviewGuideSteps({
         model: m,
         providerOptions,
-        onUsage,
         conversation: await conversation(ctx, threadId),
         diff: diffText(paths, loaded),
         paths,
@@ -397,11 +390,10 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
         .join('\n');
 
       const loaded = paths.length ? await diffs(threadId, paths) : [];
-      const {model: m, providerOptions, onUsage} = model(threadId, true);
+      const {model: m, providerOptions} = model(threadId, true);
       const text = await answerReviewQuestion({
         model: m,
         providerOptions,
-        onUsage,
         conversation: await conversation(ctx, threadId, 8000),
         diff: diffText(paths, loaded),
         about: about || 'The change as a whole.',
