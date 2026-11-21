@@ -674,7 +674,7 @@ export function App() {
     pickTab(n: number | 'last'): void;
   }>({
     toggleTerminal: () => {},
-    close: () => window.close(),
+    close: () => {},
     newThread: () => {},
     newTab: () => {},
     cycleTab: () => {},
@@ -987,12 +987,12 @@ export function App() {
       else tabs.showTerminal();
     },
     // As in a browser, Cmd+W closes the tab in front. With a thread's chat in front it goes to a new thread in the
-    // project; on a new thread's page, with nothing left to leave, it closes the window.
+    // project; on a new thread's page, with nothing left to leave, it does nothing: closing the window there read as
+    // the app quitting. Cmd+Q quits.
     close: () => {
       if (showingTab && activeTabId) closeStripTab(activeTabId);
       else if (shownPage) shownPage.close();
       else if (showingStrip && session.threadId && project) newThread();
-      else window.close();
     },
     // Cmd+N starts a new thread in the open one's project, on its branch or worktree, from wherever the user is.
     newThread: () => {
