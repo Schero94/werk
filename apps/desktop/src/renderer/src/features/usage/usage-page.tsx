@@ -1,336 +1,416 @@
 import type {Workspace} from '@n8n-loop/protocol/host-api/types';
-import {
-  type ComponentProps,
-  Fragment,
-  type ReactNode,
-  useMemo,
-  useState,
-} from 'react';
+import {CpuIcon, LayersIcon, XIcon} from 'lucide-react';
+import {type ReactNode, useMemo, useState} from 'react';
 
-import {ChevronLeftIcon, ChevronRightIcon} from '@/components/icons';
+import {ChipSelect} from '@/components/chip-select';
 import {Mascot} from '@/components/mascot';
-import {
-  Page,
-  PageBody,
-  PageDescription,
-  PageHeader,
-  PageTitle,
-} from '@/components/page';
+import {Page, PageHeader, PageTitle} from '@/components/page';
+import {Pager} from '@/components/pager';
+import {usePage} from '@/components/use-page';
+import {ProjectGlyph} from '@/features/projects';
+import {SidebarNav, SidebarSection} from '@/features/sidebar/sidebar-parts';
 import {usd, usdCents} from '@/lib/cost';
 import {cn} from '@/lib/utils';
 
 import {
-  type Breakdown,
   breakdown,
-  COST_PARTS,
   dailyTotals,
   dayLabel,
   lastDays,
   type PricedEntry,
-  type Slice,
 } from './aggregate';
+import {KINDS, kindInfo, kindOf, type UsageKind} from './kinds';
 import {SpendChart} from './spend-chart';
 
-const RANGES = [7, 30, 90] as const;
+/** The threads row for calls no thread made: dreaming, and memory reviewing threads. */
+const NO_THREAD = '';
+
+const RANGES = ['7', '30', '90'] as const;
 type Range = (typeof RANGES)[number];
 
-/** Daily spend over a range, and where the money went: for the whole range, or the day picked on the chart. */
-export function UsagePage({
-  entries,
-  error,
-  workspace,
-  onOpenThread,
-}: {
+/** Where the page looks: everything, or one project or model. A kind narrows any of them to one kind of call. */
+type Scope = {kind: 'all'} | {kind: 'project' | 'model'; id: string};
+
+interface UsageProps {
   entries: PricedEntry[] | null;
   error: string | null;
   workspace: Workspace;
   onOpenThread: (threadId: string) => void;
-}) {
-  const [range, setRange] = useState<Range>(7);
-  const [selected, setSelected] = useState<string | null>(null);
-  const days = useMemo(() => lastDays(range), [range]);
-  const totals = useMemo(
-    () => dailyTotals(entries ?? [], days),
-    [entries, days],
-  );
+}
 
-  const recent = useMemo(
-    () => dailyTotals(entries ?? [], lastDays(30)),
-    [entries],
-  );
-
-  const sum = (n: number) => recent.slice(-n).reduce((s, t) => s + t.cost, 0);
-
-  const names = useMemo(() => {
-    const projects = new Map(workspace.projects.map(p => [p.id, p.name]));
-    const threads = new Map(workspace.threads.map(t => [t.id, t]));
-
-    return {
-      // A deleted thread's spend stays in the ledger, under its old id.
-      project: (id: string) => projects.get(id) ?? 'Deleted project',
-      thread: (id: string) => {
-        const t = threads.get(id);
-
-        return t ? (t.title ?? 'Untitled thread') : 'Deleted thread';
-      },
-      /** When the thread was created; 0 for deleted threads, which sort last. */
-      created: (id: string) => threads.get(id)?.createdAt ?? 0,
-    };
-  }, [workspace]);
-
-  const scope = useMemo(
-    () => new Set(selected ? [selected] : days),
-    [selected, days],
-  );
-
-  const parts = useMemo(() => {
-    const b = breakdown(entries ?? [], scope, names);
-    // Threads read like the sidebar, newest first, so a recent thread is easy to find; ties go to the costlier one.
-    const threads = [...b.threads].sort(
-      (x, y) => names.created(y.id) - names.created(x.id) || y.cost - x.cost,
-    );
-
-    return {...b, threads};
-  }, [entries, scope, names]);
-
-  const pickRange = (r: Range) => {
-    setRange(r);
-    if (selected && !lastDays(r).includes(selected)) setSelected(null);
-  };
-
-  return (
-    <Page wide>
-      <PageBody>
+/**
+ * What n8n Loop's model calls cost, explored by scope: everything, each kind of call (the agent's turns, subagents,
+ * reviews, titles, memory's), each project and each model on the left; the picked scope's daily spend, its split by
+ * kind and its threads on the right.
+ */
+export function UsagePage({entries, error, ...props}: UsageProps) {
+  if (error || !entries || entries.length === 0) {
+    return (
+      <Page wide>
         <PageHeader>
           <PageTitle>Usage</PageTitle>
-          <PageDescription>
-            What the agent's model calls cost, day by day. Pick a day to see
-            where it went.
-          </PageDescription>
         </PageHeader>
-
         {error ? (
           <p className="type-small text-error-ink">{error}</p>
         ) : !entries ? (
           <p className="type-small text-muted-ink">Loading…</p>
-        ) : entries.length === 0 ? (
-          <NoUsage />
         ) : (
-          <>
-            <Panel className="gap-6">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="flex flex-wrap items-end gap-x-10 gap-y-3">
-                  <div className="flex flex-col gap-1">
-                    <span className="type-caption font-medium text-muted-ink">
-                      Today
-                    </span>
-                    <span className="type-display text-ink tabular-nums [--text-display-size:34px]">
-                      {usdCents(sum(1))}
-                    </span>
-                  </div>
-                  <Figure label="Last 7 days" value={sum(7)} />
-                  <Figure label="Last 30 days" value={sum(30)} />
-                </div>
-                <RangePicker value={range} onChange={pickRange} />
-              </div>
-              <SpendChart
-                totals={totals}
-                selected={selected}
-                onSelect={setSelected}
-              />
-            </Panel>
-
-            <BreakdownPanel
-              title={selected ? dayLabel(selected) : `Last ${range} days`}
-              parts={parts}
-              onClear={selected ? () => setSelected(null) : undefined}
-              projectName={names.project}
-              onOpenThread={id => {
-                if (id !== 'memory-dreaming') onOpenThread(id);
-              }}
-            />
-          </>
+          <NoUsage />
         )}
-      </PageBody>
-    </Page>
-  );
+      </Page>
+    );
+  }
+
+  return <Explorer entries={entries} {...props} />;
 }
 
-function Panel({className, ...props}: ComponentProps<'section'>) {
-  return (
-    <section
-      className={cn(
-        'flex flex-col rounded-[12px] border border-hairline bg-surface px-5 py-4',
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
-function Figure({label, value}: {label: string; value: number}) {
-  return (
-    <div className="flex flex-col gap-1 pb-1">
-      <span className="type-caption font-medium text-muted-ink">{label}</span>
-      <span className="type-body-strong text-body-strong tabular-nums">
-        {usdCents(value)}
-      </span>
-    </div>
-  );
-}
-
-function RangePicker({
-  value,
-  onChange,
-}: {
-  value: Range;
-  onChange: (r: Range) => void;
-}) {
-  return (
-    <div className="flex rounded-(--radius-control) bg-surface-soft p-0.5 ring-1 ring-hairline-soft">
-      {RANGES.map(r => (
-        <button
-          key={r}
-          type="button"
-          aria-pressed={value === r}
-          title={`Last ${r} days`}
-          onClick={() => onChange(r)}
-          className={cn(
-            'h-6 cursor-pointer rounded-[calc(var(--radius-control)-2px)] px-2.5 type-caption font-medium text-muted-ink tabular-nums',
-            'transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) hover:text-ink',
-            value === r &&
-              'bg-surface text-ink shadow-[0_1px_2px_rgb(0_0_0/0.08)] ring-1 ring-hairline-soft',
-          )}
-        >
-          {r}d
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function BreakdownPanel({
-  title,
-  parts,
-  onClear,
-  projectName,
+function Explorer({
+  entries,
+  workspace,
   onOpenThread,
-}: {
-  title: string;
-  parts: Breakdown;
-  /** Clears the picked day, back to the whole range. */
-  onClear?: () => void;
-  projectName: (id: string) => string;
-  onOpenThread: (threadId: string) => void;
-}) {
-  // The agent's own calls, apart from observational memory's, which get a row of their own.
-  const agentParts = Object.fromEntries(
-    COST_PARTS.map(p => [
-      p.key,
-      parts.parts[p.key] - parts.memory.parts[p.key],
-    ]),
-  ) as Breakdown['parts'];
-
-  const agentCost = parts.total - parts.memory.cost;
-  const agentCalls = parts.calls - parts.memory.calls;
-  // A dimension with one entry is a fact, not a ranking: name it next to the title instead of drawing a full bar.
-  const lists = [
-    {title: 'By model', slices: parts.models},
-    {title: 'By project', slices: parts.projects},
-  ].filter(l => l.slices.length > 1);
-
-  const only = [parts.models, parts.projects].flatMap(s =>
-    s.length === 1 ? [s[0]!.label] : [],
+}: Omit<UsageProps, 'entries' | 'error'> & {entries: PricedEntry[]}) {
+  const [range, setRange] = useState<Range>('30');
+  const [scope, setScope] = useState<Scope>({kind: 'all'});
+  const [kind, setKind] = useState<UsageKind | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const days = useMemo(() => lastDays(Number(range)), [range]);
+  const span = useMemo(
+    () => new Set(selected ? [selected] : days),
+    [selected, days],
   );
 
-  const manyProjects = parts.projects.length > 1;
+  const lookup = useMemo(() => {
+    const projects = new Map(workspace.projects.map(p => [p.id, p]));
+    const threads = new Map(workspace.threads.map(t => [t.id, t]));
+    // Each thread's main model: the one its own turns ran on.
+    const models = new Map<string, string>();
+    for (const e of entries)
+      if (e.feature === 'agent' && e.threadId && e.modelName)
+        models.set(e.threadId, e.modelName);
+
+    return {
+      project: (id: string) => projects.get(id),
+      // A deleted thread's spend stays in the ledger, under its old id.
+      names: {
+        project: (id: string) => projects.get(id)?.name ?? 'Deleted project',
+        thread: (id: string) => {
+          if (id === NO_THREAD) return 'Memory upkeep';
+          const t = threads.get(id);
+
+          return t ? (t.title ?? 'Untitled thread') : 'Deleted thread';
+        },
+      },
+      model: (threadId: string) => models.get(threadId),
+    };
+  }, [entries, workspace]);
+
+  const scoped = useMemo(
+    () =>
+      scope.kind === 'all'
+        ? entries
+        : entries.filter(e =>
+            scope.kind === 'project'
+              ? e.projectId === scope.id
+              : e.modelName === scope.id,
+          ),
+    [entries, scope],
+  );
+
+  const picked = useMemo(
+    () => (kind ? scoped.filter(e => kindOf(e.feature) === kind) : scoped),
+    [scoped, kind],
+  );
+
+  // Everything, for the nav's figures; the scope, for the split by kind; the scope and kind, for the rest.
+  const all = useMemo(
+    () => breakdown(entries, span, lookup.names),
+    [entries, span, lookup],
+  );
+
+  const here = useMemo(
+    () => breakdown(scoped, span, lookup.names),
+    [scoped, span, lookup],
+  );
+
+  const b = useMemo(
+    () => breakdown(picked, span, lookup.names),
+    [picked, span, lookup],
+  );
+
+  const totals = useMemo(() => dailyTotals(picked, days), [picked, days]);
+  const {visible, pager, reset} = usePage(b.threads, 8);
+
+  const go = (s: Scope, k: UsageKind | null) => {
+    setScope(s);
+    setKind(k);
+    setSelected(null);
+    reset();
+  };
+
+  const k = kind ? kindInfo(kind) : null;
+  const scopeTitle =
+    scope.kind === 'all'
+      ? 'Everything'
+      : scope.kind === 'project'
+        ? lookup.names.project(scope.id)
+        : scope.id;
+
+  const nav = (
+    key: string,
+    active: boolean,
+    onClick: () => void,
+    icon: ReactNode,
+    label: string,
+    cost: number,
+    title?: string,
+  ) => (
+    <SidebarNav
+      key={key}
+      active={active}
+      aria-current={active ? 'page' : undefined}
+      onClick={onClick}
+      title={title}
+    >
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="shrink-0 type-caption font-normal text-muted-soft tabular-nums">
+        {usdCents(cost)}
+      </span>
+    </SidebarNav>
+  );
+
+  const kindRows = (group: 'work' | 'memory') =>
+    KINDS.filter(
+      // Other only shows once something lands there.
+      x => x.group === group && (x.id !== 'other' || all.kinds.has(x.id)),
+    ).map(x =>
+      nav(
+        x.id,
+        scope.kind === 'all' && kind === x.id,
+        () => go({kind: 'all'}, x.id),
+        <x.icon size={14} />,
+        x.label,
+        all.kinds.get(x.id)?.cost ?? 0,
+        x.about,
+      ),
+    );
+
   const notes = [
-    parts.unpricedCalls > 0 &&
-      `${parts.unpricedCalls} ${parts.unpricedCalls === 1 ? 'call' : 'calls'} ran on models without listed prices and aren't counted.`,
-    parts.unreportedCalls > 0 &&
-      `${parts.unreportedCalls} ${parts.unreportedCalls === 1 ? 'call was' : 'calls were'} stopped or failed before the provider said what ${parts.unreportedCalls === 1 ? 'it' : 'they'} used, so ${parts.unreportedCalls === 1 ? "it isn't" : "they aren't"} priced.`,
-    parts.estimated &&
+    b.unpricedCalls > 0 &&
+      `${plural(b.unpricedCalls, 'call')} ran on models without listed prices and aren't counted.`,
+    b.unreportedCalls > 0 &&
+      `${b.unreportedCalls} ${b.unreportedCalls === 1 ? 'call was' : 'calls were'} stopped or failed before the provider said what ${b.unreportedCalls === 1 ? 'it' : 'they'} used, so ${b.unreportedCalls === 1 ? "it isn't" : "they aren't"} priced.`,
+    b.estimated &&
       'Some tokens have no listed price (cache tokens on some models, hour-long cache writes), so they’re counted at the nearest rate and the total is a lower bound.',
-    parts.approximate &&
+    b.approximate &&
       'Calls from before n8n Loop recorded each one are priced at their thread’s model now, and may be dated by their thread.',
   ].filter(Boolean) as string[];
 
-  const rise = 'animate-[rise-in_240ms_var(--ease-out)_both]';
+  const DreamIcon = kindInfo('dreaming').icon;
 
   return (
-    // Keyed by title so switching days remounts the cards: they replay the rise-in, a quiet cue that the numbers
-    // changed, and their lists go back to the first page.
-    <Fragment key={title}>
-      <Panel className={cn(rise, 'gap-5')}>
-        <div className="flex items-baseline justify-between gap-3">
-          <div className="flex min-w-0 items-baseline gap-2">
-            <h2 className="type-body-strong text-ink">Breakdown</h2>
-            <span className="truncate type-small text-muted-ink">
-              {title}
-              {parts.calls > 0 && only.length > 0 && (
-                <span className="text-muted-soft"> · {only.join(' · ')}</span>
+    <div className="mx-auto flex h-full max-w-[1040px] animate-[rise-in_300ms_var(--ease-out)] gap-8 px-6 pt-[5vh] pb-8">
+      <aside className="flex w-[232px] shrink-0 flex-col overflow-y-auto">
+        <SidebarSection className="mt-0">Usage</SidebarSection>
+        {nav(
+          'all',
+          scope.kind === 'all' && kind === null,
+          () => go({kind: 'all'}, null),
+          <LayersIcon size={14} />,
+          'Everything',
+          all.total,
+        )}
+        <SidebarSection className="mt-5">Work</SidebarSection>
+        <div className="flex flex-col gap-0.5">{kindRows('work')}</div>
+        <SidebarSection className="mt-5">Memory</SidebarSection>
+        <div className="flex flex-col gap-0.5">{kindRows('memory')}</div>
+        {all.projects.length > 0 && (
+          <>
+            <SidebarSection className="mt-5">Projects</SidebarSection>
+            <div className="flex flex-col gap-0.5">
+              {all.projects.map(p =>
+                nav(
+                  p.id,
+                  scope.kind === 'project' && scope.id === p.id,
+                  () => go({kind: 'project', id: p.id}, null),
+                  <ProjectGlyph icon={lookup.project(p.id)?.icon} size={14} />,
+                  p.label,
+                  p.cost,
+                ),
+              )}
+            </div>
+          </>
+        )}
+        {all.models.length > 0 && (
+          <>
+            <SidebarSection className="mt-5">Models</SidebarSection>
+            <div className="flex flex-col gap-0.5">
+              {all.models.map(p =>
+                nav(
+                  p.id,
+                  scope.kind === 'model' && scope.id === p.id,
+                  () => go({kind: 'model', id: p.id}, null),
+                  <CpuIcon size={14} />,
+                  p.label,
+                  p.cost,
+                ),
+              )}
+            </div>
+          </>
+        )}
+      </aside>
+
+      <main className="flex min-w-0 flex-1 flex-col gap-6">
+        <header className="flex items-start gap-3">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="flex items-center gap-2 type-small text-muted-ink">
+              {scope.kind === 'project' && (
+                <ProjectGlyph icon={lookup.project(scope.id)?.icon} size={13} />
+              )}
+              {scope.kind === 'all' && k ? (
+                <>
+                  <k.icon size={13} />
+                  {k.label}
+                </>
+              ) : (
+                scopeTitle
+              )}
+              {scope.kind !== 'all' && k && (
+                <KindChip label={k.label} onClear={() => setKind(null)} />
               )}
             </span>
-            {onClear && (
-              <button
-                type="button"
-                onClick={onClear}
-                className="cursor-pointer type-caption text-muted-ink underline-offset-2 hover:text-ink hover:underline"
-              >
-                Show all days
-              </button>
-            )}
+            <span
+              className="type-display text-ink tabular-nums [--text-display-size:30px]"
+              title={usd(b.total)}
+            >
+              {b.estimated ? '~' : ''}
+              {usdCents(b.total)}
+            </span>
+            <span className="type-caption text-muted-ink">
+              {selected ? (
+                <>
+                  {dayLabel(selected)}{' '}
+                  <button
+                    type="button"
+                    onClick={() => setSelected(null)}
+                    className="cursor-pointer underline-offset-2 hover:text-ink hover:underline"
+                  >
+                    (show all days)
+                  </button>
+                </>
+              ) : (
+                `in the last ${range} days`
+              )}
+              {' · '}
+              {(scope.kind !== 'all' || k) &&
+                `${percent(b.total, all.total)} of all spend · `}
+              {plural(b.calls, 'call')}
+              {k && scope.kind === 'all' && ` · ${k.about.toLowerCase()}`}
+            </span>
           </div>
-          <span
-            className="shrink-0 type-body-strong text-ink tabular-nums"
-            title={usd(parts.total)}
-          >
-            {parts.estimated ? '~' : ''}
-            {usdCents(parts.total)}
-          </span>
-        </div>
+          <ChipSelect
+            align="end"
+            label={`Last ${range} days`}
+            value={range}
+            onValueChange={v => {
+              setRange(v as Range);
+              if (selected && !lastDays(Number(v)).includes(selected))
+                setSelected(null);
+            }}
+            options={RANGES.map(r => ({value: r, label: `Last ${r} days`}))}
+          />
+        </header>
 
-        {parts.calls === 0 ? (
-          <p className="type-small text-muted-ink">
-            No model calls on this day.
-          </p>
-        ) : (
-          parts.total > 0 &&
-          (parts.memory.calls > 0 ? (
-            // The agent's calls and observational memory's on one scale, so memory's share reads at a glance.
-            <div className="flex flex-col gap-2.5">
-              <CostRow
-                label={`Agent · ${plural(agentCalls, 'call')}`}
-                cost={agentCost}
-                total={parts.total}
-                title="The agent's own model calls, subagents, thread titles and reviews included"
-              >
-                <PartsBar parts={agentParts} total={agentCost} />
-              </CostRow>
-              <CostRow
-                label={`Memory · ${plural(parts.memory.calls, 'call')}`}
-                cost={parts.memory.cost}
-                total={parts.total}
-                title="Memory's own model calls: condensing long threads into observations, reviewing them, and tidying memory"
-              >
-                <div
-                  className={cn(
-                    'h-2 min-w-0.5 rounded-(--radius-pill) opacity-75',
-                    MEMORY_COST_COLOR,
-                  )}
-                />
-              </CostRow>
-              <div className="pl-[192px]">
-                <PartsLegend parts={agentParts} total={agentCost} />
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <PartsBar parts={agentParts} total={agentCost} />
-              <PartsLegend parts={agentParts} total={agentCost} />
-            </div>
-          ))
+        <SpendChart
+          totals={totals}
+          selected={selected}
+          onSelect={setSelected}
+        />
+
+        {/* The scope split by kind; picking one narrows the page to it. Hidden once a kind is the whole scope. */}
+        {!(scope.kind === 'all' && kind) && here.total > 0 && (
+          <KindSplit
+            costs={here.kinds}
+            total={here.total}
+            picked={kind}
+            onPick={id => {
+              setKind(kind === id ? null : id);
+              reset();
+            }}
+          />
         )}
+
+        <section className="flex flex-col gap-1">
+          <div className="flex items-center justify-between pb-1">
+            <h2 className="type-small font-semibold text-ink">
+              Threads{' '}
+              <span className="font-normal text-muted-ink tabular-nums">
+                {b.threads.length}
+              </span>
+            </h2>
+            <Pager {...pager} />
+          </div>
+          {b.calls === 0 ? (
+            <p className="type-small text-muted-ink">
+              No model calls here {selected ? 'on this day' : 'in this range'}.
+            </p>
+          ) : (
+            <div className="-mx-2 flex flex-col">
+              {visible.map(t => {
+                const p = lookup.project(t.projectId);
+                const share = b.total > 0 ? t.cost / b.total : 0;
+                const dreaming = t.id === NO_THREAD;
+                const detail = dreaming
+                  ? 'every project'
+                  : scope.kind === 'model'
+                    ? p?.name
+                    : lookup.model(t.id);
+
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    disabled={dreaming}
+                    title={`${t.label}: ${plural(t.calls, 'model call')}${dreaming ? '' : '. Open the thread.'}`}
+                    onClick={() => onOpenThread(t.id)}
+                    className="group relative flex h-9 cursor-pointer items-center gap-2.5 overflow-hidden rounded-(--radius-sm) px-2 text-left transition-colors duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover disabled:cursor-default disabled:hover:bg-transparent"
+                  >
+                    {/* Its share of the scope, as a hairline under the row. */}
+                    <span
+                      className="absolute bottom-0 left-2 h-[2px] rounded-full bg-accent-3/50"
+                      style={{width: `calc((100% - 16px) * ${share})`}}
+                    />
+                    <span className="relative flex min-w-0 flex-1 items-center gap-2.5">
+                      {scope.kind !== 'project' &&
+                        (dreaming ? (
+                          <DreamIcon size={14} className="shrink-0" />
+                        ) : (
+                          <ProjectGlyph icon={p?.icon} size={14} />
+                        ))}
+                      <span className="truncate type-small text-body-strong">
+                        {t.label}
+                      </span>
+                      {detail && (
+                        <span className="shrink-0 type-caption text-muted-soft">
+                          {detail}
+                        </span>
+                      )}
+                    </span>
+                    <span className="relative w-10 text-right type-caption text-muted-soft tabular-nums">
+                      {percent(t.cost, b.total)}
+                    </span>
+                    <span
+                      className="relative w-20 text-right type-small text-ink tabular-nums"
+                      title={usd(t.cost)}
+                    >
+                      {usdCents(t.cost)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
         {notes.length > 0 && (
           <ul className="flex flex-col gap-0.5 border-hairline-soft border-t pt-3 type-caption text-muted-soft">
@@ -339,132 +419,93 @@ function BreakdownPanel({
             ))}
           </ul>
         )}
-      </Panel>
-
-      {parts.calls > 0 && lists.length > 0 && (
-        <div
-          className={cn(
-            'grid items-start gap-4',
-            lists.length > 1 && 'md:grid-cols-2',
-          )}
-        >
-          {lists.map(l => (
-            <SliceList
-              key={l.title}
-              title={l.title}
-              slices={l.slices}
-              total={parts.total}
-              pageSize={5}
-              className={cn(rise, '[animation-delay:40ms]')}
-            />
-          ))}
-        </div>
-      )}
-
-      {parts.calls > 0 && (
-        <SliceList
-          title="Threads"
-          slices={parts.threads}
-          total={parts.total}
-          pageSize={8}
-          detail={manyProjects ? s => projectName(s.projectId) : undefined}
-          onOpen={onOpenThread}
-          className={cn(rise, '[animation-delay:80ms]')}
-        />
-      )}
-    </Fragment>
+      </main>
+    </div>
   );
 }
 
-/** Observational memory's calls in the cost rows; apart from the token colours, which it isn't one of. */
-const MEMORY_COST_COLOR = 'bg-[#8a6fd1]';
+/** One bar split by kind, with a legend whose items narrow the page to that kind. */
+function KindSplit({
+  costs,
+  total,
+  picked,
+  onPick,
+}: {
+  costs: ReadonlyMap<UsageKind, {cost: number}>;
+  total: number;
+  picked: UsageKind | null;
+  onPick: (k: UsageKind) => void;
+}) {
+  const cost = (id: UsageKind) => costs.get(id)?.cost ?? 0;
+  const kinds = KINDS.filter(x => cost(x.id) > 0).sort(
+    (a, b) => cost(b.id) - cost(a.id),
+  );
+
+  return (
+    <section className="flex flex-col gap-2.5">
+      <div
+        className="flex h-1.5 gap-0.5 overflow-hidden rounded-full"
+        aria-hidden
+      >
+        {kinds.map(x => (
+          <span
+            key={x.id}
+            className={cn(
+              'h-full min-w-[3px] transition-opacity',
+              x.color,
+              picked && picked !== x.id && 'opacity-25',
+            )}
+            style={{flexGrow: cost(x.id) / total}}
+          />
+        ))}
+      </div>
+      <div className="-mx-1.5 flex flex-wrap gap-x-1 gap-y-0.5">
+        {kinds.map(x => (
+          <button
+            key={x.id}
+            type="button"
+            title={x.about}
+            aria-pressed={picked === x.id}
+            onClick={() => onPick(x.id)}
+            className={cn(
+              'flex h-6 cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-1.5 type-caption text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink',
+              picked === x.id && 'bg-floor-hover text-ink',
+              picked && picked !== x.id && 'opacity-60',
+            )}
+          >
+            <span className={cn('size-1.5 rounded-full', x.color)} />
+            {x.label}
+            <span className="text-ink tabular-nums">
+              {usdCents(cost(x.id))}
+            </span>
+            <span className="text-muted-soft tabular-nums">
+              {percent(cost(x.id), total)}
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function KindChip({label, onClear}: {label: string; onClear: () => void}) {
+  return (
+    <span className="flex h-5 items-center gap-1 rounded-full bg-floor-hover pr-1 pl-2 type-caption text-ink">
+      {label}
+      <button
+        type="button"
+        aria-label="Show every kind"
+        onClick={onClear}
+        className="flex size-3.5 cursor-pointer items-center justify-center rounded-full text-muted-ink hover:text-ink"
+      >
+        <XIcon size={10} />
+      </button>
+    </span>
+  );
+}
 
 function plural(n: number, word: string): string {
   return `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
-}
-
-/** A bar split by kind of token. */
-function PartsBar({parts, total}: {parts: Breakdown['parts']; total: number}) {
-  return (
-    <div
-      className="flex h-2 gap-px overflow-hidden rounded-(--radius-pill) bg-surface-card"
-      aria-hidden
-    >
-      {COST_PARTS.filter(p => parts[p.key] > 0).map(p => (
-        <div
-          key={p.key}
-          className={cn('h-full min-w-0.5 opacity-75', p.color)}
-          style={{
-            width: `${(parts[p.key] / Math.max(total, Number.EPSILON)) * 100}%`,
-          }}
-        />
-      ))}
-    </div>
-  );
-}
-
-function PartsLegend({
-  parts,
-  total,
-}: {
-  parts: Breakdown['parts'];
-  total: number;
-}) {
-  return (
-    <div className="flex flex-wrap gap-x-4 gap-y-1 type-caption text-muted-ink tabular-nums">
-      {COST_PARTS.filter(p => parts[p.key] > 0).map(p => (
-        <span key={p.key} className="inline-flex items-center gap-1.5">
-          <span className={cn('size-1.5 rounded-full opacity-75', p.color)} />
-          {p.label}
-          <span className="text-body-strong" title={usd(parts[p.key])}>
-            {usdCents(parts[p.key])}
-          </span>
-          <span className="text-muted-soft">
-            {percent(parts[p.key], total)}
-          </span>
-        </span>
-      ))}
-    </div>
-  );
-}
-
-/** One labelled row of the cost, its bar as wide as its share of `total`. */
-function CostRow({
-  label,
-  cost,
-  total,
-  title,
-  children,
-}: {
-  label: string;
-  cost: number;
-  total: number;
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className="grid grid-cols-[180px_1fr_120px] items-center gap-3 type-caption"
-      title={title}
-    >
-      <span className="truncate text-muted-ink">{label}</span>
-      <div className="flex">
-        <div
-          style={{width: `${(cost / Math.max(total, Number.EPSILON)) * 100}%`}}
-        >
-          {children}
-        </div>
-      </div>
-      <span className="flex justify-end gap-1.5 tabular-nums">
-        <span className="text-body-strong" title={usd(cost)}>
-          {usdCents(cost)}
-        </span>
-        <span className="w-8 text-right text-muted-soft">
-          {percent(cost, total)}
-        </span>
-      </span>
-    </div>
-  );
 }
 
 /** Whole percent of `total`, or "<1%" for a sliver that would otherwise read as nothing. */
@@ -473,166 +514,6 @@ function percent(part: number, total: number): string {
   const p = (part / total) * 100;
 
   return p > 0 && p < 1 ? '<1%' : `${Math.round(p)}%`;
-}
-
-const ROW =
-  'flex items-center gap-3 rounded-(--radius-sm) px-2 py-1.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out)';
-
-/**
- * A ranked list in its own card, as one aligned table: name, then a short bar and percent for its share of the total,
- * then the amount. Columns line up across rows so amounts can be compared down the right edge. Lists longer than
- * `pageSize` page through with the arrows in the card's header.
- */
-function SliceList<S extends Slice>({
-  title,
-  slices,
-  total,
-  pageSize,
-  detail,
-  onOpen,
-  className,
-}: {
-  title: string;
-  slices: S[];
-  total: number;
-  pageSize: number;
-  /** A muted label after the name, such as the thread's project. */
-  detail?: (s: S) => string;
-  onOpen?: (id: string) => void;
-  className?: string;
-}) {
-  const [page, setPage] = useState(0);
-  if (slices.length === 0) return null;
-  const pages = Math.ceil(slices.length / pageSize);
-  const current = Math.min(page, pages - 1);
-  const start = current * pageSize;
-  const visible = slices.slice(start, start + pageSize);
-  // A short last page keeps its full height, so the card and anything below it don't jump while paging.
-  const filler = pages > 1 ? pageSize - visible.length : 0;
-
-  return (
-    <Panel className={cn('min-w-0 gap-2', className)}>
-      <div className="flex h-6 items-center justify-between gap-3">
-        <h2 className="type-caption font-medium text-muted-ink">
-          {title}
-          <span className="ml-1.5 text-muted-soft tabular-nums">
-            {slices.length}
-          </span>
-        </h2>
-        {pages > 1 && (
-          <Pager
-            label={`${start + 1}–${start + visible.length} of ${slices.length}`}
-            onPrev={current > 0 ? () => setPage(current - 1) : undefined}
-            onNext={
-              current < pages - 1 ? () => setPage(current + 1) : undefined
-            }
-          />
-        )}
-      </div>
-      {/* Rows bleed into the padding so their text lines up with the heading while the hover fill has room. */}
-      <div className="-mx-2 flex flex-col">
-        {visible.map((s, i) => {
-          const share = total > 0 ? s.cost / total : 0;
-          const body: ReactNode = (
-            <>
-              <span className="min-w-0 flex-1 truncate type-small text-body-strong">
-                {s.label}
-              </span>
-              {detail && (
-                <span className="max-w-[30%] shrink-0 truncate type-caption text-muted-soft">
-                  {detail(s)}
-                </span>
-              )}
-              <span
-                className="h-1.5 w-16 shrink-0 overflow-hidden rounded-(--radius-pill) bg-surface-card"
-                aria-hidden
-              >
-                <span
-                  className="block h-full min-w-px origin-left animate-[bar-grow-x_520ms_var(--ease-out)_both] rounded-(--radius-pill) bg-accent-3"
-                  style={{
-                    width: `${share * 100}%`,
-                    animationDelay: `${Math.min(i, 12) * 30}ms`,
-                  }}
-                />
-              </span>
-              <span className="w-9 shrink-0 text-right type-caption text-muted-soft tabular-nums">
-                {percent(s.cost, total)}
-              </span>
-              <span
-                className="w-16 shrink-0 text-right type-small text-ink tabular-nums"
-                title={usd(s.cost)}
-              >
-                {usdCents(s.cost)}
-              </span>
-            </>
-          );
-
-          const calls = `${s.calls} model ${s.calls === 1 ? 'call' : 'calls'}`;
-
-          return onOpen ? (
-            <button
-              key={s.id}
-              type="button"
-              title={`${s.label}: ${calls}. Open the thread.`}
-              onClick={() => onOpen(s.id)}
-              className={cn(ROW, 'cursor-pointer hover:bg-floor-hover')}
-            >
-              {body}
-            </button>
-          ) : (
-            <div key={s.id} title={calls} className={ROW}>
-              {body}
-            </div>
-          );
-        })}
-        {Array.from({length: filler}, (_, i) => (
-          // Placeholders have nothing else to key on.
-          <div key={i} className={ROW} aria-hidden>
-            <span className="type-small">&nbsp;</span>
-          </div>
-        ))}
-      </div>
-    </Panel>
-  );
-}
-
-function Pager({
-  label,
-  onPrev,
-  onNext,
-}: {
-  label: string;
-  onPrev?: () => void;
-  onNext?: () => void;
-}) {
-  const arrow =
-    'grid size-6 cursor-pointer place-items-center rounded-(--radius-sm) text-muted-ink transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink disabled:cursor-default disabled:text-muted-soft/50 disabled:hover:bg-transparent';
-
-  return (
-    <div className="flex items-center gap-1">
-      <span className="mr-1 type-caption text-muted-soft tabular-nums">
-        {label}
-      </span>
-      <button
-        type="button"
-        aria-label="Previous page"
-        disabled={!onPrev}
-        onClick={onPrev}
-        className={arrow}
-      >
-        <ChevronLeftIcon size={12} />
-      </button>
-      <button
-        type="button"
-        aria-label="Next page"
-        disabled={!onNext}
-        onClick={onNext}
-        className={arrow}
-      >
-        <ChevronRightIcon size={12} />
-      </button>
-    </div>
-  );
 }
 
 function NoUsage() {

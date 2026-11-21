@@ -1,5 +1,7 @@
 import type {UsageEntry, UsageReport} from '@n8n-loop/protocol/host-api/types';
 
+import {kindOf, type UsageKind} from './kinds';
+
 /** A local calendar day as YYYY-MM-DD, matching the days in a usage report. */
 function dayKey(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -54,10 +56,6 @@ export function priceEntries(report: UsageReport): PricedEntry[] {
   return report.entries;
 }
 
-/** Observational memory's work, and its upkeep: reviews, classifying, dreaming. */
-export const isMemory = (e: Pick<UsageEntry, 'feature'>) =>
-  e.feature.startsWith('memory.');
-
 export interface DayTotal {
   day: string;
   cost: number;
@@ -100,11 +98,11 @@ export interface Slice {
 export interface Breakdown {
   total: number;
   parts: Record<CostPart, number>;
+  /** What each kind of call cost: the agent's turns, subagents, reviews, memory's. */
+  kinds: Map<UsageKind, Slice>;
   models: Slice[];
   projects: Slice[];
   threads: (Slice & {projectId: string})[];
-  /** What memory's model calls cost (observing, reflecting, reviews, dreaming); part of the total. */
-  memory: {cost: number; calls: number; parts: Record<CostPart, number>};
   calls: number;
   /** Calls on models without listed prices; their tokens aren't in the totals. */
   unpricedCalls: number;
@@ -116,7 +114,7 @@ export interface Breakdown {
   approximate: boolean;
 }
 
-/** Where the money went across `days`: by kind of token, model, project and thread, largest first. */
+/** Where the money went across `days`: by kind of token and of call, model, project and thread, largest first. */
 export function breakdown(
   entries: readonly PricedEntry[],
   days: ReadonlySet<string>,
@@ -125,14 +123,10 @@ export function breakdown(
   const result: Breakdown = {
     total: 0,
     parts: {input: 0, cacheRead: 0, cacheWrite: 0, output: 0},
+    kinds: new Map(),
     models: [],
     projects: [],
     threads: [],
-    memory: {
-      cost: 0,
-      calls: 0,
-      parts: {input: 0, cacheRead: 0, cacheWrite: 0, output: 0},
-    },
     calls: 0,
     unpricedCalls: 0,
     unreportedCalls: 0,
@@ -144,10 +138,10 @@ export function breakdown(
   const projects = new Map<string, Slice>();
   const threads = new Map<string, Slice & {projectId: string}>();
 
-  const add = <S extends Slice>(
-    map: Map<string, S>,
+  const add = <K extends string, S extends Slice>(
+    map: Map<K, S>,
     make: () => S,
-    id: string,
+    id: K,
     cost: number,
     calls: number,
   ) => {
@@ -171,11 +165,14 @@ export function breakdown(
     const cost = e.cost.total;
     result.total += cost;
 
-    if (isMemory(e)) {
-      result.memory.cost += cost;
-      result.memory.calls += e.calls;
-      for (const p of COST_PARTS) result.memory.parts[p.key] += e.cost[p.key];
-    }
+    const kind = kindOf(e.feature);
+    add(
+      result.kinds,
+      () => ({id: kind, label: kind, cost: 0, calls: 0}),
+      kind,
+      cost,
+      e.calls,
+    );
 
     result.estimated ||= e.cost.estimated;
     for (const p of COST_PARTS) result.parts[p.key] += e.cost[p.key];
@@ -188,9 +185,9 @@ export function breakdown(
       e.calls,
     );
 
-    // Work no project or thread owns (dreaming, memory upkeep) counts in the total and by model only.
+    // Work no project owns (dreaming, memory upkeep) counts under no project, and as one row, '', among threads.
     const projectId = e.projectId;
-    const threadId = e.threadId;
+    const threadId = e.threadId ?? '';
 
     if (projectId)
       add(
@@ -206,20 +203,19 @@ export function breakdown(
         e.calls,
       );
 
-    if (threadId)
-      add(
-        threads,
-        () => ({
-          id: threadId,
-          label: names.thread(threadId),
-          projectId: projectId ?? '',
-          cost: 0,
-          calls: 0,
-        }),
-        threadId,
-        cost,
-        e.calls,
-      );
+    add(
+      threads,
+      () => ({
+        id: threadId,
+        label: names.thread(threadId),
+        projectId: projectId ?? '',
+        cost: 0,
+        calls: 0,
+      }),
+      threadId,
+      cost,
+      e.calls,
+    );
   }
 
   const byCost = (a: Slice, b: Slice) => b.cost - a.cost;

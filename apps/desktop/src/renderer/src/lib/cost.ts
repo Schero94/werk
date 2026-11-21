@@ -92,9 +92,9 @@ export function threadCost(spend: ThreadSpend | null): number | undefined {
   return spend && spend.calls > spend.unpriced ? spend.cost : undefined;
 }
 
-/** Dollars rounded to cents, for compact labels: $0.08, $2.28. Amounts under a cent read "<$0.01". */
+/** Dollars rounded to cents, for compact labels: $0.08, $2.28, $1,367.91. Amounts under a cent read "<$0.01". */
 export function usdCents(n: number): string {
   if (n > 0 && n < 0.005) return '<$0.01';
 
-  return `$${n.toFixed(2)}`;
+  return `$${n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
 }
