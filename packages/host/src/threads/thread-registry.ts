@@ -381,10 +381,11 @@ export class ThreadRegistry {
   retarget(
     id: string,
     mounts: Parameters<NonNullable<Runtime['sandbox']['retarget']>>[0],
+    opts?: {unrelated?: boolean},
   ): boolean {
     const t = this.live.get(id);
     if (!t?.session || !t.sandbox?.retarget) return false;
-    t.sandbox.retarget(mounts);
+    t.sandbox.retarget(mounts, opts);
 
     return true;
   }

@@ -6,6 +6,7 @@ import {McpProposalCard} from '@/features/mcp';
 import {MemoryProposalCard} from '@/features/memory/memory-proposal-card';
 import {SettingsProposalCard} from '@/features/settings';
 import {ThreadProposalCard} from '@/features/threads/thread-proposal-card';
+import {ProjectProposalCard} from '@/features/worktrees/project-proposal-card';
 import {WorktreeProposalCard} from '@/features/worktrees/worktree-proposal-card';
 
 import type {ApprovalItem, ToolItem} from './group-items';
@@ -22,6 +23,7 @@ const CARDS: {
   settings: SettingsProposalCard,
   memory: MemoryProposalCard,
   worktree: WorktreeProposalCard,
+  project: ProjectProposalCard,
   thread: ThreadProposalCard,
 };
 

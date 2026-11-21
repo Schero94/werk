@@ -83,11 +83,12 @@ export class LocalSandbox implements Sandbox {
    * Points the sandbox at other folders, e.g. a worktree of the same repository, without rebuilding it. Everything
    * checked first: a bad list changes nothing. Commands already running keep the folder they started in.
    */
-  retarget(mounts: readonly Mount[]): void {
+  retarget(mounts: readonly Mount[], opts: {unrelated?: boolean} = {}): void {
     const next = checkMounts(mounts);
     // Paths the agent already holds into the old folders would otherwise count as "outside the workspace", and an
-    // approval would let them write the checkout the thread just left. They're refused, naming the new path.
-    const moved = this.mounts
+    // approval would let them write the checkout the thread just left. They're refused, naming the new path. Another
+    // project's folders aren't copies of these, whatever their names.
+    const moved = (opts.unrelated ? [] : this.mounts)
       .map(m => ({from: m.path, to: next.find(n => n.name === m.name)?.path}))
       .filter(
         (m): m is {from: string; to: string} => !!m.to && m.to !== m.from,

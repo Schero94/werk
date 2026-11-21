@@ -10,6 +10,11 @@ export {
 } from './control/capabilities/app/app-tool.ts';
 export {appTools} from './control/capabilities/app/app-tools.ts';
 export {memoryTools} from './control/capabilities/app/memory-tool.ts';
+export type {
+  OtherPlace,
+  ProjectHost,
+  ProjectPlan,
+} from './control/capabilities/app/project-tool.ts';
 export type {SettingsHost} from './control/capabilities/app/settings-tool.ts';
 export type {
   ThreadPlan,

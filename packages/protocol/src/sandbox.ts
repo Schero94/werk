@@ -82,9 +82,11 @@ export interface Sandbox {
   resolve(workspacePath: string): string;
   /**
    * Points the sandbox at other folders mid-session, e.g. when its thread moves to a worktree. Validates first, so a
-   * bad list changes nothing. Absent where folders can't change without a new sandbox.
+   * bad list changes nothing. Absent where folders can't change without a new sandbox. `unrelated` when the new
+   * folders aren't copies of the old ones (another project's): the old ones are then just outside the workspace,
+   * rather than refused as moved.
    */
-  retarget?(mounts: readonly Mount[]): void;
+  retarget?(mounts: readonly Mount[], opts?: {unrelated?: boolean}): void;
   /** Like `resolve`, except the root of a multi-folder workspace expands to every mount. */
   locate(workspacePath: string): Location[];
   readFile(workspacePath: string): Promise<string>;

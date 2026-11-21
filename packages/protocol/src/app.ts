@@ -74,6 +74,18 @@ export const AppProposal = z.discriminatedUnion('domain', [
     reason: z.string().max(500).optional(),
   }),
   z.object({
+    domain: z.literal('project'),
+    /** The project the thread would move to; it works in that project's main checkout. */
+    projectId: z.string(),
+    /** The project the thread is in now and the one it would move to, by name. */
+    from: z.string().max(200),
+    to: z.string().max(200),
+    /** The folders it would work in. */
+    folders: z.array(z.string().max(1000)).max(50),
+    /** Why the agent offers the move, in its words. */
+    reason: z.string().max(500).optional(),
+  }),
+  z.object({
     domain: z.literal('thread'),
     /** The id the new thread gets, chosen when it's proposed so the card can open it once it has started. */
     threadId: z.string().min(1).max(100),
@@ -112,6 +124,7 @@ export const APP_TOOLS = {
   settings: 'loop_settings',
   memory: 'memory',
   worktree: 'loop_worktree',
+  project: 'loop_project',
   thread: 'loop_threads',
 } as const satisfies Record<AppDomain, string>;
 
@@ -123,6 +136,7 @@ export function describeProposal(p: AppProposal): string {
     return p.action === 'create'
       ? `Move this thread to a new worktree on ${p.branch}`
       : `Move this thread to ${p.to}`;
+  if (p.domain === 'project') return `Move this thread to the ${p.to} project`;
   if (p.domain === 'thread')
     return p.newWorktree
       ? `Start a new thread in a new worktree on ${p.newWorktree.branch}: ${p.title}`

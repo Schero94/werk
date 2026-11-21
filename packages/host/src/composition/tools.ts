@@ -18,6 +18,7 @@ import {resolveSubagentModel} from '../runtime';
 import type {ThreadRegistry} from '../threads/thread-registry';
 import {threadStarterHost} from '../threads/thread-starter';
 import {threadWorktreeHost} from '../worktrees/thread-move';
+import {threadProjectHost} from '../worktrees/thread-project';
 
 type ExtraTools = ConstructorParameters<typeof ThreadRegistry>[0]['extraTools'];
 
@@ -150,6 +151,11 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ...(store.thread(threadId)?.placement !== 'cloud' && {
           worktree: threadWorktreeHost(ctx, threadId),
         }),
+        // Offering a move waits on a card, which nobody answers in an automation's run.
+        ...(store.thread(threadId)?.placement !== 'cloud' &&
+          !store.thread(threadId)?.automationId && {
+            project: threadProjectHost(ctx, threadId),
+          }),
         threads: threadStarterHost(ctx, threadId),
         // Read on each call, so a change applies at once.
         autoApprove: {

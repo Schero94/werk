@@ -4,6 +4,11 @@ import type {ToolProvider} from '../providers.ts';
 import type {Tool} from '../tools/define-tool.ts';
 import type {Tools} from '../tools/registry.ts';
 import type {ToolNamespace} from '../tools/tool-catalog.ts';
+import {
+  otherPlaceNotes,
+  type ProjectHost,
+  projectAppTool,
+} from './project-tool.ts';
 import {type SettingsAppToolOptions, settingsAppTool} from './settings-tool.ts';
 import {type ThreadStarterHost, threadAppTool} from './thread-tool.ts';
 import {type WorktreeHost, worktreeAppTool} from './worktree-tool.ts';
@@ -19,6 +24,11 @@ export interface AppToolsOptions {
   settings?: SettingsAppToolOptions;
   /** Moving the thread into worktrees; only for hosts that make them, and threads in a git project. */
   worktree?: WorktreeHost;
+  /**
+   * Moving the thread to another project, and noticing (once a thread) that it works in another project or checkout;
+   * only for hosts that keep projects, and never for subagents, which work for a thread they can't move.
+   */
+  project?: ProjectHost;
   /** Starting other threads; only for hosts that keep threads. */
   threads?: ThreadStarterHost;
   /** Which of these changes the user lets run without a card; each asks when absent or false. */
@@ -41,6 +51,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
         autoApprove: opts.autoApprove.worktree,
       }),
     });
+  if (opts.project) deferred[APP_TOOLS.project] = projectAppTool(opts.project);
   if (opts.threads)
     deferred[APP_TOOLS.thread] = threadAppTool(opts.threads, {
       ...(opts.autoApprove?.threads && {
@@ -50,7 +61,13 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
         autoApproveWorktree: opts.autoApprove.worktree,
       }),
     });
-  if (!opts.mcp && !opts.settings && !opts.worktree && !opts.threads)
+  if (
+    !opts.mcp &&
+    !opts.settings &&
+    !opts.worktree &&
+    !opts.project &&
+    !opts.threads
+  )
     return {tools};
   const where = [
     ...(opts.mcp ? [APP_TOOLS.mcp] : []),
@@ -77,6 +94,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     summary:
       "n8n Loop's settings: this thread's model, reasoning effort, approval policy, enabled models and API keys" +
       (opts.worktree ? '; moving this thread into a git worktree' : '') +
+      (opts.project ? '; moving this thread to another project' : '') +
       (opts.threads ? '; starting new threads' : ''),
     tools: deferred,
   };
@@ -85,5 +103,6 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     tools,
     ...(Object.keys(deferred).length ? {deferred: [namespace]} : {}),
     sections: [{slot: 'app', title: "n8n Loop's own setup", body}],
+    ...(opts.project && {notes: [otherPlaceNotes(opts.project)]}),
   };
 }

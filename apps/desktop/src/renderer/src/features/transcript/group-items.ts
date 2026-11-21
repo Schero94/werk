@@ -35,6 +35,12 @@ export type Grouped =
    * progress is worth seeing.
    */
   | {kind: 'agents'; id: string; calls: ToolItem[]}
+  /** Threads the agent started one after another, approved and not failed, shown together as one card. */
+  | {
+      kind: 'threads';
+      id: string;
+      items: {approval: ApprovalItem; call?: ToolItem}[];
+    }
   /** A change to Rokura the agent proposed, with the tool call applying it. */
   | {kind: 'proposal'; id: string; approval: ApprovalItem; call?: ToolItem}
   /** Questions the agent asked, standing in for the `ask_user` call; they stay in place once answered. */
@@ -230,12 +236,25 @@ function groupActivity(items: Item[]): Grouped[] {
     }
 
     if (item.kind === 'approval' && item.action.kind === 'app') {
-      out.push({
-        kind: 'proposal',
-        id: item.id,
-        approval: item,
-        call: item.callId ? calls.get(item.callId) : undefined,
-      });
+      const call = item.callId ? calls.get(item.callId) : undefined;
+
+      if (
+        item.action.proposal.domain === 'thread' &&
+        item.status === 'approved' &&
+        call?.status !== 'error'
+      ) {
+        const last = out.at(-1);
+        if (last?.kind === 'threads') last.items.push({approval: item, call});
+        else
+          out.push({
+            kind: 'threads',
+            id: `threads-${item.id}`,
+            items: [{approval: item, call}],
+          });
+        continue;
+      }
+
+      out.push({kind: 'proposal', id: item.id, approval: item, call});
 
       continue;
     }
@@ -367,6 +386,7 @@ export const APP_TOOL_LABELS: Record<string, string> = {
   [APP_TOOLS.mcp]: 'checked MCP servers',
   [APP_TOOLS.settings]: 'checked settings',
   [APP_TOOLS.worktree]: 'checked worktrees',
+  [APP_TOOLS.project]: 'checked projects',
   [APP_TOOLS.thread]: 'checked threads',
   // Their names before the rename, so older threads still read the same.
   rokura_mcp: 'checked MCP servers',
@@ -406,7 +426,11 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
     const mcp = parseMcpToolName(i.tool);
 
     if (mcp) {
-      const s = servers.get(mcp.server) ?? {tools: new Set<string>(), count: 0};
+      const s = servers.get(mcp.server) ?? {
+        tools: new Set<string>(),
+        count: 0,
+      };
+
       s.tools.add(mcp.tool.replace(/_/g, ' '));
       s.count++;
       servers.set(mcp.server, s);
@@ -462,7 +486,9 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
   if (parts.length === 0) return [{text: 'Reviewed changes'}];
   const first = parts[0]!;
   if (!first.mcp)
-    parts[0] = {text: first.text.charAt(0).toUpperCase() + first.text.slice(1)};
+    parts[0] = {
+      text: first.text.charAt(0).toUpperCase() + first.text.slice(1),
+    };
 
   return parts;
 }

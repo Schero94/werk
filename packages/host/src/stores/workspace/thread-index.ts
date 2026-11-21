@@ -202,6 +202,16 @@ export class ThreadIndex {
     this.file.save();
   }
 
+  /** Moves a thread to another project's main checkout. */
+  setProject(threadId: string, projectId: string): void {
+    this.file.refresh();
+    const t = this.get(threadId);
+    if (!t) return;
+    t.projectId = projectId;
+    t.worktreeId = null;
+    this.file.save();
+  }
+
   /** Moves a removed worktree's threads to Local, unsaved. */
   leaveWorktree(worktreeId: string): void {
     for (const t of this.file.data.threads)

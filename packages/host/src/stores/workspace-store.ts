@@ -196,6 +196,11 @@ export class WorkspaceStore {
     this.threadIndex.setWorktree(threadIds, worktreeId);
   }
 
+  /** Moves a thread to another project, working in its main checkout; callers tell the windows. */
+  setThreadProject(threadId: string, projectId: string): void {
+    this.threadIndex.setProject(threadId, projectId);
+  }
+
   createProject(input: ProjectInput): StoredProject {
     return this.projectRepo.create(input);
   }
