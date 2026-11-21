@@ -5,6 +5,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import {
   ArrowRightIcon,
+  ChevronDownIcon,
   GitBranchIcon,
   GitForkIcon,
   PlugIcon,
@@ -432,12 +433,9 @@ export function PixelDither() {
   return host ? createPortal(canvas, host) : canvas;
 }
 
-const titlePickerClass =
-  'cursor-pointer underline decoration-muted-soft decoration-dotted underline-offset-4 outline-none hover:decoration-ink data-popup-open:decoration-ink';
-
 /**
- * " on <place>" in the greeting: where the new thread starts, Local by its branch or a worktree by its name, with a menu
- * to start it elsewhere. Only shown when the project has worktrees on this machine; with just the main checkout
+ * "on <place>" under the greeting: where the new thread starts, Local by its branch or a worktree by its name, as a
+ * menu to start it elsewhere. Only shown when the project has worktrees on this machine; with just the main checkout
  * there is nothing to choose.
  */
 function PlacePicker({
@@ -486,16 +484,23 @@ function PlacePicker({
     [...new Set(w.repos.map(r => r.branch))].join(', ');
 
   const localName = placement === 'cloud' ? 'Cloud' : 'Local';
+  const name = current ? current.name : (branch ?? localName);
+  const Icon = current ? GitForkIcon : GitBranchIcon;
 
   return (
-    <>
-      {' on '}
+    <p className="inline-flex max-w-56 items-center gap-1 text-[13px] text-muted-soft">
+      <span className="shrink-0 opacity-70">on</span>
       <DropdownMenu>
         <DropdownMenuTrigger
-          className={titlePickerClass}
-          title="Choose where the thread starts"
+          className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 outline-none hover:bg-floor-hover hover:text-ink data-popup-open:text-ink"
+          title={`${name}. Choose where the thread starts`}
         >
-          {current ? current.name : (branch ?? localName)}
+          <Icon size={12} className="shrink-0" />
+          <span className="truncate">{name}</span>
+          {!current && branch && (
+            <span className="shrink-0 opacity-70">({localName})</span>
+          )}
+          <ChevronDownIcon size={12} className="shrink-0" />
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="center"
@@ -528,7 +533,7 @@ function PlacePicker({
                     key={w.id}
                     value={w.id}
                     disabled={!!w.problem}
-                    title={w.problem ?? undefined}
+                    title={w.problem ?? w.name}
                   >
                     <GitForkIcon />
                     <span className="min-w-0 truncate">{w.name}</span>
@@ -553,7 +558,7 @@ function PlacePicker({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-    </>
+    </p>
   );
 }
 
@@ -600,34 +605,37 @@ export function NewThread({
       <PixelDither />
       <div className="flex flex-1 flex-col items-center justify-center gap-5 py-10 text-center">
         <Mascot size={88} />
-        <h1 className="text-[20px] leading-tight font-normal text-ink">
-          What should we build in{' '}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              className="cursor-pointer underline decoration-muted-soft decoration-dotted underline-offset-4 outline-none hover:decoration-ink"
-              title="Choose a project"
-            >
-              {project.name}
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="center"
-              sideOffset={6}
-              className="min-w-48"
-            >
-              {projects.map(p => (
-                <DropdownMenuItem key={p.id} onClick={() => onProject(p.id)}>
-                  <ProjectGlyph icon={p.icon} size={13} />
-                  <span className="flex-1 truncate">{p.name}</span>
-                  {p.id === project.id && <CheckIcon size={13} />}
+        <div className="flex flex-col items-center gap-1.5">
+          <h1 className="text-[20px] leading-tight font-normal text-ink">
+            What should we build in{' '}
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                className="cursor-pointer underline decoration-muted-soft decoration-dotted underline-offset-4 outline-none hover:decoration-ink"
+                title="Choose a project"
+              >
+                {project.name}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="center"
+                sideOffset={6}
+                className="min-w-48"
+              >
+                {projects.map(p => (
+                  <DropdownMenuItem key={p.id} onClick={() => onProject(p.id)}>
+                    <ProjectGlyph icon={p.icon} size={13} />
+                    <span className="flex-1 truncate">{p.name}</span>
+                    {p.id === project.id && <CheckIcon size={13} />}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={onNewProject}>
+                  <PlusIcon size={13} />
+                  <span className="flex-1">New project</span>
                 </DropdownMenuItem>
-              ))}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={onNewProject}>
-                <PlusIcon size={13} />
-                <span className="flex-1">New project</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            ?
+          </h1>
           <PlacePicker
             project={project}
             worktreeId={worktreeId}
@@ -635,8 +643,7 @@ export function NewThread({
             onPlace={onPlace}
             onNewWorktree={onNewWorktree}
           />
-          ?
-        </h1>
+        </div>
       </div>
 
       {/* Reserves a scrollbar gutter like the composer's dock, so both centre alike; the extra inset keeps the list just inside the composer's edges. */}
