@@ -316,13 +316,15 @@ export function useAppState(callbacks: Callbacks) {
 
   /**
    * Sends a message. If the user stops it before a turn starts, the message is given back through `restored`; messages
-   * the app wrote (with an intent) are just dropped.
+   * the app wrote (with an intent) are just dropped. With `threadId` it goes to that thread even if another one was
+   * opened since it was asked for, e.g. an agent commit that waited for git to stage its files.
    */
   const send = useCallback(
     async (
       text: string,
       attachments: PendingAttachment[],
       intent?: MessageIntent,
+      threadId?: string | null,
     ) => {
       const attempt = {stopped: false};
       attemptRef.current = attempt;
@@ -337,11 +339,15 @@ export function useAppState(callbacks: Callbacks) {
       try {
         const inputs = await toAttachmentInputs(attachments);
         if (attempt.stopped) return giveBack();
-        const started = await host.sendMessage({
+        const input = {
           text,
           attachments: inputs,
           ...(intent ? {intent} : {}),
-        });
+        };
+
+        const started = await (threadId
+          ? host.messageThread(threadId, input)
+          : host.sendMessage(input));
 
         if (!started) giveBack();
       } catch (err) {

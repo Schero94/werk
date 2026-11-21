@@ -81,6 +81,8 @@ type Send = (
   text: string,
   files: [],
   intent?: MessageIntent,
+  /** The thread it's for, when another may have been opened since it was asked for. */
+  threadId?: string | null,
 ) => Promise<unknown>;
 
 interface Props {
@@ -147,8 +149,8 @@ interface Props {
     showFiles(): void;
     /** Brings a tab to the front without making it the one Ctrl+` returns to. */
     showTab(id: string): void;
-    /** An agent commit was asked for from the review page. */
-    onAgentCommitAsked(): void;
+    /** An agent commit was asked for from the review page, in this thread. */
+    onAgentCommitAsked(threadId: string): void;
   };
 }
 
@@ -275,8 +277,11 @@ export function MainPage(props: Props): ReactNode {
           git={review.git}
           onCommitted={() => nav.closePage('changes')}
           onAskAgent={({text, intent}) => {
-            void props.send(text, [], intent);
-            if (intent.kind === 'commit') nav.onAgentCommitAsked();
+            // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
+            const threadId = props.session.threadId;
+            void props.send(text, [], intent, threadId);
+            if (intent.kind === 'commit' && threadId)
+              nav.onAgentCommitAsked(threadId);
             nav.closePage('changes');
           }}
           onSend={summary => {

@@ -210,8 +210,8 @@ export function App() {
   const [contextOpen, setContextOpen] = useState(false);
   // A finished browser task's panel the user closed; a new task shows again.
   const [hiddenAsk, setHiddenAsk] = useState<string | null>(null);
-  // An agent commit asked for from the review page, for the changes bar to show once it's back.
-  const [agentCommitAsked, setAgentCommitAsked] = useState(false);
+  // The thread an agent commit was asked for in from the review page, for its changes bar to show once it's back.
+  const [agentCommitAsked, setAgentCommitAsked] = useState<string | null>(null);
   const [pageRef, pageFade, pageEl] = useScrollFade<HTMLElement>();
   // An artifact's tab puts its versions over the sidebar while it's in front.
   const [artifactSidebarHost, setArtifactSidebarHost] =
@@ -1097,9 +1097,14 @@ export function App() {
             git={git}
             running={transcript.running}
             onOpen={openChanges}
-            onAskAgent={({text, intent}) => void send(text, [], intent)}
-            agentCommitAsked={agentCommitAsked}
-            onAgentCommitSeen={() => setAgentCommitAsked(false)}
+            // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
+            onAskAgent={({text, intent}) =>
+              void send(text, [], intent, session.threadId)
+            }
+            agentCommitAsked={
+              agentCommitAsked !== null && agentCommitAsked === session.threadId
+            }
+            onAgentCommitSeen={() => setAgentCommitAsked(null)}
             onCommitted={() => closePage('changes')}
             threadId={session.threadId}
           />
@@ -1812,7 +1817,7 @@ export function App() {
                             newThread: project ? newThread : undefined,
                             showFiles: () => showFiles(),
                             showTab: setActiveTabId,
-                            onAgentCommitAsked: () => setAgentCommitAsked(true),
+                            onAgentCommitAsked: setAgentCommitAsked,
                           }}
                         />
                       </main>
