@@ -12,6 +12,7 @@ import {type Artifacts, versionAt} from '@/features/artifacts';
 import {
   HubPages,
   type HubView,
+  type Inbox,
   StartedBy,
   type useAutomations,
 } from '@/features/automations';
@@ -100,6 +101,8 @@ interface Props {
   usage: ReturnType<typeof useUsage>;
   automations: ReturnType<typeof useAutomations>;
   hub: HubView | null;
+  /** The Inbox's entries and the one picked in its sidebar. */
+  inbox: Inbox;
   mcpIcons: Record<string, string>;
   place: ReturnType<typeof usePlace>;
   tabs: ThreadTabs;
@@ -222,6 +225,7 @@ export function MainPage(props: Props): ReactNode {
               workspace={workspace}
               settings={settings}
               memory={props.memory}
+              inbox={props.inbox}
               onOpenThread={nav.openRunThread}
               onOpenMemory={nav.openMemory}
             />

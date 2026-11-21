@@ -35,9 +35,12 @@ import {
 import {type MemoryData, MemorySuggestions} from '@/features/memory';
 import {ProjectGlyph} from '@/features/projects';
 import {
+  SidebarAction,
   SidebarLabel,
   SidebarMeta,
+  SidebarScroll,
   SidebarSection,
+  SidebarTop,
   ThreadStatusMark,
 } from '@/features/sidebar';
 import {
@@ -64,53 +67,20 @@ import {
   shortWhen,
   when,
 } from './run-format';
-
-type Filter = 'all' | 'unread' | 'waiting';
-
-const FILTERS: {value: Filter; label: string}[] = [
-  {value: 'all', label: 'All'},
-  {value: 'unread', label: 'Unread'},
-  {value: 'waiting', label: 'Needs you'},
-];
+import {type Inbox, INBOX_FILTERS, type InboxFilter} from './use-inbox';
 
 /**
- * Automation results, threads waiting for you and memory suggestions, newest first, with a reading pane: read, approve
- * and reply without opening each thread.
+ * The Inbox's sidebar: automation results, threads waiting for you and memory suggestions, newest first, by day. Unread
+ * entries are in bold with a dot, anything waiting for you is flagged.
  */
-export function InboxPage({
-  items,
+export function InboxNav({
+  inbox,
   projects,
-  models,
-  defaultModelId,
-  memory,
-  threads,
-  selected,
-  onSelect,
-  onOpenAutomation,
-  onOpenThread,
-  onOpenMemory,
 }: {
-  items: InboxItem[];
+  inbox: Inbox;
   projects: readonly Project[];
-  models: readonly ModelSummary[];
-  defaultModelId: string | null;
-  /** Long-term memory: its suggestions are listed in the reading pane of their one entry. */
-  memory: MemoryData;
-  /** To name the thread a suggestion came from. */
-  threads: readonly ThreadSummary[];
-  onOpenMemory: () => void;
-  /** The entry open in the reading pane, by its id. */
-  selected: string | null;
-  onSelect: (id: string | null) => void;
-  onOpenAutomation: (id: string) => void;
-  onOpenThread: (threadId: string) => void;
 }) {
-  const [filter, setFilter] = useState<Filter>('all');
-  const shown = items.filter(
-    i =>
-      filter === 'all' ||
-      (filter === 'unread' ? i.unread : i.state === 'waiting'),
-  );
+  const {items, shown, selected} = inbox;
 
   const groups = (['Today', 'Yesterday', 'Earlier'] as const)
     .map(label => ({
@@ -119,7 +89,147 @@ export function InboxPage({
     }))
     .filter(g => g.items.length > 0);
 
-  const open = items.find(i => i.id === selected);
+  const projectOf = (id: string) => projects.find(p => p.id === id);
+
+  return (
+    <>
+      <SidebarTop
+        title="Inbox"
+        actions={
+          <>
+            <ChipSelect
+              label={INBOX_FILTERS.find(f => f.value === inbox.filter)!.label}
+              value={inbox.filter}
+              onValueChange={v => inbox.setFilter(v as InboxFilter)}
+              options={INBOX_FILTERS}
+            />
+            <SidebarAction
+              title="Mark all as read"
+              aria-label="Mark all as read"
+              onClick={inbox.markAllRead}
+            >
+              <CheckIcon size={14} />
+            </SidebarAction>
+          </>
+        }
+      />
+      <SidebarScroll>
+        {groups.length === 0 && (
+          <EmptyState
+            title={
+              items.length === 0 ? 'Nothing here yet' : "You're all caught up"
+            }
+            detail="Automation results land here as runs finish, and threads that need you as they ask."
+          />
+        )}
+        {groups.map((g, i) => (
+          <div key={g.label}>
+            <SidebarSection className={cn(i === 0 && 'mt-0.5')}>
+              {g.label}
+            </SidebarSection>
+            {/* A small gap, so tinted rows next to each other don't run together. */}
+            <div className="flex flex-col gap-0.5">
+              {g.items.map(item => {
+                const {id, title, state, unread} = item;
+                const active = id === selected;
+                const p = projectOf(item.projectId);
+
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => inbox.select(id)}
+                    aria-current={active ? 'page' : undefined}
+                    title={p ? `${title} · ${p.name}` : title}
+                    className={cn(
+                      'flex w-full cursor-pointer items-center gap-2 rounded-(--radius-sm) px-2 py-1.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out)',
+                      // As elsewhere in the sidebar, only the open row is filled; unread shows in the bold title and dot.
+                      active ? 'selected bg-selected' : 'hover:bg-floor-hover',
+                    )}
+                  >
+                    {/* The project's glyph, as the sidebar shows it. */}
+                    <span className="flex size-5 shrink-0 items-center justify-center text-muted-ink">
+                      {item.kind === 'memory' ? (
+                        <BrainIcon size={14} />
+                      ) : p ? (
+                        <ProjectGlyph icon={p.icon} size={14} />
+                      ) : item.kind === 'run' ? (
+                        <CalendarClockIcon size={13} />
+                      ) : (
+                        <MessageSquareIcon size={13} />
+                      )}
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex items-center gap-2">
+                        <SidebarLabel
+                          className={cn(
+                            'type-small',
+                            unread
+                              ? 'font-semibold text-ink'
+                              : 'font-medium text-body-strong',
+                          )}
+                        >
+                          {title}
+                        </SidebarLabel>
+                        {unread && state !== 'waiting' && (
+                          <ThreadStatusMark
+                            thread={
+                              {status: 'idle', unread: true} as ThreadSummary
+                            }
+                          />
+                        )}
+                        <SidebarMeta>{shortWhen(item.at)}</SidebarMeta>
+                      </span>
+                      <span className="flex min-w-0 items-center gap-1.5 type-caption">
+                        <StateMark item={item} />
+                        <span
+                          className={cn(
+                            'min-w-0 truncate',
+                            unread ? 'text-body-strong' : 'text-muted-ink',
+                          )}
+                        >
+                          {item.line}
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </SidebarScroll>
+    </>
+  );
+}
+
+/**
+ * The Inbox's reading pane, for the entry picked in its sidebar: read, approve and reply without opening each thread.
+ */
+export function InboxPage({
+  inbox,
+  projects,
+  models,
+  defaultModelId,
+  memory,
+  threads,
+  onOpenAutomation,
+  onOpenThread,
+  onOpenMemory,
+}: {
+  inbox: Inbox;
+  projects: readonly Project[];
+  models: readonly ModelSummary[];
+  defaultModelId: string | null;
+  /** Long-term memory: its suggestions are listed in the reading pane of their one entry. */
+  memory: MemoryData;
+  /** To name the thread a suggestion came from. */
+  threads: readonly ThreadSummary[];
+  onOpenMemory: () => void;
+  onOpenAutomation: (id: string) => void;
+  onOpenThread: (threadId: string) => void;
+}) {
+  const open = inbox.items.find(i => i.id === inbox.selected);
   const projectOf = (id: string) => projects.find(p => p.id === id);
 
   // Opening a result reads it, like opening a thread.
@@ -130,163 +240,39 @@ export function InboxPage({
       void host.markThreadsRead([openThreadId], true);
   }, [openThreadId, openUnread]);
 
-  const markAllRead = () => {
-    const ids = items.flatMap(i => (i.thread?.unread ? [i.thread.id] : []));
-
-    if (ids.length) void host.markThreadsRead(ids, true);
-  };
-
-  const archive = (item: InboxItem) => {
-    if (!item.thread) return;
-    void host.archiveThreads([item.thread.id], true);
-    const rest = shown.filter(i => i.id !== item.id);
-    const at = shown.findIndex(i => i.id === item.id);
-    onSelect(rest[Math.min(at, rest.length - 1)]?.id ?? null);
-  };
-
   return (
-    <div className="flex h-full min-h-0">
-      {/* The list: newest first, unread in bold with a dot, anything waiting for you flagged. */}
-      <div className="flex w-[340px] shrink-0 flex-col border-r border-hairline-soft">
-        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-hairline-soft px-4">
-          <h1 className="type-body-strong text-ink">Inbox</h1>
-          <span className="flex-1" />
-          <ChipSelect
-            label={FILTERS.find(f => f.value === filter)!.label}
-            value={filter}
-            onValueChange={v => setFilter(v as Filter)}
-            options={FILTERS}
+    <div className="h-full min-w-0 overflow-y-auto">
+      {!open ? (
+        <div className="flex h-full items-center justify-center">
+          <EmptyState
+            className="w-auto"
+            title="Nothing open"
+            detail="Pick a result to read it."
           />
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title="Mark all as read"
-            aria-label="Mark all as read"
-            onClick={markAllRead}
-          >
-            <CheckIcon size={14} />
-          </Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
-          {groups.length === 0 && (
-            <EmptyState
-              title={
-                items.length === 0 ? 'Nothing here yet' : "You're all caught up"
-              }
-              detail="Automation results land here as runs finish, and threads that need you as they ask."
-            />
-          )}
-          {groups.map(g => (
-            <div key={g.label}>
-              <SidebarSection className="px-2.5">{g.label}</SidebarSection>
-              {/* A small gap, so tinted rows next to each other don't run together. */}
-              <div className="flex flex-col gap-0.5">
-                {g.items.map(item => {
-                  const {id, title, state, unread} = item;
-                  const active = id === selected;
-                  const p = projectOf(item.projectId);
-
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => onSelect(id)}
-                      title={p ? `${title} · ${p.name}` : title}
-                      className={cn(
-                        'flex w-full cursor-pointer items-center gap-2.5 rounded-(--radius-sm) px-2 py-1.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out)',
-                        // As in the sidebar, only the open row is tinted; unread shows in the bold title and dot. The list
-                        // sits on the page surface, where surface-card barely shows on dark themes.
-                        active ? 'bg-ink/10' : 'hover:bg-ink/7',
-                      )}
-                    >
-                      {/* The project's glyph, as the sidebar shows it. */}
-                      <span className="flex size-5 shrink-0 items-center justify-center text-muted-ink">
-                        {item.kind === 'memory' ? (
-                          <BrainIcon size={14} />
-                        ) : p ? (
-                          <ProjectGlyph icon={p.icon} size={14} />
-                        ) : item.kind === 'run' ? (
-                          <CalendarClockIcon size={13} />
-                        ) : (
-                          <MessageSquareIcon size={13} />
-                        )}
-                      </span>
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="flex items-center gap-2">
-                          <SidebarLabel
-                            className={cn(
-                              'type-small',
-                              unread
-                                ? 'font-semibold text-ink'
-                                : 'font-medium text-body-strong',
-                            )}
-                          >
-                            {title}
-                          </SidebarLabel>
-                          {unread && state !== 'waiting' && (
-                            <ThreadStatusMark
-                              thread={
-                                {status: 'idle', unread: true} as ThreadSummary
-                              }
-                            />
-                          )}
-                          <SidebarMeta>{shortWhen(item.at)}</SidebarMeta>
-                        </span>
-                        <span className="flex min-w-0 items-center gap-1.5 type-caption">
-                          <StateMark item={item} />
-                          <span
-                            className={cn(
-                              'min-w-0 truncate',
-                              unread ? 'text-body-strong' : 'text-muted-ink',
-                            )}
-                          >
-                            {item.line}
-                          </span>
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* The reading pane: the run's answer, without opening the whole thread. */}
-      <div className="min-w-0 flex-1 overflow-y-auto">
-        {!open ? (
-          <div className="flex h-full items-center justify-center">
-            <EmptyState
-              className="w-auto"
-              title="Nothing open"
-              detail="Pick a result to read it."
-            />
-          </div>
-        ) : open.kind === 'memory' ? (
-          <MemoryPane
-            item={open}
-            memory={memory}
-            threads={threads}
-            onOpenThread={onOpenThread}
-            onOpenMemory={onOpenMemory}
-          />
-        ) : (
-          <ReadingPane
-            key={open.id}
-            item={open}
-            project={projectOf(open.projectId)}
-            model={
-              open.kind === 'run'
-                ? modelName(models, open.automation.modelId, defaultModelId)
-                : null
-            }
-            onOpenAutomation={onOpenAutomation}
-            onOpenThread={onOpenThread}
-            onArchive={() => archive(open)}
-          />
-        )}
-      </div>
+      ) : open.kind === 'memory' ? (
+        <MemoryPane
+          item={open}
+          memory={memory}
+          threads={threads}
+          onOpenThread={onOpenThread}
+          onOpenMemory={onOpenMemory}
+        />
+      ) : (
+        <ReadingPane
+          key={open.id}
+          item={open}
+          project={projectOf(open.projectId)}
+          model={
+            open.kind === 'run'
+              ? modelName(models, open.automation.modelId, defaultModelId)
+              : null
+          }
+          onOpenAutomation={onOpenAutomation}
+          onOpenThread={onOpenThread}
+          onArchive={() => inbox.archive(open)}
+        />
+      )}
     </div>
   );
 }

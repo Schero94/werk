@@ -27,11 +27,14 @@ import {
   versionAt,
 } from '@/features/artifacts';
 import {
+  AutomationsNav,
   type HubView,
   inboxCounts,
+  InboxNav,
   inboxItems,
   runNumber,
   useAutomations,
+  useInbox,
 } from '@/features/automations';
 import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserPeek} from '@/features/browser/browser-peek';
@@ -157,8 +160,18 @@ export function App() {
   const showUsage = Boolean(coverOf(view, 'usage'));
   const editor = coverOf(view, 'project')?.editor;
   const activeTabId = view.tab;
-  const showChanges = view.page.kind === 'changes';
-  const showContext = view.page.kind === 'context';
+  // The thread's open pages: the one in front, and code review kept open under another.
+  const pageOf = <K extends ThreadPage['kind']>(kind: K) =>
+    [view.page, view.under].find(
+      (p): p is Extract<ThreadPage, {kind: K}> => p?.kind === kind,
+    );
+
+  /** A page of the thread is in front of the conversation (it can still sit behind a tab). */
+  const pageInFront = (kind: ThreadPage['kind']) =>
+    view.page.kind === kind && !view.behind;
+
+  const showChanges = Boolean(pageOf('changes'));
+  const showContext = Boolean(pageOf('context'));
 
   const setActiveTabId = useCallback(
     (tab: string | null) => dispatch({type: 'tab', tab}),
@@ -213,6 +226,10 @@ export function App() {
   const artifactsAfterSwitch = useRef<string | null>(null);
   // The tab each thread had in front, so coming back to a thread shows it again.
   const lastTab = useRef(new Map<string, string>());
+  // The threads with code review open, and how it was left: it stays open until it's closed, committed or sent.
+  const openReviews = useRef(
+    new Map<string, {behind: boolean; mode: ReviewMode}>(),
+  );
 
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
   const sidebarWidth = useSidebarWidth();
@@ -280,14 +297,20 @@ export function App() {
       // A session refresh (settings, a running turn) stays on this page. Opening another thread leaves it, except
       // that archiving or deleting the open thread from a list (the project page, the inbox) keeps that list in view.
       if (!navigated) return;
+      const kept = info.threadId
+        ? openReviews.current.get(info.threadId)
+        : undefined;
+
       dispatch({
         type: 'thread-shown',
         keepCovers: replaced,
         tab: info.threadId ? lastTab.current.get(info.threadId) : null,
+        ...(kept && {page: {kind: 'changes'}, behind: kept.behind}),
       });
 
       setContextOpen(false);
-      setReviewMode('files');
+      setReviewMode(kept?.mode ?? 'files');
+      if (kept) showPanelForReview();
 
       if (
         artifactsAfterSwitch.current &&
@@ -400,6 +423,17 @@ export function App() {
     if (activeTabId) lastTab.current.set(threadId, activeTabId);
     else lastTab.current.delete(threadId);
   }, [threadId, activeTabId]);
+
+  const reviewBehind = !pageInFront('changes');
+  useEffect(() => {
+    if (!threadId) return;
+    if (showChanges)
+      openReviews.current.set(threadId, {
+        behind: reviewBehind,
+        mode: reviewMode,
+      });
+    else openReviews.current.delete(threadId);
+  }, [threadId, showChanges, reviewBehind, reviewMode]);
 
   const tabs = useThreadTabs({
     threadId,
@@ -621,7 +655,8 @@ export function App() {
       const tab = l.view.tab && tabs.tabOpen(l.view.tab) ? l.view.tab : null;
       dispatch({type: 'restore', view: {...l.view, tab}});
 
-      if (l.view.page.kind === 'changes') showPanelForReview();
+      if (l.view.page.kind === 'changes' || l.view.under?.kind === 'changes')
+        showPanelForReview();
     },
   );
 
@@ -686,6 +721,12 @@ export function App() {
     return () => window.removeEventListener(NEW_THREAD_EVENT, leave);
   }, [dispatch]);
 
+  // The Inbox's list sits in the sidebar and its reading pane on the page, so what's open in it lives here.
+  const inboxList = useInbox(
+    workspace ? inboxItems(automations, workspace, memory.pending) : [],
+    automations !== null,
+  );
+
   if (!settings || !workspace || !session) return <AppLoading />;
   if (onboarding)
     return (
@@ -724,12 +765,9 @@ export function App() {
 
   // The conflicts page belongs to one checkout, and shows while that checkout is in view.
   const conflictsOpen =
-    showingThreadArea &&
-    view.page.kind === 'conflicts' &&
-    view.page.place === where.key;
+    showingThreadArea && pageOf('conflicts')?.place === where.key;
 
-  const newArtifactOpen =
-    showingThreadArea && view.page.kind === 'new-artifact';
+  const newArtifactOpen = showingThreadArea && Boolean(pageOf('new-artifact'));
 
   const contextPageOpen =
     showingThreadArea && showContext && Boolean(session.threadId);
@@ -740,11 +778,11 @@ export function App() {
     changes.length > 0 &&
     Boolean(session.threadId);
 
-  // An open page shows unless the chat was brought in front of it; it stays a tab either way.
-  const showingConflicts = conflictsOpen && !view.behind;
-  const showingNewArtifact = newArtifactOpen && !view.behind;
-  const showingContextPage = contextPageOpen && !view.behind;
-  const showingChanges = changesOpen && !view.behind;
+  // An open page shows when it's the one in front and the chat wasn't brought in front of it; it stays a tab either way.
+  const showingConflicts = conflictsOpen && pageInFront('conflicts');
+  const showingNewArtifact = newArtifactOpen && pageInFront('new-artifact');
+  const showingContextPage = contextPageOpen && pageInFront('context');
+  const showingChanges = changesOpen && pageInFront('changes');
 
   const {active} = tabs;
   const showingTool = showingThreadArea && Boolean(active.tool);
@@ -789,7 +827,7 @@ export function App() {
     return hasItems ? 'transcript' : 'new-thread';
   })();
 
-  const inbox = inboxCounts(inboxItems(automations, workspace, memory.pending));
+  const inbox = inboxCounts(inboxList.items);
 
   // Each project's threads, for the dot on its rail icon. Reviews live inside the thread they review.
   const threadsByProject = new Map<string, ThreadSummary[]>();
@@ -801,18 +839,24 @@ export function App() {
     else threadsByProject.set(t.projectId, [t]);
   }
 
-  // What the rail marks: the page in front, else what the column lists. An automation's run thread belongs under
-  // Automations.
+  // The column lists the automations on their pages, and over a run's thread opened from there.
+  const automationsColumn =
+    !showingMemory &&
+    !showSettings &&
+    ((hubPage !== null && hubPage.page !== 'inbox') ||
+      (column.automations &&
+        Boolean(thread?.automationId) &&
+        !showingUsage &&
+        editingProject === undefined));
+
+  // What the rail marks: the page in front, else what the column lists.
   const railView: RailView = showingMemory
     ? {kind: 'memory'}
     : showSettings
       ? {kind: 'settings'}
       : hubPage?.page === 'inbox'
         ? {kind: 'inbox'}
-        : hubPage ||
-            (thread?.automationId &&
-              !showingUsage &&
-              editingProject === undefined)
+        : automationsColumn
           ? {kind: 'automations'}
           : showingUsage || editingProject !== undefined
             ? {kind: 'none'}
@@ -820,11 +864,14 @@ export function App() {
               ? {kind: 'home'}
               : {kind: 'project', projectId: column.section.projectId};
 
-  const openHub = (next: HubView) =>
+  const openHub = (next: HubView) => {
+    if (next.page !== 'inbox') column.openAutomations();
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
+  };
 
-  // From the Inbox or an automation to one of its runs.
+  // From the Inbox or an automation to one of its runs, which keeps the Automations column.
   const openRunThread = (id: string) => {
+    column.openAutomations();
     // Opening another thread leaves the page on its own. Leaving it first would add the old thread to history between
     // the page and the run, so Back would land there instead of on the page.
     if (id === session?.threadId) dispatch({type: 'uncover', kind: 'hub'});
@@ -940,7 +987,7 @@ export function App() {
     // project; on a new thread's page, with nothing left to leave, it closes the window.
     close: () => {
       if (showingTab && activeTabId) closeStripTab(activeTabId);
-      else if (threadSubpage?.shown) threadSubpage.close();
+      else if (shownPage) shownPage.close();
       else if (showingStrip && session.threadId && project) newThread();
       else window.close();
     },
@@ -1046,6 +1093,7 @@ export function App() {
             onAskAgent={({text, intent}) => void send(text, [], intent)}
             agentCommitAsked={agentCommitAsked}
             onAgentCommitSeen={() => setAgentCommitAsked(false)}
+            onCommitted={() => closePage('changes')}
             threadId={session.threadId}
           />
           {contextOpen && session.contextWindow ? (
@@ -1239,42 +1287,57 @@ export function App() {
     kind: ThreadPage['kind'],
     shown: boolean,
   ): StripPage => ({
+    id: `page:${kind}`,
     label,
     icon: <span className="contents [&_svg]:shrink-0">{icon}</span>,
     shown: shown && !showingTab,
-    show: () => dispatch({type: 'show-page'}),
+    show: () => dispatch({type: 'show-page', kind}),
     close: () => closePage(kind),
   });
 
-  const threadSubpage: StripPage | null = conflictsOpen
-    ? pageTab(
-        'Conflicts',
-        <GitMergeIcon size={14} />,
-        'conflicts',
-        showingConflicts,
-      )
-    : newArtifactOpen
-      ? pageTab(
-          'New artefact',
-          <LayersIcon size={14} />,
-          'new-artifact',
-          showingNewArtifact,
-        )
-      : contextPageOpen
-        ? pageTab(
-            'Context',
-            <GaugeIcon size={14} />,
-            'context',
-            showingContextPage,
-          )
-        : changesOpen
-          ? pageTab(
-              'Code Review',
-              <FileDiffIcon size={14} />,
-              'changes',
-              showingChanges,
-            )
-          : null;
+  // Code review first: it stays open while another page opens and closes beside it.
+  const threadPages: StripPage[] = [
+    ...(changesOpen
+      ? [
+          pageTab(
+            'Code Review',
+            <FileDiffIcon size={14} />,
+            'changes',
+            showingChanges,
+          ),
+        ]
+      : []),
+    ...(conflictsOpen
+      ? [
+          pageTab(
+            'Conflicts',
+            <GitMergeIcon size={14} />,
+            'conflicts',
+            showingConflicts,
+          ),
+        ]
+      : newArtifactOpen
+        ? [
+            pageTab(
+              'New artefact',
+              <LayersIcon size={14} />,
+              'new-artifact',
+              showingNewArtifact,
+            ),
+          ]
+        : contextPageOpen
+          ? [
+              pageTab(
+                'Context',
+                <GaugeIcon size={14} />,
+                'context',
+                showingContextPage,
+              ),
+            ]
+          : []),
+  ];
+
+  const shownPage = threadPages.find(p => p.shown);
 
   // What the thread has open besides the conversation, by id, listed in the order it was opened.
   const stripItems = new Map<string, StripItem>();
@@ -1333,23 +1396,20 @@ export function App() {
     closeTab(id);
   };
 
-  // The strip from left to right, for the keys that move along it: the chat, the tabs, then an open page.
+  // The strip from left to right, for the keys that move along it: the chat, the tabs, then the open pages.
   const stops = [
     'chat',
     ...openItems.map(i => i.id),
-    ...(threadSubpage ? ['page'] : []),
+    ...threadPages.map(p => p.id),
   ];
 
   const frontStop =
-    showingTab && activeTabId
-      ? activeTabId
-      : threadSubpage?.shown
-        ? 'page'
-        : 'chat';
+    showingTab && activeTabId ? activeTabId : (shownPage?.id ?? 'chat');
 
   const goToStop = (stop: string) => {
+    const page = threadPages.find(p => p.id === stop);
     if (stop === 'chat') toChat();
-    else if (stop === 'page') threadSubpage?.show();
+    else if (page) page.show();
     else selectTab(stop);
   };
 
@@ -1460,7 +1520,7 @@ export function App() {
 
                     return title && title !== 'New thread' ? title : 'New';
                   })()}
-                  covered={showingTab || !!threadSubpage}
+                  covered={showingTab || threadPages.length > 0}
                   onConversation={toChat}
                   onNewThread={newThread}
                   conflicts={
@@ -1535,6 +1595,24 @@ export function App() {
                     view={memoryView}
                     onView={setMemoryView}
                   />
+                ) : null
+              }
+              automationsNav={
+                automationsColumn ? (
+                  <AutomationsNav
+                    view={automations}
+                    projects={workspace.projects}
+                    threads={workspace.threads}
+                    hub={hubPage}
+                    runThreadId={hubPage ? null : (thread?.id ?? null)}
+                    onHub={openHub}
+                    onOpenRun={openRunThread}
+                  />
+                ) : null
+              }
+              inboxNav={
+                hubPage?.page === 'inbox' && !showingMemory && !showSettings ? (
+                  <InboxNav inbox={inboxList} projects={workspace.projects} />
                 ) : null
               }
               projectTab={editingProject ? projectTab : null}
@@ -1636,7 +1714,7 @@ export function App() {
                 <TabStrip
                   items={openItems}
                   activeId={showingTab ? activeTabId : null}
-                  page={threadSubpage}
+                  pages={threadPages}
                   onChat={toChat}
                   onSelect={selectTab}
                   onNewArtifact={() => openPage({kind: 'new-artifact'})}
@@ -1688,6 +1766,7 @@ export function App() {
                           usage={usage}
                           automations={automations}
                           hub={hubPage}
+                          inbox={inboxList}
                           mcpIcons={mcpIcons}
                           place={where}
                           tabs={tabs}

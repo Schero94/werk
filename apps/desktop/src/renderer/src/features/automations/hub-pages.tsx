@@ -5,7 +5,6 @@ import {
   STILL_GOING,
 } from '@n8n-loop/protocol/host-api/automations';
 import type {AppSettings, Workspace} from '@n8n-loop/protocol/host-api/types';
-import {useEffect, useState} from 'react';
 
 import type {MemoryData} from '@/features/memory';
 import {host} from '@/lib/host';
@@ -16,9 +15,9 @@ import {AutomationPage} from './automation-page';
 import {AutomationsPage} from './automations-page';
 import {EditPage} from './edit-page';
 import type {HubView} from './hub-view';
-import {inboxItems} from './inbox-items';
 import {InboxPage} from './inbox-page';
 import {newAutomation} from './new-automation';
+import type {Inbox} from './use-inbox';
 
 /** The Inbox and Automations pages, whichever `hub` says; they talk to the host themselves. */
 export function HubPages({
@@ -28,6 +27,7 @@ export function HubPages({
   workspace,
   settings,
   memory,
+  inbox,
   onOpenThread,
   onOpenMemory,
 }: {
@@ -38,21 +38,13 @@ export function HubPages({
   settings: AppSettings;
   /** Long-term memory, for the suggestions waiting on the user. */
   memory: MemoryData;
+  /** The Inbox's entries and the one picked in its sidebar. */
+  inbox: Inbox;
   onOpenThread: (threadId: string) => void;
   onOpenMemory: () => void;
 }) {
-  const [selected, setSelected] = useState<string | null>(null);
-  const items = inboxItems(view, workspace, memory.pending);
   const models = settings.models;
   const defaultModelId = settings.defaultModelId ?? null;
-
-  // The Inbox opens on the newest result when nothing (or a gone one) is picked.
-  const first = items[0]?.id ?? null;
-  const known = items.some(i => i.id === selected);
-  useEffect(() => {
-    if (hub.page === 'inbox' && view && !known && selected !== first)
-      setSelected(first);
-  }, [hub.page, view, known, selected, first, setSelected]);
 
   const save = async (id: string | null, input: AutomationInput) => {
     try {
@@ -105,15 +97,13 @@ export function HubPages({
     case 'inbox':
       return (
         <InboxPage
-          items={items}
+          inbox={inbox}
           projects={workspace.projects}
           models={models}
           defaultModelId={defaultModelId}
           memory={memory}
           threads={workspace.threads}
           onOpenMemory={onOpenMemory}
-          selected={selected}
-          onSelect={setSelected}
           onOpenAutomation={id => onHub({page: 'automation', id})}
           onOpenThread={onOpenThread}
         />
