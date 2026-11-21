@@ -3,10 +3,11 @@ import {
   type Question,
   type QuestionAnswer,
 } from '@n8n-loop/protocol';
+import {MessageCircleQuestionIcon} from 'lucide-react';
 import {
   type KeyboardEvent,
+  type ReactNode,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -18,6 +19,7 @@ import {
   SpinnerIcon,
   XIcon,
 } from '@/components/icons';
+import {Markdown} from '@/components/markdown';
 import {Kbd} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
 import {cn} from '@/lib/utils';
@@ -65,17 +67,11 @@ export function QuestionCard({
 
   // Skipped or dismissed, the questions settle into the same card as answers, each row reading "Skipped".
   if (item.status === 'rejected')
-    return <Answered questions={action.questions} title="Not answered" />;
+    return <Answered questions={action.questions} status="not answered" />;
 
   if (item.status === 'approved') {
-    if (action.skipped || !action.answers) {
-      const title =
-        action.questions.length > 1
-          ? 'You skipped all questions'
-          : 'You skipped the question';
-
-      return <Answered questions={action.questions} title={title} />;
-    }
+    if (action.skipped || !action.answers)
+      return <Answered questions={action.questions} status="skipped" />;
 
     return <Answered questions={action.questions} answers={action.answers} />;
   }
@@ -326,6 +322,19 @@ function Pending({
         )}
       </div>
 
+      {q.details && (
+        // What to read or do before answering, quieter than the question. Long steps scroll rather than push the
+        // answers out of view, and where the card's height is capped (the browser's panel) they give way first.
+        // Keys on a link or copy button in here are theirs: Enter opens the link instead of picking an answer.
+        <div
+          role="presentation"
+          onKeyDown={e => e.stopPropagation()}
+          className="max-h-64 min-h-8 shrink-[100] overflow-y-auto px-4 pt-1 pb-2 type-small text-muted-ink [&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:type-small [&_:is(h1,h2,h3,h4)]:font-semibold [&_li]:my-0.5 [&_ol]:mb-2 [&_p]:mb-2 [&_ul]:mb-2"
+        >
+          <Markdown text={keepLineBreaks(q.details)} />
+        </div>
+      )}
+
       <QuestionInput
         question={q}
         value={q.type === 'text' ? d.text : query}
@@ -394,6 +403,19 @@ function Pending({
       </div>
     </div>
   );
+}
+
+/**
+ * Details read like a short message, so a line the agent ends ("Login: …" then "Tunnel: …") stays its own line
+ * instead of markdown running the two together. Fenced code is left as it is.
+ */
+function keepLineBreaks(text: string): string {
+  return text
+    .split(/(^```[\s\S]*?^```)/m)
+    .map((part, i) =>
+      i % 2 ? part : part.replace(/([^\n])\n(?=[^\n])/g, '$1  \n'),
+    )
+    .join('');
 }
 
 /** The line under the question: a filter that also takes your own answer, or the answer field of a text question. */
@@ -562,178 +584,146 @@ export function Mark({
 }
 
 /**
- * Answered questions stay a card, settled and read-only: "Answered" with the same filled mark a picked answer gets,
- * then a row per question, the prompt quiet and the answer at the end of the line. A row that doesn't fit expands.
+ * Answered questions settle into the subagent card's frame, read-only: a header saying how many were answered, then
+ * an inset panel with a row per question, the prompt on top and the answer under it. A row opens to show the whole
+ * question, its details and the whole answer.
  */
 function Answered({
   questions,
   answers,
-  title,
+  status,
 }: {
   questions: Question[];
-  /** None when the whole set was skipped: the header says so, with a crossed mark, and every row reads "Skipped". */
+  /** None when the whole set was skipped or dismissed: every row reads "Skipped". */
   answers?: (QuestionAnswer | null)[];
-  title?: string;
+  /** Said in the header after the label; by default how many were answered. */
+  status?: string;
 }) {
   const given = questions.map((q, i) =>
     answers ? describeAnswer(q, answers[i]) : null,
   );
 
   const count = given.filter(Boolean).length;
+  const many = questions.length > 1;
+  const progress =
+    status ?? (many ? `${count} of ${questions.length} answered` : 'answered');
 
   return (
-    // The same card as the form, so the question settles in place; no shadow, as nothing waits on the user.
-    <div className="flex flex-col rounded-(--radius-card) border border-hairline bg-surface">
-      <div className="flex items-baseline gap-3 px-4 pt-3.5 pb-1">
-        <span className="flex min-w-0 flex-1 items-center gap-2 type-body text-ink">
-          {answers ? (
-            <Mark selected round />
-          ) : (
-            <span
-              aria-hidden
-              className="flex size-3.5 shrink-0 items-center justify-center rounded-full border border-muted-soft/60 text-muted-soft"
-            >
-              <XIcon size={8} />
-            </span>
-          )}
-          {title ?? 'Answered'}
+    <div className="overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2 type-small font-medium text-ink">
+        <MessageCircleQuestionIcon size={14} className="text-muted-ink" />
+        {many ? 'Questions' : 'Question'}
+        <span className="type-caption font-normal text-muted-ink">
+          · {progress}
         </span>
-        {answers && questions.length > 1 && (
-          <span className="shrink-0 type-small text-muted-soft tabular-nums">
-            {count} of {questions.length}
-          </span>
-        )}
       </div>
-      <ol className="flex flex-col p-1.5">
+      <ul className="mx-2 mb-2 overflow-hidden rounded-[12px] border border-hairline-soft bg-surface">
         {questions.map((q, i) => (
           <AnsweredRow
             // The questions never change
             key={i}
-            prompt={q.prompt}
+            question={q}
             answer={given[i]?.trim() || null}
           />
         ))}
-      </ol>
+      </ul>
     </div>
   );
 }
 
 /**
- * One answered question in one line: prompt, then answer. When either is cut off, or the answer runs over several
- * lines, the row toggles open to show the whole prompt and the whole answer under it.
+ * One answered question, like a subagent's row: a check (or a quiet cross when skipped), the prompt on one line and
+ * the answer on the next. It opens to show the whole question, its details and the whole answer.
  */
 function AnsweredRow({
-  prompt,
+  question: q,
   answer,
 }: {
-  prompt: string;
+  question: Question;
   answer: string | null;
 }) {
   const [open, setOpen] = useState(false);
-  const [overflows, setOverflows] = useState(false);
-  const promptRef = useRef<HTMLSpanElement>(null);
-  const answerRef = useRef<HTMLSpanElement>(null);
-  const expandable = overflows || !!answer?.includes('\n');
-
-  // Measured only while closed: open, nothing is cut off, and the row must stay closable.
-  // The spans remount when the row turns into a button
-  useLayoutEffect(() => {
-    if (open) return;
-    const els = [promptRef.current, answerRef.current].filter(
-      (el): el is HTMLSpanElement => !!el,
-    );
-
-    const check = () =>
-      setOverflows(els.some(el => el.scrollWidth > el.clientWidth));
-
-    check();
-    const observer = new ResizeObserver(check);
-    for (const el of els) observer.observe(el);
-
-    return () => observer.disconnect();
-  }, [open, expandable]);
-
-  const line = (
-    <>
-      <span
-        ref={promptRef}
-        className={cn(
-          'min-w-0 flex-1 type-small text-muted-ink',
-          open ? 'whitespace-pre-wrap' : 'truncate',
-        )}
-      >
-        {prompt}
-      </span>
-      {!open && (
-        <span
-          ref={answerRef}
-          className={cn(
-            'max-w-[45%] shrink-0 truncate text-right type-small',
-            answer ? 'text-ink' : 'text-muted-soft',
-          )}
-        >
-          {answer ? (
-            <>
-              <span className="sr-only">You answered: </span>
-              {answer}
-            </>
-          ) : (
-            'Skipped'
-          )}
-        </span>
-      )}
-      {expandable && (
-        <ChevronRightIcon
-          size={12}
-          className={cn(
-            'shrink-0 text-muted-soft transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out)',
-            open
-              ? 'ml-auto rotate-90 opacity-100'
-              : 'opacity-0 group-hover/answer:opacity-100 group-focus-visible/answer:opacity-100',
-          )}
-        />
-      )}
-    </>
-  );
-
-  const row = cn(
-    'flex min-h-8 w-full min-w-0 gap-3 px-2.5 py-1.5 text-left',
-    open ? 'items-start' : 'items-center',
-  );
 
   return (
-    <li className="flex flex-col">
-      {expandable ? (
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(o => !o)}
-          className={cn(
-            row,
-            'group/answer rounded-(--radius-control) outline-none transition-colors duration-(--duration-fast) focus-visible:bg-floor-hover',
-            // Open, the prompt and answer read as one block, so the prompt alone doesn't get a tint.
-            !open && 'hover:bg-floor-hover',
-          )}
+    <li className="[&+&]:border-t [&+&]:border-hairline-soft">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+        className="group flex w-full cursor-pointer items-start gap-2.5 px-3 py-2.5 text-left outline-none transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover focus-visible:bg-floor-hover"
+      >
+        <span
+          aria-hidden
+          className="mt-px inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-card text-muted-ink"
         >
-          {line}
-        </button>
-      ) : (
-        <div className={row}>{line}</div>
-      )}
-      {open && (
-        <div className="px-2.5 pb-2">
-          <div className="type-small whitespace-pre-wrap wrap-break-word text-ink">
+          {answer ? <CheckIcon size={12} /> : <XIcon size={11} />}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-px">
+          <span className="truncate type-small font-medium text-ink">
+            {q.prompt}
+          </span>
+          <span
+            className={cn(
+              'truncate type-caption',
+              answer ? 'text-muted-ink' : 'text-muted-soft',
+            )}
+          >
             {answer ? (
               <>
                 <span className="sr-only">You answered: </span>
                 {answer}
               </>
             ) : (
-              <span className="text-muted-soft">Skipped</span>
+              'Skipped'
             )}
-          </div>
+          </span>
+        </span>
+        <ChevronRightIcon
+          size={14}
+          className={cn(
+            'mt-[3px] shrink-0 text-muted-ink transition-transform duration-(--duration-fast) group-hover:text-ink',
+            open && 'rotate-90',
+          )}
+        />
+      </button>
+
+      {open && (
+        // Clear of the row's hover fill above, so the first label doesn't sit against it.
+        <div className="flex flex-col gap-3 pt-2 pr-3 pb-3 pl-[42px]">
+          <AnsweredSection label="Question">
+            <p className="type-small whitespace-pre-wrap wrap-break-word text-muted-ink">
+              {q.prompt}
+            </p>
+          </AnsweredSection>
+          {q.details && (
+            <AnsweredSection label="Details">
+              <div className="type-small text-muted-ink [&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:type-small [&_:is(h1,h2,h3,h4)]:font-semibold [&_li]:my-0.5 [&_ol]:mb-0 [&_p]:mb-2 [&_ul]:mb-0">
+                <Markdown text={keepLineBreaks(q.details)} />
+              </div>
+            </AnsweredSection>
+          )}
+          <AnsweredSection label="Your answer">
+            <div className="rounded-[12px] border border-hairline-soft bg-surface-soft/50 px-3 py-2 type-small whitespace-pre-wrap wrap-break-word text-body-strong">
+              {answer ?? <span className="text-muted-soft">Skipped</span>}
+            </div>
+          </AnsweredSection>
         </div>
       )}
     </li>
+  );
+}
+
+function AnsweredSection({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="type-caption font-medium text-muted-soft">{label}</span>
+      {children}
+    </div>
   );
 }

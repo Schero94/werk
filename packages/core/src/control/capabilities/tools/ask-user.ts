@@ -26,6 +26,7 @@ const DESCRIPTION = `Ask the user one or more questions on a card and wait for t
 - choice: pick one option, or several with multiple; mark the option you'd pick as recommended (the card labels it, so don't repeat it in the prompt). The user can always type their own answer instead.
 - confirm: yes or no, with optional custom button labels.
 - text: a typed answer, one line or multiline, with an optional placeholder or default.
+Keep prompt to the question alone. When the user must read or do something first (steps, links, logins, values to copy), put it in details as markdown: a numbered list for steps, \`code\` for URLs, paths and values, so the card stays easy to scan.
 The user may skip the card; then decide yourself and say what you assumed.`;
 
 const SECTION = `${ASK_USER} shows the user a card with questions and returns their answers. Use it when you need a decision or a detail only the user has, rather than ending your turn with a question. Prefer choice questions with concrete options over open text. Don't use it for what you can find out yourself, to approve edits or commands (those are asked about automatically), or for secrets such as API keys.`;
