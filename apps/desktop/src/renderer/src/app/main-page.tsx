@@ -25,6 +25,7 @@ import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
 import {ProjectPage, type ProjectTabId} from '@/features/projects';
 import {SettingsPage, type SettingsTabId} from '@/features/settings';
+import {canNewWorktree, requestNewWorktree} from '@/features/sidebar';
 import {NewArtifactPage, type OpenTabChoice} from '@/features/tabs';
 import {ImportedBanner} from '@/features/thread-bundle';
 import {StartedByThread} from '@/features/threads/started-by-thread';
@@ -380,6 +381,16 @@ export function MainPage(props: Props): ReactNode {
               if (id !== project.id) void host.newThread(id);
             }}
             onNewProject={() => nav.openProject(null)}
+            worktreeId={worktreeId}
+            placement={placement}
+            onPlace={id =>
+              void host.newThread(project.id, id ?? undefined, placement)
+            }
+            onNewWorktree={
+              canNewWorktree(project.id)
+                ? () => requestNewWorktree(project.id)
+                : undefined
+            }
             composer={props.composer}
             // Only the place the new thread starts in: its worktree, or the main checkout here or in the cloud.
             threads={workspace.threads.filter(t =>

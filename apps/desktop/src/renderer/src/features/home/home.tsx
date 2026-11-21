@@ -1,6 +1,15 @@
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {ArrowRightIcon, PlugIcon} from 'lucide-react';
-import {useContext, useEffect, useRef, type ReactNode} from 'react';
+import type {
+  Placement,
+  Project,
+  ThreadSummary,
+} from '@n8n-loop/protocol/host-api/types';
+import {
+  ArrowRightIcon,
+  GitBranchIcon,
+  GitForkIcon,
+  PlugIcon,
+} from 'lucide-react';
+import {useContext, useEffect, useRef, useState, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 
 import {
@@ -39,17 +48,22 @@ import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {menuMetaClass} from '@/components/ui/menu-styles';
 import {McpLogo} from '@/features/mcp';
 import {DOT_TONE, describe} from '@/features/mcp/server-status';
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
 import {ProjectGlyph} from '@/features/projects';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
-import {local} from '@/lib/host';
+import {host, local} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
@@ -418,6 +432,131 @@ export function PixelDither() {
   return host ? createPortal(canvas, host) : canvas;
 }
 
+const titlePickerClass =
+  'cursor-pointer underline decoration-muted-soft decoration-dotted underline-offset-4 outline-none hover:decoration-ink data-popup-open:decoration-ink';
+
+/**
+ * " on <place>" in the greeting: where the new thread starts, Local by its branch or a worktree by its name, with a menu
+ * to start it elsewhere. Only shown when the project has worktrees on this machine; with just the main checkout
+ * there is nothing to choose.
+ */
+function PlacePicker({
+  project,
+  worktreeId,
+  placement,
+  onPlace,
+  onNewWorktree,
+}: {
+  project: Project;
+  worktreeId: string | null;
+  placement: Placement;
+  onPlace: (worktreeId: string | null) => void;
+  onNewWorktree?: () => void;
+}) {
+  const worktrees = project.worktrees.filter(w => w.placement === placement);
+  const shown = worktrees.length > 0;
+  const [branch, setBranch] = useState<string | null>(null);
+
+  // Local's branch can change outside the app, so it's read again when the window comes back into focus.
+  useEffect(() => {
+    if (!shown) return;
+    let live = true;
+    const load = () =>
+      host
+        .getWorktreeStatus(project.id, placement)
+        .then(s => live && setBranch(s.git ? s.branch : null))
+        .catch(() => live && setBranch(null));
+
+    load();
+    window.addEventListener('focus', load);
+
+    return () => {
+      live = false;
+      window.removeEventListener('focus', load);
+    };
+  }, [project.id, placement, shown]);
+
+  if (!shown) return null;
+
+  const current = worktreeId
+    ? worktrees.find(w => w.id === worktreeId)
+    : undefined;
+
+  const branchOf = (w: (typeof worktrees)[number]) =>
+    [...new Set(w.repos.map(r => r.branch))].join(', ');
+
+  const localName = placement === 'cloud' ? 'Cloud' : 'Local';
+
+  return (
+    <>
+      {' on '}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          className={titlePickerClass}
+          title="Choose where the thread starts"
+        >
+          {current ? current.name : (branch ?? localName)}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="center"
+          sideOffset={6}
+          className="w-72 max-w-none text-left"
+        >
+          <DropdownMenuRadioGroup
+            value={worktreeId ?? ''}
+            onValueChange={v => {
+              const next = (v as string) || null;
+              if (next !== worktreeId) onPlace(next);
+            }}
+          >
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Start this thread in</DropdownMenuLabel>
+              <DropdownMenuRadioItem value="">
+                <GitBranchIcon />
+                <span className="min-w-0 truncate">{localName}</span>
+                {branch && (
+                  <span className={cn(menuMetaClass, 'max-w-36 truncate')}>
+                    {branch}
+                  </span>
+                )}
+              </DropdownMenuRadioItem>
+              {worktrees.map(w => {
+                const b = branchOf(w);
+
+                return (
+                  <DropdownMenuRadioItem
+                    key={w.id}
+                    value={w.id}
+                    disabled={!!w.problem}
+                    title={w.problem ?? undefined}
+                  >
+                    <GitForkIcon />
+                    <span className="min-w-0 truncate">{w.name}</span>
+                    {b && b !== w.name && (
+                      <span className={cn(menuMetaClass, 'max-w-36 truncate')}>
+                        {b}
+                      </span>
+                    )}
+                  </DropdownMenuRadioItem>
+                );
+              })}
+            </DropdownMenuGroup>
+          </DropdownMenuRadioGroup>
+          {onNewWorktree && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={onNewWorktree}>
+                <PlusIcon size={13} />
+                New worktree…
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
+  );
+}
+
 /** An empty thread: the project it works in, the composer front and centre, and a way back to recent work. */
 export function NewThread({
   project,
@@ -428,8 +567,20 @@ export function NewThread({
   threads,
   onOpenThread,
   onOpenMcpSettings,
+  worktreeId,
+  placement,
+  onPlace,
+  onNewWorktree,
 }: {
   project: Project;
+  /** The worktree the new thread starts in, or null for the main checkout. */
+  worktreeId: string | null;
+  /** The machine it starts on; only that machine's worktrees are offered. */
+  placement: Placement;
+  /** Starts the thread in a worktree instead, or the main checkout for null. */
+  onPlace: (worktreeId: string | null) => void;
+  /** Opens the new worktree dialog; absent when the project can't make one now. */
+  onNewWorktree?: () => void;
   /** The threads in the place the new thread starts in; the page lists this project's most recent ones. */
   threads: ThreadSummary[];
   onOpenThread: (threadId: string) => void;
@@ -477,6 +628,13 @@ export function NewThread({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          <PlacePicker
+            project={project}
+            worktreeId={worktreeId}
+            placement={placement}
+            onPlace={onPlace}
+            onNewWorktree={onNewWorktree}
+          />
           ?
         </h1>
       </div>
