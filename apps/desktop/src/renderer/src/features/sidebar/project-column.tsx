@@ -4,7 +4,7 @@ import type {
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
 import {ListIcon, PlusIcon} from 'lucide-react';
-import {type ReactNode, useMemo, useState} from 'react';
+import {type ReactNode, useMemo, useRef, useState} from 'react';
 
 import {ComposeIcon, TerminalIcon} from '@/components/icons';
 import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
@@ -12,6 +12,7 @@ import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import type {Place} from '@/lib/places';
+import {useGlide} from '@/lib/use-glide';
 
 import {requestNewWorktree} from './new-worktree-request';
 import {
@@ -97,6 +98,11 @@ export function ProjectColumn({
 
   const [showAll, setShowAll] = useState(false);
   const shown = showAll ? own : own.slice(0, LIMIT);
+  const list = useRef<HTMLUListElement>(null);
+  useGlide(
+    list,
+    shown.map(t => t.id),
+  );
 
   // A new thread starts where the user is in this project: the open thread's checkout, or the draft's.
   const newThread = () => {
@@ -219,7 +225,7 @@ export function ProjectColumn({
         {own.length === 0 ? (
           <p className="px-2 py-1 type-small text-muted-ink">No threads yet.</p>
         ) : (
-          <ul className="flex flex-col gap-px">
+          <ul ref={list} className="flex flex-col gap-px">
             {shown.map(t => (
               <ThreadItem
                 key={t.id}
@@ -287,6 +293,12 @@ export function HomeColumn({
   useArchiveOrder(recent);
 
   const shown = showAll ? recent : recent.slice(0, LIMIT);
+  const list = useRef<HTMLUListElement>(null);
+  useGlide(
+    list,
+    shown.map(t => t.id),
+  );
+
   /** The list has scrolled under New thread. */
   const [scrolled, setScrolled] = useState(false);
 
@@ -320,7 +332,7 @@ export function HomeColumn({
             Your threads will show up here.
           </p>
         ) : (
-          <ul className="flex flex-col gap-px">
+          <ul ref={list} className="flex flex-col gap-px">
             {shown.map(t => {
               const project = projectById.get(t.projectId);
 
