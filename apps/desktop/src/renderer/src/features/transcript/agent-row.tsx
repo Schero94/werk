@@ -84,9 +84,8 @@ function view(call: ToolItem, pricing: ModelPricing | null): AgentView {
     description: agent?.description || describeInput(call.input) || 'Subagent',
     tokens:
       agent?.steps.reduce((n, s) => n + s.inputTokens + s.outputTokens, 0) ?? 0,
-    // Subagents run on the thread's model, so its prices apply.
-    cost:
-      pricing && agent?.steps.length ? totalCost(agent.steps, pricing) : null,
+    // Each call carries what it cost on the subagent's own model; only older ones are priced at the thread's.
+    cost: agent?.steps.length ? totalCost(agent.steps, pricing) : null,
   };
 }
 

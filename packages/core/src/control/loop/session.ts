@@ -54,6 +54,7 @@ import type {
   ModelHarness,
 } from '../../intelligence/models/harness/harness.ts';
 import {baseModelHarness} from '../../intelligence/models/harness/registry.ts';
+import {type Metered, metered} from '../../intelligence/models/usage/meter.ts';
 import {modelToolSet} from '../../intelligence/tool-view.ts';
 import {DEFAULT_MODEL_INPUTS, PART, ROLE} from '../../shared/constants.ts';
 import {errorMessage} from '../../shared/errors.ts';
@@ -919,6 +920,8 @@ export class Session {
     // When the reply last moved, so a failed call can say whether the model ever answered.
     let lastPartAt: number | undefined;
     let finishReason: string | undefined;
+    // What the call cost, as the meter priced it at the model's rates (see `meteringMiddleware`).
+    let cost: Metered['cost'] = null;
 
     try {
       for await (const part of result.fullStream) {
@@ -950,6 +953,10 @@ export class Session {
 
             break;
 
+          case 'finish-step':
+            cost = metered(part.providerMetadata)?.cost ?? null;
+            break;
+
           case 'finish': {
             finishReason = part.rawFinishReason ?? part.finishReason;
             const input = part.totalUsage.inputTokens ?? 0;
@@ -977,6 +984,14 @@ export class Session {
                     part.totalUsage.inputTokenDetails?.cacheReadTokens ?? 0,
                   cacheWriteTokens:
                     part.totalUsage.inputTokenDetails?.cacheWriteTokens ?? 0,
+                  ...(part.totalUsage.outputTokenDetails?.reasoningTokens
+                    ? {
+                        reasoningTokens:
+                          part.totalUsage.outputTokenDetails.reasoningTokens,
+                      }
+                    : {}),
+                  ...(cost ? {cost: cost.total} : {}),
+                  ...(cost?.estimated ? {costEstimated: true} : {}),
                 },
               });
             }

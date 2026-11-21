@@ -134,7 +134,7 @@ function TurnView({info, context}: {info: TurnInfo; context: ThreadContext}) {
             {info.steps.length === 1 ? 'call' : 'calls'} · {compact(info.read)}{' '}
             read from cache · {compact(info.written)} written ·{' '}
             {compact(info.outTokens)} out
-            {context.pricing ? ` · ${usdCents(info.cost)}` : ''}
+            {info.steps.some(s => s.cost) ? ` · ${usdCents(info.cost)}` : ''}
           </p>
         </>
       )}

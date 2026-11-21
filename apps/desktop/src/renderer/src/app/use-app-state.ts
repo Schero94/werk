@@ -265,6 +265,12 @@ export function useAppState(callbacks: Callbacks) {
       if (threadId === openThread.current) setQueued(queued);
     });
 
+    // A call of the open thread's ended: its spend moves without the rest of the session changing.
+    const offSpend = host.onThreadSpendChanged(spend => {
+      if (spend.threadId !== openThread.current) return;
+      setSession(s => (s && s.threadId === spend.threadId ? {...s, spend} : s));
+    });
+
     const offWorkspace = host.onWorkspaceChanged(pushed => {
       // Unchanged threads and projects keep their objects, so their rows don't re-render; a push that changed nothing
       // renders nothing.
@@ -302,6 +308,7 @@ export function useAppState(callbacks: Callbacks) {
       offEvent();
       offSession();
       offQueue();
+      offSpend();
       offWorkspace();
       offSettings();
     };

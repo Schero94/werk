@@ -3,6 +3,7 @@ import type {LanguageModel} from 'ai';
 
 import type {MEMORY_EVENT} from '../../shared/constants.ts';
 import type {ProviderOptions} from '../models/model-config.ts';
+import {withUsage} from '../models/usage/meter.ts';
 import type {DurableCandidate} from './long-term.ts';
 
 /** The marks the memory leaves on the history; shared with the apps that show them. */
@@ -86,7 +87,8 @@ export async function trackedCall<
   };
 
   try {
-    const result = await run();
+    // Recorded in the usage ledger as memory's, in the thread it runs for, if any.
+    const result = await withUsage({feature: `memory.${kind}`}, run);
     report({
       ok: true,
       inputTokens: result.totalUsage.inputTokens ?? 0,

@@ -1,7 +1,7 @@
 import {mkdir, readFile, stat, utimes, writeFile} from 'node:fs/promises';
 import {dirname} from 'node:path';
 
-import type {AdapterId} from '@n8n-loop/protocol';
+import type {AdapterId, ModelPrice} from '@n8n-loop/protocol';
 
 import snapshot from './catalog-snapshot.json' with {type: 'json'};
 
@@ -48,12 +48,7 @@ export interface CatalogModel {
   /** Null when the model has no reasoning control Rokura can drive. */
   reasoning: ReasoningControl | null;
   /** USD per million tokens. Cache prices are absent when the catalog doesn't list them. */
-  cost?: {
-    input: number;
-    output: number;
-    cacheRead?: number;
-    cacheWrite?: number;
-  };
+  cost?: ModelPrice;
   releaseDate: string;
   /** What the model reads besides text, e.g. "image" or "pdf". Empty when unknown. */
   input: string[];
@@ -162,11 +157,76 @@ interface RawModel {
   release_date?: string;
   modalities?: {input?: string[]; output?: string[]};
   limit?: {context?: number; output?: number};
-  cost?: {
-    input?: number;
-    output?: number;
-    cache_read?: number;
-    cache_write?: number;
+  cost?: RawRates & {
+    context_over_200k?: RawRates;
+    tiers?: (RawRates & {tier?: {type?: string; size?: number}})[];
+  };
+}
+
+interface RawRates {
+  input?: number;
+  output?: number;
+  cache_read?: number;
+  cache_write?: number;
+  reasoning?: number;
+}
+
+const rate = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
+
+/** The rates models.dev lists in one block, leaving out those it doesn't. */
+function rates(raw: RawRates | undefined) {
+  const out: Partial<
+    Record<
+      'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'reasoning',
+      number
+    >
+  > = {};
+  if (!raw || typeof raw !== 'object') return out;
+  const pairs = [
+    ['input', raw.input],
+    ['output', raw.output],
+    ['cacheRead', raw.cache_read],
+    ['cacheWrite', raw.cache_write],
+    ['reasoning', raw.reasoning],
+  ] as const;
+
+  for (const [key, value] of pairs) {
+    const r = rate(value);
+    if (r !== undefined) out[key] = r;
+  }
+
+  return out;
+}
+
+/**
+ * A model's prices from models.dev's `cost`: the base rates, and the long-context tiers. `tiers` lists them by context
+ * size; older entries only have `context_over_200k`. Undefined without both an input and an output price.
+ */
+export function parsePrice(raw: RawModel['cost']): ModelPrice | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const base = rates(raw);
+  if (base.input === undefined || base.output === undefined) return undefined;
+  const tiers: NonNullable<ModelPrice['tiers']> = [];
+
+  if (Array.isArray(raw.tiers))
+    for (const t of raw.tiers) {
+      const size = rate(t?.tier?.size);
+      const r = rates(t);
+      if (t?.tier?.type === 'context' && size && Object.keys(r).length > 0)
+        tiers.push({above: size, ...r});
+    }
+
+  const over200k = rates(raw.context_over_200k);
+  if (tiers.length === 0 && Object.keys(over200k).length > 0)
+    tiers.push({above: 200_000, ...over200k});
+  tiers.sort((a, b) => a.above - b.above);
+
+  return {
+    ...base,
+    input: base.input,
+    output: base.output,
+    ...(tiers.length > 0 ? {tiers} : {}),
   };
 }
 
@@ -302,21 +362,7 @@ export function parseCatalog(raw: unknown): Catalog {
       const lab =
         (family && labs.get(family)) || (isLab(key) ? key : undefined);
 
-      const cost =
-        m.cost &&
-        typeof m.cost.input === 'number' &&
-        typeof m.cost.output === 'number'
-          ? {
-              input: m.cost.input,
-              output: m.cost.output,
-              ...(typeof m.cost.cache_read === 'number'
-                ? {cacheRead: m.cost.cache_read}
-                : {}),
-              ...(typeof m.cost.cache_write === 'number'
-                ? {cacheWrite: m.cost.cache_write}
-                : {}),
-            }
-          : undefined;
+      const cost = parsePrice(m.cost);
 
       models.push({
         id,
@@ -383,7 +429,7 @@ export interface LoadCatalogOptions {
 const TRIMMED = 'rokura:parsed';
 
 /** Bump when parseCatalog changes what it keeps, so caches parsed the old way are refreshed. */
-const PARSE_VERSION = 2;
+const PARSE_VERSION = 3;
 
 export async function loadCatalog(
   opts: LoadCatalogOptions = {},

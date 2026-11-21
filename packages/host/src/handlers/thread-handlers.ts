@@ -461,6 +461,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         titleConfig,
         connection.keys,
         connection.env,
+        {},
+        {threadId, projectId: store.thread(threadId)?.projectId},
       );
 
       const title = await generateThreadTitle({

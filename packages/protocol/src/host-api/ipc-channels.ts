@@ -169,6 +169,7 @@ export const pushChannels = {
   sessionChanged: 'session:changed',
   workspaceChanged: 'workspace:changed',
   queueChanged: 'session:queue-changed',
+  threadSpendChanged: 'usage:thread-spend-changed',
   reviewChanged: 'review:changed',
   gitJobFinished: 'worktree:git-job-finished',
   settingsChanged: 'settings:changed',

@@ -8,6 +8,7 @@ import {
   type ModelConfig,
   type ProviderOptions,
 } from './model-config.ts';
+import {withUsage} from './usage/meter.ts';
 
 /** The cheap, fast model each provider titles threads with. */
 const TITLE_MODELS: Record<string, string> = {
@@ -85,25 +86,27 @@ export async function generateThreadTitle(opts: {
 }): Promise<string | null> {
   // A structured reply with only a title field: as free text, a small model given a message that asks for something
   // ("open this link") tends to answer it ("I can't access external links…") instead of naming it.
-  const {output} = await generateText({
-    model: opts.model,
-    providerOptions: opts.providerOptions,
-    system: SYSTEM,
-    prompt: `<message>\n${excerpt(opts.message.trim())}\n</message>`,
-    output: Output.object({
-      name: 'thread_title',
-      schema: z.object({
-        title: z
-          .string()
-          .describe(
-            'A 3 to 6 word title naming what the developer wants done; never a reply to the message.',
-          ),
+  const {output} = await withUsage({feature: 'title'}, () =>
+    generateText({
+      model: opts.model,
+      providerOptions: opts.providerOptions,
+      system: SYSTEM,
+      prompt: `<message>\n${excerpt(opts.message.trim())}\n</message>`,
+      output: Output.object({
+        name: 'thread_title',
+        schema: z.object({
+          title: z
+            .string()
+            .describe(
+              'A 3 to 6 word title naming what the developer wants done; never a reply to the message.',
+            ),
+        }),
       }),
+      // Room for a little reasoning on models that can't turn it off.
+      maxOutputTokens: 1000,
+      abortSignal: withTimeout(opts.abortSignal, 30_000),
     }),
-    // Room for a little reasoning on models that can't turn it off.
-    maxOutputTokens: 1000,
-    abortSignal: withTimeout(opts.abortSignal, 30_000),
-  });
+  );
 
   return cleanTitle(output.title);
 }

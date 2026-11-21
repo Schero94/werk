@@ -66,13 +66,13 @@ export function UsagePage({
     const threads = new Map(workspace.threads.map(t => [t.id, t]));
 
     return {
-      // Dreaming isn't any project's or thread's (see main/dreaming.ts).
-      project: (id: string) =>
-        id === '' ? 'Memory' : (projects.get(id) ?? 'Deleted project'),
-      thread: (id: string) =>
-        id === 'memory-dreaming'
-          ? 'Memory tidy-up'
-          : (threads.get(id)?.title ?? 'Untitled thread'),
+      // A deleted thread's spend stays in the ledger, under its old id.
+      project: (id: string) => projects.get(id) ?? 'Deleted project',
+      thread: (id: string) => {
+        const t = threads.get(id);
+
+        return t ? (t.title ?? 'Untitled thread') : 'Deleted thread';
+      },
       /** When the thread was created; 0 for deleted threads, which sort last. */
       created: (id: string) => threads.get(id)?.createdAt ?? 0,
     };
@@ -247,10 +247,12 @@ function BreakdownPanel({
   const notes = [
     parts.unpricedCalls > 0 &&
       `${parts.unpricedCalls} ${parts.unpricedCalls === 1 ? 'call' : 'calls'} ran on models without listed prices and aren't counted.`,
+    parts.unreportedCalls > 0 &&
+      `${parts.unreportedCalls} ${parts.unreportedCalls === 1 ? 'call was' : 'calls were'} stopped or failed before the provider said what ${parts.unreportedCalls === 1 ? 'it' : 'they'} used, so ${parts.unreportedCalls === 1 ? "it isn't" : "they aren't"} priced.`,
     parts.estimated &&
-      "Some models don't list cache prices, so their cached tokens are counted at the input rate.",
+      'Some tokens have no listed price (cache tokens on some models, hour-long cache writes), so they’re counted at the nearest rate and the total is a lower bound.',
     parts.approximate &&
-      "Some messages were sent before n8n Loop recorded when, so they're dated by their thread instead.",
+      'Calls from before n8n Loop recorded each one are priced at their thread’s model now, and may be dated by their thread.',
   ].filter(Boolean) as string[];
 
   const rise = 'animate-[rise-in_240ms_var(--ease-out)_both]';
@@ -301,15 +303,15 @@ function BreakdownPanel({
                 label={`Agent · ${plural(agentCalls, 'call')}`}
                 cost={agentCost}
                 total={parts.total}
-                title="The agent's own model calls, subagents included"
+                title="The agent's own model calls, subagents, thread titles and reviews included"
               >
                 <PartsBar parts={agentParts} total={agentCost} />
               </CostRow>
               <CostRow
-                label={`Memory · ${plural(parts.memory.calls, 'observation')}`}
+                label={`Memory · ${plural(parts.memory.calls, 'call')}`}
                 cost={parts.memory.cost}
                 total={parts.total}
-                title="The Observer and Reflector condensing long threads into observations, on separate model calls"
+                title="Memory's own model calls: condensing long threads into observations, reviewing them, and tidying memory"
               >
                 <div
                   className={cn(

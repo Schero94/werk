@@ -1,7 +1,5 @@
 import type {UsageEntry, UsageReport} from '@n8n-loop/protocol/host-api/types';
 
-import {type Cost, stepCost} from '@/lib/cost';
-
 /** A local calendar day as YYYY-MM-DD, matching the days in a usage report. */
 function dayKey(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -49,26 +47,16 @@ export function shortDate(key: string): string {
   });
 }
 
-export interface PricedEntry extends UsageEntry {
-  /** Null when the thread's model has no listed prices. */
-  cost: Cost | null;
-  modelName: string | null;
-}
+/** A usage report's entries: each already priced by the host when its calls ran, at their own model's rates. */
+export type PricedEntry = UsageEntry;
 
 export function priceEntries(report: UsageReport): PricedEntry[] {
-  return report.entries.map(e => {
-    // Memory calls may run on a smaller model than the thread's; priced at its rates.
-    const pricing =
-      (e.model ? report.modelPricing[e.model] : report.pricing[e.threadId]) ??
-      null;
-
-    return {
-      ...e,
-      cost: pricing ? stepCost(e.usage, pricing) : null,
-      modelName: pricing?.modelName ?? null,
-    };
-  });
+  return report.entries;
 }
+
+/** Observational memory's work, and its upkeep: reviews, classifying, dreaming. */
+export const isMemory = (e: Pick<UsageEntry, 'feature'>) =>
+  e.feature.startsWith('memory.');
 
 export interface DayTotal {
   day: string;
@@ -115,11 +103,13 @@ export interface Breakdown {
   models: Slice[];
   projects: Slice[];
   threads: (Slice & {projectId: string})[];
-  /** What observational memory's Observer and Reflector cost; part of the total. */
+  /** What memory's model calls cost (observing, reflecting, reviews, dreaming); part of the total. */
   memory: {cost: number; calls: number; parts: Record<CostPart, number>};
   calls: number;
   /** Calls on models without listed prices; their tokens aren't in the totals. */
   unpricedCalls: number;
+  /** Calls stopped or failed before their provider said what they used; counted, but they add no cost. */
+  unreportedCalls: number;
   /** Cache prices weren't listed for some calls, so their cached tokens count at the input rate. */
   estimated: boolean;
   /** Some calls were dated from their thread, having no recorded start time. */
@@ -145,6 +135,7 @@ export function breakdown(
     },
     calls: 0,
     unpricedCalls: 0,
+    unreportedCalls: 0,
     estimated: false,
     approximate: false,
   };
@@ -169,17 +160,18 @@ export function breakdown(
   for (const e of entries) {
     if (!days.has(e.day)) continue;
     result.calls += e.calls;
+    result.unreportedCalls += e.unreported;
     result.approximate ||= e.approximate;
 
     if (!e.cost) {
-      result.unpricedCalls += e.calls;
+      result.unpricedCalls += e.calls - e.unreported;
       continue;
     }
 
     const cost = e.cost.total;
     result.total += cost;
 
-    if (e.memory) {
+    if (isMemory(e)) {
       result.memory.cost += cost;
       result.memory.calls += e.calls;
       for (const p of COST_PARTS) result.memory.parts[p.key] += e.cost[p.key];
@@ -187,7 +179,7 @@ export function breakdown(
 
     result.estimated ||= e.cost.estimated;
     for (const p of COST_PARTS) result.parts[p.key] += e.cost[p.key];
-    const model = e.modelName ?? 'Unknown model';
+    const model = e.modelName || 'Unknown model';
     add(
       models,
       () => ({id: model, label: model, cost: 0, calls: 0}),
@@ -196,32 +188,38 @@ export function breakdown(
       e.calls,
     );
 
-    add(
-      projects,
-      () => ({
-        id: e.projectId,
-        label: names.project(e.projectId),
-        cost: 0,
-        calls: 0,
-      }),
-      e.projectId,
-      cost,
-      e.calls,
-    );
+    // Work no project or thread owns (dreaming, memory upkeep) counts in the total and by model only.
+    const projectId = e.projectId;
+    const threadId = e.threadId;
 
-    add(
-      threads,
-      () => ({
-        id: e.threadId,
-        label: names.thread(e.threadId),
-        projectId: e.projectId,
-        cost: 0,
-        calls: 0,
-      }),
-      e.threadId,
-      cost,
-      e.calls,
-    );
+    if (projectId)
+      add(
+        projects,
+        () => ({
+          id: projectId,
+          label: names.project(projectId),
+          cost: 0,
+          calls: 0,
+        }),
+        projectId,
+        cost,
+        e.calls,
+      );
+
+    if (threadId)
+      add(
+        threads,
+        () => ({
+          id: threadId,
+          label: names.thread(threadId),
+          projectId: projectId ?? '',
+          cost: 0,
+          calls: 0,
+        }),
+        threadId,
+        cost,
+        e.calls,
+      );
   }
 
   const byCost = (a: Slice, b: Slice) => b.cost - a.cost;

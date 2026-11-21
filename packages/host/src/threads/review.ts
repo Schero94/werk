@@ -284,7 +284,13 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
     if (!connection)
       throw new Error('There is no model to use. Add one in Settings.');
 
-    return resolveModel(connection.config, connection.keys, connection.env);
+    return resolveModel(
+      connection.config,
+      connection.keys,
+      connection.env,
+      {},
+      {threadId, projectId: store.thread(threadId)?.projectId},
+    );
   }
 
   const save = (threadId: string, change: (s: ReviewState) => ReviewState) =>

@@ -13,17 +13,19 @@ import {
   type MemoryStore,
   memoryScopeKey,
 } from '@n8n-loop/protocol';
-import type {UsageEntry} from '@n8n-loop/protocol/host-api/types';
+import type {StepUsage} from '@n8n-loop/protocol';
 
 import type {HostEnv} from '../env';
 import {writeFileAtomic} from '../stores/durable-file';
 import {readJsonFile} from '../stores/json-file';
-import {dayKey} from '../usage';
 
-/** Dreaming's model calls show on the usage page under this pseudo-thread. */
-const DREAM_THREAD_ID = 'memory-dreaming';
-/** Days of dreaming usage kept. */
-const KEEP_USAGE_DAYS = 400;
+/** What a day's dreaming used, as kept before the usage ledger recorded each call; read only to import it there. */
+export interface LegacyDreamUsage {
+  day: string;
+  usage: StepUsage;
+  calls: number;
+  model?: string;
+}
 
 /** How often memory is tidied, and how often the host checks whether it's time. */
 const EVERY_MS = 24 * 60 * 60_000;
@@ -55,8 +57,8 @@ interface DreamState {
   lastRun?: number;
   /** Which copy of the app is dreaming, and until when its claim holds. */
   lease?: {owner: string; until: number};
-  /** What each day's runs cost, for the usage page. */
-  usage?: UsageEntry[];
+  /** What each day's runs used, from before the usage ledger; kept until it's imported there. */
+  usage?: LegacyDreamUsage[];
 }
 
 export interface DreamerDeps {
@@ -134,8 +136,8 @@ export class Dreamer {
     return readJsonFile<DreamState>(this.file, () => ({}));
   }
 
-  /** Dreaming's model calls, a usage entry per day and model. */
-  usage(): UsageEntry[] {
+  /** Dreaming's model calls from before the usage ledger, per day and model, to import there. */
+  legacyUsage(): LegacyDreamUsage[] {
     return this.read().usage ?? [];
   }
 
@@ -191,9 +193,6 @@ export class Dreamer {
     let checked = 0;
     const runId = new Date(now).toISOString().slice(0, 10);
     const seen = new Set<string>();
-    let inputTokens = 0;
-    let outputTokens = 0;
-    let calls = 0;
 
     try {
       const since = state.lastRun ?? now - EVERY_MS;
@@ -223,9 +222,6 @@ export class Dreamer {
           proposed += result.proposed;
           applied += result.applied;
           checked += result.checked;
-          if (result.usage.inputTokens || result.usage.outputTokens) calls++;
-          inputTokens += result.usage.inputTokens;
-          outputTokens += result.usage.outputTokens;
         } catch (err) {
           console.warn(`[memory] dreaming over ${key} failed:`, err);
         }
@@ -245,9 +241,6 @@ export class Dreamer {
             });
 
             applied += result.applied;
-            calls += result.calls;
-            inputTokens += result.usage.inputTokens;
-            outputTokens += result.usage.outputTokens;
             for (const line of result.log)
               console.info(`[skills] ${key}: ${line}`);
           }
@@ -257,38 +250,8 @@ export class Dreamer {
       }
     } finally {
       this.running = false;
-      const usage = this.read().usage ?? [];
-
-      if (calls) {
-        const day = dayKey(now);
-        let entry = usage.find(u => u.day === day && u.model === model.id);
-
-        if (!entry) {
-          entry = {
-            day,
-            threadId: DREAM_THREAD_ID,
-            projectId: '',
-            usage: {
-              inputTokens: 0,
-              outputTokens: 0,
-              cacheReadTokens: 0,
-              cacheWriteTokens: 0,
-            },
-            calls: 0,
-            memory: true,
-            approximate: false,
-            ...(model.id && {model: model.id}),
-          };
-
-          usage.push(entry);
-        }
-
-        entry.usage.inputTokens += inputTokens;
-        entry.usage.outputTokens += outputTokens;
-        entry.calls += calls;
-      }
-
-      const oldest = dayKey(now - KEEP_USAGE_DAYS * 24 * 60 * 60_000);
+      // Its model calls are in the usage ledger, each recorded as it ends, whether or not the run gets this far.
+      const usage = this.read().usage;
       writeFileAtomic(
         this.file,
         JSON.stringify({
@@ -296,7 +259,7 @@ export class Dreamer {
           ...(only
             ? state.lastRun !== undefined && {lastRun: state.lastRun}
             : {lastRun: now}),
-          usage: usage.filter(u => u.day >= oldest),
+          ...(usage?.length && {usage}),
         }),
       );
     }

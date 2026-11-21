@@ -16,6 +16,7 @@ import type {Sandbox} from '../../../execution/sandbox.ts';
 import type {AgentRole} from '../../../intelligence/context/system-prompt.ts';
 import type {ModelHarness} from '../../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../../intelligence/models/model-config.ts';
+import {withUsage} from '../../../intelligence/models/usage/meter.ts';
 import {
   EDIT_FILE,
   LIST_FILES,
@@ -443,9 +444,12 @@ async function runAgent(
   });
 
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  const result = await child.run(
-    saved ? RESUME_MESSAGE : record.task,
-    AbortSignal.any([ctx.signal, timeout]),
+  // Its calls are the thread's spend, kept apart as the subagent's.
+  const result = await withUsage({feature: 'subagent', agentId: id}, () =>
+    child.run(
+      saved ? RESUME_MESSAGE : record.task,
+      AbortSignal.any([ctx.signal, timeout]),
+    ),
   );
 
   const timedOut = timeout.aborted && !ctx.signal.aborted;

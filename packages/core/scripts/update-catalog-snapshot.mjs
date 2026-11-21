@@ -1,4 +1,4 @@
-// Refreshes src/models/catalog-snapshot.json from https://models.dev/api.json.
+// Refreshes src/intelligence/models/catalog-snapshot.json from https://models.dev/api.json.
 // Only the providers that ship as presets are kept, trimmed to the fields the parser reads.
 import {writeFileSync} from 'node:fs';
 
@@ -34,12 +34,8 @@ for (const id of PRESETS) {
             output: m.modalities?.output,
           },
           limit: {context: m.limit?.context, output: m.limit?.output},
-          cost: {
-            input: m.cost?.input,
-            output: m.cost?.output,
-            cache_read: m.cost?.cache_read,
-            cache_write: m.cost?.cache_write,
-          },
+          // Every price, so costs are right offline: cache, thinking and long-context rates included.
+          cost: m.cost,
         },
       ]),
     ),
@@ -47,7 +43,7 @@ for (const id of PRESETS) {
 }
 
 writeFileSync(
-  new URL('../src/models/catalog-snapshot.json', import.meta.url),
+  new URL('../src/intelligence/models/catalog-snapshot.json', import.meta.url),
   `${JSON.stringify(out, null, 1)}\n`,
 );
 

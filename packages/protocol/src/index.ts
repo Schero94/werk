@@ -93,8 +93,121 @@ export const StepUsage = z.object({
   outputTokens: z.number().int().nonnegative(),
   cacheReadTokens: z.number().int().nonnegative(),
   cacheWriteTokens: z.number().int().nonnegative(),
+  /** Of `outputTokens`, how many the model spent thinking, when its provider says. */
+  reasoningTokens: z.number().int().nonnegative().optional(),
+  /**
+   * What the call (or calls) cost in USD, priced when they ran at the rates of the model that made them: the same
+   * figure the usage ledger holds. Absent for calls from before costs were recorded, and for models without prices.
+   */
+  cost: z.number().nonnegative().optional(),
+  /** Some of `cost` is a lower bound: a price the catalog doesn't list was taken from another (see `CallCost`). */
+  costEstimated: z.boolean().optional(),
 });
 export type StepUsage = z.infer<typeof StepUsage>;
+
+/**
+ * One model call's token use, as its provider reported it. `input` counts every input token, cached or not; `output`
+ * counts every output token, thinking included.
+ */
+export const CallUsage = z.object({
+  input: z.number().int().nonnegative(),
+  /** Of `input`, the tokens neither read from nor written to the cache. */
+  noCache: z.number().int().nonnegative(),
+  cacheRead: z.number().int().nonnegative(),
+  cacheWrite: z.number().int().nonnegative(),
+  /** Of `cacheWrite`, the tokens written to an hour-long cache, when the provider says (Anthropic). */
+  cacheWrite1h: z.number().int().nonnegative().optional(),
+  output: z.number().int().nonnegative(),
+  /** Of `output`, the thinking tokens, when the provider says. */
+  reasoning: z.number().int().nonnegative().optional(),
+});
+export type CallUsage = z.infer<typeof CallUsage>;
+
+/** USD per million tokens, as models.dev lists them for one model. */
+const PriceRates = z.object({
+  input: z.number().nonnegative(),
+  output: z.number().nonnegative(),
+  cacheRead: z.number().nonnegative().optional(),
+  cacheWrite: z.number().nonnegative().optional(),
+  /** Thinking tokens, when billed apart from other output. */
+  reasoning: z.number().nonnegative().optional(),
+});
+
+export const ModelPrice = PriceRates.extend({
+  /**
+   * Rates for calls whose input is over `above` tokens, when the model charges more for long contexts; lowest first.
+   * A rate a tier doesn't list is the base one.
+   */
+  tiers: z
+    .array(PriceRates.partial().extend({above: z.number().int().positive()}))
+    .optional(),
+});
+export type ModelPrice = z.infer<typeof ModelPrice>;
+
+/** What a call cost in USD, by part. `cacheWrite` covers both cache lengths. */
+export const CallCost = z.object({
+  input: z.number().nonnegative(),
+  cacheRead: z.number().nonnegative(),
+  cacheWrite: z.number().nonnegative(),
+  output: z.number().nonnegative(),
+  total: z.number().nonnegative(),
+  /**
+   * A lower bound: some tokens had no listed price and were priced at another, e.g. cache reads at the input rate, or
+   * hour-long cache writes at the 5-minute rate models.dev lists.
+   */
+  estimated: z.boolean(),
+});
+export type CallCost = z.infer<typeof CallCost>;
+
+/** What a model call was made for, so the usage page can say where spend went. */
+export const UsageFeature = z.enum([
+  'agent',
+  'subagent',
+  'memory.observer',
+  'memory.reflector',
+  'memory.review',
+  'memory.classify',
+  'memory.dream',
+  'skills',
+  'title',
+  'review-guide',
+  'connection-test',
+  'other',
+]);
+export type UsageFeature = z.infer<typeof UsageFeature>;
+
+/**
+ * One line of the usage ledger: a model call, or for calls imported from before the ledger, a day's calls summed.
+ * Written once, when the call ends, with the price it was charged at, and never changed: switching, forking or
+ * deleting a thread doesn't change what was spent.
+ */
+export const UsageRecord = z.object({
+  v: z.literal(1),
+  /** When the call ended (ms since epoch). */
+  at: z.number(),
+  feature: UsageFeature,
+  threadId: z.string().optional(),
+  projectId: z.string().optional(),
+  /** The subagent that made it, when one did. */
+  agentId: z.string().optional(),
+  /** The model's id in settings, e.g. "anthropic/claude-sonnet-5-5"; the id the provider was sent is `apiModel`. */
+  modelId: z.string(),
+  modelName: z.string(),
+  providerId: z.string(),
+  apiModel: z.string(),
+  /** `aborted`: stopped before the provider reported usage; `error`: failed. Neither has usage. */
+  status: z.enum(['ok', 'aborted', 'error']),
+  /** Null when the call ended before its provider reported what it used. */
+  usage: CallUsage.nullable(),
+  /** The rates it was priced at; null when the model has none listed (e.g. custom models). */
+  price: ModelPrice.nullable(),
+  cost: CallCost.nullable(),
+  /** How many calls this line sums; 1 when absent. Only imported lines sum several. */
+  calls: z.number().int().positive().optional(),
+  /** Imported from a thread's log: its date may be the thread's, and it was priced at the thread's model then. */
+  approximate: z.boolean().optional(),
+});
+export type UsageRecord = z.infer<typeof UsageRecord>;
 
 export const Attachment = z.object({
   /** Names the stored file, so it can't contain path separators. */
