@@ -24,6 +24,7 @@ import {
   latestObservation,
   MEMORY_EVENT,
   type MemoryEvent,
+  memoryLimits,
   modelHarnessFor,
   ROLE,
   Session,
@@ -45,12 +46,21 @@ import {
   usage,
 } from '../helpers.ts';
 
-/** A model reply of `text`, counted as `tokens` output tokens. */
-const reply = (text: string, tokens = 5) => ({
-  content: [{type: 'text' as const, text}],
-  finishReason: {unified: 'stop' as const, raw: 'end_turn'},
-  usage: {...usage, outputTokens: {total: tokens, text: tokens, reasoning: 0}},
-  warnings: [],
+/** A streamed model reply of `text`, counted as `tokens` output tokens unless `outputTokens` says otherwise. */
+const reply = (
+  text: string,
+  tokens = 5,
+  outputTokens: {
+    total: number;
+    text: number | undefined;
+    reasoning: number | undefined;
+  } = {total: tokens, text: tokens, reasoning: 0},
+) => ({
+  stream: simulateReadableStream({
+    chunks: textChunks(text).map(c =>
+      c.type === 'finish' ? {...c, usage: {...usage, outputTokens}} : c,
+    ),
+  }),
 });
 
 type Reply = string | {text: string; tokens: number};
@@ -59,7 +69,7 @@ type Reply = string | {text: string; tokens: number};
 function memoryModel(...replies: Reply[]) {
   const calls: LanguageModelV4CallOptions[] = [];
   const model = new MockLanguageModelV4({
-    doGenerate: async options => {
+    doStream: async options => {
       calls.push(options);
       const r = replies[Math.min(calls.length - 1, replies.length - 1)]!;
 
@@ -691,7 +701,6 @@ test('with memory off there are no observations and no read_history', async () =
   const {sandbox} = tempSandbox();
   const model = new MockLanguageModelV4({
     doStream: [textStep('Hi.')],
-    doGenerate: reply('unused'),
   });
 
   const session = new Session({
@@ -703,7 +712,7 @@ test('with memory off there are no observations and no read_history', async () =
 
   await session.handle({type: 'session.message', text: 'hello'});
   await session.settled();
-  assert.equal(model.doGenerateCalls.length, 0);
+  assert.equal(model.doStreamCalls.length, 1);
   assert.ok(
     !model.doStreamCalls[0]!.tools?.some(t => t.name === 'read_history'),
   );
@@ -1014,10 +1023,7 @@ test("the log's size leaves out reasoning, estimated from the text when the prov
     ],
   ] as const) {
     const model = new MockLanguageModelV4({
-      doGenerate: async () => ({
-        ...reply(text),
-        usage: {...usage, outputTokens: details},
-      }),
+      doStream: async () => reply(text, 5, details),
     });
 
     const result = await observe({
@@ -1075,6 +1081,8 @@ test('the Reflector rewrites the older observations to a size it is given, and t
   assert.doesNotMatch(asked, /fourth|fresh/);
   // 7.5K tokens to rewrite, and 6.4K left of the 9K for them.
   assert.match(asked, /at about 70% of their current length/);
+  // A floor too: without one, Haiku cuts to half the asked size and loses facts.
+  assert.match(asked, /Keep it to at least 70% of the current length/);
   assert.match(asked, /most recent ones are kept as they are/);
   assert.equal(result.reflected, true);
   assert.match(
@@ -1086,7 +1094,7 @@ test('the Reflector rewrites the older observations to a size it is given, and t
   assert.ok(result.tokens > 5_400 && result.tokens < 5_800, `${result.tokens}`);
 });
 
-test('a log already over its size is rewritten before the new messages are observed', async () => {
+test('a log already over its size has its first part rewritten before the new messages are observed', async () => {
   const memory = memoryModel(
     {
       text: '<observations>\n* 🔴 all of it, shortly\n</observations>',
@@ -1108,26 +1116,40 @@ test('a log already over its size is rewritten before the new messages are obser
     OBSERVER_SYSTEM,
   ]);
 
+  // One 20K block is a part: the first is rewritten, the second waits for the next observation.
+  assert.match(userOf(memory.calls[0]!), /first/);
+  assert.doesNotMatch(userOf(memory.calls[0]!), /second/);
   // The Observer reads the shorter log, not the one it was handed.
   assert.match(userOf(memory.calls[1]!), /all of it, shortly/);
-  assert.doesNotMatch(userOf(memory.calls[1]!), /zzzz/);
-  // Never asked to cut to less than a fifth in one go.
+  assert.doesNotMatch(userOf(memory.calls[1]!), /first/);
+  // Squeezed as all 40K would be, and never to less than a fifth in one go.
   assert.match(
     userOf(memory.calls[0]!),
     /at about 20% of their current length/,
   );
 
-  assert.equal(result.observations, '* 🔴 all of it, shortly\n\n* 🔴 fresh');
-  assert.equal(result.tokens, 2_100);
+  assert.match(
+    result.observations,
+    /^\* 🔴 all of it, shortly\n\n\* 🔴 second z+\n\n\* 🔴 fresh$/,
+  );
+
+  // The rewrite's 2K, the second block's 20K (measured by its length) and the new 100.
+  assert.ok(Math.abs(result.tokens - 22_100) < 100, `${result.tokens}`);
+  // The round goes on at the next observation, after the rewrite.
+  assert.equal(result.reflecting, '* 🔴 all of it, shortly'.length);
 });
 
-test("a log the Reflector doesn't make shorter is kept, and it isn't asked twice in one observation", async () => {
+test("a log the Reflector doesn't make shorter is kept, it isn't asked twice in one observation, and it's a failure", async () => {
+  const previous = logOf(['first', 'second'], 20_000);
+  // Longer text than the first block it rewrites, whatever its token count says.
   const memory = memoryModel(
-    {text: '<observations>\n* 🔴 no shorter\n</observations>', tokens: 50_000},
+    {
+      text: `<observations>\n* 🔴 no shorter ${'w'.repeat(600)}\n</observations>`,
+      tokens: 100,
+    },
     {text: '<observations>\n* 🔴 fresh\n</observations>', tokens: 100},
   );
 
-  const previous = logOf(['first', 'second'], 20_000);
   const result = await observe({
     memory: {model: memory.model},
     previous,
@@ -1138,7 +1160,517 @@ test("a log the Reflector doesn't make shorter is kept, and it isn't asked twice
 
   assert.equal(memory.calls.length, 2);
   assert.equal(result.reflected, false);
+  // A failure, so the memory scheduler rests the Reflector rather than paying for the same rewrite every time.
+  assert.match(result.reflectError ?? '', /wasn't shorter/);
   assert.equal(result.observations, `${previous.observations}\n\n* 🔴 fresh`);
+});
+
+test("a rewrite shorter in text is kept though its tokenizer counts more, and the log doesn't grow by it", async () => {
+  // A log counted by Haiku 4.5, rewritten by 5.5, which counts the same text as about 40% more tokens.
+  const previous = logOf(['first', 'second'], 20_000);
+  const memory = memoryModel(
+    {
+      text: `<observations>\n* 🔴 first, shortly ${'y'.repeat(300)}\n</observations>`,
+      tokens: 25_000,
+    },
+    {text: '<observations>\n* 🔴 fresh\n</observations>', tokens: 100},
+  );
+
+  const result = await observe({
+    memory: {model: memory.model},
+    previous,
+    messages: [{role: ROLE.user, content: 'hi'}],
+    reflectAboveTokens: 10_000,
+    reflectToTokens: 6_000,
+  });
+
+  assert.equal(result.reflected, true);
+  assert.equal(result.reflectError, undefined);
+  assert.match(
+    result.observations,
+    /^\* 🔴 first, shortly y+\n\n\* 🔴 second z+\n\n\* 🔴 fresh$/,
+  );
+  // At most the 20K it replaced, the second block's 20K and the new 100.
+  assert.ok(result.tokens <= 40_100, `${result.tokens}`);
+});
+
+/** A memory model that answers its calls in turn with `script`: a reply, or an error to throw. */
+function scriptedMemory(...script: (Reply | Error)[]) {
+  const calls: LanguageModelV4CallOptions[] = [];
+  const model = new MockLanguageModelV4({
+    doStream: async options => {
+      calls.push(options);
+      const next = script[calls.length - 1];
+      if (next === undefined) throw new Error('no more replies scripted');
+      if (next instanceof Error) throw next;
+
+      return typeof next === 'string'
+        ? reply(next)
+        : reply(next.text, next.tokens);
+    },
+  });
+
+  return {model, calls};
+}
+
+/** A streamed reply that writes `parts`, each `everyMs` after the last, then stalls for good unless `finish`. */
+function trickle(parts: string[], everyMs: number, finish = true) {
+  return new MockLanguageModelV4({
+    doStream: async ({abortSignal}) => ({
+      stream: new ReadableStream({
+        async start(controller) {
+          const stopped = () => controller.error(abortSignal?.reason);
+          controller.enqueue({type: 'text-start', id: 't'});
+
+          for (const delta of parts) {
+            await new Promise(r => setTimeout(r, everyMs));
+            if (abortSignal?.aborted) return stopped();
+            controller.enqueue({type: 'text-delta', id: 't', delta});
+          }
+
+          if (!finish) {
+            abortSignal?.addEventListener('abort', stopped, {once: true});
+
+            return;
+          }
+
+          controller.enqueue({type: 'text-end', id: 't'});
+          controller.enqueue({
+            type: 'finish',
+            usage,
+            finishReason: {unified: 'stop', raw: 'end_turn'},
+          });
+
+          controller.close();
+        },
+      }),
+    }),
+  });
+}
+
+test('a Reflector that fails keeps the log as it was, and the new observations are still written', async () => {
+  const memory = scriptedMemory(new Error('overloaded'), {
+    text: '<observations>\n* 🔴 fresh\n</observations>',
+    tokens: 100,
+  });
+
+  const previous = logOf(['first', 'second'], 20_000);
+  const result = await observe({
+    memory: {model: memory.model},
+    previous,
+    messages: [{role: ROLE.user, content: 'hi'}],
+    reflectAboveTokens: 10_000,
+    reflectToTokens: 6_000,
+  });
+
+  // Asked once, before the Observer; not again after it, in the same observation.
+  assert.deepEqual(memory.calls.map(systemOf), [
+    REFLECTOR_SYSTEM,
+    OBSERVER_SYSTEM,
+  ]);
+
+  assert.equal(result.reflected, false);
+  assert.match(result.reflectError ?? '', /overloaded/);
+  assert.equal(result.observations, `${previous.observations}\n\n* 🔴 fresh`);
+  assert.equal(result.tokens, 40_100);
+});
+
+test('a stopped observation stops, even when it was the Reflector that was stopped', async () => {
+  const stop = new AbortController();
+  const memory = new MockLanguageModelV4({
+    doStream: async ({abortSignal}) => {
+      stop.abort(new Error('stopped'));
+      throw abortSignal?.reason;
+    },
+  });
+
+  await assert.rejects(
+    observe({
+      memory: {model: memory},
+      previous: logOf(['first', 'second'], 20_000),
+      messages: [{role: ROLE.user, content: 'hi'}],
+      reflectAboveTokens: 10_000,
+      signal: stop.signal,
+    }),
+    /stopped/,
+  );
+});
+
+test('a Reflector reply cut off at its limit is thrown away, and its limit is what it rewrites', async () => {
+  const memory = new MockLanguageModelV4({
+    doStream: [
+      {
+        stream: simulateReadableStream({
+          chunks: textChunks('<observations>\n* 🔴 half a rewr').map(c =>
+            c.type === 'finish'
+              ? {
+                  ...c,
+                  finishReason: {unified: 'length' as const, raw: 'max_tokens'},
+                }
+              : c,
+          ),
+        }),
+      },
+      reply('<observations>\n* 🔴 fresh\n</observations>', 100),
+    ],
+  });
+
+  const previous = logOf(['first', 'second'], 20_000);
+  const result = await observe({
+    memory: {model: memory},
+    previous,
+    messages: [{role: ROLE.user, content: 'hi'}],
+    reflectAboveTokens: 10_000,
+  });
+
+  const [reflector, observer] = memory.doStreamCalls;
+  // The first 20K block, the part it rewrites, and room for thinking and the reply's other sections.
+  const limit = reflector?.maxOutputTokens ?? 0;
+  assert.ok(limit > 31_900 && limit <= 32_000, `${limit}`);
+  assert.equal(observer?.maxOutputTokens, 16_000);
+  assert.match(result.reflectError ?? '', /token limit/);
+  assert.equal(result.observations, `${previous.observations}\n\n* 🔴 fresh`);
+});
+
+test('a long log is shortened a part at a time over several observations, none of it squeezed twice in a round', async () => {
+  // As long for its 2K tokens as the log's blocks are for theirs, so sizes measured by length add up.
+  const shortly = (name: string) =>
+    `<observations>\n* 🔴 ${name}, shortly ${'y'.repeat(110)}\n</observations>`;
+
+  const fresh = (n: number) => ({
+    text: `<observations>\n* 🔴 fresh ${n}\n</observations>`,
+    tokens: 100,
+  });
+
+  const settings = {reflectAboveTokens: 30_000, reflectToTokens: 18_000};
+  const messages = [{role: ROLE.user, content: 'hi'}] as const;
+
+  // Four 8K blocks, over 30K with what this observation adds: one 10K part holds only the first.
+  let memory = memoryModel({text: shortly('first'), tokens: 2_000}, fresh(1));
+  let log = await observe({
+    memory: {model: memory.model},
+    previous: logOf(['first', 'second', 'third', 'fourth'], 7_990),
+    messages: [...messages],
+    ...settings,
+  });
+
+  assert.deepEqual(memory.calls.map(systemOf), [
+    REFLECTOR_SYSTEM,
+    OBSERVER_SYSTEM,
+  ]);
+
+  assert.match(userOf(memory.calls[0]!), /first z/);
+  assert.doesNotMatch(userOf(memory.calls[0]!), /second|middle of the log/);
+  assert.ok(log.tokens < 30_000, `${log.tokens}`);
+  assert.equal(log.reflecting, log.observations.indexOf('\n\n* 🔴 second'));
+
+  // Under 30K now, but the round goes on from where it got to, and leaves what it already rewrote alone.
+  memory = memoryModel({text: shortly('second'), tokens: 2_000}, fresh(2));
+  log = await observe({
+    memory: {model: memory.model},
+    previous: log,
+    messages: [...messages],
+    ...settings,
+  });
+
+  assert.equal(systemOf(memory.calls[0]!), REFLECTOR_SYSTEM);
+  assert.match(userOf(memory.calls[0]!), /second z/);
+  assert.doesNotMatch(userOf(memory.calls[0]!), /first|third/);
+  assert.match(userOf(memory.calls[0]!), /middle of the log/);
+  assert.match(
+    log.observations,
+    /^\* 🔴 first, shortly y+\n\n\* 🔴 second, shortly y+\n\n\* 🔴 third z+\n\n/,
+  );
+
+  assert.equal(log.reflecting, log.observations.indexOf('\n\n* 🔴 third'));
+
+  // Resting after a failure, it waits, and the round is kept for later.
+  memory = memoryModel(fresh(3));
+  log = await observe({
+    memory: {model: memory.model},
+    previous: log,
+    messages: [...messages],
+    ...settings,
+    continueReflecting: false,
+  });
+
+  assert.deepEqual(memory.calls.map(systemOf), [OBSERVER_SYSTEM]);
+  assert.ok(log.reflecting);
+
+  // Then it carries on until the log is down to its size, and the round is over: the newer blocks stay as written.
+  memory = memoryModel({text: shortly('third'), tokens: 2_000}, fresh(4));
+  log = await observe({
+    memory: {model: memory.model},
+    previous: log,
+    messages: [...messages],
+    ...settings,
+  });
+
+  assert.equal(systemOf(memory.calls[0]!), REFLECTOR_SYSTEM);
+  assert.match(userOf(memory.calls[0]!), /third z/);
+  assert.doesNotMatch(userOf(memory.calls[0]!), /shortly|fourth/);
+  assert.equal(log.reflecting, undefined);
+  assert.match(
+    log.observations,
+    /^(\* 🔴 (first|second|third), shortly y+\n\n){3}\* 🔴 fourth z+\n\n\* 🔴 fresh 1\n\n/,
+  );
+
+  assert.ok(log.tokens <= 18_000, `${log.tokens}`);
+
+  // Under 30K with no round under way, the Reflector isn't asked.
+  memory = memoryModel(fresh(5));
+  log = await observe({
+    memory: {model: memory.model},
+    previous: log,
+    messages: [...messages],
+    ...settings,
+  });
+
+  assert.deepEqual(memory.calls.map(systemOf), [OBSERVER_SYSTEM]);
+});
+
+test('a rewrite that takes too long, though still writing, fails, and the log is kept', async () => {
+  const slow = trickle(
+    Array.from({length: 20}, () => 'x'),
+    30,
+  );
+  let calls = 0;
+  const memory = new MockLanguageModelV4({
+    doStream: async options =>
+      calls++ === 0
+        ? slow.doStream(options)
+        : reply('<observations>\n* 🔴 fresh\n</observations>', 100),
+  });
+
+  const previous = logOf(['first', 'second'], 20_000);
+  const result = await observe({
+    memory: {model: memory},
+    previous,
+    messages: [{role: ROLE.user, content: 'hi'}],
+    reflectAboveTokens: 10_000,
+    // Writing every 30ms, it never stalls; 600ms in all is over its 200ms.
+    stallMs: {firstChunk: 1_000, chunk: 1_000},
+    reflectMs: 200,
+  });
+
+  assert.equal(calls, 2);
+  assert.equal(result.reflected, false);
+  assert.match(result.reflectError ?? '', /time/i);
+  assert.equal(result.observations, `${previous.observations}\n\n* 🔴 fresh`);
+});
+
+test("a memory model's limits come from what it writes a reply and the effort it's called at", () => {
+  const effort = (levels: string[], at: string, maxOutput = 128_000) =>
+    memoryLimits({
+      maxOutput,
+      reasoning: {via: 'effort', levels},
+      effort: at,
+    });
+
+  assert.deepEqual(effort(['low', 'medium', 'high'], 'low'), {
+    maxOutput: 128_000,
+    thinkingTokens: 10_000,
+  });
+
+  assert.equal(effort(['none', 'low'], 'none').thinkingTokens, 0);
+  assert.equal(effort(['minimal', 'low'], 'minimal').thinkingTokens, 4_000);
+  assert.equal(effort(['medium', 'high'], 'medium').thinkingTokens, 16_000);
+  assert.equal(effort(['high'], 'high').thinkingTokens, 24_000);
+  // An output limit the catalog doesn't know is no limit.
+  assert.equal(effort(['low'], 'low', 0).maxOutput, undefined);
+
+  assert.deepEqual(
+    memoryLimits({
+      maxOutput: 16_384,
+      reasoning: {via: 'toggle', levels: ['off', 'on']},
+      effort: 'off',
+    }),
+    {maxOutput: 16_384, thinkingTokens: 0},
+  );
+
+  assert.equal(
+    memoryLimits({
+      maxOutput: 64_000,
+      reasoning: {
+        via: 'budget',
+        levels: ['low', 'high'],
+        budgets: [2_048, 16_000],
+      },
+      effort: 'low',
+    }).thinkingTokens,
+    2_048,
+  );
+
+  assert.equal(
+    memoryLimits({maxOutput: 4_096, reasoning: null, effort: null})
+      .thinkingTokens,
+    0,
+  );
+});
+
+test('a model that writes little a reply rewrites a smaller part, and no call asks it for more than it can write', async () => {
+  const memory = memoryModel(
+    '<observations>\n* 🔴 first two, shortly\n</observations>',
+    '<observations>\n* 🔴 fresh\n</observations>',
+  );
+
+  // 12K a reply, 4K of it thinking and 2K the other sections: a 6K part, two of the four 3K blocks.
+  const result = await observe({
+    memory: {model: memory.model, maxOutput: 12_000, thinkingTokens: 4_000},
+    previous: logOf(['first', 'second', 'third', 'fourth'], 3_000),
+    messages: [{role: ROLE.user, content: 'hi'}],
+    reflectAboveTokens: 10_000,
+  });
+
+  const [reflector, observer] = memory.calls;
+  assert.match(userOf(reflector!), /first z+.*second z/);
+  assert.doesNotMatch(userOf(reflector!), /third/);
+  const limit = reflector?.maxOutputTokens ?? 0;
+  assert.ok(limit > 11_900 && limit <= 12_000, `${limit}`);
+  assert.equal(observer?.maxOutputTokens, 12_000);
+  assert.equal(result.reflected, true);
+  assert.ok(result.observations.startsWith('* 🔴 first two, shortly\n\n'));
+});
+
+test("a model that can't write a part a reply besides its thinking isn't asked to rewrite; the log is kept and it's a failure", async () => {
+  const memory = memoryModel('<observations>\n* 🔴 fresh\n</observations>');
+  const previous = logOf(['first', 'second'], 20_000);
+
+  const result = await observe({
+    memory: {model: memory.model, maxOutput: 16_000, thinkingTokens: 24_000},
+    previous,
+    messages: [{role: ROLE.user, content: 'hi'}],
+    reflectAboveTokens: 10_000,
+  });
+
+  assert.deepEqual(memory.calls.map(systemOf), [OBSERVER_SYSTEM]);
+  assert.match(result.reflectError ?? '', /at most 16000 tokens a reply/);
+  assert.equal(result.observations, `${previous.observations}\n\n* 🔴 fresh`);
+});
+
+test('a memory call that keeps writing is never cut short; one that stops writing, or never starts, is', async () => {
+  const stallMs = {firstChunk: 100, chunk: 60};
+  const messages = [{role: ROLE.user, content: 'hi'}] as const;
+  const parts = [
+    '<observations>\n',
+    '* 🔴 slow',
+    ' but',
+    ' steady',
+    '\n</observations>',
+  ];
+
+  const started = Date.now();
+
+  // 5 parts 40ms apart: twice the first-chunk limit in all, each within the chunk limit.
+  const slow = await observe({
+    memory: {model: trickle(parts, 40)},
+    messages,
+    stallMs,
+  });
+
+  assert.ok(Date.now() - started >= 200);
+  assert.equal(slow.observations, '* 🔴 slow but steady');
+
+  await assert.rejects(
+    observe({
+      memory: {model: trickle(parts.slice(0, 2), 10, false)},
+      messages,
+      stallMs,
+    }),
+    /Chunk timeout of 60ms/,
+  );
+
+  await assert.rejects(
+    observe({memory: {model: trickle([], 0, false)}, messages, stallMs}),
+    /First chunk timeout of 100ms/,
+  );
+});
+
+test('after the Reflector fails, it rests 5 minutes, unless the log grows past a quarter of the window', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()});
+  const {sandbox} = tempSandbox();
+  const events: MemoryEvent[] = [];
+  const long = (tokens: number) => ({
+    text: `<observations>\n* 🔴 (10:00) ${'a long, detailed observation '.repeat(20)}\n</observations>`,
+    tokens,
+  });
+
+  const memory = scriptedMemory(
+    // 1st turn: 20K tokens, over 15% of the window; the Reflector fails.
+    long(20_000),
+    new Error('overloaded'),
+    // 2nd: resting, though the log is still over 15%.
+    long(100),
+    // 3rd, 5 minutes on: asked again, before the new messages; fails again.
+    new Error('still overloaded'),
+    long(100),
+    // 4th: resting again, until the log passes 25% of the window.
+    long(10_000),
+    {
+      text: '<observations>\n* 🔴 all of it, shortly\n</observations>',
+      tokens: 1_000,
+    },
+  );
+
+  const session = new Session({
+    model: new MockLanguageModelV4({
+      doStream: [
+        textStep('Hi.'),
+        textStep('Hi.'),
+        textStep('Hi.'),
+        textStep('Hi.'),
+      ],
+    }),
+    contextWindow: 100_000,
+    memory: {
+      model: {model: memory.model},
+      observeAtShare: 0,
+      observeNewShare: 0,
+    },
+    sandbox,
+    onEvent: () => {},
+    onMemory: e => events.push(e),
+  });
+
+  const turn = async () => {
+    await session.handle({type: 'session.message', text: 'hello'});
+    await session.settled();
+  };
+
+  await turn();
+  await turn();
+  t.mock.timers.tick(5 * 60_000);
+  await turn();
+  await turn();
+  session.dispose();
+
+  assert.deepEqual(memory.calls.map(systemOf), [
+    OBSERVER_SYSTEM,
+    REFLECTOR_SYSTEM,
+    OBSERVER_SYSTEM,
+    REFLECTOR_SYSTEM,
+    OBSERVER_SYSTEM,
+    OBSERVER_SYSTEM,
+    REFLECTOR_SYSTEM,
+  ]);
+
+  const observed = events.filter(e => e.type === MEMORY_EVENT.observed);
+  assert.deepEqual(
+    observed.map(e => [e.reflected, e.reflectError]),
+    [
+      [false, 'overloaded'],
+      [false, undefined],
+      [false, 'still overloaded'],
+      [true, undefined],
+    ],
+  );
+
+  // Every failed rewrite still left an observation, and none of them counted as a failed one.
+  assert.equal(events.filter(e => e.type === MEMORY_EVENT.failed).length, 0);
+  assert.match(
+    latestObservation(session.history)?.observation.observations ?? '',
+    /all of it, shortly/,
+  );
 });
 
 test('the working set is replaced when the Observer writes one, kept when it leaves it out, and never the Reflector’s', async () => {
@@ -1211,7 +1743,7 @@ test('a backlog bigger than the batch size is observed in several calls, and a f
 
   let calls = 0;
   const failing = new MockLanguageModelV4({
-    doGenerate: async () => {
+    doStream: async () => {
       if (++calls > 1) throw new Error('overloaded');
 
       return reply('<observations>\n* 🔴 the first\n</observations>');
@@ -1237,7 +1769,7 @@ test('an observation is kept when messages it covers were replaced by copies mea
   let release!: () => void;
   const gate = new Promise<void>(r => (release = r));
   const observer = new MockLanguageModelV4({
-    doGenerate: async () => {
+    doStream: async () => {
       await gate;
 
       return reply('<observations>\n* 🔴 User said hello\n</observations>');
@@ -1269,7 +1801,7 @@ test('a full turn stops waiting for the Observer once it failed twice in a row, 
   const {sandbox} = tempSandbox();
   let observerCalls = 0;
   const observer = new MockLanguageModelV4({
-    doGenerate: async () => {
+    doStream: async () => {
       observerCalls++;
       throw new Error('overloaded');
     },
@@ -1337,7 +1869,7 @@ test('a failed observation is tried again after a pause, between turns', async (
   const {sandbox} = tempSandbox();
   let calls = 0;
   const observer = new MockLanguageModelV4({
-    doGenerate: async () => {
+    doStream: async () => {
       if (++calls === 1) throw new Error('overloaded');
 
       return reply('<observations>\n* 🔴 User said hello\n</observations>');
@@ -1371,7 +1903,7 @@ test('memory.retry retries a failed observation on demand and clears retrying on
   const {sandbox} = tempSandbox();
   let calls = 0;
   const observer = new MockLanguageModelV4({
-    doGenerate: async () => {
+    doStream: async () => {
       calls++;
       if (calls <= 4) throw new Error('overloaded');
 

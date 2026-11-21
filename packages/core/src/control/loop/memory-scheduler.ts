@@ -70,6 +70,15 @@ const OBSERVER_BATCH_SHARE = 0.5;
 /** Failures in a row after which a failed observation isn't tried again until a turn ends; see `scheduleRetry`. */
 const MAX_OBSERVER_RETRIES = 3;
 
+/**
+ * After the Reflector fails, how long observations go without asking it again, so each one isn't held up by another
+ * try likely to fail the same way. The log grows meanwhile, up to `REFLECT_CEILING_SHARE`.
+ */
+const REFLECT_COOLDOWN_MS = 5 * 60_000;
+
+/** Share of the smaller window past which the log is reflected even during the cooldown: too long to carry around. */
+const REFLECT_CEILING_SHARE = 0.25;
+
 /** The session options the memory reads. */
 interface MemorySchedulerOptions {
   model: LanguageModel;
@@ -116,6 +125,8 @@ export class MemoryScheduler {
   private takenBack = 0;
   /** The retry of a failed observation, scheduled; see `observe`. */
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Until when the Reflector rests after failing, as a time rather than a timer: nothing to clear. See `REFLECT_COOLDOWN_MS`. */
+  private reflectPausedUntil = 0;
 
   constructor(private readonly host: MemoryHost) {}
 
@@ -146,6 +157,7 @@ export class MemoryScheduler {
   dispose(): void {
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
+    this.reflectPausedUntil = 0;
   }
 
   /**
@@ -511,8 +523,14 @@ export class MemoryScheduler {
       previous,
       messages: before.slice(start),
       ...(window && {
-        reflectAboveTokens: Math.floor(window * memory.reflectAtShare),
+        reflectAboveTokens: Math.floor(
+          window *
+            (Date.now() < this.reflectPausedUntil
+              ? Math.max(memory.reflectAtShare, REFLECT_CEILING_SHARE)
+              : memory.reflectAtShare),
+        ),
         reflectToTokens: Math.floor(window * memory.reflectToShare),
+        continueReflecting: Date.now() >= this.reflectPausedUntil,
         workingSetTokens: Math.floor(window * memory.workingSetShare),
       }),
       ...(maxBatches !== undefined && {maxBatches}),
@@ -528,12 +546,24 @@ export class MemoryScheduler {
       name => this.host.toolByModelName(name)?.spec,
     );
 
+    // A failed rewrite still leaves an observation to keep; the Reflector rests before it's asked again.
+    if (result.reflectError !== undefined)
+      this.reflectPausedUntil = Date.now() + REFLECT_COOLDOWN_MS;
+    else if (result.reflected) this.reflectPausedUntil = 0;
     const files = await hashFiles(opts.sandbox, touched);
     // The turn it covers was taken back meanwhile. Compared by count, not identity: messages are replaced in place
     // (thinking dropped, resume marks) without being taken back.
     if (this.takenBack !== takenBack || messages.length < covers) return false;
     const current = messages[covers - 1]!;
-    const {reflected, usage, durable, count: _, ...memoryState} = result;
+    const {
+      reflected,
+      reflectError,
+      usage,
+      durable,
+      count: _,
+      ...memoryState
+    } = result;
+
     const model = memory.model.id;
     const cacheModel = opts.modelId;
     messages[covers - 1] = withObservation(current, {
@@ -568,6 +598,7 @@ export class MemoryScheduler {
       covers,
       tokens: memoryState.tokens,
       reflected,
+      ...(reflectError !== undefined && {reflectError}),
       usage,
       durable,
     });

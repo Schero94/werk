@@ -14,7 +14,12 @@ export type {Observation, Resume} from '@n8n-loop/protocol';
  */
 export type Memory = Pick<
   Observation,
-  'observations' | 'tokens' | 'currentTask' | 'suggestedResponse' | 'workingSet'
+  | 'observations'
+  | 'tokens'
+  | 'currentTask'
+  | 'suggestedResponse'
+  | 'workingSet'
+  | 'reflecting'
 >;
 
 /** The model the Observer and the Reflector run on. */
@@ -25,6 +30,13 @@ export interface MemoryModel {
   providerOptions?: ProviderOptions;
   /** Its context window in tokens, so what it's sent fits; when absent, it's taken to fit whatever the thread's does. */
   contextWindow?: number;
+  /** Most tokens it writes in one reply, thinking included; unlimited when absent. See `memoryLimits`. */
+  maxOutput?: number;
+  /**
+   * Most tokens it may think in one call at the effort it's called at, 0 when it doesn't think; when absent, taken to
+   * think as much as Haiku 5.5 at low effort. Room is left for it in a reply's limit, and time before its first words.
+   */
+  thinkingTokens?: number;
   /** Told of every call made on it, finished or failed, so what memory costs and how it fails can be looked at. */
   onCall?(call: MemoryCall): void;
 }
@@ -117,6 +129,8 @@ export type MemoryEvent =
       durationMs: number;
       tokens: number;
       reflected: boolean;
+      /** Why the Reflector failed, when it did; the observation was written anyway, its log as long as before. */
+      reflectError?: string;
       usage: MemoryUsage;
       /** Facts the Observer found worth keeping beyond the thread, for the host to propose to long-term memory. */
       durable: DurableCandidate[];

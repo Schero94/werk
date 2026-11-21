@@ -2,6 +2,7 @@ import {
   type Catalog,
   effectiveContextWindow,
   type MemoryModel,
+  memoryLimits,
   type ModelConfig,
   type ModelKeys,
   minimalReasoning,
@@ -178,6 +179,8 @@ function resolveMemoryModel(
       model,
       providerOptions,
       contextWindow: effectiveContextWindow(config),
+      // What it can write a reply and may think, so a rewrite is sized and timed to fit.
+      ...memoryLimits(config),
     };
   };
 

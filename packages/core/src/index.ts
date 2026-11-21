@@ -100,6 +100,7 @@ export {
   type MemoryEvent,
   type MemoryCall,
   type MemoryModel,
+  memoryLimits,
   modelView,
   type Observation,
   type Resume,
