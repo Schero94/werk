@@ -505,7 +505,8 @@ function PlacePicker({
     [...new Set(w.repos.map(r => r.branch))].join(', ');
 
   const localName = placement === 'cloud' ? 'Cloud' : 'Local';
-  const name = current ? current.name : (branch ?? localName);
+  const mainLabel = branch ?? localName;
+  const name = current ? current.name : mainLabel;
   const Icon = current ? GitForkIcon : GitBranchIcon;
 
   return (
@@ -542,12 +543,7 @@ function PlacePicker({
               <DropdownMenuLabel>Start this thread in</DropdownMenuLabel>
               <DropdownMenuRadioItem value="" className={placeItemClass}>
                 <GitBranchIcon />
-                <span className="min-w-0 truncate">{localName}</span>
-                {branch && (
-                  <span className={cn(menuMetaClass, 'max-w-36 truncate')}>
-                    {branch}
-                  </span>
-                )}
+                <span className="min-w-0 truncate">{mainLabel}</span>
               </DropdownMenuRadioItem>
               {worktrees.map(w => {
                 const b = branchOf(w);
@@ -671,9 +667,11 @@ export function NewThread({
         </div>
       </div>
 
-      {/* Reserves a scrollbar gutter like the composer's dock, so both centre alike; the extra inset keeps the list just inside the composer's edges. */}
+      {/* Reserves a scrollbar gutter like the composer's dock, so both centre alike; the extra inset keeps the list
+      just inside the composer's edges. Reserving a steady height for up to 5 tools + footer keeps the greeting above
+      in one place when switching between branches/worktrees with different lists. */}
       <div className="w-full overflow-hidden [scrollbar-gutter:stable_both-edges]">
-        <div className="mx-auto w-full max-w-(--content-width) px-8 pb-4">
+        <div className="mx-auto flex min-h-[272px] w-full max-w-(--content-width) flex-col justify-end px-8 pb-4">
           <StartingPoints
             {...(() => {
               const own = threads.filter(
