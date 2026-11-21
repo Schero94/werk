@@ -13,6 +13,8 @@ import type {FileChange} from './file-changes';
 
 export interface GitActions {
   state: GitState | null;
+  /** Git hasn't answered yet for the thread's changed files, so what's committed or pushed isn't known. */
+  loading: boolean;
   busy: 'commit' | 'push' | 'agent' | 'discard' | null;
   error: string | null;
   /** Whether the project asks what to do with files other threads changed too before committing them. */
@@ -76,6 +78,9 @@ export function useGitState(
   const paths = changes.map(c => c.path).join('\n');
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
   const shownThread = useRef<string | null>(null);
+  // The thread and paths git last answered for, so a first answer still on its way can be told from a failed one.
+  const asked = `${threadId}\n${paths}`;
+  const [answered, setAnswered] = useState<string | null>(null);
 
   useEffect(() => {
     setError(null);
@@ -84,8 +89,15 @@ export function useGitState(
     const refresh = () =>
       host
         .getGitState(threadId, paths.split('\n'))
-        .then(s => live && setState(s))
-        .catch(() => live && setState(null));
+        .then(
+          s => s,
+          () => null,
+        )
+        .then(s => {
+          if (!live) return;
+          setState(s);
+          setAnswered(asked);
+        });
 
     // A thread just opened refreshes at once; edits during a turn wait for a pause.
     const opened = shownThread.current !== threadId;
@@ -100,7 +112,10 @@ export function useGitState(
       window.removeEventListener('focus', refresh);
     };
     // `edits` and `running` only trigger a refresh.
-  }, [threadId, paths, edits, running, setState]);
+  }, [threadId, paths, edits, running, setState, asked]);
+
+  const loading =
+    Boolean(threadId && paths) && state === null && answered !== asked;
 
   const commit = useCallback(
     async (message: string, shared?: SharedChoice) => {
@@ -207,6 +222,7 @@ export function useGitState(
 
   return {
     state,
+    loading,
     busy,
     error,
     warnShared,

@@ -109,6 +109,8 @@ export function ChangesBar({
   }, [agentCommitting, running, uncommitted]);
 
   const canPush = state !== null && state.unpushed > 0 && state.canPush;
+  // Until git answers, the bar would show every file the thread touched and swap its actions once it does.
+  if (git.loading) return null;
   if (changes.length === 0 && !canPush) return null;
   const {additions, deletions} = totalStats(changes, diffs);
   const canCommit = state !== null && state.uncommitted > 0 && !queued;
