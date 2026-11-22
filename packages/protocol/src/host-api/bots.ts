@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {PermissionRule} from '../permissions.ts';
 import {ApprovalPolicy} from '../settings.ts';
 import {Id, ProjectIconInput} from './inputs.ts';
+import {leastUsed} from './project-icons.ts';
 import {Schedule} from './schedule.ts';
 import type {ProjectIcon} from './types.ts';
 
@@ -48,6 +49,38 @@ export const taskReplyText = (title: string, answer: string) =>
 export const stripHandoff = (text: string) =>
   text.replace(/^\[(?:From|Answer from|Message from) [^\]\n]{1,200}\]\s*/, '');
 
+/**
+ * The colours a bot's face comes in, which the renderer draws as a lit orb with eyes; ids are stored, so never rename
+ * one.
+ */
+export const BOT_FACES = [
+  'iris',
+  'lagoon',
+  'citrus',
+  'dusk',
+  'moss',
+  'glacier',
+  'rose',
+  'graphite',
+] as const;
+export const BotFace = z.enum(BOT_FACES);
+export type BotFace = z.infer<typeof BotFace>;
+
+/**
+ * A face for a bot that doesn't have one, at random, preferring the colours the other bots (`taken`) use least, so
+ * bots are easy to tell apart. Graphite is left to be picked on purpose.
+ */
+export function randomBotFace(
+  taken: readonly (BotFace | undefined)[] = [],
+  random: () => number = Math.random,
+): BotFace {
+  return leastUsed(
+    BOT_FACES.filter(f => f !== 'graphite'),
+    taken,
+    random,
+  );
+}
+
 /** What the user says about a bot when they make or change it. */
 export const BotInput = z.object({
   name: z.string().trim().min(1).max(60),
@@ -55,6 +88,8 @@ export const BotInput = z.object({
   job: z.string().trim().max(20_000),
   /** Absent keeps the current icon, or picks one for a new bot. */
   icon: ProjectIconInput.optional(),
+  /** The colour of its face. Absent keeps the current one, or picks one for a new bot. */
+  face: BotFace.optional(),
   /** The connected apps (MCP servers) it can use, by name. */
   mcpServers: z.array(z.string().min(1).max(200)).max(100),
   /** How far it may go in each of its apps, by app name; `ask` for one not listed. */
@@ -87,13 +122,15 @@ export interface BotRoutine extends Omit<BotRoutineInput, 'id'> {
   lastRunAt: number | null;
 }
 
-export interface Bot extends Omit<BotInput, 'icon' | 'routines'> {
+export interface Bot extends Omit<BotInput, 'icon' | 'face' | 'routines'> {
   id: string;
   /** Its own place: a project on a folder of its own, hidden from the project lists. */
   projectId: string;
   /** Its one ongoing conversation, made with the bot. */
   threadId: string;
   icon?: ProjectIcon;
+  /** Absent only on a bot made before faces, until the host gives it one. */
+  face?: BotFace;
   routines: BotRoutine[];
   createdAt: number;
   updatedAt: number;

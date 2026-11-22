@@ -7,6 +7,10 @@ export interface BotPeer {
   threadId: string;
   /** Its icon, at about 18px. */
   avatar: ReactNode;
+  /** Its icon at another size, e.g. beside a message it sent. */
+  face: (size: number) => ReactNode;
+  /** Its colour, as a CSS colour, for a rule beside what was asked of it. */
+  color?: string;
   /** What it's doing, in a few words, while it works. */
   status?: string;
 }

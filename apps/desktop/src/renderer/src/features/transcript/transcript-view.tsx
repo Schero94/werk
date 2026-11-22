@@ -58,7 +58,7 @@ import {
 import {ActivityGroup, Dot} from './activity-group';
 import {AgentsCard} from './agent-row';
 import {ApprovalCard} from './approval-card';
-import {AskedBotRow, AskedBotsWaiting, BotName} from './bot-peers';
+import {AskedBotRow, AskedBotsWaiting, BotName, PeerMessage} from './bot-peers';
 import {type BotPeer, BotPeersContext} from './bot-peers-context';
 import {botSteps, groupBotItems} from './bot-turns';
 import {type CommitOutcome, commitOutcomes} from './commit-outcomes';
@@ -489,6 +489,8 @@ const StreamingContext = createContext<string | undefined>(undefined);
 const InBotContext = createContext(false);
 /** In a bot's conversation, its color as hex: the user's bubbles are tinted with it. */
 const BotColorContext = createContext<string | undefined>(undefined);
+/** In a bot's conversation, its face: on the left of everything it says or does, as in a group chat. */
+const BotAvatarContext = createContext<ReactNode>(null);
 const NO_PEERS: readonly BotPeer[] = [];
 
 /** The id of the transcript's latest "Worked for…" block, whose work stays rendered while it's folded. */
@@ -701,230 +703,255 @@ export function TranscriptView({
   return (
     <InBotContext.Provider value={isBot}>
       <BotColorContext.Provider value={bot?.color}>
-        <BotPeersContext.Provider value={bot?.peers ?? NO_PEERS}>
-          <ExpandedContext.Provider value={expanded}>
-            <ResumeContext.Provider value={running ? undefined : onResume}>
-              <ContinueStoppedContext.Provider
-                value={
-                  running || !onContinue
-                    ? undefined
-                    : {lastId: stopId, onContinue}
-                }
-              >
-                <RetryContext.Provider value={running ? undefined : onRetry}>
-                  <CondenseContext.Provider
-                    value={running ? undefined : onCondense}
-                  >
-                    <KeyFixContext.Provider
-                      value={running ? undefined : keyFix}
+        <BotAvatarContext.Provider value={bot?.avatar}>
+          <BotPeersContext.Provider value={bot?.peers ?? NO_PEERS}>
+            <ExpandedContext.Provider value={expanded}>
+              <ResumeContext.Provider value={running ? undefined : onResume}>
+                <ContinueStoppedContext.Provider
+                  value={
+                    running || !onContinue
+                      ? undefined
+                      : {lastId: stopId, onContinue}
+                  }
+                >
+                  <RetryContext.Provider value={running ? undefined : onRetry}>
+                    <CondenseContext.Provider
+                      value={running ? undefined : onCondense}
                     >
-                      <CommitsContext.Provider value={commits}>
-                        <LiveProposals.Provider value={liveProposals}>
-                          <JobIndexContext.Provider value={jobs}>
-                            <StreamingContext.Provider value={streamingId}>
-                              <LatestWorkedContext.Provider value={lastWorked}>
-                                <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
-                                  {pinned && (
-                                    // Starts at the scroll area's edge, fading the turns out as they pass under it.
-                                    <div className="pointer-events-none sticky top-0 z-20 -mx-6 -mt-6 flex justify-center bg-linear-to-b from-surface from-40% to-transparent px-6 pt-3 pb-6">
-                                      {pinned}
-                                    </div>
-                                  )}
-                                  {hidden > 0 ? (
-                                    <div ref={top} className="h-px" />
-                                  ) : (
-                                    header
-                                  )}
-                                  {segments
-                                    .slice(hidden)
-                                    .map((seg, i, visible) => {
-                                      // Memory marks sit beside the turn's cost; a plain reply has no work block, so its footer shows them.
-                                      const workedId = seg.items.findLast(
-                                        i => i.kind === 'worked',
-                                      )?.id;
+                      <KeyFixContext.Provider
+                        value={running ? undefined : keyFix}
+                      >
+                        <CommitsContext.Provider value={commits}>
+                          <LiveProposals.Provider value={liveProposals}>
+                            <JobIndexContext.Provider value={jobs}>
+                              <StreamingContext.Provider value={streamingId}>
+                                <LatestWorkedContext.Provider
+                                  value={lastWorked}
+                                >
+                                  <div className="mx-auto flex max-w-(--content-width) flex-col gap-3 px-6 pt-6 pb-4">
+                                    {pinned && (
+                                      // Starts at the scroll area's edge, fading the turns out as they pass under it.
+                                      <div className="pointer-events-none sticky top-0 z-20 -mx-6 -mt-6 flex justify-center bg-linear-to-b from-surface from-40% to-transparent px-6 pt-3 pb-6">
+                                        {pinned}
+                                      </div>
+                                    )}
+                                    {hidden > 0 ? (
+                                      <div ref={top} className="h-px" />
+                                    ) : (
+                                      header
+                                    )}
+                                    {segments
+                                      .slice(hidden)
+                                      .map((seg, i, visible) => {
+                                        // Memory marks sit beside the turn's cost; a plain reply has no work block, so its footer shows them.
+                                        const workedId = seg.items.findLast(
+                                          i => i.kind === 'worked',
+                                        )?.id;
 
-                                      const marks: Marks = {
-                                        threadId,
-                                        recalled: seg.recalled,
-                                        learned: learnedIn.get(seg.key),
-                                      };
+                                        const marks: Marks = {
+                                          threadId,
+                                          recalled: seg.recalled,
+                                          learned: learnedIn.get(seg.key),
+                                        };
 
-                                      // A bot's folded work: its "Show work" sits on the footer's line, not a row of its own.
-                                      const botWorked = seg.items.find(
-                                        (
-                                          x,
-                                        ): x is Extract<
-                                          Grouped,
-                                          {kind: 'worked'}
-                                        > =>
-                                          x.kind === 'worked' && Boolean(x.bot),
-                                      );
+                                        // A bot's folded work: its "Show work" sits on the footer's line, not a row of its own.
+                                        const botWorked = seg.items.find(
+                                          (
+                                            x,
+                                          ): x is Extract<
+                                            Grouped,
+                                            {kind: 'worked'}
+                                          > =>
+                                            x.kind === 'worked' &&
+                                            Boolean(x.bot),
+                                        );
 
-                                      const footerMarks =
-                                        (workedId === undefined ||
-                                          botWorked !== undefined) &&
-                                        (seg.recalled ||
-                                          learnedIn.has(seg.key));
+                                        const footerMarks =
+                                          (workedId === undefined ||
+                                            botWorked !== undefined) &&
+                                          (seg.recalled ||
+                                            learnedIn.has(seg.key));
 
-                                      const isLatest = i === visible.length - 1;
-                                      const memory = memorySummary(seg.memory);
+                                        const isLatest =
+                                          i === visible.length - 1;
 
-                                      const footer = ((seg.fork &&
-                                        (onFork || seg.at !== undefined)) ||
-                                        memory ||
-                                        footerMarks) && (
-                                        <TurnFooter
-                                          inline={botWorked !== undefined}
-                                          at={seg.fork ? seg.at : undefined}
-                                          memory={memory}
-                                          marks={
-                                            footerMarks ? marks : undefined
-                                          }
-                                          onFork={
-                                            onFork && seg.fork
-                                              ? () => onFork(seg.fork as number)
-                                              : undefined
-                                          }
-                                          onRetryMemory={
-                                            isLatest && !running
-                                              ? onRetryMemory
-                                              : undefined
-                                          }
-                                        />
-                                      );
+                                        const memory = memorySummary(
+                                          seg.memory,
+                                        );
 
-                                      return (
-                                        <div
-                                          key={seg.key}
-                                          data-turn={hidden + i}
-                                          className="group/turn flex flex-col gap-3"
-                                        >
-                                          {seg.items.map((item, k) =>
-                                            // A bot's bubbles have its icon on their left, once for several in a row.
-                                            bot && item.kind === 'assistant' ? (
-                                              <div
-                                                key={item.id}
-                                                data-bot-reply
-                                                className="flex max-w-[80%] items-start gap-2.5 self-start pl-1"
-                                              >
-                                                <span
-                                                  className={cn(
-                                                    'mt-2.5 flex size-[22px] shrink-0',
-                                                    seg.items[k - 1]?.kind ===
-                                                      'assistant' &&
-                                                      'invisible',
-                                                  )}
+                                        const footer = ((seg.fork &&
+                                          (onFork || seg.at !== undefined)) ||
+                                          memory ||
+                                          footerMarks) && (
+                                          <TurnFooter
+                                            inline={botWorked !== undefined}
+                                            at={seg.fork ? seg.at : undefined}
+                                            memory={memory}
+                                            marks={
+                                              footerMarks ? marks : undefined
+                                            }
+                                            onFork={
+                                              onFork && seg.fork
+                                                ? () =>
+                                                    onFork(seg.fork as number)
+                                                : undefined
+                                            }
+                                            onRetryMemory={
+                                              isLatest && !running
+                                                ? onRetryMemory
+                                                : undefined
+                                            }
+                                          />
+                                        );
+
+                                        return (
+                                          <div
+                                            key={seg.key}
+                                            data-turn={hidden + i}
+                                            className="group/turn flex flex-col gap-3"
+                                          >
+                                            {seg.items.map((item, k) =>
+                                              // A bot's bubbles and its lines about asking other bots have its icon on their
+                                              // left; once for several bubbles in a row.
+                                              bot &&
+                                              (item.kind === 'assistant' ||
+                                                item.kind === 'asked-bot') ? (
+                                                <div
+                                                  key={item.id}
+                                                  data-bot-reply={
+                                                    item.kind === 'assistant'
+                                                      ? ''
+                                                      : undefined
+                                                  }
+                                                  className="flex max-w-[80%] items-start gap-2.5 self-start pl-1"
                                                 >
-                                                  {bot.avatar}
-                                                </span>
+                                                  <span
+                                                    className={cn(
+                                                      'flex size-[22px] shrink-0',
+                                                      item.kind ===
+                                                        'assistant' && 'mt-2.5',
+                                                      item.kind ===
+                                                        'assistant' &&
+                                                        seg.items[k - 1]
+                                                          ?.kind ===
+                                                          'assistant' &&
+                                                        'invisible',
+                                                    )}
+                                                  >
+                                                    {bot.avatar}
+                                                  </span>
+                                                  <GroupedItem
+                                                    item={item}
+                                                    pricing={pricing}
+                                                    onShowCost={showCost}
+                                                    onAnswer={answer}
+                                                  />
+                                                </div>
+                                              ) : item === botWorked ? (
+                                                <BotWork
+                                                  key={item.id}
+                                                  item={botWorked}
+                                                  pricing={pricing}
+                                                  onShowCost={showCost}
+                                                  onAnswer={answer}
+                                                  footer={footer || null}
+                                                />
+                                              ) : (
                                                 <GroupedItem
+                                                  key={item.id}
                                                   item={item}
                                                   pricing={pricing}
                                                   onShowCost={showCost}
                                                   onAnswer={answer}
+                                                  marks={
+                                                    item.id === workedId
+                                                      ? marks
+                                                      : undefined
+                                                  }
                                                 />
-                                              </div>
-                                            ) : item === botWorked ? (
-                                              <BotWork
-                                                key={item.id}
-                                                item={botWorked}
-                                                pricing={pricing}
-                                                onShowCost={showCost}
-                                                onAnswer={answer}
-                                                footer={footer || null}
-                                              />
-                                            ) : (
-                                              <GroupedItem
-                                                key={item.id}
-                                                item={item}
-                                                pricing={pricing}
-                                                onShowCost={showCost}
-                                                onAnswer={answer}
-                                                marks={
-                                                  item.id === workedId
-                                                    ? marks
-                                                    : undefined
-                                                }
-                                              />
-                                            ),
-                                          )}
-                                          {!botWorked &&
-                                            footer &&
-                                            // A bot's tucks into the space before the next message, as its "Show work" does.
-                                            (isBot ? (
-                                              <div className="-mb-2">
-                                                {footer}
-                                              </div>
-                                            ) : (
-                                              footer
-                                            ))}
-                                        </div>
-                                      );
-                                    })}
-                                  {askedOpen.length > 0 && (
-                                    <AskedBotsWaiting names={askedOpen} />
-                                  )}
-                                  {running &&
-                                    bot?.sent?.map(m => (
-                                      <div
-                                        key={m.id}
-                                        data-sent
-                                        className="my-2 flex max-w-[80%] flex-col items-end self-end"
-                                      >
-                                        <UserMessageText
-                                          tint={bot.color}
-                                          text={m.text}
-                                        />
-                                      </div>
-                                    ))}
-                                  {running && bot && (
-                                    <BotStatusLine
-                                      bot={bot}
-                                      items={items}
-                                      awaiting={awaiting}
-                                    />
-                                  )}
-                                  {running && !bot && (
-                                    <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
-                                      {awaiting ? (
-                                        <>
-                                          <Mascot size={24} animated={false} />
-                                          <span>
-                                            {awaiting === 'answers'
-                                              ? 'Waiting for your answers'
-                                              : 'Waiting for your approval'}
-                                          </span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Mascot
-                                            size={24}
-                                            expression="thinking"
+                                              ),
+                                            )}
+                                            {!botWorked &&
+                                              footer &&
+                                              // A bot's tucks into the space before the next message, as its "Show work" does.
+                                              (isBot ? (
+                                                <div className="-mb-2">
+                                                  {footer}
+                                                </div>
+                                              ) : (
+                                                footer
+                                              ))}
+                                          </div>
+                                        );
+                                      })}
+                                    {askedOpen.length > 0 && (
+                                      <AskedBotsWaiting names={askedOpen} />
+                                    )}
+                                    {running &&
+                                      bot?.sent?.map(m => (
+                                        <div
+                                          key={m.id}
+                                          data-sent
+                                          className="my-2 flex max-w-[80%] flex-col items-end self-end"
+                                        >
+                                          <UserMessageText
+                                            tint={bot.color}
+                                            text={m.text}
                                           />
-                                          <WorkingLabel />
-                                          {onEditWorkingWords && (
-                                            <WorkingWordsHint
-                                              onEdit={onEditWorkingWords}
+                                        </div>
+                                      ))}
+                                    {running && bot && (
+                                      <BotStatusLine
+                                        bot={bot}
+                                        items={items}
+                                        awaiting={awaiting}
+                                      />
+                                    )}
+                                    {running && !bot && (
+                                      <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
+                                        {awaiting ? (
+                                          <>
+                                            <Mascot
+                                              size={24}
+                                              animated={false}
                                             />
-                                          )}
-                                        </>
-                                      )}
-                                    </div>
-                                  )}
-                                  <div ref={end} />
-                                </div>
-                              </LatestWorkedContext.Provider>
-                            </StreamingContext.Provider>
-                          </JobIndexContext.Provider>
-                        </LiveProposals.Provider>
-                      </CommitsContext.Provider>
-                    </KeyFixContext.Provider>
-                  </CondenseContext.Provider>
-                </RetryContext.Provider>
-              </ContinueStoppedContext.Provider>
-            </ResumeContext.Provider>
-          </ExpandedContext.Provider>
-        </BotPeersContext.Provider>
+                                            <span>
+                                              {awaiting === 'answers'
+                                                ? 'Waiting for your answers'
+                                                : 'Waiting for your approval'}
+                                            </span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Mascot
+                                              size={24}
+                                              expression="thinking"
+                                            />
+                                            <WorkingLabel />
+                                            {onEditWorkingWords && (
+                                              <WorkingWordsHint
+                                                onEdit={onEditWorkingWords}
+                                              />
+                                            )}
+                                          </>
+                                        )}
+                                      </div>
+                                    )}
+                                    <div ref={end} />
+                                  </div>
+                                </LatestWorkedContext.Provider>
+                              </StreamingContext.Provider>
+                            </JobIndexContext.Provider>
+                          </LiveProposals.Provider>
+                        </CommitsContext.Provider>
+                      </KeyFixContext.Provider>
+                    </CondenseContext.Provider>
+                  </RetryContext.Provider>
+                </ContinueStoppedContext.Provider>
+              </ResumeContext.Provider>
+            </ExpandedContext.Provider>
+          </BotPeersContext.Provider>
+        </BotAvatarContext.Provider>
       </BotColorContext.Provider>
     </InBotContext.Provider>
   );
@@ -1357,6 +1384,7 @@ function GroupedItemBody({
 }: GroupedItemProps) {
   const inBot = useContext(InBotContext);
   const botColor = useContext(BotColorContext);
+  const botAvatar = useContext(BotAvatarContext);
 
   switch (item.kind) {
     case 'worked':
@@ -1412,6 +1440,27 @@ function GroupedItemBody({
       // Another bot handed this over: whose request it is, then what they asked, rather than a bubble from the user.
       // Or another bot answered what this one asked it: the same line, saying whose answer it is. A thread a bot
       // started reads the same, from the bot; and its answer, back in the bot's conversation, opens the thread.
+      // In a bot's conversation another bot speaks as a teammate: its face, its name, its words.
+      if (
+        inBot &&
+        (item.intent?.kind === 'bot' || item.intent?.kind === 'bot-reply')
+      )
+        return (
+          <PeerMessage
+            avatar={botAvatar}
+            id={item.intent.fromId}
+            name={item.intent.fromName}
+            kind={
+              item.intent.kind === 'bot'
+                ? 'asked'
+                : item.intent.failed
+                  ? 'failed'
+                  : 'replied'
+            }
+            text={stripHandoff(item.text)}
+          />
+        );
+
       if (
         item.intent?.kind === 'bot' ||
         item.intent?.kind === 'bot-reply' ||

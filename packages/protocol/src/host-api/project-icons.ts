@@ -62,7 +62,7 @@ const RANDOM_COLORS: ProjectColor[] = [
 ];
 
 /** One of the values used least among `used`, at random, so a run of picks spreads over all of them before repeating. */
-function leastUsed<T>(
+export function leastUsed<T>(
   values: readonly T[],
   used: readonly unknown[],
   random: () => number,

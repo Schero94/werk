@@ -322,6 +322,80 @@
 }
 
 /*
+ * A bot's eyes (bot-face.tsx). They move with the separate scale and translate properties, so a blink and a glance
+ * combine; each face sets --blink-delay so a list of bots doesn't blink in unison.
+ */
+.bot-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.bot-eyes[data-move='blink'] {
+  animation: bot-blink 6s var(--blink-delay, 0s) infinite;
+}
+.bot-eyes[data-move='glance'] {
+  animation:
+    bot-blink 6s var(--blink-delay, 0s) infinite,
+    bot-glance 3.2s var(--blink-delay, 0s) ease-in-out infinite;
+}
+.bot-eyes[data-move='bob'] {
+  animation:
+    bot-blink 6s var(--blink-delay, 0s) infinite,
+    bot-bob 2.4s ease-in-out infinite;
+}
+.bot-eyes[data-move='breathe'] {
+  animation: bot-breathe 4s ease-in-out infinite;
+}
+
+@keyframes bot-blink {
+  0%,
+  93%,
+  100% {
+    scale: 1 1;
+  }
+  95.5% {
+    scale: 1 0.08;
+  }
+}
+@keyframes bot-glance {
+  0%,
+  18%,
+  100% {
+    translate: 0 0;
+  }
+  30%,
+  52% {
+    translate: 4px 0;
+  }
+  64%,
+  82% {
+    translate: -3px 1px;
+  }
+}
+@keyframes bot-bob {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -1.6px;
+  }
+}
+@keyframes bot-breathe {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 1.4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bot-eyes {
+    animation: none !important;
+  }
+}
+
+/*
  * The n8n symbol while the agent works, timed frame by frame from the brand's "logo action"
  * (guidelines.n8n.design, logo/light/10-logo-action-2.mp4, 1.68s at 60fps; keyframe % = video frame):
  * - frames 0-6: the three nodes thin out;

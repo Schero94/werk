@@ -1,8 +1,10 @@
 import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
 import type {QueuedMessage} from '@n8n-loop/protocol/host-api/types';
 
-import {ProjectGlyph} from '@/features/projects/project-icon';
 import type {BotLook} from '@/features/transcript';
+
+import {BotFace} from './bot-face';
+import {botColor} from './bot-palette';
 
 /**
  * How the bot shows in its conversation while it works: its icon, what it's doing when that's known, the messages
@@ -28,22 +30,22 @@ export function botLook(
       name: b.name,
       threadId: b.threadId,
       avatar: (
-        <ProjectGlyph
-          icon={b.icon && {...b.icon, background: true}}
+        <BotFace
+          face={b.face}
           size={18}
+          mood={view?.status?.[b.id] ? 'working' : 'idle'}
+          seed={b.id}
         />
       ),
+      face: (size: number) => <BotFace face={b.face} size={size} seed={b.id} />,
+      color: botColor(b.face),
       ...(view?.status?.[b.id] && {status: view.status[b.id]}),
     }));
 
   return {
     name: bot.name,
-    avatar: (
-      <ProjectGlyph
-        icon={bot.icon && {...bot.icon, background: true}}
-        size={22}
-      />
-    ),
+    avatar: <BotFace face={bot.face} size={22} seed={bot.id} />,
+    color: botColor(bot.face),
     ...(status && {status}),
     ...(sent.length > 0 && {sent}),
     ...(peers.length > 0 && {peers}),
