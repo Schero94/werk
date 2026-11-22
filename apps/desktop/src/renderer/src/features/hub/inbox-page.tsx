@@ -1,12 +1,10 @@
-import type {ModelSummary} from '@n8n-loop/protocol';
 import {
   type RunDigest,
   runDigest,
-} from '@n8n-loop/protocol/host-api/automations';
+} from '@n8n-loop/protocol/host-api/run-digest';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
-  CalendarClockIcon,
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -15,7 +13,6 @@ import {
   MessageCircleQuestionIcon,
   MessageSquareIcon,
   type LucideIcon,
-  SparklesIcon,
 } from 'lucide-react';
 import {useEffect, useState} from 'react';
 
@@ -59,18 +56,11 @@ import {cn} from '@/lib/utils';
 
 import type {InboxItem} from './inbox-items';
 import {Meta, ProjectMeta, ServerStack} from './parts';
-import {
-  dayGroup,
-  duration,
-  modelName,
-  RUN_STATE,
-  shortWhen,
-  when,
-} from './run-format';
+import {dayGroup, duration, RUN_STATE, shortWhen, when} from './run-format';
 import {type Inbox, INBOX_FILTERS, type InboxFilter} from './use-inbox';
 
 /**
- * The Inbox's sidebar: automation results, threads waiting for you and memory suggestions, newest first, by day. Unread
+ * The Inbox's sidebar: bots' news, threads waiting for you and memory suggestions, newest first, by day. Unread
  * entries are in bold with a dot, anything waiting for you is flagged.
  */
 export function InboxNav({
@@ -119,7 +109,7 @@ export function InboxNav({
             title={
               items.length === 0 ? 'Nothing here yet' : "You're all caught up"
             }
-            detail="Automation results land here as runs finish, and threads that need you as they ask."
+            detail="What your bots did while you were away lands here, and threads that need you as they ask."
           />
         )}
         {groups.map((g, i) => (
@@ -151,10 +141,10 @@ export function InboxNav({
                     <span className="flex size-5 shrink-0 items-center justify-center text-muted-ink">
                       {item.kind === 'memory' ? (
                         <BrainIcon size={14} />
+                      ) : item.bot ? (
+                        <ProjectGlyph icon={item.bot.icon} size={14} />
                       ) : p ? (
                         <ProjectGlyph icon={p.icon} size={14} />
-                      ) : item.kind === 'run' ? (
-                        <CalendarClockIcon size={13} />
                       ) : (
                         <MessageSquareIcon size={13} />
                       )}
@@ -209,24 +199,18 @@ export function InboxNav({
 export function InboxPage({
   inbox,
   projects,
-  models,
-  defaultModelId,
   memory,
   threads,
-  onOpenAutomation,
   onOpenThread,
   onOpenMemory,
 }: {
   inbox: Inbox;
   projects: readonly Project[];
-  models: readonly ModelSummary[];
-  defaultModelId: string | null;
   /** Long-term memory: its suggestions are listed in the reading pane of their one entry. */
   memory: MemoryData;
   /** To name the thread a suggestion came from. */
   threads: readonly ThreadSummary[];
   onOpenMemory: () => void;
-  onOpenAutomation: (id: string) => void;
   onOpenThread: (threadId: string) => void;
 }) {
   const open = inbox.items.find(i => i.id === inbox.selected);
@@ -263,12 +247,6 @@ export function InboxPage({
           key={open.id}
           item={open}
           project={projectOf(open.projectId)}
-          model={
-            open.kind === 'run'
-              ? modelName(models, open.automation.modelId, defaultModelId)
-              : null
-          }
-          onOpenAutomation={onOpenAutomation}
           onOpenThread={onOpenThread}
           onArchive={() => inbox.archive(open)}
         />
@@ -307,7 +285,7 @@ const FAILED: Mark = {
   label: 'Failed',
 };
 
-/** Running and skipped runs never reach the Inbox, so they have no mark. */
+/** Running threads never reach the Inbox, so they have no mark. */
 const STATE_MARKS: Partial<Record<InboxItem['state'] | 'cutOff', Mark>> = {
   done: {
     Icon: CircleCheckIcon,
@@ -328,7 +306,7 @@ const STATE_MARKS: Partial<Record<InboxItem['state'] | 'cutOff', Mark>> = {
   failed: FAILED,
 };
 
-/** A run's thread, read from its events: its latest answer and anything it's waiting on. */
+/** An entry's thread, read from its events: its latest answer and anything it's waiting on. */
 function useRunThread(thread: ThreadSummary | undefined) {
   const [state, setState] = useState<{
     digest: RunDigest;
@@ -417,27 +395,17 @@ function MemoryPane({
 function ReadingPane({
   item,
   project,
-  model,
-  onOpenAutomation,
   onOpenThread,
   onArchive,
 }: {
   item: Exclude<InboxItem, {kind: 'memory'}>;
   project: Project | undefined;
-  /** The automation's model; a thread of the user's own shows its own in the thread. */
-  model: string | null;
-  onOpenAutomation: (id: string) => void;
   onOpenThread: (threadId: string) => void;
   onArchive: () => void;
 }) {
-  const {thread, state} = item;
-  const run = item.kind === 'run' ? item.run : null;
+  const {thread, state, bot} = item;
   const read = useRunThread(thread);
-  const answerText =
-    read?.digest.answer ||
-    run?.error ||
-    read?.digest.error ||
-    (thread ? '' : 'This run couldn’t start.');
+  const answerText = read?.digest.answer || read?.digest.error || '';
 
   const answer: Answer = async (
     requestId,
@@ -473,27 +441,18 @@ function ReadingPane({
     }
   };
 
-  const tookMs =
-    read?.digest.durationMs ??
-    (run?.finishedAt ? run.finishedAt - run.startedAt : null);
+  const tookMs = read?.digest.durationMs ?? null;
 
-  // A thread of the user's own that's flagged as failed was cut off when the app closed.
-  const label =
-    item.kind === 'thread' && state === 'failed'
-      ? 'Interrupted'
-      : RUN_STATE[state].label;
-
-  const open =
-    item.kind === 'run'
-      ? () => onOpenAutomation(item.automation.id)
-      : () => onOpenThread(item.thread.id);
+  // A thread that's flagged as failed was cut off when the app closed.
+  const label = state === 'failed' ? 'Interrupted' : RUN_STATE[state].label;
+  const open = () => onOpenThread(thread.id);
 
   return (
     <div className="mx-auto flex max-w-[680px] animate-[rise-in_250ms_var(--ease-out)] flex-col gap-6 px-8 pt-8 pb-10">
       <div className="flex items-start gap-3">
         <ItemIcon>
-          {item.kind === 'run' ? (
-            <CalendarClockIcon size={16} />
+          {bot ? (
+            <ProjectGlyph icon={bot.icon} size={16} />
           ) : (
             <MessageSquareIcon size={16} />
           )}
@@ -509,30 +468,25 @@ function ReadingPane({
           <span className="flex items-center gap-2 type-caption text-muted-ink">
             <StatusDot tone={RUN_STATE[state].tone} />
             {label} · {when(item.at)}
-            {run?.caughtUp && ' · caught up after n8n Loop opened'}
           </span>
         </div>
-        {thread && (
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => onOpenThread(thread.id)}
-            >
-              <MessageSquareIcon size={13} />
-              Open thread
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              title="Archive"
-              aria-label="Archive"
-              onClick={onArchive}
-            >
-              <ArchiveIcon size={14} />
-            </Button>
-          </>
-        )}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => onOpenThread(thread.id)}
+        >
+          <MessageSquareIcon size={13} />
+          {bot ? `Open ${bot.name}` : 'Open thread'}
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title="Archive"
+          aria-label="Archive"
+          onClick={onArchive}
+        >
+          <ArchiveIcon size={14} />
+        </Button>
       </div>
 
       {/* The transcript's own cards, so answering here is the same as in the thread: approvals, questions and proposals. */}
@@ -555,25 +509,22 @@ function ReadingPane({
       )}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-hairline-soft pt-4">
-        {model && <Meta icon={<SparklesIcon size={12} />}>{model}</Meta>}
-        <ProjectMeta project={project} />
+        {!bot && <ProjectMeta project={project} />}
         {tookMs !== null && (
           <Meta icon={<ClockIcon size={12} />}>{duration(tookMs)}</Meta>
         )}
         <span className="flex-1" />
-        {item.kind === 'run' && (
-          <ServerStack names={item.automation.mcpServers} />
-        )}
+        {bot && <ServerStack names={bot.mcpServers} />}
       </div>
 
-      {thread && state !== 'waiting' && (
+      {state !== 'waiting' && (
         <ReplyBox threadId={thread.id} onSent={() => onOpenThread(thread.id)} />
       )}
     </div>
   );
 }
 
-/** The thread composer, for replying to a run without opening it first; sending continues the run's thread. */
+/** The thread composer, for replying without opening the thread first; sending continues it. */
 function ReplyBox({threadId, onSent}: {threadId: string; onSent: () => void}) {
   const draftKey = `inbox:${threadId}`;
   const attachments = useAttachments(draftKey);

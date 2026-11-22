@@ -7,10 +7,6 @@ import {
   titleModelConfig,
 } from '@n8n-loop/core';
 import type {Attachment} from '@n8n-loop/protocol';
-import {
-  type AutomationsView,
-  runNumber,
-} from '@n8n-loop/protocol/host-api/automations';
 import type {AttachmentInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 
@@ -133,11 +129,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
       const source = ctx.threads.data(id);
-      const fork = store.forkThread(
-        id,
-        turns,
-        forkId => forkThreadData(source, turns, forkId),
-        runForkTitle(ctx.automations.view(), meta),
+      const fork = store.forkThread(id, turns, forkId =>
+        forkThreadData(source, turns, forkId),
       );
 
       ctx.activate(fork.projectId, fork.id);
@@ -551,19 +544,4 @@ export async function threadContext(
 /** Turns can run for minutes, so the IPC call doesn't wait for them; progress arrives as events. */
 function run(turn: Promise<void>): void {
   turn.catch((err: Error) => console.error('Session error:', err));
-}
-
-/** A fork of an automation's run is named "<automation> (Run <n>)", so it's clear which run it came from. */
-function runForkTitle(
-  view: AutomationsView,
-  thread: {id: string; automationId?: string},
-): string | undefined {
-  const automation =
-    thread.automationId &&
-    view.automations.find(a => a.id === thread.automationId);
-
-  if (!automation) return undefined;
-  const n = runNumber(view.runs, automation.id, thread.id);
-
-  return n ? `${automation.name} (Run ${n})` : automation.name;
 }

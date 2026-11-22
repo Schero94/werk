@@ -222,6 +222,7 @@ function browserTool<S extends z.ZodType>(
     async approval(input, {policy, parentPolicy}) {
       return {
         decision: decideMcp(policy, readOnly, parentPolicy),
+        readOnly,
         action: {kind: 'mcp', server: SERVER, tool: name, input},
       };
     },

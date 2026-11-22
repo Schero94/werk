@@ -15,8 +15,8 @@ export const INBOX_FILTERS: {value: InboxFilter; label: string}[] = [
 
 /**
  * The Inbox's entries and what's open in it, shared by its sidebar (the list) and its page (the reading pane). Until
- * the user picks one, or once the one they picked is gone, the newest entry is open; nothing is while the automations
- * are still loading (`ready` false), so it doesn't open one entry and jump to another a moment later.
+ * the user picks one, or once the one they picked is gone, the newest entry is open; nothing is while the bots are still
+ * loading (`ready` false), so it doesn't open one entry and jump to another a moment later.
  */
 export function useInbox(items: InboxItem[], ready: boolean) {
   const [picked, setPicked] = useState<string | null>(null);

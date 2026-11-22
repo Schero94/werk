@@ -255,8 +255,7 @@ export function ProjectColumn({
 
 /**
  * Home: New thread, then the most recently active threads across every project, each with its project's icon and
- * where it works. An automation's runs fold into its latest, so a daily automation can't push other threads out; earlier runs
- * are in the Inbox and on the automation's page.
+ * where it works. Runs of the old automations are listed with the bot that took each over, not here.
  */
 export function HomeColumn({
   workspace,
@@ -277,16 +276,12 @@ export function HomeColumn({
   const [showAll, setShowAll] = useState(false);
 
   const recent = useMemo(() => {
-    const automations = new Set<string>();
-
     return [...threads].sort(byRecent).filter(t => {
       // An agent review is opened from its thread's Files view, never listed.
       if (t.reviewOf) return false;
-      if (!t.automationId) return true;
-      if (automations.has(t.automationId)) return false;
-      automations.add(t.automationId);
 
-      return true;
+      // Runs of the old automations are listed with the bot that took each over.
+      return !t.automationId;
     });
   }, [threads]);
 

@@ -5,7 +5,7 @@ import type {
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
 
-/** The threads a project's sidebar rows count: automation runs live in the Inbox, but a fork of one shows. */
+/** The threads a project's sidebar rows count: runs of the old automations are listed with the bot that took each over. */
 export const sidebarThreads = (
   workspace: Workspace,
   projectId: string,

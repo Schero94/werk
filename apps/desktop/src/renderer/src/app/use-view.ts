@@ -1,6 +1,6 @@
 import {useEffect, useReducer} from 'react';
 
-import {type HubView, isHubView} from '@/features/automations';
+import {type HubView, isHubView} from '@/features/hub';
 import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
 
 /** Which project page is open. `projectId` is null while creating one. */
@@ -156,7 +156,7 @@ export function viewReducer(view: View, action: ViewAction): View {
     case 'leave':
       return view.covers.length ? {...view, covers: []} : view;
 
-    // Back to the thread from the palette or the sidebar's checkout actions. The Inbox and Automations stay, as they
+    // Back to the thread from the palette or the sidebar's checkout actions. The Inbox and Bots stay, as they
     // did; opening another thread closes them anyway. Context closes; code review stays open: it's left only by
     // closing it, committing or sending the review.
     case 'to-thread': {

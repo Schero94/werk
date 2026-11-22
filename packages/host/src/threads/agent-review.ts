@@ -9,13 +9,13 @@ import {
   type Tools,
 } from '@n8n-loop/core';
 import type {CoreEvent, TurnStatus} from '@n8n-loop/protocol';
-import {runDigest} from '@n8n-loop/protocol/host-api/automations';
 import {
   type AgentReviewRun,
   FindingSeverity,
   type ReviewFinding,
   type ReviewState,
 } from '@n8n-loop/protocol/host-api/review';
+import {runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';

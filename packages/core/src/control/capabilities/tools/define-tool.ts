@@ -62,6 +62,8 @@ export interface Gate {
   action: PendingAction;
   /** With a "deny" decision: why the policy refuses it, told to the model in place of the generic reason. */
   refusal?: string;
+  /** The call only reads, by its source's own account; lets middleware tell reads from changes, even through the catalog. */
+  readOnly?: boolean;
   /** Accepts a version of `action` the user changed before approving, or throws why it can't be used. Without it, changes are ignored. */
   revise?: (revised: PendingAction) => PendingAction;
 }

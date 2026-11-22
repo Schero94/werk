@@ -2,10 +2,7 @@ import {randomUUID} from 'node:crypto';
 
 import type {ThreadPlan, ThreadStarterHost} from '@n8n-loop/core';
 import type {AppProposal, ThreadPlace} from '@n8n-loop/protocol';
-import {
-  answerSummary,
-  runDigest,
-} from '@n8n-loop/protocol/host-api/automations';
+import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 
 import type {AppContext} from '../app-context';
 import {localRepos} from '../git/git';

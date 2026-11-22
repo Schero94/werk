@@ -13,7 +13,7 @@ export function turnRuntime(
   settings: SettingsStore,
   runtime: Pick<Runtime, 'modelId' | 'contextWindow' | 'placement'> &
     Partial<Pick<Runtime, 'effort'>>,
-  /** The thread's own settings, when it has them (an automation's run). */
+  /** The thread's own settings, when it has them (a bot's conversation). */
   own: {policy?: ApprovalPolicy; network?: NetworkAccess} = {},
 ): TurnRuntime {
   const model = settings.model(runtime.modelId);

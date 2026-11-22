@@ -31,8 +31,8 @@ export const samePlace = (a: Place, b: Place) =>
     (a.placement ?? 'local') === (b.placement ?? 'local'));
 
 /**
- * The place's latest thread among those the sidebar lists there: archived threads and automation runs (which live in
- * the Inbox) are left out.
+ * The place's latest thread among those the sidebar lists there: archived threads and runs of the old automations
+ * (listed with the bot that took each over) are left out.
  */
 export function latestThreadIn(
   threads: readonly ThreadSummary[],

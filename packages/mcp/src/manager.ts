@@ -288,6 +288,7 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
       async approval(input, {policy, parentPolicy}) {
         return {
           decision: decideMcp(policy, readOnly, parentPolicy),
+          readOnly,
           action: {kind: 'mcp', server: conn.server, tool: info.name, input},
         };
       },

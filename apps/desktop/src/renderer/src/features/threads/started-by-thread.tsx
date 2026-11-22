@@ -4,7 +4,7 @@ import {MessagesSquareIcon} from 'lucide-react';
 import {ChevronRightIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 
-/** Where a thread another thread's agent started came from, linking back to it; like an automation run's banner. */
+/** Where a thread another thread's agent started came from, linking back to it. */
 export function StartedByThread({
   parentId,
   threads,

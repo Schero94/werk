@@ -72,18 +72,18 @@ export interface ThreadMeta {
    * host that made it; absent on threads from before this was recorded, which this host owns.
    */
   owner?: {hostId: string; since: number};
-  /** The automation that started it, when it's an automation's run. */
+  /** The automation that started it, for runs of the automations Loop had before Bots. */
   automationId?: string;
   /** The thread whose agent started it, when one did. */
   startedBy?: string;
   /** The thread whose changes it reviews, when it's an agent review: hidden from lists, opened from that thread. */
   reviewOf?: string;
   /**
-   * What it may do without asking, kept from the app's when it started (or an automation's), so a change in Settings
+   * What it may do without asking, kept from the app's when it started (or a bot's), so a change in Settings
    * doesn't reach it. Absent on threads from before this was kept, which follow the app's.
    */
   policy?: ApprovalPolicy;
-  /** The MCP servers it gets, by name, in place of every enabled one; set on automations' runs. */
+  /** The MCP servers it gets, by name, in place of every enabled one; set on bots' conversations. */
   mcpServers?: string[];
   /** Its model's reasoning effort, kept like `policy`; ignored on a model that doesn't offer it. */
   effort?: string;

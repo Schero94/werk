@@ -24,7 +24,7 @@ import type {ColumnSection} from './use-sidebar-section';
 /**
  * The project column, the second layer right of the app rail. It lists what the rail picked (Home's recent threads,
  * or one project's threads and worktrees) unless a page takes it over with its own navigation: Settings, Memory, a
- * project's settings, Automations, the context details or a code review.
+ * project's settings, Bots, the context details or a code review.
  */
 export function Sidebar({
   workspace,
@@ -35,7 +35,7 @@ export function Sidebar({
   settingsTab,
   onSettingsTab,
   memoryNav,
-  automationsNav,
+  botsNav,
   inboxNav,
   projectTab,
   projectName,
@@ -63,8 +63,8 @@ export function Sidebar({
   onSettingsTab: (tab: SettingsTabId) => void;
   /** Non-null while the Memory page is open; the sidebar then shows its places. */
   memoryNav?: ReactNode;
-  /** Non-null while an Automations page or one of their runs is open; the sidebar then lists the automations. */
-  automationsNav?: ReactNode;
+  /** Non-null while a Bots page or a bot's conversation is open; the sidebar then lists the bots. */
+  botsNav?: ReactNode;
   /** Non-null while the Inbox is open; the sidebar then lists its entries, and the page reads the one picked. */
   inboxNav?: ReactNode;
   /** Non-null while an existing project is being edited; the sidebar then shows its sections. */
@@ -207,7 +207,7 @@ export function Sidebar({
     );
   }
 
-  if (automationsNav) return <SidebarFrame>{automationsNav}</SidebarFrame>;
+  if (botsNav) return <SidebarFrame>{botsNav}</SidebarFrame>;
 
   if (inboxNav) return <SidebarFrame>{inboxNav}</SidebarFrame>;
 

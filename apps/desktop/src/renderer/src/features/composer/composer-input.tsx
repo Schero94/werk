@@ -369,7 +369,7 @@ export const ComposerInput = forwardRef<
     onPasteFiles: (files: FileList) => void;
     /** What a screen reader calls the box. */
     label?: string;
-    /** Taller boxes for longer writing, e.g. an automation's instructions. */
+    /** Taller boxes for longer writing, e.g. a bot's job. */
     minLines?: 2 | 4;
     /** Offered in a picker when `/` is typed at the start of a word. */
     skills?: SkillInfo[];

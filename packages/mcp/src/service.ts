@@ -310,7 +310,7 @@ export class McpService {
   /**
    * Each connected server as a namespace of the tool catalog, loaded only when the model looks its tools up, plus a
    * context section naming every server and its state, so the agent can say why one isn't working instead of
-   * searching the workspace for config files. With `only`, just those servers (by name), as an automation picks them.
+   * searching the workspace for config files. With `only`, just those servers (by name), as a bot picks them.
    *
    * Waits only briefly for servers to connect: one that's slow or hung mustn't hold up the message. Servers still
    * connecting are in the catalog anyway; looking up or calling their tools waits for them, and the session is told to
