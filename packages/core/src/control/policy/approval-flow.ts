@@ -106,7 +106,7 @@ function rejection(
 
   return {
     summary: 'Rejected by user',
-    reason: `The user rejected this action.${note}`,
+    reason: `The user rejected this action.${note} Don't ask for it again, or for the same change another way, unless the user asks you to; if you can't go on without it, stop and say what's left undone.`,
   };
 }
 

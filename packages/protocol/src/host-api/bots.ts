@@ -14,8 +14,18 @@ import type {ProjectIcon} from './types.ts';
 export const BotRoutineInput = z.object({
   /** Absent for a new routine; kept for one the bot already has, so its schedule carries on. */
   id: Id.optional(),
-  /** What the bot is asked each time, e.g. "Brief me on today: calendar, unread mail that needs me". */
-  prompt: z.string().trim().min(1).max(20_000),
+  /**
+   * What the bot is asked each time, e.g. "Brief me on today: calendar, unread mail that needs me". The one place for a
+   * specific, recurring task; the job says who the bot is.
+   */
+  prompt: z
+    .string()
+    .trim()
+    .min(1)
+    .max(20_000)
+    .describe(
+      'The message the bot gets each time it runs, written as the user asking, e.g. "Brief me on today: meetings, and mail that needs me". Recurring tasks go here, not in the job.',
+    ),
   schedule: Schedule,
   enabled: z.boolean(),
 });
@@ -116,8 +126,17 @@ export function randomBotFace(
 /** What the user says about a bot when they make or change it. */
 export const BotInput = z.object({
   name: z.string().trim().min(1).max(60),
-  /** Its job, in the user's words: what it's for and how it should go about it. It reads this before every turn. */
-  job: z.string().trim().max(20_000),
+  /**
+   * Its job: who it is and what it's for, in the user's words. It reads this before every turn of a conversation that
+   * lasts for months, so it holds the bot's identity and lasting goals, never one task; tasks come as messages.
+   */
+  job: z
+    .string()
+    .trim()
+    .max(20_000)
+    .describe(
+      'Who the bot is and what it is for, addressed to it: its role, the goals it keeps working towards, what it owns and what it leaves to others, and when to check with the user before acting. E.g. "You look after my money: prices, discounts and tax. Keep my numbers right and say what each one assumes. Ask Scout what the shop code does rather than guessing." It is read before every turn for as long as the bot exists, so never a one-off task ("Review the cart code for the promo"): send that as a message, or make it a routine when it recurs.',
+    ),
   /** Absent keeps the current icon, or picks one for a new bot. */
   icon: ProjectIconInput.optional(),
   /** The colour of its face. Absent keeps the current one, or picks one for a new bot. */

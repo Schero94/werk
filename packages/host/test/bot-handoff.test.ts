@@ -12,7 +12,10 @@ import {
   type HandoffDeps,
   openRequests,
   openRequestsNote,
+  refusalsNote,
+  refusedForAnswer,
   taskReply,
+  withoutAddress,
 } from '../src/bots/bot-handoff.ts';
 import type {StoredBot} from '../src/bots/bots.ts';
 import type {OutgoingMessage} from '../src/threads/message-queue.ts';
@@ -558,4 +561,79 @@ test("a bot learns that a bot it asked is stuck on the user's go-ahead, and on w
   assert.deepEqual(openRequests(MIRA, [MIRA, SCOUT], ev), []);
   assert.deepEqual(openRequests(SCOUT, [SCOUT, WATCH], ev), []);
   assert.equal(openRequestsNote([]), undefined);
+});
+
+test('a bot reading an answer is told what the user refused there, as fact', () => {
+  const asked = {
+    type: 'turn.started',
+    at: 5,
+    intent: {kind: 'bot', fromId: MIRA.id, fromName: 'Mira', chain: [MIRA.id]},
+  };
+
+  const card = (requestId: string, path: string) => ({
+    type: 'approval.request',
+    requestId,
+    action: {kind: 'write', path, preview: ''},
+  });
+
+  const scout = [
+    // An earlier request's refusal isn't this answer's.
+    {...asked, at: 1},
+    card('old', 'old.js'),
+    {type: 'approval.resolved', requestId: 'old', approved: false},
+    {type: 'turn.finished', status: 'completed'},
+    asked,
+    card('r1', 'cart.js'),
+    {type: 'approval.resolved', requestId: 'r1', approved: false},
+    card('r2', 'cart.js'),
+    {type: 'approval.resolved', requestId: 'r2', approved: false},
+    card('r3', 'notes.md'),
+    {type: 'approval.resolved', requestId: 'r3', approved: true},
+    {type: 'turn.finished', status: 'completed'},
+  ] as unknown as CoreEvent[];
+
+  const answer = {
+    type: 'turn.started',
+    at: 9,
+    intent: {kind: 'bot-reply', fromId: SCOUT.id, fromName: 'Scout', chain: []},
+  };
+
+  const mira: CoreEvent[] = [] as CoreEvent[];
+  const threads = new Map([
+    [SCOUT.threadId, scout],
+    [MIRA.threadId, mira],
+  ]);
+
+  const ev = (id: string) => threads.get(id) ?? [];
+
+  // A turn the user started reads no answer.
+  assert.equal(refusedForAnswer(MIRA, [MIRA, SCOUT], ev), undefined);
+
+  mira.push(answer as unknown as CoreEvent);
+  const refused = refusedForAnswer(MIRA, [MIRA, SCOUT], ev);
+  assert.deepEqual(refused, {name: 'Scout', asks: ['write cart.js']});
+  assert.match(
+    refusalsNote(refused!),
+    /the user said no to its asking to write cart\.js/,
+  );
+
+  assert.match(refusalsNote(refused!), /at the foot of yours/);
+});
+
+test("an answer loses the asker's name it opens with, and nothing else", () => {
+  assert.equal(
+    withoutAddress("Mira, I haven't made it.", 'Mira'),
+    "I haven't made it.",
+  );
+
+  assert.equal(withoutAddress('mira: done', 'Mira'), 'Done');
+  assert.equal(
+    withoutAddress('Mirage is a band.', 'Mira'),
+    'Mirage is a band.',
+  );
+
+  assert.equal(
+    withoutAddress('I asked Mira, then left.', 'Mira'),
+    'I asked Mira, then left.',
+  );
 });

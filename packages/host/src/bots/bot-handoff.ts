@@ -127,10 +127,26 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
           return {key, text};
         },
       },
+      // A refused card is easy to misread from here ("I didn't refuse anything"): the bot is told, as fact, what the
+      // user said no to while the answer it's reading was being worked on.
+      {
+        id: 'bot-refusals',
+        at: ['turn'],
+        check({last}) {
+          const me = deps.self();
+          if (!me) return undefined;
+          const refused = refusedForAnswer(me, deps.bots(), deps.events);
+          if (!refused) return undefined;
+          const key = JSON.stringify(refused);
+          if (key === last) return undefined;
+
+          return {key, text: refusalsNote(refused)};
+        },
+      },
     ],
     tools: {
       [MESSAGE_BOT]: toolFromDef({
-        description: `Hand work to another of the user's bots. Use it when the work belongs to that bot's job. It works in its own conversation, with its own apps and rules, and may ask the user before it acts. You don't wait: its answer arrives later as a new message in this conversation, starting "[Answer from <name>]". After asking, tell the user in a few words who you asked and end your turn; don't guess the answer. To pass on results of work another bot asked you for in an earlier turn, set answering: true, so it gets them as your answer rather than a new request. The bots: ${others.map(b => `${b.name} (${b.job.split('\n')[0]!.slice(0, 120)})`).join('; ')}.`,
+        description: `Hand work to another of the user's bots. Use it when the work belongs to that bot's job. It works in its own conversation, with its own apps and rules, and may ask the user before it acts. You don't wait: its answer arrives later as a new message in this conversation, starting "[Answer from <name>]". Write the message as the request itself: the other bot sees who it's from, so don't introduce yourself. After asking, tell the user in a few words who you asked and end your turn; don't guess the answer. To pass on results of work another bot asked you for in an earlier turn, set answering: true, so it gets them as your answer rather than a new request. The bots: ${others.map(b => `${b.name} (${b.job.split('\n')[0]!.slice(0, 120)})`).join('; ')}.`,
         schema: Input,
         async run(input) {
           const me = deps.self();
@@ -317,10 +333,63 @@ export function openRequestsNote(
     "Requests you handed other bots, with no answer yet (their answers still arrive as messages here; don't ask again):",
     ...open.map(o =>
       o.waitingFor
-        ? `- ${o.name} is waiting on the user's go-ahead in its own conversation, to ${o.waitingFor}. It can't go on until the user answers there; if the user asks how it's going, say that plainly and that they can approve it in ${o.name}'s chat.`
+        ? `- ${o.name} is waiting on the user's go-ahead, to ${o.waitingFor}. It can't go on until the user answers, in ${o.name}'s chat or on the card at the foot of yours; if the user asks how it's going, say that plainly.`
         : `- ${o.name} is still working on it.`,
     ),
   ].join('\n');
+}
+
+export interface Refusals {
+  /** The bot whose answer this turn reads. */
+  name: string;
+  /** What each card the user said no to asked, while it worked on the request. */
+  asks: string[];
+}
+
+/**
+ * When this turn reads another bot's answer, the cards the user refused there while it worked on the request: on either
+ * chat, the user's own answer. Undefined when the turn isn't an answer or nothing was refused.
+ */
+export function refusedForAnswer(
+  me: StoredBot,
+  bots: readonly StoredBot[],
+  events: (threadId: string) => readonly CoreEvent[],
+): Refusals | undefined {
+  const by = startedBy(events(me.threadId));
+  if (by?.kind !== 'bot-reply') return undefined;
+  const from = bots.find(b => b.id === by.fromId);
+  if (!from) return undefined;
+
+  const ev = events(from.threadId);
+  // The work that answered: from the latest request this bot made there, resumptions included.
+  const start = ev.findLastIndex(
+    e =>
+      e.type === 'turn.started' &&
+      e.intent?.kind === 'bot' &&
+      e.intent.fromId === me.id,
+  );
+
+  if (start < 0) return undefined;
+  const work = ev.slice(start);
+
+  const refused = new Set(
+    work.flatMap(e =>
+      e.type === 'approval.resolved' && !e.approved ? [e.requestId] : [],
+    ),
+  );
+
+  const asks = work.flatMap(e =>
+    e.type === 'approval.request' && refused.has(e.requestId)
+      ? [cardAsks(e.action)]
+      : [],
+  );
+
+  return asks.length ? {name: from.name, asks: [...new Set(asks)]} : undefined;
+}
+
+/** The note for a turn reading an answer whose work the user refused part of. */
+export function refusalsNote(r: Refusals): string {
+  return `While ${r.name} worked on your request, the user said no to its asking to ${r.asks.join('; ')}. The user did this themselves, on the card in ${r.name}'s chat or at the foot of yours. Tell the user in a sentence what wasn't done because of it, without guessing who refused or offering to ask again; don't ask ${r.name} to try again unless the user asks.`;
 }
 
 /**
@@ -348,7 +417,7 @@ export function handoffReply(
   const failed = digest.status !== 'completed';
   const body = failed
     ? `I couldn't finish this${digest.error ? `: ${digest.error}` : '.'}`
-    : digest.answer || '(no answer)';
+    : withoutAddress(digest.answer ?? '', sender.name) || '(no answer)';
 
   return {
     threadId: sender.threadId,
@@ -366,6 +435,22 @@ export function handoffReply(
       },
     },
   };
+}
+
+/**
+ * An answer without the bot's name it opens with ("Mira, I haven't…" → "I haven't…"): the chat already shows who it's
+ * for, and models address the asker however often they're told not to.
+ */
+export function withoutAddress(text: string, name: string): string {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rest = text.replace(
+    new RegExp(`^\\s*${escaped}\\s*[,:—–-]\\s*`, 'i'),
+    '',
+  );
+
+  if (rest === text) return text;
+
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
 }
 
 /** The bot that handed this thread its current piece of work, whether it started the thread or messaged one there. */

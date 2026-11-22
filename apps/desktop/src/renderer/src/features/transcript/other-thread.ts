@@ -33,6 +33,21 @@ export function useOtherThread(
 
   const id = thread?.id;
   const version = thread ? `${thread.updatedAt}:${thread.status}` : '';
+  // A card answered and the next one asked can come too close together for the thread's status to show the change
+  // (waiting, then waiting again), so its approvals are watched as they happen.
+  const [cards, setCards] = useState(0);
+
+  useEffect(() => {
+    if (!id) return;
+
+    return host.onEvent(e => {
+      if (
+        e.sessionId === id &&
+        (e.type === 'approval.request' || e.type === 'approval.resolved')
+      )
+        setCards(n => n + 1);
+    });
+  }, [id]);
 
   useEffect(() => {
     if (!id) return;
@@ -59,7 +74,7 @@ export function useOtherThread(
     return () => {
       live = false;
     };
-  }, [id, version]);
+  }, [id, version, cards]);
 
   return state;
 }
