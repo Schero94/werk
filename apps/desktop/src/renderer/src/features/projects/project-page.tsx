@@ -268,17 +268,25 @@ export function ProjectPage({
   return (
     <Page wide onKeyDown={e => e.key === 'Escape' && onClose()}>
       <PageBody key={tab}>
-        <SettingsHeader title={current.label} description={current.blurb} />
+        <SettingsHeader title={current.label} description={current.blurb}>
+          {tab === 'threads' && (
+            <Button
+              size="sm"
+              onClick={() => {
+                void host.newThread(project.id);
+                onClose();
+              }}
+            >
+              <PlusIcon size={13} /> New thread
+            </Button>
+          )}
+        </SettingsHeader>
 
         {tab === 'threads' ? (
           <ThreadList
             threads={threads}
             onOpen={id => {
               void host.openThread(id);
-              onClose();
-            }}
-            onNew={() => {
-              void host.newThread(project.id);
               onClose();
             }}
           />
