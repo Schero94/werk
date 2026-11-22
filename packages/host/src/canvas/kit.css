@@ -161,12 +161,27 @@ pre {
   color: var(--color-muted);
 }
 
-.row {
+/* Zero specificity, and only block children with content share the width:
+   pages often use .row for their own list rows, where icons, dots and
+   inline labels must keep their size. */
+:where(.row) {
   display: flex;
   gap: 16px;
   align-items: stretch;
 }
-.row > * {
+:where(.row)
+  > :where(
+    div,
+    section,
+    article,
+    figure,
+    table,
+    pre,
+    ul,
+    ol,
+    .card,
+    .col
+  ):where(:not(:empty)) {
   flex: 1;
   min-width: 0;
 }
