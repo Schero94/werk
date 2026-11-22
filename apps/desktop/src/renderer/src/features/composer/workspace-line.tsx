@@ -1,6 +1,6 @@
 import type {Placement, Project} from '@n8n-loop/protocol/host-api/types';
 import {CloudIcon, GitBranchIcon, GitForkIcon, LaptopIcon} from 'lucide-react';
-import {useEffect, useState} from 'react';
+import {type ReactNode, useEffect, useState} from 'react';
 
 import {CostTag} from '@/components/cost-tag';
 import {TerminalIcon} from '@/components/icons';
@@ -22,7 +22,10 @@ export function WorkspaceLine({
   onOpenTerminal,
   cost,
   onShowCost,
+  who,
 }: {
+  /** Said instead of the folders and branch, e.g. which bot the message goes to and what it works with. */
+  who?: ReactNode;
   project: Project;
   /** The worktree the thread works in, or null for Local. */
   worktreeId: string | null;
@@ -88,17 +91,19 @@ export function WorkspaceLine({
   return (
     <div className="flex items-center gap-3 pr-1 pl-3 text-[12px] text-muted-soft">
       <p className="flex min-w-0 flex-1 flex-wrap gap-3">
-        {project.sources.map(a => (
-          <span
-            key={a.id}
-            className="inline-flex items-center gap-[5px]"
-            title={a.problem ?? sourceDetail(a)}
-          >
-            <SourceIcon kind={a.kind} size={11} />
-            {a.name}
-          </span>
-        ))}
-        {branch && (
+        {who}
+        {!who &&
+          project.sources.map(a => (
+            <span
+              key={a.id}
+              className="inline-flex items-center gap-[5px]"
+              title={a.problem ?? sourceDetail(a)}
+            >
+              <SourceIcon kind={a.kind} size={11} />
+              {a.name}
+            </span>
+          ))}
+        {!who && branch && (
           <span
             className="inline-flex items-center gap-[5px]"
             title={worktree ? `Worktree ${where}` : where}
@@ -119,7 +124,9 @@ export function WorkspaceLine({
             )}
           </span>
         )}
-        {(cloud || canSwitch) && <PlacementSwitch placement={placement} />}
+        {!who && (cloud || canSwitch) && (
+          <PlacementSwitch placement={placement} />
+        )}
       </p>
       {cost !== undefined && (
         <CostTag

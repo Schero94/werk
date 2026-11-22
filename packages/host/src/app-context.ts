@@ -16,9 +16,12 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import type {AutomationScheduler} from './automations/automations';
+import {botGate} from './bots/bot-gate';
+import type {Bots} from './bots/bots';
 import {ThemeChoices} from './canvas/canvas-theme';
 import {CloudThreads} from './cloud/cloud';
 import {composeAutomations} from './composition/automations';
+import {composeBots} from './composition/bots';
 import {composeMemory} from './composition/memory';
 import {sessionTools} from './composition/tools';
 import {composeUsage} from './composition/usage';
@@ -114,6 +117,8 @@ export class AppContext {
   readonly cloud: CloudThreads;
   /** Saved prompts that run on a schedule, each run in a thread of its own. */
   readonly automations: AutomationScheduler;
+  /** Named agents, each with one ongoing conversation in a place of its own, and the routines that post into it. */
+  readonly bots: Bots;
   /** The canvas style the user named for each project. */
   readonly themeChoices: ThemeChoices;
   /** Which threads have news the user hasn't seen. */
@@ -209,6 +214,19 @@ export class AppContext {
           this.memoryWatch.observed(projectId, threadId, candidates),
       },
       extraTools: sessionTools(this),
+      ownRules: projectId => {
+        const bot = this.bots.ofProject(projectId);
+        if (!bot) return null;
+
+        return {
+          rules: () => this.bots.ofProject(projectId)?.rules ?? [],
+          remember: rules => this.bots.remember(bot.id, rules),
+        };
+      },
+      middleware: projectId =>
+        this.bots.ofProject(projectId)
+          ? [botGate(this, () => this.bots.ofProject(projectId))]
+          : [],
       onEvent: event => {
         push('event', event);
         this.queue.onEvent(event);
@@ -238,6 +256,8 @@ export class AppContext {
           store.updateCloud(meta.projectId, {state: 'ready'});
         // The status change that follows pushes the workspace. A review's news shows in its thread's Files view.
         if (!meta?.reviewOf) this.attention.markUnread(threadId);
+        // A bot that finished work another bot handed it sends the answer back.
+        this.bots.onTurnFinished(threadId);
       },
       onAttention: threadId => {
         if (store.thread(threadId)?.reviewOf) return;
@@ -318,6 +338,8 @@ export class AppContext {
 
     this.automations = composeAutomations(this);
     this.automations.start();
+    this.bots = composeBots(this);
+    this.bots.start();
   }
 
   /** The ids of a project's threads working in a place: a worktree, or a machine's main checkout. */

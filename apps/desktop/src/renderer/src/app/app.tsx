@@ -1,3 +1,4 @@
+import type {Bot} from '@n8n-loop/protocol/host-api/bots';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   CircleAlertIcon,
@@ -36,6 +37,8 @@ import {
   useAutomations,
   useInbox,
 } from '@/features/automations';
+import {isBotsPage} from '@/features/automations/hub-view';
+import {BotLine, BotsNav, useBotProjectIds, useBots} from '@/features/bots';
 import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserPeek} from '@/features/browser/browser-peek';
 import {browserTitle, hostOf} from '@/features/browser/browser-tabs';
@@ -74,6 +77,7 @@ import {
   observationsAt,
   windowAt,
 } from '@/features/context-meter';
+import {useFeatureFlags} from '@/features/feature-flags';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {BackdropHostContext} from '@/features/home';
 import {useMcpIcons} from '@/features/mcp';
@@ -83,6 +87,7 @@ import type {ProjectTabId} from '@/features/projects';
 import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {
   cachedWorktreeStatus,
+  sideNeed,
   canNewWorktree,
   requestNewWorktree,
   Sidebar,
@@ -331,7 +336,11 @@ export function App() {
   const where = usePlace(workspace, session, transcript.running);
   const {worktreeId: placeWorktreeId, placement, cloudThread} = where;
   // What the rail picked for the project column: Home, or a project.
-  const column = useSidebarSection(workspace);
+  const botsView = useBots();
+  const botProjectIds = useBotProjectIds(botsView);
+  const featureFlags = useFeatureFlags();
+  const botsOn = featureFlags.enabled('bots');
+  const column = useSidebarSection(workspace, botProjectIds);
 
   /** A new thread's page, one per place, so what's typed or opened in one worktree's page stays there. */
   const blankKey = session?.projectId
@@ -733,6 +742,31 @@ export function App() {
     automations !== null,
   );
 
+  // With Bots switched off, a Bots page saved from before doesn't come back.
+  const savedHub = frontCover(view);
+  const staleBotsPage =
+    featureFlags.ready &&
+    !botsOn &&
+    savedHub?.kind === 'hub' &&
+    isBotsPage(savedHub.hub);
+
+  useEffect(() => {
+    if (staleBotsPage) dispatch({type: 'uncover', kind: 'hub'});
+  }, [staleBotsPage, dispatch]);
+
+  // Nor does a bot's conversation: a new thread in the first project takes its place.
+  const leaveBotFor =
+    featureFlags.ready &&
+    !botsOn &&
+    session?.projectId &&
+    botProjectIds.has(session.projectId)
+      ? (workspace?.projects.find(p => !botProjectIds.has(p.id))?.id ?? null)
+      : null;
+
+  useEffect(() => {
+    if (leaveBotFor) void host.newThread(leaveBotFor);
+  }, [leaveBotFor]);
+
   if (!settings || !workspace || !session) return <AppLoading />;
   if (onboarding)
     return (
@@ -764,10 +798,22 @@ export function App() {
 
   // While a page covers the thread (Inbox, Automations, Usage, the new project form), the sidebar shows no thread or
   // project as open.
+  // Bots' places and conversations live under Bots, not in the project lists.
+  const listedWorkspace =
+    botProjectIds.size === 0
+      ? workspace
+      : {
+          ...workspace,
+          projects: workspace.projects.filter(p => !botProjectIds.has(p.id)),
+          threads: workspace.threads.filter(
+            t => !botProjectIds.has(t.projectId),
+          ),
+        };
+
   const sidebarWorkspace =
     hubPage || showingUsage || editingProject === null
-      ? {...workspace, activeProjectId: null, activeThreadId: null}
-      : workspace;
+      ? {...listedWorkspace, activeProjectId: null, activeThreadId: null}
+      : listedWorkspace;
 
   // The conflicts page belongs to one checkout, and shows while that checkout is in view.
   const conflictsOpen =
@@ -838,8 +884,16 @@ export function App() {
   // Each project's threads, for the dot on its rail icon. Reviews live inside the thread they review.
   const threadsByProject = new Map<string, ThreadSummary[]>();
 
+  const botThreads: ThreadSummary[] = [];
+
   for (const t of workspace.threads) {
     if (t.archivedAt || t.reviewOf) continue;
+
+    if (botProjectIds.has(t.projectId)) {
+      botThreads.push(t);
+      continue;
+    }
+
     const list = threadsByProject.get(t.projectId);
     if (list) list.push(t);
     else threadsByProject.set(t.projectId, [t]);
@@ -849,9 +903,26 @@ export function App() {
   const automationsColumn =
     !showingMemory &&
     !showSettings &&
-    ((hubPage !== null && hubPage.page !== 'inbox') ||
+    ((hubPage !== null && hubPage.page !== 'inbox' && !isBotsPage(hubPage)) ||
       (column.automations &&
         Boolean(thread?.automationId) &&
+        !showingUsage &&
+        editingProject === undefined));
+
+  // The bot whose conversation is open, if one is.
+  const openBotOf =
+    thread && botProjectIds.has(thread.projectId)
+      ? botsView?.bots.find(b => b.threadId === thread.id)
+      : undefined;
+
+  // The column lists the bots on their pages, and over a bot's conversation opened from there.
+  const botsColumn =
+    !showingMemory &&
+    !showSettings &&
+    (isBotsPage(hubPage) ||
+      (column.bots &&
+        !hubPage &&
+        Boolean(openBotOf) &&
         !showingUsage &&
         editingProject === undefined));
 
@@ -862,16 +933,25 @@ export function App() {
       ? {kind: 'settings'}
       : hubPage?.page === 'inbox'
         ? {kind: 'inbox'}
-        : automationsColumn
-          ? {kind: 'automations'}
-          : showingUsage || editingProject !== undefined
-            ? {kind: 'none'}
-            : column.section.kind === 'home'
-              ? {kind: 'home'}
-              : {kind: 'project', projectId: column.section.projectId};
+        : botsColumn
+          ? {kind: 'bots'}
+          : automationsColumn
+            ? {kind: 'automations'}
+            : showingUsage || editingProject !== undefined
+              ? {kind: 'none'}
+              : column.section.kind === 'home'
+                ? {kind: 'home'}
+                : {kind: 'project', projectId: column.section.projectId};
 
-  const openHub = (next: HubView) => {
-    if (next.page !== 'inbox') column.openAutomations();
+  const openHub = (to: HubView) => {
+    // With Bots on, nothing new is made as an automation: "New" anywhere on the Automations side starts a bot.
+    const next: HubView =
+      botsOn && to.page === 'edit' && to.id === null
+        ? {page: 'bot', id: null}
+        : to;
+
+    if (isBotsPage(next)) column.openBots();
+    else if (next.page !== 'inbox') column.openAutomations();
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
   };
 
@@ -882,6 +962,14 @@ export function App() {
     // the page and the run, so Back would land there instead of on the page.
     if (id === session?.threadId) dispatch({type: 'uncover', kind: 'hub'});
     void host.openThread(id);
+  };
+
+  // A bot's conversation, which keeps the Bots column.
+  const openBot = (bot: Bot) => {
+    column.openBots();
+    if (bot.threadId === session?.threadId)
+      dispatch({type: 'uncover', kind: 'hub'});
+    void host.openThread(bot.threadId);
   };
 
   // Opens on what needs the user, if anything does.
@@ -1041,6 +1129,7 @@ export function App() {
       docked={docked}
       focusOnMount={!session?.threadId}
       skills={skillsView?.skills}
+      placeholder={openBotOf ? `Message ${openBotOf.name}…` : undefined}
       disabled={!ready}
       running={transcript.running}
       awaiting={awaitingUser(transcript.items)}
@@ -1141,13 +1230,16 @@ export function App() {
         project ? (
           <WorkspaceLine
             project={project}
+            who={openBotOf && <BotLine bot={openBotOf} />}
             worktreeId={placeWorktreeId}
             placement={placement}
             // Only a blank thread can still change where it runs.
             placements={session.threadId ? undefined : workspace.placements}
             onPlacement={p => void host.newThread(project.id, undefined, p)}
             onOpenTerminal={
-              local && placement === 'local' ? tabs.showTerminal : undefined
+              local && placement === 'local' && !openBotOf
+                ? tabs.showTerminal
+                : undefined
             }
             // The thread's own calls from the usage ledger: the figure the usage page shows, whatever model it runs on
             // now. A fork's copied turns are its source's spend, not this thread's.
@@ -1197,7 +1289,7 @@ export function App() {
 
         return (branches.size < 2 && status?.branch) || 'Local';
       },
-      projects: workspace?.projects,
+      projects: workspace?.projects.filter(p => !botProjectIds.has(p.id)),
       currentProjectId: project?.id ?? null,
       switchProject: id => {
         toThread();
@@ -1228,6 +1320,7 @@ export function App() {
               openChanges();
             }
           : undefined,
+      openBots: botsOn ? () => openHub({page: 'bots'}) : undefined,
       toggleTerminal:
         project && local ? () => keys.current.toggleTerminal() : undefined,
       newThread: project
@@ -1480,20 +1573,43 @@ export function App() {
             memory={showingMemory ? memoryLabel : null}
             hub={
               hubPage && {
-                section: hubPage.page === 'inbox' ? 'inbox' : 'automations',
+                section:
+                  hubPage.page === 'inbox'
+                    ? 'inbox'
+                    : isBotsPage(hubPage)
+                      ? 'bots'
+                      : 'automations',
                 page:
-                  hubPage.page === 'automation'
-                    ? automations?.automations.find(a => a.id === hubPage.id)
-                        ?.name
-                    : hubPage.page === 'edit'
-                      ? hubPage.id
-                        ? 'Edit'
-                        : 'New automation'
-                      : undefined,
-                onSection: () => openHub({page: 'automations'}),
+                  hubPage.page === 'bot'
+                    ? hubPage.id
+                      ? botsView?.bots.find(b => b.id === hubPage.id)?.name
+                      : 'New bot'
+                    : hubPage.page === 'automation'
+                      ? automations?.automations.find(a => a.id === hubPage.id)
+                          ?.name
+                      : hubPage.page === 'edit'
+                        ? hubPage.id
+                          ? 'Edit'
+                          : 'New automation'
+                        : undefined,
+                onSection: () =>
+                  openHub(
+                    isBotsPage(hubPage)
+                      ? {page: 'bots'}
+                      : {page: 'automations'},
+                  ),
               }
             }
             automation={(() => {
+              // A bot's conversation leads back through Bots, and its name opens its settings.
+              if (openBotOf)
+                return {
+                  section: 'bots' as const,
+                  name: openBotOf.name,
+                  onOpen: () => openHub({page: 'bot', id: openBotOf.id}),
+                  onAutomations: () => openHub({page: 'bots'}),
+                };
+
               // A run thread comes from its automation, so the path leads back there rather than to the project.
               const a =
                 thread?.automationId &&
@@ -1558,7 +1674,7 @@ export function App() {
         <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
           <AppRail
             view={railView}
-            projects={workspace.projects}
+            projects={listedWorkspace.projects}
             threadsByProject={threadsByProject}
             inbox={inbox}
             creatingProject={editingProject === null}
@@ -1573,7 +1689,14 @@ export function App() {
             onInbox={() => openHub({page: 'inbox'})}
             onFind={() => setPaletteOpen(true)}
             onNewProject={() => openProject(null)}
-            onAutomations={() => openHub({page: 'automations'})}
+            onAutomations={
+              // Bots' routines take over; automations someone already has stay reachable.
+              botsOn && automations?.automations.length === 0
+                ? undefined
+                : () => openHub({page: 'automations'})
+            }
+            onBots={botsOn ? () => openHub({page: 'bots'}) : undefined}
+            botsNeed={sideNeed(botThreads)}
             onMemory={openMemory}
             onSettings={() => openSettings()}
           />
@@ -1613,7 +1736,17 @@ export function App() {
                 ) : null
               }
               automationsNav={
-                automationsColumn ? (
+                botsColumn ? (
+                  <BotsNav
+                    view={botsView}
+                    projects={workspace.projects}
+                    threads={workspace.threads}
+                    hub={hubPage}
+                    threadId={hubPage ? null : (thread?.id ?? null)}
+                    onHub={openHub}
+                    onOpenBot={openBot}
+                  />
+                ) : automationsColumn ? (
                   <AutomationsNav
                     view={automations}
                     projects={workspace.projects}
@@ -1781,6 +1914,7 @@ export function App() {
                           onMemoryView={setMemoryView}
                           usage={usage}
                           automations={automations}
+                          bots={botsView}
                           hub={hubPage}
                           inbox={inboxList}
                           mcpIcons={mcpIcons}
@@ -1809,6 +1943,7 @@ export function App() {
                           nav={{
                             openHub,
                             openRunThread,
+                            openBot,
                             openMemory,
                             openSettings,
                             openProject,
@@ -2087,7 +2222,7 @@ export function App() {
         open={quickOpen && canQuickOpen}
         onOpenChange={setQuickOpen}
         recent={fileTabs.tabs.flatMap(t => (t.pick ? [] : [t.path]))}
-        projects={workspace.projects}
+        projects={listedWorkspace.projects}
         currentProjectId={project?.id ?? null}
         onSwitchProject={id => {
           toThread();

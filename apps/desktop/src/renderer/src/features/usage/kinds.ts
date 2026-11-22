@@ -27,6 +27,8 @@ const KIND_OF: Record<UsageFeature, UsageKind> = {
   subagent: 'subagent',
   'review-guide': 'review',
   title: 'title',
+  'bot-draft': 'other',
+  'action-summary': 'other',
   'connection-test': 'other',
   other: 'other',
   'memory.observer': 'observer',

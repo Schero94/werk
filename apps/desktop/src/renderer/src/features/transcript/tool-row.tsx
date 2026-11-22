@@ -77,6 +77,7 @@ const TOOL_LABELS: Record<string, string> = {
   browser_screenshot: 'Screenshot',
   command_output: 'Wait',
   command_stop: 'Stop',
+  message_bot: 'Asked',
 };
 
 /** A tool's label: its short name when it has one, else its ID with words split and capitalized. */
@@ -98,9 +99,14 @@ function readRange(input: unknown): string {
 /** What the call acted on: the command, the search pattern, or the path (with the line range for reads). */
 function toolSubject(tool: string, input: unknown): string {
   if (input && typeof input === 'object') {
-    const {command, pattern} = input as Record<string, unknown>;
+    const {command, pattern, bot, message} = input as Record<string, unknown>;
     if (typeof command === 'string') return command.split('\n')[0]!;
     if (typeof pattern === 'string') return pattern;
+    // A bot handing work over: whom, then what.
+    if (tool === 'message_bot' && typeof bot === 'string')
+      return typeof message === 'string'
+        ? `${bot}: ${message.split('\n')[0]}`
+        : bot;
   }
 
   const subject = toolCallSubject(input) ?? '';

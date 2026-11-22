@@ -2,7 +2,13 @@ import {describeRule, type PermissionRule} from '@n8n-loop/protocol';
 import {useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
-import {CheckIcon, ShieldIcon, TerminalIcon, XIcon} from '@/components/icons';
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  ShieldIcon,
+  TerminalIcon,
+  XIcon,
+} from '@/components/icons';
 import {
   ProposalActions,
   ProposalBody,
@@ -54,22 +60,31 @@ export function ApprovalCard({
           }
           eyebrow={pending ? 'Needs your approval' : undefined}
           title={
-            <span className="block truncate">
-              {action.kind === 'exec'
-                ? action.outsideSandbox
-                  ? pending
-                    ? 'Run this command outside the sandbox?'
-                    : 'Command outside the sandbox'
-                  : pending
-                    ? 'Run this command?'
-                    : 'Command'
-                : action.kind === 'mcp'
-                  ? `${pending ? 'Use' : 'Used'} ${action.tool} from ${action.server}${pending ? '?' : ''}`
-                  : action.kind === 'external'
+            <span
+              className={cn(
+                'block',
+                action.kind === 'mcp' && action.summary
+                  ? 'text-pretty'
+                  : 'truncate',
+              )}
+            >
+              {action.kind === 'mcp' && action.summary
+                ? action.summary
+                : action.kind === 'exec'
+                  ? action.outsideSandbox
                     ? pending
-                      ? 'Allow access outside the workspace?'
-                      : 'Access outside the workspace'
-                    : `${pending ? 'Apply' : 'Change to'} ${action.path}`}
+                      ? 'Run this command outside the sandbox?'
+                      : 'Command outside the sandbox'
+                    : pending
+                      ? 'Run this command?'
+                      : 'Command'
+                  : action.kind === 'mcp'
+                    ? `${pending ? 'Use' : 'Used'} ${action.tool} from ${action.server}${pending ? '?' : ''}`
+                    : action.kind === 'external'
+                      ? pending
+                        ? 'Allow access outside the workspace?'
+                        : 'Access outside the workspace'
+                      : `${pending ? 'Apply' : 'Change to'} ${action.path}`}
             </span>
           }
           aside={!pending && <Outcome approved={item.status === 'approved'} />}
@@ -85,6 +100,20 @@ export function ApprovalCard({
             )}
             <CodePre className="px-2.5 py-2">{action.command}</CodePre>
           </div>
+        ) : action.kind === 'mcp' && action.summary ? (
+          // The sentence says what it would do; the request itself stays a click away for whoever wants to check it.
+          <details className="group text-[12px] text-muted-ink">
+            <summary className="flex w-fit cursor-pointer list-none items-center gap-1 select-none hover:text-ink [&::-webkit-details-marker]:hidden">
+              <ChevronRightIcon
+                size={12}
+                className="transition-transform group-open:rotate-90"
+              />
+              {action.tool} from {action.server}
+            </summary>
+            <CodePre className="mt-1.5 max-h-60 overflow-auto px-2.5 py-2">
+              {JSON.stringify(action.input, null, 2)}
+            </CodePre>
+          </details>
         ) : action.kind === 'mcp' ? (
           <CodePre className="max-h-60 overflow-auto px-2.5 py-2">
             {JSON.stringify(action.input, null, 2)}

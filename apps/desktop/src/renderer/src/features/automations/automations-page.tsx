@@ -4,7 +4,7 @@ import {
   describeSchedule,
 } from '@n8n-loop/protocol/host-api/automations';
 import type {Workspace} from '@n8n-loop/protocol/host-api/types';
-import {CalendarClockIcon, ClockIcon} from 'lucide-react';
+import {BotIcon, CalendarClockIcon, ClockIcon} from 'lucide-react';
 import {useState} from 'react';
 
 import {ChipSelect} from '@/components/chip-select';
@@ -26,6 +26,7 @@ import {
   SettingsGroupHead,
   SettingsGroupTitle,
   SettingsHeader,
+  SettingsRow,
 } from '@/components/settings-group';
 import {StatusDot} from '@/components/status-dot';
 import {Button} from '@/components/ui/button';
@@ -46,6 +47,7 @@ export function AutomationsPage({
   onOpen,
   onNew,
   onToggle,
+  onMove,
 }: {
   view: AutomationsView | null;
   workspace: Workspace;
@@ -53,7 +55,13 @@ export function AutomationsPage({
   /** A new automation, from an idea in IDEAS when given. */
   onNew: (idea?: number) => void;
   onToggle: (a: Automation, enabled: boolean) => void;
+  /**
+   * Turns every automation into a bot. Set while Bots is on: automations are on their way out, so the page offers the
+   * move and stops offering new ones.
+   */
+  onMove?: () => Promise<void>;
 }) {
+  const [moving, setMoving] = useState(false);
   const [filter, setFilter] = useState('all');
   const projects = workspace.projects;
   const automations = view?.automations ?? [];
@@ -72,10 +80,35 @@ export function AutomationsPage({
           title="Automations"
           description="An agent that runs on a schedule. Each run is a regular thread in its project, with your models and MCP servers."
         >
-          <Button size="sm" onClick={() => onNew()}>
-            <PlusIcon size={13} /> New
-          </Button>
+          {!onMove && (
+            <Button size="sm" onClick={() => onNew()}>
+              <PlusIcon size={13} /> New
+            </Button>
+          )}
         </SettingsHeader>
+
+        {onMove && automations.length > 0 && (
+          <SettingsCard>
+            <SettingsRow
+              icon={<BotIcon size={16} className="text-muted-ink" />}
+              title="Automations are becoming bots"
+              description={`Each one becomes a bot with its prompt as a routine on the same schedule, working in the same project's folders. It answers in one conversation instead of a new thread per run. Past runs stay in their projects and are listed on the bot's page. New automations can't be made while Bots is on.`}
+            >
+              <Button
+                size="sm"
+                disabled={moving}
+                onClick={() => {
+                  setMoving(true);
+                  void onMove().finally(() => setMoving(false));
+                }}
+              >
+                {moving
+                  ? 'Moving…'
+                  : `Move ${automations.length === 1 ? 'it' : `all ${automations.length}`} to Bots`}
+              </Button>
+            </SettingsRow>
+          </SettingsCard>
+        )}
 
         <SettingsGroup>
           <SettingsGroupHead>

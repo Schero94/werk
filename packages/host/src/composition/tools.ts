@@ -10,6 +10,8 @@ import {mcpAppTool} from '@n8n-loop/mcp';
 
 import type {AppContext} from '../app-context';
 import {automationRunGuidance} from '../automations/automation-run';
+import {botGuidance} from '../bots/bot-guidance';
+import {botHandoffTools} from '../bots/bot-handoff';
 import {browserTools} from '../browser';
 import {codeGuideTools} from '../canvas/code-guide';
 import {pageTools} from '../canvas/page';
@@ -126,6 +128,14 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       mcp,
       askUserTools(),
       automationRunGuidance(() => ctx.automations.view(), threadId),
+      botGuidance(() => ctx.bots.ofThread(threadId)),
+      // Only a bot's conversation gets it, and only while there is another bot to ask.
+      botHandoffTools({
+        self: () => ctx.bots.ofThread(threadId),
+        bots: () => ctx.bots.all(),
+        events: id => ctx.threads.peekEvents(id),
+        send: (id, message) => ctx.bots.deliver(id, message),
+      }),
       ctx.userEdits.guidance(threadId),
       codeGuideTools({threadDir: store.attachmentsDir(threadId)}),
       pageTools({

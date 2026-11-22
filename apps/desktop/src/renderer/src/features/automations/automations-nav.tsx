@@ -9,6 +9,7 @@ import {type ReactNode, useMemo} from 'react';
 
 import {PlusIcon} from '@/components/icons';
 import {StatusDot} from '@/components/status-dot';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {ProjectGlyph} from '@/features/projects';
 import {
   SidebarAction,
@@ -56,6 +57,7 @@ export function AutomationsNav({
   onHub: (next: HubView) => void;
   onOpenRun: (threadId: string) => void;
 }): ReactNode {
+  const botsOn = useFeatureFlag('bots');
   const threadById = useMemo(
     () => new Map(threads.map(t => [t.id, t])),
     [threads],
@@ -172,7 +174,8 @@ export function AutomationsNav({
           onClick={() => onHub({page: 'edit', id: null})}
         >
           <PlusIcon size={14} />
-          New automation
+          {/* With Bots on, new ones are bots (see openHub). */}
+          {botsOn ? 'New bot' : 'New automation'}
         </SidebarNav>
       </div>
       <SidebarScroll>

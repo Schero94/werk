@@ -7,6 +7,7 @@ const SLOTS = [
   'mcp',
   'ask',
   'automation',
+  'bot',
   'app',
   'memory',
 ] as const;

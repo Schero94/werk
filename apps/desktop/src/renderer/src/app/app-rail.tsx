@@ -1,5 +1,6 @@
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
+  BotIcon,
   CalendarClockIcon,
   HouseIcon,
   InboxIcon,
@@ -23,6 +24,7 @@ export type RailView =
   | {kind: 'project'; projectId: string}
   | {kind: 'inbox'}
   | {kind: 'automations'}
+  | {kind: 'bots'}
   | {kind: 'memory'}
   | {kind: 'settings'}
   | {kind: 'none'};
@@ -47,6 +49,8 @@ export function AppRail({
   onFind,
   onNewProject,
   onAutomations,
+  onBots,
+  botsNeed,
   onMemory,
   onSettings,
 }: {
@@ -61,7 +65,12 @@ export function AppRail({
   onInbox: () => void;
   onFind: () => void;
   onNewProject: () => void;
-  onAutomations: () => void;
+  /** Absent when Bots have taken their place and there are none to come back to, which hides the button. */
+  onAutomations?: () => void;
+  /** Absent while the Bots feature flag is off, which hides the button. */
+  onBots?: () => void;
+  /** What the bots' conversations need, for the button's dot. */
+  botsNeed?: ReturnType<typeof sideNeed>;
   onMemory: () => void;
   onSettings: () => void;
 }) {
@@ -109,6 +118,16 @@ export function AppRail({
         >
           <InboxIcon size={17} />
         </RailButton>
+        {onBots && (
+          <RailButton
+            label={botsNeed ? `Bots · ${botsNeed.text}` : 'Bots'}
+            active={view.kind === 'bots'}
+            onClick={onBots}
+            dot={botsNeed?.dot ?? null}
+          >
+            <BotIcon size={17} />
+          </RailButton>
+        )}
         <RailButton label="Find" shortcut="⌘K" active={false} onClick={onFind}>
           <SearchIcon size={17} />
         </RailButton>
@@ -172,13 +191,15 @@ export function AppRail({
         </RailButton>
       </div>
       <div className="flex flex-col items-center gap-1 pt-2">
-        <RailButton
-          label="Automations"
-          active={view.kind === 'automations'}
-          onClick={onAutomations}
-        >
-          <CalendarClockIcon size={17} />
-        </RailButton>
+        {onAutomations && (
+          <RailButton
+            label="Automations"
+            active={view.kind === 'automations'}
+            onClick={onAutomations}
+          >
+            <CalendarClockIcon size={17} />
+          </RailButton>
+        )}
         <RailButton
           label="Memory"
           active={view.kind === 'memory'}

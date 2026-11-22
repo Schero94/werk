@@ -169,6 +169,8 @@ function memoryHost() {
     memoryAskFirst: false,
     autoWorktrees: false,
     autoThreads: false,
+    featureFlags: [],
+    allFeatureFlags: false,
     turnHistoryMB: 50,
     maxSteps: 200,
     daytona: {hasApiKey: false, apiUrl: null, hasGitToken: false},
@@ -446,6 +448,7 @@ test('asked from a thread, the approval policy changes that thread alone, whatev
     type: 'session.message',
     text: 'switch to full access',
   });
+
   assert.deepEqual(handled, [
     {type: 'settings.setThreadAccess', threadId: 't1', policy: 'yolo'},
   ]);
@@ -457,11 +460,13 @@ test('asked from a thread, the approval policy changes that thread alone, whatev
     changed?.output ?? '',
     /This thread's approval policy is now Full access/,
   );
+
   assert.match(changed?.output ?? '', /New threads still start with Ask first/);
   assert.match(
     shown?.output ?? '',
     /This thread's approval policy: Full access/,
   );
+
   assert.match(shown?.output ?? '', /New threads start with: Ask first/);
 });
 

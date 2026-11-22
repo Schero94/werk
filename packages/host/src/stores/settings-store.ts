@@ -94,6 +94,8 @@ interface StoredSettings {
   autoWorktrees?: boolean;
   /** The agent starts new threads without a card; off when absent. */
   autoThreads?: boolean;
+  /** Features still being built that the user turned on, by id; none when absent. */
+  featureFlags?: string[];
   /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
   memoryWatch?: 'on' | 'shadow' | 'off';
   /** MB of per-turn changes kept per thread; 50 when absent. */
@@ -145,7 +147,11 @@ export class SettingsStore {
   private version = 0;
   private authVersion = 0;
 
-  constructor(env: Pick<HostEnv, 'dataDir' | 'cipher'>) {
+  /** A dev build: every feature flag is on, whatever the user turned on. */
+  private readonly allFlags: boolean;
+
+  constructor(env: Pick<HostEnv, 'dataDir' | 'cipher' | 'allFeatureFlags'>) {
+    this.allFlags = env.allFeatureFlags ?? false;
     this.file = join(env.dataDir, 'settings.json');
     this.authFile = join(env.dataDir, 'auth.json');
     this.cipher = env.cipher;
@@ -316,6 +322,11 @@ export class SettingsStore {
     return this.data.autoThreads ?? false;
   }
 
+  /** Whether a feature still behind a flag is on: always in a dev build, else when the user turned it on. */
+  flagOn(id: string): boolean {
+    return this.allFlags || (this.data.featureFlags ?? []).includes(id);
+  }
+
   get memoryWatch(): 'on' | 'shadow' | 'off' {
     return this.data.memoryWatch ?? 'on';
   }
@@ -443,6 +454,10 @@ export class SettingsStore {
     if (u.autoWorktrees !== undefined)
       this.data.autoWorktrees = u.autoWorktrees;
     if (u.autoThreads !== undefined) this.data.autoThreads = u.autoThreads;
+    if (u.featureFlags !== undefined)
+      this.data.featureFlags = u.featureFlags.length
+        ? [...new Set(u.featureFlags)]
+        : undefined;
     if (u.turnHistoryMB !== undefined)
       this.data.turnHistoryMB = u.turnHistoryMB;
     if (u.maxSteps !== undefined) this.data.maxSteps = u.maxSteps;
@@ -858,6 +873,8 @@ export class SettingsStore {
       memoryAskFirst: this.memoryAskFirst,
       autoWorktrees: this.autoWorktrees,
       autoThreads: this.autoThreads,
+      featureFlags: this.data.featureFlags ?? [],
+      allFeatureFlags: this.allFlags,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
       maxSteps: this.maxSteps,
       daytona: {

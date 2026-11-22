@@ -151,5 +151,7 @@ export function electronEnv(
     desktop: desktopShell(window, browser),
     app: {version: app.getVersion(), electron: process.versions.electron},
     appSkillsDir: appSkillsDir(),
+    // Dev builds have every flag on; N8N_LOOP_FLAGS=user makes one honour the user's switches, to try a flag off.
+    allFeatureFlags: !app.isPackaged && process.env.N8N_LOOP_FLAGS !== 'user',
   };
 }

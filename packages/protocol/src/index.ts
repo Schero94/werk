@@ -35,6 +35,8 @@ export const PendingAction = z.discriminatedUnion('kind', [
     server: z.string(),
     tool: z.string(),
     input: z.unknown(),
+    /** What the call would do, in one plain sentence, when one was written for the card. */
+    summary: z.string().max(300).optional(),
   }),
   /**
    * Reaching a folder outside the workspace: `path` is what the tool asked for, `directory` the folder approving it opens
@@ -171,6 +173,8 @@ export const UsageFeature = z.enum([
   'skills',
   'title',
   'review-guide',
+  'bot-draft',
+  'action-summary',
   'connection-test',
   'other',
 ]);
@@ -241,6 +245,36 @@ export const MessageIntent = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('resume'),
     after: z.enum(['context-full', 'stopped', 'failed']).optional(),
+  }),
+  /** A bot's routine sent it on its schedule; nobody typed it. */
+  z.object({
+    kind: z.literal('routine'),
+    routineId: z.string().max(200),
+  }),
+  /**
+   * Another bot handed it work. `chain` is every bot the request passed through, the sender last, so a bot can't be
+   * asked back into a chain it's already in.
+   */
+  z.object({
+    kind: z.literal('bot'),
+    fromId: z.string().max(200),
+    fromName: z.string().max(200),
+    chain: z.array(z.string().max(200)).max(20),
+    /** How many answers the request has already come back with, so two bots can't trade messages without end. */
+    round: z.number().int().min(0).max(100).optional(),
+  }),
+  /**
+   * Another bot's answer to work this bot handed it, arriving as a message of its own once that bot is done. `chain` is
+   * the bots the request went through before this one, as it was when this bot asked.
+   */
+  z.object({
+    kind: z.literal('bot-reply'),
+    fromId: z.string().max(200),
+    fromName: z.string().max(200),
+    chain: z.array(z.string().max(200)).max(20),
+    round: z.number().int().min(0).max(100).optional(),
+    /** It couldn't finish: what the sender reads is why, not an answer. */
+    failed: z.boolean().optional(),
   }),
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;

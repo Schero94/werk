@@ -118,6 +118,8 @@ export interface HostEnv {
    * `skills` folder, copied into the installed app. Absent for none.
    */
   appSkillsDir?: string;
+  /** A dev build: every feature still behind a flag is on. */
+  allFeatureFlags?: boolean;
   /** The app running the host, named in thread exports; absent where there's no versioned app (tests). */
   app?: {version: string; electron?: string};
 }

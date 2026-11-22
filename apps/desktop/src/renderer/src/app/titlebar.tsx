@@ -1,5 +1,6 @@
 import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {
+  BotIcon,
   CalendarClockIcon,
   ChartColumnIcon,
   CloudIcon,
@@ -22,6 +23,15 @@ import {cn} from '@/lib/utils';
 
 import {DevDataMenu} from './dev-data-menu';
 
+/** The places the hub breadcrumb can start from. */
+const HUB_SECTIONS = {
+  inbox: {label: 'Inbox', icon: InboxIcon},
+  automations: {label: 'Automations', icon: CalendarClockIcon},
+  bots: {label: 'Bots', icon: BotIcon},
+} as const;
+
+type HubSection = keyof typeof HUB_SECTIONS;
+
 /** Where you are. Sits in the window's top bar, after its navigation buttons. */
 export function Titlebar({
   settingsTab,
@@ -41,12 +51,17 @@ export function Titlebar({
 }: {
   /** The Inbox or an Automations page is open: its section, the page under it, and the way back to the section. */
   hub?: {
-    section: 'inbox' | 'automations';
+    section: HubSection;
     page?: string;
     onSection: () => void;
   } | null;
-  /** The open thread is an automation's run: the breadcrumb leads back through Automations and that automation instead of the project. */
+  /**
+   * The open thread is an automation's run, or a bot's conversation: the breadcrumb leads back through that section and
+   * the automation or bot instead of the project.
+   */
   automation?: {
+    /** Automations unless said. */
+    section?: 'automations' | 'bots';
     name: string;
     onOpen: () => void;
     onAutomations: () => void;
@@ -102,9 +117,9 @@ export function Titlebar({
                 className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
                 onClick={hub.onSection}
               >
-                <CalendarClockIcon size={14} />
+                <HubSectionIcon section={hub.section} />
                 <BreadcrumbText className="text-inherit">
-                  Automations
+                  {HUB_SECTIONS[hub.section].label}
                 </BreadcrumbText>
               </button>
               <BreadcrumbSeparator />
@@ -112,13 +127,9 @@ export function Titlebar({
             </>
           ) : (
             <span className={BREADCRUMB_ITEM}>
-              {hub.section === 'inbox' ? (
-                <InboxIcon size={14} />
-              ) : (
-                <CalendarClockIcon size={14} />
-              )}
+              <HubSectionIcon section={hub.section} />
               <BreadcrumbText className="text-ink">
-                {hub.section === 'inbox' ? 'Inbox' : 'Automations'}
+                {HUB_SECTIONS[hub.section].label}
               </BreadcrumbText>
             </span>
           )}
@@ -182,22 +193,27 @@ export function Titlebar({
             className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
             onClick={automation.onAutomations}
           >
-            <CalendarClockIcon size={14} />
+            <HubSectionIcon section={automation.section ?? 'automations'} />
             <BreadcrumbText className="text-inherit">
-              Automations
+              {HUB_SECTIONS[automation.section ?? 'automations'].label}
             </BreadcrumbText>
           </button>
           <BreadcrumbSeparator />
-          <button
-            type="button"
-            className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
-            onClick={automation.onOpen}
-          >
-            <BreadcrumbText className="text-inherit">
-              {automation.name}
-            </BreadcrumbText>
-          </button>
-          <BreadcrumbSeparator />
+          {/* A bot's conversation is titled with its name already, so the tabs say it once. */}
+          {automation.section !== 'bots' && (
+            <>
+              <button
+                type="button"
+                className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
+                onClick={automation.onOpen}
+              >
+                <BreadcrumbText className="text-inherit">
+                  {automation.name}
+                </BreadcrumbText>
+              </button>
+              <BreadcrumbSeparator />
+            </>
+          )}
           {tabs}
         </Breadcrumb>
       ) : (
@@ -249,6 +265,12 @@ export function Titlebar({
       {import.meta.env.DEV && <DevDataMenu />}
     </div>
   );
+}
+
+function HubSectionIcon({section}: {section: HubSection}) {
+  const Icon = HUB_SECTIONS[section].icon;
+
+  return <Icon size={14} />;
 }
 
 function Breadcrumb({className, ...props}: ComponentProps<'div'>) {

@@ -161,6 +161,10 @@ export const SettingsView = z.object({
   autoWorktrees: z.boolean(),
   /** The agent starts new threads without a card, where it proposed them. Off by default. */
   autoThreads: z.boolean(),
+  /** Features still being built that the user turned on, by id. */
+  featureFlags: z.array(z.string()),
+  /** A dev build: every feature flag is on, whatever `featureFlags` says. */
+  allFeatureFlags: z.boolean(),
   /** How much of each thread's per-turn changes is kept to rebuild it elsewhere, in MB; 0 keeps none. */
   turnHistoryMB: z.number(),
   /** The most model calls the agent makes in one turn before it stops. */

@@ -498,6 +498,22 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
       };
     }
 
+    // A bot handing work over reads as whom it asked: "asked Scout".
+    if (tool === 'message_bot') {
+      const names = new Set(
+        items.flatMap(i => {
+          const bot =
+            i.kind === 'tool' && i.tool === tool
+              ? (i.input as {bot?: unknown})?.bot
+              : undefined;
+
+          return typeof bot === 'string' ? [bot] : [];
+        }),
+      );
+
+      return {text: `asked ${[...names].join(', ') || 'another bot'}`};
+    }
+
     const [verb, noun] = TOOL_VERBS[tool] ?? [tool.replace(/_/g, ' '), 'time'];
     const n = paths.size > 0 ? paths.size : calls;
 

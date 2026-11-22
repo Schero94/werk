@@ -3,9 +3,16 @@ import type {
   MemoryLearned,
   RecalledEntry,
 } from '@n8n-loop/protocol';
+import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
 import {attachmentUrl, fileView} from '@n8n-loop/protocol/host-api/preview';
 import type {ModelPricing} from '@n8n-loop/protocol/host-api/types';
-import {GaugeIcon, HistoryIcon, SquareIcon} from 'lucide-react';
+import {
+  BotIcon,
+  CalendarClockIcon,
+  GaugeIcon,
+  HistoryIcon,
+  SquareIcon,
+} from 'lucide-react';
 import {
   createContext,
   memo,
@@ -1225,6 +1232,43 @@ function GroupedItemBody({
           </div>
         );
       }
+
+      // A bot's routine sent it, not the user: a quiet line saying what it asked, not a bubble from them.
+      if (item.intent?.kind === 'routine')
+        return (
+          <div className="my-1 flex items-center gap-2 type-small text-muted-soft">
+            <CalendarClockIcon size={13} className="shrink-0" />
+            <span className="min-w-0 truncate" title={item.text}>
+              Routine · {item.text.split('\n')[0]}
+            </span>
+            <span className="h-px flex-1 border-t border-hairline" />
+          </div>
+        );
+
+      // Another bot handed this over: whose request it is, then what they asked, rather than a bubble from the user.
+      // Or another bot answered what this one asked it: the same line, saying whose answer it is.
+      if (item.intent?.kind === 'bot' || item.intent?.kind === 'bot-reply')
+        return (
+          <div className="my-1 flex flex-col gap-1.5">
+            <div className="flex items-center gap-2 type-small text-muted-soft">
+              <BotIcon size={13} className="shrink-0" />
+              <span className="shrink-0">
+                {item.intent.kind === 'bot'
+                  ? `From ${item.intent.fromName}`
+                  : item.intent.failed
+                    ? `${item.intent.fromName} couldn't finish`
+                    : `Answer from ${item.intent.fromName}`}
+              </span>
+              <span className="h-px flex-1 border-t border-hairline" />
+            </div>
+            <p
+              className="line-clamp-4 whitespace-pre-wrap type-small text-muted-ink"
+              title={stripHandoff(item.text)}
+            >
+              {stripHandoff(item.text)}
+            </p>
+          </div>
+        );
 
       const review = parseReviewMessage(item.text);
       const commit = item.intent?.kind === 'commit' ? item.intent : null;

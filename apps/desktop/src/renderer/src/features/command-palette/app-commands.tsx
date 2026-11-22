@@ -104,6 +104,8 @@ export interface AppCommandsInput {
   openThread: (id: string) => void;
   toggleSidebar: () => void;
   openMemory: () => void;
+  /** Absent while the Bots feature flag is off. */
+  openBots?: () => void;
   openSettings: (tab?: SettingsTabId) => void;
   selectModel: (id: string) => void;
   setEffort: (modelId: string, effort: string) => void;
@@ -466,6 +468,17 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
             label: 'Changes',
             icon: <FileDiffIcon />,
             run: a.openChanges,
+          },
+        ]
+      : []),
+    ...(a.openBots
+      ? [
+          {
+            id: 'bots',
+            group: 'Go to',
+            label: 'Bots',
+            icon: <BotIcon />,
+            run: a.openBots,
           },
         ]
       : []),

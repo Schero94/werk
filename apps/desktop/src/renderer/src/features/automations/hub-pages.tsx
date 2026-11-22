@@ -4,8 +4,11 @@ import {
   type AutomationsView,
   STILL_GOING,
 } from '@n8n-loop/protocol/host-api/automations';
+import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
 import type {AppSettings, Workspace} from '@n8n-loop/protocol/host-api/types';
 
+import {BotPages} from '@/features/bots/bot-pages';
+import {useFeatureFlag} from '@/features/feature-flags';
 import type {MemoryData} from '@/features/memory';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -19,7 +22,7 @@ import {InboxPage} from './inbox-page';
 import {newAutomation} from './new-automation';
 import type {Inbox} from './use-inbox';
 
-/** The Inbox and Automations pages, whichever `hub` says; they talk to the host themselves. */
+/** The Inbox, Automations and Bots pages, whichever `hub` says; they talk to the host themselves. */
 export function HubPages({
   hub,
   onHub,
@@ -28,6 +31,8 @@ export function HubPages({
   settings,
   memory,
   inbox,
+  bots,
+  onOpenBot,
   onOpenThread,
   onOpenMemory,
 }: {
@@ -40,11 +45,32 @@ export function HubPages({
   memory: MemoryData;
   /** The Inbox's entries and the one picked in its sidebar. */
   inbox: Inbox;
+  bots: BotsView | null;
+  onOpenBot: (bot: Bot) => void;
   onOpenThread: (threadId: string) => void;
   onOpenMemory: () => void;
 }) {
   const models = settings.models;
   const defaultModelId = settings.defaultModelId ?? null;
+  const botsOn = useFeatureFlag('bots');
+
+  /** Every automation becomes a bot; the Bots page opens on them. */
+  const moveToBots = async () => {
+    try {
+      const made = await host.moveAutomationsToBots(null);
+      const left = (await host.listAutomations()).automations.length;
+      notify(
+        left
+          ? `Moved ${made.length}; ${left} couldn't move and stayed automations`
+          : `Moved ${made.length} to Bots`,
+        left ? 'error' : undefined,
+      );
+
+      if (made.length) onHub({page: 'bots'});
+    } catch (err) {
+      notify(ipcErrorMessage(err), 'error');
+    }
+  };
 
   const save = async (id: string | null, input: AutomationInput) => {
     try {
@@ -94,6 +120,21 @@ export function HubPages({
       });
 
   switch (hub.page) {
+    case 'bots':
+    case 'bot':
+      return (
+        <BotPages
+          page={hub}
+          view={bots}
+          workspace={workspace}
+          onBots={() => onHub({page: 'bots'})}
+          onEdit={(id, draft) =>
+            onHub({page: 'bot', id, ...(draft && {draft})})
+          }
+          onOpenBot={onOpenBot}
+          onOpenThread={onOpenThread}
+        />
+      );
     case 'inbox':
       return (
         <InboxPage
@@ -116,6 +157,7 @@ export function HubPages({
           onOpen={id => onHub({page: 'automation', id})}
           onNew={idea => onHub({page: 'edit', id: null, idea})}
           onToggle={toggle}
+          {...(botsOn && {onMove: moveToBots})}
         />
       );
 

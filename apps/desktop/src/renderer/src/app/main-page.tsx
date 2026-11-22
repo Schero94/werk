@@ -1,4 +1,5 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
+import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
 import type {
   AppSettings,
   Project,
@@ -16,6 +17,7 @@ import {
   StartedBy,
   type useAutomations,
 } from '@/features/automations';
+import {BotHeader, BotHello} from '@/features/bots/bot-hello';
 import {browserTitle} from '@/features/browser/browser-tabs';
 import {ChangesPage, formatReview, type ReviewMode} from '@/features/changes';
 import {ConflictsPage} from '@/features/conflicts';
@@ -106,6 +108,7 @@ interface Props {
   onMemoryView(view: MemoryView): void;
   usage: ReturnType<typeof useUsage>;
   automations: ReturnType<typeof useAutomations>;
+  bots: BotsView | null;
   hub: HubView | null;
   /** The Inbox's entries and the one picked in its sidebar. */
   inbox: Inbox;
@@ -136,6 +139,7 @@ interface Props {
   nav: {
     openHub(hub: HubView): void;
     openRunThread(id: string): void;
+    openBot(bot: Bot): void;
     openMemory(): void;
     openSettings(tab?: SettingsTabId): void;
     openProject(project: Project | null): void;
@@ -240,6 +244,8 @@ export function MainPage(props: Props): ReactNode {
               settings={settings}
               memory={props.memory}
               inbox={props.inbox}
+              bots={props.bots}
+              onOpenBot={nav.openBot}
               onOpenThread={nav.openRunThread}
               onOpenMemory={nav.openMemory}
             />
@@ -376,6 +382,22 @@ export function MainPage(props: Props): ReactNode {
     case 'new-thread': {
       if (!project) return null;
       const {worktreeId, placement} = props.place;
+      const bot = props.bots?.bots.find(b => b.projectId === project.id);
+
+      // A bot's place has its one conversation, so an empty one greets you as the bot instead of offering projects.
+      if (bot)
+        return (
+          <BotHello
+            bot={bot}
+            composer={props.composer}
+            onSettings={() => nav.openHub({page: 'bot', id: bot.id})}
+            onRunRoutine={r =>
+              void host
+                .runBotRoutine(bot.id, r.id)
+                .catch((err: unknown) => console.error(err))
+            }
+          />
+        );
 
       return (
         <McpIconsContext.Provider value={props.mcpIcons}>
@@ -523,7 +545,10 @@ function Transcript({
   fork,
   mcpIcons,
   nav,
+  bots,
 }: Props) {
+  const bot = thread && bots?.bots.find(b => b.threadId === thread.id);
+
   return (
     <McpIconsContext.Provider value={mcpIcons}>
       <ThreadsContext.Provider value={workspace.threads}>
@@ -558,7 +583,12 @@ function Transcript({
           onEditWorkingWords={() => nav.openSettings('editor')}
           onAnswer={answer}
           header={
-            session.threadId && thread?.automationId ? (
+            bot ? (
+              <BotHeader
+                bot={bot}
+                onSettings={() => nav.openHub({page: 'bot', id: bot.id})}
+              />
+            ) : session.threadId && thread?.automationId ? (
               <StartedBy
                 threadId={session.threadId}
                 automationId={thread.automationId}

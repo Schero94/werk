@@ -30,6 +30,16 @@ export const BACKGROUND_JSON = {
   facts: [],
   labels: [],
   steps: [],
+  // A bot drafted from a description of its job.
+  name: 'Ledger',
+  job: 'You keep my receipts in Drive. Ask me before deleting anything.',
+  apps: [],
+  routines: [
+    {
+      prompt: 'Tell me what I spent this month',
+      schedule: {kind: 'weekly', day: 1, time: '09:00'},
+    },
+  ],
 };
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -126,6 +136,12 @@ export function createFakeModel({log} = {}) {
     // @ai-sdk/openai-compatible sends no schema with json_object, so answer every background job's shape at once.
     if (format?.type === 'json_object') return JSON.stringify(BACKGROUND_JSON);
 
+    const system = JSON.stringify(body.messages?.[0]?.content ?? '');
+
+    // Approval cards' one-line summary of an app call.
+    if (system.includes('what an assistant is about to do'))
+      return 'Fake summary: do this in the app?';
+
     return 'Fake title';
   }
 
@@ -163,6 +179,23 @@ export function createFakeModel({log} = {}) {
       turn = {say: OUT_OF_TURNS};
       entry.flags.push('out-of-turns');
     } else {
+      // Threads that run at once (a bot and the one it asked) reach the model in either order: when the next turn's
+      // `expect` doesn't match but a later one's does, that one plays now and the skipped one stays next.
+      if (
+        turns[cursor].expect &&
+        !matchesExpect(turns[cursor].expect, input.text)
+      ) {
+        const later = turns.findIndex(
+          (t, i) =>
+            i > cursor && t.expect && matchesExpect(t.expect, input.text),
+        );
+
+        if (later > cursor) {
+          turns.splice(cursor, 0, ...turns.splice(later, 1));
+          entry.reordered = later;
+        }
+      }
+
       entry.turn = cursor;
       turn = turns[cursor++];
 

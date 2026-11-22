@@ -75,6 +75,11 @@ export {
 } from './intelligence/models/review-guide.ts';
 export {testModelConnection} from './intelligence/models/test-connection.ts';
 export {
+  type BotDraft,
+  generateBotDraft,
+} from './intelligence/models/bot-draft.ts';
+export {summarizeAction} from './intelligence/models/action-summary.ts';
+export {
   generateThreadTitle,
   minimalReasoning,
   titleModelConfig,

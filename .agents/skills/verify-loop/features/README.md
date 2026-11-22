@@ -13,6 +13,7 @@ a snapshot, then write their file.
 | worktrees       | mapped  | [worktrees.md](worktrees.md)                                               |
 | changes         | mapped  | [changes-and-commit.md](changes-and-commit.md)                             |
 | automations     | mapped  | [automations-and-inbox.md](automations-and-inbox.md)                       |
+| bots            | mapped  | [bots.md](bots.md)                                                         |
 | artifacts       | not yet |                                                                            |
 | browser         | not yet |                                                                            |
 | command-palette | not yet | opens with `press Meta+K`, textbox "Search commands and projects…"         |

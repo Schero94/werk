@@ -136,7 +136,10 @@ export function Composer({
   awaiting = null,
   whileRunning = 'steer',
   skills,
+  placeholder = 'Describe a task…',
 }: {
+  /** The hint in an idle, empty box; e.g. a bot's conversation says who the message goes to. */
+  placeholder?: string;
   /** What a message sent while the agent works does, so the hints say so. */
   whileRunning?: MessageWhileRunning;
   /** Skills offered when the user types `/`. */
@@ -285,7 +288,7 @@ export function Composer({
                 ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
                 : queueing
                   ? mode.placeholder
-                  : 'Describe a task…'
+                  : placeholder
           }
           onChange={onInputChange}
           onSubmit={submit}
