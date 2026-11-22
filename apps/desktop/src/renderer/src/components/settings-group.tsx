@@ -54,7 +54,7 @@ function SettingsCard({className, ...props}: ComponentProps<'div'>) {
     <div
       data-slot="settings-card"
       className={cn(
-        'flex flex-col rounded-(--radius-card) border border-hairline px-5',
+        'flex flex-col rounded-(--radius-card) border border-hairline raised px-5',
         // ItemRows (MCP servers, skills) follow the card's inset instead of their own padding.
         '[&>[data-slot=item-row]]:px-0 [&>[data-slot=item-row]]:py-4 [&>[data-slot=item-row]]:hover:bg-transparent',
         '[&>[data-slot=item-row]+[data-slot=item-row]]:border-t [&>[data-slot=item-row]+[data-slot=item-row]]:border-hairline-soft',

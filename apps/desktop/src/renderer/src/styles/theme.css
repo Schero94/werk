@@ -237,6 +237,29 @@
   color: var(--color-on-selected);
 }
 
+/*
+ * A panel lifted one step off the page (settings cards). Its fill is the page tinted toward the ink, so it reads in
+ * every theme, and it re-points the fills of the controls inside (filled pickers, switch tracks) a step above
+ * that, so they keep standing out on it instead of sinking into it.
+ */
+@utility raised {
+  background-color: color-mix(
+    in srgb,
+    var(--color-ink) 4%,
+    var(--color-surface)
+  );
+  --color-surface-card: color-mix(
+    in srgb,
+    var(--color-ink) 8%,
+    var(--color-surface)
+  );
+  --color-surface-strong: color-mix(
+    in srgb,
+    var(--color-ink) 14%,
+    var(--color-surface)
+  );
+}
+
 /* macOS draws its window controls over the top-left corner of the window. */
 @custom-variant darwin (&:where(body[data-platform="darwin"]:not([data-fullscreen]) *));
 
