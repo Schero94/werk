@@ -1702,9 +1702,7 @@ export function App() {
             bots={(botsView?.bots ?? []).map(b => ({
               id: b.id,
               name: b.name,
-              icon:
-                b.icon ??
-                workspace.projects.find(p => p.id === b.projectId)?.icon,
+              face: b.face,
               thread: botThreads.find(t => t.id === b.threadId),
             }))}
             onBot={id => {

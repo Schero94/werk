@@ -26,7 +26,8 @@ export function WindowBar({
   children,
 }: {
   sidebarOpen: boolean;
-  onToggleSidebar: () => void;
+  /** Absent when the page has no sidebar, e.g. Bots. */
+  onToggleSidebar?: (() => void) | undefined;
   canGoBack: boolean;
   canGoForward: boolean;
   onBack: () => void;
@@ -64,6 +65,7 @@ export function WindowBar({
       <div className="flex h-full w-[calc(3.5rem+var(--sidebar-width))] shrink-0 items-center gap-0.5 overflow-hidden pl-2 transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[resizing]/app:transition-none group-data-[sidebar=hidden]/app:w-[108px] darwin:pl-[84px] darwin:group-data-[sidebar=hidden]/app:w-[184px]">
         <BarButton
           onClick={onToggleSidebar}
+          disabled={!onToggleSidebar}
           title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
           aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
           aria-pressed={sidebarOpen}

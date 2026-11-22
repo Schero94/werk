@@ -1,8 +1,5 @@
-import type {
-  Project,
-  ProjectIcon,
-  ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+import type {BotFace as BotFaceId} from '@n8n-loop/protocol/host-api/bots';
+import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {BotIcon, FoldersIcon, SearchIcon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
@@ -10,6 +7,7 @@ import {BrainIcon, PlusIcon, SettingsIcon} from '@/components/icons';
 import {Logo} from '@/components/logo';
 import {ShareLogo} from '@/components/share-logo';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {BotFace, moodOf} from '@/features/bots';
 import {ProjectTile} from '@/features/projects';
 import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
 import {useBranding} from '@/lib/branding';
@@ -31,11 +29,11 @@ export type RailView =
 const moveProject = (id: string, index: number) =>
   void host.moveProject(id, index);
 
-/** A bot as the rail shows it: its icon, and its conversation for the dot that says what it needs. */
+/** A bot as the rail shows it: its face, and its conversation for its mood and the dot that says what it needs. */
 export interface RailBot {
   id: string;
   name: string;
-  icon: ProjectIcon | undefined;
+  face: BotFaceId | undefined;
   thread: ThreadSummary | undefined;
 }
 
@@ -141,7 +139,12 @@ export function AppRail({
                   onClick={() => onBot(b.id)}
                   dot={need?.dot ?? null}
                 >
-                  <ProjectTile icon={b.icon} size={26} />
+                  <BotFace
+                    face={b.face}
+                    size={26}
+                    mood={moodOf(b.thread)}
+                    seed={b.id}
+                  />
                 </RailButton>
               </div>
             );

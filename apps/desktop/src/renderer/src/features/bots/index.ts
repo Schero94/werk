@@ -1,4 +1,5 @@
+export {BotFace} from './bot-face';
+export {botColor, moodOf} from './bot-palette';
 export {BotHeader, BotHello} from './bot-hello';
 export {BotPages} from './bot-pages';
-export {BotsNav} from './bots-nav';
-export {useBotProjectIds, useBots} from './use-bots';
+export {lastBot, rememberBot, useBotProjectIds, useBots} from './use-bots';
