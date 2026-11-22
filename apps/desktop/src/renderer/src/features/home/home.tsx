@@ -1,3 +1,4 @@
+import type {McpRequest, McpServerStatus} from '@n8n-loop/protocol';
 import type {
   Placement,
   Project,
@@ -59,7 +60,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {menuMetaClass} from '@/components/ui/menu-styles';
 import {McpLogo} from '@/features/mcp';
-import {DOT_TONE, describe} from '@/features/mcp/server-status';
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
 import {ProjectGlyph} from '@/features/projects';
@@ -257,8 +257,33 @@ function StartingPoints({
   return <Tools onOpenMcpSettings={onOpenMcpSettings} />;
 }
 
+/**
+ * A server's state on the home page as one short action, or a quiet note while it's busy. Calmer than the settings
+ * labels: nothing is coloured as a warning here, since a server that isn't signed in yet is a next step, not a fault.
+ */
+function homeAction(s: McpServerStatus): {
+  label: string | null;
+  request?: McpRequest;
+} {
+  switch (s.state) {
+    case 'needs-auth':
+      return {
+        label: 'Sign in',
+        request: {type: 'mcp.signIn', name: s.name},
+      };
+    case 'error':
+      return {label: 'Retry', request: {type: 'mcp.restart', name: s.name}};
+    case 'authorizing':
+      return {label: 'Signing in…'};
+    case 'starting':
+      return {label: 'Connecting…'};
+    default:
+      return {label: null};
+  }
+}
+
 function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
-  const {view} = useMcpView();
+  const {view, run} = useMcpView();
   const servers = (view?.servers ?? []).filter(s => s.state !== 'disabled');
   // The curated list is only worth fetching when there's nothing connected to show.
   const catalog = useMcpCatalog({}, view !== null && servers.length === 0);
@@ -275,28 +300,34 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
       .slice(0, TOOLS_LIMIT);
 
     return (
-      <ListSection label="Connected tools">
+      <ListSection label="Tools">
         {shown.map(s => {
-          const {tone, label} = describe(s);
+          const {label, request} = homeAction(s);
 
           return (
-            <ListRow key={s.name} onClick={onOpenMcpSettings}>
+            <ListRow
+              key={s.name}
+              onClick={request ? () => void run(request) : onOpenMcpSettings}
+            >
               <McpLogo server={s.name} size={16} />
               <span className="flex-1 truncate text-ink">{s.name}</span>
-              <span
-                className={`shrink-0 truncate ${tone === 'bad' ? 'text-error-ink' : 'text-muted-ink'}`}
-              >
-                {label}
-              </span>
-              <StatusDot
-                tone={DOT_TONE[tone]}
-                pulse={s.state === 'starting' || s.state === 'authorizing'}
-              />
+              {label ? (
+                <span
+                  className={cn(
+                    'shrink-0 truncate',
+                    request ? 'text-ink' : 'text-muted-ink',
+                  )}
+                >
+                  {label}
+                </span>
+              ) : (
+                s.state === 'connected' && <StatusDot tone="good" />
+              )}
             </ListRow>
           );
         })}
         <ListRow muted onClick={onOpenMcpSettings}>
-          Manage tools in Settings →
+          Manage →
         </ListRow>
       </ListSection>
     );
@@ -320,7 +351,7 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
         </ListRow>
       ))}
       <ListRow muted onClick={onOpenMcpSettings}>
-        Browse all tools in Settings →
+        Browse all →
       </ListRow>
     </ListSection>
   );
