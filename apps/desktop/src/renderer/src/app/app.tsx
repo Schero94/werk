@@ -121,6 +121,7 @@ import {AppLoading} from './app-loading';
 import {AppRail, type RailView} from './app-rail';
 import {MainPage, type MainPageKind} from './main-page';
 import {PANEL_TABS, type PanelTab, usePanelWidth} from './panel-state';
+import {useRecentStops} from './recent-stops';
 import {PanelTabs, RightPanel} from './right-panel';
 import {Titlebar} from './titlebar';
 import {useAppShortcuts} from './use-app-shortcuts';
@@ -432,6 +433,16 @@ export function App() {
       });
     else openReviews.current.delete(threadId);
   }, [threadId, showChanges, reviewBehind, reviewMode]);
+
+  // The strip's stop in front (as `stops` below names them): a tab, a page, or the chat. Closing it goes back to the
+  // one it was switched to from, as in a browser.
+  const recentStops = useRecentStops(
+    explorerKey,
+    view.tab ??
+      (view.page.kind !== 'conversation' && !view.behind
+        ? `page:${view.page.kind}`
+        : 'chat'),
+  );
 
   const tabs = useThreadTabs({
     threadId,
@@ -1379,7 +1390,7 @@ export function App() {
     icon: <span className="contents [&_svg]:shrink-0">{icon}</span>,
     shown: shown && !showingTab,
     show: () => dispatch({type: 'show-page', kind}),
-    close: () => closePage(kind),
+    close: () => closeStop(`page:${kind}`, () => closePage(kind)),
   });
 
   // Code review first: it stays open while another page opens and closes beside it.
@@ -1480,8 +1491,21 @@ export function App() {
       return;
     }
 
-    closeTab(id);
+    closeTabNow(id);
   };
+
+  // Closing the stop in front goes back to the one it was switched to from, wherever it sits in the strip, as a
+  // browser does; only once, so closing on from there takes neighbours. Closing one behind leaves the front as it is.
+  const closeStop = (stop: string, close: () => void) => {
+    const inFront = stop === frontStop;
+    const next = inFront ? recentStops.before(stop, stops) : undefined;
+
+    if (inFront) recentStops.closing(stop);
+    close();
+    if (next) goToStop(next);
+  };
+
+  const closeTabNow = (id: string) => closeStop(id, () => closeTab(id));
 
   // The strip from left to right, for the keys that move along it: the chat, the tabs, then the open pages.
   const stops = [
@@ -1962,7 +1986,7 @@ export function App() {
                               }
                               onMove={openArtifactTab}
                               onBack={toChat}
-                              onClose={() => closeTab(t.id)}
+                              onClose={() => closeTabNow(t.id)}
                             />
                           </div>
                         )
@@ -1991,7 +2015,7 @@ export function App() {
                               onBack={toChat}
                               onClose={() => {
                                 setAskingClose(null);
-                                closeTab(t.id);
+                                closeTabNow(t.id);
                               }}
                               onCancelClose={() => setAskingClose(null)}
                               onCreated={path => {
@@ -2022,7 +2046,7 @@ export function App() {
                             call={tabs.commandCalls.get(t.callId)}
                             active={isActive}
                             onBack={toChat}
-                            onClose={() => closeTab(t.id)}
+                            onClose={() => closeTabNow(t.id)}
                           />
                         </div>
                       );
