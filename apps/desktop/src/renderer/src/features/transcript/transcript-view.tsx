@@ -9,7 +9,6 @@ import type {ModelPricing} from '@n8n-loop/protocol/host-api/types';
 import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/views';
 import {
   BotIcon,
-  MessageSquareIcon,
   CalendarClockIcon,
   GaugeIcon,
   HistoryIcon,
@@ -87,6 +86,7 @@ import {learnedByTurn} from './memory-turns';
 import {ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
 import {ReviewMessageCard} from './review-message';
+import {ThreadReportCard} from './thread-report-card';
 import {TranscriptNotice} from './transcript-notice';
 import {type Answer, awaitingUser, type Item} from './transcript-reducer';
 import {useLearned} from './use-learned';
@@ -811,11 +811,13 @@ export function TranscriptView({
                                             className="group/turn flex flex-col gap-3"
                                           >
                                             {seg.items.map((item, k) =>
-                                              // A bot's bubbles and its lines about asking other bots have its icon on their
-                                              // left; once for several bubbles in a row.
+                                              // A bot's bubbles, the cards it shows and its lines about asking other bots have
+                                              // its icon on their left, so they line up as its words; once for several bubbles
+                                              // in a row.
                                               bot &&
                                               (item.kind === 'assistant' ||
-                                                item.kind === 'asked-bot') ? (
+                                                item.kind === 'asked-bot' ||
+                                                item.kind === 'preview') ? (
                                                 <div
                                                   key={item.id}
                                                   data-bot-reply={
@@ -823,13 +825,17 @@ export function TranscriptView({
                                                       ? ''
                                                       : undefined
                                                   }
-                                                  className="flex max-w-[80%] items-start gap-2.5 self-start pl-1"
+                                                  className={cn(
+                                                    'flex max-w-[80%] items-start gap-2.5 self-start pl-1',
+                                                    item.kind === 'preview' &&
+                                                      'w-full',
+                                                  )}
                                                 >
                                                   <span
                                                     className={cn(
                                                       'flex size-[22px] shrink-0',
-                                                      item.kind ===
-                                                        'assistant' && 'mt-2.5',
+                                                      item.kind !==
+                                                        'asked-bot' && 'mt-2.5',
                                                       item.kind ===
                                                         'assistant' &&
                                                         seg.items[k - 1]
@@ -840,12 +846,23 @@ export function TranscriptView({
                                                   >
                                                     {bot.avatar}
                                                   </span>
-                                                  <GroupedItem
-                                                    item={item}
-                                                    pricing={pricing}
-                                                    onShowCost={showCost}
-                                                    onAnswer={answer}
-                                                  />
+                                                  {item.kind === 'preview' ? (
+                                                    <div className="min-w-0 flex-1">
+                                                      <GroupedItem
+                                                        item={item}
+                                                        pricing={pricing}
+                                                        onShowCost={showCost}
+                                                        onAnswer={answer}
+                                                      />
+                                                    </div>
+                                                  ) : (
+                                                    <GroupedItem
+                                                      item={item}
+                                                      pricing={pricing}
+                                                      onShowCost={showCost}
+                                                      onAnswer={answer}
+                                                    />
+                                                  )}
                                                 </div>
                                               ) : item === botWorked ? (
                                                 <BotWork
@@ -1461,11 +1478,22 @@ function GroupedItemBody({
           />
         );
 
+      // A thread a bot handed work to came back: a card like the one for starting it, the report under its row.
+      if (item.intent?.kind === 'task-reply')
+        return (
+          <ThreadReportCard
+            avatar={inBot ? botAvatar : undefined}
+            threadId={item.intent.threadId}
+            title={item.intent.title}
+            failed={item.intent.failed}
+            text={stripHandoff(item.text)}
+          />
+        );
+
       if (
         item.intent?.kind === 'bot' ||
         item.intent?.kind === 'bot-reply' ||
-        item.intent?.kind === 'task' ||
-        item.intent?.kind === 'task-reply'
+        item.intent?.kind === 'task'
       ) {
         const intent = item.intent;
 
@@ -1477,11 +1505,7 @@ function GroupedItemBody({
                 inBot && 'pl-1',
               )}
             >
-              {intent.kind === 'task-reply' ? (
-                <MessageSquareIcon size={13} className="shrink-0" />
-              ) : (
-                <BotIcon size={13} className="shrink-0" />
-              )}
+              <BotIcon size={13} className="shrink-0" />
               <span className="min-w-0 truncate">
                 {intent.kind === 'bot' ? (
                   <>
@@ -1489,17 +1513,6 @@ function GroupedItemBody({
                   </>
                 ) : intent.kind === 'task' ? (
                   `From ${intent.fromName}`
-                ) : intent.kind === 'task-reply' ? (
-                  <>
-                    {intent.failed ? "Couldn't finish: " : 'Message from '}
-                    <button
-                      type="button"
-                      onClick={() => void host.openThread(intent.threadId)}
-                      className="cursor-pointer text-muted-ink underline-offset-2 hover:text-ink hover:underline"
-                    >
-                      {intent.title}
-                    </button>
-                  </>
                 ) : intent.failed ? (
                   <>
                     <BotName id={intent.fromId} name={intent.fromName} />{' '}
